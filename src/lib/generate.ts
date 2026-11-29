@@ -1355,6 +1355,7 @@ async function generateRulesCore(params: {
       skills: processorSkills,
       featureOptions,
       delete: config.getDelete(),
+      preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
       dryRun: config.isPreviewMode(),
       logger,
     });

@@ -138,6 +138,23 @@ export abstract class AiFile {
   }
 
   /**
+   * The content the write phase puts on disk, given what the file holds now
+   * (`null` when it does not exist) and the generated content (already ending
+   * in a newline). Defaults to the generated content; override for a file
+   * that keeps part of the existing content, such as a root rule file under
+   * `preserveUnmanagedRuleContent`. `generate --check` compares the same
+   * composed content, so content kept this way is never reported as drift.
+   */
+  composeWrittenContent({
+    generatedContent,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string {
+    return generatedContent;
+  }
+
+  /**
    * POSIX mode to apply after writing, or `undefined` to leave the default
    * alone. Override in subclasses whose output the tool executes directly
    * (e.g. Cline's hook scripts, which are spawned by path and therefore need

@@ -68,6 +68,7 @@ const getDefaults = (): ConfigDefaults => ({
   simulateSubagents: false,
   simulateSkills: false,
   preserveUnownedHooks: false,
+  preserveUnmanagedRuleContent: false,
   deriveSubprojectPathFromGlobs: false,
   flattenedCommandNaming: "basename",
   gitignoreTargetsOnly: true,
@@ -644,6 +645,13 @@ export class ConfigResolver {
         cli: undefined,
         file: configByFile.preserveUnownedHooks,
         fallback: getDefaults().preserveUnownedHooks,
+      }),
+      // Config-file only, like `preserveUnownedHooks`: whether a root rule file
+      // keeps hand-written content is a property of that file, not of a run.
+      preserveUnmanagedRuleContent: pick({
+        cli: undefined,
+        file: configByFile.preserveUnmanagedRuleContent,
+        fallback: getDefaults().preserveUnmanagedRuleContent,
       }),
       deriveSubprojectPathFromGlobs: pick({
         cli: deriveSubprojectPathFromGlobs,

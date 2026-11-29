@@ -64,6 +64,8 @@ function createMockFile(
     getRelativePathFromCwd: () => filePath,
     // Declared on the AiFile base class; defaults to false for non-merging files.
     shouldMergeExistingFileContent: () => false,
+    composeWrittenContent: (params: Parameters<AiFile["composeWrittenContent"]>[0]) =>
+      AiFile.prototype.composeWrittenContent.call(file, params),
     shouldSkipCreationWhenPayloadEmpty: () =>
       AiFile.prototype.shouldSkipCreationWhenPayloadEmpty.call(file),
     shouldRemoveWhenPayloadEmpty: () => removeWhenEmpty,

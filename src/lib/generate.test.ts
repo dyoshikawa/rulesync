@@ -272,6 +272,7 @@ describe("generate", () => {
     getGlobal: ReturnType<typeof vi.fn>;
     getSimulateCommands: ReturnType<typeof vi.fn>;
     getPreserveUnownedHooks: ReturnType<typeof vi.fn>;
+    getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
     getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
     getSimulateSubagents: ReturnType<typeof vi.fn>;
     getSimulateSkills: ReturnType<typeof vi.fn>;
@@ -302,6 +303,7 @@ describe("generate", () => {
       getGlobal: vi.fn().mockReturnValue(false),
       getSimulateCommands: vi.fn().mockReturnValue(false),
       getPreserveUnownedHooks: vi.fn().mockReturnValue(false),
+      getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getSimulateSubagents: vi.fn().mockReturnValue(false),
       getSimulateSkills: vi.fn().mockReturnValue(false),

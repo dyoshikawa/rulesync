@@ -45,6 +45,7 @@ import {
   toInstructionBudgetFile,
   findProjectInstructionBudgetFindings,
 } from "./instruction-budget.js";
+import { extractRuleManagedBlock } from "./rule-managed-block.js";
 import { RulesyncRule, formatRulePaths } from "./rulesync-rule.js";
 import {
   RulesProcessorToolTarget,
@@ -260,6 +261,27 @@ const findFilesWithFallback = async (
 const rootRelativeGlob = (...segments: Array<string | undefined>): string =>
   posix.join(...segments.filter((segment) => segment !== undefined).map(toPosixPath));
 
+/**
+ * Keep only the fenced part of a rule a `preserveUnmanagedRuleContent` run
+ * wrote, so `import` does not copy hand-written content outside the fence into
+ * the rulesync source, where the next `generate` would write it a second time
+ * inside the fence. A rule without a complete fence is returned unchanged.
+ */
+const withoutUnmanagedContent = (rulesyncRule: RulesyncRule): RulesyncRule => {
+  const fenced = extractRuleManagedBlock(rulesyncRule.getBody());
+  if (fenced === undefined) {
+    return rulesyncRule;
+  }
+  return new RulesyncRule({
+    outputRoot: rulesyncRule.getOutputRoot(),
+    relativeDirPath: rulesyncRule.getRelativeDirPath(),
+    relativeFilePath: rulesyncRule.getRelativeFilePath(),
+    frontmatter: rulesyncRule.getFrontmatter(),
+    body: fenced.trim(),
+    validate: false,
+  });
+};
+
 const isRootRule = (rule: RulesyncRule): boolean =>
   Boolean(rule.getFrontmatter().root || rule.getFrontmatter().localRoot);
 
@@ -279,6 +301,7 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly skills?: RulesyncSkill[];
   private readonly featureOptions?: FeatureOptions;
   private readonly deleteOrphans: boolean;
+  private readonly preserveUnmanagedContent: boolean;
 
   constructor({
     outputRoot = process.cwd(),
@@ -294,6 +317,7 @@ export class RulesProcessor extends FeatureProcessor {
     skills,
     featureOptions,
     delete: deleteOrphans = false,
+    preserveUnmanagedContent = false,
     dryRun = false,
     logger,
   }: {
@@ -327,6 +351,11 @@ export class RulesProcessor extends FeatureProcessor {
      * project-root `CLAUDE.md` / `CLAUDE.local.md` and reports the rest.
      */
     delete?: boolean;
+    /**
+     * Fence the generated body of every root rule file and keep the content
+     * outside the fence (the `preserveUnmanagedRuleContent` config option).
+     */
+    preserveUnmanagedContent?: boolean;
     dryRun?: boolean;
     logger: Logger;
   }) {
@@ -348,6 +377,7 @@ export class RulesProcessor extends FeatureProcessor {
     this.skills = skills;
     this.featureOptions = featureOptions;
     this.deleteOrphans = deleteOrphans;
+    this.preserveUnmanagedContent = preserveUnmanagedContent;
   }
 
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
@@ -400,6 +430,16 @@ export class RulesProcessor extends FeatureProcessor {
     extraFiles.push(...(await this.buildLanguageSettingsFiles()));
 
     const outputFiles = [...toolRules, ...extraFiles];
+    if (this.preserveUnmanagedContent) {
+      // Root rule files (and the personal local-root files and root mirrors,
+      // which are root rules too) are the single shared files a person edits
+      // by hand; per-rule files in a rules directory stay wholly rulesync's.
+      for (const file of outputFiles) {
+        if (file instanceof ToolRule && file.isRoot()) {
+          file.enableUnmanagedContentPreservation();
+        }
+      }
+    }
     this.warnForOutputPathCollisions({ outputFiles, convertedRules });
     await this.warnForDeactivatedImportOnlyRoots({ toolRules, factory });
     await this.warnForToolGenerationWarnings({ toolRules, factory });
@@ -1148,9 +1188,14 @@ As this project's AI coding tool, you must follow the additional conventions bel
       // scoped to this tool so the personal content does not spread to other
       // tools' (possibly committed) root files on the next generate.
       if (toolRule.isLocalRoot()) {
-        return toolRule.toLocalRootRulesyncRule({ targets: [this.toolTarget] });
+        return withoutUnmanagedContent(
+          toolRule.toLocalRootRulesyncRule({ targets: [this.toolTarget] }),
+        );
       }
-      return this.withoutLanguageBlock({ toolRule, rulesyncRule: toolRule.toRulesyncRule() });
+      return this.withoutLanguageBlock({
+        toolRule,
+        rulesyncRule: withoutUnmanagedContent(toolRule.toRulesyncRule()),
+      });
     });
 
     // Several tool files can derive the same rulesync file name — most easily

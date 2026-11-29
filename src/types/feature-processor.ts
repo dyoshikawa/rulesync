@@ -104,8 +104,11 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         aiFile.setFileContent(existingFileContent);
       }
 
-      const contentWithNewline = addTrailingNewline(aiFile.getFileContent());
       const existingContent = existingFileContent;
+      const contentWithNewline = aiFile.composeWrittenContent({
+        existingContent,
+        generatedContent: addTrailingNewline(aiFile.getFileContent()),
+      });
 
       // Never bring a shared, user-managed config file into existence just to
       // hold an empty payload — that is pure `git status` noise for paths
