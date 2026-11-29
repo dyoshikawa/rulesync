@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { openbitfunGlobalSkillsDir } from "../constants/openbitfun-paths.js";
 import {
+  RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
@@ -1021,6 +1022,60 @@ This is the fallback skill body content.`;
     expect(await fileExists(join(outputDirPath, ".gitkeep"))).toBe(true);
   });
 
+  it("should prune a stale supporting file but keep unmanaged skills with preserveUnownedSkills", async () => {
+    // An output root shared with skills Rulesync does not manage: `--delete`
+    // alone would remove `manual/` along with the stale file.
+    const testDir = getTestDir();
+    const sourceDirPath = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "foo");
+    const outputDirPath = join(testDir, ".claude", "skills", "foo");
+    const unmanagedSkillPath = join(testDir, ".claude", "skills", "manual", "SKILL.md");
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedSkills: true }),
+    );
+    await writeFileContent(
+      join(sourceDirPath, "SKILL.md"),
+      ["---", "name: foo", 'description: "Foo"', "---", "Foo body."].join("\n"),
+    );
+    await writeFileContent(join(sourceDirPath, "old.txt"), "old");
+
+    await runGenerate({ target: "claudecode", features: "skills", deleteFiles: true });
+    expect(await fileExists(join(outputDirPath, "old.txt"))).toBe(true);
+
+    await writeFileContent(unmanagedSkillPath, "mine");
+    await removeFile(join(sourceDirPath, "old.txt"));
+
+    await expect(
+      runGenerate({
+        target: "claudecode",
+        features: "skills",
+        deleteFiles: true,
+        check: true,
+        env: { NODE_ENV: "e2e" },
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "Files are not up to date. Run 'rulesync generate' to update.",
+      ),
+    });
+    expect(await fileExists(join(outputDirPath, "old.txt"))).toBe(true);
+
+    await runGenerate({ target: "claudecode", features: "skills", deleteFiles: true });
+
+    expect(await fileExists(join(outputDirPath, "old.txt"))).toBe(false);
+    expect(await fileExists(join(outputDirPath, "SKILL.md"))).toBe(true);
+    expect(await readFileContent(unmanagedSkillPath)).toBe("mine");
+
+    // Once nothing is stale, the unmanaged skill does not keep `--check` failing.
+    await runGenerate({
+      target: "claudecode",
+      features: "skills",
+      deleteFiles: true,
+      check: true,
+    });
+  });
+
   it("should not delete the takt facet root when the run generates no takt skill", async () => {
     // takt skills are flat files under one shared root, so every candidate the
     // orphan sweep enumerates reports that root as its path. With no takt skill
@@ -1555,6 +1610,47 @@ describe("E2E: skills (global mode)", () => {
       expect(await fileExists(join(dotfilesSkillsDir, "demo", "SKILL.md"))).toBe(!dryRun);
     },
   );
+
+  it("should prune a stale supporting file but keep unmanaged user skills with preserveUnownedSkills", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const sourceDirPath = join(projectDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "foo");
+    const outputDirPath = join(homeDir, ".claude", "skills", "foo");
+    const unmanagedSkillPath = join(homeDir, ".claude", "skills", "manual", "SKILL.md");
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedSkills: true }),
+    );
+    await writeFileContent(
+      join(sourceDirPath, "SKILL.md"),
+      ["---", "name: foo", 'description: "Foo"', "---", "Foo body."].join("\n"),
+    );
+    await writeFileContent(join(sourceDirPath, "old.txt"), "old");
+    await writeFileContent(unmanagedSkillPath, "mine");
+    const env = { HOME_DIR: homeDir };
+
+    await runGenerate({
+      target: "claudecode",
+      features: "skills",
+      global: true,
+      deleteFiles: true,
+      env,
+    });
+    expect(await fileExists(join(outputDirPath, "old.txt"))).toBe(true);
+
+    await removeFile(join(sourceDirPath, "old.txt"));
+    await runGenerate({
+      target: "claudecode",
+      features: "skills",
+      global: true,
+      deleteFiles: true,
+      env,
+    });
+
+    expect(await fileExists(join(outputDirPath, "old.txt"))).toBe(false);
+    expect(await fileExists(join(outputDirPath, "SKILL.md"))).toBe(true);
+    expect(await readFileContent(unmanagedSkillPath)).toBe("mine");
+  });
 
   it("should import Hermes skill metadata into a target override", async () => {
     const homeDir = getHomeDir();
