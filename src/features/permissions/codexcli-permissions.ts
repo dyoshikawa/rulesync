@@ -674,7 +674,8 @@ function addCodexFilesystemRules({
 //   it matches, the way every `*` restriction is matched (a `*` crosses `/`),
 //   one of the concrete paths in `GIT_WRITTEN_PATHS`. Both compare
 //   case-insensitively, since `.GIT` names the same directory on macOS and
-//   Windows. A broad pattern that only overlaps
+//   Windows, and a pattern spelled with `\` separators is checked with `/`
+//   as well. A broad pattern that only overlaps
 //   `.git/**` in theory (`*.env`, `**/*.pem`, `*secret*`) matches none of them
 //   and keeps the carve-out; a command (a pattern with whitespace) names no
 //   path and is left out.
@@ -767,11 +768,17 @@ function restrictedByAllToolsCategory(config: PermissionsConfig): string | undef
     .map(([pattern]) => pattern)
     .find((pattern) => {
       const lowered = pattern.toLowerCase();
-      if (namesGitDirectory(lowered)) return true;
-      const matches = createShadowingRestrictionsTest([
-        { pattern: lowered.replace(/^\.?\//, ""), fromAllToolsCategory: true },
-      ]);
-      return GIT_WRITTEN_PATHS.some((path) => matches(path).length > 0);
+      // A Windows-style spelling (`.git\hooks\**`) is checked with `/` too.
+      // Reading a `\` escape as a separator only adds patterns that count as
+      // restricting `.git`, which keeps the decision on the safe side.
+      const spellings = new Set([lowered, lowered.replaceAll("\\", "/")]);
+      return [...spellings].some((spelling) => {
+        if (namesGitDirectory(spelling)) return true;
+        const matches = createShadowingRestrictionsTest([
+          { pattern: spelling.replace(/^\.?\//, ""), fromAllToolsCategory: true },
+        ]);
+        return GIT_WRITTEN_PATHS.some((path) => matches(path).length > 0);
+      });
     });
 }
 
