@@ -231,6 +231,9 @@ The `generate` command reads source files from one or more rulesync source trees
 >   `.rulesync` source file could not be read.
 > - With the object form of `outputRoots`, keep an entry for the retired
 >   target so its outputs can be located.
+> - With `"preserveUnownedSkills": true`, retiring `skills` removes only the
+>   skill directories the current `.rulesync/skills/` sources generate for the
+>   retired tool; any other skill there is kept.
 
 > **Note on `--delete` and shared output directories:** Several targets write
 > into one directory on purpose — `.agents/agents/`, `.agents/skills/`, and the
@@ -271,6 +274,14 @@ The `generate` command reads source files from one or more rulesync source trees
 > warning — sweeps no skill directory from the inside at all: with the source
 > only partly read, a generated file it cannot account for may be one it still
 > wants.
+>
+> When the output root also holds skills Rulesync does not manage, set
+> `"preserveUnownedSkills": true` in `rulesync.jsonc`: `--delete` then keeps
+> every whole skill this run did not generate and still sweeps inside the skill
+> directories it generates (and `--check` still reports what that sweep would
+> remove). A skill removed from `.rulesync/skills/` is then left behind too,
+> since nothing records that Rulesync generated it; see
+> [Configuration](../guide/configuration.md).
 >
 > An output directory reached through a symbolic link that leads outside the
 > output root — a checked-out `.cursor/commands -> ~/notes`, say — is not swept

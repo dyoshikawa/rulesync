@@ -272,6 +272,7 @@ describe("generate", () => {
     getGlobal: ReturnType<typeof vi.fn>;
     getSimulateCommands: ReturnType<typeof vi.fn>;
     getPreserveUnownedHooks: ReturnType<typeof vi.fn>;
+    getPreserveUnownedSkills: ReturnType<typeof vi.fn>;
     getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
     getSimulateSubagents: ReturnType<typeof vi.fn>;
     getSimulateSkills: ReturnType<typeof vi.fn>;
@@ -302,6 +303,7 @@ describe("generate", () => {
       getGlobal: vi.fn().mockReturnValue(false),
       getSimulateCommands: vi.fn().mockReturnValue(false),
       getPreserveUnownedHooks: vi.fn().mockReturnValue(false),
+      getPreserveUnownedSkills: vi.fn().mockReturnValue(false),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getSimulateSubagents: vi.fn().mockReturnValue(false),
       getSimulateSkills: vi.fn().mockReturnValue(false),
@@ -1393,6 +1395,50 @@ describe("generate", () => {
         generatedDirs,
         isClaimed: expect.any(Function),
       });
+      expect(result.hasDiff).toBe(true);
+    });
+
+    it("should keep whole skills it did not generate but sweep inside generated ones with preserveUnownedSkills", async () => {
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      mockConfig.getDelete.mockReturnValue(true);
+      mockConfig.getPreserveUnownedSkills.mockReturnValue(true);
+
+      const generatedDirs = [
+        {
+          getDirPath: () => "/path/to/.claude/skills/kept",
+          getOutputRoot: () => "/path/to",
+          getRelativeDirPath: () => ".claude/skills",
+          ownsDirTree: () => true,
+          getMainFile: () => ({ name: "SKILL.md", body: "" }),
+          getOtherFiles: () => [],
+        },
+      ];
+      const mockSkillsProcessor = {
+        loadToolDirsToDelete: vi.fn().mockResolvedValue([]),
+        loadToolFlatFilesToDelete: vi.fn().mockResolvedValue([]),
+        removeOrphanFlatFiles: vi.fn().mockResolvedValue(0),
+        removeOrphanFilesInAiDirs: vi.fn().mockResolvedValue(1),
+        removeOrphanAiDirs: vi.fn().mockResolvedValue(0),
+        ...mockProcessorBase(),
+        loadRulesyncDirs: vi.fn().mockResolvedValue([]),
+        convertRulesyncDirsToToolDirs: vi.fn().mockResolvedValue(generatedDirs),
+        writeAiDirs: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+      };
+      vi.mocked(SkillsProcessor).mockImplementation(function () {
+        return mockSkillsProcessor as unknown as SkillsProcessor;
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(mockSkillsProcessor.loadToolDirsToDelete).not.toHaveBeenCalled();
+      expect(mockSkillsProcessor.removeOrphanAiDirs).not.toHaveBeenCalled();
+      expect(mockSkillsProcessor.loadToolFlatFilesToDelete).not.toHaveBeenCalled();
+      expect(mockSkillsProcessor.removeOrphanFlatFiles).not.toHaveBeenCalled();
+      expect(mockSkillsProcessor.removeOrphanFilesInAiDirs).toHaveBeenCalledWith({
+        generatedDirs,
+        isClaimed: expect.any(Function),
+      });
+      // `--check` reports the stale file the in-directory sweep would remove.
       expect(result.hasDiff).toBe(true);
     });
     it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(

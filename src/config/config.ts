@@ -148,6 +148,13 @@ const ConfigParamsSchema = z.object({
   // what it generated in a `.rulesync-hooks-lock.json` beside the destination so
   // it can still retract its own hooks, and everything else is left alone.
   preserveUnownedHooks: optional(z.boolean()),
+  // Keep skill directories rulesync did not generate this run when `delete` is
+  // on, so an output root shared with other skill installers (`~/.claude/skills/`
+  // in global mode) is not wiped. The `--delete` sweep still removes stale files
+  // inside the skill directories this run generates. Off by default: rulesync
+  // keeps no record of the skills it generated earlier, so with it on a skill
+  // removed from `.rulesync/skills/` is left behind as well.
+  preserveUnownedSkills: optional(z.boolean()),
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`
   // (`["packages/api/**/*"]` → `packages/api`) so the rule is written as
   // `packages/api/AGENTS.md` by the targets that nest. Off by default: turning
@@ -502,6 +509,7 @@ export class Config {
   private readonly simulateSubagents: boolean;
   private readonly simulateSkills: boolean;
   private readonly preserveUnownedHooks: boolean;
+  private readonly preserveUnownedSkills: boolean;
   private readonly deriveSubprojectPathFromGlobs: boolean;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
   private readonly language: Language | undefined;
@@ -543,6 +551,7 @@ export class Config {
     simulateSubagents,
     simulateSkills,
     preserveUnownedHooks,
+    preserveUnownedSkills,
     deriveSubprojectPathFromGlobs,
     flattenedCommandNaming,
     language,
@@ -611,6 +620,9 @@ export class Config {
     this.simulateSubagents = simulateSubagents ?? false;
     this.simulateSkills = simulateSkills ?? false;
     this.preserveUnownedHooks = preserveUnownedHooks ?? false;
+    // `=== true` rather than `?? false`: same result, and it keeps the
+    // constructor under the lint complexity limit.
+    this.preserveUnownedSkills = preserveUnownedSkills === true;
     this.deriveSubprojectPathFromGlobs = deriveSubprojectPathFromGlobs ?? false;
     this.flattenedCommandNaming = flattenedCommandNaming ?? "basename";
     this.language = language;
@@ -1040,6 +1052,10 @@ export class Config {
 
   public getPreserveUnownedHooks(): boolean {
     return this.preserveUnownedHooks;
+  }
+
+  public getPreserveUnownedSkills(): boolean {
+    return this.preserveUnownedSkills;
   }
 
   public getFlattenedCommandNaming(): FlattenedCommandNaming {
