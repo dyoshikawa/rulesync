@@ -768,11 +768,7 @@ function restrictedByAllToolsCategory(config: PermissionsConfig): string | undef
     .map(([pattern]) => pattern)
     .find((pattern) => {
       const lowered = pattern.toLowerCase();
-      // A Windows-style spelling (`.git\hooks\**`) is checked with `/` too.
-      // Reading a `\` escape as a separator only adds patterns that count as
-      // restricting `.git`, which keeps the decision on the safe side.
-      const spellings = new Set([lowered, lowered.replaceAll("\\", "/")]);
-      return [...spellings].some((spelling) => {
+      return carveOutCheckSpellings(lowered).some((spelling) => {
         if (namesGitDirectory(spelling)) return true;
         const matches = createShadowingRestrictionsTest([
           { pattern: spelling.replace(/^\.?\//, ""), fromAllToolsCategory: true },
@@ -780,6 +776,16 @@ function restrictedByAllToolsCategory(config: PermissionsConfig): string | undef
         return GIT_WRITTEN_PATHS.some((path) => matches(path).length > 0);
       });
     });
+}
+
+// The spellings of a restricting pattern the `.git` carve-out decision checks:
+// the pattern itself and, for a Windows-style spelling (`.git\hooks\**`), the
+// same pattern with `/` in place of every `\`. Reading a `\` escape as a
+// separator only adds patterns that count as restricting `.git`, which keeps
+// the decision on the safe side.
+function carveOutCheckSpellings(pattern: string): string[] {
+  const slashed = pattern.replaceAll("\\", "/");
+  return slashed === pattern ? [pattern] : [pattern, slashed];
 }
 
 // Whether the most specific other entry of a `:workspace_roots` table that
@@ -797,7 +803,20 @@ function isRestrictedInWorkspaceRootTable({
     if (tablePattern === pattern) {
       continue;
     }
-    readRules[tablePattern] = access === "write" ? "allow" : "deny";
+    if (access === "write") {
+      readRules[tablePattern] = "allow";
+      continue;
+    }
+    // A restrictive entry is also read with `/` separators (see
+    // carveOutCheckSpellings); a granting one is left as written, so the
+    // normalization can only add restrictions.
+    for (const spelling of carveOutCheckSpellings(tablePattern)) {
+      if (spelling === pattern) {
+        // `.git\**` = "deny" restricts the very path the carve-out names.
+        return true;
+      }
+      readRules[spelling] = "deny";
+    }
   }
   return isCoveredByReadRestriction({ pattern, readRules });
 }

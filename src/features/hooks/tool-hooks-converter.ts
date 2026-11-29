@@ -307,7 +307,8 @@ export type ToolHooksConverterConfig = {
    * When true, generate writes `projectDirVar` as `${VAR:?}`, so a POSIX shell
    * stops with an error instead of running a path under `/` when the tool
    * leaves the variable empty or unset (e.g. a Devin CLI older than the
-   * release that sets `DEVIN_PLUGIN_ROOT`). Import accepts both spellings.
+   * release that sets `DEVIN_PLUGIN_ROOT`). Import accepts both spellings;
+   * for other tools a hand-written `${VAR:?}` is imported as written.
    */
   failsClosedOnEmptyProjectDirVar?: boolean;
   /**
@@ -1672,6 +1673,7 @@ function stripCommandPrefix({
       // non-POSIX shell's words are not what the scanner understands.
       firstWordOnly:
         isExecFormHook({ args, converterConfig }) || !runsInPosixShell({ shell, converterConfig }),
+      acceptsFailClosedForm: converterConfig.failsClosedOnEmptyProjectDirVar ?? false,
     });
     stripped = result.command;
     // A tool that never anchors commands runs them from the project root, so

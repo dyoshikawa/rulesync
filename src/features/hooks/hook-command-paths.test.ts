@@ -227,6 +227,14 @@ describe("anchorDotPaths", () => {
 });
 
 describe("stripProjectDirVariable", () => {
+  it("should keep the fail-closed ${VAR:?} form unless the tool writes it", () => {
+    const command = '"${CLAUDE_PROJECT_DIR:?}"/x.sh && node ${CLAUDE_PROJECT_DIR:?}/y.js';
+    expect(strip(command)).toBe(command);
+    expect(
+      stripProjectDirVariable({ command, projectDirVar: VAR, acceptsFailClosedForm: true }),
+    ).toBe("./x.sh && node ./y.js");
+  });
+
   it.each([
     [`python3 "${VAR}/x.py"`, 'python3 "./x.py"'],
     [`node "${VAR}"/'b c.js'`, "node './b c.js'"],

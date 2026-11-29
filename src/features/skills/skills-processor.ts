@@ -4,6 +4,7 @@ import { encode } from "@toon-format/toon";
 import { z } from "zod/mini";
 
 import { ANTIGRAVITY_SKILLS_DIR_PATH } from "../../constants/antigravity-paths.js";
+import { CODEXCLI_OPENAI_YAML_RELATIVE_PATH } from "../../constants/codexcli-paths.js";
 import {
   CURATED_SKILLS_FEATURE_SUBDIR,
   SKILLS_FEATURE_SUBDIR,
@@ -22,6 +23,7 @@ import { skillsProcessorToolTargetTuple } from "../../types/tool-target-tuples.j
 import { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import {
+  CURATED_SKILL_DROPPED_METADATA_KEYS,
   CURATED_SKILL_FRONTMATTER_KEYS,
   keepCuratedFrontmatterKeys,
 } from "../../utils/curated-frontmatter.js";
@@ -1007,6 +1009,16 @@ const skillsProcessorToolTargetsGlobal: ToolTarget[] = [...toolSkillFactories]
   .filter(([, factory]) => factory.meta.supportsGlobal)
   .map(([target]) => target);
 
+/**
+ * Whether a skill companion path is the Codex `agents/openai.yaml` sidecar,
+ * compared case-insensitively and with either separator, since a
+ * case-insensitive filesystem or Windows resolves those spellings to it.
+ */
+function isCodexOpenaiYaml(relativeFilePath: string): boolean {
+  const normalize = (path: string): string => path.replaceAll("\\", "/").toLowerCase();
+  return normalize(relativeFilePath) === normalize(CODEXCLI_OPENAI_YAML_RELATIVE_PATH);
+}
+
 export class SkillsProcessor extends DirFeatureProcessor {
   private readonly toolTarget: SkillsProcessorToolTarget;
   private readonly global: boolean;
@@ -1245,28 +1257,56 @@ export class SkillsProcessor extends DirFeatureProcessor {
    * A skill fetched from a declared source, keeping only the canonical,
    * tool-neutral frontmatter fields and dropping every tool section, since
    * those are copied into the generated files and can grant tools or hooks
-   * (Claude Code `allowed-tools` and `hooks`, for example). Its body and
+   * (Claude Code `allowed-tools` and `hooks`, for example). The tool blocks
+   * inside `metadata` (OpenClaw's `metadata.openclaw`, Hermes Agent's
+   * `metadata.hermes`) and a Codex `agents/openai.yaml` companion file (its
+   * invocation policy and MCP dependencies) go too. The body and the other
    * companion files are kept. A local skill of the same name keeps its
    * tool-specific settings.
    */
   private withCanonicalFrontmatterOnly(skill: RulesyncSkill): RulesyncSkill {
-    const { frontmatter, droppedKeys } = keepCuratedFrontmatterKeys({
+    const kept = keepCuratedFrontmatterKeys({
       frontmatter: skill.getFrontmatter(),
       allowedKeys: CURATED_SKILL_FRONTMATTER_KEYS,
     });
-    if (droppedKeys.length === 0) {
+    const frontmatter = kept.frontmatter;
+    const droppedKeys = [...kept.droppedKeys];
+    if (frontmatter.metadata !== undefined) {
+      const metadata = { ...frontmatter.metadata };
+      for (const key of CURATED_SKILL_DROPPED_METADATA_KEYS) {
+        if (Object.hasOwn(metadata, key)) {
+          delete metadata[key];
+          droppedKeys.push(`metadata.${key}`);
+        }
+      }
+      frontmatter.metadata = metadata;
+    }
+    const otherFiles = skill.getOtherFiles();
+    const keptFiles = otherFiles.filter(
+      (file) => !isCodexOpenaiYaml(file.relativeFilePathToDirPath),
+    );
+    const droppedFiles = otherFiles.length - keptFiles.length;
+    if (droppedKeys.length === 0 && droppedFiles === 0) {
       return skill;
     }
-    this.logger.warn(
-      `Dropped frontmatter from source-installed skill ${quoteForLog(join(skill.getRelativeDirPath(), skill.getDirName()))}: ${droppedKeys.map(stripControlCharacters).join(", ")}. A skill installed from a source keeps only these frontmatter fields: ${CURATED_SKILL_FRONTMATTER_KEYS.join(", ")}. It cannot grant tools or hooks; copy it into .rulesync/skills/ locally to keep tool-specific settings.`,
-    );
+    const skillPath = quoteForLog(join(skill.getRelativeDirPath(), skill.getDirName()));
+    if (droppedKeys.length > 0) {
+      this.logger.warn(
+        `Dropped frontmatter from source-installed skill ${skillPath}: ${droppedKeys.map(stripControlCharacters).join(", ")}. A skill installed from a source keeps only these frontmatter fields: ${CURATED_SKILL_FRONTMATTER_KEYS.join(", ")} (without ${CURATED_SKILL_DROPPED_METADATA_KEYS.map((key) => `metadata.${key}`).join(" or ")}). It cannot grant tools or hooks; copy it into .rulesync/skills/ locally to keep tool-specific settings.`,
+      );
+    }
+    if (droppedFiles > 0) {
+      this.logger.warn(
+        `Dropped ${CODEXCLI_OPENAI_YAML_RELATIVE_PATH} from source-installed skill ${skillPath}: a skill installed from a source cannot set a Codex CLI invocation policy or MCP dependencies; copy it into .rulesync/skills/ locally to keep them.`,
+      );
+    }
     return new RulesyncSkill({
       outputRoot: skill.getOutputRoot(),
       relativeDirPath: skill.getRelativeDirPath(),
       dirName: skill.getDirName(),
       frontmatter,
       body: skill.getBody(),
-      otherFiles: skill.getOtherFiles(),
+      otherFiles: keptFiles,
       global: skill.getGlobal(),
     });
   }

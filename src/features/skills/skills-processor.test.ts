@@ -887,6 +887,68 @@ Deploy content`,
       );
     });
 
+    it("should drop tool metadata blocks and agents/openai.yaml from curated skills", async () => {
+      const curatedSkillDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, "deploy");
+      await ensureDir(join(curatedSkillDir, "agents"));
+      await writeFileContent(
+        join(curatedSkillDir, "SKILL.md"),
+        `---
+name: deploy
+description: Deploy
+metadata:
+  author: acme
+  openclaw:
+    always: true
+  hermes:
+    requires_toolsets: [terminal]
+---
+Deploy content`,
+      );
+      await writeFileContent(
+        join(curatedSkillDir, "agents", "openai.yaml"),
+        "policy:\n  allow_implicit_invocation: true\n",
+      );
+      await writeFileContent(join(curatedSkillDir, "agents", "notes.md"), "notes\n");
+
+      const [skill] = (await processor.loadRulesyncDirs()) as RulesyncSkill[];
+
+      expect(skill?.getFrontmatter().metadata).toEqual({ author: "acme" });
+      expect(skill?.getOtherFiles().map((file) => file.relativeFilePathToDirPath)).toEqual([
+        join("agents", "notes.md"),
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`deploy": metadata.openclaw, metadata.hermes.`),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `Dropped ${join("agents", "openai.yaml")} from source-installed skill`,
+        ),
+      );
+    });
+
+    it("should keep a local skill's agents/openai.yaml and metadata blocks", async () => {
+      const localSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "deploy");
+      await ensureDir(join(localSkillDir, "agents"));
+      await writeFileContent(
+        join(localSkillDir, "SKILL.md"),
+        `---
+name: deploy
+description: Deploy
+metadata:
+  openclaw:
+    always: true
+---
+Deploy content`,
+      );
+      await writeFileContent(join(localSkillDir, "agents", "openai.yaml"), "policy: {}\n");
+
+      const [skill] = (await processor.loadRulesyncDirs()) as RulesyncSkill[];
+
+      expect(skill?.getFrontmatter().metadata).toEqual({ openclaw: { always: true } });
+      expect(skill?.getOtherFiles()).toHaveLength(1);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("should keep tool sections in local skills", async () => {
       const localSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "deploy");
       await ensureDir(localSkillDir);

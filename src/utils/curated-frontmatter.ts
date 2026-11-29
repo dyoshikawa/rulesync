@@ -15,8 +15,10 @@ export const CURATED_SUBAGENT_FRONTMATTER_KEYS = ["targets", "name", "descriptio
 /**
  * A skill also keeps the root invocation flags (`disable-model-invocation`,
  * `user-invocable`), which only narrow when the skill is loaded, and the Agent
- * Skills packaging fields (`license`, `compatibility`, `metadata`), which are
- * informational.
+ * Skills packaging fields (`license`, `compatibility`, `metadata`). Inside
+ * `metadata`, the tool blocks listed in `CURATED_SKILL_DROPPED_METADATA_KEYS`
+ * are dropped, since they gate or install things rather than describe the
+ * skill.
  */
 export const CURATED_SKILL_FRONTMATTER_KEYS = [
   "targets",
@@ -28,6 +30,13 @@ export const CURATED_SKILL_FRONTMATTER_KEYS = [
   "compatibility",
   "metadata",
 ] as const;
+
+/**
+ * `metadata` keys a tool reads as configuration: OpenClaw's `metadata.openclaw`
+ * (`install`, `always`, `requires`, ...) and Hermes Agent's `metadata.hermes`
+ * (`requires_toolsets`, ...). A skill fetched from a source loses them.
+ */
+export const CURATED_SKILL_DROPPED_METADATA_KEYS = ["openclaw", "hermes"] as const;
 
 /**
  * Keep only `allowedKeys` of a frontmatter object. Returns a new frontmatter

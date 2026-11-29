@@ -3628,6 +3628,25 @@ command = "node"
       expect(workspaceRoots[".git/config"]).toBe("write");
     });
 
+    it.each([
+      ["a backslash '.git\\**' read deny", { read: { ".git\\**": "deny" } }],
+      ["a backslash '.git' edit deny", { edit: { ".git\\": "deny" } }],
+    ])("skips the carve-out under %s in the workspace table", async (_label, permission) => {
+      const logger = createMockLogger();
+      const codexPermissions = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission }),
+        }),
+        logger,
+      });
+      const fileContent = codexPermissions.getFileContent();
+      expect(fileContent).not.toContain('".git/**" = "write"');
+    });
+
     it("suppresses the carve-out when codexcli.git_write_rules is false", async () => {
       const rulesyncPermissions = new RulesyncPermissions({
         outputRoot: testDir,

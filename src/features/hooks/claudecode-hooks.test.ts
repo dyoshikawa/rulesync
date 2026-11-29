@@ -1269,6 +1269,30 @@ describe("ClaudecodeHooks", () => {
   });
 
   describe("toRulesyncHooks", () => {
+    it("should round-trip a hand-written fail-closed ${CLAUDE_PROJECT_DIR:?} command as written", async () => {
+      const command = '"${CLAUDE_PROJECT_DIR:?}"/scripts/guard.sh';
+      const claudecodeHooks = new ClaudecodeHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".claude",
+        relativeFilePath: "settings.json",
+        fileContent: JSON.stringify({
+          hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command }] }] },
+        }),
+        validate: false,
+      });
+
+      const imported = claudecodeHooks.toRulesyncHooks();
+      expect(imported.getJson().hooks.preToolUse?.[0]?.command).toBe(command);
+
+      const regenerated = await ClaudecodeHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: imported,
+      });
+      expect(JSON.parse(regenerated.getFileContent()).hooks.PreToolUse[0].hooks[0].command).toBe(
+        command,
+      );
+    });
+
     it.each([
       ["a newline", "Bash(git status *)\n"],
       ["a non-string value", 42],
