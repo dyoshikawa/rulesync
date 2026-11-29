@@ -188,6 +188,19 @@ describe("CodewhaleMcp", () => {
       expect(logger.info).not.toHaveBeenCalled();
     });
 
+    it("stays quiet when the project mcp.json differs only in formatting", async () => {
+      const { mcp } = await generate(false);
+      const reformatted = JSON.stringify(JSON.parse(mcp.getFileContent()), null, 4).replaceAll(
+        "\n",
+        "\r\n",
+      );
+      await writeFileContent(join(testDir, ".codewhale", "mcp.json"), reformatted);
+
+      const { logger } = await generate(false);
+
+      expect(logger.info).not.toHaveBeenCalled();
+    });
+
     it("does not remind in global mode, where no approval is needed", async () => {
       const { logger } = await generate(true);
 

@@ -674,7 +674,8 @@ function addCodexFilesystemRules({
 //   it matches, the way every `*` restriction is matched (a `*` crosses `/`),
 //   one of the concrete paths in `GIT_WRITTEN_PATHS`. Both compare
 //   case-insensitively, since `.GIT` names the same directory on macOS and
-//   Windows. A broad pattern that only overlaps
+//   Windows, and a pattern spelled with `\` separators is checked with `/`
+//   as well. A broad pattern that only overlaps
 //   `.git/**` in theory (`*.env`, `**/*.pem`, `*secret*`) matches none of them
 //   and keeps the carve-out; a command (a pattern with whitespace) names no
 //   path and is left out.
@@ -767,12 +768,24 @@ function restrictedByAllToolsCategory(config: PermissionsConfig): string | undef
     .map(([pattern]) => pattern)
     .find((pattern) => {
       const lowered = pattern.toLowerCase();
-      if (namesGitDirectory(lowered)) return true;
-      const matches = createShadowingRestrictionsTest([
-        { pattern: lowered.replace(/^\.?\//, ""), fromAllToolsCategory: true },
-      ]);
-      return GIT_WRITTEN_PATHS.some((path) => matches(path).length > 0);
+      return carveOutCheckSpellings(lowered).some((spelling) => {
+        if (namesGitDirectory(spelling)) return true;
+        const matches = createShadowingRestrictionsTest([
+          { pattern: spelling.replace(/^\.?\//, ""), fromAllToolsCategory: true },
+        ]);
+        return GIT_WRITTEN_PATHS.some((path) => matches(path).length > 0);
+      });
     });
+}
+
+// The spellings of a restricting pattern the `.git` carve-out decision checks:
+// the pattern itself and, for a Windows-style spelling (`.git\hooks\**`), the
+// same pattern with `/` in place of every `\`. Reading a `\` escape as a
+// separator only adds patterns that count as restricting `.git`, which keeps
+// the decision on the safe side.
+function carveOutCheckSpellings(pattern: string): string[] {
+  const slashed = pattern.replaceAll("\\", "/");
+  return slashed === pattern ? [pattern] : [pattern, slashed];
 }
 
 // Whether the most specific other entry of a `:workspace_roots` table that
@@ -790,7 +803,20 @@ function isRestrictedInWorkspaceRootTable({
     if (tablePattern === pattern) {
       continue;
     }
-    readRules[tablePattern] = access === "write" ? "allow" : "deny";
+    if (access === "write") {
+      readRules[tablePattern] = "allow";
+      continue;
+    }
+    // A restrictive entry is also read with `/` separators (see
+    // carveOutCheckSpellings); a granting one is left as written, so the
+    // normalization can only add restrictions.
+    for (const spelling of carveOutCheckSpellings(tablePattern)) {
+      if (spelling === pattern) {
+        // `.git\**` = "deny" restricts the very path the carve-out names.
+        return true;
+      }
+      readRules[spelling] = "deny";
+    }
   }
   return isCoveredByReadRestriction({ pattern, readRules });
 }

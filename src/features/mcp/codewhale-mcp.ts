@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { CODEWHALE_DIR, CODEWHALE_MCP_FILE_NAME } from "../../constants/codewhale-paths.js";
 import { isMcpServers, type McpServers } from "../../types/mcp.js";
+import { fileContentsEquivalent } from "../../utils/content-equivalence.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import {
@@ -389,7 +390,13 @@ export class CodewhaleMcp extends ToolMcp {
     const codewhaleConfig = { ...siblings, [serversKey]: mcpServers };
     const fileContent = JSON.stringify(codewhaleConfig, null, 2);
 
-    if (!global && existingContent?.trim() !== fileContent.trim()) {
+    // The same comparison that decides whether generate rewrites the file, so
+    // a re-indented or CRLF copy that generate leaves alone (and whose approved
+    // digest therefore still holds) is not reported as changed.
+    if (
+      !global &&
+      !fileContentsEquivalent({ filePath, expected: fileContent, existing: existingContent })
+    ) {
       logger?.info(
         `Codewhale MCP: ${join(paths.relativeDirPath, paths.relativeFilePath)} changed, so Codewhale loads none of its servers until you run /mcp review and /mcp approve <digest> again.`,
       );

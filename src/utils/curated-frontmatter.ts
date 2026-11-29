@@ -1,6 +1,6 @@
 /**
- * The frontmatter fields a command or subagent fetched from a declared source
- * keeps. Only the canonical, tool-neutral fields of the rulesync schema are
+ * The frontmatter fields a command, subagent or skill fetched from a declared
+ * source keeps. Only the canonical, tool-neutral fields of the rulesync schema are
  * listed: none of them grants tools, permissions, hooks or MCP servers.
  *
  * Every tool section (`claudecode`, `codexcli`, `kiro`, `opencode`, ...) is
@@ -12,6 +12,31 @@
  */
 export const CURATED_COMMAND_FRONTMATTER_KEYS = ["targets", "description"] as const;
 export const CURATED_SUBAGENT_FRONTMATTER_KEYS = ["targets", "name", "description"] as const;
+/**
+ * A skill also keeps the root invocation flags (`disable-model-invocation`,
+ * `user-invocable`), which only narrow when the skill is loaded, and the Agent
+ * Skills packaging fields (`license`, `compatibility`, `metadata`). Inside
+ * `metadata`, the tool blocks listed in `CURATED_SKILL_DROPPED_METADATA_KEYS`
+ * are dropped, since they gate or install things rather than describe the
+ * skill.
+ */
+export const CURATED_SKILL_FRONTMATTER_KEYS = [
+  "targets",
+  "name",
+  "description",
+  "disable-model-invocation",
+  "user-invocable",
+  "license",
+  "compatibility",
+  "metadata",
+] as const;
+
+/**
+ * `metadata` keys a tool reads as configuration: OpenClaw's `metadata.openclaw`
+ * (`install`, `always`, `requires`, ...) and Hermes Agent's `metadata.hermes`
+ * (`requires_toolsets`, ...). A skill fetched from a source loses them.
+ */
+export const CURATED_SKILL_DROPPED_METADATA_KEYS = ["openclaw", "hermes"] as const;
 
 /**
  * Keep only `allowedKeys` of a frontmatter object. Returns a new frontmatter

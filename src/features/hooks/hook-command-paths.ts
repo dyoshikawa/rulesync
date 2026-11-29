@@ -758,6 +758,7 @@ export function stripProjectDirVariable(options: {
   command: string;
   projectDirVar: string;
   firstWordOnly?: boolean;
+  acceptsFailClosedForm?: boolean;
 }): string {
   return importProjectDirVariable(options).command;
 }
@@ -770,7 +771,10 @@ export function stripProjectDirVariable(options: {
  * first word, so interpreter-prefixed commands (`python3 "$VAR/x.py"`,
  * `node $VAR/x.js`) do not leak a tool-specific variable into targets that do
  * not define it. The recognized forms, each followed by `/`, are `"$VAR"`,
- * `"${VAR}"`, `$VAR` and `${VAR}`:
+ * `"${VAR}"`, `$VAR` and `${VAR}`, plus the fail-closed `${VAR:?}` in either
+ * spelling when `acceptsFailClosedForm` is set (for a tool that writes that
+ * form itself; elsewhere a hand-written `${VAR:?}` is left as written, so it
+ * keeps failing closed):
  *
  * - a quote around the whole path is kept, so a path containing spaces stays
  *   one word (`"$VAR/my hook.sh"` becomes `"./my hook.sh"`);
@@ -799,14 +803,18 @@ export function importProjectDirVariable({
   command,
   projectDirVar,
   firstWordOnly = false,
+  acceptsFailClosedForm = false,
 }: {
   command: string;
   projectDirVar: string;
   /** Convert only a variable that starts the command. */
   firstWordOnly?: boolean;
+  /** Also convert the `${VAR:?}` spelling. */
+  acceptsFailClosedForm?: boolean;
 }): { command: string; unrestored: boolean; retained: boolean } {
   const escapedName = escapeRegExp(projectDirVar.replace(/^\$/, ""));
-  const variable = `\\$(?:${escapedName}|\\{${escapedName}\\})`;
+  const failClosed = acceptsFailClosedForm ? "(?::\\?)?" : "";
+  const variable = `\\$(?:${escapedName}|\\{${escapedName}${failClosed}\\})`;
   const pattern = new RegExp(`(?:"${variable}"/(["']?)|${variable}/)`, "g");
 
   const leading = command.length - command.trimStart().length;
