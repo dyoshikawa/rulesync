@@ -181,7 +181,7 @@ const resolveBooleanRulesOption = ({
  * Resolve the `include` rules option: the names of the rules this target
  * receives, or `undefined` when the option is unset (every rule is eligible).
  */
-const resolveRuleIncludeOption = (options?: FeatureOptions): string[] | undefined => {
+export const resolveRuleIncludeOption = (options?: FeatureOptions): string[] | undefined => {
   if (!options) return undefined;
   const parsed = z.looseObject({ include: z.optional(z.array(z.string())) }).safeParse(options);
   if (!parsed.success) {

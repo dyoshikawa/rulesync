@@ -16,7 +16,7 @@ import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
-import { RulesProcessor } from "../features/rules/rules-processor.js";
+import { resolveRuleIncludeOption, RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
 import {
   activateHermesProjectPlugins,
@@ -1397,10 +1397,11 @@ async function generateRulesCore(params: {
         continue;
       }
 
+      const featureOptions = getRulesFeatureOptions(config, toolTarget);
       const processor = createProcessor({
         toolTarget,
         outputRoot,
-        featureOptions: getRulesFeatureOptions(config, toolTarget),
+        featureOptions,
         skills,
       });
 
@@ -1422,7 +1423,11 @@ async function generateRulesCore(params: {
         sweepPlan,
         skipFilePaths: skipFilePaths.size > 0 ? skipFilePaths : undefined,
         onToolFiles: (toolFiles) => {
-          foldRootOverwriteWatch.observe({ toolTarget, toolFiles });
+          foldRootOverwriteWatch.observe({
+            toolTarget,
+            toolFiles,
+            include: resolveRuleIncludeOption(featureOptions),
+          });
           skippedRootFileCheck.observe({
             toolTarget,
             outputRoot,

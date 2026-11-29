@@ -32,7 +32,7 @@ function rootRule({
 }
 
 describe("createFoldRootOverwriteWatch", () => {
-  it("should warn when a modular target overwrites the file a fold target folded into", () => {
+  it("should warn when targets with different rule selections write the same file", () => {
     const logger = createMockLogger();
     const watch = createFoldRootOverwriteWatch({ logger });
 
@@ -41,18 +41,64 @@ describe("createFoldRootOverwriteWatch", () => {
       toolFiles: [rootRule({ Rule: CodexcliRule, content: FOLDED })],
     });
     watch.observe({
-      toolTarget: "zoocode",
-      toolFiles: [rootRule({ Rule: ZoocodeRule, content: ROOT_ONLY })],
+      toolTarget: "pi",
+      toolFiles: [rootRule({ Rule: PiRule, content: ROOT_ONLY })],
+      include: ["overview"],
     });
-    expect(logger.warn).not.toHaveBeenCalled();
-
     watch.report();
 
     expect(logger.warn).toHaveBeenCalledTimes(1);
-    const message = String(logger.warn.mock.calls[0]?.[0]);
-    expect(message).toContain("Target 'zoocode' overwrites out/AGENTS.md");
-    expect(message).toContain("list 'codexcli' after 'zoocode'");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "Targets 'codexcli' and 'pi' generate different rules for out/AGENTS.md",
+      ),
+    );
   });
+
+  it("should stay quiet when include selections produce the same file", () => {
+    const logger = createMockLogger();
+    const watch = createFoldRootOverwriteWatch({ logger });
+
+    watch.observe({
+      toolTarget: "codexcli",
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: ROOT_ONLY })],
+    });
+    watch.observe({
+      toolTarget: "pi",
+      toolFiles: [rootRule({ Rule: PiRule, content: ROOT_ONLY })],
+      include: ["overview"],
+    });
+    watch.report();
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([{ include: undefined }, { include: ["overview"] }])(
+    "should warn when a modular target overwrites folded content with include $include",
+    ({ include }) => {
+      const logger = createMockLogger();
+      const watch = createFoldRootOverwriteWatch({ logger });
+
+      watch.observe({
+        toolTarget: "codexcli",
+        toolFiles: [rootRule({ Rule: CodexcliRule, content: FOLDED })],
+      });
+      watch.observe({
+        toolTarget: "zoocode",
+        toolFiles: [rootRule({ Rule: ZoocodeRule, content: ROOT_ONLY })],
+        include,
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+
+      watch.report();
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain("Target 'zoocode' overwrites out/AGENTS.md");
+      expect(message).toContain("list 'codexcli' after 'zoocode'");
+      expect(message.includes("generate different rules")).toBe(include !== undefined);
+    },
+  );
 
   it("should stay quiet when the fold target comes last", () => {
     const logger = createMockLogger();

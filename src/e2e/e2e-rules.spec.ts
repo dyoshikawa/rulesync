@@ -1274,6 +1274,57 @@ targets: ["*"]
     expect(await fileExists(join(testDir, ".cursor", "rules", "git-safety.mdc"))).toBe(true);
   });
 
+  it("should warn when targets select different rules for a shared AGENTS.md", async () => {
+    const testDir = getTestDir();
+    const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+    await writeFileContent(
+      join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME),
+      '---\nroot: true\ntargets: ["*"]\n---\n\n# Shared root\n',
+    );
+    await writeFileContent(
+      join(rulesDir, "style.md"),
+      '---\ntargets: ["*"]\n---\n\n# Local style\n',
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        targets: {
+          codexcli: ["rules"],
+          pi: { rules: { include: ["overview"] } },
+        },
+      }),
+    );
+
+    const { stderr } = await runGenerate({
+      target: "codexcli,pi",
+      features: "rules",
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(stderr).toContain("Targets 'codexcli' and 'pi' generate different rules for AGENTS.md");
+    const content = await readFileContent(join(testDir, "AGENTS.md"));
+    expect(content).toContain("# Shared root");
+    expect(content).not.toContain("# Local style");
+
+    const checked = await runGenerate({
+      target: "codexcli,pi",
+      features: "rules",
+      check: true,
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(checked.stderr).toContain("generate different rules for AGENTS.md");
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toBe(content);
+
+    const reversed = await runGenerate({
+      target: "pi,codexcli",
+      features: "rules",
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(reversed.stderr).toContain(
+      "Targets 'pi' and 'codexcli' generate different rules for AGENTS.md. Align their rules.include selections",
+    );
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("# Local style");
+  });
+
   it("should fail generate when include names an unknown rule", async () => {
     const testDir = getTestDir();
 
