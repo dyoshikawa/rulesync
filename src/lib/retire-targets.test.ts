@@ -1,9 +1,10 @@
 import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { Config, type ConfigParams } from "../config/config.js";
+import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { ensureDir, fileExists, writeFileContent } from "../utils/file.js";
@@ -250,6 +251,44 @@ describe("generate with retireTargets", () => {
 
     expect(await fileExists(skillFile)).toBe(false);
     expect(await fileExists(unmanagedSkillFile)).toBe(true);
+  });
+
+  it("offers only the source-owned takt flat skill files to the retirement sweep with preserveUnownedSkills", async () => {
+    // Takt flattens every skill into one shared root, so the flat-file sweep is
+    // the one that handles a takt skill. That sweep itself never deletes in a
+    // root the run wrote nothing into, so what is checked here is what the
+    // ownership filter hands it: the generated `demo.md`, not `manual.md`.
+    await writeFileContent(join(testDir, ".rulesync", "skills", "demo", "SKILL.md"), SKILL);
+    await generate({
+      config: createConfig({ targets: ["takt"], features: ["skills"] }),
+      logger: createMockLogger(),
+    });
+    const knowledgeDir = join(testDir, ".takt", "facets", "knowledge");
+    const skillFile = join(knowledgeDir, "demo.md");
+    const unmanagedFile = join(knowledgeDir, "manual.md");
+    expect(await fileExists(skillFile)).toBe(true);
+    await writeFileContent(unmanagedFile, "mine");
+    const removeOrphanFlatFiles = vi.spyOn(SkillsProcessor.prototype, "removeOrphanFlatFiles");
+
+    try {
+      await generate({
+        config: createConfig({
+          targets: ["claudecode"],
+          features: ["skills"],
+          retireTargets: ["takt"],
+          preserveUnownedSkills: true,
+        }),
+        logger: createMockLogger(),
+      });
+
+      const offered = removeOrphanFlatFiles.mock.calls.flatMap(([{ existingFlatFiles }]) =>
+        existingFlatFiles.map((d) => d.getFlatFilePath()),
+      );
+      expect(offered).toEqual([skillFile]);
+      expect(await fileExists(unmanagedFile)).toBe(true);
+    } finally {
+      removeOrphanFlatFiles.mockRestore();
+    }
   });
 
   it("only retires the features of the run", async () => {

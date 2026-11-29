@@ -16,7 +16,7 @@ import { caseFoldIdentity, type FeatureProcessor } from "../types/feature-proces
 import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { fileExists } from "../utils/file.js";
-import type { Logger } from "../utils/logger.js";
+import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import type { OrphanSweepPlan } from "./orphan-sweep.js";
 
 type ProcessorParams = {
@@ -216,14 +216,23 @@ export function scheduleRetiredTargetSweeps({
           });
         } else {
           const processor = spec.create(params, config);
+          // Only skills are a directory feature, so the skills option is the
+          // one that applies here. The ownership listing converts the sources
+          // for the retired tool, which would repeat every conversion warning
+          // (a skipped skill, say) for a tool the run is removing, so it runs
+          // on a processor of its own with a silent logger.
+          const ownershipProcessor = config.getPreserveUnownedSkills()
+            ? spec.create(
+                { ...params, logger: new ConsoleLogger({ verbose: false, silent: true }) },
+                config,
+              )
+            : undefined;
           featurePlan.defer({
             sweep: () =>
               sweepDirs({
                 processor,
                 sweepPlan,
-                // Only skills are a directory feature, so the skills option is
-                // the one that applies here.
-                preserveUnowned: config.getPreserveUnownedSkills(),
+                ownershipProcessor,
               }),
             reportDeleted: () => processor.getRemovedPaths(),
           });
@@ -262,17 +271,18 @@ async function sweepFiles({
 async function sweepDirs({
   processor,
   sweepPlan,
-  preserveUnowned,
+  ownershipProcessor,
 }: {
   processor: DirFeatureProcessor;
   sweepPlan: OrphanSweepPlan;
-  preserveUnowned: boolean;
+  /** Set only with `preserveUnownedSkills`; lists what the sources own. */
+  ownershipProcessor: DirFeatureProcessor | undefined;
 }): Promise<boolean> {
   // With `preserveUnownedSkills`, retirement removes only the skills the
   // current sources would generate for the retired target: those are the only
   // ones known to be Rulesync's. Anything else in its skills directory may
   // belong to another installer and is left in place.
-  const isOwned = preserveUnowned ? await loadSourceOwnedPaths(processor) : undefined;
+  const isOwned = ownershipProcessor ? await loadSourceOwnedPaths(ownershipProcessor) : undefined;
   const removedDirs = await processor.removeOrphanAiDirs(
     (
       await sweepPlan.rejectClaimed({
