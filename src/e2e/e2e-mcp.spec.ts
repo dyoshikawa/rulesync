@@ -15,7 +15,14 @@ import { warpcliConfigDir } from "../constants/warp-paths.js";
 import { getZedGlobalDir } from "../constants/zed-paths.js";
 import { zeroGlobalConfigDir } from "../constants/zero-paths.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
-import { fileExists, readFileContent, removeFile, writeFileContent } from "../utils/file.js";
+import { withAdvisoryLock } from "../utils/advisory-lock.js";
+import {
+  fileExists,
+  readFileContent,
+  removeFile,
+  writeFileContent,
+  writeFileContentAtomic,
+} from "../utils/file.js";
 import { getHermesagentGlobalDir } from "../utils/hermesagent.js";
 import { parseJson5 } from "../utils/json5.js";
 import {
@@ -1849,6 +1856,67 @@ describe("E2E: mcp (global mode)", () => {
     expect(generatedContent).toContain("root-server");
     expect(generatedContent).not.toContain("non-root-server");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "should wait for Muse Code's .settings.json.lock and preserve concurrent updates (global)",
+    async () => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
+      const settingsPath = join(homeDir, ".config", "muse", "settings.json");
+      const lockPath = join(homeDir, ".config", "muse", ".settings.json.lock");
+      await writeFileContent(
+        settingsPath,
+        JSON.stringify({ schema_version: 1, contributor_mode_enabled: false }),
+      );
+      await writeFileContent(
+        join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+        JSON.stringify({
+          root: true,
+          mcpServers: { example: { type: "stdio", command: "echo", args: ["hi"] } },
+        }),
+      );
+
+      let generateFinished = false;
+      let generatePromise: Promise<unknown> | undefined;
+      try {
+        await withAdvisoryLock({
+          lockPath,
+          action: async () => {
+            generatePromise = runGenerate({
+              target: "musecode",
+              features: "mcp",
+              global: true,
+              env: { HOME_DIR: homeDir },
+            }).then((result) => {
+              generateFinished = true;
+              return result;
+            });
+            generatePromise.catch(() => {});
+            // Hold longer than cold `tsx` startup so the child reaches `.settings.json.lock`.
+            await setTimeout(1_500);
+            expect(generateFinished).toBe(false);
+            expect(JSON.parse(await readFileContent(settingsPath))).toEqual({
+              schema_version: 1,
+              contributor_mode_enabled: false,
+            });
+            await writeFileContentAtomic(
+              settingsPath,
+              JSON.stringify({ schema_version: 1, contributor_mode_enabled: true }),
+            );
+          },
+        });
+        await generatePromise;
+        expect(generateFinished).toBe(true);
+        expect(JSON.parse(await readFileContent(settingsPath))).toEqual({
+          schema_version: 1,
+          contributor_mode_enabled: true,
+          mcp_servers: { example: { transport: "stdio", command: "echo", args: ["hi"] } },
+        });
+      } finally {
+        await generatePromise?.catch(() => {});
+      }
+    },
+  );
 });
 
 function toTable(value: unknown): Record<string, unknown> {

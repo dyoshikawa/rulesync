@@ -2,6 +2,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import { diffSharedConfigOwnedKeys } from "../features/shared/shared-config-gateway.js";
 import type { KeyOperation } from "../lib/orphan-sweep.js";
+import { withAdvisoryLock } from "../utils/advisory-lock.js";
 import { fileContentIsEmptyPayload, fileContentsEquivalent } from "../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
@@ -18,6 +19,7 @@ import {
   removeFile,
   removeFileWithoutFollowingSymlinks,
   writeFileContent,
+  writeFileContentAtomic,
   writeLandingPath,
 } from "../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
@@ -80,21 +82,77 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
    * Returns the count and paths of files written.
    */
   async writeAiFiles(aiFiles: AiFile[]): Promise<WriteResult> {
+    return this.writeAiFilesBatch({ aiFiles, locked: false });
+  }
+
+  private async preflightAiFileWrite(params: {
+    aiFile: AiFile;
+    filePath: string;
+    locked: boolean;
+  }): Promise<
+    | { action: "skip" }
+    | { action: "done"; result: WriteResult }
+    | { action: "write"; atomic: boolean }
+  > {
+    const { aiFile, filePath, locked } = params;
+    const advisoryLockPath = aiFile.getAdvisoryLockPath?.();
+    if (locked) return { action: "write", atomic: advisoryLockPath !== undefined };
+    const rootPath = aiFile.getOutputRoot();
+    const targetPaths = advisoryLockPath === undefined ? [filePath] : [filePath, advisoryLockPath];
+    if (await refusesAnyWriteOutsideRoot({ logger: this.logger, rootPath, targetPaths })) {
+      return { action: "skip" };
+    }
+    if (!this.dryRun && advisoryLockPath !== undefined) {
+      await warnIfWriteFollowsLink({ logger: this.logger, rootPath, targetPath: advisoryLockPath });
+      const result = await withAdvisoryLock({
+        lockPath: advisoryLockPath,
+        logger: this.logger,
+        action: () => this.writeAiFilesBatch({ aiFiles: [aiFile], locked: true }),
+      });
+      return { action: "done", result };
+    }
+    return { action: "write", atomic: false };
+  }
+
+  private async commitAiFileContent(params: {
+    filePath: string;
+    content: string;
+    fileMode: number | undefined;
+    atomic: boolean;
+  }): Promise<void> {
+    if (this.dryRun) {
+      this.logger.info(`[DRY RUN] Would write: ${stripControlCharacters(params.filePath)}`);
+      return;
+    }
+    await (params.atomic ? writeFileContentAtomic : writeFileContent)(
+      params.filePath,
+      params.content,
+    );
+    if (params.fileMode !== undefined) await applyFileMode(params.filePath, params.fileMode);
+  }
+
+  private async writeAiFilesBatch(params: {
+    aiFiles: AiFile[];
+    locked: boolean;
+  }): Promise<WriteResult> {
     let changedCount = 0;
     const changedPaths: string[] = [];
     const keyOperations: KeyOperation[] = [];
-    for (const aiFile of aiFiles) {
+    for (const aiFile of params.aiFiles) {
       const filePath = aiFile.getFilePath();
 
-      // `getFilePath` judges the path as spelled; the link check happens
-      // before anything is read or written.
-      if (
-        await refusesWriteOutsideRoot({
-          logger: this.logger,
-          rootPath: aiFile.getOutputRoot(),
-          targetPath: filePath,
-        })
-      ) {
+      // `getFilePath` judges the path as spelled; the link check (and advisory
+      // lock acquisition when configured) happens before reading or writing.
+      const preflight = await this.preflightAiFileWrite({
+        aiFile,
+        filePath,
+        locked: params.locked,
+      });
+      if (preflight.action === "skip") continue;
+      if (preflight.action === "done") {
+        changedCount += preflight.result.count;
+        changedPaths.push(...preflight.result.paths);
+        keyOperations.push(...(preflight.result.keyOperations ?? []));
         continue;
       }
 
@@ -163,14 +221,12 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         rootPath: aiFile.getOutputRoot(),
         targetPath: filePath,
       });
-      if (this.dryRun) {
-        this.logger.info(`[DRY RUN] Would write: ${stripControlCharacters(filePath)}`);
-      } else {
-        await writeFileContent(filePath, contentWithNewline);
-        if (fileMode !== undefined) {
-          await applyFileMode(filePath, fileMode);
-        }
-      }
+      await this.commitAiFileContent({
+        filePath,
+        content: contentWithNewline,
+        fileMode,
+        atomic: preflight.atomic,
+      });
       changedCount++;
       const relativePath = aiFile.getRelativePathFromCwd();
       changedPaths.push(relativePath);
