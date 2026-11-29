@@ -79,6 +79,7 @@ describe("importFromTool", () => {
     getOutputRoots: ReturnType<typeof vi.fn>;
     getFeatures: ReturnType<typeof vi.fn>;
     getFeatureOptions: ReturnType<typeof vi.fn>;
+    getConfigFileFeatureOptions: ReturnType<typeof vi.fn>;
     getGlobal: ReturnType<typeof vi.fn>;
     getInputRoots: ReturnType<typeof vi.fn>;
     getDeriveSubprojectPathFromGlobs: ReturnType<typeof vi.fn>;
@@ -92,6 +93,7 @@ describe("importFromTool", () => {
       getOutputRoots: vi.fn().mockReturnValue(["."]),
       getFeatures: vi.fn().mockReturnValue(["rules"]),
       getFeatureOptions: vi.fn().mockReturnValue(undefined),
+      getConfigFileFeatureOptions: vi.fn().mockReturnValue(undefined),
       getGlobal: vi.fn().mockReturnValue(false),
       getInputRoots: vi.fn().mockReturnValue(["."]),
       getDeriveSubprojectPathFromGlobs: vi.fn().mockReturnValue(false),

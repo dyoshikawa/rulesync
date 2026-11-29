@@ -153,6 +153,13 @@ const ConfigParamsSchema = z.object({
   // Rulesync -->` / `<!-- End of Rulesync -->` and keep whatever the file holds
   // outside the fence. Off by default, which keeps the whole file rulesync's.
   preserveUnmanagedRuleContent: optional(z.boolean()),
+  // Keep skill directories rulesync did not generate this run when `delete` is
+  // on, so an output root shared with other skill installers (`~/.claude/skills/`
+  // in global mode) is not wiped. The `--delete` sweep still removes stale files
+  // inside the skill directories this run generates. Off by default: rulesync
+  // keeps no record of the skills it generated earlier, so with it on a skill
+  // removed from `.rulesync/skills/` is left behind as well.
+  preserveUnownedSkills: optional(z.boolean()),
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`
   // (`["packages/api/**/*"]` → `packages/api`) so the rule is written as
   // `packages/api/AGENTS.md` by the targets that nest. Off by default: turning
@@ -508,6 +515,7 @@ export class Config {
   private readonly simulateSkills: boolean;
   private readonly preserveUnownedHooks: boolean;
   private readonly preserveUnmanagedRuleContent: boolean;
+  private readonly preserveUnownedSkills: boolean;
   private readonly deriveSubprojectPathFromGlobs: boolean;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
   private readonly language: Language | undefined;
@@ -550,6 +558,7 @@ export class Config {
     simulateSkills,
     preserveUnownedHooks,
     preserveUnmanagedRuleContent,
+    preserveUnownedSkills,
     deriveSubprojectPathFromGlobs,
     flattenedCommandNaming,
     language,
@@ -620,6 +629,9 @@ export class Config {
     this.preserveUnownedHooks = preserveUnownedHooks ?? false;
     // `=== true` rather than `?? false` keeps the constructor under the complexity limit.
     this.preserveUnmanagedRuleContent = preserveUnmanagedRuleContent === true;
+    // `=== true` rather than `?? false`: same result, and it keeps the
+    // constructor under the lint complexity limit.
+    this.preserveUnownedSkills = preserveUnownedSkills === true;
     this.deriveSubprojectPathFromGlobs = deriveSubprojectPathFromGlobs ?? false;
     this.flattenedCommandNaming = flattenedCommandNaming ?? "basename";
     this.language = language;
@@ -1055,6 +1067,10 @@ export class Config {
     return this.preserveUnmanagedRuleContent;
   }
 
+  public getPreserveUnownedSkills(): boolean {
+    return this.preserveUnownedSkills;
+  }
+
   public getFlattenedCommandNaming(): FlattenedCommandNaming {
     return this.flattenedCommandNaming;
   }
@@ -1130,4 +1146,27 @@ export class Config {
   public isPreviewMode(): boolean {
     return this.dryRun || this.check;
   }
+}
+
+/**
+ * The `rules` options for `target` in a run, with the `include` rule selection
+ * always read from the configuration file. `--targets` replaces the object
+ * form of `targets`, and with it every per-target option, but a target that
+ * selects its rules there must not receive every rule just because it was
+ * picked with `--targets`: that would write the rules the user deliberately
+ * kept away from it.
+ */
+export function getRulesFeatureOptions(
+  config: Pick<Config, "getFeatureOptions" | "getConfigFileFeatureOptions">,
+  target: ToolTarget,
+): FeatureOptions | undefined {
+  const options = config.getFeatureOptions(target, "rules");
+  if (options !== undefined && "include" in options) {
+    return options;
+  }
+  const configFileOptions = config.getConfigFileFeatureOptions(target, "rules");
+  if (configFileOptions === undefined || !("include" in configFileOptions)) {
+    return options;
+  }
+  return { ...options, include: configFileOptions.include };
 }

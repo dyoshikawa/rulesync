@@ -69,6 +69,7 @@ const getDefaults = (): ConfigDefaults => ({
   simulateSkills: false,
   preserveUnownedHooks: false,
   preserveUnmanagedRuleContent: false,
+  preserveUnownedSkills: false,
   deriveSubprojectPathFromGlobs: false,
   flattenedCommandNaming: "basename",
   gitignoreTargetsOnly: true,
@@ -652,6 +653,13 @@ export class ConfigResolver {
         cli: undefined,
         file: configByFile.preserveUnmanagedRuleContent,
         fallback: getDefaults().preserveUnmanagedRuleContent,
+      }),
+      // Config-file only, for the same reason: which skill directories are
+      // someone else's is a property of the output root, not of a single run.
+      preserveUnownedSkills: pick({
+        cli: undefined,
+        file: configByFile.preserveUnownedSkills,
+        fallback: getDefaults().preserveUnownedSkills,
       }),
       deriveSubprojectPathFromGlobs: pick({
         cli: deriveSubprojectPathFromGlobs,

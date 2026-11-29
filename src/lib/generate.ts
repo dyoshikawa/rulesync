@@ -2,7 +2,7 @@ import { basename, dirname, extname, join } from "node:path";
 
 import { intersection } from "es-toolkit";
 
-import { Config } from "../config/config.js";
+import { Config, getRulesFeatureOptions } from "../config/config.js";
 import { AGENTSMD_RULE_FILE_NAME } from "../constants/agentsmd-paths.js";
 import {
   HERMESAGENT_CHECKS_PLUGIN_MANIFEST_PATH,
@@ -299,33 +299,42 @@ async function processDirFeatureGeneration(params: {
   // the run should produce, so the sweep cannot tell an orphan from a file
   // whose source it simply could not read. Leave the tree alone.
   if (config.getDelete() && !processor.hasRulesyncSourceLoadFailure()) {
+    // `preserveUnownedSkills` keeps every whole skill this run did not
+    // generate — a directory, or a flattening tool's file — because nothing
+    // records which of them an earlier run wrote: a skill another installer put
+    // in a shared root and a stale one Rulesync generated look the same. The
+    // in-directory sweep below still runs, since a directory this run
+    // generates owns its whole tree either way.
+    const preserveUnownedSkills = config.getPreserveUnownedSkills();
     sweepPlan.defer({
       sweep: async () => {
-        const existingToolDirs = await processor.loadToolDirsToDelete();
-        const orphanDirCount = await processor.removeOrphanAiDirs(
-          await sweepPlan.rejectClaimed({
-            items: existingToolDirs,
-            getPath: (d) => d.getDirPath(),
-          }),
-          toolDirs,
-        );
+        const orphanDirCount = preserveUnownedSkills
+          ? 0
+          : await processor.removeOrphanAiDirs(
+              await sweepPlan.rejectClaimed({
+                items: await processor.loadToolDirsToDelete(),
+                getPath: (d) => d.getDirPath(),
+              }),
+              toolDirs,
+            );
 
         // The other half of the sweep, for a tool that flattens into a shared
         // root: it contributes no directory of its own for the pass above to
         // remove, so the file it writes is what stands for it. Claims are
         // keyed on that same file path, registered by name just above.
-        const existingFlatFiles = await processor.loadToolFlatFilesToDelete();
-        const orphanFileCount = await processor.removeOrphanFlatFiles({
-          existingFlatFiles: await sweepPlan.rejectClaimed({
-            items: existingFlatFiles,
-            // The directory stands in for a candidate that names no file, so
-            // the key is always a real path. Nothing is lost by it: such a
-            // candidate is not deletable either way — the sweep refuses it,
-            // and a claim on the shared root drops it before that.
-            getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
-          }),
-          generatedDirs: toolDirs,
-        });
+        const orphanFileCount = preserveUnownedSkills
+          ? 0
+          : await processor.removeOrphanFlatFiles({
+              existingFlatFiles: await sweepPlan.rejectClaimed({
+                items: await processor.loadToolFlatFilesToDelete(),
+                // The directory stands in for a candidate that names no file, so
+                // the key is always a real path. Nothing is lost by it: such a
+                // candidate is not deletable either way — the sweep refuses it,
+                // and a claim on the shared root drops it before that.
+                getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
+              }),
+              generatedDirs: toolDirs,
+            });
 
         // The last of the three sweeps: the files left inside a directory this
         // run still generates. Neither sweep above looks there — one removes
@@ -1391,7 +1400,7 @@ async function generateRulesCore(params: {
       const processor = createProcessor({
         toolTarget,
         outputRoot,
-        featureOptions: config.getFeatureOptions(toolTarget, "rules"),
+        featureOptions: getRulesFeatureOptions(config, toolTarget),
         skills,
       });
 
