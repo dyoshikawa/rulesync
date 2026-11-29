@@ -9,6 +9,7 @@ import {
   RULES_FEATURE_SUBDIR,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { isWildcardSelection, normalizeRuleFilterName } from "../../lib/sources-artifacts.js";
 import {
   caseFoldIdentity,
   FeatureProcessor,
@@ -21,7 +22,7 @@ import { Language, appendLanguageBlock, stripLanguageBlock } from "../../types/l
 import { RulesyncFile } from "../../types/rulesync-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
-import { stripControlCharacters } from "../../utils/control-characters.js";
+import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import {
   addTrailingNewline,
@@ -174,6 +175,31 @@ const resolveBooleanRulesOption = ({
   }
   return parsed.data[key] ?? true;
 };
+
+/**
+ * Resolve the `include` rules option: the names of the rules this target
+ * receives, or `undefined` when the option is unset (every rule is eligible).
+ */
+const resolveRuleIncludeOption = (options?: FeatureOptions): string[] | undefined => {
+  if (!options) return undefined;
+  const parsed = z.looseObject({ include: z.optional(z.array(z.string())) }).safeParse(options);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid options for rules feature: ${parsed.error.message}. ` +
+        "`include` must be an array of rule names.",
+    );
+  }
+  return parsed.data.include;
+};
+
+/**
+ * The name the `include` rules option selects a rule by: its path under
+ * `rules/` (or `rules/.curated/`) without the `.md` extension, normalized the
+ * same way as `sources[].rules`. A rule at the top of the directory is matched
+ * by its file name alone, e.g. `git-safety` for `git-safety.md`.
+ */
+const getRuleSelectionName = (rule: RulesyncRule): string =>
+  normalizeRuleFilterName(toPosixPath(rule.getRelativeFilePath()));
 
 type RuleConversion = {
   toolRule: ToolRule;
@@ -1379,9 +1405,10 @@ As this project's AI coding tool, you must follow the additional conventions bel
    * copy (case-insensitive, matching the intra-root collision handling).
    */
   async loadRulesyncFiles(): Promise<RulesyncFile[]> {
-    const rulesyncRules = await this.loadMergedRulesyncRules();
-
     const factory = this.getFactory(this.toolTarget);
+
+    const mergedRules = await this.loadMergedRulesyncRules();
+    const rulesyncRules = this.selectIncludedRules({ rules: mergedRules, factory });
 
     const rootRules = rulesyncRules.filter((rule) => rule.getFrontmatter().root);
 
@@ -1390,7 +1417,15 @@ As this project's AI coding tool, you must follow the additional conventions bel
       factory.class.isTargetedByRulesyncRule(rule),
     );
 
-    if (targetedRootRules.length === 0 && rulesyncRules.length > 0) {
+    // Leaving the root rule out through `include` is a deliberate choice, not
+    // a missing file, so it is not reported.
+    const rootRuleLeftOutByInclude = mergedRules.some(
+      (rule) =>
+        rule.getFrontmatter().root &&
+        factory.class.isTargetedByRulesyncRule(rule) &&
+        !rulesyncRules.includes(rule),
+    );
+    if (targetedRootRules.length === 0 && rulesyncRules.length > 0 && !rootRuleLeftOutByInclude) {
       this.logger.warn(
         `No root rulesync rule file found for target '${this.toolTarget}'. Consider adding 'root: true' to one of your rule files in ${RULESYNC_RULES_RELATIVE_DIR_PATH}.`,
       );
@@ -1454,6 +1489,55 @@ As this project's AI coding tool, you must follow the additional conventions bel
       (rule) => !rule.getFrontmatter().root && factory.class.isTargetedByRulesyncRule(rule),
     );
     return [...targetedRootRules, ...nonRootRules];
+  }
+
+  /**
+   * Narrow the rules to the ones the target's `include` rules option names.
+   * The option is a pure narrowing filter: a named rule still has to target
+   * this tool through its `targets` frontmatter, which is checked afterwards
+   * as for any other rule. A name that matches no rule (local or curated) is
+   * an error, so a renamed or removed rule does not silently disappear from
+   * the target. `["*"]` selects every rule, as in `sources[].rules`.
+   */
+  private selectIncludedRules({
+    rules,
+    factory,
+    warn = true,
+  }: {
+    rules: RulesyncRule[];
+    factory: ToolRuleFactory;
+    /** Whether to warn about named rules the `targets` frontmatter excludes. */
+    warn?: boolean;
+  }): RulesyncRule[] {
+    const include = resolveRuleIncludeOption(this.featureOptions);
+    if (include === undefined) {
+      return rules;
+    }
+    const names = [...new Set(include.map(normalizeRuleFilterName))];
+    if (isWildcardSelection(names)) {
+      return rules;
+    }
+
+    const availableNames = new Set(rules.map(getRuleSelectionName));
+    const unknownNames = names.filter((name) => !availableNames.has(name));
+    if (unknownNames.length > 0) {
+      throw new Error(
+        `Unknown rule name${unknownNames.length > 1 ? "s" : ""} in the \`include\` rules option of target '${this.toolTarget}': ${unknownNames.map(quoteForLog).join(", ")}. ` +
+          `Each name must match a rule file under ${RULESYNC_RULES_RELATIVE_DIR_PATH} (including fetched rules in .curated/), without the .md extension, e.g. "git-safety" for git-safety.md.`,
+      );
+    }
+
+    const selectedNames = new Set(names);
+    const selectedRules = rules.filter((rule) => selectedNames.has(getRuleSelectionName(rule)));
+    const excludedByFrontmatter = selectedRules.filter(
+      (rule) => !factory.class.isTargetedByRulesyncRule(rule),
+    );
+    if (warn && excludedByFrontmatter.length > 0) {
+      this.logger.warn(
+        `The \`include\` rules option of target '${this.toolTarget}' names rules whose \`targets\` frontmatter excludes it, so they are not generated: ${formatRulePaths(excludedByFrontmatter)}`,
+      );
+    }
+    return selectedRules;
   }
 
   /**
@@ -1521,9 +1605,17 @@ As this project's AI coding tool, you must follow the additional conventions bel
     // Resolve placement the way generate does: Pi's non-root rules follow the
     // root rule's `pi.contextFile` (aligned silently here, since the mismatch
     // warning belongs to generate).
-    const mergedRules = this.alignRulesyncRules(await this.loadMergedRulesyncRules(), {
-      warn: false,
-    });
+    const loadedRules = await this.loadMergedRulesyncRules();
+    // Only the rules `include` selects reach the root output. An invalid or
+    // unknown name is reported by generate; a warning must not abort the
+    // import, so fall back to every rule here.
+    let includedRules = loadedRules;
+    try {
+      includedRules = this.selectIncludedRules({ rules: loadedRules, factory, warn: false });
+    } catch {
+      // Keep every rule.
+    }
+    const mergedRules = this.alignRulesyncRules(includedRules, { warn: false });
     const targetedRules = mergedRules.filter((rule) =>
       factory.class.isTargetedByRulesyncRule(rule),
     );

@@ -2,7 +2,7 @@ import { basename, dirname, extname, join } from "node:path";
 
 import { intersection } from "es-toolkit";
 
-import { Config } from "../config/config.js";
+import { Config, getRulesFeatureOptions } from "../config/config.js";
 import { AGENTSMD_RULE_FILE_NAME } from "../constants/agentsmd-paths.js";
 import {
   HERMESAGENT_CHECKS_PLUGIN_MANIFEST_PATH,
@@ -1399,7 +1399,7 @@ async function generateRulesCore(params: {
       const processor = createProcessor({
         toolTarget,
         outputRoot,
-        featureOptions: config.getFeatureOptions(toolTarget, "rules"),
+        featureOptions: getRulesFeatureOptions(config, toolTarget),
         skills,
       });
 

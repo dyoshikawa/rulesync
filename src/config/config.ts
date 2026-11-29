@@ -1134,3 +1134,26 @@ export class Config {
     return this.dryRun || this.check;
   }
 }
+
+/**
+ * The `rules` options for `target` in a run, with the `include` rule selection
+ * always read from the configuration file. `--targets` replaces the object
+ * form of `targets`, and with it every per-target option, but a target that
+ * selects its rules there must not receive every rule just because it was
+ * picked with `--targets`: that would write the rules the user deliberately
+ * kept away from it.
+ */
+export function getRulesFeatureOptions(
+  config: Pick<Config, "getFeatureOptions" | "getConfigFileFeatureOptions">,
+  target: ToolTarget,
+): FeatureOptions | undefined {
+  const options = config.getFeatureOptions(target, "rules");
+  if (options !== undefined && "include" in options) {
+    return options;
+  }
+  const configFileOptions = config.getConfigFileFeatureOptions(target, "rules");
+  if (configFileOptions === undefined || !("include" in configFileOptions)) {
+    return options;
+  }
+  return { ...options, include: configFileOptions.include };
+}

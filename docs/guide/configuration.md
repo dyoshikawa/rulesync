@@ -274,19 +274,72 @@ Priority is **more specific wins**:
 
 The current per-feature options are:
 
-| Target       | Feature  | Option                 | Values                                                                                                                           | Default       |
-| ------------ | -------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `claudecode` | `rules`  | `ruleDiscoveryMode`    | `"none"` / `"explicit"`                                                                                                          | tool default  |
-| any          | `rules`  | `includeLocalRoot`     | `true` / `false` (when `false`, `localRoot` rules are skipped for this target)                                                   | `true`        |
-| `claudecode` | `rules`  | `includeRoot`          | `true` / `false` (when `false`, project `CLAUDE.md` and `CLAUDE.local.md` are skipped; leftovers are removed only with `delete`) | `true`        |
-| `claudecode` | `ignore` | `fileMode`             | `"shared"` (settings.json) / `"local"` (settings.local.json)                                                                     | `"shared"`    |
-| `opencode`   | `mcp`    | `configShape`          | `"v1"` (flat `mcp.<name>` map with `enabled`) / `"v2"` (OpenCode V2 `mcp.servers.<name>` envelope with `disabled`)               | `"v2"`        |
-| `opencodev1` | `mcp`    | `configShape`          | `"v1"` / `"v2"` (as for `opencode`; OpenCode 1.x reads both since v1.18.24)                                                      | `"v1"`        |
-| any          | any      | `gitignoreDestination` | `"gitignore"` / `"gitattributes"` / `"gitexclude"`                                                                               | `"gitignore"` |
+| Target       | Feature  | Option                 | Values                                                                                                                                  | Default       |
+| ------------ | -------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `claudecode` | `rules`  | `ruleDiscoveryMode`    | `"none"` / `"explicit"`                                                                                                                 | tool default  |
+| any          | `rules`  | `includeLocalRoot`     | `true` / `false` (when `false`, `localRoot` rules are skipped for this target)                                                          | `true`        |
+| any          | `rules`  | `include`              | Array of rule names (when set, the target receives only the named rules; see [Selecting rules per target](#selecting-rules-per-target)) | every rule    |
+| `claudecode` | `rules`  | `includeRoot`          | `true` / `false` (when `false`, project `CLAUDE.md` and `CLAUDE.local.md` are skipped; leftovers are removed only with `delete`)        | `true`        |
+| `claudecode` | `ignore` | `fileMode`             | `"shared"` (settings.json) / `"local"` (settings.local.json)                                                                            | `"shared"`    |
+| `opencode`   | `mcp`    | `configShape`          | `"v1"` (flat `mcp.<name>` map with `enabled`) / `"v2"` (OpenCode V2 `mcp.servers.<name>` envelope with `disabled`)                      | `"v2"`        |
+| `opencodev1` | `mcp`    | `configShape`          | `"v1"` / `"v2"` (as for `opencode`; OpenCode 1.x reads both since v1.18.24)                                                             | `"v1"`        |
+| any          | any      | `gitignoreDestination` | `"gitignore"` / `"gitattributes"` / `"gitexclude"`                                                                                      | `"gitignore"` |
 
 See [`docs/reference/file-formats.md`](../reference/file-formats.md#where-ignore-patterns-are-written-per-tool)
 for the rationale behind the Claude Code default and when to switch to
 `"local"`.
+
+### Selecting rules per target
+
+The `include` option of a target's `rules` feature lists the rules that target
+receives. It covers local rules and rules fetched through
+[`sources`](./declarative-sources.md) (`.rulesync/rules/.curated/`) alike, so a
+fetched rule can be routed per tool without editing its frontmatter, which
+belongs to the upstream repository and is rewritten by the next
+`rulesync install`.
+
+```jsonc
+{
+  "targets": {
+    "claudecode": ["rules", "skills"],
+    "codexcli": ["rules", "skills"],
+    "antigravity-cli": {
+      "rules": { "include": ["git-safety", "language-and-commits", "voice-input"] },
+    },
+  },
+}
+```
+
+- **Names** are matched the same way as `sources[].rules`: the rule's file name
+  without the `.md` extension (`git-safety` for `git-safety.md`; `git-safety.md`
+  is accepted too). A rule in a subdirectory is named by its path, e.g.
+  `frontend/react` for `.rulesync/rules/frontend/react.md`. `["*"]` selects
+  every rule; `[]` selects none.
+- **An unknown name is an error.** `rulesync generate` fails when a name
+  matches no rule, so a renamed or removed rule does not silently disappear from
+  the target.
+- **It only narrows.** A named rule still has to target the tool through its
+  `targets` frontmatter; a named rule whose frontmatter excludes the target is
+  not generated, and a warning names it.
+- **The root rule is not special.** Leave the `root: true` rule out of the list
+  and the target gets no root rule file, only the named non-root rules. A
+  `localRoot: true` rule still needs a root rule, so including it without the
+  root rule fails as it would without any root rule.
+- Targets without `include` keep receiving every rule. The option works in
+  project and [global mode](./global-mode.md); in global mode the target must
+  support non-root rules globally for them to be written, as without the
+  option.
+- **It survives `--targets`.** Other per-feature options are dropped when
+  `--targets` on the command line replaces the object form of `targets`, but
+  `include` is always read from the configuration file, so
+  `rulesync generate --targets antigravity-cli` still writes only the selected
+  rules.
+- **Targets that share an output file share one selection.** When several
+  targets write the same file (for example `codexcli` and `opencode`, both
+  `AGENTS.md`), the [last target in the array wins](#target-order-and-file-conflicts),
+  so giving them different `include` lists does not give each tool its own
+  rules: the file holds the last target's selection. Use the same list (or
+  none) for targets that share a file.
 
 ## Response Language
 

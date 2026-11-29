@@ -396,6 +396,23 @@ describe("generate", () => {
       );
     });
 
+    it("should keep the config file's include selection when --targets replaces the targets", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      mockConfig.getFeatureOptions.mockReturnValue(undefined);
+      mockConfig.getConfigFileFeatureOptions.mockImplementation((target: string, feature: string) =>
+        target === "claudecode" && feature === "rules" ? { include: ["git-safety"] } : undefined,
+      );
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(RulesProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toolTarget: "claudecode",
+          featureOptions: { include: ["git-safety"] },
+        }),
+      );
+    });
+
     it("should return 0 rules when feature is not enabled", async () => {
       mockConfig.getFeatures.mockReturnValue([]);
 

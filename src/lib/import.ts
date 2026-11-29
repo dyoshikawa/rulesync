@@ -1,4 +1,4 @@
-import { Config } from "../config/config.js";
+import { Config, getRulesFeatureOptions } from "../config/config.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
@@ -212,7 +212,7 @@ async function importRulesCore(params: {
       ...baseParams,
       inputRoots: config.getInputRoots(),
       deriveSubprojectPathFromGlobs: config.getDeriveSubprojectPathFromGlobs(),
-      featureOptions: config.getFeatureOptions(tool, "rules"),
+      featureOptions: getRulesFeatureOptions(config, tool),
     });
     await duplicationCheckProcessor.warnForFoldImportDuplicationRisk();
   } catch (error) {
