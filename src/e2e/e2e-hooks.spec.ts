@@ -669,7 +669,7 @@ describe("E2E: hooks", () => {
       PreToolUse: [
         {
           matcher: "exec",
-          hooks: [{ type: "command", command: '"$DEVIN_PLUGIN_ROOT"/scripts/audit.sh' }],
+          hooks: [{ type: "command", command: '"${DEVIN_PLUGIN_ROOT:?}"/scripts/audit.sh' }],
         },
       ],
     });

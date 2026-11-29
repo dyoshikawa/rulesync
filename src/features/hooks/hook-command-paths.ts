@@ -770,7 +770,8 @@ export function stripProjectDirVariable(options: {
  * first word, so interpreter-prefixed commands (`python3 "$VAR/x.py"`,
  * `node $VAR/x.js`) do not leak a tool-specific variable into targets that do
  * not define it. The recognized forms, each followed by `/`, are `"$VAR"`,
- * `"${VAR}"`, `$VAR` and `${VAR}`:
+ * `"${VAR}"`, `$VAR` and `${VAR}`, and the fail-closed `${VAR:?}` in either
+ * spelling:
  *
  * - a quote around the whole path is kept, so a path containing spaces stays
  *   one word (`"$VAR/my hook.sh"` becomes `"./my hook.sh"`);
@@ -806,7 +807,7 @@ export function importProjectDirVariable({
   firstWordOnly?: boolean;
 }): { command: string; unrestored: boolean; retained: boolean } {
   const escapedName = escapeRegExp(projectDirVar.replace(/^\$/, ""));
-  const variable = `\\$(?:${escapedName}|\\{${escapedName}\\})`;
+  const variable = `\\$(?:${escapedName}|\\{${escapedName}(?::\\?)?\\})`;
   const pattern = new RegExp(`(?:"${variable}"/(["']?)|${variable}/)`, "g");
 
   const leading = command.length - command.trimStart().length;

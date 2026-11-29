@@ -304,6 +304,13 @@ export type ToolHooksConverterConfig = {
    */
   importedProjectDirVarAliases?: readonly string[];
   /**
+   * When true, generate writes `projectDirVar` as `${VAR:?}`, so a POSIX shell
+   * stops with an error instead of running a path under `/` when the tool
+   * leaves the variable empty or unset (e.g. a Devin CLI older than the
+   * release that sets `DEVIN_PLUGIN_ROOT`). Import accepts both spellings.
+   */
+  failsClosedOnEmptyProjectDirVar?: boolean;
+  /**
    * When true, only dot-relative commands (e.g. ./script.sh, ../script.sh, .rulesync/hooks/x.sh)
    * are prefixed with projectDirVar. Bare executable commands like `npx prettier ...` are left intact.
    */
@@ -473,6 +480,18 @@ function groupDefinitionsByMatcher({
   return byMatcher;
 }
 
+/**
+ * The project directory variable as generate writes it into a shell command:
+ * `$DEVIN_PLUGIN_ROOT` -> `${DEVIN_PLUGIN_ROOT:?}` for a tool that opts into
+ * {@link ToolHooksConverterConfig.failsClosedOnEmptyProjectDirVar}.
+ */
+function emittedProjectDirVar(converterConfig: ToolHooksConverterConfig): string {
+  const { projectDirVar } = converterConfig;
+  return converterConfig.failsClosedOnEmptyProjectDirVar
+    ? `\${${projectDirVar.replace(/^\$/, "")}:?}`
+    : projectDirVar;
+}
+
 /** `$CLAUDE_PROJECT_DIR` -> `${CLAUDE_PROJECT_DIR}`, the form the tool substitutes. */
 function bracePlaceholder(projectDirVar: string): string {
   return `\${${projectDirVar.replace(/^\$/, "")}}`;
@@ -563,7 +582,7 @@ function applyCommandPrefix({
     startsWithVariable ||
     !runsInPosixShell({ shell: def.shell, converterConfig })
       ? command
-      : anchorDotPaths({ command, projectDirVar: converterConfig.projectDirVar });
+      : anchorDotPaths({ command, projectDirVar: emittedProjectDirVar(converterConfig) });
 
   // Only the variable itself is quoted (not the whole command) so a project path
   // containing a space can't be word-split by the shell, while any trailing
@@ -582,7 +601,7 @@ function applyCommandPrefix({
     // quoting because each argument is passed through verbatim.
     return `${bracePlaceholder(converterConfig.projectDirVar)}/${stripSurroundingQuotes(relativeCommand)}`;
   }
-  return anchorInline(`"${converterConfig.projectDirVar}"/${relativeCommand}`);
+  return anchorInline(`"${emittedProjectDirVar(converterConfig)}"/${relativeCommand}`);
 }
 
 /**

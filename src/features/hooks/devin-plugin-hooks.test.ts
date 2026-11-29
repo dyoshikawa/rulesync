@@ -43,7 +43,7 @@ describe("DevinPluginHooks", () => {
       PreToolUse: [
         {
           matcher: "exec",
-          hooks: [{ type: "command", command: '"$DEVIN_PLUGIN_ROOT"/scripts/check.sh' }],
+          hooks: [{ type: "command", command: '"${DEVIN_PLUGIN_ROOT:?}"/scripts/check.sh' }],
         },
       ],
     });
@@ -77,7 +77,7 @@ describe("DevinPluginHooks", () => {
     );
 
     expect(commands).toEqual([
-      'node "$DEVIN_PLUGIN_ROOT"/scripts/format.js',
+      'node "${DEVIN_PLUGIN_ROOT:?}"/scripts/format.js',
       "npx prettier --write ./src",
     ]);
   });
@@ -99,7 +99,9 @@ describe("DevinPluginHooks", () => {
       PreToolUse: [
         {
           matcher: "exec",
-          hooks: [{ type: "command", command: '"$DEVIN_PLUGIN_ROOT"/guard.sh', fail_closed: true }],
+          hooks: [
+            { type: "command", command: '"${DEVIN_PLUGIN_ROOT:?}"/guard.sh', fail_closed: true },
+          ],
         },
       ],
     });
@@ -122,7 +124,7 @@ describe("DevinPluginHooks", () => {
       PreCompact: [
         {
           matcher: "manual",
-          hooks: [{ type: "command", command: '"$DEVIN_PLUGIN_ROOT"/scripts/pre-compact.sh' }],
+          hooks: [{ type: "command", command: '"${DEVIN_PLUGIN_ROOT:?}"/scripts/pre-compact.sh' }],
         },
       ],
     });
@@ -160,6 +162,8 @@ describe("DevinPluginHooks", () => {
               { type: "command", command: "${PLUGIN_ROOT}/scripts/d.sh" },
               { type: "command", command: '"$CLAUDE_PLUGIN_ROOT"/scripts/e.sh' },
               { type: "command", command: 'node "$DEVIN_PLUGIN_ROOT"/scripts/f.js' },
+              { type: "command", command: '"${DEVIN_PLUGIN_ROOT:?}"/scripts/g.sh' },
+              { type: "command", command: "node ${DEVIN_PLUGIN_ROOT:?}/scripts/h.js" },
             ],
           },
         ],
@@ -179,6 +183,8 @@ describe("DevinPluginHooks", () => {
       "./scripts/d.sh",
       "./scripts/e.sh",
       "node ./scripts/f.js",
+      "./scripts/g.sh",
+      "node ./scripts/h.js",
     ]);
   });
 
@@ -201,7 +207,7 @@ describe("DevinPluginHooks", () => {
     const imported = await DevinPluginHooks.fromFile({ outputRoot: testDir });
 
     expect(JSON.parse(generated.getFileContent()).PreToolUse[0].hooks[0].command).toBe(
-      '"$DEVIN_PLUGIN_ROOT"/"scripts/my hook.sh" --fast',
+      '"${DEVIN_PLUGIN_ROOT:?}"/"scripts/my hook.sh" --fast',
     );
     expect(imported.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.command).toBe(
       '"./scripts/my hook.sh" --fast',
