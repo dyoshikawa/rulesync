@@ -1697,11 +1697,18 @@ As this project's AI coding tool, you must follow the additional conventions bel
   } = {}): Promise<ToolFile[]> {
     const toolFiles = await this.loadToolFilesUnmarked({ forDeletion });
     if (forDeletion && this.preserveUnmanagedContent) {
-      // Removal looks at the content: a file carrying the fence loses only the
-      // fenced block. A file without one (every per-rule file) is removed as
-      // before, so marking every rule here is safe.
+      // Only root rule files are fenced, as on the generate side; per-rule
+      // files stay wholly rulesync's and are deleted as before. The personal
+      // local-root file is matched by name, since a deletion listing does not
+      // always flag it as a root.
+      const { localRootFileName } = this.getFactory(this.toolTarget).meta;
       for (const file of toolFiles) {
-        if (file instanceof ToolRule) {
+        if (
+          file instanceof ToolRule &&
+          (file.isRoot() ||
+            file.isLocalRoot() ||
+            (localRootFileName !== undefined && file.getRelativeFilePath() === localRootFileName))
+        ) {
           file.enableUnmanagedContentPreservation();
         }
       }

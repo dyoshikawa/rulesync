@@ -91,6 +91,18 @@ describe("generate with retireTargets", () => {
     });
     expect(await readFileContent(agentsMd)).toBe("# My note\n\n");
 
+    // Retiring again leaves the hand-written rest alone and reports no diff.
+    const again = await generate({
+      config: createConfig({
+        targets: ["cursor"],
+        retireTargets: ["agentsmd"],
+        preserveUnmanagedRuleContent: true,
+      }),
+      logger: createMockLogger(),
+    });
+    expect(again.hasDiff).toBe(false);
+    expect(await readFileContent(agentsMd)).toBe("# My note\n\n");
+
     // A file holding nothing but the fenced block is removed as before.
     await writeFileContent(
       fencedOnly,
@@ -105,6 +117,30 @@ describe("generate with retireTargets", () => {
       logger: createMockLogger(),
     });
     expect(await fileExists(fencedOnly)).toBe(false);
+  });
+
+  it("keeps the hand-written rest of a root file across repeated --delete runs under preserveUnmanagedRuleContent", async () => {
+    const claudeMd = join(testDir, "CLAUDE.md");
+    const config = createConfig({ delete: true, preserveUnmanagedRuleContent: true });
+    await generate({ config, logger: createMockLogger() });
+    await writeFileContent(claudeMd, `${await readFileContent(claudeMd)}\n# My note\n`);
+
+    // The root rule goes away: only the fenced block is removed.
+    await writeFileContent(
+      join(testDir, ".rulesync", "rules", "overview.md"),
+      '---\nroot: false\ntargets: ["*"]\n---\n# Other\n',
+    );
+    await generate({ config, logger: createMockLogger() });
+    expect(await readFileContent(claudeMd)).toBe("\n# My note\n");
+
+    // The next run, and its --check, leave the file alone.
+    const check = await generate({
+      config: createConfig({ delete: true, preserveUnmanagedRuleContent: true, check: true }),
+      logger: createMockLogger(),
+    });
+    expect(check.hasDiff).toBe(false);
+    await generate({ config, logger: createMockLogger() });
+    expect(await readFileContent(claudeMd)).toBe("\n# My note\n");
   });
 
   it("is idempotent, so an interrupted retirement can simply be rerun", async () => {

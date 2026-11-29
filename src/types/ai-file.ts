@@ -28,6 +28,12 @@ export type AiFileFromFileParams = Pick<
 > & {
   relativeDirPath?: string;
 };
+/** See {@link AiFile.composeContentAfterRemoval}. */
+export type RemovalOutcome =
+  | { action: "delete" }
+  | { action: "rewrite"; content: string }
+  | { action: "keep" };
+
 export abstract class AiFile {
   /**
    * @example "."
@@ -163,12 +169,13 @@ export abstract class AiFile {
   }
 
   /**
-   * What is left of the file once rulesync takes its own content out of it,
-   * or `null` to remove the file as a whole (the default). Only consulted
-   * when {@link keepsContentOnRemoval} is true.
+   * How removing this file treats what it holds: `delete` it as a whole (the
+   * default), `rewrite` it with rulesync's own content taken out, or `keep` it
+   * untouched because none of it is rulesync's any more. Only consulted when
+   * {@link keepsContentOnRemoval} is true.
    */
-  composeContentAfterRemoval(_params: { existingContent: string }): string | null {
-    return null;
+  composeContentAfterRemoval(_params: { existingContent: string }): RemovalOutcome {
+    return { action: "delete" };
   }
 
   /**

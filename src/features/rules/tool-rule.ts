@@ -5,7 +5,7 @@ import {
   RULESYNC_OVERVIEW_FILE_NAME,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
-import { AiFileFromFileParams, AiFileParams } from "../../types/ai-file.js";
+import { AiFileFromFileParams, AiFileParams, type RemovalOutcome } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { isTargetedByTargets, ToolTarget } from "../../types/tool-targets.js";
 import { toPosixPath } from "../../utils/file.js";
@@ -269,24 +269,28 @@ export abstract class ToolRule extends ToolFile {
   }
 
   /**
-   * Under `preserveUnmanagedRuleContent`, removing a file that carries the
-   * fence takes out only the fenced block and keeps the hand-written rest; a
-   * file with nothing else left, or without a fence (all rulesync's), is
-   * removed as a whole.
+   * Under `preserveUnmanagedRuleContent`, removing a root rule file takes out
+   * only the fenced block and keeps the hand-written rest; a file with nothing
+   * else left is deleted. A file without a fence is not rulesync's any more —
+   * the hand-written rest of an earlier removal, or a file written before the
+   * option was on — so it is left in place.
    */
   override composeContentAfterRemoval({
     existingContent,
   }: {
     existingContent: string;
-  }): string | null {
+  }): RemovalOutcome {
     if (!this.preservesUnmanagedContent) {
-      return null;
+      return { action: "delete" };
     }
     const rest = removeRuleManagedBlock(existingContent);
-    if (rest === undefined || rest.trim() === "") {
-      return null;
+    if (rest === undefined) {
+      return { action: "keep" };
     }
-    return rest;
+    if (rest.trim() === "") {
+      return { action: "delete" };
+    }
+    return { action: "rewrite", content: rest };
   }
 
   static getSettablePaths(

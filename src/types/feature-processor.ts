@@ -292,14 +292,20 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       const loggedPath = stripControlCharacters(filePath);
       if (aiFile.keepsContentOnRemoval()) {
         const existingContent = await readFileContentOrNull(filePath);
-        const rest =
-          existingContent === null ? null : aiFile.composeContentAfterRemoval({ existingContent });
-        if (rest !== null) {
+        const outcome =
+          existingContent === null
+            ? { action: "delete" as const }
+            : aiFile.composeContentAfterRemoval({ existingContent });
+        if (outcome.action === "keep") {
+          // Nothing in it is rulesync's: not a deletion, in a dry run either.
+          continue;
+        }
+        if (outcome.action === "rewrite") {
           // Only rulesync's part goes; the file stays with the rest.
           if (this.dryRun) {
             this.logger.info(`[DRY RUN] Would rewrite: ${loggedPath}`);
           } else {
-            await writeFileContent(filePath, rest);
+            await writeFileContent(filePath, outcome.content);
             this.logger.info(`Removed the generated block from: ${loggedPath}`);
           }
           this.sweepWrites.paths.push(aiFile.getRelativePathFromCwd());

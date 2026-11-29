@@ -105,7 +105,9 @@ Example:
   // When a root rule file stops being generated (the `--delete` sweep, or
   // `retireTargets`), a file carrying the fence loses only the fenced block and
   // keeps the hand-written rest; it is deleted only when nothing but
-  // whitespace is left, or when it has no fence at all.
+  // whitespace is left. A root file without a fence is no longer treated as
+  // Rulesync's and is left in place, including one written before the option
+  // was turned on: remove such a file by hand if you no longer want it.
   "preserveUnmanagedRuleContent": false,
 
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`, so a
