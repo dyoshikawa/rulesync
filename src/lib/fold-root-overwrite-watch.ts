@@ -4,14 +4,19 @@ import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ToolRule } from "../features/rules/tool-rule.js";
 import { AiFile } from "../types/ai-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
+import { fileContentsEquivalent } from "../utils/content-equivalence.js";
+import { stripControlCharacters } from "../utils/control-characters.js";
 import { toPosixPath } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
+import { isWildcardSelection, normalizeRuleFilterName } from "./sources-artifacts.js";
 
-/** One target's take on a root file, in the order the targets were processed. */
-type RootWrite = {
+/** One target's take on a rule file, in the order the targets were processed. */
+type RuleWrite = {
   target: ToolTarget;
+  root: boolean;
   folds: boolean;
   content: string;
+  selection: string | undefined;
 };
 
 /**
@@ -36,8 +41,8 @@ function displayPath({ filePath }: { filePath: string }): string {
 }
 
 /**
- * Watches for a later target overwriting a fold target's root file with
- * different content, which silently loses every non-root rule for that tool.
+ * Watches for differing rule selections writing the same file and for a
+ * later target overwriting a fold target's root file.
  *
  * Several targets write the same root file (`AGENTS.md` above all), and the
  * documented rule is that the last target in config order wins. For a target
@@ -62,33 +67,64 @@ function displayPath({ filePath }: { filePath: string }): string {
  * it is worded the same.
  */
 export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
-  observe: (params: { toolTarget: ToolTarget; toolFiles: AiFile[] }) => void;
+  observe: (params: { toolTarget: ToolTarget; toolFiles: AiFile[]; include?: string[] }) => void;
   report: () => void;
 } {
-  const writesByPath = new Map<string, RootWrite[]>();
+  const writesByPath = new Map<string, RuleWrite[]>();
   return {
-    observe: ({ toolTarget, toolFiles }) => {
+    observe: ({ toolTarget, toolFiles, include }) => {
       const folds = foldsIntoRoot({ toolTarget });
+      const names = [...new Set(include?.map(normalizeRuleFilterName))].toSorted();
+      const selection =
+        include === undefined || isWildcardSelection(names) ? undefined : JSON.stringify(names);
       for (const file of toolFiles) {
-        if (!(file instanceof ToolRule) || !file.isRoot()) {
+        if (!(file instanceof ToolRule)) {
           continue;
         }
         const path = resolve(file.getFilePath());
         const writes = writesByPath.get(path) ?? [];
-        writes.push({ target: toolTarget, folds, content: file.getFileContent() });
+        writes.push({
+          target: toolTarget,
+          root: file.isRoot(),
+          folds,
+          content: file.getFileContent(),
+          selection,
+        });
         writesByPath.set(path, writes);
       }
     },
     report: () => {
       for (const [path, writes] of writesByPath) {
-        const last = writes.at(-1);
-        if (last === undefined || last.folds) {
+        const winner = writes.at(-1);
+        if (winner === undefined) continue;
+        const other = writes.findLast(
+          (write) =>
+            write.target !== winner.target &&
+            write.selection !== winner.selection &&
+            !fileContentsEquivalent({
+              filePath: path,
+              expected: winner.content,
+              existing: write.content,
+            }),
+        );
+        if (other !== undefined) {
+          logger.warn(
+            `Targets '${other.target}' and '${winner.target}' generate different rules for ` +
+              `${stripControlCharacters(displayPath({ filePath: path }))}. The shared file uses the rules from ` +
+              `'${winner.target}', the last target in config order. Align their rules.include selections ` +
+              `or generate to separate output roots.`,
+          );
           continue;
         }
+
+        const last = writes.findLast((write) => write.root);
+        if (last === undefined || last.folds) continue;
         // The fold target whose content was on disk right before the final
         // writer replaced it. Identical content means the fold had nothing to
         // add (a root rule with no non-root siblings), so nothing is lost.
-        const fold = writes.findLast((write) => write.folds && write.content !== last.content);
+        const fold = writes.findLast(
+          (write) => write.root && write.folds && write.content !== last.content,
+        );
         if (fold === undefined) {
           continue;
         }

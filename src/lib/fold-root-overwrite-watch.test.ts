@@ -32,6 +32,48 @@ function rootRule({
 }
 
 describe("createFoldRootOverwriteWatch", () => {
+  it("should warn when targets with different rule selections write the same file", () => {
+    const logger = createMockLogger();
+    const watch = createFoldRootOverwriteWatch({ logger });
+
+    watch.observe({
+      toolTarget: "codexcli",
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: FOLDED })],
+    });
+    watch.observe({
+      toolTarget: "pi",
+      toolFiles: [rootRule({ Rule: PiRule, content: ROOT_ONLY })],
+      include: ["overview"],
+    });
+    watch.report();
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "Targets 'codexcli' and 'pi' generate different rules for out/AGENTS.md",
+      ),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("uses the rules from 'pi'"));
+  });
+
+  it("should stay quiet when include selections produce the same file", () => {
+    const logger = createMockLogger();
+    const watch = createFoldRootOverwriteWatch({ logger });
+
+    watch.observe({
+      toolTarget: "codexcli",
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: ROOT_ONLY })],
+    });
+    watch.observe({
+      toolTarget: "pi",
+      toolFiles: [rootRule({ Rule: PiRule, content: ROOT_ONLY })],
+      include: ["overview"],
+    });
+    watch.report();
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("should warn when a modular target overwrites the file a fold target folded into", () => {
     const logger = createMockLogger();
     const watch = createFoldRootOverwriteWatch({ logger });
