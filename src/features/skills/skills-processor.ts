@@ -21,6 +21,10 @@ import {
 import { skillsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
+import {
+  CURATED_SKILL_FRONTMATTER_KEYS,
+  keepCuratedFrontmatterKeys,
+} from "../../utils/curated-frontmatter.js";
 import { formatError } from "../../utils/error.js";
 import {
   assertWritablePathInsideRoot,
@@ -1221,18 +1225,50 @@ export class SkillsProcessor extends DirFeatureProcessor {
       });
 
       curatedSkills = await Promise.all(
-        nonConflicting.map((dirName) =>
-          RulesyncSkill.fromDir({
-            outputRoot: treeParent,
-            relativeDirPath: treeCuratedSkillsDirPath,
-            dirName,
-            global: this.global,
-          }),
+        nonConflicting.map(async (dirName) =>
+          this.withCanonicalFrontmatterOnly(
+            await RulesyncSkill.fromDir({
+              outputRoot: treeParent,
+              relativeDirPath: treeCuratedSkillsDirPath,
+              dirName,
+              global: this.global,
+            }),
+          ),
         ),
       );
     }
 
     return [...localSkills, ...curatedSkills];
+  }
+
+  /**
+   * A skill fetched from a declared source, keeping only the canonical,
+   * tool-neutral frontmatter fields and dropping every tool section, since
+   * those are copied into the generated files and can grant tools or hooks
+   * (Claude Code `allowed-tools` and `hooks`, for example). Its body and
+   * companion files are kept. A local skill of the same name keeps its
+   * tool-specific settings.
+   */
+  private withCanonicalFrontmatterOnly(skill: RulesyncSkill): RulesyncSkill {
+    const { frontmatter, droppedKeys } = keepCuratedFrontmatterKeys({
+      frontmatter: skill.getFrontmatter(),
+      allowedKeys: CURATED_SKILL_FRONTMATTER_KEYS,
+    });
+    if (droppedKeys.length === 0) {
+      return skill;
+    }
+    this.logger.warn(
+      `Dropped frontmatter from source-installed skill ${quoteForLog(join(skill.getRelativeDirPath(), skill.getDirName()))}: ${droppedKeys.map(stripControlCharacters).join(", ")}. A skill installed from a source keeps only these frontmatter fields: ${CURATED_SKILL_FRONTMATTER_KEYS.join(", ")}. It cannot grant tools or hooks; copy it into .rulesync/skills/ locally to keep tool-specific settings.`,
+    );
+    return new RulesyncSkill({
+      outputRoot: skill.getOutputRoot(),
+      relativeDirPath: skill.getRelativeDirPath(),
+      dirName: skill.getDirName(),
+      frontmatter,
+      body: skill.getBody(),
+      otherFiles: skill.getOtherFiles(),
+      global: skill.getGlobal(),
+    });
   }
 
   /**

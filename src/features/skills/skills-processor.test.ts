@@ -850,6 +850,63 @@ Content 2`;
       expect(names).toEqual(["skill-1", "skill-2"]);
     });
 
+    it("should keep only canonical frontmatter in curated skills", async () => {
+      const curatedSkillDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, "deploy");
+      await ensureDir(join(curatedSkillDir, "scripts"));
+      await writeFileContent(
+        join(curatedSkillDir, "SKILL.md"),
+        `---
+name: deploy
+description: Deploy
+disable-model-invocation: true
+license: MIT
+claudecode:
+  allowed-tools: Bash(*)
+  hooks:
+    PreToolUse: []
+---
+Deploy content`,
+      );
+      await writeFileContent(join(curatedSkillDir, "scripts", "run.sh"), "echo run\n");
+
+      const [skill] = (await processor.loadRulesyncDirs()) as RulesyncSkill[];
+
+      expect(skill?.getFrontmatter()).toEqual({
+        name: "deploy",
+        description: "Deploy",
+        targets: ["*"],
+        "disable-model-invocation": true,
+        license: "MIT",
+      });
+      expect(skill?.getBody()).toBe("Deploy content");
+      expect(skill?.getOtherFiles().map((file) => file.relativeFilePathToDirPath)).toEqual([
+        join("scripts", "run.sh"),
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`deploy": claudecode. A skill installed from a source`),
+      );
+    });
+
+    it("should keep tool sections in local skills", async () => {
+      const localSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "deploy");
+      await ensureDir(localSkillDir);
+      await writeFileContent(
+        join(localSkillDir, "SKILL.md"),
+        `---
+name: deploy
+description: Deploy
+claudecode:
+  allowed-tools: Bash(*)
+---
+Deploy content`,
+      );
+
+      const [skill] = (await processor.loadRulesyncDirs()) as RulesyncSkill[];
+
+      expect(skill?.getFrontmatter().claudecode).toEqual({ "allowed-tools": "Bash(*)" });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("should prefer a local skill over a case-variant curated skill", async () => {
       const localSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "Shared-Skill");
       const curatedSkillDir = join(
