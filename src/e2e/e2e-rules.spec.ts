@@ -1185,6 +1185,112 @@ globs: ["**/*.ts"]
     expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("# Project Overview");
   });
 
+  it("should generate only the rules named by include for that target", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "git-safety.md"),
+      `---
+targets: ["*"]
+---
+
+# Git Safety
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "ui.md"),
+      `---
+targets: ["*"]
+---
+
+# UI Rules
+`,
+    );
+    // A fetched rule, as `rulesync install` writes it.
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, ".curated", "voice.md"),
+      `---
+targets: ["*"]
+---
+
+# Voice Input
+`,
+    );
+    // Per-feature options live in the object form of `targets`, which the
+    // `--targets` CLI flag would replace, so the config file drives this run.
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          targets: {
+            claudecode: ["rules"],
+            cursor: { rules: { include: ["git-safety", "voice"] } },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    await execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"]);
+
+    expect(await readFileContent(join(testDir, ".cursor", "rules", "git-safety.mdc"))).toContain(
+      "# Git Safety",
+    );
+    expect(await readFileContent(join(testDir, ".cursor", "rules", "voice.mdc"))).toContain(
+      "# Voice Input",
+    );
+    expect(await fileExists(join(testDir, ".cursor", "rules", "ui.mdc"))).toBe(false);
+    expect(await fileExists(join(testDir, ".cursor", "rules", "overview.mdc"))).toBe(false);
+    // The target without the option still gets every rule.
+    expect(await readFileContent(join(testDir, ".claude", "rules", "ui.md"))).toContain(
+      "# UI Rules",
+    );
+    expect(await readFileContent(join(testDir, ".claude", "rules", "voice.md"))).toContain(
+      "# Voice Input",
+    );
+  });
+
+  it("should fail generate when include names an unknown rule", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "git-safety.md"),
+      `---
+targets: ["*"]
+---
+
+# Git Safety
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ targets: { cursor: { rules: { include: ["renamed-rule"] } } } }, null, 2),
+    );
+
+    await expect(
+      execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
+        env: { ...process.env, NODE_ENV: "e2e" },
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "Unknown rule name in the `include` rules option of target 'cursor'",
+      ),
+    });
+    expect(await fileExists(join(testDir, ".cursor", "rules", "git-safety.mdc"))).toBe(false);
+  });
+
   it("should fail in check mode when delete would remove an orphan rule file", async () => {
     const testDir = getTestDir();
 

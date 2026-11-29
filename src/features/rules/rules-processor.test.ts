@@ -5606,6 +5606,123 @@ targets: ["opencode", "agentsmd"]
     });
   });
 
+  describe("loadRulesyncFiles with the include rules option", () => {
+    const writeRule = async (
+      relativePath: string,
+      { root = false, targets = ["*"] }: { root?: boolean; targets?: string[] } = {},
+      dirPath: string = RULESYNC_RULES_RELATIVE_DIR_PATH,
+    ) =>
+      writeFileContent(
+        join(testDir, dirPath, relativePath),
+        `---\nroot: ${root}\ntargets: ${JSON.stringify(targets)}\n---\n# ${relativePath}`,
+      );
+
+    const loadNames = async (
+      featureOptions: Record<string, unknown> | undefined,
+      { toolTarget = "claudecode", global = false } = {} as {
+        toolTarget?: RulesProcessorToolTarget;
+        global?: boolean;
+      },
+    ) => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget,
+        global,
+        featureOptions,
+      });
+      const rulesyncFiles = await processor.loadRulesyncFiles();
+      return rulesyncFiles.map((file) => file.getRelativeFilePath()).toSorted();
+    };
+
+    beforeEach(async () => {
+      await writeRule("overview.md", { root: true });
+      await writeRule("git-safety.md");
+      await writeRule("ui.md");
+      await writeRule(join("frontend", "react.md"));
+      await writeRule("curated-voice.md", {}, RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH);
+    });
+
+    it("should load every rule when include is unset", async () => {
+      expect(await loadNames(undefined)).toEqual(
+        [
+          "curated-voice.md",
+          join("frontend", "react.md"),
+          "git-safety.md",
+          "overview.md",
+          "ui.md",
+        ].toSorted(),
+      );
+    });
+
+    it("should load only the named local and curated rules", async () => {
+      expect(await loadNames({ include: ["overview", "git-safety", "curated-voice"] })).toEqual([
+        "curated-voice.md",
+        "git-safety.md",
+        "overview.md",
+      ]);
+    });
+
+    it("should accept names with the .md extension and nested paths", async () => {
+      expect(await loadNames({ include: ["git-safety.md", "frontend/react"] })).toEqual(
+        [join("frontend", "react.md"), "git-safety.md"].toSorted(),
+      );
+    });
+
+    it("should load every rule for the wildcard", async () => {
+      expect(await loadNames({ include: ["*"] })).toHaveLength(5);
+    });
+
+    it("should load no rules for an empty list", async () => {
+      expect(await loadNames({ include: [] })).toEqual([]);
+    });
+
+    it("should throw on a name that matches no rule", async () => {
+      await expect(loadNames({ include: ["git-safety", "renamed-rule"] })).rejects.toThrow(
+        /Unknown rule name in the `include` rules option of target 'claudecode': "renamed-rule"/,
+      );
+    });
+
+    it("should throw when include is not an array of strings", async () => {
+      await expect(loadNames({ include: "git-safety" })).rejects.toThrow(
+        /`include` must be an array of rule names/,
+      );
+    });
+
+    it("should keep applying the targets frontmatter and warn about a named rule it excludes", async () => {
+      await writeRule("cursor-only.md", { targets: ["cursor"] });
+      const warnSpy = vi.spyOn(logger, "warn");
+
+      expect(await loadNames({ include: ["git-safety", "cursor-only"] })).toEqual([
+        "git-safety.md",
+      ]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "names rules whose `targets` frontmatter excludes it, so they are not generated",
+        ),
+      );
+    });
+
+    it("should not warn about a missing root rule that include leaves out", async () => {
+      const warnSpy = vi.spyOn(logger, "warn");
+
+      expect(await loadNames({ include: ["git-safety"] })).toEqual(["git-safety.md"]);
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining("No root rulesync rule file found"),
+      );
+    });
+
+    it("should narrow the rules in global mode", async () => {
+      expect(
+        await loadNames({ include: ["git-safety", "curated-voice"] }, { global: true }),
+      ).toEqual(["curated-voice.md", "git-safety.md"]);
+    });
+
+    it("should leave other targets without the option unaffected", async () => {
+      expect(await loadNames(undefined, { toolTarget: "copilot" })).toHaveLength(5);
+    });
+  });
+
   describe("loadRulesyncFiles warning for missing root rule", () => {
     it("should load nested rulesync rule files", async () => {
       await ensureDir(join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "frontend"));
