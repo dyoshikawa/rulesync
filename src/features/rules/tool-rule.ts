@@ -5,11 +5,12 @@ import {
   RULESYNC_OVERVIEW_FILE_NAME,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
-import { AiFileFromFileParams, AiFileParams } from "../../types/ai-file.js";
+import { AiFileFromFileParams, AiFileParams, type RemovalOutcome } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { isTargetedByTargets, ToolTarget } from "../../types/tool-targets.js";
 import { toPosixPath } from "../../utils/file.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
+import { removeRuleManagedBlock, spliceRuleManagedBlock } from "./rule-managed-block.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
 export type ToolRuleParams = AiFileParams & {
@@ -232,6 +233,64 @@ export abstract class ToolRule extends ToolFile {
     this.localRoot = localRoot;
     this.description = description;
     this.globs = globs;
+  }
+
+  /**
+   * Whether the write phase fences the generated content and keeps what the
+   * existing file holds outside the fence (`preserveUnmanagedRuleContent`).
+   * Set by the rules processor on the root rule files it emits.
+   */
+  private preservesUnmanagedContent = false;
+
+  /** See {@link ToolRule.preservesUnmanagedContent}. */
+  enableUnmanagedContentPreservation(): void {
+    this.preservesUnmanagedContent = true;
+  }
+
+  isPreservingUnmanagedContent(): boolean {
+    return this.preservesUnmanagedContent;
+  }
+
+  override composeWrittenContent({
+    existingContent,
+    generatedContent,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string {
+    if (!this.preservesUnmanagedContent) {
+      return generatedContent;
+    }
+    return spliceRuleManagedBlock({ existingContent, generatedContent });
+  }
+
+  override keepsContentOnRemoval(): boolean {
+    return this.preservesUnmanagedContent;
+  }
+
+  /**
+   * Under `preserveUnmanagedRuleContent`, removing a root rule file takes out
+   * only the fenced block and keeps the hand-written rest; a file with nothing
+   * else left is deleted. A file without a fence is not rulesync's any more —
+   * the hand-written rest of an earlier removal, or a file written before the
+   * option was on — so it is left in place.
+   */
+  override composeContentAfterRemoval({
+    existingContent,
+  }: {
+    existingContent: string;
+  }): RemovalOutcome {
+    if (!this.preservesUnmanagedContent) {
+      return { action: "delete" };
+    }
+    const rest = removeRuleManagedBlock(existingContent);
+    if (rest === undefined) {
+      return { action: "keep" };
+    }
+    if (rest.trim() === "") {
+      return { action: "delete" };
+    }
+    return { action: "rewrite", content: rest };
   }
 
   static getSettablePaths(

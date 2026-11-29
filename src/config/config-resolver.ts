@@ -68,6 +68,7 @@ const getDefaults = (): ConfigDefaults => ({
   simulateSubagents: false,
   simulateSkills: false,
   preserveUnownedHooks: false,
+  preserveUnmanagedRuleContent: false,
   preserveUnownedSkills: false,
   deriveSubprojectPathFromGlobs: false,
   flattenedCommandNaming: "basename",
@@ -645,6 +646,13 @@ export class ConfigResolver {
         cli: undefined,
         file: configByFile.preserveUnownedHooks,
         fallback: getDefaults().preserveUnownedHooks,
+      }),
+      // Config-file only, like `preserveUnownedHooks`: whether a root rule file
+      // keeps hand-written content is a property of that file, not of a run.
+      preserveUnmanagedRuleContent: pick({
+        cli: undefined,
+        file: configByFile.preserveUnmanagedRuleContent,
+        fallback: getDefaults().preserveUnmanagedRuleContent,
       }),
       // Config-file only, for the same reason: which skill directories are
       // someone else's is a property of the output root, not of a single run.

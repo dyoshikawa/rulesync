@@ -28,6 +28,12 @@ export type AiFileFromFileParams = Pick<
 > & {
   relativeDirPath?: string;
 };
+/** See {@link AiFile.composeContentAfterRemoval}. */
+export type RemovalOutcome =
+  | { action: "delete" }
+  | { action: "rewrite"; content: string }
+  | { action: "keep" };
+
 export abstract class AiFile {
   /**
    * @example "."
@@ -135,6 +141,41 @@ export abstract class AiFile {
 
   shouldMergeExistingFileContent(): boolean {
     return false;
+  }
+
+  /**
+   * The content the write phase puts on disk, given what the file holds now
+   * (`null` when it does not exist) and the generated content (already ending
+   * in a newline). Defaults to the generated content; override for a file
+   * that keeps part of the existing content, such as a root rule file under
+   * `preserveUnmanagedRuleContent`. `generate --check` compares the same
+   * composed content, so content kept this way is never reported as drift.
+   */
+  composeWrittenContent({
+    generatedContent,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string {
+    return generatedContent;
+  }
+
+  /**
+   * Whether removing this file (the `--delete` sweep, `retireTargets`) has to
+   * look at what it holds first, through {@link composeContentAfterRemoval}.
+   */
+  keepsContentOnRemoval(): boolean {
+    return false;
+  }
+
+  /**
+   * How removing this file treats what it holds: `delete` it as a whole (the
+   * default), `rewrite` it with rulesync's own content taken out, or `keep` it
+   * untouched because none of it is rulesync's any more. Only consulted when
+   * {@link keepsContentOnRemoval} is true.
+   */
+  composeContentAfterRemoval(_params: { existingContent: string }): RemovalOutcome {
+    return { action: "delete" };
   }
 
   /**
