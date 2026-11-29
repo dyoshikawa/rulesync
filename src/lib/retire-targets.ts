@@ -54,6 +54,9 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
         simulateCommands: config.getSimulateCommands(),
         simulateSubagents: config.getSimulateSubagents(),
         simulateSkills: config.getSimulateSkills(),
+        // A root rule file with hand-written content outside the fence loses
+        // only the fenced block when the tool is retired.
+        preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
       }),
     // A legacy root such as `.claude/CLAUDE.md` is listed for deletion when the
     // primary root is absent, but it is hand-authored: Rulesync reads it and
@@ -213,6 +216,8 @@ export function scheduleRetiredTargetSweeps({
           featurePlan.defer({
             sweep: () => sweepFiles({ processor, sweepPlan, unownedPaths }),
             reportDeleted: () => processor.getRemovedPaths(),
+            // A root rule file kept for its hand-written content is rewritten.
+            reportWritten: () => processor.getSweepWrites(),
           });
         } else {
           const processor = spec.create(params, config);

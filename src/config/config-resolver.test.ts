@@ -699,6 +699,28 @@ describe("config-resolver", () => {
     });
   });
 
+  describe("preserveUnmanagedRuleContent", () => {
+    it("defaults to false and reads the value from rulesync.jsonc", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["agentsmd"] }),
+      );
+      const defaults = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(defaults.getPreserveUnmanagedRuleContent()).toBe(false);
+
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["agentsmd"], preserveUnmanagedRuleContent: true }),
+      );
+      const enabled = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(enabled.getPreserveUnmanagedRuleContent()).toBe(true);
+    });
+  });
+
   describe("local configuration (rulesync.local.jsonc)", () => {
     it("should read deriveSubprojectPathFromGlobs from rulesync.jsonc and let rulesync.local.jsonc override it", async () => {
       await writeFileContent(

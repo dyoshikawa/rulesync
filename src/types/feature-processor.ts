@@ -104,8 +104,11 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         aiFile.setFileContent(existingFileContent);
       }
 
-      const contentWithNewline = addTrailingNewline(aiFile.getFileContent());
       const existingContent = existingFileContent;
+      const contentWithNewline = aiFile.composeWrittenContent({
+        existingContent,
+        generatedContent: addTrailingNewline(aiFile.getFileContent()),
+      });
 
       // Never bring a shared, user-managed config file into existence just to
       // hold an empty payload — that is pure `git status` noise for paths
@@ -287,6 +290,29 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       // like every other untrusted string this file logs: a name carrying
       // `\x1b[2K\r` would otherwise rewrite the line and hide what was deleted.
       const loggedPath = stripControlCharacters(filePath);
+      if (aiFile.keepsContentOnRemoval()) {
+        const existingContent = await readFileContentOrNull(filePath);
+        const outcome =
+          existingContent === null
+            ? { action: "delete" as const }
+            : aiFile.composeContentAfterRemoval({ existingContent });
+        if (outcome.action === "keep") {
+          // Nothing in it is rulesync's: not a deletion, in a dry run either.
+          continue;
+        }
+        if (outcome.action === "rewrite") {
+          // Only rulesync's part goes; the file stays with the rest.
+          if (this.dryRun) {
+            this.logger.info(`[DRY RUN] Would rewrite: ${loggedPath}`);
+          } else {
+            await writeFileContent(filePath, outcome.content);
+            this.logger.info(`Removed the generated block from: ${loggedPath}`);
+          }
+          this.sweepWrites.paths.push(aiFile.getRelativePathFromCwd());
+          removedCount++;
+          continue;
+        }
+      }
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete: ${loggedPath}`);
       } else {

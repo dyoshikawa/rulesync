@@ -83,6 +83,7 @@ describe("importFromTool", () => {
     getGlobal: ReturnType<typeof vi.fn>;
     getInputRoots: ReturnType<typeof vi.fn>;
     getDeriveSubprojectPathFromGlobs: ReturnType<typeof vi.fn>;
+    getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -96,6 +97,7 @@ describe("importFromTool", () => {
       getGlobal: vi.fn().mockReturnValue(false),
       getInputRoots: vi.fn().mockReturnValue(["."]),
       getDeriveSubprojectPathFromGlobs: vi.fn().mockReturnValue(false),
+      getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
     };
 
     vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["claudecode"]);
