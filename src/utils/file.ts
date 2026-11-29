@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { constants, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import {
@@ -10,12 +11,23 @@ import {
   readdir,
   readlink,
   realpath,
+  rename,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
-import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  posix,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 
 import { kebabCase } from "es-toolkit";
 import { globbySync, isGitIgnoredSync } from "globby";
@@ -558,6 +570,59 @@ export function addTrailingNewline(content: string): string {
 export async function writeFileContent(filepath: string, content: string): Promise<void> {
   await ensureDir(dirname(filepath));
   await writeFile(filepath, content, "utf-8");
+}
+
+/**
+ * Atomically replace `filepath` via a sibling temp file and `rename`, so
+ * concurrent readers never see a truncated file. Existing symlinks atomically
+ * replace their resolved target (falling back to a direct write only for
+ * dangling links), and existing POSIX mode bits are preserved via `fh.chmod`.
+ */
+export async function writeFileContentAtomic(filepath: string, content: string): Promise<void> {
+  let targetPath = filepath;
+  let existingMode: number | undefined;
+  try {
+    let existingStats = await lstat(filepath);
+    if (existingStats.isSymbolicLink()) {
+      try {
+        targetPath = await realpath(filepath);
+        existingStats = await lstat(targetPath);
+      } catch (error) {
+        if (!isFileNotFoundError(error)) throw error;
+        await writeFileContent(filepath, content);
+        return;
+      }
+    }
+    if (process.platform !== "win32") existingMode = existingStats.mode & 0o777;
+  } catch (error) {
+    if (!isFileNotFoundError(error)) throw error;
+  }
+
+  const dir = dirname(targetPath);
+  await ensureDir(dir);
+  const tmpPath = join(
+    dir,
+    `.${basename(targetPath)}.rulesync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
+  );
+  let created = false;
+  try {
+    const fh = await open(
+      tmpPath,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+      existingMode ?? 0o666,
+    );
+    created = true;
+    try {
+      await fh.writeFile(content, "utf-8");
+      if (existingMode !== undefined) await fh.chmod(existingMode);
+    } finally {
+      await fh.close();
+    }
+    await rename(tmpPath, targetPath);
+  } catch (error) {
+    if (created) await rm(tmpPath, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 /**

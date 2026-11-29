@@ -1,12 +1,13 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   MUSECODE_GLOBAL_CONFIG_DIR_PATH,
   MUSECODE_SETTINGS_FILE_NAME,
+  MUSECODE_SETTINGS_LOCK_FILE_NAME,
   MUSECODE_SETTINGS_SCHEMA_VERSION,
 } from "../../constants/musecode-paths.js";
 import { McpServers } from "../../types/mcp.js";
-import { readFileContentOrNull } from "../../utils/file.js";
+import { addTrailingNewline, readFileContentOrNull } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -323,6 +324,37 @@ function convertFromMusecodeFormat(musecodeMcp: Record<string, unknown>): McpSer
   return result;
 }
 
+function applyMusecodeMcpPatch(params: {
+  existingContent: string;
+  convertedServers: Record<string, unknown>;
+  fileKey: string;
+  filePath: string;
+  onBothServersKeys: () => void;
+}): string {
+  const { existingContent, convertedServers, fileKey, filePath, onBothServersKeys } = params;
+  const existing = parseSharedConfigFile({ fileKey, fileContent: existingContent, filePath });
+  if (hasBothMusecodeServersKeys(existing)) onBothServersKeys();
+  return applySharedConfigPatch({
+    fileKey,
+    feature: "mcp",
+    existingContent,
+    patch: {
+      [resolveMusecodeServersKey(existing)]: convertedServers,
+      // Bootstrap `schema_version` on creation (Muse Code rejects a file without it).
+      ...(existing.schema_version === undefined && {
+        schema_version: MUSECODE_SETTINGS_SCHEMA_VERSION,
+      }),
+    },
+    filePath,
+  });
+}
+
+type MusecodeMcpParams = ToolMcpParams & {
+  pendingMcpServers?: Record<string, unknown>;
+  logger?: Logger;
+  warnedBothServersKeys?: boolean;
+};
+
 /**
  * Meta Muse Code MCP servers.
  *
@@ -337,15 +369,31 @@ function convertFromMusecodeFormat(musecodeMcp: Record<string, unknown>): McpSer
  * file is created and preserved when it already exists. Other settings keys are
  * preserved via the shared-config gateway, and the file is never deleted.
  *
+ * On POSIX, writes hold an exclusive advisory `flock(2)` on the sibling
+ * `.settings.json.lock` across re-reading, re-patching (via
+ * `composeWrittenContent`), and atomically replacing `settings.json`, matching
+ * Muse Code's own settings write protocol.
+ *
  * @see https://dev.meta.ai/docs/muse-code/configuration.md
  * @see https://dev.meta.ai/docs/muse-code/extending.md
  * @see https://dev.meta.ai/docs/muse-code/changelog
  */
 export class MusecodeMcp extends ToolMcp {
   private readonly json: Record<string, unknown>;
+  private readonly pendingMcpServers?: Record<string, unknown>;
+  private readonly logger?: Logger;
+  private warnedBothServersKeys: boolean;
 
-  constructor(params: ToolMcpParams) {
+  constructor({
+    pendingMcpServers,
+    logger,
+    warnedBothServersKeys = false,
+    ...params
+  }: MusecodeMcpParams) {
     super(params);
+    this.pendingMcpServers = pendingMcpServers;
+    this.logger = logger;
+    this.warnedBothServersKeys = warnedBothServersKeys;
     this.json = parseSharedConfigFile({
       fileKey: sharedConfigFileKey(MusecodeMcp.getSettablePaths({ global: this.global })),
       fileContent: this.fileContent ?? "",
@@ -362,6 +410,42 @@ export class MusecodeMcp extends ToolMcp {
     // tool configuration, ...), so it must never be removed wholesale;
     // clearing MCP happens via an in-place merge instead.
     return false;
+  }
+
+  override getAdvisoryLockPath(): string | undefined {
+    if (!this.global) {
+      return undefined;
+    }
+    return join(dirname(this.getFilePath()), MUSECODE_SETTINGS_LOCK_FILE_NAME);
+  }
+
+  override composeWrittenContent({
+    existingContent,
+    generatedContent,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string {
+    if (this.pendingMcpServers === undefined) {
+      return generatedContent;
+    }
+    const paths = MusecodeMcp.getSettablePaths({ global: this.global });
+    // Re-patch against the fresh on-disk content read inside `.settings.json.lock`,
+    // so updates committed by Muse Code between `fromRulesyncMcp` and write time
+    // (or while waiting for the lock) are never overwritten with a stale snapshot.
+    const patched = applyMusecodeMcpPatch({
+      existingContent: existingContent ?? "",
+      convertedServers: this.pendingMcpServers,
+      fileKey: sharedConfigFileKey(paths),
+      filePath: this.getFilePath(),
+      onBothServersKeys: () => {
+        if (!this.warnedBothServersKeys) {
+          this.warnedBothServersKeys = true;
+          warnWithFallback(this.logger, BOTH_SERVERS_KEYS_WARNING);
+        }
+      },
+    });
+    return addTrailingNewline(patched);
   }
 
   static getSettablePaths(_options?: { global?: boolean }): ToolMcpSettablePaths {
@@ -407,11 +491,6 @@ export class MusecodeMcp extends ToolMcp {
 
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? "";
-    const existing = parseSharedConfigFile({
-      fileKey: sharedConfigFileKey(paths),
-      fileContent: existingContent,
-      filePath,
-    });
 
     // `musecodeMode` is stripped by `getMcpServers()` so it cannot leak into
     // other tools' configs, so read it back off the unfiltered source JSON —
@@ -424,30 +503,28 @@ export class MusecodeMcp extends ToolMcp {
       }),
     );
     const converted = convertToMusecodeFormat(mcpServers, logger);
-    if (hasBothMusecodeServersKeys(existing)) {
-      warnWithFallback(logger, BOTH_SERVERS_KEYS_WARNING);
-    }
+    let warnedBothServersKeys = false;
+    const fileContent = applyMusecodeMcpPatch({
+      existingContent,
+      convertedServers: converted,
+      fileKey: sharedConfigFileKey(paths),
+      filePath,
+      onBothServersKeys: () => {
+        warnedBothServersKeys = true;
+        warnWithFallback(logger, BOTH_SERVERS_KEYS_WARNING);
+      },
+    });
 
     return new MusecodeMcp({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
-      fileContent: applySharedConfigPatch({
-        fileKey: sharedConfigFileKey(paths),
-        feature: "mcp",
-        existingContent,
-        patch: {
-          [resolveMusecodeServersKey(existing)]: converted,
-          // Bootstrap `schema_version` on file creation (Muse Code rejects a
-          // settings.json without it); an existing value is left untouched.
-          ...(existing.schema_version === undefined && {
-            schema_version: MUSECODE_SETTINGS_SCHEMA_VERSION,
-          }),
-        },
-        filePath,
-      }),
+      fileContent,
       validate,
       global,
+      pendingMcpServers: converted,
+      logger,
+      warnedBothServersKeys,
     });
   }
 
