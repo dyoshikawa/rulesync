@@ -107,34 +107,32 @@ export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
               existing: write.content,
             }),
         );
-        if (other !== undefined) {
-          logger.warn(
-            `Targets '${other.target}' and '${winner.target}' generate different rules for ` +
-              `${stripControlCharacters(displayPath({ filePath: path }))}. The shared file uses the rules from ` +
-              `'${winner.target}', the last target in config order. Align their rules.include selections ` +
-              `or generate to separate output roots.`,
-          );
-          continue;
-        }
-
+        const output = stripControlCharacters(displayPath({ filePath: path }));
+        const selectionWarning =
+          other === undefined
+            ? undefined
+            : `Targets '${other.target}' and '${winner.target}' generate different rules for ${output}. ` +
+              `Align their rules.include selections or generate to separate output roots.`;
         const last = writes.findLast((write) => write.root);
-        if (last === undefined || last.folds) continue;
         // The fold target whose content was on disk right before the final
         // writer replaced it. Identical content means the fold had nothing to
         // add (a root rule with no non-root siblings), so nothing is lost.
-        const fold = writes.findLast(
-          (write) => write.root && write.folds && write.content !== last.content,
-        );
-        if (fold === undefined) {
-          continue;
-        }
-        logger.warn(
-          `Target '${last.target}' overwrites ${displayPath({ filePath: path })}, the file target ` +
+        const fold =
+          last === undefined || last.folds
+            ? undefined
+            : writes.findLast(
+                (write) => write.root && write.folds && write.content !== last.content,
+              );
+        if (last !== undefined && fold !== undefined) {
+          const foldWarning =
+            `Target '${last.target}' overwrites ${output}, the file target ` +
             `'${fold.target}' folds every non-root rule into, so '${fold.target}' is left with ` +
-            `the root rule only. The last target in config order wins a shared file: list ` +
-            `'${fold.target}' after '${last.target}' to keep the folded content (see "Target ` +
-            `Order and File Conflicts" in the configuration guide).`,
-        );
+            `the root rule only. To keep the folded content, list '${fold.target}' after ` +
+            `'${last.target}' (see "Target Order and File Conflicts" in the configuration guide).`;
+          logger.warn(selectionWarning ? `${foldWarning} ${selectionWarning}` : foldWarning);
+        } else if (selectionWarning !== undefined) {
+          logger.warn(selectionWarning);
+        }
       }
     },
   };

@@ -1313,6 +1313,16 @@ targets: ["*"]
     });
     expect(checked.stderr).toContain("generate different rules for AGENTS.md");
     expect(await readFileContent(join(testDir, "AGENTS.md"))).toBe(content);
+
+    const reversed = await runGenerate({
+      target: "pi,codexcli",
+      features: "rules",
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(reversed.stderr).toContain(
+      "Targets 'pi' and 'codexcli' generate different rules for AGENTS.md. Align their rules.include selections",
+    );
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("# Local style");
   });
 
   it("should fail generate when include names an unknown rule", async () => {

@@ -53,7 +53,6 @@ describe("createFoldRootOverwriteWatch", () => {
         "Targets 'codexcli' and 'pi' generate different rules for out/AGENTS.md",
       ),
     );
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("uses the rules from 'pi'"));
   });
 
   it("should stay quiet when include selections produce the same file", () => {
@@ -74,27 +73,32 @@ describe("createFoldRootOverwriteWatch", () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  it("should warn when a modular target overwrites the file a fold target folded into", () => {
-    const logger = createMockLogger();
-    const watch = createFoldRootOverwriteWatch({ logger });
+  it.each([{ include: undefined }, { include: ["overview"] }])(
+    "should warn when a modular target overwrites folded content with include $include",
+    ({ include }) => {
+      const logger = createMockLogger();
+      const watch = createFoldRootOverwriteWatch({ logger });
 
-    watch.observe({
-      toolTarget: "codexcli",
-      toolFiles: [rootRule({ Rule: CodexcliRule, content: FOLDED })],
-    });
-    watch.observe({
-      toolTarget: "zoocode",
-      toolFiles: [rootRule({ Rule: ZoocodeRule, content: ROOT_ONLY })],
-    });
-    expect(logger.warn).not.toHaveBeenCalled();
+      watch.observe({
+        toolTarget: "codexcli",
+        toolFiles: [rootRule({ Rule: CodexcliRule, content: FOLDED })],
+      });
+      watch.observe({
+        toolTarget: "zoocode",
+        toolFiles: [rootRule({ Rule: ZoocodeRule, content: ROOT_ONLY })],
+        include,
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
 
-    watch.report();
+      watch.report();
 
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    const message = String(logger.warn.mock.calls[0]?.[0]);
-    expect(message).toContain("Target 'zoocode' overwrites out/AGENTS.md");
-    expect(message).toContain("list 'codexcli' after 'zoocode'");
-  });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain("Target 'zoocode' overwrites out/AGENTS.md");
+      expect(message).toContain("list 'codexcli' after 'zoocode'");
+      expect(message.includes("generate different rules")).toBe(include !== undefined);
+    },
+  );
 
   it("should stay quiet when the fold target comes last", () => {
     const logger = createMockLogger();
