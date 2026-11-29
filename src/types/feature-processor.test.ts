@@ -66,6 +66,7 @@ function createMockFile(
     shouldMergeExistingFileContent: () => false,
     composeWrittenContent: (params: Parameters<AiFile["composeWrittenContent"]>[0]) =>
       AiFile.prototype.composeWrittenContent.call(file, params),
+    keepsContentOnRemoval: () => false,
     shouldSkipCreationWhenPayloadEmpty: () =>
       AiFile.prototype.shouldSkipCreationWhenPayloadEmpty.call(file),
     shouldRemoveWhenPayloadEmpty: () => removeWhenEmpty,

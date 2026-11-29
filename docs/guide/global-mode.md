@@ -108,6 +108,8 @@ My hand-written note above the fence
 - The first `generate` after opting in treats a file without the markers as Rulesync's own earlier output and replaces it with the fenced body only, so move any hand edits outside the fence after that run (or `rulesync import` them into `.rulesync/rules/` first).
 - Content outside the fence is not reported by `generate --check`.
 - `rulesync import` reads only the fenced part of a file that has both markers, so hand-written content stays in the file and is not copied into `.rulesync/rules/`.
+- Marker lines quoted inside a Markdown code block do not count as the fence.
+- When a root file stops being generated (`--delete`), only the fenced block is removed; the file is deleted only when nothing else is left in it.
 - The option works the same way in project mode. See [Configuration](./configuration.md) for details.
 
 ## `delete` and shared user-scope directories

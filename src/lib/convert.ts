@@ -193,6 +193,9 @@ function buildRulesStrategy(ctx: ConvertContext) {
         // The source's language block is stripped on the way in, so the
         // destination's root file only carries one when the key is passed on.
         language: config.getLanguage(),
+        // Read only the fenced part of a source root file, and fence the
+        // destination's root file, as `import` and `generate` do.
+        preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),

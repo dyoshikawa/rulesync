@@ -19,7 +19,7 @@ Rulesync provides a JSON Schema for editor validation and autocompletion. Add th
 
 Example:
 
-```jsonc
+`````jsonc
 // rulesync.jsonc
 {
   "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/config-schema.json",
@@ -86,16 +86,26 @@ Example:
   // only what is inside; everything before and after the fence is kept byte
   // for byte, and `generate --check` does not report it as drift. A leading
   // frontmatter block Rulesync generates stays on the first line, ahead of the
-  // fence. Per-rule files in a rules directory (`.claude/rules/*.md`,
-  // `.cursor/rules/*.mdc`, ...) stay wholly Rulesync's. Applies in project and
-  // global scope; there is no CLI flag.
+  // fence, and the fence follows the file's line endings (CRLF stays CRLF).
+  // Per-rule files in a rules directory (`.claude/rules/*.md`,
+  // `.cursor/rules/*.mdc`, ...) stay wholly Rulesync's. Marker lines inside a
+  // Markdown code block (```` ``` ```` or `~~~`) are not taken for the fence,
+  // so a rule may quote them. Applies in project and global scope, and to
+  // `rulesync convert` as well; there is no CLI flag.
   //
   // A file without both markers is treated as entirely Rulesync's, since it is
   // what Rulesync wrote before the option was on: the first `generate` replaces
   // it with the fenced body only. Move hand edits outside the fence after that
   // run. Deleting either marker makes the next `generate` replace the whole
-  // file again. `rulesync import` reads only the fenced part of a file that has
-  // both markers, so hand-written content is not copied into `.rulesync/rules/`.
+  // file again. With the option on, `rulesync import` (and the source side of
+  // `rulesync convert`) reads only the fenced part of a file that has both
+  // markers, so hand-written content is not copied into `.rulesync/rules/`;
+  // with it off, the whole file is imported.
+  //
+  // When a root rule file stops being generated (the `--delete` sweep, or
+  // `retireTargets`), a file carrying the fence loses only the fenced block and
+  // keeps the hand-written rest; it is deleted only when nothing but
+  // whitespace is left, or when it has no fence at all.
   "preserveUnmanagedRuleContent": false,
 
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`, so a
@@ -150,7 +160,7 @@ Example:
   //   { "source": "org/standards", "commands": ["review"], "subagents": ["*"] },
   // ],
 }
-```
+`````
 
 ## Per-Target Features
 

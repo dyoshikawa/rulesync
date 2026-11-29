@@ -155,6 +155,23 @@ export abstract class AiFile {
   }
 
   /**
+   * Whether removing this file (the `--delete` sweep, `retireTargets`) has to
+   * look at what it holds first, through {@link composeContentAfterRemoval}.
+   */
+  keepsContentOnRemoval(): boolean {
+    return false;
+  }
+
+  /**
+   * What is left of the file once rulesync takes its own content out of it,
+   * or `null` to remove the file as a whole (the default). Only consulted
+   * when {@link keepsContentOnRemoval} is true.
+   */
+  composeContentAfterRemoval(_params: { existingContent: string }): string | null {
+    return null;
+  }
+
+  /**
    * POSIX mode to apply after writing, or `undefined` to leave the default
    * alone. Override in subclasses whose output the tool executes directly
    * (e.g. Cline's hook scripts, which are spawned by path and therefore need

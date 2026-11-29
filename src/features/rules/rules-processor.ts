@@ -267,7 +267,7 @@ const rootRelativeGlob = (...segments: Array<string | undefined>): string =>
  * the rulesync source, where the next `generate` would write it a second time
  * inside the fence. A rule without a complete fence is returned unchanged.
  */
-const withoutUnmanagedContent = (rulesyncRule: RulesyncRule): RulesyncRule => {
+const extractFencedRule = (rulesyncRule: RulesyncRule): RulesyncRule => {
   const fenced = extractRuleManagedBlock(rulesyncRule.getBody());
   if (fenced === undefined) {
     return rulesyncRule;
@@ -1188,13 +1188,13 @@ As this project's AI coding tool, you must follow the additional conventions bel
       // scoped to this tool so the personal content does not spread to other
       // tools' (possibly committed) root files on the next generate.
       if (toolRule.isLocalRoot()) {
-        return withoutUnmanagedContent(
+        return this.withoutUnmanagedContent(
           toolRule.toLocalRootRulesyncRule({ targets: [this.toolTarget] }),
         );
       }
       return this.withoutLanguageBlock({
         toolRule,
-        rulesyncRule: withoutUnmanagedContent(toolRule.toRulesyncRule()),
+        rulesyncRule: this.withoutUnmanagedContent(toolRule.toRulesyncRule()),
       });
     });
 
@@ -1225,6 +1225,14 @@ As this project's AI coding tool, you must follow the additional conventions bel
     }
 
     return rulesyncRules;
+  }
+
+  /**
+   * See {@link extractFencedRule}. Only under `preserveUnmanagedRuleContent`:
+   * without it a file that merely quotes the markers is imported whole.
+   */
+  private withoutUnmanagedContent(rulesyncRule: RulesyncRule): RulesyncRule {
+    return this.preserveUnmanagedContent ? extractFencedRule(rulesyncRule) : rulesyncRule;
   }
 
   /**
@@ -1687,6 +1695,25 @@ As this project's AI coding tool, you must follow the additional conventions bel
   }: {
     forDeletion?: boolean;
   } = {}): Promise<ToolFile[]> {
+    const toolFiles = await this.loadToolFilesUnmarked({ forDeletion });
+    if (forDeletion && this.preserveUnmanagedContent) {
+      // Removal looks at the content: a file carrying the fence loses only the
+      // fenced block. A file without one (every per-rule file) is removed as
+      // before, so marking every rule here is safe.
+      for (const file of toolFiles) {
+        if (file instanceof ToolRule) {
+          file.enableUnmanagedContentPreservation();
+        }
+      }
+    }
+    return toolFiles;
+  }
+
+  private async loadToolFilesUnmarked({
+    forDeletion,
+  }: {
+    forDeletion: boolean;
+  }): Promise<ToolFile[]> {
     try {
       const factory = this.getFactory(this.toolTarget);
       const settablePaths = factory.class.getSettablePaths({

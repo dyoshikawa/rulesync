@@ -10,7 +10,7 @@ import { ToolFile } from "../../types/tool-file.js";
 import { isTargetedByTargets, ToolTarget } from "../../types/tool-targets.js";
 import { toPosixPath } from "../../utils/file.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
-import { spliceRuleManagedBlock } from "./rule-managed-block.js";
+import { removeRuleManagedBlock, spliceRuleManagedBlock } from "./rule-managed-block.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
 export type ToolRuleParams = AiFileParams & {
@@ -262,6 +262,31 @@ export abstract class ToolRule extends ToolFile {
       return generatedContent;
     }
     return spliceRuleManagedBlock({ existingContent, generatedContent });
+  }
+
+  override keepsContentOnRemoval(): boolean {
+    return this.preservesUnmanagedContent;
+  }
+
+  /**
+   * Under `preserveUnmanagedRuleContent`, removing a file that carries the
+   * fence takes out only the fenced block and keeps the hand-written rest; a
+   * file with nothing else left, or without a fence (all rulesync's), is
+   * removed as a whole.
+   */
+  override composeContentAfterRemoval({
+    existingContent,
+  }: {
+    existingContent: string;
+  }): string | null {
+    if (!this.preservesUnmanagedContent) {
+      return null;
+    }
+    const rest = removeRuleManagedBlock(existingContent);
+    if (rest === undefined || rest.trim() === "") {
+      return null;
+    }
+    return rest;
   }
 
   static getSettablePaths(

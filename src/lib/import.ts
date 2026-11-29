@@ -194,7 +194,15 @@ async function importRulesCore(params: {
   }
 
   const outputRoot = getToolOutputRoot({ config, tool });
-  const baseParams = { outputRoot, toolTarget: tool, global, logger };
+  const baseParams = {
+    outputRoot,
+    toolTarget: tool,
+    global,
+    logger,
+    // Under `preserveUnmanagedRuleContent`, only the fenced part of a root
+    // rule file is imported; the hand-written rest stays in the file.
+    preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
+  };
   const rulesProcessor = new RulesProcessor(baseParams);
 
   const toolFiles = await rulesProcessor.loadToolFiles();

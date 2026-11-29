@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   extractRuleManagedBlock,
   hasRuleManagedBlock,
+  removeRuleManagedBlock,
   RULE_MANAGED_BLOCK_END,
   RULE_MANAGED_BLOCK_START,
   spliceRuleManagedBlock,
@@ -50,11 +51,41 @@ describe("spliceRuleManagedBlock", () => {
     ).toBe(fenced("# New\n"));
   });
 
-  it("recognizes markers on CRLF lines and an end marker without a trailing newline", () => {
+  it("recognizes markers on CRLF lines and keeps the file's CRLF line endings", () => {
     const existing = `note\r\n${RULE_MANAGED_BLOCK_START}\r\n# Old\r\n${RULE_MANAGED_BLOCK_END}`;
-    expect(spliceRuleManagedBlock({ existingContent: existing, generatedContent: "# New\n" })).toBe(
-      `note\r\n${fenced("# New\n")}`,
+    const once = spliceRuleManagedBlock({ existingContent: existing, generatedContent: "# New\n" });
+    expect(once).toBe(`note\r\n${fenced("# New\n").replaceAll("\n", "\r\n")}`);
+    expect(spliceRuleManagedBlock({ existingContent: once, generatedContent: "# New\n" })).toBe(
+      once,
     );
+  });
+
+  it("ignores markers quoted inside code blocks and stays stable across runs", () => {
+    const generatedContent = [
+      "# Rules",
+      "",
+      "```md",
+      RULE_MANAGED_BLOCK_START,
+      "example",
+      RULE_MANAGED_BLOCK_END,
+      "```",
+      "",
+      "~~~~",
+      RULE_MANAGED_BLOCK_END,
+      "~~~~",
+      "",
+    ].join("\n");
+    const first = spliceRuleManagedBlock({ existingContent: null, generatedContent });
+    const withNote = `${first}\n# My note\n`;
+    const second = spliceRuleManagedBlock({ existingContent: withNote, generatedContent });
+    expect(second).toBe(withNote);
+    expect(spliceRuleManagedBlock({ existingContent: second, generatedContent })).toBe(withNote);
+    expect(extractRuleManagedBlock(second)).toBe(generatedContent);
+  });
+
+  it("does not take markers inside a code block for a fence", () => {
+    const existing = `\`\`\`\n${fenced("# quoted\n")}\`\`\`\n`;
+    expect(hasRuleManagedBlock(existing)).toBe(false);
   });
 
   it("keeps generated frontmatter first and replaces the existing frontmatter", () => {
@@ -87,5 +118,15 @@ describe("extractRuleManagedBlock", () => {
     expect(extractRuleManagedBlock(`${RULE_MANAGED_BLOCK_START}\n# Rules\n`)).toBeUndefined();
     expect(hasRuleManagedBlock("# Rules\n")).toBe(false);
     expect(hasRuleManagedBlock(fenced("# Rules\n"))).toBe(true);
+  });
+});
+
+describe("removeRuleManagedBlock", () => {
+  it("takes out the fence and keeps the rest", () => {
+    expect(removeRuleManagedBlock(`before\n${fenced("# Rules\n")}after\n`)).toBe("before\nafter\n");
+  });
+
+  it("returns undefined without a fence", () => {
+    expect(removeRuleManagedBlock("# Rules\n")).toBeUndefined();
   });
 });

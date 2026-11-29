@@ -290,6 +290,23 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       // like every other untrusted string this file logs: a name carrying
       // `\x1b[2K\r` would otherwise rewrite the line and hide what was deleted.
       const loggedPath = stripControlCharacters(filePath);
+      if (aiFile.keepsContentOnRemoval()) {
+        const existingContent = await readFileContentOrNull(filePath);
+        const rest =
+          existingContent === null ? null : aiFile.composeContentAfterRemoval({ existingContent });
+        if (rest !== null) {
+          // Only rulesync's part goes; the file stays with the rest.
+          if (this.dryRun) {
+            this.logger.info(`[DRY RUN] Would rewrite: ${loggedPath}`);
+          } else {
+            await writeFileContent(filePath, rest);
+            this.logger.info(`Removed the generated block from: ${loggedPath}`);
+          }
+          this.sweepWrites.paths.push(aiFile.getRelativePathFromCwd());
+          removedCount++;
+          continue;
+        }
+      }
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete: ${loggedPath}`);
       } else {

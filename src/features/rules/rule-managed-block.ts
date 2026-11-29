@@ -32,26 +32,51 @@ type FencePosition = {
   endLineEnd: number;
 };
 
+// An opening Markdown code fence: three or more backticks or tildes, indented
+// by at most three spaces (CommonMark).
+const CODE_FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
+
 /**
  * Locate the first complete fence: a line that is exactly the start marker
  * (surrounding whitespace aside) followed later by a line that is exactly the
- * end marker. A start marker without an end marker is not a fence.
+ * end marker. A start marker without an end marker is not a fence. Marker
+ * lines inside a Markdown code block (```` ``` ```` or `~~~`) do not count, so
+ * a rule that quotes the markers in an example is not mistaken for a fence.
  */
 const findFence = (content: string): FencePosition | undefined => {
   let startLineBegin: number | undefined;
   let startLineEnd = 0;
+  // The opening run of the code block the scan is in (e.g. "```"), if any.
+  let openCodeFence: string | undefined;
   let offset = 0;
   while (offset <= content.length) {
     const newline = content.indexOf("\n", offset);
     const lineEnd = newline === -1 ? content.length : newline + 1;
-    const line = content.slice(offset, newline === -1 ? content.length : newline).trim();
-    if (startLineBegin === undefined) {
-      if (line === RULE_MANAGED_BLOCK_START) {
-        startLineBegin = offset;
-        startLineEnd = lineEnd;
+    const rawLine = content.slice(offset, newline === -1 ? content.length : newline);
+    const codeFence = CODE_FENCE_PATTERN.exec(rawLine)?.[1];
+    if (openCodeFence !== undefined) {
+      // A closing fence uses the same character, is at least as long, and
+      // carries nothing else.
+      if (
+        codeFence !== undefined &&
+        codeFence[0] === openCodeFence[0] &&
+        codeFence.length >= openCodeFence.length &&
+        rawLine.trim() === codeFence
+      ) {
+        openCodeFence = undefined;
       }
-    } else if (line === RULE_MANAGED_BLOCK_END) {
-      return { startLineBegin, startLineEnd, endLineBegin: offset, endLineEnd: lineEnd };
+    } else if (codeFence !== undefined) {
+      openCodeFence = codeFence;
+    } else {
+      const line = rawLine.trim();
+      if (startLineBegin === undefined) {
+        if (line === RULE_MANAGED_BLOCK_START) {
+          startLineBegin = offset;
+          startLineEnd = lineEnd;
+        }
+      } else if (line === RULE_MANAGED_BLOCK_END) {
+        return { startLineBegin, startLineEnd, endLineBegin: offset, endLineEnd: lineEnd };
+      }
     }
     if (newline === -1) {
       break;
@@ -94,11 +119,15 @@ export const spliceRuleManagedBlock = ({
   if (existingContent === null) {
     return generated.frontmatter + block;
   }
+  // Follow the existing file's line endings, so a CRLF file stays CRLF and
+  // is not rewritten on every run.
+  const eol = (text: string): string =>
+    existingContent.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text;
   const existing =
     generated.frontmatter === "" ? existingContent : splitLeadingFrontmatter(existingContent).rest;
   const fence = findFence(existing);
   if (fence === undefined) {
-    return generated.frontmatter + block;
+    return eol(generated.frontmatter + block);
   }
   const before = existing.slice(0, fence.startLineBegin);
   let after = existing.slice(fence.endLineEnd);
@@ -107,7 +136,20 @@ export const spliceRuleManagedBlock = ({
   if (fence.endLineEnd === existing.length && !existing.endsWith("\n")) {
     after = "";
   }
-  return generated.frontmatter + before + block + after;
+  return eol(generated.frontmatter) + before + eol(block) + after;
+};
+
+/**
+ * `content` with its first complete fence (marker lines included) taken out,
+ * or `undefined` when it has none. Used when a root rule file stops being
+ * generated: the fenced block is rulesync's to remove, the rest is not.
+ */
+export const removeRuleManagedBlock = (content: string): string | undefined => {
+  const fence = findFence(content);
+  if (fence === undefined) {
+    return undefined;
+  }
+  return content.slice(0, fence.startLineBegin) + content.slice(fence.endLineEnd);
 };
 
 /**
