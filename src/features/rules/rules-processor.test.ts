@@ -2345,6 +2345,40 @@ Start with findings.`,
       expect(warnings().some((message) => message.includes("already folded from"))).toBe(false);
     });
 
+    it("should not list a rule the include option leaves out as folded", async () => {
+      await writeRule("root.md", 'root: true\ntargets: ["codexcli"]');
+      await writeRule("kept.md", 'root: false\ntargets: ["codexcli"]');
+      await writeRule("dropped.md", 'root: false\ntargets: ["codexcli"]');
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "codexcli",
+        featureOptions: { include: ["root", "kept"] },
+      });
+      await processor.warnForFoldImportDuplicationRisk();
+
+      const warning = warnings().find((message) => message.includes("already folded from"));
+      expect(warning).toContain("kept.md");
+      expect(warning).not.toContain("dropped.md");
+    });
+
+    it("should not fail on an unknown include name and fall back to every rule", async () => {
+      await writeRule("root.md", 'root: true\ntargets: ["codexcli"]');
+      await writeRule("style.md", 'root: false\ntargets: ["codexcli"]');
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "codexcli",
+        featureOptions: { include: ["renamed-rule"] },
+      });
+      await processor.warnForFoldImportDuplicationRisk();
+
+      const warning = warnings().find((message) => message.includes("already folded from"));
+      expect(warning).toContain("style.md");
+    });
+
     it("should treat subprojectPath './' as the root file", async () => {
       await writeRule("root.md", 'root: true\ntargets: ["codexcli"]');
       await writeRule(

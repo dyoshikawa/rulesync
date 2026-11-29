@@ -10,6 +10,7 @@ import {
   Config,
   ConfigFileSchema,
   type ConfigParams,
+  getRulesFeatureOptions,
 } from "./config.js";
 
 const parseSources = (sources: unknown[]) =>
@@ -603,6 +604,41 @@ describe("Config", () => {
       expect(config.getConfigFileFeatures("opencode")).toContain("rules");
       expect(config.getConfigFileFeatures("opencode")).toContain("mcp");
       expect(config.getConfigFileFeatureOptions("opencode", "rules")).toBeUndefined();
+    });
+  });
+
+  describe("getRulesFeatureOptions", () => {
+    it("keeps the include selection from the config file when --targets replaces the targets", () => {
+      const config = createConfig({
+        targets: ["cursor"],
+        features: ["rules"],
+        configFileSelection: {
+          targets: { cursor: { rules: { include: ["git-safety"], includeLocalRoot: false } } },
+        },
+      });
+      expect(config.getFeatureOptions("cursor", "rules")).toBeUndefined();
+      expect(getRulesFeatureOptions(config, "cursor")).toEqual({ include: ["git-safety"] });
+    });
+
+    it("returns the run's own options when they set include", () => {
+      const config = createConfig({
+        targets: { cursor: { rules: { include: ["ui"], includeLocalRoot: false } } },
+        configFileSelection: {
+          targets: { cursor: { rules: { include: ["git-safety"] } } },
+        },
+      });
+      expect(getRulesFeatureOptions(config, "cursor")).toEqual({
+        include: ["ui"],
+        includeLocalRoot: false,
+      });
+    });
+
+    it("returns the run's options unchanged when the config file sets no include", () => {
+      const config = createConfig({
+        targets: { claudecode: { rules: { includeRoot: false } } },
+      });
+      expect(getRulesFeatureOptions(config, "claudecode")).toEqual({ includeRoot: false });
+      expect(getRulesFeatureOptions(config, "cursor")).toBeUndefined();
     });
   });
 

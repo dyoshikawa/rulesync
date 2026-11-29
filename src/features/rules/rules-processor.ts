@@ -1502,9 +1502,12 @@ As this project's AI coding tool, you must follow the additional conventions bel
   private selectIncludedRules({
     rules,
     factory,
+    warn = true,
   }: {
     rules: RulesyncRule[];
     factory: ToolRuleFactory;
+    /** Whether to warn about named rules the `targets` frontmatter excludes. */
+    warn?: boolean;
   }): RulesyncRule[] {
     const include = resolveRuleIncludeOption(this.featureOptions);
     if (include === undefined) {
@@ -1529,7 +1532,7 @@ As this project's AI coding tool, you must follow the additional conventions bel
     const excludedByFrontmatter = selectedRules.filter(
       (rule) => !factory.class.isTargetedByRulesyncRule(rule),
     );
-    if (excludedByFrontmatter.length > 0) {
+    if (warn && excludedByFrontmatter.length > 0) {
       this.logger.warn(
         `The \`include\` rules option of target '${this.toolTarget}' names rules whose \`targets\` frontmatter excludes it, so they are not generated: ${formatRulePaths(excludedByFrontmatter)}`,
       );
@@ -1602,9 +1605,17 @@ As this project's AI coding tool, you must follow the additional conventions bel
     // Resolve placement the way generate does: Pi's non-root rules follow the
     // root rule's `pi.contextFile` (aligned silently here, since the mismatch
     // warning belongs to generate).
-    const mergedRules = this.alignRulesyncRules(await this.loadMergedRulesyncRules(), {
-      warn: false,
-    });
+    const loadedRules = await this.loadMergedRulesyncRules();
+    // Only the rules `include` selects reach the root output. An invalid or
+    // unknown name is reported by generate; a warning must not abort the
+    // import, so fall back to every rule here.
+    let includedRules = loadedRules;
+    try {
+      includedRules = this.selectIncludedRules({ rules: loadedRules, factory, warn: false });
+    } catch {
+      // Keep every rule.
+    }
+    const mergedRules = this.alignRulesyncRules(includedRules, { warn: false });
     const targetedRules = mergedRules.filter((rule) =>
       factory.class.isTargetedByRulesyncRule(rule),
     );

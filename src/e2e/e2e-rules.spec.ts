@@ -1259,6 +1259,19 @@ targets: ["*"]
     expect(await readFileContent(join(testDir, ".claude", "rules", "voice.md"))).toContain(
       "# Voice Input",
     );
+
+    // `--targets` replaces the object form of `targets`, but the selection
+    // still comes from the config file.
+    await execFileAsync(rulesyncCmd, [
+      ...rulesyncArgs,
+      "generate",
+      "--targets",
+      "cursor",
+      "--features",
+      "rules",
+    ]);
+    expect(await fileExists(join(testDir, ".cursor", "rules", "ui.mdc"))).toBe(false);
+    expect(await fileExists(join(testDir, ".cursor", "rules", "git-safety.mdc"))).toBe(true);
   });
 
   it("should fail generate when include names an unknown rule", async () => {

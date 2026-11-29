@@ -314,9 +314,17 @@ belongs to the upstream repository and is rewritten by the next
   project and [global mode](./global-mode.md); in global mode the target must
   support non-root rules globally for them to be written, as without the
   option.
-- Like every per-feature option, it lives in the object form of `targets` in the
-  configuration file; `--targets` on the command line replaces that object, so
-  a run with `--targets` does not apply it.
+- **It survives `--targets`.** Other per-feature options are dropped when
+  `--targets` on the command line replaces the object form of `targets`, but
+  `include` is always read from the configuration file, so
+  `rulesync generate --targets antigravity-cli` still writes only the selected
+  rules.
+- **Targets that share an output file share one selection.** When several
+  targets write the same file (for example `codexcli` and `opencode`, both
+  `AGENTS.md`), the [last target in the array wins](#target-order-and-file-conflicts),
+  so giving them different `include` lists does not give each tool its own
+  rules: the file holds the last target's selection. Use the same list (or
+  none) for targets that share a file.
 
 ## Response Language
 
