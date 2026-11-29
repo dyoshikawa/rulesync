@@ -12,7 +12,7 @@ import { toolRuleFactories } from "../features/rules/tool-rule-factories.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
 import type { DirFeatureProcessor } from "../types/dir-feature-processor.js";
-import type { FeatureProcessor } from "../types/feature-processor.js";
+import { caseFoldIdentity, type FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { fileExists } from "../utils/file.js";
@@ -217,7 +217,14 @@ export function scheduleRetiredTargetSweeps({
         } else {
           const processor = spec.create(params, config);
           featurePlan.defer({
-            sweep: () => sweepDirs({ processor, sweepPlan }),
+            sweep: () =>
+              sweepDirs({
+                processor,
+                sweepPlan,
+                // Only skills are a directory feature, so the skills option is
+                // the one that applies here.
+                preserveUnowned: config.getPreserveUnownedSkills(),
+              }),
             reportDeleted: () => processor.getRemovedPaths(),
           });
         }
@@ -255,23 +262,61 @@ async function sweepFiles({
 async function sweepDirs({
   processor,
   sweepPlan,
+  preserveUnowned,
 }: {
   processor: DirFeatureProcessor;
   sweepPlan: OrphanSweepPlan;
+  preserveUnowned: boolean;
 }): Promise<boolean> {
+  // With `preserveUnownedSkills`, retirement removes only the skills the
+  // current sources would generate for the retired target: those are the only
+  // ones known to be Rulesync's. Anything else in its skills directory may
+  // belong to another installer and is left in place.
+  const isOwned = preserveUnowned ? await loadSourceOwnedPaths(processor) : undefined;
   const removedDirs = await processor.removeOrphanAiDirs(
-    await sweepPlan.rejectClaimed({
-      items: await processor.loadToolDirsToDelete(),
-      getPath: (d) => d.getDirPath(),
-    }),
+    (
+      await sweepPlan.rejectClaimed({
+        items: await processor.loadToolDirsToDelete(),
+        getPath: (d) => d.getDirPath(),
+      })
+    ).filter((d) => isOwned?.(d.getDirPath()) ?? true),
     [],
   );
   const removedFlatFiles = await processor.removeOrphanFlatFiles({
-    existingFlatFiles: await sweepPlan.rejectClaimed({
-      items: await processor.loadToolFlatFilesToDelete(),
-      getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
+    existingFlatFiles: (
+      await sweepPlan.rejectClaimed({
+        items: await processor.loadToolFlatFilesToDelete(),
+        getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
+      })
+    ).filter((d) => {
+      if (isOwned === undefined) return true;
+      // A candidate that names no file is never deleted by this sweep anyway.
+      const flatFilePath = d.getFlatFilePath();
+      return flatFilePath !== undefined && isOwned(flatFilePath);
     }),
     generatedDirs: [],
   });
   return removedDirs + removedFlatFiles > 0;
+}
+
+/**
+ * The paths the current sources would write for the processor's target — each
+ * directory, and the file a flattening tool writes in its place — as a
+ * case-folded membership test, matching how the sweeps compare paths.
+ */
+async function loadSourceOwnedPaths(
+  processor: DirFeatureProcessor,
+): Promise<(path: string) => boolean> {
+  const sourceDirs = await processor.convertRulesyncDirsToToolDirs(
+    await processor.loadRulesyncDirs(),
+  );
+  const owned = new Set(
+    sourceDirs.flatMap((d) => {
+      const flatFilePath = d.getFlatFilePath();
+      return [d.getDirPath(), ...(flatFilePath === undefined ? [] : [flatFilePath])].map((path) =>
+        caseFoldIdentity(resolve(path)),
+      );
+    }),
+  );
+  return (path) => owned.has(caseFoldIdentity(resolve(path)));
 }

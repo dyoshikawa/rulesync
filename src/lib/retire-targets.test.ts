@@ -228,6 +228,30 @@ describe("generate with retireTargets", () => {
     expect(await fileExists(join(testDir, ".cursor", "skills", "demo", "SKILL.md"))).toBe(true);
   });
 
+  it("retires only the skills the sources generate with preserveUnownedSkills", async () => {
+    await writeFileContent(join(testDir, ".rulesync", "skills", "demo", "SKILL.md"), SKILL);
+    await generate({
+      config: createConfig({ targets: ["claudecode"], features: ["skills"] }),
+      logger: createMockLogger(),
+    });
+    const skillFile = join(testDir, ".claude", "skills", "demo", "SKILL.md");
+    const unmanagedSkillFile = join(testDir, ".claude", "skills", "manual", "SKILL.md");
+    await writeFileContent(unmanagedSkillFile, "mine");
+
+    await generate({
+      config: createConfig({
+        targets: ["cursor"],
+        features: ["skills"],
+        retireTargets: ["claudecode"],
+        preserveUnownedSkills: true,
+      }),
+      logger: createMockLogger(),
+    });
+
+    expect(await fileExists(skillFile)).toBe(false);
+    expect(await fileExists(unmanagedSkillFile)).toBe(true);
+  });
+
   it("only retires the features of the run", async () => {
     const stale = await writeStaleCursorRule();
     const ignoreFile = join(testDir, ".cursorignore");

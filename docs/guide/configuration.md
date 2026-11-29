@@ -78,6 +78,21 @@ Example:
   // the stale handlers by hand.
   "preserveUnownedHooks": false,
 
+  // Keep skill directories this run did not generate when `delete` is on. By
+  // default the `--delete` sweep removes every skill directory under a target's
+  // skills directory that no `.rulesync/skills/` source produces, including
+  // skills another tool or a person put there (common in global mode, where
+  // `~/.claude/skills/` is shared). Turning this on keeps those whole skills —
+  // directories, and the flat files of targets such as Takt — while the sweep
+  // still removes stale files *inside* the skill directories this run generates,
+  // and `generate --check` still reports them. It has no effect without
+  // `delete`. With `--retire-targets`, only the skills the current sources
+  // generate are removed from the retired tool. Trade-off: Rulesync keeps no
+  // record of the skills it generated earlier, so a skill you remove from
+  // `.rulesync/skills/` is indistinguishable from an unmanaged one and is left
+  // behind too; delete its generated directories by hand. There is no CLI flag.
+  "preserveUnownedSkills": false,
+
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`, so a
   // rule with `globs: ["packages/api/**/*"]` is written as
   // `packages/api/AGENTS.md` (nested AGENTS.md) by the targets that nest,

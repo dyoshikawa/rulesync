@@ -722,6 +722,26 @@ describe("config-resolver", () => {
       expect(overridden.getDeriveSubprojectPathFromGlobs()).toBe(false);
     });
 
+    it("should read preserveUnownedSkills from rulesync.jsonc and default it to false", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"] }),
+      );
+      const byDefault = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(byDefault.getPreserveUnownedSkills()).toBe(false);
+
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], preserveUnownedSkills: true }),
+      );
+      const fromFile = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(fromFile.getPreserveUnownedSkills()).toBe(true);
+    });
+
     it("should use rulesync.local.jsonc to override rulesync.jsonc", async () => {
       const baseConfigContent = JSON.stringify({
         outputRoots: ["./"],
