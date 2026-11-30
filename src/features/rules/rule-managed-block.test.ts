@@ -104,6 +104,23 @@ describe("spliceRuleManagedBlock", () => {
       `---\nmine: true\n---\n${fenced("# New\n")}`,
     );
   });
+
+  it("keeps a leading frontmatter from an earlier run stable when the generated content has none", () => {
+    // What rulesync wrote while the root output still had frontmatter.
+    const existing = spliceRuleManagedBlock({
+      existingContent: null,
+      generatedContent: "---\ndescription: old\n---\n\n# Old\n",
+    });
+    const first = spliceRuleManagedBlock({
+      existingContent: existing,
+      generatedContent: "# New\n",
+    });
+    expect(first).toBe(`---\ndescription: old\n---\n${fenced("# New\n")}`);
+    const second = spliceRuleManagedBlock({ existingContent: first, generatedContent: "# New\n" });
+    expect(second).toBe(first);
+    // Removing the fence leaves the block, so the file is not deleted.
+    expect(removeRuleManagedBlock(second)).toBe("---\ndescription: old\n---\n");
+  });
 });
 
 describe("extractRuleManagedBlock", () => {

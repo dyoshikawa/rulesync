@@ -65,6 +65,7 @@ import {
 } from "./orphan-sweep.js";
 import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
+import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
 
 export type GenerateResult = {
   rulesCount: number;
@@ -1329,6 +1330,7 @@ async function generateRulesCore(params: {
   warnUnsupportedTargets({ config, supportedTargets, featureName: "rules", logger });
 
   const foldRootOverwriteWatch = createFoldRootOverwriteWatch({ logger });
+  const sharedRootSelectionWatch = createSharedRootSelectionWatch({ logger });
 
   let fullRunSkills: Promise<RulesyncSkill[]> | undefined;
   const loadFullRunSkills = (): Promise<RulesyncSkill[]> => {
@@ -1397,10 +1399,11 @@ async function generateRulesCore(params: {
         continue;
       }
 
+      const featureOptions = getRulesFeatureOptions(config, toolTarget);
       const processor = createProcessor({
         toolTarget,
         outputRoot,
-        featureOptions: getRulesFeatureOptions(config, toolTarget),
+        featureOptions,
         skills,
       });
 
@@ -1423,6 +1426,12 @@ async function generateRulesCore(params: {
         skipFilePaths: skipFilePaths.size > 0 ? skipFilePaths : undefined,
         onToolFiles: (toolFiles) => {
           foldRootOverwriteWatch.observe({ toolTarget, toolFiles });
+          sharedRootSelectionWatch.observe({
+            toolTarget,
+            hasInclude: featureOptions?.include !== undefined,
+            rulesyncFiles,
+            toolFiles,
+          });
           skippedRootFileCheck.observe({
             toolTarget,
             outputRoot,
@@ -1471,6 +1480,7 @@ async function generateRulesCore(params: {
   }
 
   foldRootOverwriteWatch.report();
+  sharedRootSelectionWatch.report();
 
   return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed };
 }

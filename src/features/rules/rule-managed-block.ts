@@ -104,6 +104,15 @@ export const hasRuleManagedBlock = (content: string): boolean => findFence(conte
  *
  * When the generated content starts with frontmatter, the existing file's
  * leading frontmatter is rulesync's too and is replaced rather than kept.
+ *
+ * When the generated content has no frontmatter, an existing leading
+ * frontmatter block is kept as part of the content before the fence, even if
+ * rulesync wrote it on an earlier run (a target or rule that no longer emits
+ * frontmatter). Nothing in the file tells such a block apart from one a person
+ * wrote: a hand-written block also sits right above the start marker, since
+ * the fence opens the file rulesync writes. Keeping it never loses hand-written
+ * content, and the result is stable across runs; a stale block is removed by
+ * hand once.
  */
 export const spliceRuleManagedBlock = ({
   existingContent,

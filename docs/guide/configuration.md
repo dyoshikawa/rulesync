@@ -87,6 +87,10 @@ Example:
   // for byte, and `generate --check` does not report it as drift. A leading
   // frontmatter block Rulesync generates stays on the first line, ahead of the
   // fence, and the fence follows the file's line endings (CRLF stays CRLF).
+  // When the generated body has no frontmatter, a frontmatter block already at
+  // the top of the file is kept as hand-written content, even one Rulesync
+  // wrote on an earlier run (it cannot be told apart from yours); remove such a
+  // stale block by hand once.
   // Per-rule files in a rules directory (`.claude/rules/*.md`,
   // `.cursor/rules/*.mdc`, ...) stay wholly Rulesync's. Marker lines inside a
   // Markdown code block (```` ``` ```` or `~~~`) are not taken for the fence,
@@ -371,7 +375,10 @@ belongs to the upstream repository and is rewritten by the next
   `AGENTS.md`), the [last target in the array wins](#target-order-and-file-conflicts),
   so giving them different `include` lists does not give each tool its own
   rules: the file holds the last target's selection. Use the same list (or
-  none) for targets that share a file.
+  none) for targets that share a file. `rulesync generate` warns, once per
+  file, when targets that share it resolve different selections and at least
+  one of them sets `include`, naming the file, the targets and the target that
+  wins.
 
 ## Response Language
 

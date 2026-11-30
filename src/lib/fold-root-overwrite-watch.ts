@@ -27,7 +27,7 @@ function foldsIntoRoot({ toolTarget }: { toolTarget: ToolTarget }): boolean {
  * working directory when it lives under it (so `AGENTS.md`, or
  * `packages/app/AGENTS.md` for a second output root), absolute otherwise.
  */
-function displayPath({ filePath }: { filePath: string }): string {
+export function displayPath({ filePath }: { filePath: string }): string {
   const rel = relative(process.cwd(), filePath);
   // `relative` hands back an absolute path across Windows drives, and a
   // sibling literally named `..x` must not read as "outside".

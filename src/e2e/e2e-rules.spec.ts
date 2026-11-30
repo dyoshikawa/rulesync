@@ -1274,6 +1274,71 @@ targets: ["*"]
     expect(await fileExists(join(testDir, ".cursor", "rules", "git-safety.mdc"))).toBe(true);
   });
 
+  it("should warn when targets sharing AGENTS.md resolve different include selections", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "git-safety.md"),
+      `---
+targets: ["*"]
+---
+
+# Git Safety
+`,
+    );
+    // codexcli and opencode both write AGENTS.md; only codexcli narrows its
+    // rules, and opencode, listed last, wins the shared file.
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          targets: {
+            codexcli: { rules: { include: ["overview"] } },
+            opencode: ["rules"],
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    const { stderr } = await execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
+      env: { ...process.env, NODE_ENV: "e2e" },
+    });
+    expect(stderr).toContain("Targets 'codexcli', 'opencode' write AGENTS.md");
+    expect(stderr).toContain("'opencode' wins as the last target in config order");
+    expect(stderr.match(/resolve different rule selections/g)).toHaveLength(1);
+
+    // The same list on both targets is not reported.
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          targets: {
+            codexcli: { rules: { include: ["overview"] } },
+            opencode: { rules: { include: ["overview"] } },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    const same = await execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
+      env: { ...process.env, NODE_ENV: "e2e" },
+    });
+    expect(same.stderr).not.toContain("resolve different rule selections");
+  });
+
   it("should fail generate when include names an unknown rule", async () => {
     const testDir = getTestDir();
 
