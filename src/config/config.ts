@@ -160,6 +160,13 @@ const ConfigParamsSchema = z.object({
   // keeps no record of the skills it generated earlier, so with it on a skill
   // removed from `.rulesync/skills/` is left behind as well.
   preserveUnownedSkills: optional(z.boolean()),
+  // Keep MCP servers a host app wrote into the shared Codex CLI
+  // `config.toml` (`[mcp_servers.<name>]` tables the sources do not declare)
+  // instead of replacing the whole `mcp_servers` table. Declared servers still
+  // win on a name clash. Off by default: rulesync keeps no record of the
+  // servers it generated earlier, so with it on a server removed from
+  // `.rulesync/mcp.jsonc` is left behind as well.
+  preserveUnownedMcpServers: optional(z.boolean()),
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`
   // (`["packages/api/**/*"]` → `packages/api`) so the rule is written as
   // `packages/api/AGENTS.md` by the targets that nest. Off by default: turning
@@ -516,6 +523,7 @@ export class Config {
   private readonly preserveUnownedHooks: boolean;
   private readonly preserveUnmanagedRuleContent: boolean;
   private readonly preserveUnownedSkills: boolean;
+  private readonly preserveUnownedMcpServers: boolean;
   private readonly deriveSubprojectPathFromGlobs: boolean;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
   private readonly language: Language | undefined;
@@ -559,6 +567,7 @@ export class Config {
     preserveUnownedHooks,
     preserveUnmanagedRuleContent,
     preserveUnownedSkills,
+    preserveUnownedMcpServers,
     deriveSubprojectPathFromGlobs,
     flattenedCommandNaming,
     language,
@@ -632,6 +641,7 @@ export class Config {
     // `=== true` rather than `?? false`: same result, and it keeps the
     // constructor under the lint complexity limit.
     this.preserveUnownedSkills = preserveUnownedSkills === true;
+    this.preserveUnownedMcpServers = preserveUnownedMcpServers === true;
     this.deriveSubprojectPathFromGlobs = deriveSubprojectPathFromGlobs ?? false;
     this.flattenedCommandNaming = flattenedCommandNaming ?? "basename";
     this.language = language;
@@ -1069,6 +1079,10 @@ export class Config {
 
   public getPreserveUnownedSkills(): boolean {
     return this.preserveUnownedSkills;
+  }
+
+  public getPreserveUnownedMcpServers(): boolean {
+    return this.preserveUnownedMcpServers;
   }
 
   public getFlattenedCommandNaming(): FlattenedCommandNaming {

@@ -1282,6 +1282,7 @@ export class McpProcessor extends FeatureProcessor {
   }
   private readonly getFactory: GetFactory;
   private readonly featureOptions?: FeatureOptions;
+  private readonly preserveUnownedMcpServers: boolean;
 
   constructor({
     outputRoot = process.cwd(),
@@ -1292,6 +1293,7 @@ export class McpProcessor extends FeatureProcessor {
     dryRun = false,
     logger,
     featureOptions,
+    preserveUnownedMcpServers = false,
   }: {
     outputRoot?: string;
     inputRoots?: readonly [string, ...string[]] | readonly string[];
@@ -1301,6 +1303,7 @@ export class McpProcessor extends FeatureProcessor {
     dryRun?: boolean;
     logger: Logger;
     featureOptions?: FeatureOptions;
+    preserveUnownedMcpServers?: boolean;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
     const result = McpProcessorToolTargetSchema.safeParse(toolTarget);
@@ -1313,6 +1316,7 @@ export class McpProcessor extends FeatureProcessor {
     this.global = global;
     this.getFactory = getFactory;
     this.featureOptions = featureOptions;
+    this.preserveUnownedMcpServers = preserveUnownedMcpServers;
   }
 
   /**
@@ -1420,6 +1424,7 @@ export class McpProcessor extends FeatureProcessor {
       global: this.global,
       logger: this.logger,
       featureOptions: this.featureOptions,
+      preserveUnowned: this.preserveUnownedMcpServers,
     });
 
     // The unfiltered source: an auxiliary file reads the target's own override
