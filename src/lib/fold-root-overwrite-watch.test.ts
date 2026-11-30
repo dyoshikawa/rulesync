@@ -64,9 +64,33 @@ describe("createFoldRootOverwriteWatch", () => {
       toolTarget: "zoocode",
       toolFiles: [rootRule({ Rule: ZoocodeRule, content: ROOT_ONLY })],
     });
-    watch.report({ skipPaths: new Set([resolve(folded.getFilePath())]) });
+    const path = resolve(folded.getFilePath());
+    const skipped: unknown[] = [];
+    const warned = watch.report({
+      skip: (params) => {
+        skipped.push(params);
+        return true;
+      },
+    });
 
     expect(logger.warn).not.toHaveBeenCalled();
+    expect(warned.size).toBe(0);
+    expect(skipped).toEqual([{ path, foldTarget: "codexcli" }]);
+  });
+
+  it("should return the paths it warned about", () => {
+    const logger = createMockLogger();
+    const watch = createFoldRootOverwriteWatch({ logger });
+
+    const folded = rootRule({ Rule: CodexcliRule, content: FOLDED });
+    watch.observe({ toolTarget: "codexcli", toolFiles: [folded] });
+    watch.observe({
+      toolTarget: "zoocode",
+      toolFiles: [rootRule({ Rule: ZoocodeRule, content: ROOT_ONLY })],
+    });
+
+    expect([...watch.report({ skip: () => false })]).toEqual([resolve(folded.getFilePath())]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 
   it("should stay quiet when the fold target comes last", () => {

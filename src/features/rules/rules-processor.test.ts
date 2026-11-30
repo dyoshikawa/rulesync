@@ -5711,6 +5711,41 @@ targets: ["opencode", "agentsmd"]
       expect(await loadNames({ include: [] })).toEqual([]);
     });
 
+    describe("didIncludeNarrowSelection", () => {
+      const narrows = async (featureOptions: Record<string, unknown> | undefined) => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "codexcli",
+          featureOptions,
+        });
+        await processor.loadRulesyncFiles();
+        return processor.didIncludeNarrowSelection();
+      };
+
+      beforeEach(async () => {
+        // A rule for another tool only, which codexcli never receives.
+        await writeRule("claude-only.md", { targets: ["claudecode"] });
+      });
+
+      it("should be false without include or for the wildcard", async () => {
+        expect(await narrows(undefined)).toBe(false);
+        expect(await narrows({ include: ["*"] })).toBe(false);
+      });
+
+      it("should ignore rules whose targets frontmatter excludes the tool", async () => {
+        expect(
+          await narrows({
+            include: ["overview", "git-safety", "ui", "frontend/react", "curated-voice"],
+          }),
+        ).toBe(false);
+      });
+
+      it("should be true when include leaves out a rule the tool would receive", async () => {
+        expect(await narrows({ include: ["overview"] })).toBe(true);
+      });
+    });
+
     it("should throw on a name that matches no rule", async () => {
       await expect(loadNames({ include: ["git-safety", "renamed-rule"] })).rejects.toThrow(
         /Unknown rule name in the `include` rules option of target 'claudecode': "renamed-rule"/,

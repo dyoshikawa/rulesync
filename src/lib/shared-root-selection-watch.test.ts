@@ -92,15 +92,37 @@ describe("createSharedRootSelectionWatch", () => {
     });
     expect(logger.warn).not.toHaveBeenCalled();
 
-    const warned = watch.report();
+    watch.report();
 
     expect(logger.warn).toHaveBeenCalledTimes(1);
     const message = String(logger.warn.mock.calls[0]?.[0]);
     expect(message).toContain(
-      "Targets 'codexcli', 'opencode' write AGENTS.md with different contents",
+      "Targets 'codexcli', 'opencode' write AGENTS.md with different contents, and the `include` rules option narrows",
     );
     expect(message).toContain("'opencode' wins as the last target in config order");
-    expect([...warned]).toEqual([join(testDir, "AGENTS.md")]);
+    expect(watch.isNarrowed({ path: join(testDir, "AGENTS.md"), target: "opencode" })).toBe(true);
+    expect(watch.isNarrowed({ path: join(testDir, "AGENTS.md"), target: "codexcli" })).toBe(false);
+  });
+
+  it("should skip a file another warning already names", () => {
+    const logger = createMockLogger();
+    const watch = createSharedRootSelectionWatch({ logger });
+
+    watch.observe({
+      toolTarget: "codexcli",
+      includeNarrowed: notNarrowed,
+      rulesyncFiles: [rule("overview.md"), rule("style.md")],
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: FOLDED })],
+    });
+    watch.observe({
+      toolTarget: "opencode",
+      includeNarrowed: narrowed,
+      rulesyncFiles: [rule("overview.md")],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY })],
+    });
+    watch.report({ skipPaths: new Set([join(testDir, "AGENTS.md")]) });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should stay quiet when the selections differ only in non-root rules filed elsewhere", () => {
@@ -121,7 +143,7 @@ describe("createSharedRootSelectionWatch", () => {
       toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY }), nonRootRule()],
     });
 
-    expect(watch.report().size).toBe(0);
+    watch.report();
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
@@ -143,7 +165,7 @@ describe("createSharedRootSelectionWatch", () => {
       toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY })],
     });
 
-    expect(watch.report().size).toBe(0);
+    watch.report();
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
@@ -164,7 +186,7 @@ describe("createSharedRootSelectionWatch", () => {
       toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY })],
     });
 
-    expect(watch.report().size).toBe(0);
+    watch.report();
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
@@ -187,7 +209,7 @@ describe("createSharedRootSelectionWatch", () => {
         toolFiles: [rootRule({ Rule: OpenCodeRule, content: FOLDED, outputRoot: other.testDir })],
       });
 
-      expect(watch.report().size).toBe(0);
+      watch.report();
       expect(logger.warn).not.toHaveBeenCalled();
     } finally {
       await other.cleanup();
@@ -227,10 +249,10 @@ describe("createSharedRootSelectionWatch", () => {
         ],
       });
 
-      const warned = watch.report();
+      watch.report();
 
       const globalPath = join(home.testDir, ".codex", "AGENTS.md");
-      expect([...warned]).toEqual([globalPath]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(String(logger.warn.mock.calls[0]?.[0])).toContain(`write ${globalPath} with`);
     } finally {
       await home.cleanup();

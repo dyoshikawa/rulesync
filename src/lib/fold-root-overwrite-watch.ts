@@ -63,8 +63,13 @@ export function displayPath({ filePath }: { filePath: string }): string {
  */
 export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
   observe: (params: { toolTarget: ToolTarget; toolFiles: AiFile[] }) => void;
-  /** `skipPaths`: resolved paths another warning already explains. */
-  report: (params?: { skipPaths?: ReadonlySet<string> }) => void;
+  /**
+   * Warns and returns the resolved paths it warned about. `skip` hands a
+   * file whose loss another warning explains better to that warning.
+   */
+  report: (params?: {
+    skip?: (params: { path: string; foldTarget: ToolTarget }) => boolean;
+  }) => Set<string>;
 } {
   const writesByPath = new Map<string, RootWrite[]>();
   return {
@@ -80,11 +85,9 @@ export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
         writesByPath.set(path, writes);
       }
     },
-    report: ({ skipPaths }: { skipPaths?: ReadonlySet<string> } = {}) => {
+    report: ({ skip } = {}) => {
+      const warnedPaths = new Set<string>();
       for (const [path, writes] of writesByPath) {
-        if (skipPaths?.has(path)) {
-          continue;
-        }
         const last = writes.at(-1);
         if (last === undefined || last.folds) {
           continue;
@@ -93,9 +96,10 @@ export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
         // writer replaced it. Identical content means the fold had nothing to
         // add (a root rule with no non-root siblings), so nothing is lost.
         const fold = writes.findLast((write) => write.folds && write.content !== last.content);
-        if (fold === undefined) {
+        if (fold === undefined || skip?.({ path, foldTarget: fold.target })) {
           continue;
         }
+        warnedPaths.add(path);
         logger.warn(
           `Target '${last.target}' overwrites ${displayPath({ filePath: path })}, the file target ` +
             `'${fold.target}' folds every non-root rule into, so '${fold.target}' is left with ` +
@@ -104,6 +108,7 @@ export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
             `Order and File Conflicts" in the configuration guide).`,
         );
       }
+      return warnedPaths;
     },
   };
 }

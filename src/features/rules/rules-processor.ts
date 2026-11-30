@@ -328,7 +328,10 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly featureOptions?: FeatureOptions;
   private readonly deleteOrphans: boolean;
   private readonly preserveUnmanagedContent: boolean;
-  /** Whether the last `loadRulesyncFiles` call's `include` option left a rule out. */
+  /**
+   * Whether the last `loadRulesyncFiles` call's `include` option left out a
+   * rule that targets this tool.
+   */
   private includeNarrowedSelection = false;
 
   constructor({
@@ -1464,7 +1467,12 @@ As this project's AI coding tool, you must follow the additional conventions bel
 
     const mergedRules = await this.loadMergedRulesyncRules();
     const rulesyncRules = this.selectIncludedRules({ rules: mergedRules, factory });
-    this.includeNarrowedSelection = rulesyncRules.length < mergedRules.length;
+    // Measured against the rules targeting this tool, so a rule whose `targets`
+    // frontmatter excludes it does not make the selection look narrowed.
+    const isTargeted = (rule: RulesyncRule): boolean =>
+      factory.class.isTargetedByRulesyncRule(rule);
+    this.includeNarrowedSelection =
+      rulesyncRules.filter(isTargeted).length < mergedRules.filter(isTargeted).length;
 
     const rootRules = rulesyncRules.filter((rule) => rule.getFrontmatter().root);
 
@@ -1548,9 +1556,9 @@ As this project's AI coding tool, you must follow the additional conventions bel
   }
 
   /**
-   * Whether the target's `include` rules option left at least one rule out in
-   * the last `loadRulesyncFiles` call. `["*"]`, or a list naming every rule,
-   * narrows nothing.
+   * Whether the target's `include` rules option left out at least one rule
+   * that targets this tool in the last `loadRulesyncFiles` call. `["*"]`, or a
+   * list naming every rule the tool would receive, narrows nothing.
    */
   didIncludeNarrowSelection(): boolean {
     return this.includeNarrowedSelection;

@@ -1478,11 +1478,15 @@ async function generateRulesCore(params: {
     if (skippedResult.sourceLoadFailed) sourceLoadFailed = true;
   }
 
-  // The selection warning explains a shared root file more precisely than the
-  // fold warning (whose reorder advice would not help), so a file it names is
-  // not reported twice.
-  const selectionWarnedPaths = sharedRootSelectionWatch.report();
-  foldRootOverwriteWatch.report({ skipPaths: selectionWarnedPaths });
+  // One warning per shared root file. A fold target that narrowed its own
+  // selection lost content because of `include`, so the selection warning
+  // explains it; otherwise the fold warning's reorder advice is the fix, and
+  // the selection warning skips that file.
+  const foldWarnedPaths = foldRootOverwriteWatch.report({
+    skip: ({ path, foldTarget }) =>
+      sharedRootSelectionWatch.isNarrowed({ path, target: foldTarget }),
+  });
+  sharedRootSelectionWatch.report({ skipPaths: foldWarnedPaths });
 
   return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed };
 }

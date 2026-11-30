@@ -51,9 +51,14 @@ const selectionKeyOf = (rulesyncFiles: RulesyncFile[]): string =>
  * (`["*"]`, a list naming every rule, or no option): a difference there comes
  * from the rules' own `targets` frontmatter, which has always worked this way.
  *
+ * When a fold target's content is overwritten and that fold target did not
+ * narrow its own selection, the loss comes from the target order, not from
+ * `include`: the fold-root overwrite warning names it with the reordering that
+ * fixes it, and this watch skips the file (`skipPaths`), so each file gets one
+ * warning.
+ *
  * `observe` records what each target resolved and writes; `report` decides
- * once every target has been seen and returns the resolved paths it warned
- * about. Files are keyed by their resolved output path, so each output root is
+ * once every target has been seen. Files are keyed by their resolved output path, so each output root is
  * compared on its own.
  */
 export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): {
@@ -63,7 +68,10 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
     rulesyncFiles: RulesyncFile[];
     toolFiles: AiFile[];
   }) => void;
-  report: () => Set<string>;
+  /** Whether `target` narrowed its selection through `include` for the root file at `path`. */
+  isNarrowed: (params: { path: string; target: ToolTarget }) => boolean;
+  /** `skipPaths`: resolved paths another warning already explains. */
+  report: (params?: { skipPaths?: ReadonlySet<string> }) => void;
 } {
   const writesByPath = new Map<string, SelectionWrite[]>();
   return {
@@ -87,9 +95,16 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
         writesByPath.set(path, writes);
       }
     },
-    report: () => {
-      const warnedPaths = new Set<string>();
+    isNarrowed: ({ path, target }) =>
+      writesByPath
+        .get(path)
+        ?.find((write) => write.target === target)
+        ?.includeNarrowed() ?? false,
+    report: ({ skipPaths } = {}) => {
       for (const [path, writes] of writesByPath) {
+        if (skipPaths?.has(path)) {
+          continue;
+        }
         const last = writes.at(-1);
         if (last === undefined || writes.length < 2) {
           continue;
@@ -107,15 +122,13 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
         }
         const targets = writes.map((write) => `'${write.target}'`).join(", ");
         logger.warn(
-          `Targets ${targets} write ${displayPath({ filePath: path })} with different contents ` +
-            `because the \`include\` rules option gives them different rule selections. A shared ` +
-            `file holds one target's output: '${last.target}' wins as the last target in config ` +
+          `Targets ${targets} write ${displayPath({ filePath: path })} with different contents, ` +
+            `and the \`include\` rules option narrows the rule selection of at least one of them. ` +
+            `A shared file holds one target's output: '${last.target}' wins as the last target in config ` +
             `order. Give targets that share a file the same \`include\` list (or none); see ` +
             `"Selecting rules per target" in the configuration guide.`,
         );
-        warnedPaths.add(path);
       }
-      return warnedPaths;
     },
   };
 }

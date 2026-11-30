@@ -1306,20 +1306,34 @@ targets: ["*"]
         env: { ...process.env, NODE_ENV: "e2e" },
       });
 
-    // codexcli folds git-safety into AGENTS.md; opencode, listed last, narrows
-    // its rules to the root rule and wins the shared file with the root only.
+    const SELECTION_WARNING = "rules option narrows the rule selection";
+
+    // codexcli narrows its own rules to the root rule, so AGENTS.md lacks
+    // git-safety because of `include`; opencode, listed last, also lists it.
     await writeConfig({
-      codexcli: ["rules"],
-      opencode: { rules: { include: ["overview"] } },
+      codexcli: { rules: { include: ["overview"] } },
+      opencode: ["rules"],
     });
-    const { stderr } = await generate();
-    expect(stderr).toContain(
+    const narrowedFold = await generate();
+    expect(narrowedFold.stderr).toContain(
       "Targets 'codexcli', 'opencode' write AGENTS.md with different contents",
     );
-    expect(stderr).toContain("'opencode' wins as the last target in config order");
-    expect(stderr.match(/different rule selections/g)).toHaveLength(1);
-    // The fold warning's reorder advice is not repeated for the same file.
-    expect(stderr).not.toContain("overwrites AGENTS.md");
+    expect(narrowedFold.stderr).toContain("'opencode' wins as the last target in config order");
+    expect(narrowedFold.stderr.split(SELECTION_WARNING)).toHaveLength(2);
+    // Reordering would not help here, so the fold warning stays out.
+    expect(narrowedFold.stderr).not.toContain("overwrites AGENTS.md");
+
+    // codexcli keeps every rule and folds git-safety in; kilo, listed last and
+    // narrowed, writes the root body alone over it. The loss comes from the
+    // order, so only the fold warning (with its reorder advice) is printed.
+    await writeConfig({
+      codexcli: ["rules"],
+      kilo: { rules: { include: ["overview"] } },
+    });
+    const overwrittenFold = await generate();
+    expect(overwrittenFold.stderr).toContain("Target 'kilo' overwrites AGENTS.md");
+    expect(overwrittenFold.stderr).toContain("list 'codexcli' after 'kilo'");
+    expect(overwrittenFold.stderr).not.toContain(SELECTION_WARNING);
     expect(await readFileContent(join(testDir, "AGENTS.md"))).not.toContain("# Git Safety");
 
     // The same list on both targets is not reported.
@@ -1327,7 +1341,7 @@ targets: ["*"]
       codexcli: { rules: { include: ["overview"] } },
       opencode: { rules: { include: ["overview"] } },
     });
-    expect((await generate()).stderr).not.toContain("different rule selections");
+    expect((await generate()).stderr).not.toContain(SELECTION_WARNING);
   });
 
   it("should not warn when auto-discovery targets sharing a root file differ only in non-root rules", async () => {
@@ -1364,7 +1378,7 @@ targets: ["*"]
     const { stderr } = await execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
       env: { ...process.env, NODE_ENV: "e2e" },
     });
-    expect(stderr).not.toContain("different rule selections");
+    expect(stderr).not.toContain("rules option narrows the rule selection");
   });
 
   it("should fail generate when include names an unknown rule", async () => {
