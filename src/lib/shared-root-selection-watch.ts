@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 
+import { RulesyncRule } from "../features/rules/rulesync-rule.js";
 import { ToolRule } from "../features/rules/tool-rule.js";
 import { AiFile } from "../types/ai-file.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
@@ -51,15 +52,16 @@ const selectionKeyOf = (rulesyncFiles: RulesyncFile[]): string =>
  * (`["*"]`, a list naming every rule, or no option): a difference there comes
  * from the rules' own `targets` frontmatter, which has always worked this way.
  *
- * When a fold target's content is overwritten and that fold target did not
- * narrow its own selection, the loss comes from the target order, not from
- * `include`: the fold-root overwrite warning names it with the reordering that
- * fixes it, and this watch skips the file (`skipPaths`), so each file gets one
- * warning.
+ * When a fold target's content is overwritten and that fold target folded at
+ * least one non-root rule into it, the folded rules are lost because of the
+ * target order: the fold-root overwrite warning names it with the reordering
+ * that fixes it, and this watch skips the file (`skipPaths`), so each file
+ * gets one warning. Only a fold target that folded nothing (its `include`
+ * left it the root rule alone) is handed to this watch (`foldedNothing`).
  *
  * `observe` records what each target resolved and writes; `report` decides
- * once every target has been seen. Files are keyed by their resolved output path, so each output root is
- * compared on its own.
+ * once every target has been seen. Files are keyed by their resolved output
+ * path, so each output root is compared on its own.
  */
 export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): {
   observe: (params: {
@@ -68,8 +70,11 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
     rulesyncFiles: RulesyncFile[];
     toolFiles: AiFile[];
   }) => void;
-  /** Whether `target` narrowed its selection through `include` for the root file at `path`. */
-  isNarrowed: (params: { path: string; target: ToolTarget }) => boolean;
+  /**
+   * Whether `target` resolved no non-root rule for the root file at `path`,
+   * i.e. a fold target had nothing to fold into it.
+   */
+  foldedNothing: (params: { path: string; target: ToolTarget }) => boolean;
   /** `skipPaths`: resolved paths another warning already explains. */
   report: (params?: { skipPaths?: ReadonlySet<string> }) => void;
 } {
@@ -95,11 +100,17 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
         writesByPath.set(path, writes);
       }
     },
-    isNarrowed: ({ path, target }) =>
-      writesByPath
-        .get(path)
-        ?.find((write) => write.target === target)
-        ?.includeNarrowed() ?? false,
+    foldedNothing: ({ path, target }) => {
+      const write = writesByPath.get(path)?.find((entry) => entry.target === target);
+      return (
+        write !== undefined &&
+        write.rulesyncFiles.every(
+          (file) =>
+            file instanceof RulesyncRule &&
+            (file.getFrontmatter().root === true || file.getFrontmatter().localRoot === true),
+        )
+      );
+    },
     report: ({ skipPaths } = {}) => {
       for (const [path, writes] of writesByPath) {
         if (skipPaths?.has(path)) {

@@ -65,7 +65,7 @@ describe("createSharedRootSelectionWatch", () => {
       outputRoot: testDir,
       relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
       relativeFilePath,
-      frontmatter: { targets: ["*"] },
+      frontmatter: { root: relativeFilePath === "overview.md", targets: ["*"] },
       body: `# ${relativeFilePath}`,
       validate: false,
     });
@@ -100,8 +100,30 @@ describe("createSharedRootSelectionWatch", () => {
       "Targets 'codexcli', 'opencode' write AGENTS.md with different contents, and the `include` rules option narrows",
     );
     expect(message).toContain("'opencode' wins as the last target in config order");
-    expect(watch.isNarrowed({ path: join(testDir, "AGENTS.md"), target: "opencode" })).toBe(true);
-    expect(watch.isNarrowed({ path: join(testDir, "AGENTS.md"), target: "codexcli" })).toBe(false);
+  });
+
+  it("should tell whether a target resolved any non-root rule for a root file", () => {
+    const logger = createMockLogger();
+    const watch = createSharedRootSelectionWatch({ logger });
+    const path = join(testDir, "AGENTS.md");
+
+    watch.observe({
+      toolTarget: "codexcli",
+      includeNarrowed: narrowed,
+      rulesyncFiles: [rule("overview.md")],
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: ROOT_ONLY })],
+    });
+    watch.observe({
+      toolTarget: "opencode",
+      includeNarrowed: notNarrowed,
+      rulesyncFiles: [rule("overview.md"), rule("style.md")],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: FOLDED })],
+    });
+
+    expect(watch.foldedNothing({ path, target: "codexcli" })).toBe(true);
+    expect(watch.foldedNothing({ path, target: "opencode" })).toBe(false);
+    // A target that did not write the file is not reported as folding nothing.
+    expect(watch.foldedNothing({ path, target: "zoocode" })).toBe(false);
   });
 
   it("should skip a file another warning already names", () => {

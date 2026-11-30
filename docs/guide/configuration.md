@@ -399,9 +399,10 @@ belongs to the upstream repository and is rewritten by the next
   once per file, when the targets sharing a root file would write different
   contents to it and at least one of them leaves rules out through `include`,
   naming the file, the targets and the target that wins. When the loss comes
-  from the target order instead (a folding target that keeps every rule is
-  overwritten by a later target), the fold overwrite warning with its reorder
-  advice is printed for that file instead, so each file gets one warning.
+  from the target order instead (a folding target that folded non-root rules
+  into the file, with or without `include`, is overwritten by a later target),
+  the fold overwrite warning with its reorder advice is printed for that file
+  instead, so each file gets one warning.
 
 ## Response Language
 

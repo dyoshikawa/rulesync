@@ -1478,13 +1478,14 @@ async function generateRulesCore(params: {
     if (skippedResult.sourceLoadFailed) sourceLoadFailed = true;
   }
 
-  // One warning per shared root file. A fold target that narrowed its own
-  // selection lost content because of `include`, so the selection warning
-  // explains it; otherwise the fold warning's reorder advice is the fix, and
-  // the selection warning skips that file.
+  // One warning per shared root file. A fold target that folded non-root
+  // rules into the file loses them because of the target order, so the fold
+  // warning's reorder advice is the fix and the selection warning skips that
+  // file. Only a fold target that folded nothing (its `include` left it the
+  // root rule alone) is left to the selection warning.
   const foldWarnedPaths = foldRootOverwriteWatch.report({
     skip: ({ path, foldTarget }) =>
-      sharedRootSelectionWatch.isNarrowed({ path, target: foldTarget }),
+      sharedRootSelectionWatch.foldedNothing({ path, target: foldTarget }),
   });
   sharedRootSelectionWatch.report({ skipPaths: foldWarnedPaths });
 
