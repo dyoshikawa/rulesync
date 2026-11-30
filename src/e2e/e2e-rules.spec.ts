@@ -1274,6 +1274,139 @@ targets: ["*"]
     expect(await fileExists(join(testDir, ".cursor", "rules", "git-safety.mdc"))).toBe(true);
   });
 
+  it("should warn when an include selection changes the contents of a shared AGENTS.md", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "git-safety.md"),
+      `---
+targets: ["*"]
+---
+
+# Git Safety
+`,
+    );
+    const writeConfig = async (targets: Record<string, unknown>) =>
+      writeFileContent(
+        join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+        JSON.stringify({ targets }, null, 2),
+      );
+    const generate = async () =>
+      execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
+        env: { ...process.env, NODE_ENV: "e2e" },
+      });
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "extra.md"),
+      `---
+targets: ["*"]
+---
+
+# Extra
+`,
+    );
+    const SELECTION_WARNING = "rules option narrows the rule selection";
+
+    // codexcli narrows its own rules to the root rule, so AGENTS.md lacks
+    // git-safety because of `include`; opencode, listed last, also lists it.
+    await writeConfig({
+      codexcli: { rules: { include: ["overview"] } },
+      opencode: ["rules"],
+    });
+    const narrowedFold = await generate();
+    expect(narrowedFold.stderr).toContain(
+      "Targets 'codexcli', 'opencode' write AGENTS.md with different contents",
+    );
+    expect(narrowedFold.stderr).toContain("'opencode' wins as the last target in config order");
+    expect(narrowedFold.stderr.split(SELECTION_WARNING)).toHaveLength(2);
+    // Reordering would not help here, so the fold warning stays out.
+    expect(narrowedFold.stderr).not.toContain("overwrites AGENTS.md");
+
+    // codexcli keeps every rule and folds git-safety in; kilo, listed last and
+    // narrowed, writes the root body alone over it. The loss comes from the
+    // order, so only the fold warning (with its reorder advice) is printed.
+    await writeConfig({
+      codexcli: ["rules"],
+      kilo: { rules: { include: ["overview"] } },
+    });
+    const overwrittenFold = await generate();
+    expect(overwrittenFold.stderr).toContain("Target 'kilo' overwrites AGENTS.md");
+    expect(overwrittenFold.stderr).toContain("list 'codexcli' after 'kilo'");
+    expect(overwrittenFold.stderr).not.toContain(SELECTION_WARNING);
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).not.toContain("# Git Safety");
+
+    // codexcli narrows its rules but still folds git-safety in, and kilo
+    // overwrites it with the root body alone: the folded rule is lost because
+    // of the order, with or without `include` on kilo, so the fold warning is
+    // printed even when both targets use the same list.
+    for (const kilo of [{ rules: { include: ["overview", "git-safety"] } }, ["rules"]]) {
+      await writeConfig({
+        codexcli: { rules: { include: ["overview", "git-safety"] } },
+        kilo,
+      });
+      const narrowedButFolding = await generate();
+      expect(narrowedButFolding.stderr).toContain("Target 'kilo' overwrites AGENTS.md");
+      expect(narrowedButFolding.stderr).toContain("list 'codexcli' after 'kilo'");
+      expect(narrowedButFolding.stderr).not.toContain(SELECTION_WARNING);
+    }
+
+    // The same list on both targets is not reported.
+    await writeConfig({
+      codexcli: { rules: { include: ["overview"] } },
+      opencode: { rules: { include: ["overview"] } },
+    });
+    const same = await generate();
+    expect(same.stderr).not.toContain(SELECTION_WARNING);
+    expect(same.stderr).not.toContain("overwrites AGENTS.md");
+  });
+
+  it("should not warn when auto-discovery targets sharing a root file differ only in non-root rules", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "git-safety.md"),
+      `---
+targets: ["*"]
+---
+
+# Git Safety
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        { targets: { kilo: { rules: { include: ["overview"] } }, "antigravity-cli": ["rules"] } },
+        null,
+        2,
+      ),
+    );
+
+    const { stderr } = await execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
+      env: { ...process.env, NODE_ENV: "e2e" },
+    });
+    expect(stderr).not.toContain("rules option narrows the rule selection");
+  });
+
   it("should fail generate when include names an unknown rule", async () => {
     const testDir = getTestDir();
 
