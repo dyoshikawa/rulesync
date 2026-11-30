@@ -179,16 +179,47 @@ describe("OpencodeHooks (OpenCode V2)", () => {
       });
     });
 
-    it("defines the block-reason sanitizer once when both preToolUse and stop use it", () => {
+    it("defines the block-reason sanitizer once when preToolUse, postToolUse and stop all use it", () => {
       const content = generate({
         hooks: {
           preToolUse: [{ command: "echo pre" }],
+          postToolUse: [{ command: "echo post" }],
           stop: [{ command: "echo stop" }],
         },
       });
 
       expect(content.split("function sanitizeBlockReason(raw) {").length - 1).toBe(1);
       execFileSync("node", ["--input-type=module", "--check"], { input: content });
+    });
+
+    it("routes postToolUse, and only it, through the helper that reports exit code 2 to the model", () => {
+      const content = generate({
+        hooks: {
+          postToolUse: [{ matcher: "Write", command: "./lint.sh", timeout: 30 }],
+          postToolUseFailure: [{ command: "./failed.sh" }],
+          afterShellExecution: [{ command: "./after-shell.sh" }],
+        },
+      });
+
+      expect(content).toContain(
+        '__rulesyncAppendToolResult(event, await __rulesyncRunPostToolUseHook({ command: "./lint.sh", input: __rulesyncPostToolUseInput(), seconds: 30 }));',
+      );
+      expect(content.split("__rulesyncRunPostToolUseHook({").length - 1).toBe(1);
+      expect(content).toContain(
+        'await __rulesyncRunHook({ label: "postToolUseFailure", command: "./failed.sh", input: __rulesyncPostToolUseFailureInput(), blocking: false, seconds: 600 });',
+      );
+      expect(content).toContain(
+        'await __rulesyncRunHook({ label: "afterShellExecution", command: "./after-shell.sh", input: "", blocking: false, seconds: 600 });',
+      );
+      // Without a preToolUse or stop hook, the postToolUse helper defines the sanitizer itself.
+      expect(content.split("function sanitizeBlockReason(raw) {").length - 1).toBe(1);
+      execFileSync("node", ["--input-type=module", "--check"], { input: content });
+
+      const withoutPostToolUse = generate({
+        hooks: { postToolUseFailure: [{ command: "./x.sh" }] },
+      });
+      expect(withoutPostToolUse).not.toContain("__rulesyncRunPostToolUseHook");
+      expect(withoutPostToolUse).not.toContain("sanitizeBlockReason");
     });
 
     it("gates the shell events on the V2 `shell` tool and splits execute.after by status", () => {
@@ -627,6 +658,137 @@ describe("OpencodeHooks (OpenCode V2)", () => {
           .filter((record) => record.name === "stop")
           .map((record) => (payloadOf(record) as { stop_hook_active: boolean }).stop_hook_active),
       ).toEqual([false, true, false]);
+    }, 60_000);
+
+    it("adds a postToolUse command's exit-2 stderr to the tool result the model sees", async () => {
+      // Prints `out-<name>` to stdout and `err-<name>` (with a control character) to stderr.
+      await writeFileContent(
+        join(testDir, "post.cjs"),
+        [
+          'process.stdin.resume().on("end", () => {',
+          "  const [name, code] = process.argv.slice(2);",
+          '  process.stdout.write("out-" + name + "\\n");',
+          '  if (name !== "silent") process.stderr.write("err-\\u0007" + name + "\\n");',
+          "  process.exit(Number(code));",
+          "});",
+        ].join("\n"),
+      );
+      const content = generate({
+        hooks: {
+          postToolUse: [
+            { matcher: "Write|Edit", command: "node post.cjs lint 2" },
+            { matcher: "Edit", command: "node post.cjs silent 2" },
+            { command: "node post.cjs ok 0" },
+            { command: "node post.cjs fails 1" },
+          ],
+          postToolUseFailure: [{ command: "node post.cjs failure 2" }],
+        },
+      });
+      const run = (setup: string) =>
+        runUnderBun({
+          content,
+          prelude: [
+            "console.error = (message) => out.push('error: ' + message);",
+            setup,
+            "const after = async (event) => (await call(() => hooks['tool:execute.after'](event)), out.push(JSON.stringify(event.status === 'error' ? event.error : event.result)));",
+          ].join("\n"),
+          body: [
+            // OpenCode 2.x carries the text twice, in `output` and in `content` parts.
+            "await after({ tool: 'write', input: { path: 'a.ts' }, status: 'completed', result: { output: 'Created a.ts', content: [{ type: 'text', text: 'Created a.ts' }], metadata: { m: 1 } } });",
+            "await after({ tool: 'edit', input: { filePath: 'a.ts' }, status: 'completed', result: { content: 'Edited a.ts' } });",
+            // No content: it stands for the (structured) output, which is kept ahead of the feedback.
+            "await after({ tool: 'write', input: {}, status: 'completed', result: { output: { ok: true }, content: [] } });",
+            "await after({ tool: 'read', input: {}, status: 'completed', result: { output: 'file text' } });",
+            "await after({ tool: 'write', input: {}, status: 'error', error: { message: 'disk full' } });",
+          ].join("\n"),
+        });
+      const { out, printed } = await run("await mod.default.setup(ctx);");
+      // A host binary that is not the Bun CLI: Bun Shell runs the commands, with the same outcome.
+      const fallback = await run(
+        `process.execPath = ${JSON.stringify(process.execPath)};\nawait mod.default.setup(ctx);`,
+      );
+
+      const feedback = "PostToolUse hook feedback:\\nerr-lint";
+      const exitedWith1 = "error: [rulesync-hooks] postToolUse hook exited with code 1";
+      const failureExited = "error: [rulesync-hooks] postToolUseFailure hook exited with code 2";
+      expect(out).toEqual([
+        exitedWith1,
+        "ok",
+        `{"output":"Created a.ts\\n\\n${feedback}","content":[{"type":"text","text":"Created a.ts"},{"type":"text","text":"${feedback}"}],"metadata":{"m":1}}`,
+        exitedWith1,
+        "ok",
+        // A command that writes no stderr still reports its exit code 2.
+        `{"content":"Edited a.ts\\n\\n${feedback}\\n\\nPostToolUse hook feedback:\\npostToolUse hook exited with code 2."}`,
+        exitedWith1,
+        "ok",
+        `{"output":{"ok":true},"content":[{"type":"text","text":"{\\"ok\\":true}"},{"type":"text","text":"${feedback}"}]}`,
+        // No matcher hits `read`: exit 0 and other codes leave the result as it was.
+        exitedWith1,
+        "ok",
+        '{"output":"file text"}',
+        // postToolUseFailure stays observe-only.
+        failureExited,
+        "ok",
+        '{"message":"disk full"}',
+      ]);
+      expect(fallback.out).toEqual(out);
+      // stdout still reaches the host.
+      for (const { printed: hostOutput } of [{ printed }, fallback]) {
+        expect(hostOutput).toContain("out-lint");
+        expect(hostOutput).toContain("out-ok");
+      }
+    }, 60_000);
+
+    it("passes a timed-out postToolUse command's stderr on to the host and keeps feedback for any output", async () => {
+      await writeFileContent(
+        join(testDir, "slow.cjs"),
+        'process.stderr.write("before-timeout\\n"); setTimeout(() => process.exit(0), 2000);',
+      );
+      await writeFileContent(
+        join(testDir, "lint.cjs"),
+        'process.stderr.write("lint-error\\n"); process.exit(2);',
+      );
+      const content = generate({
+        hooks: {
+          postToolUse: [{ command: "node slow.cjs", timeout: 1 }, { command: "node lint.cjs" }],
+        },
+      });
+      const run = (setup: string) =>
+        runUnderBun({
+          content,
+          prelude: [
+            "console.error = (message) => out.push('error: ' + message);",
+            "const written = [];",
+            "process.stderr.write = (chunk) => (written.push(String(chunk)), true);",
+            setup,
+          ].join("\n"),
+          body: [
+            // An output JSON cannot hold falls back to `String`, like OpenCode's own `stringify`;
+            // this one serializes once, for the stdin payload, then throws.
+            "let serialized = 0;",
+            "const output = { toJSON: () => { if (serialized++) throw new Error('no JSON'); return 'once'; }, toString: () => 'as-string' };",
+            "const event = { tool: 'write', input: {}, status: 'completed', result: { output, content: [] } };",
+            "await call(() => hooks['tool:execute.after'](event));",
+            "out.push(JSON.stringify(event.result.content));",
+            // On Bun Shell the command is not killed: its output arrives when it ends.
+            "await Bun.sleep(1500);",
+            // Order-free: on Bun Shell the timed-out command's stderr arrives after the next one's.
+            "out.push('stderr: ' + JSON.stringify(written.join('').split('\\n').filter(Boolean).sort()));",
+          ].join("\n"),
+        });
+      const viaExec = await run("await mod.default.setup(ctx);");
+      const fallback = await run(
+        `process.execPath = ${JSON.stringify(process.execPath)};\nawait mod.default.setup(ctx);`,
+      );
+
+      for (const { out } of [viaExec, fallback]) {
+        expect(out).toEqual([
+          "error: [rulesync-hooks] postToolUse hook timed out after 1s",
+          "ok",
+          '[{"type":"text","text":"as-string"},{"type":"text","text":"PostToolUse hook feedback:\\nlint-error"}]',
+          'stderr: ["before-timeout","lint-error"]',
+        ]);
+      }
     }, 60_000);
 
     it("waits for the session's own background jobs but not its shells, and never fails the execution", async () => {

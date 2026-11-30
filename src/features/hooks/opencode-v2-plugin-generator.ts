@@ -159,6 +159,95 @@ function wrapInConditions(handler: V2Handler, statement: string, indent: string)
   return [`${indent}if (${conditions.join(" && ")}) {`, `${indent}  ${statement}`, `${indent}}`];
 }
 
+/**
+ * Helpers the generated plugin defines when a `postToolUse` handler is present,
+ * giving it Claude Code's `PostToolUse` exit-code contract: the tool already
+ * ran, so nothing is blocked, but a command that exits with code 2 has its
+ * stderr (sanitized, see `hook-block-reason.ts`) shown to the model with the
+ * tool result. Any other non-zero exit, a timeout or a command that cannot be
+ * run is only logged, as before. The command's stdout still streams to the
+ * host's; its stderr is read (1 MiB kept) and written to the host's by
+ * `__rulesyncRunCommand` when the command ends or times out, so it stays
+ * visible there too.
+ *
+ * OpenCode 2.x lets an `execute.after` hook replace a completed call's
+ * `event.result` (`{ output?, content?, metadata? }`), which the host
+ * normalizes again before the model sees it; its own tool-repair plugin adds a
+ * note the same way. The text goes into both fields, since the model reads the
+ * result from either: `output` when it is a string, and `content` whether it
+ * is a string or an array of parts. A missing or empty `content` stands for
+ * the output upstream, so that output is kept ahead of the text. A failure
+ * here is logged: a hook that throws would fail the call.
+ *
+ * `postToolUseFailure` stays observe-only. Claude Code shows its exit-2 stderr
+ * to the model too, but a failed call's `event.error` is the host's typed tool
+ * error (`ToolFailure` / `Tool.Error`), which the host yields after the hook;
+ * a plugin cannot build one, and anything else in its place would turn the
+ * call's failure into a defect.
+ *
+ * @see https://github.com/anomalyco/opencode/blob/v2.4.3/packages/core/src/tool.ts
+ * @see https://github.com/anomalyco/opencode/blob/v2.4.3/packages/plugin/src/promise/adapter.ts
+ * @see https://code.claude.com/docs/en/hooks
+ */
+const POST_TOOL_USE_HELPER_LINES: readonly string[] = [
+  "const __rulesyncRunPostToolUseHook = async ({ command, input, seconds }) => {",
+  "  let result;",
+  "  try {",
+  '    result = await __rulesyncRunCommand({ command, input, seconds, echo: "stdout" });',
+  "  } catch (error) {",
+  '    console.error("[rulesync-hooks] postToolUse hook failed:", error);',
+  "    return undefined;",
+  "  }",
+  "  if (result === null) {",
+  '    console.error("[rulesync-hooks] postToolUse hook timed out after " + seconds + "s");',
+  "    return undefined;",
+  "  }",
+  '  const stderr = String(result.stderr ?? "");',
+  "  if (result.exitCode === 0) return undefined;",
+  '  if (result.exitCode === 2) return sanitizeBlockReason(stderr) || "postToolUse hook exited with code 2.";',
+  '  console.error("[rulesync-hooks] postToolUse hook exited with code " + result.exitCode);',
+  "  return undefined;",
+  "};",
+  "// Like OpenCode's own `stringify`: a value JSON cannot hold (a BigInt, a cycle) falls back to `String`.",
+  "const __rulesyncStringify = (value) => {",
+  "  try {",
+  "    return JSON.stringify(value) ?? String(value);",
+  "  } catch {",
+  "    return String(value);",
+  "  }",
+  "};",
+  "const __rulesyncAppendToolResult = (event, reason) => {",
+  '  if (!reason || event.status !== "completed") return;',
+  "  try {",
+  '    const text = "PostToolUse hook feedback:\\n" + reason;',
+  "    const result = event.result ?? {};",
+  "    const next = { ...result };",
+  '    if (typeof result.output === "string") next.output = result.output + "\\n\\n" + text;',
+  '    if (typeof result.content === "string") next.content = result.content + "\\n\\n" + text;',
+  '    else if (Array.isArray(result.content) && result.content.length > 0) next.content = [...result.content, { type: "text", text }];',
+  "    else {",
+  "      const output = result.output;",
+  '      const kept = output === undefined ? "" : typeof output === "string" ? output : __rulesyncStringify(output);',
+  '      next.content = [...(kept ? [{ type: "text", text: kept }] : []), { type: "text", text }];',
+  "    }",
+  "    event.result = next;",
+  "  } catch (error) {",
+  '    console.error("[rulesync-hooks] could not add postToolUse feedback to the tool result:", error);',
+  "  }",
+  "};",
+];
+
+/** The statement that runs a `postToolUse` handler and passes its feedback on. */
+function buildPostToolUseRunStatement(handler: V2Handler): string {
+  const { command, input } = commandAndInputOf(handler);
+  return `__rulesyncAppendToolResult(event, await __rulesyncRunPostToolUseHook({ command: ${command}, input: ${input}, seconds: ${handler.timeout} }));`;
+}
+
+/** Whether a handler is a `postToolUse` one, which reports back to the model. */
+function isPostToolUseHandler(handler: V2Handler): boolean {
+  return handler.payload?.name === "PostToolUse";
+}
+
 /** Emit one `ctx.<domain>.hook(name, ...)` registration. */
 function buildHookRegistrationLines(hookPoint: string, handlers: V2Handler[]): string[] {
   const separator = hookPoint.indexOf(":");
@@ -173,7 +262,10 @@ function buildHookRegistrationLines(hookPoint: string, handlers: V2Handler[]): s
     ),
   );
   for (const handler of handlers) {
-    lines.push(...wrapInConditions(handler, buildRunStatement(handler), "    "));
+    const statement = isPostToolUseHandler(handler)
+      ? buildPostToolUseRunStatement(handler)
+      : buildRunStatement(handler);
+    lines.push(...wrapInConditions(handler, statement, "    "));
   }
   lines.push("  }),");
   lines.push(");");
@@ -488,12 +580,14 @@ function buildSetupBodyLines({
     "",
     ...buildRunHelperLines({ handlers: allHandlers, cwdExpression: "directory" }),
   ];
-  if (stopHandlers.length > 0) {
+  const usesPostToolUse = allHandlers.some(isPostToolUseHandler);
+  if (stopHandlers.length > 0 || usesPostToolUse) {
     // The preToolUse helpers already define `sanitizeBlockReason`.
     const definesSanitizer = allHandlers.some((handler) => handler.payload?.name === "PreToolUse");
     if (!definesSanitizer) body.push("", ...buildBlockReasonSanitizerLines({ typed: false }));
-    body.push("", ...STOP_HOOK_HELPER_LINES);
   }
+  if (stopHandlers.length > 0) body.push("", ...STOP_HOOK_HELPER_LINES);
+  if (usesPostToolUse) body.push("", ...POST_TOOL_USE_HELPER_LINES);
   const usesMatcher = [...hookHandlers.values()].some((handlers) =>
     handlers.some((handler) => handler.matcher !== undefined),
   );
