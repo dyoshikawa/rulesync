@@ -70,6 +70,7 @@ const getDefaults = (): ConfigDefaults => ({
   preserveUnownedHooks: false,
   preserveUnmanagedRuleContent: false,
   preserveUnownedSkills: false,
+  preserveUnownedMcpServers: false,
   deriveSubprojectPathFromGlobs: false,
   flattenedCommandNaming: "basename",
   gitignoreTargetsOnly: true,
@@ -660,6 +661,13 @@ export class ConfigResolver {
         cli: undefined,
         file: configByFile.preserveUnownedSkills,
         fallback: getDefaults().preserveUnownedSkills,
+      }),
+      // Config-file only, for the same reason: which MCP servers a host app
+      // owns in a shared config file is a property of that file, not of a run.
+      preserveUnownedMcpServers: pick({
+        cli: undefined,
+        file: configByFile.preserveUnownedMcpServers,
+        fallback: getDefaults().preserveUnownedMcpServers,
       }),
       deriveSubprojectPathFromGlobs: pick({
         cli: deriveSubprojectPathFromGlobs,

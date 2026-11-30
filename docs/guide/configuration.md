@@ -125,6 +125,22 @@ Example:
   // behind too; delete its generated directories by hand. There is no CLI flag.
   "preserveUnownedSkills": false,
 
+  // Keep MCP servers another app wrote into the Codex CLI `config.toml`
+  // (`.codex/config.toml`, or `~/.codex/config.toml` with `--global`). By
+  // default Rulesync replaces the whole `mcp_servers` table with the servers
+  // declared in `.rulesync/mcp.jsonc`, so a server the Codex desktop app adds
+  // itself (such as `node_repl`) disappears on every `generate`. Turning this
+  // on keeps every `[mcp_servers.<name>]` table the sources do not declare, as
+  // it is, and writes the declared servers over it: a declared server wins on a
+  // name clash. `generate --check` does not report the kept servers as drift.
+  // `config.toml` is never deleted, so `--delete` and `retireTargets` leave
+  // them alone too. It applies to Codex CLI only; other targets keep replacing
+  // their server list. Trade-off: Rulesync keeps no record of the servers it
+  // generated earlier, so a server you remove from `.rulesync/mcp.jsonc` is
+  // indistinguishable from one the app wrote and is left behind; delete it from
+  // `config.toml` by hand. There is no CLI flag.
+  "preserveUnownedMcpServers": false,
+
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`, so a
   // rule with `globs: ["packages/api/**/*"]` is written as
   // `packages/api/AGENTS.md` (nested AGENTS.md) by the targets that nest,

@@ -938,6 +938,7 @@ export class CodexcliMcp extends ToolMcp {
     rulesyncMcp,
     validate = true,
     global = false,
+    preserveUnowned = false,
   }: ToolMcpFromRulesyncMcpParams): Promise<CodexcliMcp> {
     const paths = this.getSettablePaths({ global });
 
@@ -1030,6 +1031,25 @@ export class CodexcliMcp extends ToolMcp {
       }),
     );
 
+    // `preserveUnownedMcpServers`: the Codex desktop app writes servers of its
+    // own (e.g. `node_repl`) into the same `mcp_servers` table, so with the
+    // option on every server the sources do not declare is carried over
+    // verbatim and the declared ones are laid over it (a declared server wins
+    // on a name clash). Rulesync keeps no record of the servers it generated
+    // earlier, so a server removed from the sources is kept as well.
+    const outputMcpServers = preserveUnowned
+      ? {
+          ...Object.fromEntries(
+            Object.entries(omitPrototypePollutionKeys(existingMcpServers)).filter(
+              // A declared server is never carried over, even one dropped
+              // above for having no non-empty configuration.
+              ([name]) => !Object.hasOwn(converted, name),
+            ),
+          ),
+          ...mergedMcpServers,
+        }
+      : mergedMcpServers;
+
     return new CodexcliMcp({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
@@ -1042,7 +1062,7 @@ export class CodexcliMcp extends ToolMcp {
         // empty `[mcp_servers]` table, so the file states nothing Rulesync
         // no longer generates.
         patch: {
-          mcp_servers: Object.keys(mergedMcpServers).length > 0 ? mergedMcpServers : undefined,
+          mcp_servers: Object.keys(outputMcpServers).length > 0 ? outputMcpServers : undefined,
         },
         filePath: configTomlFilePath,
       }),

@@ -274,6 +274,7 @@ describe("generate", () => {
     getPreserveUnownedHooks: ReturnType<typeof vi.fn>;
     getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
     getPreserveUnownedSkills: ReturnType<typeof vi.fn>;
+    getPreserveUnownedMcpServers: ReturnType<typeof vi.fn>;
     getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
     getSimulateSubagents: ReturnType<typeof vi.fn>;
     getSimulateSkills: ReturnType<typeof vi.fn>;
@@ -306,6 +307,7 @@ describe("generate", () => {
       getPreserveUnownedHooks: vi.fn().mockReturnValue(false),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
       getPreserveUnownedSkills: vi.fn().mockReturnValue(false),
+      getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getSimulateSubagents: vi.fn().mockReturnValue(false),
       getSimulateSkills: vi.fn().mockReturnValue(false),
@@ -882,6 +884,17 @@ describe("generate", () => {
       );
     });
 
+    it("should pass preserveUnownedMcpServers from the config to McpProcessor", async () => {
+      mockConfig.getFeatures.mockReturnValue(["mcp"]);
+      mockConfig.getPreserveUnownedMcpServers.mockReturnValue(true);
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(McpProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ preserveUnownedMcpServers: true }),
+      );
+    });
+
     it("should return 0 MCP files when feature is not enabled", async () => {
       mockConfig.getFeatures.mockReturnValue([]);
 
@@ -977,7 +990,10 @@ describe("generate", () => {
       {
         feature: "mcp",
         processorClass: McpProcessor,
-        extraOptions: (toolTarget: string) => ({ featureOptions: { marker: `${toolTarget}/mcp` } }),
+        extraOptions: (toolTarget: string) => ({
+          featureOptions: { marker: `${toolTarget}/mcp` },
+          preserveUnownedMcpServers: false,
+        }),
       },
       {
         feature: "commands",
