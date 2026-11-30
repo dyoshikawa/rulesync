@@ -166,8 +166,9 @@ function wrapInConditions(handler: V2Handler, statement: string, indent: string)
  * stderr (sanitized, see `hook-block-reason.ts`) shown to the model with the
  * tool result. Any other non-zero exit, a timeout or a command that cannot be
  * run is only logged, as before. The command's stdout still streams to the
- * host's; its stderr is read (1 MiB kept) and then written to the host's, so
- * it stays visible there too.
+ * host's; its stderr is read (1 MiB kept) and written to the host's by
+ * `__rulesyncRunCommand` when the command ends or times out, so it stays
+ * visible there too.
  *
  * OpenCode 2.x lets an `execute.after` hook replace a completed call's
  * `event.result` (`{ output?, content?, metadata? }`), which the host
@@ -202,11 +203,18 @@ const POST_TOOL_USE_HELPER_LINES: readonly string[] = [
   "    return undefined;",
   "  }",
   '  const stderr = String(result.stderr ?? "");',
-  "  if (stderr) process.stderr.write(stderr);",
   "  if (result.exitCode === 0) return undefined;",
   '  if (result.exitCode === 2) return sanitizeBlockReason(stderr) || "postToolUse hook exited with code 2.";',
   '  console.error("[rulesync-hooks] postToolUse hook exited with code " + result.exitCode);',
   "  return undefined;",
+  "};",
+  "// Like OpenCode's own `stringify`: a value JSON cannot hold (a BigInt, a cycle) falls back to `String`.",
+  "const __rulesyncStringify = (value) => {",
+  "  try {",
+  "    return JSON.stringify(value) ?? String(value);",
+  "  } catch {",
+  "    return String(value);",
+  "  }",
   "};",
   "const __rulesyncAppendToolResult = (event, reason) => {",
   '  if (!reason || event.status !== "completed") return;',
@@ -219,7 +227,7 @@ const POST_TOOL_USE_HELPER_LINES: readonly string[] = [
   '    else if (Array.isArray(result.content) && result.content.length > 0) next.content = [...result.content, { type: "text", text }];',
   "    else {",
   "      const output = result.output;",
-  '      const kept = output === undefined ? "" : typeof output === "string" ? output : JSON.stringify(output) ?? String(output);',
+  '      const kept = output === undefined ? "" : typeof output === "string" ? output : __rulesyncStringify(output);',
   '      next.content = [...(kept ? [{ type: "text", text: kept }] : []), { type: "text", text }];',
   "    }",
   "    event.result = next;",

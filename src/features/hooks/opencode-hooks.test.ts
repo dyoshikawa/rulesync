@@ -739,6 +739,58 @@ describe("OpencodeHooks (OpenCode V2)", () => {
       }
     }, 60_000);
 
+    it("passes a timed-out postToolUse command's stderr on to the host and keeps feedback for any output", async () => {
+      await writeFileContent(
+        join(testDir, "slow.cjs"),
+        'process.stderr.write("before-timeout\\n"); setTimeout(() => process.exit(0), 2000);',
+      );
+      await writeFileContent(
+        join(testDir, "lint.cjs"),
+        'process.stderr.write("lint-error\\n"); process.exit(2);',
+      );
+      const content = generate({
+        hooks: {
+          postToolUse: [{ command: "node slow.cjs", timeout: 1 }, { command: "node lint.cjs" }],
+        },
+      });
+      const run = (setup: string) =>
+        runUnderBun({
+          content,
+          prelude: [
+            "console.error = (message) => out.push('error: ' + message);",
+            "const written = [];",
+            "process.stderr.write = (chunk) => (written.push(String(chunk)), true);",
+            setup,
+          ].join("\n"),
+          body: [
+            // An output JSON cannot hold falls back to `String`, like OpenCode's own `stringify`;
+            // this one serializes once, for the stdin payload, then throws.
+            "let serialized = 0;",
+            "const output = { toJSON: () => { if (serialized++) throw new Error('no JSON'); return 'once'; }, toString: () => 'as-string' };",
+            "const event = { tool: 'write', input: {}, status: 'completed', result: { output, content: [] } };",
+            "await call(() => hooks['tool:execute.after'](event));",
+            "out.push(JSON.stringify(event.result.content));",
+            // On Bun Shell the command is not killed: its output arrives when it ends.
+            "await Bun.sleep(1500);",
+            // Order-free: on Bun Shell the timed-out command's stderr arrives after the next one's.
+            "out.push('stderr: ' + JSON.stringify(written.join('').split('\\n').filter(Boolean).sort()));",
+          ].join("\n"),
+        });
+      const viaExec = await run("await mod.default.setup(ctx);");
+      const fallback = await run(
+        `process.execPath = ${JSON.stringify(process.execPath)};\nawait mod.default.setup(ctx);`,
+      );
+
+      for (const { out } of [viaExec, fallback]) {
+        expect(out).toEqual([
+          "error: [rulesync-hooks] postToolUse hook timed out after 1s",
+          "ok",
+          '[{"type":"text","text":"as-string"},{"type":"text","text":"PostToolUse hook feedback:\\nlint-error"}]',
+          'stderr: ["before-timeout","lint-error"]',
+        ]);
+      }
+    }, 60_000);
+
     it("waits for the session's own background jobs but not its shells, and never fails the execution", async () => {
       const content = generate({
         hooks: { stop: [{ command: "node hook.cjs block 2" }] },
