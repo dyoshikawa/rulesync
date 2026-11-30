@@ -1037,13 +1037,19 @@ export class CodexcliMcp extends ToolMcp {
     // verbatim and the declared ones are laid over it (a declared server wins
     // on a name clash). Rulesync keeps no record of the servers it generated
     // earlier, so a server removed from the sources is kept as well.
+    // A declared server is never carried over, even one dropped above (an
+    // invalid transport, or no non-empty configuration), so the exclusion is
+    // built from every declared name as Codex spells it.
+    const declaredCodexNames = new Set(
+      Object.keys(mcpServersWithCodexFields).map(
+        (name) => normalizeCodexMcpServerName(name).codexName,
+      ),
+    );
     const outputMcpServers = preserveUnowned
       ? {
           ...Object.fromEntries(
             Object.entries(omitPrototypePollutionKeys(existingMcpServers)).filter(
-              // A declared server is never carried over, even one dropped
-              // above for having no non-empty configuration.
-              ([name]) => !Object.hasOwn(converted, name),
+              ([name]) => !declaredCodexNames.has(name),
             ),
           ),
           ...mergedMcpServers,

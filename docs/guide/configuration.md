@@ -136,9 +136,11 @@ Example:
   // `config.toml` is never deleted, so `--delete` and `retireTargets` leave
   // them alone too. It applies to Codex CLI only; other targets keep replacing
   // their server list. Trade-off: Rulesync keeps no record of the servers it
-  // generated earlier, so a server you remove from `.rulesync/mcp.jsonc` is
-  // indistinguishable from one the app wrote and is left behind; delete it from
-  // `config.toml` by hand. There is no CLI flag.
+  // generated earlier, so a server you remove from `.rulesync/mcp.jsonc`, or
+  // stop targeting at Codex CLI (a per-server `targets` list, or a
+  // `codexcli.mcpServers` override), is indistinguishable from one the app
+  // wrote and is left behind; delete it from `config.toml` by hand. There is no
+  // CLI flag.
   "preserveUnownedMcpServers": false,
 
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`, so a

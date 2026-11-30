@@ -1439,6 +1439,28 @@ args = ["server.js"]
         expect(second.getFileContent()).toBe(first.getFileContent());
       });
 
+      it("should not carry over a declared server dropped for an invalid transport", async () => {
+        vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const codexcliMcp = await generate({
+          mcpServers: { shared: { command: [] } },
+          preserveUnowned: true,
+        });
+
+        expect(codexcliMcp.getToml().mcp_servers).toEqual({
+          app_managed: { command: "/path/to/app-managed-server", args: [] },
+        });
+      });
+
+      it("should not carry over a declared server under its normalized Codex name", async () => {
+        vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const codexcliMcp = await generate({
+          mcpServers: { "App Managed": { command: [] } },
+          preserveUnowned: true,
+        });
+
+        expect(codexcliMcp.getToml().mcp_servers).toEqual({ shared: { command: "old" } });
+      });
+
       it("should not carry over a declared server dropped for having no configuration", async () => {
         vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
         const codexcliMcp = await generate({
