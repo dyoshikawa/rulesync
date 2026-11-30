@@ -631,6 +631,7 @@ describe("McpProcessor", () => {
         rulesyncMcp,
         global: false,
         logger: expect.any(Object),
+        preserveUnowned: false,
       });
     });
 
@@ -667,6 +668,7 @@ describe("McpProcessor", () => {
         rulesyncMcp,
         global: true,
         logger: expect.any(Object),
+        preserveUnowned: false,
       });
     });
 
@@ -702,6 +704,7 @@ describe("McpProcessor", () => {
         rulesyncMcp,
         global: false,
         logger: expect.any(Object),
+        preserveUnowned: false,
       });
     });
 
@@ -737,6 +740,7 @@ describe("McpProcessor", () => {
         rulesyncMcp,
         global: false,
         logger: expect.any(Object),
+        preserveUnowned: false,
       });
     });
 
@@ -775,6 +779,7 @@ describe("McpProcessor", () => {
         rulesyncMcp,
         global: false,
         logger: expect.any(Object),
+        preserveUnowned: false,
       });
     });
 
@@ -814,6 +819,7 @@ describe("McpProcessor", () => {
         rulesyncMcp,
         global: true,
         logger: expect.any(Object),
+        preserveUnowned: false,
       });
     });
 
@@ -849,6 +855,7 @@ describe("McpProcessor", () => {
         rulesyncMcp,
         global: false,
         logger: expect.any(Object),
+        preserveUnowned: false,
       });
     });
 
@@ -883,6 +890,7 @@ describe("McpProcessor", () => {
         rulesyncMcp,
         global: true,
         logger: expect.any(Object),
+        preserveUnowned: false,
       });
     });
 
@@ -918,6 +926,7 @@ describe("McpProcessor", () => {
         rulesyncMcp,
         global: false,
         logger: expect.any(Object),
+        preserveUnowned: false,
       });
     });
 
@@ -1075,6 +1084,35 @@ describe("McpProcessor", () => {
         expect.objectContaining({ featureOptions: { configShape: "v2" } }),
       );
     });
+
+    it.each([
+      { preserveUnownedMcpServers: undefined, expected: false },
+      { preserveUnownedMcpServers: true, expected: true },
+    ])(
+      "should pass preserveUnownedMcpServers=$preserveUnownedMcpServers to the tool class as preserveUnowned=$expected",
+      async ({ preserveUnownedMcpServers, expected }) => {
+        const rulesyncMcp = new RulesyncMcp({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: ".mcp.json",
+          fileContent: JSON.stringify({ mcpServers: {} }),
+        });
+        vi.mocked(CodexcliMcp.fromRulesyncMcp).mockResolvedValue({} as any);
+
+        const processor = new McpProcessor({
+          logger: createMockLogger(),
+          outputRoot: testDir,
+          toolTarget: "codexcli",
+          ...(preserveUnownedMcpServers === undefined ? {} : { preserveUnownedMcpServers }),
+        });
+
+        await processor.convertRulesyncFilesToToolFiles([rulesyncMcp]);
+
+        expect(CodexcliMcp.fromRulesyncMcp).toHaveBeenCalledWith(
+          expect.objectContaining({ preserveUnowned: expected }),
+        );
+      },
+    );
 
     it("should not strip enabledTools and disabledTools for kilo", async () => {
       // Kilo's `tools` map is the same surface OpenCode's is, and the Kilo

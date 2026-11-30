@@ -1345,6 +1345,135 @@ args = ["server.js"]
       expect(mcpServers.remote.headers).toBeUndefined();
     });
 
+    describe("preserveUnowned (#4025)", () => {
+      const existingConfig = [
+        'model = "gpt-5"',
+        "",
+        "[mcp_servers.app_managed]",
+        'command = "/path/to/app-managed-server"',
+        "args = []",
+        "",
+        "[mcp_servers.shared]",
+        'command = "old"',
+        "",
+      ].join("\n");
+
+      const makeRulesyncMcp = (mcpServers: Record<string, unknown>) =>
+        new RulesyncMcp({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: ".mcp.json",
+          fileContent: JSON.stringify({ mcpServers }),
+        });
+
+      const generate = async ({
+        mcpServers,
+        preserveUnowned,
+      }: {
+        mcpServers: Record<string, unknown>;
+        preserveUnowned?: boolean;
+      }) => {
+        const codexcliMcp = await CodexcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: makeRulesyncMcp(mcpServers),
+          global: true,
+          ...(preserveUnowned === undefined ? {} : { preserveUnowned }),
+        });
+        await writeFileContent(codexcliMcp.getFilePath(), codexcliMcp.getFileContent());
+        return codexcliMcp;
+      };
+
+      beforeEach(async () => {
+        await ensureDir(join(testDir, ".codex"));
+        await writeFileContent(join(testDir, ".codex/config.toml"), existingConfig);
+      });
+
+      it("should replace the whole mcp_servers table by default", async () => {
+        const codexcliMcp = await generate({
+          mcpServers: { context7: { command: "npx", args: ["context7"] } },
+        });
+
+        expect(codexcliMcp.getToml().mcp_servers).toEqual({
+          context7: { command: "npx", args: ["context7"] },
+        });
+        expect(codexcliMcp.getToml().model).toBe("gpt-5");
+      });
+
+      it("should keep servers the sources do not declare and let declared ones win", async () => {
+        const codexcliMcp = await generate({
+          mcpServers: {
+            context7: { command: "npx", args: ["context7"] },
+            shared: { command: "new" },
+          },
+          preserveUnowned: true,
+        });
+
+        expect(codexcliMcp.getToml().mcp_servers).toEqual({
+          app_managed: { command: "/path/to/app-managed-server", args: [] },
+          context7: { command: "npx", args: ["context7"] },
+          shared: { command: "new" },
+        });
+        expect(codexcliMcp.getToml().model).toBe("gpt-5");
+      });
+
+      it("should produce byte-identical output when generated twice", async () => {
+        const mcpServers = { context7: { command: "npx", args: ["context7"] } };
+        const first = await generate({ mcpServers, preserveUnowned: true });
+        const second = await generate({ mcpServers, preserveUnowned: true });
+
+        expect(second.getFileContent()).toBe(first.getFileContent());
+        expect(Object.keys(second.getToml().mcp_servers as object).toSorted()).toEqual([
+          "app_managed",
+          "context7",
+          "shared",
+        ]);
+      });
+
+      it("should keep unowned servers when the sources declare none", async () => {
+        const first = await generate({ mcpServers: {}, preserveUnowned: true });
+        const second = await generate({ mcpServers: {}, preserveUnowned: true });
+
+        expect(second.getToml().mcp_servers).toEqual({
+          app_managed: { command: "/path/to/app-managed-server", args: [] },
+          shared: { command: "old" },
+        });
+        expect(second.getFileContent()).toBe(first.getFileContent());
+      });
+
+      it("should not carry over a declared server dropped for an invalid transport", async () => {
+        vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const codexcliMcp = await generate({
+          mcpServers: { shared: { command: [] } },
+          preserveUnowned: true,
+        });
+
+        expect(codexcliMcp.getToml().mcp_servers).toEqual({
+          app_managed: { command: "/path/to/app-managed-server", args: [] },
+        });
+      });
+
+      it("should not carry over a declared server under its normalized Codex name", async () => {
+        vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const codexcliMcp = await generate({
+          mcpServers: { "App Managed": { command: [] } },
+          preserveUnowned: true,
+        });
+
+        expect(codexcliMcp.getToml().mcp_servers).toEqual({ shared: { command: "old" } });
+      });
+
+      it("should not carry over a declared server dropped for having no configuration", async () => {
+        vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const codexcliMcp = await generate({
+          mcpServers: { shared: { env: {} } },
+          preserveUnowned: true,
+        });
+
+        expect(codexcliMcp.getToml().mcp_servers).toEqual({
+          app_managed: { command: "/path/to/app-managed-server", args: [] },
+        });
+      });
+    });
+
     describe("environment variable references (#3170)", () => {
       const generate = async (mcpServers: Record<string, unknown>) => {
         const codexcliMcp = await CodexcliMcp.fromRulesyncMcp({
