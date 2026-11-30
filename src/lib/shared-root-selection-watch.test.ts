@@ -1,6 +1,6 @@
-import { resolve } from "node:path";
+import { join } from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { CodexcliRule } from "../features/rules/codexcli-rule.js";
@@ -8,68 +8,143 @@ import { OpenCodeRule } from "../features/rules/opencode-rule.js";
 import { RulesyncRule } from "../features/rules/rulesync-rule.js";
 import { ToolRule } from "../features/rules/tool-rule.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
+import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
 
-const outputRoot = resolve("out");
-
-function rootRule(Rule: typeof CodexcliRule | typeof OpenCodeRule): ToolRule {
-  return new Rule({
-    outputRoot,
-    relativeDirPath: ".",
-    relativeFilePath: "AGENTS.md",
-    fileContent: "# Root\n",
-    root: true,
-    validate: false,
-  });
-}
-
-function nonRootRule(): ToolRule {
-  return new OpenCodeRule({
-    outputRoot,
-    relativeDirPath: ".opencode/memories",
-    relativeFilePath: "style.md",
-    fileContent: "# Style\n",
-    root: false,
-    validate: false,
-  });
-}
-
-function rule(relativeFilePath: string): RulesyncRule {
-  return new RulesyncRule({
-    outputRoot,
-    relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
-    relativeFilePath,
-    frontmatter: { targets: ["*"] },
-    body: `# ${relativeFilePath}`,
-    validate: false,
-  });
-}
+const ROOT_ONLY = "# Root\n";
+const FOLDED = "# Root\n\n# Style\n";
 
 describe("createSharedRootSelectionWatch", () => {
-  it("should warn once when targets sharing a root file resolve different include selections", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function rootRule({
+    Rule,
+    content,
+    outputRoot = testDir,
+    relativeDirPath = ".",
+  }: {
+    Rule: typeof CodexcliRule | typeof OpenCodeRule;
+    content: string;
+    outputRoot?: string;
+    relativeDirPath?: string;
+  }): ToolRule {
+    return new Rule({
+      outputRoot,
+      relativeDirPath,
+      relativeFilePath: "AGENTS.md",
+      fileContent: content,
+      root: true,
+      validate: false,
+    });
+  }
+
+  function nonRootRule(): ToolRule {
+    return new OpenCodeRule({
+      outputRoot: testDir,
+      relativeDirPath: ".opencode/memories",
+      relativeFilePath: "style.md",
+      fileContent: "# Style\n",
+      root: false,
+      validate: false,
+    });
+  }
+
+  function rule(relativeFilePath: string): RulesyncRule {
+    return new RulesyncRule({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath,
+      frontmatter: { targets: ["*"] },
+      body: `# ${relativeFilePath}`,
+      validate: false,
+    });
+  }
+
+  const narrowed = () => true;
+  const notNarrowed = () => false;
+
+  it("should warn once when a narrowed selection changes the shared root file's contents", () => {
     const logger = createMockLogger();
     const watch = createSharedRootSelectionWatch({ logger });
 
     watch.observe({
       toolTarget: "codexcli",
-      hasInclude: true,
-      rulesyncFiles: [rule("overview.md")],
-      toolFiles: [rootRule(CodexcliRule)],
+      includeNarrowed: notNarrowed,
+      rulesyncFiles: [rule("overview.md"), rule("style.md")],
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: FOLDED })],
     });
     watch.observe({
       toolTarget: "opencode",
-      hasInclude: false,
-      rulesyncFiles: [rule("overview.md"), rule("style.md")],
-      toolFiles: [rootRule(OpenCodeRule), nonRootRule()],
+      includeNarrowed: narrowed,
+      rulesyncFiles: [rule("overview.md")],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY })],
     });
     expect(logger.warn).not.toHaveBeenCalled();
 
-    watch.report();
+    const warned = watch.report();
 
     expect(logger.warn).toHaveBeenCalledTimes(1);
     const message = String(logger.warn.mock.calls[0]?.[0]);
-    expect(message).toContain("Targets 'codexcli', 'opencode' write out/AGENTS.md");
+    expect(message).toContain(
+      "Targets 'codexcli', 'opencode' write AGENTS.md with different contents",
+    );
     expect(message).toContain("'opencode' wins as the last target in config order");
+    expect([...warned]).toEqual([join(testDir, "AGENTS.md")]);
+  });
+
+  it("should stay quiet when the selections differ only in non-root rules filed elsewhere", () => {
+    // Two auto-discovery targets: the root file is the same whoever writes it.
+    const logger = createMockLogger();
+    const watch = createSharedRootSelectionWatch({ logger });
+
+    watch.observe({
+      toolTarget: "codexcli",
+      includeNarrowed: narrowed,
+      rulesyncFiles: [rule("overview.md")],
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: ROOT_ONLY })],
+    });
+    watch.observe({
+      toolTarget: "opencode",
+      includeNarrowed: notNarrowed,
+      rulesyncFiles: [rule("overview.md"), rule("style.md")],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY }), nonRootRule()],
+    });
+
+    expect(watch.report().size).toBe(0);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("should stay quiet when no target's include leaves a rule out", () => {
+    // e.g. `include: ["*"]`, with a difference that comes from `targets` frontmatter.
+    const logger = createMockLogger();
+    const watch = createSharedRootSelectionWatch({ logger });
+
+    watch.observe({
+      toolTarget: "codexcli",
+      includeNarrowed: notNarrowed,
+      rulesyncFiles: [rule("overview.md"), rule("style.md")],
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: FOLDED })],
+    });
+    watch.observe({
+      toolTarget: "opencode",
+      includeNarrowed: notNarrowed,
+      rulesyncFiles: [rule("overview.md")],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY })],
+    });
+
+    expect(watch.report().size).toBe(0);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should stay quiet when the selections match", () => {
@@ -78,69 +153,87 @@ describe("createSharedRootSelectionWatch", () => {
 
     watch.observe({
       toolTarget: "codexcli",
-      hasInclude: true,
+      includeNarrowed: narrowed,
       rulesyncFiles: [rule("style.md"), rule("overview.md")],
-      toolFiles: [rootRule(CodexcliRule)],
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: FOLDED })],
     });
     watch.observe({
       toolTarget: "opencode",
-      hasInclude: false,
+      includeNarrowed: narrowed,
       rulesyncFiles: [rule("overview.md"), rule("style.md")],
-      toolFiles: [rootRule(OpenCodeRule)],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY })],
     });
-    watch.report();
 
+    expect(watch.report().size).toBe(0);
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  it("should stay quiet when no target sharing the file sets include", () => {
-    const logger = createMockLogger();
-    const watch = createSharedRootSelectionWatch({ logger });
+  it("should stay quiet when only one target writes the file", async () => {
+    const other = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      const watch = createSharedRootSelectionWatch({ logger });
 
-    watch.observe({
-      toolTarget: "codexcli",
-      hasInclude: false,
-      rulesyncFiles: [rule("overview.md")],
-      toolFiles: [rootRule(CodexcliRule)],
-    });
-    watch.observe({
-      toolTarget: "opencode",
-      hasInclude: false,
-      rulesyncFiles: [rule("overview.md"), rule("style.md")],
-      toolFiles: [rootRule(OpenCodeRule)],
-    });
-    watch.report();
+      watch.observe({
+        toolTarget: "codexcli",
+        includeNarrowed: narrowed,
+        rulesyncFiles: [rule("overview.md")],
+        toolFiles: [rootRule({ Rule: CodexcliRule, content: ROOT_ONLY })],
+      });
+      watch.observe({
+        toolTarget: "opencode",
+        includeNarrowed: notNarrowed,
+        rulesyncFiles: [rule("overview.md"), rule("style.md")],
+        toolFiles: [rootRule({ Rule: OpenCodeRule, content: FOLDED, outputRoot: other.testDir })],
+      });
 
-    expect(logger.warn).not.toHaveBeenCalled();
+      expect(watch.report().size).toBe(0);
+      expect(logger.warn).not.toHaveBeenCalled();
+    } finally {
+      await other.cleanup();
+    }
   });
 
-  it("should stay quiet when only one target writes the file", () => {
-    const logger = createMockLogger();
-    const watch = createSharedRootSelectionWatch({ logger });
+  it("should name a global-mode root file outside the project by its absolute path", async () => {
+    const home = await setupTestDirectory({ home: true });
+    try {
+      const logger = createMockLogger();
+      const watch = createSharedRootSelectionWatch({ logger });
 
-    watch.observe({
-      toolTarget: "codexcli",
-      hasInclude: true,
-      rulesyncFiles: [rule("overview.md")],
-      toolFiles: [rootRule(CodexcliRule)],
-    });
-    watch.observe({
-      toolTarget: "opencode",
-      hasInclude: false,
-      rulesyncFiles: [rule("overview.md"), rule("style.md")],
-      toolFiles: [
-        new OpenCodeRule({
-          outputRoot: resolve("other"),
-          relativeDirPath: ".",
-          relativeFilePath: "AGENTS.md",
-          fileContent: "# Root\n",
-          root: true,
-          validate: false,
-        }),
-      ],
-    });
-    watch.report();
+      watch.observe({
+        toolTarget: "codexcli",
+        includeNarrowed: narrowed,
+        rulesyncFiles: [rule("overview.md")],
+        toolFiles: [
+          rootRule({
+            Rule: CodexcliRule,
+            content: ROOT_ONLY,
+            outputRoot: home.testDir,
+            relativeDirPath: ".codex",
+          }),
+        ],
+      });
+      watch.observe({
+        toolTarget: "opencode",
+        includeNarrowed: notNarrowed,
+        rulesyncFiles: [rule("overview.md"), rule("style.md")],
+        toolFiles: [
+          rootRule({
+            Rule: OpenCodeRule,
+            content: FOLDED,
+            outputRoot: home.testDir,
+            relativeDirPath: ".codex",
+          }),
+        ],
+      });
 
-    expect(logger.warn).not.toHaveBeenCalled();
+      const warned = watch.report();
+
+      const globalPath = join(home.testDir, ".codex", "AGENTS.md");
+      expect([...warned]).toEqual([globalPath]);
+      expect(String(logger.warn.mock.calls[0]?.[0])).toContain(`write ${globalPath} with`);
+    } finally {
+      await home.cleanup();
+    }
   });
 });

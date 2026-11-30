@@ -1399,11 +1399,10 @@ async function generateRulesCore(params: {
         continue;
       }
 
-      const featureOptions = getRulesFeatureOptions(config, toolTarget);
       const processor = createProcessor({
         toolTarget,
         outputRoot,
-        featureOptions,
+        featureOptions: getRulesFeatureOptions(config, toolTarget),
         skills,
       });
 
@@ -1428,7 +1427,7 @@ async function generateRulesCore(params: {
           foldRootOverwriteWatch.observe({ toolTarget, toolFiles });
           sharedRootSelectionWatch.observe({
             toolTarget,
-            hasInclude: featureOptions?.include !== undefined,
+            includeNarrowed: () => processor.didIncludeNarrowSelection(),
             rulesyncFiles,
             toolFiles,
           });
@@ -1479,8 +1478,11 @@ async function generateRulesCore(params: {
     if (skippedResult.sourceLoadFailed) sourceLoadFailed = true;
   }
 
-  foldRootOverwriteWatch.report();
-  sharedRootSelectionWatch.report();
+  // The selection warning explains a shared root file more precisely than the
+  // fold warning (whose reorder advice would not help), so a file it names is
+  // not reported twice.
+  const selectionWarnedPaths = sharedRootSelectionWatch.report();
+  foldRootOverwriteWatch.report({ skipPaths: selectionWarnedPaths });
 
   return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed };
 }

@@ -63,7 +63,8 @@ export function displayPath({ filePath }: { filePath: string }): string {
  */
 export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
   observe: (params: { toolTarget: ToolTarget; toolFiles: AiFile[] }) => void;
-  report: () => void;
+  /** `skipPaths`: resolved paths another warning already explains. */
+  report: (params?: { skipPaths?: ReadonlySet<string> }) => void;
 } {
   const writesByPath = new Map<string, RootWrite[]>();
   return {
@@ -79,8 +80,11 @@ export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
         writesByPath.set(path, writes);
       }
     },
-    report: () => {
+    report: ({ skipPaths }: { skipPaths?: ReadonlySet<string> } = {}) => {
       for (const [path, writes] of writesByPath) {
+        if (skipPaths?.has(path)) {
+          continue;
+        }
         const last = writes.at(-1);
         if (last === undefined || last.folds) {
           continue;

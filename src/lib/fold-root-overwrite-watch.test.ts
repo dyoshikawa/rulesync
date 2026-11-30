@@ -54,6 +54,21 @@ describe("createFoldRootOverwriteWatch", () => {
     expect(message).toContain("list 'codexcli' after 'zoocode'");
   });
 
+  it("should skip a file another warning already names", () => {
+    const logger = createMockLogger();
+    const watch = createFoldRootOverwriteWatch({ logger });
+
+    const folded = rootRule({ Rule: CodexcliRule, content: FOLDED });
+    watch.observe({ toolTarget: "codexcli", toolFiles: [folded] });
+    watch.observe({
+      toolTarget: "zoocode",
+      toolFiles: [rootRule({ Rule: ZoocodeRule, content: ROOT_ONLY })],
+    });
+    watch.report({ skipPaths: new Set([resolve(folded.getFilePath())]) });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("should stay quiet when the fold target comes last", () => {
     const logger = createMockLogger();
     const watch = createFoldRootOverwriteWatch({ logger });

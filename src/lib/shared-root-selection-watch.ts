@@ -8,13 +8,18 @@ import { toPosixPath } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { displayPath } from "./fold-root-overwrite-watch.js";
 
-/** One target's rule selection for a root file, in the order the targets were processed. */
+/** One target's take on a root file, in the order the targets were processed. */
 type SelectionWrite = {
   target: ToolTarget;
-  /** Whether the target sets the `include` rules option. */
-  hasInclude: boolean;
+  /**
+   * Whether the target's `include` rules option left a rule out. Read only in
+   * `report`, for a shared file whose contents differ.
+   */
+  includeNarrowed: () => boolean;
   /** The source rules the target resolved. */
   rulesyncFiles: RulesyncFile[];
+  /** What the target writes to the root file. */
+  content: string;
 };
 
 const selectionKeyOf = (rulesyncFiles: RulesyncFile[]): string =>
@@ -30,34 +35,39 @@ const selectionKeyOf = (rulesyncFiles: RulesyncFile[]): string =>
 
 /**
  * Watches for targets that write the same root rule file (`AGENTS.md` for
- * `codexcli` and `opencode`, for example) while resolving different rule
- * selections because at least one of them sets the per-target `include` rules
+ * `codexcli` and `opencode`, for example) with different contents because at
+ * least one of them narrows its rules through the per-target `include` rules
  * option.
  *
- * A shared file holds one selection only: the last target in config order
- * wins, as for any shared file. That is documented, but nothing in the output
- * said so when the targets disagree, so the mismatch went unnoticed. The watch
- * does not change what is written; it names the file, the targets and the
- * winner, once per file. Targets that share a file without any of them setting
- * `include` are not reported: a difference there comes from the rules' own
- * `targets` frontmatter, which has always worked this way.
+ * A shared file holds one target's output only: the last target in config
+ * order wins, as for any shared file. That is documented, but nothing in the
+ * output said so when the targets disagree. The watch does not change what is
+ * written; it names the file, the targets and the winner, once per file.
  *
- * `observe` records what each target resolved; `report` decides once every
- * target has been seen. Files are keyed by their resolved output path, so each
- * output root is compared on its own.
+ * It stays quiet when the file would be the same whoever writes it: many
+ * targets keep non-root rules in their own directories, so a different
+ * selection of non-root rules does not change the shared root file. It also
+ * stays quiet when no sharing target's `include` actually leaves a rule out
+ * (`["*"]`, a list naming every rule, or no option): a difference there comes
+ * from the rules' own `targets` frontmatter, which has always worked this way.
+ *
+ * `observe` records what each target resolved and writes; `report` decides
+ * once every target has been seen and returns the resolved paths it warned
+ * about. Files are keyed by their resolved output path, so each output root is
+ * compared on its own.
  */
 export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): {
   observe: (params: {
     toolTarget: ToolTarget;
-    hasInclude: boolean;
+    includeNarrowed: () => boolean;
     rulesyncFiles: RulesyncFile[];
     toolFiles: AiFile[];
   }) => void;
-  report: () => void;
+  report: () => Set<string>;
 } {
   const writesByPath = new Map<string, SelectionWrite[]>();
   return {
-    observe: ({ toolTarget, hasInclude, rulesyncFiles, toolFiles }) => {
+    observe: ({ toolTarget, includeNarrowed, rulesyncFiles, toolFiles }) => {
       for (const file of toolFiles) {
         if (!(file instanceof ToolRule) || !file.isRoot()) {
           continue;
@@ -67,35 +77,45 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
         // A target writes a root file once per run; keep the first entry so a
         // repeated file does not count as a second target.
         if (!writes.some((write) => write.target === toolTarget)) {
-          writes.push({ target: toolTarget, hasInclude, rulesyncFiles });
+          writes.push({
+            target: toolTarget,
+            includeNarrowed,
+            rulesyncFiles,
+            content: file.getFileContent(),
+          });
         }
         writesByPath.set(path, writes);
       }
     },
     report: () => {
+      const warnedPaths = new Set<string>();
       for (const [path, writes] of writesByPath) {
         const last = writes.at(-1);
         if (last === undefined || writes.length < 2) {
           continue;
         }
-        if (!writes.some((write) => write.hasInclude)) {
+        // Identical contents mean nothing is lost whoever wins.
+        if (writes.every((write) => write.content === last.content)) {
           continue;
         }
-        // Compared only here, for a shared file a target narrows, so a run
-        // without `include` does no extra work.
+        if (!writes.some((write) => write.includeNarrowed())) {
+          continue;
+        }
         const lastKey = selectionKeyOf(last.rulesyncFiles);
         if (writes.every((write) => selectionKeyOf(write.rulesyncFiles) === lastKey)) {
           continue;
         }
         const targets = writes.map((write) => `'${write.target}'`).join(", ");
         logger.warn(
-          `Targets ${targets} write ${displayPath({ filePath: path })} but resolve different ` +
-            `rule selections through the \`include\` rules option. A shared file holds one ` +
-            `selection: '${last.target}' wins as the last target in config order. Give targets ` +
-            `that share a file the same \`include\` list (or none); see "Selecting rules per ` +
-            `target" in the configuration guide.`,
+          `Targets ${targets} write ${displayPath({ filePath: path })} with different contents ` +
+            `because the \`include\` rules option gives them different rule selections. A shared ` +
+            `file holds one target's output: '${last.target}' wins as the last target in config ` +
+            `order. Give targets that share a file the same \`include\` list (or none); see ` +
+            `"Selecting rules per target" in the configuration guide.`,
         );
+        warnedPaths.add(path);
       }
+      return warnedPaths;
     },
   };
 }

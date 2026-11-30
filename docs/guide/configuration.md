@@ -370,15 +370,17 @@ belongs to the upstream repository and is rewritten by the next
   `include` is always read from the configuration file, so
   `rulesync generate --targets antigravity-cli` still writes only the selected
   rules.
-- **Targets that share an output file share one selection.** When several
-  targets write the same file (for example `codexcli` and `opencode`, both
-  `AGENTS.md`), the [last target in the array wins](#target-order-and-file-conflicts),
-  so giving them different `include` lists does not give each tool its own
-  rules: the file holds the last target's selection. Use the same list (or
-  none) for targets that share a file. `rulesync generate` warns, once per
-  file, when targets that share it resolve different selections and at least
-  one of them sets `include`, naming the file, the targets and the target that
-  wins.
+- **Targets that share a root file share its contents.** When several targets
+  write the same root rule file (for example `codexcli` and `opencode`, both
+  `AGENTS.md`), the [last target in the array wins](#target-order-and-file-conflicts).
+  A target that files non-root rules in its own directory keeps its own
+  selection there, but the root file's contents come from the last target, so
+  for a target that folds its rules into the root file (such as `codexcli`) a
+  different `include` list on a sibling decides what that tool reads. Use the
+  same list (or none) for targets that share a file. `rulesync generate` warns,
+  once per file, when the targets sharing a root file would write different
+  contents to it and at least one of them leaves rules out through `include`,
+  naming the file, the targets and the target that wins.
 
 ## Response Language
 
