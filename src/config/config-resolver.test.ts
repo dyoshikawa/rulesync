@@ -764,6 +764,26 @@ describe("config-resolver", () => {
       expect(fromFile.getPreserveUnownedSkills()).toBe(true);
     });
 
+    it("should read preserveUnownedMcpServers from rulesync.jsonc and default it to false", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["codexcli"] }),
+      );
+      const byDefault = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(byDefault.getPreserveUnownedMcpServers()).toBe(false);
+
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["codexcli"], preserveUnownedMcpServers: true }),
+      );
+      const fromFile = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(fromFile.getPreserveUnownedMcpServers()).toBe(true);
+    });
+
     it("should use rulesync.local.jsonc to override rulesync.jsonc", async () => {
       const baseConfigContent = JSON.stringify({
         outputRoots: ["./"],

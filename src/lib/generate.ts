@@ -1663,6 +1663,7 @@ function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResu
       new McpProcessor({
         ...options,
         featureOptions: config.getFeatureOptions(options.toolTarget, "mcp"),
+        preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
   });
 }
