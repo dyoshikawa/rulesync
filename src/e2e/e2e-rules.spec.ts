@@ -519,7 +519,7 @@ targets: ["*"]
       env: { NODE_ENV: "e2e" },
     });
     expect(lossy.stderr).toContain("Target 'rovodev' overwrites AGENTS.md");
-    expect(lossy.stderr).toContain("(and an appended localRoot body)");
+    expect(lossy.stderr).toContain("(and any appended localRoot body)");
     expect(await readFileContent(join(testDir, "AGENTS.md"))).not.toContain("Personal Local Rule");
 
     const kept = await runGenerate({

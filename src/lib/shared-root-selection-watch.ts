@@ -79,8 +79,8 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
     appendedLocalRootBody?: () => string | undefined;
   }) => void;
   /**
-   * Whether `target` lost nothing but the root rule from the root file at
-   * `path`, i.e. a fold target had nothing to fold into it: it resolved no
+   * Whether `target` had nothing beyond the root rule to lose in the root file
+   * at `path`, i.e. a fold target had nothing to fold into it: it resolved no
    * non-root rule, and a `localRoot` body it appended is still in the content
    * of the file's last writer.
    */

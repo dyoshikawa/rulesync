@@ -102,7 +102,7 @@ export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
         warnedPaths.add(path);
         logger.warn(
           `Target '${last.target}' overwrites ${displayPath({ filePath: path })}, the file target ` +
-            `'${fold.target}' folds every non-root rule (and an appended localRoot body) into, so ` +
+            `'${fold.target}' folds every non-root rule (and any appended localRoot body) into, so ` +
             `'${fold.target}' is left with the root rule only. The last target in config order wins a shared file: list ` +
             `'${fold.target}' after '${last.target}' to keep the folded content (see "Target ` +
             `Order and File Conflicts" in the configuration guide).`,
