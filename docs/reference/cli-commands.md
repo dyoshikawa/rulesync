@@ -756,6 +756,8 @@ The `convert` command converts configuration files from one AI tool directly to 
 
 This is useful when you want to translate a one-shot tool-to-tool conversion (e.g., "I have Cursor rules, give me Claude Code and Copilot equivalents") without adopting rulesync's managed source-of-truth workflow.
 
+`convert` reads `rulesync.jsonc` for the options that shape the destination files: `preserveUnmanagedRuleContent`, `preserveUnownedMcpServers` and `preserveUnownedHooks` apply as they do for `generate`. With `preserveUnownedHooks` on, the destination's `.rulesync-hooks-lock.json` ownership record is written or updated too.
+
 ### Options
 
 | Option                      | Description                                                                                                               | Default   |

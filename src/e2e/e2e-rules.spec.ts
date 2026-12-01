@@ -519,6 +519,7 @@ targets: ["*"]
       env: { NODE_ENV: "e2e" },
     });
     expect(lossy.stderr).toContain("Target 'rovodev' overwrites AGENTS.md");
+    expect(lossy.stderr).toContain("(and an appended localRoot body)");
     expect(await readFileContent(join(testDir, "AGENTS.md"))).not.toContain("Personal Local Rule");
 
     const kept = await runGenerate({
@@ -527,6 +528,16 @@ targets: ["*"]
       env: { NODE_ENV: "e2e" },
     });
     expect(kept.stderr).not.toContain("overwrites AGENTS.md");
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("Personal Local Rule");
+
+    // agentsmd appends the same localRoot body, so nothing is lost and the
+    // run stays quiet although its AGENTS.md differs from pi's in other ways.
+    const appended = await runGenerate({
+      target: "pi,agentsmd",
+      features: "rules",
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(appended.stderr).not.toContain("overwrites AGENTS.md");
     expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("Personal Local Rule");
   });
 

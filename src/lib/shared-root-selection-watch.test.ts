@@ -126,9 +126,7 @@ describe("createSharedRootSelectionWatch", () => {
     expect(watch.foldedNothing({ path, target: "zoocode" })).toBe(false);
   });
 
-  it("should count an appended localRoot body or a simulated section as folded content", () => {
-    const logger = createMockLogger();
-    const watch = createSharedRootSelectionWatch({ logger });
+  it("should count an appended localRoot body as folded content only when the last writer drops it", () => {
     const path = join(testDir, "AGENTS.md");
     const localRoot = new RulesyncRule({
       outputRoot: testDir,
@@ -138,25 +136,37 @@ describe("createSharedRootSelectionWatch", () => {
       body: "# Local",
       validate: false,
     });
+    const observeFold = (watch: ReturnType<typeof createSharedRootSelectionWatch>) =>
+      watch.observe({
+        toolTarget: "codexcli",
+        includeNarrowed: notNarrowed,
+        rulesyncFiles: [rule("overview.md"), localRoot],
+        toolFiles: [rootRule({ Rule: CodexcliRule, content: "# Root\n\n# Local" })],
+        appendedLocalRootBody: () => "# Local",
+      });
 
-    watch.observe({
-      toolTarget: "codexcli",
-      includeNarrowed: narrowed,
-      rulesyncFiles: [rule("overview.md"), localRoot],
-      toolFiles: [rootRule({ Rule: CodexcliRule, content: "# Root\n\n# Local\n" })],
-      addedRootExtraContent: () => true,
-    });
-    watch.observe({
+    // The last writer keeps the localRoot body in its own local file.
+    const lossy = createSharedRootSelectionWatch({ logger: createMockLogger() });
+    observeFold(lossy);
+    lossy.observe({
       toolTarget: "opencode",
-      includeNarrowed: narrowed,
+      includeNarrowed: notNarrowed,
       rulesyncFiles: [rule("overview.md"), localRoot],
       toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY })],
-      addedRootExtraContent: () => false,
     });
+    expect(lossy.foldedNothing({ path, target: "codexcli" })).toBe(false);
 
-    expect(watch.foldedNothing({ path, target: "codexcli" })).toBe(false);
-    // Written to its own local file, a localRoot rule is not folded content.
-    expect(watch.foldedNothing({ path, target: "opencode" })).toBe(true);
+    // The last writer appends the same body, so nothing is lost.
+    const kept = createSharedRootSelectionWatch({ logger: createMockLogger() });
+    observeFold(kept);
+    kept.observe({
+      toolTarget: "opencode",
+      includeNarrowed: notNarrowed,
+      rulesyncFiles: [rule("overview.md"), localRoot],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: "# Overview\n\n# Root\n\n# Local" })],
+      appendedLocalRootBody: () => "# Local",
+    });
+    expect(kept.foldedNothing({ path, target: "codexcli" })).toBe(true);
   });
 
   it("should skip a file another warning already names", () => {

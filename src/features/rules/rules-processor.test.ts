@@ -444,7 +444,7 @@ describe("RulesProcessor", () => {
       expect(rootRule?.getFileContent()).not.toContain("Personal overrides");
     });
 
-    describe("didAddRootExtraContent", () => {
+    describe("getAppendedLocalRootBody", () => {
       const rules = ({ withLocalRoot }: { withLocalRoot: boolean }) => [
         new RulesyncRule({
           outputRoot: testDir,
@@ -466,39 +466,20 @@ describe("RulesProcessor", () => {
           : []),
       ];
 
-      it("should be true when a localRoot body is appended to the root file", async () => {
-        const processor = new RulesProcessor({
-          logger,
-          outputRoot: testDir,
-          toolTarget: "codexcli",
-        });
+      it("should return the localRoot body appended to the root file", async () => {
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "pi" });
         await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: true }));
-        expect(processor.didAddRootExtraContent()).toBe(true);
+        expect(processor.getAppendedLocalRootBody()).toBe("Personal overrides");
 
         // Reset on the next conversion.
         await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: false }));
-        expect(processor.didAddRootExtraContent()).toBe(false);
+        expect(processor.getAppendedLocalRootBody()).toBeUndefined();
       });
 
-      it("should be false when the localRoot body goes to its own local file", async () => {
+      it("should return undefined when the localRoot body goes to its own local file", async () => {
         const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "crush" });
         await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: true }));
-        expect(processor.didAddRootExtraContent()).toBe(false);
-      });
-
-      it("should be true only when a simulated section is added", async () => {
-        const simulated = new RulesProcessor({
-          logger,
-          outputRoot: testDir,
-          toolTarget: "agentsmd",
-          simulateCommands: true,
-        });
-        await simulated.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: false }));
-        expect(simulated.didAddRootExtraContent()).toBe(true);
-
-        const plain = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
-        await plain.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: false }));
-        expect(plain.didAddRootExtraContent()).toBe(false);
+        expect(processor.getAppendedLocalRootBody()).toBeUndefined();
       });
     });
 

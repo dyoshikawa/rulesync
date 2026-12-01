@@ -151,7 +151,9 @@ describe("createFoldRootOverwriteWatch", () => {
 
     expect(logger.warn).toHaveBeenCalledTimes(1);
     const message = String(logger.warn.mock.calls[0]?.[0]);
-    expect(message).toContain("'pi' folds every non-root rule into");
+    expect(message).toContain(
+      "'pi' folds every non-root rule (and an appended localRoot body) into",
+    );
     expect(message).toContain("list 'pi' after 'zoocode'");
   });
 

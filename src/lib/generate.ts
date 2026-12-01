@@ -1430,7 +1430,7 @@ async function generateRulesCore(params: {
             includeNarrowed: () => processor.didIncludeNarrowSelection(),
             rulesyncFiles,
             toolFiles,
-            addedRootExtraContent: () => processor.didAddRootExtraContent(),
+            appendedLocalRootBody: () => processor.getAppendedLocalRootBody(),
           });
           skippedRootFileCheck.observe({
             toolTarget,
@@ -1483,8 +1483,8 @@ async function generateRulesCore(params: {
   // rules into the file loses them because of the target order, so the fold
   // warning's reorder advice is the fix and the selection warning skips that
   // file. Only a fold target that folded nothing (its `include` left it the
-  // root rule alone, with no appended `localRoot` body or simulated section)
-  // is left to the selection warning.
+  // root rule alone, and any `localRoot` body it appended survives in the
+  // final file) is left to the selection warning.
   const foldWarnedPaths = foldRootOverwriteWatch.report({
     skip: ({ path, foldTarget }) =>
       sharedRootSelectionWatch.foldedNothing({ path, target: foldTarget }),

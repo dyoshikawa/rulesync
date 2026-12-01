@@ -334,11 +334,10 @@ export class RulesProcessor extends FeatureProcessor {
    */
   private includeNarrowedSelection = false;
   /**
-   * Whether the last `convertRulesyncFilesToToolFiles` call put content other
-   * than rule bodies into the root file: an appended `localRoot` body or a
-   * simulated commands / subagents / skills section.
+   * The `localRoot` body the last `convertRulesyncFilesToToolFiles` call
+   * appended to the root file (`append-to-root`), if any.
    */
-  private rootExtraContentAdded = false;
+  private appendedLocalRootBody: string | undefined;
 
   constructor({
     outputRoot = process.cwd(),
@@ -422,7 +421,7 @@ export class RulesProcessor extends FeatureProcessor {
       (file): file is RulesyncRule => file instanceof RulesyncRule,
     );
 
-    this.rootExtraContentAdded = false;
+    this.appendedLocalRootBody = undefined;
     const alignedRules = this.alignRulesyncRules(rulesyncRules);
     const factory = this.getFactory(this.toolTarget);
     const { meta } = factory;
@@ -1112,7 +1111,7 @@ export class RulesProcessor extends FeatureProcessor {
     const rootRule = toolRules.find((rule) => rule.isRoot());
     if (rootRule) {
       rootRule.setFileContent(rootRule.getFileContent() + "\n\n" + localRootBody);
-      this.rootExtraContentAdded = true;
+      this.appendedLocalRootBody = localRootBody;
     }
   }
 
@@ -1215,10 +1214,6 @@ As this project's AI coding tool, you must follow the additional conventions bel
       );
     }
 
-    // The overview alone carries nothing of the project's own.
-    if (sections.length > 1) {
-      this.rootExtraContentAdded = true;
-    }
     return sections.join("\n\n") + "\n\n";
   }
 
@@ -1577,12 +1572,12 @@ As this project's AI coding tool, you must follow the additional conventions bel
   }
 
   /**
-   * Whether the last `convertRulesyncFilesToToolFiles` call added content
-   * other than rule bodies to the root file: a `localRoot` body appended to it
-   * (`append-to-root`) or a simulated commands / subagents / skills section.
+   * The `localRoot` body the last `convertRulesyncFilesToToolFiles` call
+   * appended to the root file (`append-to-root`), or `undefined` when it
+   * appended none (no `localRoot` rule, or one written to its own local file).
    */
-  didAddRootExtraContent(): boolean {
-    return this.rootExtraContentAdded;
+  getAppendedLocalRootBody(): string | undefined {
+    return this.appendedLocalRootBody;
   }
 
   /**
