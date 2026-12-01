@@ -333,6 +333,12 @@ export class RulesProcessor extends FeatureProcessor {
    * rule that targets this tool.
    */
   private includeNarrowedSelection = false;
+  /**
+   * Whether the last `convertRulesyncFilesToToolFiles` call put content other
+   * than rule bodies into the root file: an appended `localRoot` body or a
+   * simulated commands / subagents / skills section.
+   */
+  private rootExtraContentAdded = false;
 
   constructor({
     outputRoot = process.cwd(),
@@ -416,6 +422,7 @@ export class RulesProcessor extends FeatureProcessor {
       (file): file is RulesyncRule => file instanceof RulesyncRule,
     );
 
+    this.rootExtraContentAdded = false;
     const alignedRules = this.alignRulesyncRules(rulesyncRules);
     const factory = this.getFactory(this.toolTarget);
     const { meta } = factory;
@@ -1105,6 +1112,7 @@ export class RulesProcessor extends FeatureProcessor {
     const rootRule = toolRules.find((rule) => rule.isRoot());
     if (rootRule) {
       rootRule.setFileContent(rootRule.getFileContent() + "\n\n" + localRootBody);
+      this.rootExtraContentAdded = true;
     }
   }
 
@@ -1207,6 +1215,10 @@ As this project's AI coding tool, you must follow the additional conventions bel
       );
     }
 
+    // The overview alone carries nothing of the project's own.
+    if (sections.length > 1) {
+      this.rootExtraContentAdded = true;
+    }
     return sections.join("\n\n") + "\n\n";
   }
 
@@ -1562,6 +1574,15 @@ As this project's AI coding tool, you must follow the additional conventions bel
    */
   didIncludeNarrowSelection(): boolean {
     return this.includeNarrowedSelection;
+  }
+
+  /**
+   * Whether the last `convertRulesyncFilesToToolFiles` call added content
+   * other than rule bodies to the root file: a `localRoot` body appended to it
+   * (`append-to-root`) or a simulated commands / subagents / skills section.
+   */
+  didAddRootExtraContent(): boolean {
+    return this.rootExtraContentAdded;
   }
 
   /**

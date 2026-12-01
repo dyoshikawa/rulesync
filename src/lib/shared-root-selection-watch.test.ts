@@ -126,6 +126,39 @@ describe("createSharedRootSelectionWatch", () => {
     expect(watch.foldedNothing({ path, target: "zoocode" })).toBe(false);
   });
 
+  it("should count an appended localRoot body or a simulated section as folded content", () => {
+    const logger = createMockLogger();
+    const watch = createSharedRootSelectionWatch({ logger });
+    const path = join(testDir, "AGENTS.md");
+    const localRoot = new RulesyncRule({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath: "local.md",
+      frontmatter: { localRoot: true, targets: ["*"] },
+      body: "# Local",
+      validate: false,
+    });
+
+    watch.observe({
+      toolTarget: "codexcli",
+      includeNarrowed: narrowed,
+      rulesyncFiles: [rule("overview.md"), localRoot],
+      toolFiles: [rootRule({ Rule: CodexcliRule, content: "# Root\n\n# Local\n" })],
+      addedRootExtraContent: () => true,
+    });
+    watch.observe({
+      toolTarget: "opencode",
+      includeNarrowed: narrowed,
+      rulesyncFiles: [rule("overview.md"), localRoot],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY })],
+      addedRootExtraContent: () => false,
+    });
+
+    expect(watch.foldedNothing({ path, target: "codexcli" })).toBe(false);
+    // Written to its own local file, a localRoot rule is not folded content.
+    expect(watch.foldedNothing({ path, target: "opencode" })).toBe(true);
+  });
+
   it("should skip a file another warning already names", () => {
     const logger = createMockLogger();
     const watch = createSharedRootSelectionWatch({ logger });
