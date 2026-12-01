@@ -808,6 +808,12 @@ describe("QwencodeRule", () => {
         content: "a".repeat(25_001),
         reason: /larger than 25000 bytes/,
       },
+      {
+        case: "a file larger than 25 kB with invalid YAML",
+        fileName: "big.md",
+        content: `---\nname: [${"a".repeat(25_001)}\n---\nBody.\n`,
+        reason: /larger than 25000 bytes/,
+      },
     ])("should report a skip reason on import for $case", async ({ fileName, content, reason }) => {
       await writeFileContent(join(testDir, ".qwen", "output-styles", fileName), content);
 
@@ -912,12 +918,15 @@ describe("QwencodeRule", () => {
     it.each([
       ['"true"', true],
       ['" FALSE "', false],
+      ['"no"', false],
+      [undefined, undefined],
     ])(
-      "should import quoted keep-coding-instructions: %s as a boolean",
+      "should import keep-coding-instructions spelling %s with Qwen Code semantics",
       async (value, expected) => {
+        const setting = value === undefined ? "" : `keep-coding-instructions: ${value}\r\n`;
         await writeFileContent(
           join(testDir, ".qwen", "output-styles", "reviewer.md"),
-          `\uFEFF--- \r\nname: Reviewer\r\nkeep-coding-instructions: ${value}\r\n--- \t\r\nReview the diff.\r\n`,
+          `\uFEFF--- \r\nname: Concise\r\n${setting}--- \t\r\nReview the diff.\r\n`,
         );
 
         const style = await QwencodeRule.fromFile({
@@ -929,8 +938,8 @@ describe("QwencodeRule", () => {
         const rule = style.toRulesyncRule();
         expect(rule.getFrontmatter().qwencode).toEqual({
           channel: "output-style",
-          name: "Reviewer",
-          "keep-coding-instructions": expected,
+          name: "Concise",
+          ...(expected === undefined ? {} : { "keep-coding-instructions": expected }),
         });
         expect(rule.getBody()).toBe("Review the diff.");
       },

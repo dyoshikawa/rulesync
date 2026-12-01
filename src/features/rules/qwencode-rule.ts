@@ -154,21 +154,19 @@ function hasTextOutsideHtmlComments(body: string): boolean {
 }
 
 /**
- * Why Qwen Code would skip an output style with this name, body and file
- * content, or `undefined` when it would load it. Mirrors the upstream loader:
+ * Why Qwen Code would skip an output style based on its name or body. Mirrors
+ * the upstream loader:
  * the name must be non-empty, at most 64 characters, free of control and
  * format characters and not `default`; the body (with HTML comments
- * stripped) must not be empty; the file must be at most 25,000 bytes.
+ * stripped) must not be empty.
  * @see https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/core/output-style-files.ts
  */
 function findOutputStyleProblem({
   styleName,
   body,
-  fileContent,
 }: {
   styleName: string;
   body: string;
-  fileContent: string;
 }): string | undefined {
   const name = styleName.trim();
   if (name === "") {
@@ -186,6 +184,10 @@ function findOutputStyleProblem({
   if (!hasTextOutsideHtmlComments(body)) {
     return "the style has an empty body";
   }
+  return undefined;
+}
+
+function findOutputStyleSizeProblem(fileContent: string): string | undefined {
   if (Buffer.byteLength(fileContent, "utf8") > QWENCODE_MAX_OUTPUT_STYLE_FILE_BYTES) {
     return `the style file is larger than ${QWENCODE_MAX_OUTPUT_STYLE_FILE_BYTES} bytes`;
   }
@@ -575,7 +577,9 @@ export class QwencodeRule extends ToolRule {
       Object.keys(styleFrontmatter).length > 0
         ? stringifyFrontmatter(body, styleFrontmatter)
         : body;
-    const problem = findOutputStyleProblem({ styleName: name ?? stem, body, fileContent });
+    const problem =
+      findOutputStyleProblem({ styleName: name ?? stem, body }) ??
+      findOutputStyleSizeProblem(fileContent);
     if (problem !== undefined) {
       throw new Error(
         `Rule '${sourcePath}' sets qwencode.channel: output-style, but ${problem}, so Qwen Code would skip it. Rename the rule file, set qwencode.name or fix the body.`,
@@ -602,11 +606,16 @@ export class QwencodeRule extends ToolRule {
     if (this.channel !== "output-style") {
       return undefined;
     }
+    const fileContent = this.getFileContent();
+    const sizeProblem = findOutputStyleSizeProblem(fileContent);
+    if (sizeProblem !== undefined) {
+      return `${sizeProblem}, so Qwen Code skips it.`;
+    }
     let frontmatter: Record<string, unknown>;
     let body: string;
     try {
       ({ frontmatter, body } = parseOutputStyle(
-        this.getFileContent(),
+        fileContent,
         join(this.getRelativeDirPath(), this.getRelativeFilePath()),
       ));
     } catch (error) {
@@ -619,7 +628,6 @@ export class QwencodeRule extends ToolRule {
     const problem = findOutputStyleProblem({
       styleName,
       body,
-      fileContent: this.getFileContent(),
     });
     return problem === undefined ? undefined : `${problem}, so Qwen Code skips it.`;
   }
@@ -642,12 +650,9 @@ export class QwencodeRule extends ToolRule {
         typeof frontmatter.description === "string" ? frontmatter.description : undefined;
       const rawKeep = frontmatter["keep-coding-instructions"];
       const keep = typeof rawKeep === "string" ? rawKeep.trim().toLowerCase() : rawKeep;
-      let keepCodingInstructions: boolean | undefined;
-      if (keep === true || keep === "true") {
-        keepCodingInstructions = true;
-      } else if (keep === false || keep === "false") {
-        keepCodingInstructions = false;
-      }
+      const keepCodingInstructions = Object.hasOwn(frontmatter, "keep-coding-instructions")
+        ? keep === true || keep === "true"
+        : undefined;
       return new RulesyncRule({
         outputRoot: process.cwd(),
         relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
