@@ -28,6 +28,12 @@ export type AiFileFromFileParams = Pick<
 > & {
   relativeDirPath?: string;
 };
+/** See {@link AiFile.composeContentAfterRemoval}. */
+export type RemovalOutcome =
+  | { action: "delete" }
+  | { action: "rewrite"; content: string }
+  | { action: "keep" };
+
 export abstract class AiFile {
   /**
    * @example "."
@@ -73,6 +79,20 @@ export abstract class AiFile {
 
   getOutputRoot(): string {
     return this.outputRoot;
+  }
+
+  /**
+   * A copy of this file that is written under `outputRoot` instead, with
+   * every other field unchanged. `import` uses it to send the converted
+   * rulesync sources to the project's `.rulesync/` whichever output root the
+   * tool files were read from.
+   */
+  withOutputRoot(outputRoot: string): this {
+    if (outputRoot === this.outputRoot) {
+      return this;
+    }
+    const copy: this = Object.create(Object.getPrototypeOf(this));
+    return Object.assign(copy, this, { outputRoot });
   }
 
   getRelativeDirPath(): string {
@@ -124,6 +144,41 @@ export abstract class AiFile {
   }
 
   /**
+   * The content the write phase puts on disk, given what the file holds now
+   * (`null` when it does not exist) and the generated content (already ending
+   * in a newline). Defaults to the generated content; override for a file
+   * that keeps part of the existing content, such as a root rule file under
+   * `preserveUnmanagedRuleContent`. `generate --check` compares the same
+   * composed content, so content kept this way is never reported as drift.
+   */
+  composeWrittenContent({
+    generatedContent,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string {
+    return generatedContent;
+  }
+
+  /**
+   * Whether removing this file (the `--delete` sweep, `retireTargets`) has to
+   * look at what it holds first, through {@link composeContentAfterRemoval}.
+   */
+  keepsContentOnRemoval(): boolean {
+    return false;
+  }
+
+  /**
+   * How removing this file treats what it holds: `delete` it as a whole (the
+   * default), `rewrite` it with rulesync's own content taken out, or `keep` it
+   * untouched because none of it is rulesync's any more. Only consulted when
+   * {@link keepsContentOnRemoval} is true.
+   */
+  composeContentAfterRemoval(_params: { existingContent: string }): RemovalOutcome {
+    return { action: "delete" };
+  }
+
+  /**
    * POSIX mode to apply after writing, or `undefined` to leave the default
    * alone. Override in subclasses whose output the tool executes directly
    * (e.g. Cline's hook scripts, which are spawned by path and therefore need
@@ -161,6 +216,27 @@ export abstract class AiFile {
    */
   shouldSkipCreationWhenPayloadEmpty(): boolean {
     return isSharedUserManagedConfigPath(this.getRelativePathFromCwd());
+  }
+
+  /**
+   * Whether an existing file is removed, instead of rewritten, when the
+   * generated content is an empty payload (see {@link shouldSkipCreationWhenPayloadEmpty}).
+   * Opt in for a file whose mere presence changes the tool's behavior, such
+   * as OpenHands' project `.openhands/hooks.json`, which hides the user-level
+   * hooks file whenever it exists, even empty. Such a file is never created
+   * empty either.
+   */
+  shouldRemoveWhenPayloadEmpty(): boolean {
+    return false;
+  }
+
+  /**
+   * Why this file must not be removed even though
+   * {@link shouldRemoveWhenPayloadEmpty} asks for it (the write phase warns and
+   * leaves it untouched), or `undefined` when removing it is fine.
+   */
+  describeRemovalRefusal(): string | undefined {
+    return undefined;
   }
 
   /**

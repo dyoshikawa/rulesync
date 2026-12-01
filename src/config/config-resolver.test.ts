@@ -699,6 +699,28 @@ describe("config-resolver", () => {
     });
   });
 
+  describe("preserveUnmanagedRuleContent", () => {
+    it("defaults to false and reads the value from rulesync.jsonc", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["agentsmd"] }),
+      );
+      const defaults = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(defaults.getPreserveUnmanagedRuleContent()).toBe(false);
+
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["agentsmd"], preserveUnmanagedRuleContent: true }),
+      );
+      const enabled = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(enabled.getPreserveUnmanagedRuleContent()).toBe(true);
+    });
+  });
+
   describe("local configuration (rulesync.local.jsonc)", () => {
     it("should read deriveSubprojectPathFromGlobs from rulesync.jsonc and let rulesync.local.jsonc override it", async () => {
       await writeFileContent(
@@ -720,6 +742,46 @@ describe("config-resolver", () => {
         configPath: join(testDir, "rulesync.jsonc"),
       });
       expect(overridden.getDeriveSubprojectPathFromGlobs()).toBe(false);
+    });
+
+    it("should read preserveUnownedSkills from rulesync.jsonc and default it to false", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"] }),
+      );
+      const byDefault = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(byDefault.getPreserveUnownedSkills()).toBe(false);
+
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], preserveUnownedSkills: true }),
+      );
+      const fromFile = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(fromFile.getPreserveUnownedSkills()).toBe(true);
+    });
+
+    it("should read preserveUnownedMcpServers from rulesync.jsonc and default it to false", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["codexcli"] }),
+      );
+      const byDefault = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(byDefault.getPreserveUnownedMcpServers()).toBe(false);
+
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["codexcli"], preserveUnownedMcpServers: true }),
+      );
+      const fromFile = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+      expect(fromFile.getPreserveUnownedMcpServers()).toBe(true);
     });
 
     it("should use rulesync.local.jsonc to override rulesync.jsonc", async () => {

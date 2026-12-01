@@ -2,7 +2,7 @@ import { basename, dirname, extname, join } from "node:path";
 
 import { intersection } from "es-toolkit";
 
-import { Config } from "../config/config.js";
+import { Config, getRulesFeatureOptions } from "../config/config.js";
 import { AGENTSMD_RULE_FILE_NAME } from "../constants/agentsmd-paths.js";
 import {
   HERMESAGENT_CHECKS_PLUGIN_MANIFEST_PATH,
@@ -65,6 +65,7 @@ import {
 } from "./orphan-sweep.js";
 import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
+import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
 
 export type GenerateResult = {
   rulesCount: number;
@@ -192,6 +193,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
         return orphanCount > 0;
       },
       reportDeleted: () => processor.getRemovedPaths(),
+      reportWritten: () => processor.getSweepWrites(),
     });
   }
 
@@ -298,33 +300,42 @@ async function processDirFeatureGeneration(params: {
   // the run should produce, so the sweep cannot tell an orphan from a file
   // whose source it simply could not read. Leave the tree alone.
   if (config.getDelete() && !processor.hasRulesyncSourceLoadFailure()) {
+    // `preserveUnownedSkills` keeps every whole skill this run did not
+    // generate — a directory, or a flattening tool's file — because nothing
+    // records which of them an earlier run wrote: a skill another installer put
+    // in a shared root and a stale one Rulesync generated look the same. The
+    // in-directory sweep below still runs, since a directory this run
+    // generates owns its whole tree either way.
+    const preserveUnownedSkills = config.getPreserveUnownedSkills();
     sweepPlan.defer({
       sweep: async () => {
-        const existingToolDirs = await processor.loadToolDirsToDelete();
-        const orphanDirCount = await processor.removeOrphanAiDirs(
-          await sweepPlan.rejectClaimed({
-            items: existingToolDirs,
-            getPath: (d) => d.getDirPath(),
-          }),
-          toolDirs,
-        );
+        const orphanDirCount = preserveUnownedSkills
+          ? 0
+          : await processor.removeOrphanAiDirs(
+              await sweepPlan.rejectClaimed({
+                items: await processor.loadToolDirsToDelete(),
+                getPath: (d) => d.getDirPath(),
+              }),
+              toolDirs,
+            );
 
         // The other half of the sweep, for a tool that flattens into a shared
         // root: it contributes no directory of its own for the pass above to
         // remove, so the file it writes is what stands for it. Claims are
         // keyed on that same file path, registered by name just above.
-        const existingFlatFiles = await processor.loadToolFlatFilesToDelete();
-        const orphanFileCount = await processor.removeOrphanFlatFiles({
-          existingFlatFiles: await sweepPlan.rejectClaimed({
-            items: existingFlatFiles,
-            // The directory stands in for a candidate that names no file, so
-            // the key is always a real path. Nothing is lost by it: such a
-            // candidate is not deletable either way — the sweep refuses it,
-            // and a claim on the shared root drops it before that.
-            getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
-          }),
-          generatedDirs: toolDirs,
-        });
+        const orphanFileCount = preserveUnownedSkills
+          ? 0
+          : await processor.removeOrphanFlatFiles({
+              existingFlatFiles: await sweepPlan.rejectClaimed({
+                items: await processor.loadToolFlatFilesToDelete(),
+                // The directory stands in for a candidate that names no file, so
+                // the key is always a real path. Nothing is lost by it: such a
+                // candidate is not deletable either way — the sweep refuses it,
+                // and a claim on the shared root drops it before that.
+                getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
+              }),
+              generatedDirs: toolDirs,
+            });
 
         // The last of the three sweeps: the files left inside a directory this
         // run still generates. Neither sweep above looks there — one removes
@@ -396,6 +407,7 @@ async function processEmptyFeatureGeneration(params: {
         return orphanCount > 0;
       },
       reportDeleted: () => processor.getRemovedPaths(),
+      reportWritten: () => processor.getSweepWrites(),
     });
   }
 
@@ -1003,6 +1015,22 @@ async function generateInWriteLandingScope(params: {
   // which is the safer of the two failure modes for a destructive operation.
   const sweepHasDiff = await sweepPlan.run();
 
+  // A sweep can also rewrite shared config to follow the files it removed
+  // (Hermes Agent's commands plugin switch, Goose's `slash_commands`). Those
+  // writes belong to the feature that swept, so they are counted and listed
+  // with its other writes — and therefore reach the mutation plan.
+  for (const [feature, sweptPaths] of sweepPlan.getSweepWrittenPathsByFeature()) {
+    const result = resultsById.get(feature as GenerationStepId);
+    if (!result) continue;
+    const newPaths = sweptPaths.filter((path) => !result.paths.includes(path));
+    resultsById.set(feature as GenerationStepId, {
+      ...result,
+      count: result.count + newPaths.length,
+      paths: [...result.paths, ...newPaths],
+      hasDiff: result.hasDiff || newPaths.length > 0,
+    });
+  }
+
   const activationResult = await activateHermesProjectPlugins({
     pluginNames: await collectHermesProjectPluginNames({ config, resultsById }),
     dryRun: config.isPreviewMode(),
@@ -1302,6 +1330,7 @@ async function generateRulesCore(params: {
   warnUnsupportedTargets({ config, supportedTargets, featureName: "rules", logger });
 
   const foldRootOverwriteWatch = createFoldRootOverwriteWatch({ logger });
+  const sharedRootSelectionWatch = createSharedRootSelectionWatch({ logger });
 
   let fullRunSkills: Promise<RulesyncSkill[]> | undefined;
   const loadFullRunSkills = (): Promise<RulesyncSkill[]> => {
@@ -1337,6 +1366,7 @@ async function generateRulesCore(params: {
       skills: processorSkills,
       featureOptions,
       delete: config.getDelete(),
+      preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
       dryRun: config.isPreviewMode(),
       logger,
     });
@@ -1372,7 +1402,7 @@ async function generateRulesCore(params: {
       const processor = createProcessor({
         toolTarget,
         outputRoot,
-        featureOptions: config.getFeatureOptions(toolTarget, "rules"),
+        featureOptions: getRulesFeatureOptions(config, toolTarget),
         skills,
       });
 
@@ -1395,6 +1425,12 @@ async function generateRulesCore(params: {
         skipFilePaths: skipFilePaths.size > 0 ? skipFilePaths : undefined,
         onToolFiles: (toolFiles) => {
           foldRootOverwriteWatch.observe({ toolTarget, toolFiles });
+          sharedRootSelectionWatch.observe({
+            toolTarget,
+            includeNarrowed: () => processor.didIncludeNarrowSelection(),
+            rulesyncFiles,
+            toolFiles,
+          });
           skippedRootFileCheck.observe({
             toolTarget,
             outputRoot,
@@ -1442,7 +1478,16 @@ async function generateRulesCore(params: {
     if (skippedResult.sourceLoadFailed) sourceLoadFailed = true;
   }
 
-  foldRootOverwriteWatch.report();
+  // One warning per shared root file. A fold target that folded non-root
+  // rules into the file loses them because of the target order, so the fold
+  // warning's reorder advice is the fix and the selection warning skips that
+  // file. Only a fold target that folded nothing (its `include` left it the
+  // root rule alone) is left to the selection warning.
+  const foldWarnedPaths = foldRootOverwriteWatch.report({
+    skip: ({ path, foldTarget }) =>
+      sharedRootSelectionWatch.foldedNothing({ path, target: foldTarget }),
+  });
+  sharedRootSelectionWatch.report({ skipPaths: foldWarnedPaths });
 
   return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed };
 }
@@ -1619,6 +1664,7 @@ function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResu
       new McpProcessor({
         ...options,
         featureOptions: config.getFeatureOptions(options.toolTarget, "mcp"),
+        preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
   });
 }

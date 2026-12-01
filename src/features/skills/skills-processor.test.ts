@@ -850,6 +850,125 @@ Content 2`;
       expect(names).toEqual(["skill-1", "skill-2"]);
     });
 
+    it("should keep only canonical frontmatter in curated skills", async () => {
+      const curatedSkillDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, "deploy");
+      await ensureDir(join(curatedSkillDir, "scripts"));
+      await writeFileContent(
+        join(curatedSkillDir, "SKILL.md"),
+        `---
+name: deploy
+description: Deploy
+disable-model-invocation: true
+license: MIT
+claudecode:
+  allowed-tools: Bash(*)
+  hooks:
+    PreToolUse: []
+---
+Deploy content`,
+      );
+      await writeFileContent(join(curatedSkillDir, "scripts", "run.sh"), "echo run\n");
+
+      const [skill] = (await processor.loadRulesyncDirs()) as RulesyncSkill[];
+
+      expect(skill?.getFrontmatter()).toEqual({
+        name: "deploy",
+        description: "Deploy",
+        targets: ["*"],
+        "disable-model-invocation": true,
+        license: "MIT",
+      });
+      expect(skill?.getBody()).toBe("Deploy content");
+      expect(skill?.getOtherFiles().map((file) => file.relativeFilePathToDirPath)).toEqual([
+        join("scripts", "run.sh"),
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`deploy": claudecode. A skill installed from a source`),
+      );
+    });
+
+    it("should drop tool metadata blocks and agents/openai.yaml from curated skills", async () => {
+      const curatedSkillDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, "deploy");
+      await ensureDir(join(curatedSkillDir, "agents"));
+      await writeFileContent(
+        join(curatedSkillDir, "SKILL.md"),
+        `---
+name: deploy
+description: Deploy
+metadata:
+  author: acme
+  openclaw:
+    always: true
+  hermes:
+    requires_toolsets: [terminal]
+---
+Deploy content`,
+      );
+      await writeFileContent(
+        join(curatedSkillDir, "agents", "openai.yaml"),
+        "policy:\n  allow_implicit_invocation: true\n",
+      );
+      await writeFileContent(join(curatedSkillDir, "agents", "notes.md"), "notes\n");
+
+      const [skill] = (await processor.loadRulesyncDirs()) as RulesyncSkill[];
+
+      expect(skill?.getFrontmatter().metadata).toEqual({ author: "acme" });
+      expect(skill?.getOtherFiles().map((file) => file.relativeFilePathToDirPath)).toEqual([
+        join("agents", "notes.md"),
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`deploy": metadata.openclaw, metadata.hermes.`),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `Dropped ${join("agents", "openai.yaml")} from source-installed skill`,
+        ),
+      );
+    });
+
+    it("should keep a local skill's agents/openai.yaml and metadata blocks", async () => {
+      const localSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "deploy");
+      await ensureDir(join(localSkillDir, "agents"));
+      await writeFileContent(
+        join(localSkillDir, "SKILL.md"),
+        `---
+name: deploy
+description: Deploy
+metadata:
+  openclaw:
+    always: true
+---
+Deploy content`,
+      );
+      await writeFileContent(join(localSkillDir, "agents", "openai.yaml"), "policy: {}\n");
+
+      const [skill] = (await processor.loadRulesyncDirs()) as RulesyncSkill[];
+
+      expect(skill?.getFrontmatter().metadata).toEqual({ openclaw: { always: true } });
+      expect(skill?.getOtherFiles()).toHaveLength(1);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should keep tool sections in local skills", async () => {
+      const localSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "deploy");
+      await ensureDir(localSkillDir);
+      await writeFileContent(
+        join(localSkillDir, "SKILL.md"),
+        `---
+name: deploy
+description: Deploy
+claudecode:
+  allowed-tools: Bash(*)
+---
+Deploy content`,
+      );
+
+      const [skill] = (await processor.loadRulesyncDirs()) as RulesyncSkill[];
+
+      expect(skill?.getFrontmatter().claudecode).toEqual({ "allowed-tools": "Bash(*)" });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("should prefer a local skill over a case-variant curated skill", async () => {
       const localSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "Shared-Skill");
       const curatedSkillDir = join(
@@ -3019,6 +3138,7 @@ Content that would fail parsing`;
           "antigravity-plugin",
           "augmentcode",
           "augmentcode-plugin",
+          "bb",
           "bob",
           "claudecode",
           "claudecode-plugin",
@@ -3037,6 +3157,7 @@ Content that would fail parsing`;
           "deepagents",
           "factorydroid",
           "firebender",
+          "gajaecode",
           "goose",
           "gitlabduo",
           "grokcli",
@@ -3052,10 +3173,12 @@ Content that would fail parsing`;
           "mimocode",
           "omp",
           "opencode",
+          "openbitfun",
           "opencodev1",
           "pi",
           "pool",
           "qoder",
+          "qodercn",
           "qwencode",
           "reasonix",
           "replit",
@@ -3064,11 +3187,13 @@ Content that would fail parsing`;
           "rovodev",
           "tabnine",
           "takt",
+          "theia",
           "trae",
           "vibe",
           "vibe-plugin",
           "warp",
           "xum",
+          "jcode",
           "devin",
           "devin-plugin",
           "zed",
@@ -3076,6 +3201,7 @@ Content that would fail parsing`;
           "zcode-plugin",
           "dsh",
           "openclaw",
+          "deepcode",
         ]),
       );
     });
@@ -3094,6 +3220,7 @@ Content that would fail parsing`;
           "antigravity-plugin",
           "augmentcode",
           "augmentcode-plugin",
+          "bb",
           "bob",
           "claudecode",
           "claudecode-plugin",
@@ -3112,6 +3239,7 @@ Content that would fail parsing`;
           "deepagents",
           "factorydroid",
           "firebender",
+          "gajaecode",
           "goose",
           "gitlabduo",
           "grokcli",
@@ -3127,10 +3255,12 @@ Content that would fail parsing`;
           "mimocode",
           "omp",
           "opencode",
+          "openbitfun",
           "opencodev1",
           "pi",
           "pool",
           "qoder",
+          "qodercn",
           "qwencode",
           "reasonix",
           "replit",
@@ -3139,11 +3269,13 @@ Content that would fail parsing`;
           "rovodev",
           "tabnine",
           "takt",
+          "theia",
           "trae",
           "vibe",
           "vibe-plugin",
           "warp",
           "xum",
+          "jcode",
           "devin",
           "devin-plugin",
           "zed",
@@ -3151,6 +3283,7 @@ Content that would fail parsing`;
           "zcode-plugin",
           "dsh",
           "openclaw",
+          "deepcode",
         ]),
       );
     });
@@ -3168,6 +3301,7 @@ Content that would fail parsing`;
           "antigravity-plugin",
           "augmentcode",
           "augmentcode-plugin",
+          "bb",
           "bob",
           "claudecode",
           "claudecode-plugin",
@@ -3186,6 +3320,7 @@ Content that would fail parsing`;
           "deepagents",
           "factorydroid",
           "firebender",
+          "gajaecode",
           "goose",
           "gitlabduo",
           "grokcli",
@@ -3201,10 +3336,12 @@ Content that would fail parsing`;
           "mimocode",
           "omp",
           "opencode",
+          "openbitfun",
           "opencodev1",
           "pi",
           "pool",
           "qoder",
+          "qodercn",
           "qwencode",
           "reasonix",
           "replit",
@@ -3213,11 +3350,13 @@ Content that would fail parsing`;
           "rovodev",
           "tabnine",
           "takt",
+          "theia",
           "trae",
           "vibe",
           "vibe-plugin",
           "warp",
           "xum",
+          "jcode",
           "devin",
           "devin-plugin",
           "zed",
@@ -3225,6 +3364,7 @@ Content that would fail parsing`;
           "zcode-plugin",
           "dsh",
           "openclaw",
+          "deepcode",
         ]),
       );
     });
@@ -3280,12 +3420,14 @@ Content that would fail parsing`;
         "kiro-ide",
         "mimocode",
         "musecode",
+        "gajaecode",
         "omp",
         "opencode",
         "opencodev1",
         "pi",
         "pool",
         "qoder",
+        "qodercn",
         "qwencode",
         "reasonix",
         "replit",
@@ -3294,15 +3436,21 @@ Content that would fail parsing`;
         "rovodev",
         "tabnine",
         "takt",
+        "theia",
         "trae",
         "vibe",
         "warp",
+        "openbitfun",
         "xum",
+        "jcode",
         "devin",
         "zcode",
+        "zero",
         "zed",
         "dsh",
         "openclaw",
+        "bb",
+        "deepcode",
       ]);
     });
 

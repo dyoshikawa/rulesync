@@ -10,6 +10,7 @@ import {
   Config,
   ConfigFileSchema,
   type ConfigParams,
+  getRulesFeatureOptions,
 } from "./config.js";
 
 const parseSources = (sources: unknown[]) =>
@@ -606,6 +607,41 @@ describe("Config", () => {
     });
   });
 
+  describe("getRulesFeatureOptions", () => {
+    it("keeps the include selection from the config file when --targets replaces the targets", () => {
+      const config = createConfig({
+        targets: ["cursor"],
+        features: ["rules"],
+        configFileSelection: {
+          targets: { cursor: { rules: { include: ["git-safety"], includeLocalRoot: false } } },
+        },
+      });
+      expect(config.getFeatureOptions("cursor", "rules")).toBeUndefined();
+      expect(getRulesFeatureOptions(config, "cursor")).toEqual({ include: ["git-safety"] });
+    });
+
+    it("returns the run's own options when they set include", () => {
+      const config = createConfig({
+        targets: { cursor: { rules: { include: ["ui"], includeLocalRoot: false } } },
+        configFileSelection: {
+          targets: { cursor: { rules: { include: ["git-safety"] } } },
+        },
+      });
+      expect(getRulesFeatureOptions(config, "cursor")).toEqual({
+        include: ["ui"],
+        includeLocalRoot: false,
+      });
+    });
+
+    it("returns the run's options unchanged when the config file sets no include", () => {
+      const config = createConfig({
+        targets: { claudecode: { rules: { includeRoot: false } } },
+      });
+      expect(getRulesFeatureOptions(config, "claudecode")).toEqual({ includeRoot: false });
+      expect(getRulesFeatureOptions(config, "cursor")).toBeUndefined();
+    });
+  });
+
   describe("getConfigFilePath", () => {
     it("keeps the absolute path supplied by the resolver", () => {
       const configFilePath = resolve(process.cwd(), "packages", "app", "rulesync.jsonc");
@@ -685,6 +721,26 @@ describe("Config", () => {
     it("rejects unsafe rules paths", () => {
       expect(parseSources([{ source: "owner/repo", rulesPath: "../rules" }]).success).toBe(false);
       expect(parseSources([{ source: "owner/repo", rulesPath: "/rules" }]).success).toBe(false);
+    });
+
+    it("accepts command and subagent selections with their paths", () => {
+      expect(
+        parseSources([
+          {
+            source: "owner/repo",
+            commands: ["review"],
+            commandsPath: "exports/commands",
+            subagents: ["*"],
+            subagentsPath: "exports/agents",
+          },
+        ]).success,
+      ).toBe(true);
+    });
+
+    it.each(["commandsPath", "subagentsPath"])("rejects unsafe %s values", (field) => {
+      for (const value of ["../escape", "/abs", "a/../../b", "bad\u0007path"]) {
+        expect(parseSources([{ source: "owner/repo", [field]: value }]).success).toBe(false);
+      }
     });
   });
 });

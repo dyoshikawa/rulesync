@@ -9,6 +9,7 @@ import {
   RULES_FEATURE_SUBDIR,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { isWildcardSelection, normalizeRuleFilterName } from "../../lib/sources-artifacts.js";
 import {
   caseFoldIdentity,
   FeatureProcessor,
@@ -21,7 +22,7 @@ import { Language, appendLanguageBlock, stripLanguageBlock } from "../../types/l
 import { RulesyncFile } from "../../types/rulesync-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
-import { stripControlCharacters } from "../../utils/control-characters.js";
+import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import {
   addTrailingNewline,
@@ -45,6 +46,7 @@ import {
   toInstructionBudgetFile,
   findProjectInstructionBudgetFindings,
 } from "./instruction-budget.js";
+import { extractRuleManagedBlock } from "./rule-managed-block.js";
 import { RulesyncRule, formatRulePaths } from "./rulesync-rule.js";
 import {
   RulesProcessorToolTarget,
@@ -175,6 +177,31 @@ const resolveBooleanRulesOption = ({
   return parsed.data[key] ?? true;
 };
 
+/**
+ * Resolve the `include` rules option: the names of the rules this target
+ * receives, or `undefined` when the option is unset (every rule is eligible).
+ */
+const resolveRuleIncludeOption = (options?: FeatureOptions): string[] | undefined => {
+  if (!options) return undefined;
+  const parsed = z.looseObject({ include: z.optional(z.array(z.string())) }).safeParse(options);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid options for rules feature: ${parsed.error.message}. ` +
+        "`include` must be an array of rule names.",
+    );
+  }
+  return parsed.data.include;
+};
+
+/**
+ * The name the `include` rules option selects a rule by: its path under
+ * `rules/` (or `rules/.curated/`) without the `.md` extension, normalized the
+ * same way as `sources[].rules`. A rule at the top of the directory is matched
+ * by its file name alone, e.g. `git-safety` for `git-safety.md`.
+ */
+const getRuleSelectionName = (rule: RulesyncRule): string =>
+  normalizeRuleFilterName(toPosixPath(rule.getRelativeFilePath()));
+
 type RuleConversion = {
   toolRule: ToolRule;
   rulesyncRule: RulesyncRule;
@@ -260,6 +287,27 @@ const findFilesWithFallback = async (
 const rootRelativeGlob = (...segments: Array<string | undefined>): string =>
   posix.join(...segments.filter((segment) => segment !== undefined).map(toPosixPath));
 
+/**
+ * Keep only the fenced part of a rule a `preserveUnmanagedRuleContent` run
+ * wrote, so `import` does not copy hand-written content outside the fence into
+ * the rulesync source, where the next `generate` would write it a second time
+ * inside the fence. A rule without a complete fence is returned unchanged.
+ */
+const extractFencedRule = (rulesyncRule: RulesyncRule): RulesyncRule => {
+  const fenced = extractRuleManagedBlock(rulesyncRule.getBody());
+  if (fenced === undefined) {
+    return rulesyncRule;
+  }
+  return new RulesyncRule({
+    outputRoot: rulesyncRule.getOutputRoot(),
+    relativeDirPath: rulesyncRule.getRelativeDirPath(),
+    relativeFilePath: rulesyncRule.getRelativeFilePath(),
+    frontmatter: rulesyncRule.getFrontmatter(),
+    body: fenced.trim(),
+    validate: false,
+  });
+};
+
 const isRootRule = (rule: RulesyncRule): boolean =>
   Boolean(rule.getFrontmatter().root || rule.getFrontmatter().localRoot);
 
@@ -309,6 +357,12 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly skills?: RulesyncSkill[];
   private readonly featureOptions?: FeatureOptions;
   private readonly deleteOrphans: boolean;
+  private readonly preserveUnmanagedContent: boolean;
+  /**
+   * Whether the last `loadRulesyncFiles` call's `include` option left out a
+   * rule that targets this tool.
+   */
+  private includeNarrowedSelection = false;
 
   constructor({
     outputRoot = process.cwd(),
@@ -324,6 +378,7 @@ export class RulesProcessor extends FeatureProcessor {
     skills,
     featureOptions,
     delete: deleteOrphans = false,
+    preserveUnmanagedContent = false,
     dryRun = false,
     logger,
   }: {
@@ -357,6 +412,11 @@ export class RulesProcessor extends FeatureProcessor {
      * project-root `CLAUDE.md` / `CLAUDE.local.md` and reports the rest.
      */
     delete?: boolean;
+    /**
+     * Fence the generated body of every root rule file and keep the content
+     * outside the fence (the `preserveUnmanagedRuleContent` config option).
+     */
+    preserveUnmanagedContent?: boolean;
     dryRun?: boolean;
     logger: Logger;
   }) {
@@ -378,6 +438,7 @@ export class RulesProcessor extends FeatureProcessor {
     this.skills = skills;
     this.featureOptions = featureOptions;
     this.deleteOrphans = deleteOrphans;
+    this.preserveUnmanagedContent = preserveUnmanagedContent;
   }
 
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
@@ -430,6 +491,16 @@ export class RulesProcessor extends FeatureProcessor {
     extraFiles.push(...(await this.buildLanguageSettingsFiles()));
 
     const outputFiles = [...toolRules, ...extraFiles];
+    if (this.preserveUnmanagedContent) {
+      // Root rule files (and the personal local-root files and root mirrors,
+      // which are root rules too) are the single shared files a person edits
+      // by hand; per-rule files in a rules directory stay wholly rulesync's.
+      for (const file of outputFiles) {
+        if (file instanceof ToolRule && file.isRoot()) {
+          file.enableUnmanagedContentPreservation();
+        }
+      }
+    }
     this.warnForOutputPathCollisions({ outputFiles, convertedRules });
     await this.warnForDeactivatedImportOnlyRoots({ toolRules, factory });
     await this.warnForToolGenerationWarnings({ toolRules, factory });
@@ -1178,9 +1249,14 @@ As this project's AI coding tool, you must follow the additional conventions bel
       // scoped to this tool so the personal content does not spread to other
       // tools' (possibly committed) root files on the next generate.
       if (toolRule.isLocalRoot()) {
-        return toolRule.toLocalRootRulesyncRule({ targets: [this.toolTarget] });
+        return this.withoutUnmanagedContent(
+          toolRule.toLocalRootRulesyncRule({ targets: [this.toolTarget] }),
+        );
       }
-      return this.withoutLanguageBlock({ toolRule, rulesyncRule: toolRule.toRulesyncRule() });
+      return this.withoutLanguageBlock({
+        toolRule,
+        rulesyncRule: this.withoutUnmanagedContent(toolRule.toRulesyncRule()),
+      });
     });
 
     // Several tool files can derive the same rulesync file name — most easily
@@ -1210,6 +1286,14 @@ As this project's AI coding tool, you must follow the additional conventions bel
     }
 
     return rulesyncRules;
+  }
+
+  /**
+   * See {@link extractFencedRule}. Only under `preserveUnmanagedRuleContent`:
+   * without it a file that merely quotes the markers is imported whole.
+   */
+  private withoutUnmanagedContent(rulesyncRule: RulesyncRule): RulesyncRule {
+    return this.preserveUnmanagedContent ? extractFencedRule(rulesyncRule) : rulesyncRule;
   }
 
   /**
@@ -1409,9 +1493,16 @@ As this project's AI coding tool, you must follow the additional conventions bel
    * copy (case-insensitive, matching the intra-root collision handling).
    */
   async loadRulesyncFiles(): Promise<RulesyncFile[]> {
-    const rulesyncRules = await this.loadMergedRulesyncRules();
-
     const factory = this.getFactory(this.toolTarget);
+
+    const mergedRules = await this.loadMergedRulesyncRules();
+    const rulesyncRules = this.selectIncludedRules({ rules: mergedRules, factory });
+    // Measured against the rules targeting this tool, so a rule whose `targets`
+    // frontmatter excludes it does not make the selection look narrowed.
+    const isTargeted = (rule: RulesyncRule): boolean =>
+      factory.class.isTargetedByRulesyncRule(rule);
+    this.includeNarrowedSelection =
+      rulesyncRules.filter(isTargeted).length < mergedRules.filter(isTargeted).length;
 
     const rootRules = rulesyncRules.filter((rule) => rule.getFrontmatter().root);
 
@@ -1420,7 +1511,15 @@ As this project's AI coding tool, you must follow the additional conventions bel
       factory.class.isTargetedByRulesyncRule(rule),
     );
 
-    if (targetedRootRules.length === 0 && rulesyncRules.length > 0) {
+    // Leaving the root rule out through `include` is a deliberate choice, not
+    // a missing file, so it is not reported.
+    const rootRuleLeftOutByInclude = mergedRules.some(
+      (rule) =>
+        rule.getFrontmatter().root &&
+        factory.class.isTargetedByRulesyncRule(rule) &&
+        !rulesyncRules.includes(rule),
+    );
+    if (targetedRootRules.length === 0 && rulesyncRules.length > 0 && !rootRuleLeftOutByInclude) {
       this.logger.warn(
         `No root rulesync rule file found for target '${this.toolTarget}'. Consider adding 'root: true' to one of your rule files in ${RULESYNC_RULES_RELATIVE_DIR_PATH}.`,
       );
@@ -1484,6 +1583,64 @@ As this project's AI coding tool, you must follow the additional conventions bel
       (rule) => !rule.getFrontmatter().root && factory.class.isTargetedByRulesyncRule(rule),
     );
     return [...targetedRootRules, ...nonRootRules];
+  }
+
+  /**
+   * Whether the target's `include` rules option left out at least one rule
+   * that targets this tool in the last `loadRulesyncFiles` call. `["*"]`, or a
+   * list naming every rule the tool would receive, narrows nothing.
+   */
+  didIncludeNarrowSelection(): boolean {
+    return this.includeNarrowedSelection;
+  }
+
+  /**
+   * Narrow the rules to the ones the target's `include` rules option names.
+   * The option is a pure narrowing filter: a named rule still has to target
+   * this tool through its `targets` frontmatter, which is checked afterwards
+   * as for any other rule. A name that matches no rule (local or curated) is
+   * an error, so a renamed or removed rule does not silently disappear from
+   * the target. `["*"]` selects every rule, as in `sources[].rules`.
+   */
+  private selectIncludedRules({
+    rules,
+    factory,
+    warn = true,
+  }: {
+    rules: RulesyncRule[];
+    factory: ToolRuleFactory;
+    /** Whether to warn about named rules the `targets` frontmatter excludes. */
+    warn?: boolean;
+  }): RulesyncRule[] {
+    const include = resolveRuleIncludeOption(this.featureOptions);
+    if (include === undefined) {
+      return rules;
+    }
+    const names = [...new Set(include.map(normalizeRuleFilterName))];
+    if (isWildcardSelection(names)) {
+      return rules;
+    }
+
+    const availableNames = new Set(rules.map(getRuleSelectionName));
+    const unknownNames = names.filter((name) => !availableNames.has(name));
+    if (unknownNames.length > 0) {
+      throw new Error(
+        `Unknown rule name${unknownNames.length > 1 ? "s" : ""} in the \`include\` rules option of target '${this.toolTarget}': ${unknownNames.map(quoteForLog).join(", ")}. ` +
+          `Each name must match a rule file under ${RULESYNC_RULES_RELATIVE_DIR_PATH} (including fetched rules in .curated/), without the .md extension, e.g. "git-safety" for git-safety.md.`,
+      );
+    }
+
+    const selectedNames = new Set(names);
+    const selectedRules = rules.filter((rule) => selectedNames.has(getRuleSelectionName(rule)));
+    const excludedByFrontmatter = selectedRules.filter(
+      (rule) => !factory.class.isTargetedByRulesyncRule(rule),
+    );
+    if (warn && excludedByFrontmatter.length > 0) {
+      this.logger.warn(
+        `The \`include\` rules option of target '${this.toolTarget}' names rules whose \`targets\` frontmatter excludes it, so they are not generated: ${formatRulePaths(excludedByFrontmatter)}`,
+      );
+    }
+    return selectedRules;
   }
 
   /**
@@ -1551,9 +1708,17 @@ As this project's AI coding tool, you must follow the additional conventions bel
     // Resolve placement the way generate does: Pi's non-root rules follow the
     // root rule's `pi.contextFile` (aligned silently here, since the mismatch
     // warning belongs to generate).
-    const mergedRules = this.alignRulesyncRules(await this.loadMergedRulesyncRules(), {
-      warn: false,
-    });
+    const loadedRules = await this.loadMergedRulesyncRules();
+    // Only the rules `include` selects reach the root output. An invalid or
+    // unknown name is reported by generate; a warning must not abort the
+    // import, so fall back to every rule here.
+    let includedRules = loadedRules;
+    try {
+      includedRules = this.selectIncludedRules({ rules: loadedRules, factory, warn: false });
+    } catch {
+      // Keep every rule.
+    }
+    const mergedRules = this.alignRulesyncRules(includedRules, { warn: false });
     const targetedRules = mergedRules.filter((rule) =>
       factory.class.isTargetedByRulesyncRule(rule),
     );
@@ -1672,6 +1837,32 @@ As this project's AI coding tool, you must follow the additional conventions bel
   }: {
     forDeletion?: boolean;
   } = {}): Promise<ToolFile[]> {
+    const toolFiles = await this.loadToolFilesUnmarked({ forDeletion });
+    if (forDeletion && this.preserveUnmanagedContent) {
+      // Only root rule files are fenced, as on the generate side; per-rule
+      // files stay wholly rulesync's and are deleted as before. The personal
+      // local-root file is matched by name, since a deletion listing does not
+      // always flag it as a root.
+      const { localRootFileName } = this.getFactory(this.toolTarget).meta;
+      for (const file of toolFiles) {
+        if (
+          file instanceof ToolRule &&
+          (file.isRoot() ||
+            file.isLocalRoot() ||
+            (localRootFileName !== undefined && file.getRelativeFilePath() === localRootFileName))
+        ) {
+          file.enableUnmanagedContentPreservation();
+        }
+      }
+    }
+    return toolFiles;
+  }
+
+  private async loadToolFilesUnmarked({
+    forDeletion,
+  }: {
+    forDeletion: boolean;
+  }): Promise<ToolFile[]> {
     try {
       const factory = this.getFactory(this.toolTarget);
       const settablePaths = factory.class.getSettablePaths({
@@ -2030,12 +2221,28 @@ As this project's AI coding tool, you must follow the additional conventions bel
       }
       importOnlyFilePaths.push(filePath);
     }
-    const filePaths = [...managedFilePaths, ...importOnlyFilePaths];
-    if (filePaths.length === 0) {
-      return [];
-    }
+    const managedRules =
+      managedFilePaths.length === 0
+        ? []
+        : await this.buildImportRules({ factory, filePaths: managedFilePaths });
+    const importOnlyRules =
+      importOnlyFilePaths.length === 0
+        ? []
+        : await this.buildImportRules({ factory, filePaths: importOnlyFilePaths });
 
-    return await this.buildImportRules({ factory, filePaths: filePaths });
+    // A hand-written file the tool itself would skip is skipped here too,
+    // with a warning, rather than failing the whole import on it.
+    const importableRules = importOnlyRules.filter((rule) => {
+      const reason = rule.getImportSkipReason();
+      if (reason === undefined) {
+        return true;
+      }
+      this.logger.warn(
+        `Skipping ${stripControlCharacters(toPosixPath(join(rule.getRelativeDirPath(), rule.getRelativeFilePath())))} on import: ${reason}`,
+      );
+      return false;
+    });
+    return [...managedRules, ...importableRules];
   }
 
   /**
@@ -2179,6 +2386,43 @@ As this project's AI coding tool, you must follow the additional conventions bel
     return await this.buildImportRules({ factory, filePaths: scannedPaths });
   }
 
+  /**
+   * Whether import keeps a non-root file that `nonRootImportGlob` matched with
+   * an extension other than the one rulesync writes (e.g. `foo.mdc`). Such a
+   * file imports under the written extension (`foo.md`), so when that twin
+   * also exists the twin wins and this file is skipped with a warning, instead
+   * of the two overwriting each other in an unspecified order.
+   */
+  private keepAlternateExtensionImport({
+    factory,
+    filePath,
+    scannedPaths,
+  }: {
+    factory: ToolRuleFactory;
+    filePath: string;
+    scannedPaths: string[];
+  }): boolean {
+    const writtenExtension = `.${factory.meta.extension}`;
+    if (factory.meta.nonRootImportGlob === undefined || filePath.endsWith(writtenExtension)) {
+      return true;
+    }
+    const twin = join(
+      dirname(filePath),
+      `${basename(filePath).replace(/\.[^.]+$/, "")}${writtenExtension}`,
+    );
+    // Case-insensitive, like the rulesync-name collision check: on macOS and
+    // Windows `Foo.md` and `foo.mdc` import to one rulesync file.
+    const twinKey = twin.toLowerCase();
+    const existingTwin = scannedPaths.find((scanned) => scanned.toLowerCase() === twinKey);
+    if (existingTwin === undefined) {
+      return true;
+    }
+    this.logger.warn(
+      `Not importing ${this.formatCappedPathList([filePath])} for ${this.toolTarget}: ${this.formatCappedPathList([existingTwin])} imports to the same rulesync rule and is imported instead. Merge any content only it has into that file and delete it.`,
+    );
+    return false;
+  }
+
   /** The non-root rules under the tool's non-root directory, for import or deletion. */
   private async loadNonRootToolRules({
     factory,
@@ -2234,7 +2478,22 @@ As this project's AI coding tool, you must follow the additional conventions bel
         (filePath) =>
           rootFileNameInSameDir === undefined ||
           relative(nonRootOutputRoot, filePath) !== rootFileNameInSameDir,
+      )
+      .filter((filePath) =>
+        this.keepAlternateExtensionImport({ factory, filePath, scannedPaths: nonRootFilePaths }),
       );
+
+    const alternateExtensionPaths = nonRootPathsForImport.filter(
+      (filePath) => !filePath.endsWith(`.${factory.meta.extension}`),
+    );
+    if (alternateExtensionPaths.length > 0) {
+      // Import-only files rulesync never writes nor deletes (e.g. `.mdc` next
+      // to the generated `.md`): the next generate writes a `.md` twin while
+      // the original stays in place, and the tool would load both.
+      this.logger.warn(
+        `Importing ${this.formatCappedPathList(alternateExtensionPaths)} for ${this.toolTarget} as .${factory.meta.extension} rulesync rule(s). Generation writes .${factory.meta.extension} files only and never deletes the originals, so delete them by hand after the next generate, or ${this.toolTarget} keeps loading the stale originals.`,
+      );
+    }
 
     const loadedNonRootRules = await Promise.all(
       nonRootPathsForImport.map(async (filePath) => {

@@ -245,6 +245,61 @@ function copyHermesBoolLikeFields(
   return copied;
 }
 
+/**
+ * The plain scalars PyYAML's YAML 1.1 resolver turns into booleans
+ * (`yaml/resolver.py`: each word in lower, Capitalized or UPPER case only).
+ * Hermes loads `config.yaml` with PyYAML, so an unquoted `no` or `off` is
+ * already `False` there, while Rulesync's YAML 1.2 parser yields the string.
+ * @see https://github.com/yaml/pyyaml/blob/main/lib/yaml/resolver.py
+ */
+const YAML11_BOOLEAN_WORDS: ReadonlyMap<string, boolean> = new Map(
+  (
+    [
+      ["yes", true],
+      ["true", true],
+      ["on", true],
+      ["no", false],
+      ["false", false],
+      ["off", false],
+    ] as const
+  ).flatMap(([word, value]) =>
+    [word, word[0]?.toUpperCase() + word.slice(1), word.toUpperCase()].map(
+      (spelling): [string, boolean] => [spelling, value],
+    ),
+  ),
+);
+
+/**
+ * Reads `single_instance` the way Hermes does: `bool(config.get(...))`
+ * (`tools/mcp_tool_server_run.py`) on the value PyYAML loaded. A word PyYAML
+ * reads as a boolean (`no`, `Off`, `TRUE`, see {@link YAML11_BOOLEAN_WORDS}) is
+ * that boolean. Any other number or string is written as the boolean Python
+ * truthiness gives it, with a warning since that can surprise (a non-empty
+ * string such as `"0"` reads as on); dropping it instead would quietly turn a
+ * running single-instance guard off on regenerate. Any other non-boolean is
+ * dropped with a warning.
+ */
+function readHermesSingleInstance(value: unknown, logger?: Logger): boolean | undefined {
+  if (value === undefined || value === null || typeof value === "boolean") {
+    return value ?? undefined;
+  }
+  if (typeof value === "string") {
+    const word = YAML11_BOOLEAN_WORDS.get(value);
+    if (word !== undefined) return word;
+  }
+  if (typeof value === "number" || typeof value === "string") {
+    const truthy = typeof value === "number" ? value !== 0 : value.length > 0;
+    logger?.warn(
+      `Hermes MCP: single_instance ${describeHermesValue(value)} is not a boolean; Hermes reads it by Python truthiness as ${String(truthy)}, so it is written as ${String(truthy)}.`,
+    );
+    return truthy;
+  }
+  logger?.warn(
+    `Hermes MCP: dropping single_instance ${describeHermesValue(value)}; Hermes expects a boolean.`,
+  );
+  return undefined;
+}
+
 // Per-server mappings Hermes reads as a whole; see `copyHermesAdvancedFields`.
 const HERMES_OPAQUE_MAPPING_KEYS = [
   "sampling",
@@ -258,7 +313,8 @@ const HERMES_OPAQUE_MAPPING_KEYS = [
  * alias — `auth` (`oauth` for OAuth 2.1/PKCE), mTLS `client_cert` (string PEM
  * path, or `[cert, key]`/`[cert, key, password]` list) and `client_key`,
  * `connect_timeout` (seconds), `supports_parallel_tool_calls`, `protocol`,
- * `lazy`, `events` (see {@link copyHermesBoolLikeFields}), `keepalive_interval`,
+ * `lazy`, `events` (see {@link copyHermesBoolLikeFields}), `single_instance`,
+ * `keepalive_interval`,
  * `elicitation`, `trust`, `identity_header`, and
  * the cost keys (see {@link copyHermesCostFields}) —
  * verbatim from `source` to `target`. Field names are identical on both sides
@@ -316,6 +372,13 @@ function copyHermesAdvancedFields(
   // Bypasses the fail-fast content-type probe for HTTP servers (v0.19.0).
   if (typeof source.skip_preflight === "boolean") {
     target.skip_preflight = source.skip_preflight;
+    copied = true;
+  }
+  // Only one live child process system-wide for a stdio server (v0.23.3), for
+  // a single-writer datastore.
+  const singleInstance = readHermesSingleInstance(source.single_instance, logger);
+  if (singleInstance !== undefined) {
+    target.single_instance = singleInstance;
     copied = true;
   }
   // Liveness ping cadence in seconds (v0.20.0; default 180, floored at 5).

@@ -10,6 +10,7 @@ import {
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { getZedGlobalDir } from "../constants/zed-paths.js";
+import { zeroGlobalConfigDir } from "../constants/zero-paths.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { buildLanguageInstruction } from "../types/language.js";
 import { fileExists, readFileContent, removeFile, writeFileContent } from "../utils/file.js";
@@ -35,13 +36,16 @@ const rulesRootTargets = [
   { target: "codexcli", outputPath: "AGENTS.md" },
   { target: "commandcode", outputPath: "AGENTS.md" },
   { target: "qoder", outputPath: "AGENTS.md" },
+  { target: "qodercn", outputPath: "AGENTS.md" },
   { target: "xum", outputPath: join(".xum", "AGENTS.md") },
+  { target: "jcode", outputPath: join(".jcode", "prompt-overlay.md") },
   { target: "grokcli", outputPath: "AGENTS.md" },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "chat-rules.md") },
   { target: "hermesagent", outputPath: ".hermes.md" },
   { target: "copilot", outputPath: join(".github", "copilot-instructions.md") },
   { target: "mimocode", outputPath: "AGENTS.md" },
   { target: "omp", outputPath: join(".omp", "AGENTS.md") },
+  { target: "gajaecode", outputPath: join(".gjc", "AGENTS.md") },
   { target: "opencode", outputPath: "AGENTS.md" },
   { target: "opencodev1", outputPath: "AGENTS.md" },
   { target: "antigravity-cli", outputPath: "AGENTS.md" },
@@ -70,15 +74,19 @@ const rulesRootTargets = [
   { target: "reasonix", outputPath: "REASONIX.md" },
   { target: "musecode", outputPath: "AGENTS.md" },
   { target: "zcode", outputPath: "AGENTS.md" },
+  { target: "zero", outputPath: "ZERO.md" },
   { target: "openclaw", outputPath: "AGENTS.md" },
   { target: "bob", outputPath: "AGENTS.md" },
   { target: "tabnine", outputPath: "TABNINE.md" },
   { target: "cortexcode", outputPath: "AGENTS.md" },
+  { target: "theia", outputPath: "AGENTS.md" },
   { target: "codewhale", outputPath: "AGENTS.md" },
   { target: "continue", outputPath: "AGENTS.md" },
   { target: "pool", outputPath: "AGENTS.md" },
   { target: "dsh", outputPath: "AGENTS.md" },
+  { target: "deepcode", outputPath: "AGENTS.md" },
   { target: "firebender", outputPath: join(".firebender", "AGENTS.md") },
+  { target: "bb", outputPath: join(".bb", "AGENTS.md") },
 ] as const;
 
 // Tools that emit every rule as a directory entry.
@@ -103,6 +111,7 @@ const rulesNonRootTargets = [
   { target: "codewhale", outputPath: join(".codewhale", "rules", "overview.md") },
   { target: "takt", outputPath: join(".takt", "facets", "policies", "overview.md") },
   { target: "omp", outputPath: join(".omp", "rules", "overview.md") },
+  { target: "gajaecode", outputPath: join(".gjc", "rules", "overview.md") },
   { target: "firebender", outputPath: join(".firebender", "rules", "overview.mdc") },
 ] as const;
 
@@ -675,6 +684,59 @@ Start with actionable findings, ordered by severity.
     expect(importedStyle).toContain("Start with actionable findings, ordered by severity.");
   });
 
+  it("should write qwencode.channel:output-style rules to .qwen/output-styles/ and round-trip", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["qwencode"]
+description: "Root rule"
+globs: ["**/*"]
+---
+
+# Qwen Code Root Rule
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "reviewer.md"),
+      `---
+targets: ["qwencode"]
+description: "Put findings before the summary"
+qwencode:
+  channel: output-style
+  name: "Reviewer"
+  keep-coding-instructions: true
+---
+
+Start with actionable findings, ordered by severity.
+`,
+    );
+
+    await runGenerate({ target: "qwencode", features: "rules" });
+
+    // The style gets its own file, not a `.qwen/rules/` context rule.
+    expect(await fileExists(join(testDir, ".qwen", "rules", "reviewer.md"))).toBe(false);
+    const styleContent = await readFileContent(
+      join(testDir, ".qwen", "output-styles", "reviewer.md"),
+    );
+    expect(styleContent).toContain("name: Reviewer");
+    expect(styleContent).toContain("description: Put findings before the summary");
+    expect(styleContent).toContain("keep-coding-instructions: true");
+    expect(styleContent).toContain("Start with actionable findings, ordered by severity.");
+
+    await runImport({ target: "qwencode", features: "rules" });
+
+    const importedStyle = await readFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "reviewer.md"),
+    );
+    expect(importedStyle).toContain("channel: output-style");
+    expect(importedStyle).toContain("name: Reviewer");
+    expect(importedStyle).toContain("keep-coding-instructions: true");
+    expect(importedStyle).toContain("Start with actionable findings, ordered by severity.");
+  });
+
   it("should nest a rule under the directory derived from its globs when deriveSubprojectPathFromGlobs is on", async () => {
     const testDir = getTestDir();
 
@@ -1121,6 +1183,258 @@ globs: ["**/*.ts"]
       "# TypeScript Rules",
     );
     expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("# Project Overview");
+  });
+
+  it("should generate only the rules named by include for that target", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "git-safety.md"),
+      `---
+targets: ["*"]
+---
+
+# Git Safety
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "ui.md"),
+      `---
+targets: ["*"]
+---
+
+# UI Rules
+`,
+    );
+    // A fetched rule, as `rulesync install` writes it.
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, ".curated", "voice.md"),
+      `---
+targets: ["*"]
+---
+
+# Voice Input
+`,
+    );
+    // Per-feature options live in the object form of `targets`, which the
+    // `--targets` CLI flag would replace, so the config file drives this run.
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          targets: {
+            claudecode: ["rules"],
+            cursor: { rules: { include: ["git-safety", "voice"] } },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    await execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"]);
+
+    expect(await readFileContent(join(testDir, ".cursor", "rules", "git-safety.mdc"))).toContain(
+      "# Git Safety",
+    );
+    expect(await readFileContent(join(testDir, ".cursor", "rules", "voice.mdc"))).toContain(
+      "# Voice Input",
+    );
+    expect(await fileExists(join(testDir, ".cursor", "rules", "ui.mdc"))).toBe(false);
+    expect(await fileExists(join(testDir, ".cursor", "rules", "overview.mdc"))).toBe(false);
+    // The target without the option still gets every rule.
+    expect(await readFileContent(join(testDir, ".claude", "rules", "ui.md"))).toContain(
+      "# UI Rules",
+    );
+    expect(await readFileContent(join(testDir, ".claude", "rules", "voice.md"))).toContain(
+      "# Voice Input",
+    );
+
+    // `--targets` replaces the object form of `targets`, but the selection
+    // still comes from the config file.
+    await execFileAsync(rulesyncCmd, [
+      ...rulesyncArgs,
+      "generate",
+      "--targets",
+      "cursor",
+      "--features",
+      "rules",
+    ]);
+    expect(await fileExists(join(testDir, ".cursor", "rules", "ui.mdc"))).toBe(false);
+    expect(await fileExists(join(testDir, ".cursor", "rules", "git-safety.mdc"))).toBe(true);
+  });
+
+  it("should warn when an include selection changes the contents of a shared AGENTS.md", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "git-safety.md"),
+      `---
+targets: ["*"]
+---
+
+# Git Safety
+`,
+    );
+    const writeConfig = async (targets: Record<string, unknown>) =>
+      writeFileContent(
+        join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+        JSON.stringify({ targets }, null, 2),
+      );
+    const generate = async () =>
+      execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
+        env: { ...process.env, NODE_ENV: "e2e" },
+      });
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "extra.md"),
+      `---
+targets: ["*"]
+---
+
+# Extra
+`,
+    );
+    const SELECTION_WARNING = "rules option narrows the rule selection";
+
+    // codexcli narrows its own rules to the root rule, so AGENTS.md lacks
+    // git-safety because of `include`; opencode, listed last, also lists it.
+    await writeConfig({
+      codexcli: { rules: { include: ["overview"] } },
+      opencode: ["rules"],
+    });
+    const narrowedFold = await generate();
+    expect(narrowedFold.stderr).toContain(
+      "Targets 'codexcli', 'opencode' write AGENTS.md with different contents",
+    );
+    expect(narrowedFold.stderr).toContain("'opencode' wins as the last target in config order");
+    expect(narrowedFold.stderr.split(SELECTION_WARNING)).toHaveLength(2);
+    // Reordering would not help here, so the fold warning stays out.
+    expect(narrowedFold.stderr).not.toContain("overwrites AGENTS.md");
+
+    // codexcli keeps every rule and folds git-safety in; kilo, listed last and
+    // narrowed, writes the root body alone over it. The loss comes from the
+    // order, so only the fold warning (with its reorder advice) is printed.
+    await writeConfig({
+      codexcli: ["rules"],
+      kilo: { rules: { include: ["overview"] } },
+    });
+    const overwrittenFold = await generate();
+    expect(overwrittenFold.stderr).toContain("Target 'kilo' overwrites AGENTS.md");
+    expect(overwrittenFold.stderr).toContain("list 'codexcli' after 'kilo'");
+    expect(overwrittenFold.stderr).not.toContain(SELECTION_WARNING);
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).not.toContain("# Git Safety");
+
+    // codexcli narrows its rules but still folds git-safety in, and kilo
+    // overwrites it with the root body alone: the folded rule is lost because
+    // of the order, with or without `include` on kilo, so the fold warning is
+    // printed even when both targets use the same list.
+    for (const kilo of [{ rules: { include: ["overview", "git-safety"] } }, ["rules"]]) {
+      await writeConfig({
+        codexcli: { rules: { include: ["overview", "git-safety"] } },
+        kilo,
+      });
+      const narrowedButFolding = await generate();
+      expect(narrowedButFolding.stderr).toContain("Target 'kilo' overwrites AGENTS.md");
+      expect(narrowedButFolding.stderr).toContain("list 'codexcli' after 'kilo'");
+      expect(narrowedButFolding.stderr).not.toContain(SELECTION_WARNING);
+    }
+
+    // The same list on both targets is not reported.
+    await writeConfig({
+      codexcli: { rules: { include: ["overview"] } },
+      opencode: { rules: { include: ["overview"] } },
+    });
+    const same = await generate();
+    expect(same.stderr).not.toContain(SELECTION_WARNING);
+    expect(same.stderr).not.toContain("overwrites AGENTS.md");
+  });
+
+  it("should not warn when auto-discovery targets sharing a root file differ only in non-root rules", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "git-safety.md"),
+      `---
+targets: ["*"]
+---
+
+# Git Safety
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        { targets: { kilo: { rules: { include: ["overview"] } }, "antigravity-cli": ["rules"] } },
+        null,
+        2,
+      ),
+    );
+
+    const { stderr } = await execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
+      env: { ...process.env, NODE_ENV: "e2e" },
+    });
+    expect(stderr).not.toContain("rules option narrows the rule selection");
+  });
+
+  it("should fail generate when include names an unknown rule", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "git-safety.md"),
+      `---
+targets: ["*"]
+---
+
+# Git Safety
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ targets: { cursor: { rules: { include: ["renamed-rule"] } } } }, null, 2),
+    );
+
+    await expect(
+      execFileAsync(rulesyncCmd, [...rulesyncArgs, "generate"], {
+        env: { ...process.env, NODE_ENV: "e2e" },
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "Unknown rule name in the `include` rules option of target 'cursor'",
+      ),
+    });
+    expect(await fileExists(join(testDir, ".cursor", "rules", "git-safety.mdc"))).toBe(false);
   });
 
   it("should fail in check mode when delete would remove an orphan rule file", async () => {
@@ -1783,9 +2097,15 @@ describe("E2E: rules (import)", () => {
     },
     { target: "amp", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "codexcli", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
+    { target: "zero", sourcePath: "ZERO.md", importedFileName: "overview.md" },
     { target: "commandcode", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "qoder", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "xum", sourcePath: join(".xum", "AGENTS.md"), importedFileName: "overview.md" },
+    {
+      target: "jcode",
+      sourcePath: join(".jcode", "prompt-overlay.md"),
+      importedFileName: "overview.md",
+    },
     {
       target: "copilot",
       sourcePath: join(".github", "copilot-instructions.md"),
@@ -1793,6 +2113,7 @@ describe("E2E: rules (import)", () => {
     },
     { target: "mimocode", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "omp", sourcePath: join(".omp", "AGENTS.md"), importedFileName: "overview.md" },
+    { target: "gajaecode", sourcePath: join(".gjc", "AGENTS.md"), importedFileName: "overview.md" },
     {
       target: "gitlabduo",
       sourcePath: join(".gitlab", "duo", "chat-rules.md"),
@@ -1835,9 +2156,12 @@ describe("E2E: rules (import)", () => {
     { target: "pi", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "pool", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "cortexcode", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
+    { target: "theia", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "codewhale", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "continue", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "dsh", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
+    { target: "bb", sourcePath: join(".bb", "AGENTS.md"), importedFileName: "overview.md" },
+    { target: "deepcode", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "vibe", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     {
       target: "cline",
@@ -2024,6 +2348,62 @@ This is a test project for E2E testing.
     expect(generated).toContain("description: API rules");
     expect(await fileExists(join(testDir, ".trae", "rules", "api.md"))).toBe(false);
   });
+
+  // Qoder loads `.qoder/rules/` in any project subdirectory on demand.
+  // https://docs.qoder.com/cli/memory
+  it("should import nested qoder rules and round-trip their subproject scope", async () => {
+    const testDir = getTestDir();
+
+    // The entry `rulesync gitignore` writes for Qoder must not hide the nested
+    // rules directories from the import scan.
+    await writeFileContent(join(testDir, ".gitignore"), "**/.qoder/rules/\nvendored/\n");
+    await writeFileContent(
+      join(testDir, "vendored", "dep", ".qoder", "rules", "dep.md"),
+      "# Vendored\n",
+    );
+
+    await writeFileContent(join(testDir, "AGENTS.md"), "# Project Overview\n");
+    await writeFileContent(
+      join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
+      "---\ntrigger: model_decision\ndescription: App rules\n---\n# App Instructions\n",
+    );
+    // A glob rule in a subfolder: its glob is relative to `packages/app`.
+    await writeFileContent(
+      join(testDir, "packages", "app", ".qoder", "rules", "sub", "lint.md"),
+      "---\ntrigger: glob\nglob:\n  - src/**/*.ts\n---\n# Lint Instructions\n",
+    );
+
+    await runImport({ target: "qoder", features: "rules" });
+
+    const importedGlob = await readFileContent(
+      join(testDir, ".rulesync", "rules", "sub", "lint.md"),
+    );
+    expect(importedGlob).toContain("packages/app/src/**/*.ts");
+    expect(importedGlob).toContain("subprojectPath: packages/app");
+
+    const importedNested = await readFileContent(join(testDir, ".rulesync", "rules", "app.md"));
+    expect(importedNested).toContain("App Instructions");
+    expect(importedNested).toContain("subprojectPath: packages/app");
+    expect(await fileExists(join(testDir, ".rulesync", "rules", "dep.md"))).toBe(false);
+
+    await removeFile(join(testDir, "packages", "app", ".qoder", "rules", "app.md"));
+    await removeFile(join(testDir, "packages", "app", ".qoder", "rules", "sub", "lint.md"));
+    await runGenerate({ target: "qoder", features: "rules" });
+
+    const generatedGlob = await readFileContent(
+      join(testDir, "packages", "app", ".qoder", "rules", "sub", "lint.md"),
+    );
+    expect(generatedGlob).toContain("trigger: glob");
+    expect(generatedGlob).toContain("src/**/*.ts");
+    expect(generatedGlob).not.toContain("packages/app/src");
+
+    const generated = await readFileContent(
+      join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
+    );
+    expect(generated).toContain("App Instructions");
+    expect(generated).toContain("trigger: model_decision");
+    expect(await fileExists(join(testDir, ".qoder", "rules", "app.md"))).toBe(false);
+  });
 });
 
 const rulesGlobalTargets = [
@@ -2033,12 +2413,15 @@ const rulesGlobalTargets = [
   { target: "copilot", outputPath: join(".copilot", "copilot-instructions.md") },
   { target: "mimocode", outputPath: join(".config", "mimocode", "AGENTS.md") },
   { target: "omp", outputPath: join(".omp", "agent", "AGENTS.md") },
+  { target: "gajaecode", outputPath: join(".gjc", "agent", "AGENTS.md") },
   { target: "opencode", outputPath: join(".config", "opencode", "AGENTS.md") },
   { target: "opencodev1", outputPath: join(".config", "opencode", "AGENTS.md") },
   { target: "codexcli", outputPath: join(".codex", "AGENTS.md") },
   { target: "commandcode", outputPath: join(".commandcode", "AGENTS.md") },
   { target: "qoder", outputPath: join(".qoder", "AGENTS.md") },
+  { target: "qodercn", outputPath: join(".qoder-cn", "AGENTS.md") },
   { target: "xum", outputPath: join(".xum", "AGENTS.md") },
+  { target: "jcode", outputPath: join(".jcode", "prompt-overlay.md") },
   { target: "grokcli", outputPath: join(".grok", "AGENTS.md") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "chat-rules.md") },
   { target: "amp", outputPath: join(".config", "amp", "AGENTS.md") },
@@ -2071,13 +2454,16 @@ const rulesGlobalTargets = [
   { target: "kiro-ide", outputPath: join(".kiro", "steering", "product.md") },
   { target: "reasonix", outputPath: join(".reasonix", "REASONIX.md") },
   { target: "zcode", outputPath: join(".zcode", "AGENTS.md") },
+  { target: "zero", outputPath: join(zeroGlobalConfigDir(), "ZERO.md") },
   { target: "openclaw", outputPath: join(".openclaw", "workspace", "AGENTS.md") },
   { target: "bob", outputPath: join(".bob", "AGENTS.md") },
   { target: "tabnine", outputPath: join(".tabnine", "agent", "TABNINE.md") },
   { target: "continue", outputPath: join(".continue", "rules", "AGENTS.md") },
   { target: "pool", outputPath: join(".config", "poolside", "AGENTS.md") },
   { target: "dsh", outputPath: join(".dsh", "AGENTS.md") },
+  { target: "deepcode", outputPath: join(".deepcode", "AGENTS.md") },
   { target: "firebender", outputPath: join(".firebender", "AGENTS.md") },
+  { target: "bb", outputPath: join(".bb", "AGENTS.md") },
 ] as const;
 
 describe("E2E: rules (global mode)", () => {
@@ -2246,6 +2632,7 @@ globs: ["src/**/*"]
     { target: "junie", outputPath: join(".junie", "AGENTS.md") },
     { target: "pi", outputPath: join(".pi", "agent", "AGENTS.md") },
     { target: "xum", outputPath: join(".xum", "AGENTS.md") },
+    { target: "jcode", outputPath: join(".jcode", "prompt-overlay.md") },
   ] as const)(
     "should fold $target non-root rules into its global root file",
     async ({ target, outputPath }) => {
@@ -2380,11 +2767,16 @@ globs: ["src/**/*.ts"]
     expect(nonRootContent).toContain("src/**/*.ts");
   });
 
-  it("should generate qoder non-root rules into ~/.qoder/rules in global mode", async () => {
-    const projectDir = getProjectDir();
-    const homeDir = getHomeDir();
+  it.each([
+    { target: "qoder", homeDirName: ".qoder" },
+    { target: "qodercn", homeDirName: ".qoder-cn" },
+  ])(
+    "should generate $target non-root rules into ~/$homeDirName/rules in global mode",
+    async ({ target, homeDirName }) => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
 
-    const rootRuleContent = `---
+      const rootRuleContent = `---
 root: true
 targets: ["*"]
 description: "Root rule"
@@ -2393,7 +2785,7 @@ globs: ["**/*"]
 
 # Root Rule Content
 `;
-    const nonRootRuleContent = `---
+      const nonRootRuleContent = `---
 targets: ["*"]
 description: "Global coding guidelines"
 globs: ["src/**/*.ts"]
@@ -2401,34 +2793,35 @@ globs: ["src/**/*.ts"]
 
 # Global Non-Root Rule
 `;
-    await writeFileContent(
-      join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
-      rootRuleContent,
-    );
-    await writeFileContent(
-      join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "coding-guidelines.md"),
-      nonRootRuleContent,
-    );
+      await writeFileContent(
+        join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+        rootRuleContent,
+      );
+      await writeFileContent(
+        join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "coding-guidelines.md"),
+        nonRootRuleContent,
+      );
 
-    await runGenerate({
-      target: "qoder",
-      features: "rules",
-      global: true,
-      env: { HOME_DIR: homeDir },
-    });
+      await runGenerate({
+        target,
+        features: "rules",
+        global: true,
+        env: { HOME_DIR: homeDir },
+      });
 
-    // Root memory file -> ~/.qoder/AGENTS.md
-    const rootContent = await readFileContent(join(homeDir, ".qoder", "AGENTS.md"));
-    expect(rootContent).toContain("Root Rule Content");
+      // Root memory file -> ~/<home>/AGENTS.md
+      const rootContent = await readFileContent(join(homeDir, homeDirName, "AGENTS.md"));
+      expect(rootContent).toContain("Root Rule Content");
 
-    // Non-root rule -> ~/.qoder/rules/*.md with `trigger: glob` frontmatter
-    const nonRootContent = await readFileContent(
-      join(homeDir, ".qoder", "rules", "coding-guidelines.md"),
-    );
-    expect(nonRootContent).toContain("Global Non-Root Rule");
-    expect(nonRootContent).toContain("trigger: glob");
-    expect(nonRootContent).toContain("src/**/*.ts");
-  });
+      // Non-root rule -> ~/<home>/rules/*.md with `trigger: glob` frontmatter
+      const nonRootContent = await readFileContent(
+        join(homeDir, homeDirName, "rules", "coding-guidelines.md"),
+      );
+      expect(nonRootContent).toContain("Global Non-Root Rule");
+      expect(nonRootContent).toContain("trigger: glob");
+      expect(nonRootContent).toContain("src/**/*.ts");
+    },
+  );
 
   it.each(["antigravity-cli", "antigravity-ide"])(
     "should generate %s non-root rules into ~/.gemini/config/rules in global mode",
@@ -2677,5 +3070,50 @@ globs: ["src/**/*"]
       await readFileContent(join(homeDir, ".config", "kilo", "kilo.jsonc")),
     );
     expect(globalConfig).toEqual({ model: "x" });
+  });
+});
+
+describe("E2E: rules with preserveUnmanagedRuleContent (global)", () => {
+  const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
+
+  it("keeps hand-written content outside the fence across generate, --check and import", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const env = { HOME_DIR: homeDir };
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnmanagedRuleContent: true }),
+    );
+    const overviewPath = join(
+      projectDir,
+      RULESYNC_RULES_RELATIVE_DIR_PATH,
+      RULESYNC_OVERVIEW_FILE_NAME,
+    );
+    await writeFileContent(overviewPath, "---\nroot: true\n---\n# Generated rules\n");
+
+    await runGenerate({ target: "codexcli", features: "rules", global: true, env });
+    const agentsPath = join(homeDir, ".codex", "AGENTS.md");
+    expect(await readFileContent(agentsPath)).toBe(
+      "<!-- Generated by Rulesync -->\n# Generated rules\n<!-- End of Rulesync -->\n",
+    );
+
+    await writeFileContent(
+      agentsPath,
+      `${await readFileContent(agentsPath)}\n# My local note\n\n- keep me\n`,
+    );
+    await runGenerate({ target: "codexcli", features: "rules", global: true, check: true, env });
+
+    await writeFileContent(overviewPath, "---\nroot: true\n---\n# Generated rules v2\n");
+    await runGenerate({ target: "codexcli", features: "rules", global: true, env });
+    expect(await readFileContent(agentsPath)).toBe(
+      "<!-- Generated by Rulesync -->\n# Generated rules v2\n<!-- End of Rulesync -->\n\n# My local note\n\n- keep me\n",
+    );
+
+    await removeFile(overviewPath);
+    await runImport({ target: "codexcli", features: "rules", global: true, env });
+    const imported = await readFileContent(overviewPath);
+    expect(imported).toContain("# Generated rules v2");
+    expect(imported).not.toContain("keep me");
+    expect(imported).not.toContain("Generated by Rulesync");
   });
 });

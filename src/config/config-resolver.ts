@@ -68,6 +68,9 @@ const getDefaults = (): ConfigDefaults => ({
   simulateSubagents: false,
   simulateSkills: false,
   preserveUnownedHooks: false,
+  preserveUnmanagedRuleContent: false,
+  preserveUnownedSkills: false,
+  preserveUnownedMcpServers: false,
   deriveSubprojectPathFromGlobs: false,
   flattenedCommandNaming: "basename",
   gitignoreTargetsOnly: true,
@@ -644,6 +647,27 @@ export class ConfigResolver {
         cli: undefined,
         file: configByFile.preserveUnownedHooks,
         fallback: getDefaults().preserveUnownedHooks,
+      }),
+      // Config-file only, like `preserveUnownedHooks`: whether a root rule file
+      // keeps hand-written content is a property of that file, not of a run.
+      preserveUnmanagedRuleContent: pick({
+        cli: undefined,
+        file: configByFile.preserveUnmanagedRuleContent,
+        fallback: getDefaults().preserveUnmanagedRuleContent,
+      }),
+      // Config-file only, for the same reason: which skill directories are
+      // someone else's is a property of the output root, not of a single run.
+      preserveUnownedSkills: pick({
+        cli: undefined,
+        file: configByFile.preserveUnownedSkills,
+        fallback: getDefaults().preserveUnownedSkills,
+      }),
+      // Config-file only, for the same reason: which MCP servers a host app
+      // owns in a shared config file is a property of that file, not of a run.
+      preserveUnownedMcpServers: pick({
+        cli: undefined,
+        file: configByFile.preserveUnownedMcpServers,
+        fallback: getDefaults().preserveUnownedMcpServers,
       }),
       deriveSubprojectPathFromGlobs: pick({
         cli: deriveSubprojectPathFromGlobs,

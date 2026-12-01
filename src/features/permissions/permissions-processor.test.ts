@@ -106,6 +106,7 @@ describe("PermissionsProcessor", () => {
         "pi",
         "pool",
         "qoder",
+        "qodercn",
         "qwencode",
         "reasonix",
         "roo",
@@ -114,6 +115,7 @@ describe("PermissionsProcessor", () => {
         "takt",
         "vibe",
         "zoocode",
+        "deepcode",
       ]);
     });
 
@@ -136,6 +138,7 @@ describe("PermissionsProcessor", () => {
         "deepagents",
         "devin",
         "factorydroid",
+        "gitlabduo",
         "goose",
         "grokcli",
         "hermesagent",
@@ -152,6 +155,7 @@ describe("PermissionsProcessor", () => {
         "pi",
         "pool",
         "qoder",
+        "qodercn",
         "qwencode",
         "reasonix",
         "rovodev",
@@ -162,6 +166,7 @@ describe("PermissionsProcessor", () => {
         "warpcli",
         "zed",
         "trae",
+        "deepcode",
       ]);
     });
 
@@ -196,6 +201,7 @@ describe("PermissionsProcessor", () => {
         "pi",
         "pool",
         "qoder",
+        "qodercn",
         "qwencode",
         "reasonix",
         "roo",
@@ -204,6 +210,7 @@ describe("PermissionsProcessor", () => {
         "takt",
         "vibe",
         "zoocode",
+        "deepcode",
       ]);
     });
   });

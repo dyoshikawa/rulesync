@@ -13,7 +13,7 @@ import {
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
-import { ensureDir, readFileContent, writeFileContent } from "../../utils/file.js";
+import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AugmentcodeLegacyRule } from "./augmentcode-legacy-rule.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
@@ -1385,7 +1385,105 @@ describe("RulesProcessor", () => {
       ]);
     });
 
-    it("should warn when an oh-my-pi .md and .mdc rule import to the same rulesync rule", async () => {
+    it("should import AugmentCode .mdc rules as .md but never delete them", async () => {
+      await writeFileContent(
+        join(testDir, ".augment", "rules", "style.md"),
+        "---\ntype: always_apply\n---\n# Style",
+      );
+      await writeFileContent(
+        join(testDir, ".augment", "rules", "frontend", "legacy.mdc"),
+        "---\ntype: agent_requested\ndescription: Legacy\n---\n# Legacy",
+      );
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "augmentcode",
+      });
+
+      // Auggie loads `.augment/rules/**/*.{md,mdc}`.
+      const imported = await processor.loadToolFiles();
+      expect(imported.map((file) => file.getRelativeFilePath()).toSorted()).toEqual([
+        join("frontend", "legacy.mdc"),
+        "style.md",
+      ]);
+      const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles(imported);
+      expect(rulesyncFiles.map((file) => file.getRelativeFilePath()).toSorted()).toEqual([
+        join("frontend", "legacy.md"),
+        "style.md",
+      ]);
+      const legacy = rulesyncFiles.find((file) => file.getRelativeFilePath().endsWith("legacy.md"));
+      expect((legacy as RulesyncRule).getFrontmatter().augmentcode).toEqual({
+        type: "agent_requested",
+        description: "Legacy",
+      });
+      // The original stays on disk after generate, so the user is told.
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("legacy.mdc"));
+
+      // Rulesync never writes `.mdc`, so `--delete` must not remove one.
+      const forDeletion = await processor.loadToolFiles({ forDeletion: true });
+      expect(forDeletion.map((file) => file.getRelativeFilePath())).toEqual(["style.md"]);
+    });
+
+    it("should import AugmentCode .mdc rules in global mode", async () => {
+      await writeFileContent(join(testDir, ".augment", "rules", "global.mdc"), "# Global");
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "augmentcode",
+        global: true,
+      });
+
+      const imported = await processor.loadToolFiles();
+      const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles(imported);
+      expect(rulesyncFiles.map((file) => file.getRelativeFilePath())).toEqual(["global.md"]);
+      const forDeletion = await processor.loadToolFiles({ forDeletion: true });
+      expect(forDeletion).toEqual([]);
+    });
+
+    it("should keep the AugmentCode .md rule and skip a same-named .mdc one", async () => {
+      await writeFileContent(
+        join(testDir, ".augment", "rules", "foo.md"),
+        "---\ntype: always_apply\n---\n# Md",
+      );
+      await writeFileContent(
+        join(testDir, ".augment", "rules", "foo.mdc"),
+        "---\ntype: always_apply\n---\n# Mdc",
+      );
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "augmentcode",
+      });
+      const imported = await processor.loadToolFiles();
+
+      expect(imported.map((file) => file.getRelativeFilePath())).toEqual(["foo.md"]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`Not importing ${join(".augment", "rules", "foo.mdc")}`),
+      );
+    });
+
+    it("should skip an AugmentCode .mdc rule whose .md twin differs only in case", async () => {
+      // `Foo.md` and `foo.mdc` import to one rulesync file on macOS and Windows.
+      await writeFileContent(join(testDir, ".augment", "rules", "Foo.md"), "# Md");
+      await writeFileContent(join(testDir, ".augment", "rules", "foo.mdc"), "# Mdc");
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "augmentcode",
+      });
+      const imported = await processor.loadToolFiles();
+
+      expect(imported.map((file) => file.getRelativeFilePath())).toEqual(["Foo.md"]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`Not importing ${join(".augment", "rules", "foo.mdc")}`),
+      );
+    });
+
+    it("should keep the oh-my-pi .md rule and skip a same-named .mdc one", async () => {
       await writeFileContent(
         join(testDir, ".omp", "rules", "foo.md"),
         "---\nalwaysApply: true\n---\n# Md",
@@ -1396,10 +1494,12 @@ describe("RulesProcessor", () => {
       );
 
       const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "omp" });
-      await processor.convertToolFilesToRulesyncFiles(await processor.loadToolFiles());
+      const imported = await processor.loadToolFiles();
 
+      // Both import to `foo.md`; the `.md` one wins deterministically.
+      expect(imported.map((file) => file.getRelativeFilePath())).toEqual(["foo.md"]);
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining(`import to ${join(RULESYNC_RULES_RELATIVE_DIR_PATH, "foo.md")}`),
+        expect.stringContaining(`Not importing ${join(".omp", "rules", "foo.mdc")}`),
       );
     });
 
@@ -1446,6 +1546,130 @@ describe("RulesProcessor", () => {
         forDeletion.map((file) => join(file.getRelativeDirPath(), file.getRelativeFilePath())),
       ).not.toContain(join("packages", "api", "AGENTS.md"));
     });
+
+    it.each([false, true])(
+      "should import qwencode output styles but never enumerate them for deletion (global: %s)",
+      async (global) => {
+        const rulesDir = join(".qwen", "rules");
+        await writeFileContent(join(testDir, rulesDir, "plain.md"), "Plain rule.");
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "reviewer.md"),
+          "Start with findings.",
+        );
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "nested", "deep.md"),
+          "# Nested",
+        );
+        await writeFileContent(join(testDir, ".qwen", "output-styles", "notes.txt"), "text");
+
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "qwencode",
+          global,
+        });
+
+        // Qwen Code loads only the `*.md` files directly in `output-styles/`.
+        const imported = await processor.loadToolFiles();
+        const importedPaths = imported.map((file) =>
+          join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+        );
+        expect(importedPaths).toContain(join(".qwen", "output-styles", "reviewer.md"));
+        expect(importedPaths).not.toContain(join(".qwen", "output-styles", "nested", "deep.md"));
+        expect(importedPaths).not.toContain(join(".qwen", "output-styles", "notes.txt"));
+        const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles(imported);
+        const style = rulesyncFiles.find((file) => file.getRelativeFilePath() === "reviewer.md");
+        expect((style as RulesyncRule).getFrontmatter().qwencode).toEqual({
+          channel: "output-style",
+        });
+
+        // The directory also holds hand-written styles, so `--delete` never
+        // sweeps it, while `.qwen/rules/` stays a deletion target.
+        const forDeletion = await processor.loadToolFiles({ forDeletion: true });
+        const deletionPaths = forDeletion.map((file) =>
+          join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+        );
+        expect(deletionPaths).not.toContain(join(".qwen", "output-styles", "reviewer.md"));
+        expect(deletionPaths).toContain(join(rulesDir, "plain.md"));
+      },
+    );
+
+    it("should skip a hand-written qwencode output style Qwen Code would skip instead of failing the import", async () => {
+      await writeFileContent(
+        join(testDir, ".qwen", "output-styles", "reviewer.md"),
+        "Start with findings.",
+      );
+      await writeFileContent(
+        join(testDir, ".qwen", "output-styles", "long.md"),
+        `---\nname: ${"a".repeat(65)}\n---\nBody.\n`,
+      );
+      await writeFileContent(join(testDir, ".qwen", "output-styles", "default.md"), "Body.");
+      const warnSpy = vi.spyOn(logger, "warn");
+
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "qwencode" });
+      const imported = await processor.loadToolFiles();
+      const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles(imported);
+
+      expect(rulesyncFiles.map((file) => file.getRelativeFilePath())).toEqual(["reviewer.md"]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /Skipping \.qwen\/output-styles\/long\.md on import: .*longer than 64/,
+        ),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/Skipping \.qwen\/output-styles\/default\.md on import: .*reserved/),
+      );
+
+      // The imported style generates back without error.
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles(rulesyncFiles);
+      expect(
+        toolFiles.map((file) => join(file.getRelativeDirPath(), file.getRelativeFilePath())),
+      ).toContain(join(".qwen", "output-styles", "reviewer.md"));
+    });
+
+    it.each([false, true])(
+      "should generate qwencode output-style rules into .qwen/output-styles instead of .qwen/rules (global: %s)",
+      async (global) => {
+        await writeFileContent(
+          join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "root.md"),
+          `---
+root: true
+targets: ["qwencode"]
+---
+# Root`,
+        );
+        await writeFileContent(
+          join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "reviewer.md"),
+          `---
+targets: ["qwencode"]
+description: Put findings first
+qwencode:
+  channel: output-style
+  keep-coding-instructions: true
+---
+Start with findings.`,
+        );
+
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "qwencode",
+          global,
+        });
+
+        const rulesyncFiles = await processor.loadRulesyncFiles();
+        const toolFiles = await processor.convertRulesyncFilesToToolFiles(rulesyncFiles);
+        const paths = toolFiles.map((file) =>
+          join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+        );
+        expect(paths).toContain(join(".qwen", "output-styles", "reviewer.md"));
+        expect(paths).not.toContain(join(".qwen", "rules", "reviewer.md"));
+        const style = toolFiles.find((file) => file.getRelativeFilePath() === "reviewer.md");
+        expect(style?.getFileContent()).toBe(
+          "---\ndescription: Put findings first\nkeep-coding-instructions: true\n---\nStart with findings.\n",
+        );
+      },
+    );
 
     it.each([false, true])(
       "should import factorydroid output styles but never enumerate them for deletion (global: %s)",
@@ -2220,6 +2444,40 @@ describe("RulesProcessor", () => {
       expect(warnings().some((message) => message.includes("already folded from"))).toBe(false);
     });
 
+    it("should not list a rule the include option leaves out as folded", async () => {
+      await writeRule("root.md", 'root: true\ntargets: ["codexcli"]');
+      await writeRule("kept.md", 'root: false\ntargets: ["codexcli"]');
+      await writeRule("dropped.md", 'root: false\ntargets: ["codexcli"]');
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "codexcli",
+        featureOptions: { include: ["root", "kept"] },
+      });
+      await processor.warnForFoldImportDuplicationRisk();
+
+      const warning = warnings().find((message) => message.includes("already folded from"));
+      expect(warning).toContain("kept.md");
+      expect(warning).not.toContain("dropped.md");
+    });
+
+    it("should not fail on an unknown include name and fall back to every rule", async () => {
+      await writeRule("root.md", 'root: true\ntargets: ["codexcli"]');
+      await writeRule("style.md", 'root: false\ntargets: ["codexcli"]');
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "codexcli",
+        featureOptions: { include: ["renamed-rule"] },
+      });
+      await processor.warnForFoldImportDuplicationRisk();
+
+      const warning = warnings().find((message) => message.includes("already folded from"));
+      expect(warning).toContain("style.md");
+    });
+
     it("should treat subprojectPath './' as the root file", async () => {
       await writeRule("root.md", 'root: true\ntargets: ["codexcli"]');
       await writeRule(
@@ -2804,6 +3062,7 @@ Content that would fail parsing`;
         "deepagents",
         "factorydroid",
         "firebender",
+        "jcode",
         "goose",
         "gitlabduo",
         "grokcli",
@@ -2814,6 +3073,7 @@ Content that would fail parsing`;
         "kiro-cli",
         "kiro-ide",
         "mimocode",
+        "gajaecode",
         "omp",
         "opencode",
         "opencodev1",
@@ -2821,6 +3081,7 @@ Content that would fail parsing`;
         "pi",
         "pool",
         "qoder",
+        "qodercn",
         "qwencode",
         "reasonix",
         "roo",
@@ -2833,8 +3094,11 @@ Content that would fail parsing`;
         "xum",
         "devin",
         "zcode",
+        "zero",
         "zed",
         "dsh",
+        "bb",
+        "deepcode",
       ]);
     });
 
@@ -2899,12 +3163,16 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("warp");
       expect(globalTargets).toContain("pool");
       expect(globalTargets).toContain("dsh");
+      expect(globalTargets).toContain("bb");
       expect(globalTargets).toContain("continue");
       expect(globalTargets).toContain("commandcode");
       expect(globalTargets).toContain("openclaw");
       expect(globalTargets).toContain("qoder");
       expect(globalTargets).toContain("xum");
-      expect(globalTargets.length).toBe(51);
+      expect(globalTargets).toContain("jcode");
+      expect(globalTargets).toContain("gajaecode");
+      expect(globalTargets).toContain("deepcode");
+      expect(globalTargets.length).toBe(57);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
@@ -5471,6 +5739,158 @@ targets: ["opencode", "agentsmd"]
     });
   });
 
+  describe("loadRulesyncFiles with the include rules option", () => {
+    const writeRule = async (
+      relativePath: string,
+      { root = false, targets = ["*"] }: { root?: boolean; targets?: string[] } = {},
+      dirPath: string = RULESYNC_RULES_RELATIVE_DIR_PATH,
+    ) =>
+      writeFileContent(
+        join(testDir, dirPath, relativePath),
+        `---\nroot: ${root}\ntargets: ${JSON.stringify(targets)}\n---\n# ${relativePath}`,
+      );
+
+    const loadNames = async (
+      featureOptions: Record<string, unknown> | undefined,
+      { toolTarget = "claudecode", global = false } = {} as {
+        toolTarget?: RulesProcessorToolTarget;
+        global?: boolean;
+      },
+    ) => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget,
+        global,
+        featureOptions,
+      });
+      const rulesyncFiles = await processor.loadRulesyncFiles();
+      return rulesyncFiles.map((file) => file.getRelativeFilePath()).toSorted();
+    };
+
+    beforeEach(async () => {
+      await writeRule("overview.md", { root: true });
+      await writeRule("git-safety.md");
+      await writeRule("ui.md");
+      await writeRule(join("frontend", "react.md"));
+      await writeRule("curated-voice.md", {}, RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH);
+    });
+
+    it("should load every rule when include is unset", async () => {
+      expect(await loadNames(undefined)).toEqual(
+        [
+          "curated-voice.md",
+          join("frontend", "react.md"),
+          "git-safety.md",
+          "overview.md",
+          "ui.md",
+        ].toSorted(),
+      );
+    });
+
+    it("should load only the named local and curated rules", async () => {
+      expect(await loadNames({ include: ["overview", "git-safety", "curated-voice"] })).toEqual([
+        "curated-voice.md",
+        "git-safety.md",
+        "overview.md",
+      ]);
+    });
+
+    it("should accept names with the .md extension and nested paths", async () => {
+      expect(await loadNames({ include: ["git-safety.md", "frontend/react"] })).toEqual(
+        [join("frontend", "react.md"), "git-safety.md"].toSorted(),
+      );
+    });
+
+    it("should load every rule for the wildcard", async () => {
+      expect(await loadNames({ include: ["*"] })).toHaveLength(5);
+    });
+
+    it("should load no rules for an empty list", async () => {
+      expect(await loadNames({ include: [] })).toEqual([]);
+    });
+
+    describe("didIncludeNarrowSelection", () => {
+      const narrows = async (featureOptions: Record<string, unknown> | undefined) => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "codexcli",
+          featureOptions,
+        });
+        await processor.loadRulesyncFiles();
+        return processor.didIncludeNarrowSelection();
+      };
+
+      beforeEach(async () => {
+        // A rule for another tool only, which codexcli never receives.
+        await writeRule("claude-only.md", { targets: ["claudecode"] });
+      });
+
+      it("should be false without include or for the wildcard", async () => {
+        expect(await narrows(undefined)).toBe(false);
+        expect(await narrows({ include: ["*"] })).toBe(false);
+      });
+
+      it("should ignore rules whose targets frontmatter excludes the tool", async () => {
+        expect(
+          await narrows({
+            include: ["overview", "git-safety", "ui", "frontend/react", "curated-voice"],
+          }),
+        ).toBe(false);
+      });
+
+      it("should be true when include leaves out a rule the tool would receive", async () => {
+        expect(await narrows({ include: ["overview"] })).toBe(true);
+      });
+    });
+
+    it("should throw on a name that matches no rule", async () => {
+      await expect(loadNames({ include: ["git-safety", "renamed-rule"] })).rejects.toThrow(
+        /Unknown rule name in the `include` rules option of target 'claudecode': "renamed-rule"/,
+      );
+    });
+
+    it("should throw when include is not an array of strings", async () => {
+      await expect(loadNames({ include: "git-safety" })).rejects.toThrow(
+        /`include` must be an array of rule names/,
+      );
+    });
+
+    it("should keep applying the targets frontmatter and warn about a named rule it excludes", async () => {
+      await writeRule("cursor-only.md", { targets: ["cursor"] });
+      const warnSpy = vi.spyOn(logger, "warn");
+
+      expect(await loadNames({ include: ["git-safety", "cursor-only"] })).toEqual([
+        "git-safety.md",
+      ]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "names rules whose `targets` frontmatter excludes it, so they are not generated",
+        ),
+      );
+    });
+
+    it("should not warn about a missing root rule that include leaves out", async () => {
+      const warnSpy = vi.spyOn(logger, "warn");
+
+      expect(await loadNames({ include: ["git-safety"] })).toEqual(["git-safety.md"]);
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining("No root rulesync rule file found"),
+      );
+    });
+
+    it("should narrow the rules in global mode", async () => {
+      expect(
+        await loadNames({ include: ["git-safety", "curated-voice"] }, { global: true }),
+      ).toEqual(["curated-voice.md", "git-safety.md"]);
+    });
+
+    it("should leave other targets without the option unaffected", async () => {
+      expect(await loadNames(undefined, { toolTarget: "copilot" })).toHaveLength(5);
+    });
+  });
+
   describe("loadRulesyncFiles warning for missing root rule", () => {
     it("should load nested rulesync rule files", async () => {
       await ensureDir(join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "frontend"));
@@ -6095,6 +6515,7 @@ targets: ["factorydroid"]
         "commandcode",
         "crush",
         "deepagents",
+        "jcode",
         "goose",
         "gitlabduo",
         // `grokcli` left this list when it gained `.grok/rules/`.
@@ -6108,7 +6529,10 @@ targets: ["factorydroid"]
         "warp",
         "xum",
         "zcode",
+        "zero",
         "dsh",
+        "bb",
+        "deepcode",
       ]);
     });
 
@@ -6991,5 +7415,240 @@ targets: ["*"]
         expect.stringContaining("Removed the answer-language block"),
       );
     });
+  });
+});
+
+describe("RulesProcessor with preserveUnmanagedContent", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const rules = () => [
+    new RulesyncRule({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath: "overview.md",
+      frontmatter: { root: true, targets: ["*"] },
+      body: "# Generated rules",
+    }),
+    new RulesyncRule({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath: "style.md",
+      frontmatter: { root: false, targets: ["*"] },
+      body: "# Style",
+    }),
+  ];
+
+  it("fences the root rule file and keeps content outside the fence", async () => {
+    const processor = new RulesProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "claudecode",
+      preserveUnmanagedContent: true,
+    });
+    const toolFiles = await processor.convertRulesyncFilesToToolFiles(rules());
+    await processor.writeAiFiles(toolFiles);
+
+    const rootPath = join(testDir, "CLAUDE.md");
+    const first = await readFileContent(rootPath);
+    expect(first.startsWith("<!-- Generated by Rulesync -->\n")).toBe(true);
+    expect(first.endsWith("<!-- End of Rulesync -->\n")).toBe(true);
+    // Per-rule files in the rules directory stay wholly rulesync's.
+    const nonRoot = await readFileContent(join(testDir, ".claude", "rules", "style.md"));
+    expect(nonRoot).not.toContain("Generated by Rulesync");
+
+    await writeFileContent(rootPath, `My top note\n\n${first}\n# My local note\n`);
+    const rewritten = await processor.writeAiFiles(
+      await processor.convertRulesyncFilesToToolFiles(rules()),
+    );
+    // Hand-written content outside the fence is not drift.
+    expect(rewritten.count).toBe(0);
+    expect(await readFileContent(rootPath)).toBe(`My top note\n\n${first}\n# My local note\n`);
+  });
+
+  it("reports a stale fenced body as drift under --check without writing", async () => {
+    const rootPath = join(testDir, "CLAUDE.md");
+    await writeFileContent(
+      rootPath,
+      "note\n<!-- Generated by Rulesync -->\n# Stale\n<!-- End of Rulesync -->\n",
+    );
+    const processor = new RulesProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "claudecode",
+      preserveUnmanagedContent: true,
+      dryRun: true,
+    });
+    const result = await processor.writeAiFiles(
+      await processor.convertRulesyncFilesToToolFiles(rules()),
+    );
+    expect(result.paths).toContain("CLAUDE.md");
+    // A dry run leaves the file alone.
+    expect(await readFileContent(rootPath)).toContain("# Stale");
+  });
+
+  it("writes the whole file when the option is off", async () => {
+    const rootPath = join(testDir, "CLAUDE.md");
+    await writeFileContent(
+      rootPath,
+      "note\n<!-- Generated by Rulesync -->\n# Stale\n<!-- End of Rulesync -->\n",
+    );
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+    await processor.writeAiFiles(await processor.convertRulesyncFilesToToolFiles(rules()));
+    const content = await readFileContent(rootPath);
+    expect(content).not.toContain("note");
+    expect(content).not.toContain("Generated by Rulesync");
+  });
+
+  const fencedAgentsMd =
+    "My top note\n\n<!-- Generated by Rulesync -->\n# Generated rules\n<!-- End of Rulesync -->\n\n# My local note\n";
+
+  const importRoot = async (preserveUnmanagedContent: boolean) => {
+    await writeFileContent(join(testDir, "AGENTS.md"), fencedAgentsMd);
+    const processor = new RulesProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "agentsmd",
+      preserveUnmanagedContent,
+    });
+    const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles(
+      await processor.loadToolFiles(),
+    );
+    return rulesyncFiles.find(
+      (file): file is RulesyncRule =>
+        file instanceof RulesyncRule && file.getFrontmatter().root === true,
+    );
+  };
+
+  it("imports only the fenced part of a root rule file", async () => {
+    expect((await importRoot(true))?.getBody()).toBe("# Generated rules");
+  });
+
+  it("imports the whole file when the option is off, even if it quotes the markers", async () => {
+    const body = (await importRoot(false))?.getBody();
+    expect(body).toContain("My top note");
+    expect(body).toContain("# My local note");
+  });
+
+  it("removes only the fenced block of an orphaned root file in the --delete sweep", async () => {
+    await writeFileContent(join(testDir, "AGENTS.md"), fencedAgentsMd);
+    const processor = new RulesProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "agentsmd",
+      preserveUnmanagedContent: true,
+    });
+    const existing = await processor.loadToolFiles({ forDeletion: true });
+    const removed = await processor.removeOrphanAiFiles(existing, []);
+    expect(removed).toBe(1);
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toBe(
+      "My top note\n\n\n# My local note\n",
+    );
+    expect(processor.getSweepWrites().paths).toEqual(["AGENTS.md"]);
+    expect(processor.getRemovedPaths()).toEqual([]);
+  });
+
+  it("leaves a root file without a fence in place on repeated --delete sweeps", async () => {
+    const agentsMd = join(testDir, "AGENTS.md");
+    await writeFileContent(agentsMd, fencedAgentsMd);
+    const sweep = async (dryRun: boolean) => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+        preserveUnmanagedContent: true,
+        dryRun,
+      });
+      return processor.removeOrphanAiFiles(
+        await processor.loadToolFiles({ forDeletion: true }),
+        [],
+      );
+    };
+    expect(await sweep(false)).toBe(1);
+    const rest = await readFileContent(agentsMd);
+    expect(await sweep(true)).toBe(0);
+    expect(await sweep(false)).toBe(0);
+    expect(await readFileContent(agentsMd)).toBe(rest);
+  });
+
+  it("keeps a leading frontmatter above the fence stable across generate and --delete runs", async () => {
+    // The generated AGENTS.md body has no frontmatter, so a block above the
+    // fence cannot be told apart from one written by hand and is kept.
+    const agentsMd = join(testDir, "AGENTS.md");
+    const frontmatter = "---\ndescription: old\n---\n";
+    await writeFileContent(
+      agentsMd,
+      `${frontmatter}<!-- Generated by Rulesync -->\n# Old\n<!-- End of Rulesync -->\n`,
+    );
+    const generate = async () => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+        preserveUnmanagedContent: true,
+      });
+      return processor.writeAiFiles(await processor.convertRulesyncFilesToToolFiles(rules()));
+    };
+    expect((await generate()).paths).toContain("AGENTS.md");
+    const generated = await readFileContent(agentsMd);
+    expect(generated.startsWith(`${frontmatter}<!-- Generated by Rulesync -->\n`)).toBe(true);
+    expect(generated).toContain("# Generated rules");
+    expect(generated).not.toContain("# Old");
+    expect((await generate()).count).toBe(0);
+    expect(await readFileContent(agentsMd)).toBe(generated);
+
+    const sweep = async () => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+        preserveUnmanagedContent: true,
+      });
+      const existing = (await processor.loadToolFiles({ forDeletion: true })).filter(
+        (file) => file.getFilePath() === agentsMd,
+      );
+      return processor.removeOrphanAiFiles(existing, []);
+    };
+    expect(await sweep()).toBe(1);
+    expect(await readFileContent(agentsMd)).toBe(frontmatter);
+    expect(await sweep()).toBe(0);
+    expect(await readFileContent(agentsMd)).toBe(frontmatter);
+  });
+
+  it("deletes a per-rule file that contains the markers as a whole", async () => {
+    const perRule = join(testDir, ".claude", "rules", "style.md");
+    await writeFileContent(
+      perRule,
+      "note\n<!-- Generated by Rulesync -->\n# Style\n<!-- End of Rulesync -->\n",
+    );
+    const processor = new RulesProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "claudecode",
+      preserveUnmanagedContent: true,
+    });
+    const existing = (await processor.loadToolFiles({ forDeletion: true })).filter(
+      (file) => file.getFilePath() === perRule,
+    );
+    expect(existing).toHaveLength(1);
+    await processor.removeOrphanAiFiles(existing, []);
+    expect(await fileExists(perRule)).toBe(false);
+  });
+
+  it("deletes an orphaned root file as a whole when the option is off", async () => {
+    await writeFileContent(join(testDir, "AGENTS.md"), fencedAgentsMd);
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+    await processor.removeOrphanAiFiles(await processor.loadToolFiles({ forDeletion: true }), []);
+    expect(await fileExists(join(testDir, "AGENTS.md"))).toBe(false);
   });
 });

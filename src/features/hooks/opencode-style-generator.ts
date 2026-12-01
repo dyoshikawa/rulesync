@@ -136,7 +136,9 @@ export const BLOCKING_HOOKS: ReadonlySet<string> = new Set(
  * Shell echoed them; a `preToolUse` command's are read, 1 MiB each kept (more
  * stdout denies; on the Bun Shell fallback the whole output is buffered before
  * that check), and a `sessionStart` command's stdout is read the same way while
- * its stderr goes to the host's (after the command, on Bun Shell). Output
+ * its stderr goes to the host's (after the command, on Bun Shell); an OpenCode
+ * 2.x `postToolUse` command is the other way round, its stderr read and its
+ * stdout going to the host's. Output
  * pipes a background process keeps open are read for 1 s after the command
  * exits; what arrived by then is kept, and the reads are then cancelled, as
  * they are at a timeout. The OpenCode 1.x-style `event` hooks (`inProcess`)
@@ -286,28 +288,37 @@ function buildRunHelperLinesFor(cwdExpression: string): string[] {
     "  if (inProcess || !(await __rulesyncCanExec)) {",
     `    const run = Bun.$\`echo \${input} | \${{ raw: command }}\`.cwd(${cwdExpression}).nothrow();`,
     "    // A sessionStart command's stderr reaches the host when it ends, even after its timeout.",
-    "    const finished = echo === true ? run : run.quiet().then((done) => (echo && process.stderr.write(done.stderr), done));",
+    '    // A postToolUse command\'s (`echo: "stdout"`) stdout and stderr reach it when it ends, too.',
+    "    const finished = echo === true ? run : run.quiet().then((done) => {",
+    '      if (echo === "stdout") process.stdout.write(done.stdout);',
+    "      if (echo) process.stderr.write(done.stderr);",
+    "      return done;",
+    "    });",
     "    const result = await Promise.race([finished, timeout()]).finally(() => clearTimeout(timer));",
     "    if (!result || echo === true) return result && { exitCode: result.exitCode };",
     "    const { exitCode, stdout, stderr } = result;",
     "    return { exitCode, stdout: stdout.toString(), stderr: stderr.toString(), overflow: stdout.length > 1048576 };",
     "  }",
-    "  // An ordinary command writes to the host's stdout and stderr; a preToolUse one is read, and",
-    '  // a sessionStart one (`echo: "stderr"`) has its stdout read.',
-    `  const proc = ${spawn('"export BUN_BE_BUN=\\n" + command', 'new TextEncoder().encode(input + "\\n")', 'echo === true ? "inherit" : "pipe"', 'echo ? "inherit" : "pipe"')};`,
-    "  const stdout = echo === true ? undefined : __rulesyncRead(proc.stdout);",
-    "  const stderr = echo ? undefined : __rulesyncRead(proc.stderr);",
+    "  // An ordinary command writes to the host's stdout and stderr; a preToolUse one is read,",
+    '  // a sessionStart one (`echo: "stderr"`) has its stdout read, and a postToolUse one',
+    '  // (`echo: "stdout"`) its stderr.',
+    `  const proc = ${spawn('"export BUN_BE_BUN=\\n" + command', 'new TextEncoder().encode(input + "\\n")', 'echo === true || echo === "stdout" ? "inherit" : "pipe"', 'echo === true || echo === "stderr" ? "inherit" : "pipe"')};`,
+    '  const stdout = echo === true || echo === "stdout" ? undefined : __rulesyncRead(proc.stdout);',
+    '  const stderr = echo === true || echo === "stderr" ? undefined : __rulesyncRead(proc.stderr);',
     "  const exitCode = await Promise.race([proc.exited, timeout()]).finally(() => clearTimeout(timer));",
     "  if (exitCode === null) {",
     "    stdout?.stop(), stderr?.stop();",
+    "    // A postToolUse command's stderr is read, so what it wrote before the timeout reaches the host here.",
+    '    if (echo === "stdout") process.stderr.write(stderr.text());',
     '    if (process.platform === "win32") __rulesyncKillWindowsTree(proc);',
     "    else __rulesyncKillTree(proc);",
     "    return null;",
     "  }",
     "  if (echo === true) return { exitCode };",
-    "  await Promise.race([Promise.all([stdout.done, stderr?.done]), Bun.sleep(1000)]);",
-    "  stdout.stop(), stderr?.stop();",
-    '  return { exitCode, stdout: stdout.text(), stderr: stderr?.text() ?? "", overflow: stdout.overflow() };',
+    "  await Promise.race([Promise.all([stdout?.done, stderr?.done]), Bun.sleep(1000)]);",
+    "  stdout?.stop(), stderr?.stop();",
+    '  if (echo === "stdout") process.stderr.write(stderr.text());',
+    '  return { exitCode, stdout: stdout?.text() ?? "", stderr: stderr?.text() ?? "", overflow: stdout?.overflow() ?? false };',
     "};",
     "const __rulesyncRunHook = async ({ label, command, input, blocking, seconds, inProcess = false, context = false }) => {",
     "  let result;",
@@ -338,7 +349,9 @@ function buildRunHelperLinesFor(cwdExpression: string): string[] {
  * hook denies it:
  * - exit code 2 → deny, with the command's stderr as the reason;
  * - exit code 0 with JSON stdout whose `hookSpecificOutput.permissionDecision`
- *   is `"deny"` → deny, with `permissionDecisionReason` as the reason;
+ *   is `"deny"` → deny, with `permissionDecisionReason` as the reason; when it
+ *   sets no `permissionDecision`, the deprecated top-level `decision: "block"`
+ *   that Claude Code still honors denies too, with `reason` as the reason;
  * - exit code 0 otherwise → allow;
  * - any other non-zero exit → deny too, with stderr or the exit code;
  * - more than 1 MiB of stdout → deny, without parsing it;
@@ -374,12 +387,13 @@ const PRE_TOOL_USE_RESULT_HELPER_LINES: readonly string[] = [
   "    } catch {",
   "      return;",
   "    }",
-  '    const specific = parsed && typeof parsed === "object" ? parsed.hookSpecificOutput : undefined;',
-  '    if (specific && typeof specific === "object" && specific.permissionDecision === "deny") {',
+  '    if (!parsed || typeof parsed !== "object") return;',
+  "    const specific = parsed.hookSpecificOutput;",
+  '    const hasDecision = typeof specific === "object" && specific !== null && specific.permissionDecision !== undefined;',
+  "    const reason = hasDecision ? specific.permissionDecisionReason : parsed.reason;",
+  '    if (hasDecision ? specific.permissionDecision === "deny" : parsed.decision === "block") {',
   "      throw new Error(",
-  '        (typeof specific.permissionDecisionReason === "string" &&',
-  "          sanitizeBlockReason(specific.permissionDecisionReason)) ||",
-  '          "Blocked by a preToolUse hook.",',
+  '        (typeof reason === "string" && sanitizeBlockReason(reason)) || "Blocked by a preToolUse hook.",',
   "      );",
   "    }",
   "    return;",
@@ -827,13 +841,23 @@ export function buildPayloadClosureLines({
 }
 
 /**
+ * A handler's command and stdin expressions as the run helpers take them. The
+ * command keeps the escaping it had in the template literal earlier versions
+ * emitted, so `bun exec` parses the same text.
+ */
+export function commandAndInputOf(handler: RunnableHandler): { command: string; input: string } {
+  return {
+    command: JSON.stringify(escapeForTemplateLiteral(handler.command)),
+    input: handler.payload ? `${stdinPayloadVariable(handler.payload.name)}()` : '""',
+  };
+}
+
+/**
  * The statement that runs a handler's command with its stdin payload, or an
- * empty stdin. The command keeps the escaping it had in the template literal
- * earlier versions emitted, so `bun exec` parses the same text.
+ * empty stdin (see `commandAndInputOf`).
  */
 export function buildRunStatement(handler: RunnableHandler): string {
-  const command = JSON.stringify(escapeForTemplateLiteral(handler.command));
-  const input = handler.payload ? `${stdinPayloadVariable(handler.payload.name)}()` : '""';
+  const { command, input } = commandAndInputOf(handler);
   if (handler.payload?.name === "PreToolUse") {
     // An unset `failClosed` is left out: the helper denies on a timeout unless it is `false`.
     const failClosed = handler.failClosed === undefined ? "" : `, ${handler.failClosed}`;

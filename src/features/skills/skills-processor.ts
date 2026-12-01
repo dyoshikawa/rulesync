@@ -4,6 +4,7 @@ import { encode } from "@toon-format/toon";
 import { z } from "zod/mini";
 
 import { ANTIGRAVITY_SKILLS_DIR_PATH } from "../../constants/antigravity-paths.js";
+import { CODEXCLI_OPENAI_YAML_RELATIVE_PATH } from "../../constants/codexcli-paths.js";
 import {
   CURATED_SKILLS_FEATURE_SUBDIR,
   SKILLS_FEATURE_SUBDIR,
@@ -21,6 +22,11 @@ import {
 import { skillsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
+import {
+  CURATED_SKILL_DROPPED_METADATA_KEYS,
+  CURATED_SKILL_FRONTMATTER_KEYS,
+  keepCuratedFrontmatterKeys,
+} from "../../utils/curated-frontmatter.js";
 import { formatError } from "../../utils/error.js";
 import {
   assertWritablePathInsideRoot,
@@ -42,6 +48,7 @@ import { AntigravityIdeSkill } from "./antigravity-ide-skill.js";
 import { AntigravityPluginSkill } from "./antigravity-plugin-skill.js";
 import { AugmentcodePluginSkill } from "./augmentcode-plugin-skill.js";
 import { AugmentcodeSkill } from "./augmentcode-skill.js";
+import { BbSkill } from "./bb-skill.js";
 import { BobSkill } from "./bob-skill.js";
 import { ClaudecodePluginSkill } from "./claudecode-plugin-skill.js";
 import { ClaudecodeSkill } from "./claudecode-skill.js";
@@ -57,15 +64,18 @@ import { CortexcodeSkill } from "./cortexcode-skill.js";
 import { CrushSkill } from "./crush-skill.js";
 import { CursorSkill } from "./cursor-skill.js";
 import { DeepagentsSkill } from "./deepagents-skill.js";
+import { DeepcodeSkill } from "./deepcode-skill.js";
 import { DevinPluginSkill } from "./devin-plugin-skill.js";
 import { DevinSkill } from "./devin-skill.js";
 import { DshSkill } from "./dsh-skill.js";
 import { FactorydroidSkill } from "./factorydroid-skill.js";
 import { FirebenderSkill } from "./firebender-skill.js";
+import { GajaecodeSkill } from "./gajaecode-skill.js";
 import { GitlabduoSkill } from "./gitlabduo-skill.js";
 import { GooseSkill } from "./goose-skill.js";
 import { GrokcliSkill } from "./grokcli-skill.js";
 import { HermesagentSkill } from "./hermesagent-skill.js";
+import { JcodeSkill } from "./jcode-skill.js";
 import { JunieSkill } from "./junie-skill.js";
 import { KiloSkill } from "./kilo-skill.js";
 import { KimiCodePluginSkill } from "./kimi-code-plugin-skill.js";
@@ -77,12 +87,14 @@ import { LettacodeSkill } from "./lettacode-skill.js";
 import { MimocodeSkill } from "./mimocode-skill.js";
 import { MusecodeSkill } from "./musecode-skill.js";
 import { OmpSkill } from "./omp-skill.js";
+import { OpenbitfunSkill } from "./openbitfun-skill.js";
 import { OpenclawSkill } from "./openclaw-skill.js";
 import { OpenCodeSkill } from "./opencode-skill.js";
 import { Opencodev1Skill } from "./opencodev1-skill.js";
 import { PiSkill } from "./pi-skill.js";
 import { PoolSkill } from "./pool-skill.js";
 import { QoderSkill } from "./qoder-skill.js";
+import { QodercnSkill } from "./qodercn-skill.js";
 import { QwencodeSkill } from "./qwencode-skill.js";
 import { ReasonixSkill } from "./reasonix-skill.js";
 import { ReplitSkill } from "./replit-skill.js";
@@ -93,6 +105,7 @@ import { SimulatedSkill } from "./simulated-skill.js";
 import { getLocalSkillDirNames, isAddressableSkillName } from "./skills-utils.js";
 import { TabnineSkill } from "./tabnine-skill.js";
 import { TaktSkill } from "./takt-skill.js";
+import { TheiaSkill } from "./theia-skill.js";
 import {
   ToolSkill,
   ToolSkillForDeletionParams,
@@ -112,6 +125,7 @@ import { XumSkill } from "./xum-skill.js";
 import { ZcodePluginSkill } from "./zcode-plugin-skill.js";
 import { ZcodeSkill } from "./zcode-skill.js";
 import { ZedSkill } from "./zed-skill.js";
+import { ZeroSkill } from "./zero-skill.js";
 import { ZoocodeSkill } from "./zoocode-skill.js";
 
 /**
@@ -509,7 +523,7 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     {
       // Factory Droid skills are native SKILL.md files under .factory/skills/
       // (project) and ~/.factory/skills/ (global).
-      // https://docs.factory.ai/cli/configuration/skills
+      // https://docs.factory.com/harness/skills
       class: FactorydroidSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
@@ -662,6 +676,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     },
   ],
   [
+    "gajaecode",
+    {
+      // `.gjc/skills/<name>/SKILL.md` (project) and
+      // `~/.gjc/agent/skills/<name>/SKILL.md` (global).
+      // https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/skills.md
+      class: GajaecodeSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
     "omp",
     {
       class: OmpSkill,
@@ -707,6 +731,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // (project) / `~/.qoder/skills/` (user), shared by the IDE and the CLI.
       // https://docs.qoder.com/en/cli/04-extending-qoder-cli/Skills
       class: QoderSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "qodercn",
+    {
+      // Qoder CN shares Qoder's `.qoder/skills/` project directory; user skills
+      // live under `~/.qoder-cn/skills/`.
+      // https://docs.qoder.cn/user-guide/skills
+      class: QodercnSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],
@@ -782,6 +816,19 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     },
   ],
   [
+    "theia",
+    {
+      // Theia AI reads workspace skills from `.prompts/skills/` and the shared
+      // `.agents/skills/` root, and user skills from its product-specific
+      // configuration folder and `~/.agents/skills/`. Rulesync writes the
+      // shared roots, read by every Theia-based product: `.agents/skills/`
+      // (project) and `~/.agents/skills/` (global).
+      // https://theia-ide.org/docs/user_ai/#agent-skills
+      class: TheiaSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
     "trae",
     {
       // Trae reads Agent Skills from `.trae/skills/` (project) and
@@ -817,12 +864,33 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     },
   ],
   [
+    "openbitfun",
+    {
+      // OpenBitFun skills are directories (`<name>/SKILL.md`) under
+      // `.openbitfun/skills/` (project) / the OS-dependent user skills dir
+      // (`~/.local/share/openbitfun/skills` on Linux).
+      // https://github.com/openBitFun/OpenBitFun/blob/main/docs/interactive-capabilities/capabilities/feature.skills.md
+      class: OpenbitfunSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
     "xum",
     {
       // Xum skills are directories (`<name>/SKILL.md`) under `.xum/skills/`
       // (project) / `~/.xum/skills/` (user).
       // https://xum.cdr.dev/agents/agent-skills
       class: XumSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "jcode",
+    {
+      // jcode skills are directories (`<name>/SKILL.md`) under
+      // `.jcode/skills/` (project) / `~/.jcode/skills/` (user).
+      // https://github.com/1jehuang/jcode/blob/master/crates/jcode-app-core/src/tool/skill.rs
+      class: JcodeSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],
@@ -847,6 +915,17 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     {
       class: ZcodeSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "zero",
+    {
+      // Zero reads skills (`<name>/SKILL.md`) from its user skills root
+      // `~/.local/share/zero/skills/`; project skill directories are not
+      // supported, so the target is global-only.
+      // https://github.com/Twigpine/zero/blob/main/docs/EXTENDING.md#3-skills
+      class: ZeroSkill,
+      meta: { supportsProject: false, supportsSimulated: false, supportsGlobal: true },
     },
   ],
   [
@@ -881,6 +960,26 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],
+  [
+    "bb",
+    {
+      // bb skills are directories (`<name>/SKILL.md`) under `.bb/skills/`
+      // (project) and `<dataDir>/skills/` (global, `~/.bb/skills/` by default).
+      // https://github.com/get-bb/bb/blob/main/docs/configuration.md#skills
+      class: BbSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "deepcode",
+    {
+      // DeepCode skills are directories (`<name>/SKILL.md`) under the
+      // cross-tool `.agents/skills/` (project) / `~/.agents/skills/` (user).
+      // https://github.com/HKUDS/DeepCode/blob/main/docs/guide/skills-and-memory.md
+      class: DeepcodeSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
 ]);
 
 /**
@@ -910,6 +1009,16 @@ const skillsProcessorToolTargetsGlobal: ToolTarget[] = [...toolSkillFactories]
   .filter(([, factory]) => factory.meta.supportsGlobal)
   .map(([target]) => target);
 
+/**
+ * Whether a skill companion path is the Codex `agents/openai.yaml` sidecar,
+ * compared case-insensitively and with either separator, since a
+ * case-insensitive filesystem or Windows resolves those spellings to it.
+ */
+function isCodexOpenaiYaml(relativeFilePath: string): boolean {
+  const normalize = (path: string): string => path.replaceAll("\\", "/").toLowerCase();
+  return normalize(relativeFilePath) === normalize(CODEXCLI_OPENAI_YAML_RELATIVE_PATH);
+}
+
 export class SkillsProcessor extends DirFeatureProcessor {
   private readonly toolTarget: SkillsProcessorToolTarget;
   private readonly global: boolean;
@@ -936,7 +1045,9 @@ export class SkillsProcessor extends DirFeatureProcessor {
       outputRoot,
       inputRoots,
       dryRun,
-      avoidBlockScalars: toolTarget === "cursor",
+      // Zero (like Cursor) reads skill frontmatter line by line, so a value
+      // folded onto several lines would be cut short.
+      avoidBlockScalars: toolTarget === "cursor" || toolTarget === "zero",
       logger,
     });
     const result = SkillsProcessorToolTargetSchema.safeParse(toolTarget);
@@ -1126,18 +1237,78 @@ export class SkillsProcessor extends DirFeatureProcessor {
       });
 
       curatedSkills = await Promise.all(
-        nonConflicting.map((dirName) =>
-          RulesyncSkill.fromDir({
-            outputRoot: treeParent,
-            relativeDirPath: treeCuratedSkillsDirPath,
-            dirName,
-            global: this.global,
-          }),
+        nonConflicting.map(async (dirName) =>
+          this.withCanonicalFrontmatterOnly(
+            await RulesyncSkill.fromDir({
+              outputRoot: treeParent,
+              relativeDirPath: treeCuratedSkillsDirPath,
+              dirName,
+              global: this.global,
+            }),
+          ),
         ),
       );
     }
 
     return [...localSkills, ...curatedSkills];
+  }
+
+  /**
+   * A skill fetched from a declared source, keeping only the canonical,
+   * tool-neutral frontmatter fields and dropping every tool section, since
+   * those are copied into the generated files and can grant tools or hooks
+   * (Claude Code `allowed-tools` and `hooks`, for example). The tool blocks
+   * inside `metadata` (OpenClaw's `metadata.openclaw`, Hermes Agent's
+   * `metadata.hermes`) and a Codex `agents/openai.yaml` companion file (its
+   * invocation policy and MCP dependencies) go too. The body and the other
+   * companion files are kept. A local skill of the same name keeps its
+   * tool-specific settings.
+   */
+  private withCanonicalFrontmatterOnly(skill: RulesyncSkill): RulesyncSkill {
+    const kept = keepCuratedFrontmatterKeys({
+      frontmatter: skill.getFrontmatter(),
+      allowedKeys: CURATED_SKILL_FRONTMATTER_KEYS,
+    });
+    const frontmatter = kept.frontmatter;
+    const droppedKeys = [...kept.droppedKeys];
+    if (frontmatter.metadata !== undefined) {
+      const metadata = { ...frontmatter.metadata };
+      for (const key of CURATED_SKILL_DROPPED_METADATA_KEYS) {
+        if (Object.hasOwn(metadata, key)) {
+          delete metadata[key];
+          droppedKeys.push(`metadata.${key}`);
+        }
+      }
+      frontmatter.metadata = metadata;
+    }
+    const otherFiles = skill.getOtherFiles();
+    const keptFiles = otherFiles.filter(
+      (file) => !isCodexOpenaiYaml(file.relativeFilePathToDirPath),
+    );
+    const droppedFiles = otherFiles.length - keptFiles.length;
+    if (droppedKeys.length === 0 && droppedFiles === 0) {
+      return skill;
+    }
+    const skillPath = quoteForLog(join(skill.getRelativeDirPath(), skill.getDirName()));
+    if (droppedKeys.length > 0) {
+      this.logger.warn(
+        `Dropped frontmatter from source-installed skill ${skillPath}: ${droppedKeys.map(stripControlCharacters).join(", ")}. A skill installed from a source keeps only these frontmatter fields: ${CURATED_SKILL_FRONTMATTER_KEYS.join(", ")} (without ${CURATED_SKILL_DROPPED_METADATA_KEYS.map((key) => `metadata.${key}`).join(" or ")}). It cannot grant tools or hooks; copy it into .rulesync/skills/ locally to keep tool-specific settings.`,
+      );
+    }
+    if (droppedFiles > 0) {
+      this.logger.warn(
+        `Dropped ${CODEXCLI_OPENAI_YAML_RELATIVE_PATH} from source-installed skill ${skillPath}: a skill installed from a source cannot set a Codex CLI invocation policy or MCP dependencies; copy it into .rulesync/skills/ locally to keep them.`,
+      );
+    }
+    return new RulesyncSkill({
+      outputRoot: skill.getOutputRoot(),
+      relativeDirPath: skill.getRelativeDirPath(),
+      dirName: skill.getDirName(),
+      frontmatter,
+      body: skill.getBody(),
+      otherFiles: keptFiles,
+      global: skill.getGlobal(),
+    });
   }
 
   /**

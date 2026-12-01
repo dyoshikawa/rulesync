@@ -105,8 +105,10 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
     "amp",
     {
       // Amp reads code review checks from `.agents/checks/` (project) and
-      // `~/.config/amp/checks/` (global) as Markdown files with YAML frontmatter,
-      // run by the official `@amp/review-checks` plugin.
+      // `~/.config/amp/checks/` (global) as Markdown files with YAML frontmatter.
+      // Amp has deprecated these checks and the `@amp/review-checks` plugin
+      // that runs them; the output is kept because Goose discovers the same
+      // `.agents/checks/` directory.
       // https://ampcode.com/docs/review
       class: AmpCheck,
       meta: { supportsGlobal: true, filePattern: "*.md" },
@@ -148,7 +150,7 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
       // reads a skill named `review-guidelines`, so every check targeting
       // Factory Droid collapses into
       // `.factory/skills/review-guidelines/SKILL.md`.
-      // https://docs.factory.ai/software-factory/code-review-ci
+      // https://docs.factory.com/automations/code-review-ci
       class: FactorydroidCheck,
       // `committedOutput`: Droid reads the skill from the checked-out
       // repository, so the derived .gitignore must not ignore it — including
