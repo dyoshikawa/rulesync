@@ -87,6 +87,45 @@ type QwencodeRuleRootParams = ToolRuleParams & {
  */
 const OUTPUT_STYLE_FILE_GLOB = "*.md";
 
+const OUTPUT_STYLE_FRONTMATTER_KEYS = new Set(["name", "description", "keep-coding-instructions"]);
+const OUTPUT_STYLE_FRONTMATTER_FENCE = /^---[ \t]*\n([\s\S]*?)\n?---[ \t]*(?:\n|$)([\s\S]*)$/;
+
+/** A leading thematic break is prose unless the block has Qwen Code's style keys. */
+function isOutputStyleFrontmatter(block: string): boolean {
+  let sawKey = false;
+  for (const line of block.split("\n")) {
+    const trimmed = line.trimStart();
+    if (trimmed === "" || trimmed.startsWith("#")) {
+      continue;
+    }
+    if (/^\s/.test(line)) {
+      if (!sawKey) {
+        return false;
+      }
+      continue;
+    }
+    const key = /^([A-Za-z0-9_-]+):(?:\s|$)/.exec(line)?.[1];
+    if (key === undefined || !OUTPUT_STYLE_FRONTMATTER_KEYS.has(key)) {
+      return false;
+    }
+    sawKey = true;
+  }
+  return sawKey || block.trim() === "";
+}
+
+function parseOutputStyle(
+  fileContent: string,
+  filePath: string,
+): { frontmatter: Record<string, unknown>; body: string } {
+  const text = fileContent.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const [, block, body] = OUTPUT_STYLE_FRONTMATTER_FENCE.exec(text) ?? [];
+  if (block === undefined || body === undefined || !isOutputStyleFrontmatter(block)) {
+    return { frontmatter: {}, body: text };
+  }
+  const { frontmatter } = parseFrontmatter(`---\n${block}\n---\n`, filePath);
+  return { frontmatter, body };
+}
+
 /**
  * Whether `body` has non-whitespace text outside its HTML comments. Scans
  * left to right: each `<!--` is closed by the first `-->` after it, and an
@@ -566,7 +605,7 @@ export class QwencodeRule extends ToolRule {
     let frontmatter: Record<string, unknown>;
     let body: string;
     try {
-      ({ frontmatter, body } = parseFrontmatter(
+      ({ frontmatter, body } = parseOutputStyle(
         this.getFileContent(),
         join(this.getRelativeDirPath(), this.getRelativeFilePath()),
       ));
@@ -591,7 +630,7 @@ export class QwencodeRule extends ToolRule {
       // frontmatter maps back onto the rule's `qwencode.name` / `description`
       // / `qwencode.keep-coding-instructions`, and the file keeps its own
       // name, so generate writes it back to the same path.
-      const { frontmatter, body } = parseFrontmatter(
+      const { frontmatter, body } = parseOutputStyle(
         this.getFileContent(),
         join(this.getRelativeDirPath(), this.getRelativeFilePath()),
       );
@@ -601,10 +640,14 @@ export class QwencodeRule extends ToolRule {
           : undefined;
       const description =
         typeof frontmatter.description === "string" ? frontmatter.description : undefined;
-      const keepCodingInstructions =
-        typeof frontmatter["keep-coding-instructions"] === "boolean"
-          ? frontmatter["keep-coding-instructions"]
-          : undefined;
+      const rawKeep = frontmatter["keep-coding-instructions"];
+      const keep = typeof rawKeep === "string" ? rawKeep.trim().toLowerCase() : rawKeep;
+      let keepCodingInstructions: boolean | undefined;
+      if (keep === true || keep === "true") {
+        keepCodingInstructions = true;
+      } else if (keep === false || keep === "false") {
+        keepCodingInstructions = false;
+      }
       return new RulesyncRule({
         outputRoot: process.cwd(),
         relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,

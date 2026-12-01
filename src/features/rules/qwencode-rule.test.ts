@@ -909,6 +909,54 @@ describe("QwencodeRule", () => {
       },
     );
 
+    it.each([
+      ['"true"', true],
+      ['" FALSE "', false],
+    ])(
+      "should import quoted keep-coding-instructions: %s as a boolean",
+      async (value, expected) => {
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "reviewer.md"),
+          `\uFEFF--- \r\nname: Reviewer\r\nkeep-coding-instructions: ${value}\r\n--- \t\r\nReview the diff.\r\n`,
+        );
+
+        const style = await QwencodeRule.fromFile({
+          outputRoot: testDir,
+          relativeDirPath: join(".qwen", "output-styles"),
+          relativeFilePath: "reviewer.md",
+        });
+        expect(style.getImportSkipReason()).toBeUndefined();
+        const rule = style.toRulesyncRule();
+        expect(rule.getFrontmatter().qwencode).toEqual({
+          channel: "output-style",
+          name: "Reviewer",
+          "keep-coding-instructions": expected,
+        });
+        expect(rule.getBody()).toBe("Review the diff.");
+      },
+    );
+
+    it.each([
+      "---\n# Review notes\n---\nCheck the diff.",
+      "---\nname: Review notes\nfocus: Changes only\n---\nCheck the diff.",
+      "---\n# Review notes\nCheck the diff.",
+    ])("should preserve prose starting with a horizontal rule", async (body) => {
+      await writeFileContent(join(testDir, ".qwen", "output-styles", "reviewer.md"), body);
+
+      const style = await QwencodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".qwen", "output-styles"),
+        relativeFilePath: "reviewer.md",
+      });
+      expect(style.getImportSkipReason()).toBeUndefined();
+      const rule = style.toRulesyncRule();
+      expect(rule.getFrontmatter().qwencode).toEqual({ channel: "output-style" });
+      expect(rule.getBody()).toBe(body);
+      expect(
+        QwencodeRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule: rule }).getFileContent(),
+      ).toBe(body);
+    });
+
     it("should import an output style without frontmatter", async () => {
       await writeFileContent(join(testDir, ".qwen", "output-styles", "terse.md"), "Be terse.\n");
 
