@@ -1,4 +1,6 @@
-import { symlink } from "node:fs/promises";
+// cspell:ignore gitdir -- the pointer written by a worktree's .git file
+
+import { chmod, mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -2034,6 +2036,103 @@ Start with findings.`,
       expect(paths).toContain(join("packages", "api", "AGENTS.md"));
       expect(paths).not.toContain(join("services", "api", "vendor", "dep", "AGENTS.md"));
     });
+
+    it("should skip nested AGENTS.md files inside other git repositories", async () => {
+      // A workspace folder can hold separate clones and worktrees, each with
+      // its own AGENTS.md. They are not subprojects of the current project.
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      await writeFileContent(
+        join(testDir, "clones", "app", ".git", "HEAD"),
+        "ref: refs/heads/main\n",
+      );
+      await writeFileContent(join(testDir, "clones", "app", "AGENTS.md"), "# Other repo");
+      await writeFileContent(
+        join(testDir, "clones", "worktree", ".git"),
+        "gitdir: ../app/.git/worktrees/wt\n",
+      );
+      await writeFileContent(join(testDir, "clones", "worktree", "AGENTS.md"), "# Worktree");
+      await writeFileContent(join(testDir, "packages", "api", "AGENTS.md"), "# API");
+
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+      const paths = (await processor.loadToolFiles()).map((file) =>
+        join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+      );
+
+      expect(paths).toContain(join("packages", "api", "AGENTS.md"));
+      expect(paths).not.toContain(join("clones", "app", "AGENTS.md"));
+      expect(paths).not.toContain(join("clones", "worktree", "AGENTS.md"));
+    });
+
+    it("should import nested AGENTS.md when the project root has .git", async () => {
+      await writeFileContent(join(testDir, ".git", "HEAD"), "ref: refs/heads/main\n");
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      await writeFileContent(join(testDir, "packages", "api", "AGENTS.md"), "# API");
+
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+      const paths = (await processor.loadToolFiles()).map((file) =>
+        join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+      );
+
+      expect(paths).toContain(join("packages", "api", "AGENTS.md"));
+    });
+
+    it("should import nested AGENTS.md when outputRoot is inside a larger repository", async () => {
+      const outputRoot = join(testDir, "workspace", "project");
+      await writeFileContent(join(testDir, "workspace", ".git", "HEAD"), "ref: refs/heads/main\n");
+      await writeFileContent(join(outputRoot, "AGENTS.md"), "# Root");
+      await writeFileContent(join(outputRoot, "packages", "api", "AGENTS.md"), "# API");
+
+      const processor = new RulesProcessor({ logger, outputRoot, toolTarget: "agentsmd" });
+      const paths = (await processor.loadToolFiles()).map((file) =>
+        join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+      );
+
+      expect(paths).toContain(join("packages", "api", "AGENTS.md"));
+    });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "should import nested AGENTS.md when a directory in the project cannot be read",
+      async () => {
+        // A Docker volume owned by root is the usual case: the walk has to
+        // step over it instead of failing the whole import with EACCES.
+        await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+        await writeFileContent(join(testDir, "packages", "api", "AGENTS.md"), "# API");
+        const lockedDir = join(testDir, "volumes", "postgres");
+        await mkdir(lockedDir, { recursive: true });
+        await chmod(lockedDir, 0o000);
+        try {
+          const processor = new RulesProcessor({
+            logger,
+            outputRoot: testDir,
+            toolTarget: "agentsmd",
+          });
+          const paths = (await processor.loadToolFiles()).map((file) =>
+            join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+          );
+
+          expect(paths).toContain(join("packages", "api", "AGENTS.md"));
+        } finally {
+          await chmod(lockedDir, 0o755);
+        }
+      },
+    );
+
+    it("should import nested AGENTS.md when the project holds a symbolic link loop", async () => {
+      // Collecting the `.gitignore` files must not follow `a -> ..`-style links,
+      // or a pair of them keeps the search running forever.
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      await writeFileContent(join(testDir, "packages", "api", "AGENTS.md"), "# API");
+      await mkdir(join(testDir, "sub"), { recursive: true });
+      await symlink(testDir, join(testDir, "sub", "a"));
+      await symlink(testDir, join(testDir, "sub", "b"));
+
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+      const paths = (await processor.loadToolFiles()).map((file) =>
+        join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+      );
+
+      expect(paths).toContain(join("packages", "api", "AGENTS.md"));
+    }, 10_000);
 
     it("should still find nested files when .gitignore excludes the generated file name", async () => {
       // `rulesync gitignore` writes `**/AGENTS.md` for its own output, so a
