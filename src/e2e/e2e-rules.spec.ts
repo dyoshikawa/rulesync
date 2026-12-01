@@ -485,6 +485,62 @@ targets: ["*"]
     expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("Shared Style Rule");
   });
 
+  it("should warn when a later target overwrites the localRoot body a fold target appended to AGENTS.md", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Shared Root Rule
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "local.md"),
+      `---
+localRoot: true
+targets: ["*"]
+---
+
+# Personal Local Rule
+`,
+    );
+
+    // pi (a fold target) appends the localRoot body to AGENTS.md; rovodev writes
+    // it to AGENTS.local.md and the root body alone to AGENTS.md. Listed last,
+    // rovodev wins AGENTS.md and pi loses the local body, which the fold
+    // warning names even though pi folded no non-root rule (#4031).
+    const lossy = await runGenerate({
+      target: "pi,rovodev",
+      features: "rules",
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(lossy.stderr).toContain("Target 'rovodev' overwrites AGENTS.md");
+    expect(lossy.stderr).toContain("(and any appended localRoot body)");
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).not.toContain("Personal Local Rule");
+
+    const kept = await runGenerate({
+      target: "rovodev,pi",
+      features: "rules",
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(kept.stderr).not.toContain("overwrites AGENTS.md");
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("Personal Local Rule");
+
+    // agentsmd appends the same localRoot body, so nothing is lost and the
+    // run stays quiet although its AGENTS.md differs from pi's in other ways.
+    const appended = await runGenerate({
+      target: "pi,agentsmd",
+      features: "rules",
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(appended.stderr).not.toContain("overwrites AGENTS.md");
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("Personal Local Rule");
+  });
+
   it("should route factorydroid.channel:design rules to DESIGN.md and round-trip", async () => {
     const testDir = getTestDir();
 

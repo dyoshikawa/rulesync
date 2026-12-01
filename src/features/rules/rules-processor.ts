@@ -333,6 +333,11 @@ export class RulesProcessor extends FeatureProcessor {
    * rule that targets this tool.
    */
   private includeNarrowedSelection = false;
+  /**
+   * The `localRoot` body the last `convertRulesyncFilesToToolFiles` call
+   * appended to the root file (`append-to-root`), if any.
+   */
+  private appendedLocalRootBody: string | undefined;
 
   constructor({
     outputRoot = process.cwd(),
@@ -416,6 +421,7 @@ export class RulesProcessor extends FeatureProcessor {
       (file): file is RulesyncRule => file instanceof RulesyncRule,
     );
 
+    this.appendedLocalRootBody = undefined;
     const alignedRules = this.alignRulesyncRules(rulesyncRules);
     const factory = this.getFactory(this.toolTarget);
     const { meta } = factory;
@@ -1105,6 +1111,7 @@ export class RulesProcessor extends FeatureProcessor {
     const rootRule = toolRules.find((rule) => rule.isRoot());
     if (rootRule) {
       rootRule.setFileContent(rootRule.getFileContent() + "\n\n" + localRootBody);
+      this.appendedLocalRootBody = localRootBody;
     }
   }
 
@@ -1562,6 +1569,15 @@ As this project's AI coding tool, you must follow the additional conventions bel
    */
   didIncludeNarrowSelection(): boolean {
     return this.includeNarrowedSelection;
+  }
+
+  /**
+   * The `localRoot` body the last `convertRulesyncFilesToToolFiles` call
+   * appended to the root file (`append-to-root`), or `undefined` when it
+   * appended none (no `localRoot` rule, or one written to its own local file).
+   */
+  getAppendedLocalRootBody(): string | undefined {
+    return this.appendedLocalRootBody;
   }
 
   /**

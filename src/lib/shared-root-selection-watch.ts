@@ -19,6 +19,11 @@ type SelectionWrite = {
   includeNarrowed: () => boolean;
   /** The source rules the target resolved. */
   rulesyncFiles: RulesyncFile[];
+  /**
+   * The `localRoot` body the target appended to the root file
+   * (`append-to-root`), if any. Read only in `foldedNothing`.
+   */
+  appendedLocalRootBody: () => string | undefined;
   /** What the target writes to the root file. */
   content: string;
 };
@@ -57,7 +62,8 @@ const selectionKeyOf = (rulesyncFiles: RulesyncFile[]): string =>
  * target order: the fold-root overwrite warning names it with the reordering
  * that fixes it, and this watch skips the file (`skipPaths`), so each file
  * gets one warning. Only a fold target that folded nothing (its `include`
- * left it the root rule alone) is handed to this watch (`foldedNothing`).
+ * left it the root rule alone, and any `localRoot` body it appended is still in
+ * the final file) is handed to this watch (`foldedNothing`).
  *
  * `observe` records what each target resolved and writes; `report` decides
  * once every target has been seen. Files are keyed by their resolved output
@@ -69,10 +75,14 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
     includeNarrowed: () => boolean;
     rulesyncFiles: RulesyncFile[];
     toolFiles: AiFile[];
+    /** Defaults to none appended. */
+    appendedLocalRootBody?: () => string | undefined;
   }) => void;
   /**
-   * Whether `target` resolved no non-root rule for the root file at `path`,
-   * i.e. a fold target had nothing to fold into it.
+   * Whether `target` had nothing beyond the root rule to lose in the root file
+   * at `path`, i.e. a fold target had nothing to fold into it: it resolved no
+   * non-root rule, and a `localRoot` body it appended is still in the content
+   * of the file's last writer.
    */
   foldedNothing: (params: { path: string; target: ToolTarget }) => boolean;
   /** `skipPaths`: resolved paths another warning already explains. */
@@ -80,7 +90,13 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
 } {
   const writesByPath = new Map<string, SelectionWrite[]>();
   return {
-    observe: ({ toolTarget, includeNarrowed, rulesyncFiles, toolFiles }) => {
+    observe: ({
+      toolTarget,
+      includeNarrowed,
+      rulesyncFiles,
+      toolFiles,
+      appendedLocalRootBody = () => undefined,
+    }) => {
       for (const file of toolFiles) {
         if (!(file instanceof ToolRule) || !file.isRoot()) {
           continue;
@@ -94,6 +110,7 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
             target: toolTarget,
             includeNarrowed,
             rulesyncFiles,
+            appendedLocalRootBody,
             content: file.getFileContent(),
           });
         }
@@ -102,6 +119,15 @@ export function createSharedRootSelectionWatch({ logger }: { logger: Logger }): 
     },
     foldedNothing: ({ path, target }) => {
       const write = writesByPath.get(path)?.find((entry) => entry.target === target);
+      // A `localRoot` body appended to this file (`append-to-root`) is folded
+      // content, lost when the file's last writer does not carry it too (a
+      // writer that keeps it in its own local file). Written to the fold
+      // target's own local file, it is not part of this one.
+      const localRootBody = write?.appendedLocalRootBody()?.trim();
+      const last = writesByPath.get(path)?.at(-1);
+      if (localRootBody && last !== undefined && !last.content.includes(localRootBody)) {
+        return false;
+      }
       return (
         write !== undefined &&
         write.rulesyncFiles.every(

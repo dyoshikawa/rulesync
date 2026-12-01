@@ -444,6 +444,45 @@ describe("RulesProcessor", () => {
       expect(rootRule?.getFileContent()).not.toContain("Personal overrides");
     });
 
+    describe("getAppendedLocalRootBody", () => {
+      const rules = ({ withLocalRoot }: { withLocalRoot: boolean }) => [
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "root.md",
+          frontmatter: { targets: ["*"], root: true },
+          body: "Shared team instructions",
+        }),
+        ...(withLocalRoot
+          ? [
+              new RulesyncRule({
+                outputRoot: testDir,
+                relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+                relativeFilePath: "local.md",
+                frontmatter: { targets: ["*"], localRoot: true },
+                body: "Personal overrides",
+              }),
+            ]
+          : []),
+      ];
+
+      it("should return the localRoot body appended to the root file", async () => {
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "pi" });
+        await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: true }));
+        expect(processor.getAppendedLocalRootBody()).toBe("Personal overrides");
+
+        // Reset on the next conversion.
+        await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: false }));
+        expect(processor.getAppendedLocalRootBody()).toBeUndefined();
+      });
+
+      it("should return undefined when the localRoot body goes to its own local file", async () => {
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "crush" });
+        await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: true }));
+        expect(processor.getAppendedLocalRootBody()).toBeUndefined();
+      });
+    });
+
     it("should emit a localRoot rule to REASONIX.local.md for reasonix", async () => {
       const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "reasonix" });
 

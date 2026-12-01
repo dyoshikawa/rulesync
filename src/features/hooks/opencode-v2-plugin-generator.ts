@@ -168,7 +168,8 @@ function wrapInConditions(handler: V2Handler, statement: string, indent: string)
  * run is only logged, as before. The command's stdout still streams to the
  * host's; its stderr is read (1 MiB kept) and written to the host's by
  * `__rulesyncRunCommand` when the command ends or times out, so it stays
- * visible there too.
+ * visible there too. On the Bun Shell fallback the stderr is not capped and a
+ * timed-out command's stderr arrives only when the command ends.
  *
  * OpenCode 2.x lets an `execute.after` hook replace a completed call's
  * `event.result` (`{ output?, content?, metadata? }`), which the host

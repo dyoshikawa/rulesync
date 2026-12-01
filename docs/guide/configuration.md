@@ -75,7 +75,8 @@ Example:
   // indistinguishable from a hand-written handler and is kept. The same holds
   // whenever the lock is missing, unreadable or from another lock version:
   // prior history is lost, so restore the matching lock or review and remove
-  // the stale handlers by hand.
+  // the stale handlers by hand. `rulesync convert` honours it too when it
+  // writes hooks into an existing destination.
   "preserveUnownedHooks": false,
 
   // Keep content you write by hand in a root rule file (`AGENTS.md`,
@@ -143,8 +144,8 @@ Example:
   // generated earlier, so a server you remove from `.rulesync/mcp.jsonc`, or
   // stop targeting at Codex CLI (a per-server `targets` list, or a
   // `codexcli.mcpServers` override), is indistinguishable from one the app
-  // wrote and is left behind; delete it from `config.toml` by hand. There is no
-  // CLI flag.
+  // wrote and is left behind; delete it from `config.toml` by hand. It applies
+  // to `rulesync convert --to codexcli` as well; there is no CLI flag.
   "preserveUnownedMcpServers": false,
 
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`, so a
