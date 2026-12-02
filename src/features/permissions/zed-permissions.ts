@@ -441,7 +441,10 @@ function warnInProjectEditConfirm({
  * The `.*` entry generate adds to an `edit_file`/`write_file` whose catch-all
  * `ask` would otherwise never prompt in the project (see
  * `withInProjectEditConfirm`) is folded back into that `ask`, so a round-trip
- * does not grow a `.*` rule that every other target reads.
+ * does not grow a `.*` rule that every other target reads. When the entry has
+ * no `default` of its own (it relies on the all-tools `confirm`), the fold
+ * becomes the category's own catch-all `ask`, so the tool keeps a managed
+ * entry and generate emits the `.*` entry again.
  */
 function toCanonicalToolRules({
   zedToolName,
@@ -467,6 +470,9 @@ function toCanonicalToolRules({
     canConfirmEveryFile({ tool: toolPermission, managedDefault: globalDefault });
   for (const entry of toolPermission.always_confirm ?? []) {
     if (dropConfirmEveryFile && entry.pattern === ZED_CONFIRM_EVERY_FILE_PATTERN) {
+      // With no per-tool `default`, the entry rode on the all-tools `confirm`;
+      // keep the category's catch-all `ask` so the entry is emitted again.
+      rules["*"] ??= "ask";
       continue;
     }
     rules[entry.pattern] = "ask";

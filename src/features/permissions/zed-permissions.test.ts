@@ -595,6 +595,39 @@ describe("ZedPermissions", () => {
       expect(json.permission.read).toEqual({ secret: "ask" });
     });
 
+    it("should fold a '.*' entry that relies on the all-tools confirm into a catch-all ask", async () => {
+      const filePath = join(testDir, ".zed", "settings.json");
+      await writeFileContent(
+        filePath,
+        JSON.stringify({
+          agent: {
+            tool_permissions: {
+              default: "confirm",
+              tools: { edit_file: { always_confirm: [{ pattern: ".*", case_sensitive: false }] } },
+            },
+          },
+        }),
+      );
+
+      const imported = JSON.parse(
+        (await ZedPermissions.fromFile({ outputRoot: testDir }))
+          .toRulesyncPermissions()
+          .getFileContent(),
+      );
+      expect(imported.permission).toEqual({ "*": { "*": "ask" }, edit: { "*": "ask" } });
+
+      await writeFileContent(filePath, "{}");
+      const generated = await ZedPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions(imported.permission),
+      });
+      const json = JSON.parse(generated.getFileContent());
+      expect(json.agent.tool_permissions.default).toBe("confirm");
+      expect(json.agent.tool_permissions.tools.edit_file.always_confirm).toEqual([
+        { pattern: ".*", case_sensitive: false },
+      ]);
+    });
+
     it("should keep a '.*' always_confirm entry on import when edit_file has allow patterns", async () => {
       await writeFileContent(
         join(testDir, ".zed", "settings.json"),
