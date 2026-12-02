@@ -620,10 +620,22 @@ const CommandcodePermissionsOverrideSchema = z.looseObject({
  * only ever authored explicitly here, verbatim in Vibe's tool-name vocabulary,
  * and round-trips through this override on import.
  *
+ * `allowlist_mode` picks the key canonical `allow` patterns are written to.
+ * `"replace"` (the default) writes `allowlist`, which REPLACES the tool's
+ * built-in defaults (Vibe's read-only shell commands such as `cat`, `ls`,
+ * `git status`) and, since Vibe v3.2.0, the `allowlist_extra` additions of the
+ * lower config layers (the user's "Always allow" choices). `"extend"` writes
+ * `allowlist_extra` instead (Vibe v3.2.0+), which adds to them and keeps both;
+ * older Vibe builds ignore that key. In `"extend"` mode an `allowlist` already on
+ * disk is folded into `allowlist_extra`, so the defaults apply again.
+ *
  * @example
  * { "permission": { "bash": { "sensitive_patterns": ["rm *", "sudo *"] } } }
  * @example
  * { "enabled_tools": ["bash", "read_file", "grep"] }
+ * @example
+ * { "allowlist_mode": "extend" }
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.0/vibe/core/config/builder.py
  */
 const VibePermissionsOverrideSchema = z.looseObject({
   permission: z.optional(
@@ -633,6 +645,7 @@ const VibePermissionsOverrideSchema = z.looseObject({
     ),
   ),
   enabled_tools: z.optional(z.array(z.string())),
+  allowlist_mode: z.optional(z.enum(["replace", "extend"])),
 });
 export type VibePermissionsOverride = z.infer<typeof VibePermissionsOverrideSchema>;
 
