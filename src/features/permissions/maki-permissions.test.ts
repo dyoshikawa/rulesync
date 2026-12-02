@@ -293,6 +293,153 @@ describe("MakiPermissions", () => {
     });
   });
 
+  describe("with a user-written [bash] and [mcp.srv] table", () => {
+    const existing =
+      '[bash]\nallow = ["npm test"]\ndeny = ["rm -rf *"]\n\n[mcp.srv]\ndeny = ["x"]\n';
+
+    const generateTwice = async (
+      permission: Record<string, unknown>,
+      global = false,
+    ): Promise<Record<string, unknown>> => {
+      const filePath = join(testDir, global ? makiGlobalConfigDir() : ".maki", "permissions.toml");
+      await writeFileContent(filePath, existing);
+      const rulesyncPermissions = rulesyncPermissionsFrom({ permission });
+      const first = await MakiPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        global,
+        rulesyncPermissions,
+      });
+      await writeFileContent(filePath, first.getFileContent());
+      const second = await MakiPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        global,
+        rulesyncPermissions,
+      });
+      expect(second.getFileContent()).toBe(first.getFileContent());
+      return smolToml.parse(second.getFileContent());
+    };
+
+    it("should not replace [bash] for an all-tools ask", async () => {
+      expect(await generateTwice({ "*": { ".env": "ask" } })).toEqual({
+        bash: { allow: ["npm test"], deny: ["rm -rf *"] },
+        mcp: { srv: { deny: ["x"] } },
+      });
+    });
+
+    it("should append an all-tools deny to [bash] and keep its entries", async () => {
+      expect(await generateTwice({ "*": { secret: "deny" } })).toEqual({
+        bash: { allow: ["npm test"], deny: ["rm -rf *", "secret"] },
+        mcp: { srv: { deny: ["x"] } },
+      });
+    });
+
+    it("should switch an allow default of [bash] to prompt for an all-tools ask", async () => {
+      const filePath = join(testDir, makiGlobalConfigDir(), "permissions.toml");
+      await writeFileContent(filePath, '[bash]\ndefault = "allow"\ndeny = ["rm -rf *"]\n');
+      const permissions = await MakiPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        global: true,
+        rulesyncPermissions: rulesyncPermissionsFrom({ permission: { "*": { ".env": "ask" } } }),
+      });
+      expect(smolToml.parse(permissions.getFileContent())).toEqual({
+        bash: { default: "prompt", deny: ["rm -rf *"] },
+      });
+    });
+
+    it("should keep the server table when the generated one would be empty", async () => {
+      expect(await generateTwice({ "mcp__srv__*": { "*": "allow" } })).toEqual({
+        bash: { allow: ["npm test"], deny: ["rm -rf *"] },
+        mcp: { srv: { deny: ["x"] } },
+      });
+    });
+  });
+
+  it("should not let a top-level or server allow approve an MCP tool with argument-specific restrictions", async () => {
+    const topLevel = await MakiPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      global: true,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: { "*": { "*": "allow" }, mcp__srv__x: { foo: "ask" } },
+      }),
+    });
+    expect(smolToml.parse(topLevel.getFileContent())).toEqual({
+      default: "allow",
+      mcp: { srv: { default: "prompt" } },
+    });
+
+    const server = await MakiPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      global: true,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: { "mcp__srv__*": { "*": "allow" }, mcp__srv__x: { rm: "deny" } },
+      }),
+    });
+    expect(smolToml.parse(server.getFileContent())).toEqual({
+      mcp: { srv: { default: "prompt" } },
+    });
+  });
+
+  it("should not let an inherited top-level allow from the existing file approve a skipped ask", async () => {
+    await writeFileContent(
+      join(testDir, makiGlobalConfigDir(), "permissions.toml"),
+      'default = "allow"\n',
+    );
+    const permissions = await MakiPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      global: true,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: { bash: { "rm *": "ask" } },
+      }),
+    });
+    expect(smolToml.parse(permissions.getFileContent())).toEqual({
+      default: "allow",
+      bash: { default: "prompt" },
+    });
+  });
+
+  it("should write an edit/write catch-all deny to the write tools and downgrade a top-level allow for other restrictions", async () => {
+    const logger = createMockLogger();
+    const denied = await MakiPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      global: true,
+      logger,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: { "*": { "*": "allow" }, edit: { "*": "deny" } },
+      }),
+    });
+    expect(smolToml.parse(denied.getFileContent())).toEqual({
+      default: "allow",
+      write: { deny: ["*"] },
+      edit: { deny: ["*"] },
+      multiedit: { deny: ["*"] },
+      edit_lines: { deny: ["*"] },
+      insert_lines: { deny: ["*"] },
+    });
+
+    const restricted = await MakiPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      global: true,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: { "*": { "*": "allow" }, write: { "secrets/**": "deny" } },
+      }),
+    });
+    expect(smolToml.parse(restricted.getFileContent())).toEqual({ default: "prompt" });
+  });
+
+  it("should warn when it removes a write tool's deny = ['*']", async () => {
+    const logger = createMockLogger();
+    await writeFileContent(join(testDir, ".maki", "permissions.toml"), '[write]\ndeny = ["*"]\n');
+    const permissions = await MakiPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      logger,
+      rulesyncPermissions: rulesyncPermissionsFrom({ permission: { "*": { "*": "ask" } } }),
+    });
+    expect(smolToml.parse(permissions.getFileContent())).toEqual({ default: "prompt" });
+    expect(logger.warn.mock.calls.map(([m]) => String(m)).join("\n")).toContain(
+      'removing deny = ["*"] from [write]',
+    );
+  });
+
   it("should keep tables rulesync does not manage and stay stable across regenerations", async () => {
     const filePath = join(testDir, ".maki", "permissions.toml");
     await writeFileContent(

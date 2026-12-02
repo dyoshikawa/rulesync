@@ -70,6 +70,9 @@ const MAKI_WRITE_TOOL_SECTIONS: readonly string[] = [
   "insert_lines",
 ];
 
+/** Canonical categories whose catch-all `deny` maps to the write tools' `deny = ["*"]`. */
+const WRITE_CATEGORIES: ReadonlySet<string> = new Set(["edit", "write"]);
+
 /** Maki's MCP tool names (`^[a-zA-Z0-9_-]{1,64}$`). */
 const MAKI_MCP_TOOL_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -119,8 +122,25 @@ type MakiConversion = {
   ownsAllToolsCategory: boolean;
   /** Whether the all-tools category carries a catch-all `deny`. */
   denyAllWrites: boolean;
-  /** Whether the all-tools category carries a pattern-specific `ask` or `deny`. */
-  allToolsRestricted: boolean;
+  /**
+   * Whether a restriction Maki cannot write sits beside the top-level default
+   * (a pattern-specific `ask` / `deny` under `*`, or an `ask` / `deny` in a
+   * category without a Maki table), so a top-level allow must not stand.
+   */
+  restrictedBesideTopLevel: boolean;
+  /** Whether a write-tool `deny = ["*"]` entry is managed (`*`, `edit` or `write` declared). */
+  ownsWriteToolsCatchAll: boolean;
+  /** The canonical config declares `bash`, so rulesync owns the `[bash]` table. */
+  ownsBash: boolean;
+  /** All-tools denies merged into a `[bash]` table rulesync does not own. */
+  bashMergeDeny: string[];
+  /** An all-tools ask covers shell commands in a `[bash]` table rulesync does not own. */
+  bashMergeAsk: boolean;
+  /** The existing file's top-level and per-table defaults, for inherited allows. */
+  existingTopLevelDefault?: string;
+  existingDefaultOf: (key: string) => string | undefined;
+  /** Set when `[bash]` (not owned) must switch an allow default to prompt. */
+  bashMergePrompt: boolean;
   sections: Map<string, MakiSection>;
   mcpServers: Map<string, MakiSection>;
   /** Tables (`bash`, `mcp.<server>`) holding an `ask` Maki cannot write. */
@@ -172,14 +192,23 @@ function applyAllToolsCategory(
       // Not carried: no single Maki table stands for every tool.
       continue;
     }
-    state.allToolsRestricted = true;
+    state.restrictedBesideTopLevel = true;
     if (action === "deny") {
-      pushPattern(sectionOf(state.sections, SHELL_PERMISSION_CATEGORY), "deny", pattern);
+      // A deny under `*` covers shell commands too. Without a canonical `bash`
+      // category the `[bash]` table belongs to the user, so it is merged in.
+      if (state.ownsBash) {
+        pushPattern(sectionOf(state.sections, SHELL_PERMISSION_CATEGORY), "deny", pattern);
+      } else {
+        state.bashMergeDeny.push(pattern);
+      }
     } else {
       // The ask covers shell commands too; the allows it overlaps are
       // withheld, and the `[bash]` default must not auto-approve it.
-      sectionOf(state.sections, SHELL_PERMISSION_CATEGORY);
-      state.tablesWithSkippedAsks.add(SHELL_PERMISSION_CATEGORY);
+      if (state.ownsBash) {
+        state.tablesWithSkippedAsks.add(SHELL_PERMISSION_CATEGORY);
+      } else {
+        state.bashMergeAsk = true;
+      }
       state.skippedAsks.push(`*: ${pattern}`);
     }
   }
@@ -220,8 +249,13 @@ function applyMcpCategory(
   const server = sectionOf(state.mcpServers, parsed.server);
   for (const [pattern, action] of Object.entries(rules)) {
     if (pattern !== CATCH_ALL_PATTERN) {
-      // Maki matches MCP rules by tool name only, never by argument.
+      // Maki matches MCP rules by tool name only, never by argument. An
+      // argument-specific ask or deny still restricts the tool, so the
+      // server's default must not auto-approve it.
       state.skippedMcpRules.push(`${category}: ${pattern}`);
+      if (action !== "allow") {
+        state.tablesWithSkippedAsks.add(`${MAKI_MCP_SECTION_KEY}.${parsed.server}`);
+      }
     } else if (parsed.tool === CATCH_ALL_PATTERN) {
       setDefault({ state, target: server, action, label: `"${category}"` });
     } else if (action === "ask") {
@@ -242,8 +276,11 @@ function applyMcpCategory(
  * name an input of a tool without a table of its own.
  */
 function keepSkippedAsksPrompting(state: MakiConversion): void {
-  if (state.allToolsRestricted && state.topLevelDefault === "allow") {
+  const effectiveTopLevel = (): string | undefined =>
+    state.ownsTopLevelDefault ? state.topLevelDefault : state.existingTopLevelDefault;
+  if (state.restrictedBesideTopLevel && effectiveTopLevel() === "allow") {
     state.topLevelDefault = MAKI_DEFAULT_BY_ACTION.ask;
+    state.ownsTopLevelDefault = true;
     state.downgradedDefaults.push('"*" (top-level default)');
   }
   for (const key of state.tablesWithSkippedAsks) {
@@ -252,11 +289,42 @@ function keepSkippedAsksPrompting(state: MakiConversion): void {
       ? state.mcpServers.get(key.slice(MAKI_MCP_SECTION_KEY.length + 1))
       : state.sections.get(key);
     if (table === undefined) continue;
-    if ((table.default ?? state.topLevelDefault) === "allow") {
+    if ((table.default ?? effectiveTopLevel()) === "allow") {
       table.default = MAKI_DEFAULT_BY_ACTION.ask;
       state.downgradedDefaults.push(`[${key}]`);
     }
   }
+  if (
+    state.bashMergeAsk &&
+    (state.existingDefaultOf(SHELL_PERMISSION_CATEGORY) ?? effectiveTopLevel()) === "allow"
+  ) {
+    state.bashMergePrompt = true;
+    state.downgradedDefaults.push(`[${SHELL_PERMISSION_CATEGORY}]`);
+  }
+}
+
+/**
+ * A category without a Maki table. A catch-all `deny` on `edit` / `write` is
+ * written as the write tools' `deny = ["*"]`; any other `ask` or `deny` there
+ * cannot be written, so it keeps a top-level allow from standing.
+ */
+function applyUnmappedCategory(
+  state: MakiConversion,
+  category: string,
+  rules: Record<string, PermissionAction>,
+): void {
+  const isWriteCategory = WRITE_CATEGORIES.has(category);
+  if (isWriteCategory) state.ownsWriteToolsCatchAll = true;
+  let skipped = false;
+  for (const [pattern, action] of Object.entries(rules)) {
+    if (isWriteCategory && pattern === CATCH_ALL_PATTERN && action === "deny") {
+      state.denyAllWrites = true;
+      continue;
+    }
+    skipped = true;
+    if (action !== "allow") state.restrictedBesideTopLevel = true;
+  }
+  if (skipped) state.skippedCategories.push(category);
 }
 
 function warnAboutSkippedRules(state: MakiConversion, logger?: Logger): void {
@@ -277,7 +345,7 @@ function warnAboutSkippedRules(state: MakiConversion, logger?: Logger): void {
   if (state.denyAllWrites) {
     warnWithFallback(
       logger,
-      `${TOOL_LABEL}: the all-tools "*" deny is also written as deny = ["*"] to ${MAKI_WRITE_TOOL_SECTIONS.join(", ")}, ` +
+      `${TOOL_LABEL}: the catch-all deny is written as deny = ["*"] to ${MAKI_WRITE_TOOL_SECTIONS.join(", ")}, ` +
         "which Maki pre-allows inside the working directory. read, glob and grep bypass Maki's permission manager, " +
         "so they stay allowed; disable the read plugin in init.lua to block them.",
     );
@@ -299,8 +367,9 @@ function warnAboutSkippedRules(state: MakiConversion, logger?: Logger): void {
     warnWithFallback(
       logger,
       `${TOOL_LABEL} permissions cannot express ${state.skippedCategories.length === 1 ? "the category" : "the categories"} ` +
-        `${state.skippedCategories.join(", ")} (only bash, webfetch, websearch, the all-tools "*" default and ` +
-        "mcp__<server>__<tool> are mapped); skipping them.",
+        `${state.skippedCategories.join(", ")} (only bash, webfetch, websearch, mcp__<server>__<tool>, the all-tools "*" ` +
+        'default and a catch-all edit/write deny are mapped); skipping them. Their "ask" and "deny" rules keep a ' +
+        'top-level catch-all allow from being written (it becomes default = "prompt").',
     );
   }
 }
@@ -336,15 +405,19 @@ export function convertToMakiPermissions({
   permission,
   global,
   logger,
+  existingDocument = {},
 }: {
   permission: Permission;
   global: boolean;
   logger?: Logger;
+  /** The current file, whose defaults an unowned table inherits. */
+  existingDocument?: Record<string, unknown>;
 }): {
   topLevelDefault?: string;
   ownsTopLevelDefault: boolean;
-  ownsAllToolsCategory: boolean;
+  ownsWriteToolsCatchAll: boolean;
   denyAllWrites: boolean;
+  bashMerge: { deny: string[]; prompt: boolean };
   sections: Map<string, MakiSection>;
   mcpServers: Map<string, MakiSection>;
 } {
@@ -366,12 +439,29 @@ export function convertToMakiPermissions({
         splitMcpCategory(category)?.tool !== CATCH_ALL_PATTERN),
   });
 
+  const existingTopLevelDefault =
+    typeof existingDocument.default === "string" ? existingDocument.default : undefined;
+  const existingMcp = isRecord(existingDocument[MAKI_MCP_SECTION_KEY])
+    ? existingDocument[MAKI_MCP_SECTION_KEY]
+    : {};
   const state: MakiConversion = {
     global,
     ownsTopLevelDefault: false,
     ownsAllToolsCategory: false,
     denyAllWrites: false,
-    allToolsRestricted: false,
+    restrictedBesideTopLevel: false,
+    ownsWriteToolsCatchAll: false,
+    ownsBash: Object.hasOwn(permission, SHELL_PERMISSION_CATEGORY),
+    bashMergeDeny: [],
+    bashMergeAsk: false,
+    bashMergePrompt: false,
+    existingTopLevelDefault,
+    existingDefaultOf: (key) => {
+      const table = key.startsWith(`${MAKI_MCP_SECTION_KEY}.`)
+        ? existingMcp[key.slice(MAKI_MCP_SECTION_KEY.length + 1)]
+        : existingDocument[key];
+      return isRecord(table) && typeof table.default === "string" ? table.default : undefined;
+    },
     sections: new Map(),
     mcpServers: new Map(),
     tablesWithSkippedAsks: new Set(),
@@ -390,10 +480,11 @@ export function convertToMakiPermissions({
       applyMappedCategory(state, category, rules);
     } else if (category.startsWith(MCP_CATEGORY_PREFIX)) {
       applyMcpCategory(state, category, rules);
-    } else if (Object.keys(rules).length > 0) {
-      state.skippedCategories.push(category);
+    } else {
+      applyUnmappedCategory(state, category, rules);
     }
   }
+  if (state.ownsAllToolsCategory) state.ownsWriteToolsCatchAll = true;
 
   keepSkippedAsksPrompting(state);
   warnAboutSkippedRules(state, logger);
@@ -401,8 +492,9 @@ export function convertToMakiPermissions({
   return {
     topLevelDefault: state.topLevelDefault,
     ownsTopLevelDefault: state.ownsTopLevelDefault,
-    ownsAllToolsCategory: state.ownsAllToolsCategory,
+    ownsWriteToolsCatchAll: state.ownsWriteToolsCatchAll,
     denyAllWrites: state.denyAllWrites,
+    bashMerge: { deny: state.bashMergeDeny, prompt: state.bashMergePrompt },
     sections: state.sections,
     mcpServers: state.mcpServers,
   };
@@ -536,15 +628,21 @@ export function convertFromMakiPermissions({
 function applyWriteToolsDenyAll({
   document,
   denyAllWrites,
+  logger,
 }: {
   document: Record<string, unknown>;
   denyAllWrites: boolean;
+  logger?: Logger;
 }): void {
+  const retracted: string[] = [];
   for (const key of MAKI_WRITE_TOOL_SECTIONS) {
     const table: Record<string, unknown> = isRecord(document[key]) ? { ...document[key] } : {};
     const existingDeny = isStringArray(table.deny)
       ? table.deny.filter((pattern) => pattern !== CATCH_ALL_PATTERN)
       : [];
+    if (!denyAllWrites && isStringArray(table.deny) && table.deny.includes(CATCH_ALL_PATTERN)) {
+      retracted.push(`[${key}]`);
+    }
     const deny = denyAllWrites ? [...existingDeny, CATCH_ALL_PATTERN] : existingDeny;
     if (deny.length > 0) {
       table.deny = deny;
@@ -557,6 +655,38 @@ function applyWriteToolsDenyAll({
       delete document[key];
     }
   }
+  if (retracted.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL}: removing deny = ["*"] from ${retracted.join(", ")}: rulesync manages that entry for a ` +
+        'catch-all "*", "edit" or "write" deny, and none is declared. Declare one to keep the write tools denied.',
+    );
+  }
+}
+
+/**
+ * Merge all-tools rules into a `[bash]` table the canonical config does not
+ * declare: the denies are appended (other entries and keys are kept), and an
+ * allow default is switched to prompt when an all-tools ask covers commands.
+ */
+function mergeIntoUnownedBash({
+  document,
+  deny,
+  prompt,
+}: {
+  document: Record<string, unknown>;
+  deny: string[];
+  prompt: boolean;
+}): void {
+  if (deny.length === 0 && !prompt) return;
+  const table: Record<string, unknown> = isRecord(document[SHELL_PERMISSION_CATEGORY])
+    ? { ...document[SHELL_PERMISSION_CATEGORY] }
+    : {};
+  if (deny.length > 0) {
+    table.deny = uniq([...(isStringArray(table.deny) ? table.deny : []), ...deny]);
+  }
+  if (prompt) table.default = MAKI_DEFAULT_BY_ACTION.ask;
+  document[SHELL_PERMISSION_CATEGORY] = table;
 }
 
 /**
@@ -631,19 +761,22 @@ export class MakiPermissions extends ToolPermissions {
     const {
       topLevelDefault,
       ownsTopLevelDefault,
-      ownsAllToolsCategory,
+      ownsWriteToolsCatchAll,
       denyAllWrites,
+      bashMerge,
       sections,
       mcpServers,
     } = convertToMakiPermissions({
       permission: rulesyncPermissions.getJson().permission,
       global,
       logger,
+      existingDocument: document,
     });
 
-    if (ownsAllToolsCategory) {
-      applyWriteToolsDenyAll({ document, denyAllWrites });
+    if (ownsWriteToolsCatchAll) {
+      applyWriteToolsDenyAll({ document, denyAllWrites, logger });
     }
+    mergeIntoUnownedBash({ document, ...bashMerge });
 
     if (ownsTopLevelDefault) {
       if (topLevelDefault === undefined) {
@@ -652,13 +785,12 @@ export class MakiPermissions extends ToolPermissions {
         document.default = topLevelDefault;
       }
     }
+    // A table that would come out empty is left as it is, so the user's own
+    // entries survive a category whose rules Maki cannot write (such as a
+    // project catch-all allow).
     for (const [key, section] of sections) {
       const table = toTomlSection(section);
-      if (Object.keys(table).length > 0) {
-        document[key] = table;
-      } else {
-        delete document[key];
-      }
+      if (Object.keys(table).length > 0) document[key] = table;
     }
     if (mcpServers.size > 0) {
       const mcp: Record<string, unknown> = isRecord(document[MAKI_MCP_SECTION_KEY])
@@ -666,11 +798,7 @@ export class MakiPermissions extends ToolPermissions {
         : {};
       for (const [server, section] of mcpServers) {
         const table = toTomlSection(section);
-        if (Object.keys(table).length > 0) {
-          mcp[server] = table;
-        } else {
-          delete mcp[server];
-        }
+        if (Object.keys(table).length > 0) mcp[server] = table;
       }
       if (Object.keys(mcp).length > 0) {
         document[MAKI_MCP_SECTION_KEY] = mcp;
