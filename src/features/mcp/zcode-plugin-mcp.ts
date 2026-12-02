@@ -32,7 +32,8 @@ function serversOf(json: Record<string, unknown>): Record<string, unknown> {
  * `mcpServers`). Servers are written in ZCode's native shape — stdio
  * `command`/`args`/`env`, remote `type` (`http` or `sse`)/`url`/`headers` —
  * and a canonical `disabled: true` becomes the plugin loader's
- * `enabled: false`. The bundle is generated in full by rulesync, so the file
+ * `enabled: false`. A server's `isolation` is not written, since ZCode reads it
+ * only for servers from its built-in marketplace. The bundle is generated in full by rulesync, so the file
  * is written whole and may be deleted.
  *
  * @see https://zcode.z.ai/en/docs/plugin
@@ -96,6 +97,9 @@ export class ZcodePluginMcp extends ToolMcp {
       mcpServers: rulesyncMcp.getMcpServers(),
       logger,
       enableKey: ZCODE_PLUGIN_ENABLE_KEY,
+      // ZCode's plugin loader honours `isolation` only for its built-in
+      // marketplace, so a third-party bundle would carry a dead key.
+      emitIsolation: false,
       rawServerOf: (name) => rulesyncMcp.getRawMcpServer(name),
     });
     return new ZcodePluginMcp({
