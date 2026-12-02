@@ -399,6 +399,7 @@ export const hooksProcessorToolTargetTuple = [
   "claudecode",
   "claudecode-plugin",
   "codebuddy",
+  "codebuff",
   "codewhale",
   "codexcli",
   "commandcode",
