@@ -722,12 +722,14 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
     {
       class: OpenhandsHooks,
       meta: {
-        // `.openhands/hooks.json` in the project root only: OpenHands
-        // documents no user-level hooks file and does not search parent
-        // folders. Only command handlers run.
+        // `.openhands/hooks.json` in the project root (no parent-folder
+        // search) and the user-level `~/.openhands/hooks.json`, which the SDK
+        // reads only when the project has no hooks file. Only command
+        // handlers run.
         // https://docs.openhands.dev/openhands/usage/customization/hooks
+        // https://github.com/OpenHands/software-agent-sdk/blob/v1.65.0/openhands-sdk/openhands/sdk/hooks/config.py
         supportsProject: true,
-        supportsGlobal: false,
+        supportsGlobal: true,
         supportsImport: true,
       },
       ...converterCapabilities(OPENHANDS_CONVERTER_CONFIG),

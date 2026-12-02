@@ -1481,6 +1481,16 @@ As this project's AI coding tool, you must follow the additional conventions bel
     this.includeNarrowedSelection =
       rulesyncRules.filter(isTargeted).length < mergedRules.filter(isTargeted).length;
 
+    // The root rule (and a `localRoot` rule, which belongs beside it) reaches
+    // this tool through another target's file, so only non-root rules are
+    // converted and a missing root rule is not reported.
+    if (factory.meta.skipsRootRule) {
+      return rulesyncRules.filter(
+        (rule) =>
+          !rule.getFrontmatter().root && !rule.getFrontmatter().localRoot && isTargeted(rule),
+      );
+    }
+
     const rootRules = rulesyncRules.filter((rule) => rule.getFrontmatter().root);
 
     // Filter roots to those targeting this tool
