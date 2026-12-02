@@ -337,6 +337,7 @@ rulesync.local.jsonc
 **/.omp/AGENTS.md
 **/.omp/rules/
 **/.opencode/memories/
+**/.openhands/skills/rules/
 **/.pi/APPEND_SYSTEM.md
 **/AGENTS.override.md
 **/.qoder/rules/
@@ -472,6 +473,7 @@ rulesync.local.jsonc
 **/.trae/agents/
 **/.vibe/agents/
 **/.openbitfun/agents/
+**/.openhands/agents/
 **/.xum/agents/
 **/.zcode/agents/
 **/.zero/specialists/

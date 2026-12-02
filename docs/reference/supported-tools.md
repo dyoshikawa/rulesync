@@ -31,7 +31,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | OpenCode V1               | opencodev1         | ✅ 🌏 |        | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
 | OpenClaw                  | openclaw           | ✅ 🌏 |        |  🌏 🔧   |          |           | ✅ 🌏  |       |             |        |
 | OpenBitFun                | openbitfun         |       |        |          |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |             |        |
-| OpenHands                 | openhands          |       |        |    🌏    |          |           |        |  ✅   |             |        |
+| OpenHands                 | openhands          |  ✅   |        |    🌏    |          |   ✅ 🌏   |        | ✅ 🌏 |             |        |
 | MiMo Code                 | mimocode           | ✅ 🌏 |        | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
 | GitLab Duo CLI            | gitlabduo          | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |    ✅     | ✅ 🌏  | ✅ 🌏 |     🌏      |   ✅   |
 | bb                        | bb                 | ✅ 🌏 |        |          |          |           | ✅ 🌏  |       |             |        |
@@ -143,12 +143,16 @@ reads the key).
 
 ## OpenHands coverage
 
-The `openhands` target covers the two OpenHands surfaces that are not shared
-with other tools: project hooks (`.openhands/hooks.json`) and global MCP servers
-(`~/.openhands/mcp.json`). OpenHands reads rules from `AGENTS.md` and skills
-from `.agents/skills/`, so use the `agentsmd` and `agentsskills` targets
-alongside it for those; the `openhands` target does not write them again. See
-[File Formats](./file-formats.md) for the hook and MCP details.
+The `openhands` target covers the OpenHands surfaces that are not shared with
+other tools: non-root rules as path-triggered or always-loaded skills
+(`.openhands/skills/rules/`, project only), file-based subagents
+(`.openhands/agents/` and `~/.openhands/agents/`), hooks (`.openhands/hooks.json`
+and the user-level `~/.openhands/hooks.json`, which a project file replaces) and
+global MCP servers (`~/.openhands/mcp.json`). OpenHands reads the root rule from
+`AGENTS.md` and skills from `.agents/skills/`, so use the `agentsmd` and
+`agentsskills` targets alongside it for those; the `openhands` target does not
+write them again. See [File Formats](./file-formats.md) for the rule, subagent,
+hook and MCP details.
 
 ## Deprecation notes
 
