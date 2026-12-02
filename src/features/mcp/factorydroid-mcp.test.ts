@@ -232,6 +232,93 @@ describe("FactorydroidMcp", () => {
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("http/sse"));
       });
 
+      it("should drop oauth and factorydroidOauth on stdio and WebSocket servers with a warning", () => {
+        const logger = createMockLogger();
+
+        const factorydroidMcp = FactorydroidMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: toRulesyncMcp({
+            local: { command: "server", oauth: { callbackPort: 9000 } },
+            socket: {
+              url: "wss://ws.example.com/mcp",
+              oauth: { callbackPort: 9000 },
+              factorydroidOauth: { callbackPort: 9001 },
+            },
+          }),
+          logger,
+        });
+
+        expect(factorydroidMcp.getJson()).toEqual({
+          mcpServers: {
+            local: { command: "server" },
+            socket: { url: "wss://ws.example.com/mcp" },
+          },
+        });
+        expect(logger.warn).toHaveBeenCalledTimes(3);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("dropped `oauth`"));
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("dropped `factorydroidOauth`"),
+        );
+      });
+
+      it("should apply Factory Droid's clientMetadataUrl rules to the canonical oauth", () => {
+        const logger = createMockLogger();
+
+        const factorydroidMcp = FactorydroidMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: toRulesyncMcp({
+            conflicting: {
+              type: "http",
+              url: "https://a.example.com/mcp",
+              oauth: {
+                clientMetadataUrl: "https://auth.example.com/oauth/client-metadata.json",
+                authorizationServerIssuer: "https://auth.example.com",
+                clientId: "x",
+                clientSecret: "s",
+                tokenEndpointAuthMethod: "client_secret_basic",
+              },
+            },
+            publicClient: {
+              type: "http",
+              url: "https://b.example.com/mcp",
+              oauth: {
+                clientMetadataUrl: "https://auth.example.com/oauth/client-metadata.json",
+                tokenEndpointAuthMethod: "none",
+              },
+            },
+          }),
+          logger,
+        });
+
+        expect(factorydroidMcp.getJson()).toEqual({
+          mcpServers: {
+            conflicting: {
+              type: "http",
+              url: "https://a.example.com/mcp",
+              oauth: {
+                clientMetadataUrl: "https://auth.example.com/oauth/client-metadata.json",
+                authorizationServerIssuer: "https://auth.example.com",
+              },
+            },
+            publicClient: {
+              type: "http",
+              url: "https://b.example.com/mcp",
+              oauth: {
+                clientMetadataUrl: "https://auth.example.com/oauth/client-metadata.json",
+                tokenEndpointAuthMethod: "none",
+              },
+            },
+          },
+        });
+        expect(logger.warn).toHaveBeenCalledTimes(2);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("dropped `oauth.clientId` and `oauth.clientSecret`"),
+        );
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("dropped `oauth.tokenEndpointAuthMethod`"),
+        );
+      });
+
       it("should translate the canonical oauth into Factory Droid's shape", () => {
         const logger = createMockLogger();
 
