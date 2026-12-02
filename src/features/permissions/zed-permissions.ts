@@ -316,7 +316,31 @@ function buildZedToolPermissions({
  * Zed's file-edit tools whose `confirm` default does not prompt for files inside
  * the project.
  */
-const ZED_IN_PROJECT_EDIT_TOOLS = ["edit_file", "write_file"] as const;
+const ZED_IN_PROJECT_EDIT_TOOLS: ReadonlySet<string> = new Set(["edit_file", "write_file"]);
+
+/** The `always_confirm` pattern that makes Zed prompt before every file edit. */
+const ZED_CONFIRM_EVERY_FILE_PATTERN = ".*";
+
+const hasConfirmEveryFilePattern = (tool: ZedToolPermission | undefined): boolean =>
+  tool?.always_confirm?.some((entry) => entry.pattern === ZED_CONFIRM_EVERY_FILE_PATTERN) ?? false;
+
+/**
+ * Whether a rulesync-managed `edit_file`/`write_file` entry can carry the
+ * `.*` `always_confirm` entry that turns its `confirm` decision into an actual
+ * prompt for in-project files: the tool's effective default (its own, else the
+ * all-tools one) is `confirm`, and it has no `always_allow` patterns — an
+ * `always_confirm` match outranks `always_allow`, so adding `.*` would silently
+ * turn every allow pattern into a prompt.
+ */
+function canConfirmEveryFile({
+  tool,
+  managedDefault,
+}: {
+  tool: ZedToolPermission;
+  managedDefault: ZedPermissionAction | undefined;
+}): boolean {
+  return (tool.default ?? managedDefault) === "confirm" && (tool.always_allow ?? []).length === 0;
+}
 
 /**
  * Zed's `edit_file` and `write_file` skip the permission prompt for files inside
@@ -324,15 +348,57 @@ const ZED_IN_PROJECT_EDIT_TOOLS = ["edit_file", "write_file"] as const;
  * folders, `.agents/skills/` and paths a symlink places outside the project
  * still prompt (`authorize_file_edit` in `crates/agent/src/tools/tool_permissions.rs`,
  * documented under "File Edits Inside the Project" since zed-industries/zed#67037).
- * A canonical catch-all `ask` on `edit`/`write` — or an all-tools `*` ask those
- * tools fall back to — therefore lets the agent edit in-project files without
- * asking, so say so at generate time rather than implying a prompt.
+ * Zed only prompts for them when an `always_confirm` pattern matches (honored
+ * for in-project files from v1.30 on, stable since v1.30.2).
+ *
+ * So for a rulesync-managed `edit_file`/`write_file` entry whose catch-all
+ * `ask` (its own, or the all-tools one it falls back to) would otherwise never
+ * prompt, append `{ pattern: ".*" }` to its `always_confirm` list — what a
+ * canonical `ask` means. It is skipped when the entry has `always_allow`
+ * patterns (see `canConfirmEveryFile`). A tool with no rulesync-managed entry
+ * gets none: a new entry could not be told apart from a hand-written one on
+ * the next generate. Import drops the entry again (see `toRulesyncPermissions`).
+ */
+function withInProjectEditConfirm({
+  managedDefault,
+  managedTools,
+}: {
+  managedDefault: ZedPermissionAction | undefined;
+  managedTools: Record<string, ZedToolPermission>;
+}): Record<string, ZedToolPermission> {
+  return Object.fromEntries(
+    Object.entries(managedTools).map(([toolName, tool]) => {
+      if (
+        !ZED_IN_PROJECT_EDIT_TOOLS.has(toolName) ||
+        hasConfirmEveryFilePattern(tool) ||
+        !canConfirmEveryFile({ tool, managedDefault })
+      ) {
+        return [toolName, tool];
+      }
+      return [
+        toolName,
+        {
+          ...tool,
+          always_confirm: [
+            ...(tool.always_confirm ?? []),
+            { pattern: ZED_CONFIRM_EVERY_FILE_PATTERN, case_sensitive: false },
+          ],
+        },
+      ];
+    }),
+  );
+}
+
+/**
+ * Warn about an `edit_file`/`write_file` decision that still comes out as a
+ * `confirm` default with no `.*` `always_confirm` entry after
+ * `withInProjectEditConfirm` — one with `always_allow` patterns, or one with no
+ * rulesync-managed entry that falls back to the all-tools `ask`. Zed edits
+ * in-project files for those without asking.
  *
  * The check runs on the merged `tools` result: a tool whose entry is a
  * preserved, hand-written one (not managed by rulesync) is skipped, since its
- * decision is the user's own. Only the literal `.*` ask pattern counts as
- * "prompt for every file" and silences the warning; any narrower pattern still
- * leaves other in-project files unprompted, so the warning stays.
+ * decision is the user's own.
  */
 function warnInProjectEditConfirm({
   managedDefault,
@@ -345,11 +411,11 @@ function warnInProjectEditConfirm({
   preservedToolNames: ReadonlySet<string>;
   logger?: { warn: (message: string) => void };
 }): void {
-  const confirmTools = ZED_IN_PROJECT_EDIT_TOOLS.filter(
+  const confirmTools = [...ZED_IN_PROJECT_EDIT_TOOLS].filter(
     (tool) =>
       !preservedToolNames.has(tool) &&
       (managedTools[tool]?.default ?? managedDefault) === "confirm" &&
-      !managedTools[tool]?.always_confirm?.some((entry) => entry.pattern === ".*"),
+      !hasConfirmEveryFilePattern(managedTools[tool]),
   );
   if (confirmTools.length === 0) return;
 
@@ -357,12 +423,55 @@ function warnInProjectEditConfirm({
     `Zed permissions: the catch-all "ask" for ${confirmTools.map((tool) => `"${tool}"`).join(" and ")} ` +
       `becomes Zed's "confirm" default, which does not prompt for edits to files inside the project ` +
       `(only Zed settings folders, ".agents/skills/" and files outside the project still prompt). ` +
-      `To be asked before in-project edits, add the "ask" pattern ".*" to the category (only that exact ` +
-      `pattern silences this warning; an "always_confirm" match outranks "always_allow" patterns). Zed ` +
-      `honors such patterns for in-project files from v1.30 on. Canonical patterns are shared by every ` +
-      `target: in glob-matching targets (such as Claude Code's "Edit(.*)") ".*" matches dotfiles only, so ` +
-      `there it adds an extra "ask" for those files and loosens nothing.`,
+      `Rulesync adds the "always_confirm" pattern ".*" that restores the prompt only to a tool that has ` +
+      `its own category and no "allow" patterns, because an "always_confirm" match outranks ` +
+      `"always_allow". To be asked before in-project edits here, give the category a catch-all "ask" ` +
+      `without "allow" patterns, or add the "ask" pattern ".*" yourself (it overrides the category's ` +
+      `"allow" patterns). Zed honors such patterns for in-project files from v1.30 on. Canonical ` +
+      `patterns are shared by every target: in glob-matching targets (such as Claude Code's "Edit(.*)") ` +
+      `".*" matches dotfiles only, so there it adds an extra "ask" for those files and loosens nothing.`,
   );
+}
+
+/**
+ * The canonical rules one Zed `tools.<tool>` entry imports as: the per-tool
+ * `default` is the category's `*` rule, and each pattern list maps onto its
+ * action.
+ *
+ * The `.*` entry generate adds to an `edit_file`/`write_file` whose catch-all
+ * `ask` would otherwise never prompt in the project (see
+ * `withInProjectEditConfirm`) is folded back into that `ask`, so a round-trip
+ * does not grow a `.*` rule that every other target reads.
+ */
+function toCanonicalToolRules({
+  zedToolName,
+  toolPermission,
+  globalDefault,
+}: {
+  zedToolName: string;
+  toolPermission: ZedToolPermission;
+  globalDefault: ZedPermissionAction | undefined;
+}): Record<string, PermissionAction> {
+  const rules: Record<string, PermissionAction> = {};
+  if (toolPermission.default !== undefined) {
+    rules["*"] = ZED_TO_CANONICAL_ACTION[toolPermission.default];
+  }
+  for (const entry of toolPermission.always_allow ?? []) {
+    rules[entry.pattern] = "allow";
+  }
+  for (const entry of toolPermission.always_deny ?? []) {
+    rules[entry.pattern] = "deny";
+  }
+  const dropConfirmEveryFile =
+    ZED_IN_PROJECT_EDIT_TOOLS.has(zedToolName) &&
+    canConfirmEveryFile({ tool: toolPermission, managedDefault: globalDefault });
+  for (const entry of toolPermission.always_confirm ?? []) {
+    if (dropConfirmEveryFile && entry.pattern === ZED_CONFIRM_EVERY_FILE_PATTERN) {
+      continue;
+    }
+    rules[entry.pattern] = "ask";
+  }
+  return rules;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -563,8 +672,13 @@ export class ZedPermissions extends ToolPermissions {
     const toolPermissions = asRecord(agent.tool_permissions);
     const existingTools = asRecord(toolPermissions.tools);
 
-    const { managedDefault, managedTools, excludedCategories, inertMcpCategories } =
-      buildZedToolPermissions({ permission: honorAllToolsOnBash(config.permission), logger });
+    const {
+      managedDefault,
+      managedTools: builtTools,
+      excludedCategories,
+      inertMcpCategories,
+    } = buildZedToolPermissions({ permission: honorAllToolsOnBash(config.permission), logger });
+    const managedTools = withInProjectEditConfirm({ managedDefault, managedTools: builtTools });
 
     if (excludedCategories.length > 0) {
       logger?.warn(
@@ -692,18 +806,9 @@ export class ZedPermissions extends ToolPermissions {
         }
         continue;
       }
-      const category = toCanonicalToolName(zedToolName);
-      if (toolPermission.default !== undefined) {
-        ensure(category)["*"] = ZED_TO_CANONICAL_ACTION[toolPermission.default];
-      }
-      for (const entry of toolPermission.always_allow ?? []) {
-        ensure(category)[entry.pattern] = "allow";
-      }
-      for (const entry of toolPermission.always_deny ?? []) {
-        ensure(category)[entry.pattern] = "deny";
-      }
-      for (const entry of toolPermission.always_confirm ?? []) {
-        ensure(category)[entry.pattern] = "ask";
+      const rules = toCanonicalToolRules({ zedToolName, toolPermission, globalDefault });
+      if (Object.keys(rules).length > 0) {
+        Object.assign(ensure(toCanonicalToolName(zedToolName)), rules);
       }
     }
 

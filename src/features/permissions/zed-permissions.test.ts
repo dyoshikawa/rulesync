@@ -366,24 +366,104 @@ describe("ZedPermissions", () => {
       expect(json.agent.tool_permissions.tools.write).toBeUndefined();
     });
 
-    it("should warn that a catch-all ask on edit/write does not prompt for in-project files", async () => {
+    it("should add an always_confirm '.*' entry so a catch-all ask on edit/write prompts in the project", async () => {
       const warn = vi.fn();
       const permissions = await ZedPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: createRulesyncPermissions({
-          edit: { "*": "ask" },
+          edit: { "*": "ask", secret: "deny" },
           write: { "*": "ask" },
         }),
         logger: { warn } as unknown as Logger,
       });
 
       const json = JSON.parse(permissions.getFileContent());
-      expect(json.agent.tool_permissions.tools.edit_file.default).toBe("confirm");
-      expect(json.agent.tool_permissions.tools.write_file.default).toBe("confirm");
+      expect(json.agent.tool_permissions.tools.edit_file).toEqual({
+        default: "confirm",
+        always_deny: [{ pattern: "secret", case_sensitive: false }],
+        always_confirm: [{ pattern: ".*", case_sensitive: false }],
+      });
+      expect(json.agent.tool_permissions.tools.write_file).toEqual({
+        default: "confirm",
+        always_confirm: [{ pattern: ".*", case_sensitive: false }],
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("should add the '.*' entry to a managed edit/write entry that falls back to an all-tools ask", async () => {
+      const permissions = await ZedPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({
+          "*": { "*": "ask" },
+          edit: { secret: "deny" },
+        }),
+      });
+
+      const json = JSON.parse(permissions.getFileContent());
+      expect(json.agent.tool_permissions.tools.edit_file.always_confirm).toEqual([
+        { pattern: ".*", case_sensitive: false },
+      ]);
+    });
+
+    it("should not add the '.*' entry to a tool other than edit/write", async () => {
+      const permissions = await ZedPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({ bash: { "*": "ask" } }),
+      });
+
+      const json = JSON.parse(permissions.getFileContent());
+      expect(json.agent.tool_permissions.tools.terminal).toEqual({ default: "confirm" });
+    });
+
+    it("should keep allow patterns working and warn instead of adding '.*' when edit has allow patterns", async () => {
+      const warn = vi.fn();
+      const permissions = await ZedPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({
+          edit: { "*": "ask", "^src/": "allow" },
+        }),
+        logger: { warn } as unknown as Logger,
+      });
+
+      const json = JSON.parse(permissions.getFileContent());
+      expect(json.agent.tool_permissions.tools.edit_file).toEqual({
+        default: "confirm",
+        always_allow: [{ pattern: "^src/", case_sensitive: false }],
+      });
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('"edit_file" and "write_file" becomes Zed\'s "confirm" default'),
+        expect.stringContaining('"ask" for "edit_file" becomes Zed\'s "confirm" default'),
       );
+    });
+
+    it("should keep generate and import stable across two round-trips", async () => {
+      const filePath = join(testDir, ".zed", "settings.json");
+      const config = { edit: { "*": "ask" }, write: { "*": "allow" } };
+      const generateOnce = async (permission: Record<string, Record<string, string>>) => {
+        const generated = await ZedPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: createRulesyncPermissions(permission),
+        });
+        await writeFileContent(filePath, generated.getFileContent());
+        return generated.getFileContent();
+      };
+
+      const first = await generateOnce(config);
+      const imported = JSON.parse(
+        (await ZedPermissions.fromFile({ outputRoot: testDir }))
+          .toRulesyncPermissions()
+          .getFileContent(),
+      );
+      expect(imported.permission).toEqual(config);
+
+      const second = await generateOnce(imported.permission);
+      expect(second).toBe(first);
+      const reimported = JSON.parse(
+        (await ZedPermissions.fromFile({ outputRoot: testDir }))
+          .toRulesyncPermissions()
+          .getFileContent(),
+      );
+      expect(reimported.permission).toEqual(config);
     });
 
     it("should warn when edit/write fall back to an all-tools ask", async () => {
@@ -513,6 +593,30 @@ describe("ZedPermissions", () => {
 
       expect(json.permission.bash).toEqual({ "*": "ask", "git *": "allow", "rm *": "deny" });
       expect(json.permission.read).toEqual({ secret: "ask" });
+    });
+
+    it("should keep a '.*' always_confirm entry on import when edit_file has allow patterns", async () => {
+      await writeFileContent(
+        join(testDir, ".zed", "settings.json"),
+        JSON.stringify({
+          agent: {
+            tool_permissions: {
+              tools: {
+                edit_file: {
+                  default: "confirm",
+                  always_allow: [{ pattern: "^src/", case_sensitive: false }],
+                  always_confirm: [{ pattern: ".*", case_sensitive: false }],
+                },
+              },
+            },
+          },
+        }),
+      );
+
+      const permissions = await ZedPermissions.fromFile({ outputRoot: testDir });
+      const json = JSON.parse(permissions.toRulesyncPermissions().getFileContent());
+
+      expect(json.permission.edit).toEqual({ "*": "ask", "^src/": "allow", ".*": "ask" });
     });
 
     it("should let the enforced default win over a stale tools['*'] entry on import", async () => {
