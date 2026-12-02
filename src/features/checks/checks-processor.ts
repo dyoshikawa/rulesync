@@ -7,6 +7,7 @@ import { CURSOR_BUGBOT_FILE_NAME } from "../../constants/cursor-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { GITLABDUO_MR_REVIEW_INSTRUCTIONS_FILE_NAME } from "../../constants/gitlabduo-paths.js";
 import { KILO_REVIEW_FILE_NAME } from "../../constants/kilo-paths.js";
+import { KIRO_REVIEW_RULES_FILE_NAME } from "../../constants/kiro-paths.js";
 import { QWENCODE_REVIEW_RULES_FILE_NAME } from "../../constants/qwencode-paths.js";
 import { ROVODEV_REVIEW_AGENT_FILE_NAME } from "../../constants/rovodev-paths.js";
 import { CHECKS_FEATURE_SUBDIR } from "../../constants/rulesync-paths.js";
@@ -32,6 +33,7 @@ import { GitlabduoCheck } from "./gitlabduo-check.js";
 import { GooseCheck } from "./goose-check.js";
 import { HermesagentCheck } from "./hermesagent-check.js";
 import { KiloCheck } from "./kilo-check.js";
+import { KiroCheck } from "./kiro-check.js";
 import { QwencodeCheck } from "./qwencode-check.js";
 import { RovodevCheck } from "./rovodev-check.js";
 import { RulesyncCheck } from "./rulesync-check.js";
@@ -204,6 +206,36 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
       // `committedOutput`: the reviewer reads REVIEW.md from the PR/MR base
       // branch, so the derived .gitignore must not ignore it.
       meta: { supportsGlobal: false, filePattern: KILO_REVIEW_FILE_NAME, committedOutput: true },
+    },
+  ],
+  [
+    "kiro-cli",
+    {
+      // Kiro reviewer (Preview) reads one YAML file of enforced rules, so every
+      // check targeting either Kiro target collapses into the repository-root
+      // `REVIEW_RULES.yaml`. Both Kiro targets write that same file.
+      // https://github.com/kirodotdev/kiro-reviewer-action#give-kiro-repository-specific-guidance
+      class: KiroCheck,
+      // `committedOutput`: Kiro reads the file from the merge base, so the
+      // derived .gitignore must not ignore it.
+      meta: {
+        supportsGlobal: false,
+        filePattern: KIRO_REVIEW_RULES_FILE_NAME,
+        committedOutput: true,
+      },
+    },
+  ],
+  [
+    "kiro-ide",
+    {
+      // Same file and adapter as `kiro-cli` above: the IDE and the CLI run the
+      // same Kiro reviewer.
+      class: KiroCheck,
+      meta: {
+        supportsGlobal: false,
+        filePattern: KIRO_REVIEW_RULES_FILE_NAME,
+        committedOutput: true,
+      },
     },
   ],
   [

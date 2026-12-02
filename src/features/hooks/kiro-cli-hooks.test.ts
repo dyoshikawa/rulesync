@@ -134,9 +134,6 @@ describe("KiroCliHooks", () => {
       fileContent: JSON.stringify({
         hooks: {
           stop: [{ type: "prompt", prompt: "Summarize the session" }],
-          // Kiro's standalone triggers have no SessionEnd, so this is filtered
-          // out rather than folded into Stop the way the legacy format did.
-          sessionEnd: [{ command: "echo bye" }],
         },
       }),
     });
@@ -154,6 +151,51 @@ describe("KiroCliHooks", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]?.trigger).toBe("Stop");
     expect(entries[0]?.action).toEqual({ type: "agent", prompt: "Summarize the session" });
+  });
+
+  it("maps sessionEnd and subagentStop to Kiro CLI V3's SessionEnd and SubagentStop triggers", async () => {
+    const rulesyncHooks = new RulesyncHooks({
+      outputRoot: "/mock",
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        hooks: {
+          // A separate trigger, not folded into Stop the way the legacy format did.
+          sessionEnd: [{ command: "echo bye" }],
+          subagentStop: [{ matcher: "reviewer", command: "./check-subagent.sh" }],
+        },
+      }),
+    });
+
+    const hooks = await KiroCliHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: true,
+    });
+
+    const entries = JSON.parse(hooks.getFileContent()).hooks as Array<{
+      trigger: string;
+      matcher?: string;
+      action: { type: string; command?: string };
+    }>;
+    expect(entries.map((entry) => entry.trigger)).toEqual(["SessionEnd", "SubagentStop"]);
+    expect(entries[0]?.matcher).toBeUndefined();
+    expect(entries[1]?.matcher).toBe("reviewer");
+    expect(entries[1]?.action).toEqual({ type: "command", command: "./check-subagent.sh" });
+
+    // Import maps both triggers back to the canonical events.
+    await writeFileContent(
+      join(testDir, ".kiro", "hooks", "rulesync.json"),
+      hooks.getFileContent(),
+    );
+    const imported = JSON.parse(
+      (await KiroCliHooks.fromFile({ outputRoot: testDir })).toRulesyncHooks().getFileContent(),
+    );
+    expect(imported.hooks.sessionEnd[0].command).toBe("echo bye");
+    expect(imported.hooks.subagentStop[0]).toMatchObject({
+      matcher: "reviewer",
+      command: "./check-subagent.sh",
+    });
   });
 
   it("keeps its own class identity through forDeletion", () => {

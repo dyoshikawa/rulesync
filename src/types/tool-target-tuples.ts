@@ -519,6 +519,8 @@ export const checksProcessorToolTargetTuple = [
   "goose",
   "hermesagent",
   "kilo",
+  "kiro-cli",
+  "kiro-ide",
   "qwencode",
   "rovodev",
   "takt",

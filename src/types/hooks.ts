@@ -2415,11 +2415,15 @@ export const KIRO_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecor
  */
 export const CANONICAL_TO_KIRO_IDE_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
+  // CLI V3 only; see the note on KIRO_IDE_HOOK_EVENTS.
+  sessionEnd: "SessionEnd",
   beforeSubmitPrompt: "UserPromptSubmit",
   preToolUse: "PreToolUse",
   postToolUse: "PostToolUse",
   permissionRequest: "PermissionRequest",
   stop: "Stop",
+  // CLI V3 only (3.6.0+); the matcher is a regex on the subagent's agent name.
+  subagentStop: "SubagentStop",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
@@ -2428,14 +2432,25 @@ export const CANONICAL_TO_KIRO_IDE_EVENT_NAMES: Record<string, string> = {
  *
  * Kiro exposes PascalCase triggers. rulesync maps the canonical lifecycle
  * events that have a clean 1:1 equivalent: `SessionStart`, `Stop`,
- * `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, and `PermissionRequest`
+ * `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`
  * (Kiro IDE 1.4.236+ and CLI V3 3.4.0+; it takes a Pre Tool Use–style tool
- * matcher). Kiro also documents
+ * matcher), and the two CLI V3-only triggers `SessionEnd` and `SubagentStop`
+ * (CLI 3.6.0+; its matcher is a regex on the subagent's agent name).
+ *
+ * The CLI-only triggers are in this one shared list rather than in a
+ * `kiro-cli`-only one on purpose: `kiro-cli` and `kiro-ide` write the very same
+ * `.kiro/hooks/rulesync.json`, so a per-target event list would make that
+ * file's content depend on which target was generated last. Kiro IDE is
+ * expected not to fire a CLI-only trigger (the docs mark them unsupported in
+ * the IDE but do not say how it treats such an entry, so that is unverified) —
+ * the same way the IDE-only triggers below already sat in the shared file
+ * before CLI V3 adopted them.
+ *
+ * Kiro also documents
  * file-event (`PostFileCreate`/`PostFileSave`/`PostFileDelete`) and spec-task
  * (`PreTaskExec`/`PostTaskExec`) triggers that have no canonical equivalent;
  * those can still be emitted verbatim via the shared `kiro` override block
- * (unknown event keys pass through unchanged). There is no `SessionEnd`
- * trigger, so the canonical `sessionEnd` has no home here.
+ * (unknown event keys pass through unchanged).
  * @see https://kiro.dev/docs/hooks/types/
  */
 export const KIRO_IDE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
