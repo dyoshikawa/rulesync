@@ -520,7 +520,9 @@ export class Config {
   private readonly simulateCommands: boolean;
   private readonly simulateSubagents: boolean;
   private readonly simulateSkills: boolean;
-  private readonly preserveUnownedHooks: boolean;
+  // `undefined` when the config file does not set it, so a target whose
+  // hooks file is user-managed (Codebuff) can preserve by default.
+  private readonly preserveUnownedHooks: boolean | undefined;
   private readonly preserveUnmanagedRuleContent: boolean;
   private readonly preserveUnownedSkills: boolean;
   private readonly preserveUnownedMcpServers: boolean;
@@ -635,7 +637,7 @@ export class Config {
     this.simulateCommands = simulateCommands ?? false;
     this.simulateSubagents = simulateSubagents ?? false;
     this.simulateSkills = simulateSkills ?? false;
-    this.preserveUnownedHooks = preserveUnownedHooks ?? false;
+    this.preserveUnownedHooks = preserveUnownedHooks;
     // `=== true` rather than `?? false` keeps the constructor under the complexity limit.
     this.preserveUnmanagedRuleContent = preserveUnmanagedRuleContent === true;
     // `=== true` rather than `?? false`: same result, and it keeps the
@@ -1069,7 +1071,12 @@ export class Config {
     return this.simulateCommands;
   }
 
-  public getPreserveUnownedHooks(): boolean {
+  /**
+   * `preserveUnownedHooks` as the config file sets it, or `undefined` when it
+   * does not: the hooks processor then applies each target's default (off
+   * everywhere except Codebuff's user-managed `~/.agents/hooks.json`).
+   */
+  public getPreserveUnownedHooks(): boolean | undefined {
     return this.preserveUnownedHooks;
   }
 

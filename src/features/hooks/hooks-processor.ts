@@ -75,6 +75,7 @@ import { ClaudecodeHooks } from "./claudecode-hooks.js";
 import { ClaudecodePluginHooks } from "./claudecode-plugin-hooks.js";
 import { ClineHooks } from "./cline-hooks.js";
 import { CodebuddyHooks } from "./codebuddy-hooks.js";
+import { CodebuffHooks } from "./codebuff-hooks.js";
 import { CodewhaleHooks } from "./codewhale-hooks.js";
 import { CODEXCLI_CONVERTER_CONFIG, CodexcliHooks } from "./codexcli-hooks.js";
 import { COMMANDCODE_CONVERTER_CONFIG, CommandcodeHooks } from "./commandcode-hooks.js";
@@ -140,6 +141,11 @@ type ToolHooksFactory = {
     ): ToolHooks | Promise<ToolHooks>;
     fromFile(params: ToolHooksFromFileParams): Promise<ToolHooks>;
     forDeletion(params: ToolHooksForDeletionParams): ToolHooks;
+    /**
+     * Whether unowned handlers are kept when `preserveUnownedHooks` is unset.
+     * Every real class inherits it from `ToolHooks`; optional for test stand-ins.
+     */
+    preservesUnownedByDefault?: () => boolean;
     getSettablePaths(options?: { global?: boolean }): {
       relativeDirPath: string;
       relativeFilePath: string;
@@ -483,6 +489,9 @@ function qoderHooksFactory(hooksClass: typeof QoderHooks): ToolHooksFactory {
       "permissionRequest",
       "permissionDenied",
       "setup",
+      // The matcher is the destination model of an explicit model switch.
+      "preModelSwitch",
+      "postModelSwitch",
     ],
   };
 }
@@ -632,6 +641,26 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       ...converterCapabilities(CodebuddyHooks.getConverterConfig()),
       supportsMatcher: true,
       matcherEvents: CODEBUDDY_MATCHER_HOOK_EVENTS,
+    },
+  ],
+  [
+    "codebuff",
+    {
+      class: CodebuffHooks,
+      meta: {
+        // Freebuff Desktop runs the user hooks file `~/.agents/hooks.json`
+        // (Claude Code's format); there is no project-level hooks file, and the
+        // Freebuff CLI does not run hooks.
+        // https://github.com/CodebuffAI/freebuff/blob/9cd8afdd0c21c74e639250d0299247435e314eba/common/src/desktop-cloud/hooks.ts
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsImport: true,
+      },
+      ...converterCapabilities(CodebuffHooks.getConverterConfig()),
+      supportsMatcher: true,
+      // The adapter only emits PreToolUse / PostToolUse; other override-block
+      // keys are dropped, so report them.
+      dropsUnknownOverrideEvents: true,
     },
   ],
   [
@@ -1534,7 +1563,7 @@ export class HooksProcessor extends FeatureProcessor {
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }
-  private readonly preserveUnownedHooks: boolean;
+  private readonly preserveUnownedHooks: boolean | undefined;
 
   constructor({
     outputRoot = process.cwd(),
@@ -1542,7 +1571,7 @@ export class HooksProcessor extends FeatureProcessor {
     toolTarget,
     global = false,
     dryRun = false,
-    preserveUnownedHooks = false,
+    preserveUnownedHooks,
     logger,
   }: {
     outputRoot?: string;
@@ -1747,7 +1776,7 @@ export class HooksProcessor extends FeatureProcessor {
         : this.withoutConditionalHooks({ rulesyncHooks, overrideKey }),
       validate: true,
       global: this.global,
-      preserveUnowned: this.preserveUnownedHooks,
+      preserveUnowned: this.resolvePreserveUnowned(factory),
       // The converter is shared by every target, so its warnings say what is
       // wrong but not which file is being written. Every other warning here
       // names the tool, and one generate run walks all of them.
@@ -1764,6 +1793,14 @@ export class HooksProcessor extends FeatureProcessor {
     result.push(...auxiliaryFiles);
 
     return result;
+  }
+
+  /**
+   * `preserveUnownedHooks` for this target: the config file's value when it
+   * sets one, otherwise the target's own default (on only for Codebuff).
+   */
+  private resolvePreserveUnowned(factory: ToolHooksFactory): boolean {
+    return this.preserveUnownedHooks ?? factory.class.preservesUnownedByDefault?.() ?? false;
   }
 
   /**

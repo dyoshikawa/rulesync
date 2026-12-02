@@ -1431,6 +1431,58 @@ describe("E2E: mcp (global mode)", () => {
     expect(await readFileContent(configTomlPath)).toBe(first);
   });
 
+  it("should keep Codebuff MCP servers added by Freebuff's /import with preserveUnownedMcpServers (global)", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const mcpJsonPath = join(homeDir, ".agents", "mcp.json");
+    const importedServer = {
+      type: "stdio",
+      command: "npx",
+      env: { TOKEN: "freebuff-keychain:0b5c7c1e-1111-4222-8333-944455556666" },
+    };
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedMcpServers: true }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { context7: { command: "npx", args: ["context7"] } } }),
+    );
+    await writeFileContent(
+      mcpJsonPath,
+      JSON.stringify({ mcpServers: { "imported-x": importedServer } }),
+    );
+
+    const run = (options: { deleteFiles?: boolean; check?: boolean } = {}) =>
+      runGenerate({
+        target: "codebuff",
+        features: "mcp",
+        global: true,
+        ...options,
+        // Overrides the runner's `NODE_ENV=test`, which silences the CLI output.
+        env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+      });
+
+    await run();
+    const first = await readFileContent(mcpJsonPath);
+    expect(JSON.parse(first)).toEqual({
+      mcpServers: {
+        "imported-x": importedServer,
+        context7: { type: "stdio", command: "npx", args: ["context7"] },
+      },
+    });
+
+    const { stdout } = await run({ check: true });
+    expect(stdout).toContain("All files are up to date.");
+
+    await run();
+    expect(await readFileContent(mcpJsonPath)).toBe(first);
+    await run({ deleteFiles: true });
+    await run({ deleteFiles: true });
+    expect(await readFileContent(mcpJsonPath)).toBe(first);
+  });
+
   it("should generate and import the Kimi Code global MCP [mcp] defaults", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
