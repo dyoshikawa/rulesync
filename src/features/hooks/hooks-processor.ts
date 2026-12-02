@@ -219,6 +219,13 @@ type ToolHooksFactory = {
    * every call its matcher selects.
    */
   supportsPerHookIf?: boolean;
+  /**
+   * Whether the target forwards the matcher-entry `when` condition (JetBrains
+   * Junie). Every other target skips a definition carrying one (with a
+   * warning) instead of emitting it unconditionally, because without `when`
+   * the hook would run in every session rather than only where it matches.
+   */
+  supportsPerHookWhen?: boolean;
 };
 
 /**
@@ -432,7 +439,11 @@ function converterCapabilities(
   config: ToolHooksConverterConfig,
 ): Pick<
   ToolHooksFactory,
-  "supportedEvents" | "supportedHookTypes" | "supportsPerHookEnabled" | "supportsPerHookIf"
+  | "supportedEvents"
+  | "supportedHookTypes"
+  | "supportsPerHookEnabled"
+  | "supportsPerHookIf"
+  | "supportsPerHookWhen"
 > {
   if (!config.supportedHookTypes) {
     throw new Error("Hooks converter config must declare its supportedHookTypes");
@@ -443,11 +454,15 @@ function converterCapabilities(
   const passesThroughIf =
     (config.stringPassthroughFields ?? []).some((field) => field.canonical === "if") &&
     !(config.skippedWhenFields ?? []).includes("if");
+  const passesThroughWhen = (config.groupPassthroughFields ?? []).some(
+    (field) => field.canonical === "when",
+  );
   return {
     supportedEvents: config.supportedEvents,
     supportedHookTypes: [...config.supportedHookTypes],
     ...(passesThroughEnabled ? { supportsPerHookEnabled: true } : {}),
     ...(passesThroughIf ? { supportsPerHookIf: true } : {}),
+    ...(passesThroughWhen ? { supportsPerHookWhen: true } : {}),
   };
 }
 
@@ -724,12 +739,14 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
     {
       class: OpenhandsHooks,
       meta: {
-        // `.openhands/hooks.json` in the project root only: OpenHands
-        // documents no user-level hooks file and does not search parent
-        // folders. Only command handlers run.
+        // `.openhands/hooks.json` in the project root (no parent-folder
+        // search) and the user-level `~/.openhands/hooks.json`, which the SDK
+        // reads only when the project has no hooks file. Only command
+        // handlers run.
         // https://docs.openhands.dev/openhands/usage/customization/hooks
+        // https://github.com/OpenHands/software-agent-sdk/blob/v1.65.0/openhands-sdk/openhands/sdk/hooks/config.py
         supportsProject: true,
-        supportsGlobal: false,
+        supportsGlobal: true,
         supportsImport: true,
       },
       ...converterCapabilities(OPENHANDS_CONVERTER_CONFIG),
@@ -1556,7 +1573,11 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
 // The targets whose hooks format carries a per-hook field, named in the
 // dropped-field warnings so the list cannot drift from the factories.
 function targetsSupporting(
-  capability: "supportsPerHookEnabled" | "supportsPerHookConfirm" | "supportsPerHookIf",
+  capability:
+    | "supportsPerHookEnabled"
+    | "supportsPerHookConfirm"
+    | "supportsPerHookIf"
+    | "supportsPerHookWhen",
 ): string {
   return [...toolHooksFactories.entries()]
     .filter(([, f]) => f[capability])
@@ -1795,9 +1816,7 @@ export class HooksProcessor extends FeatureProcessor {
 
     const toolHooks = await factory.class.fromRulesyncHooks({
       outputRoot: this.outputRoot,
-      rulesyncHooks: factory.supportsPerHookIf
-        ? rulesyncHooks
-        : this.withoutConditionalHooks({ rulesyncHooks, overrideKey }),
+      rulesyncHooks: this.withoutUnsupportedConditionHooks({ factory, rulesyncHooks, overrideKey }),
       validate: true,
       global: this.global,
       preserveUnowned: this.resolvePreserveUnowned(factory),
@@ -1820,6 +1839,50 @@ export class HooksProcessor extends FeatureProcessor {
   }
 
   /**
+   * Drops the definitions carrying a condition this target cannot express:
+   * the per-hook `if` (unless `supportsPerHookIf`) and the matcher-entry
+   * `when` (unless `supportsPerHookWhen`).
+   */
+  private withoutUnsupportedConditionHooks(params: {
+    factory: ToolHooksFactory;
+    rulesyncHooks: RulesyncHooks;
+    overrideKey: string;
+  }): RulesyncHooks {
+    const { factory, overrideKey } = params;
+    let { rulesyncHooks } = params;
+    if (!factory.supportsPerHookIf) {
+      rulesyncHooks = this.withoutConditionalHooks({ rulesyncHooks, overrideKey });
+    }
+    if (!factory.supportsPerHookWhen) {
+      rulesyncHooks = this.withoutWhenConditionHooks({ rulesyncHooks, overrideKey });
+    }
+    return rulesyncHooks;
+  }
+
+  /**
+   * Returns the hooks source without the definitions that carry a
+   * matcher-entry `when` condition, warning about each one. Used for targets
+   * that cannot express `when` (every target but JetBrains Junie): emitting
+   * such a hook without its condition would make it run in every session, so
+   * a permission-granting hook scoped by `when` would approve far more than
+   * its author meant.
+   */
+  private withoutWhenConditionHooks(params: {
+    rulesyncHooks: RulesyncHooks;
+    overrideKey: string;
+  }): RulesyncHooks {
+    return this.withoutHooksMatching({
+      ...params,
+      describe: (def) => {
+        const condition = isPlainObject(def) ? def.when : undefined;
+        return isPlainObject(condition) ? quoteValueForWarning(condition) : undefined;
+      },
+      message: (skipped) =>
+        `Skipped hook(s) with a "when" condition for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookWhen")} hooks formats support it, and without it the hook would run in every session): ${skipped.join(", ")}`,
+    });
+  }
+
+  /**
    * `preserveUnownedHooks` for this target: the config file's value when it
    * sets one, otherwise the target's own default (on only for Codebuff).
    */
@@ -1838,7 +1901,30 @@ export class HooksProcessor extends FeatureProcessor {
     rulesyncHooks: RulesyncHooks;
     overrideKey: string;
   }): RulesyncHooks {
-    const { rulesyncHooks, overrideKey } = params;
+    return this.withoutHooksMatching({
+      ...params,
+      describe: (def) => {
+        const condition = isPlainObject(def) ? def.if : undefined;
+        if (typeof condition !== "string" || condition.trim() === "") return undefined;
+        return quoteValueForWarning(condition);
+      },
+      message: (skipped) =>
+        `Skipped hook(s) with an "if" condition for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookIf")} hooks formats support it, and without it the hook would run on every call its matcher selects): ${skipped.join(", ")}`,
+    });
+  }
+
+  /**
+   * Returns the hooks source without the definitions `describe` returns a
+   * description for (shared and override blocks alike), logging `message`
+   * once with every skipped `event (description)`.
+   */
+  private withoutHooksMatching(params: {
+    rulesyncHooks: RulesyncHooks;
+    overrideKey: string;
+    describe: (def: unknown) => string | undefined;
+    message: (skipped: string[]) => string;
+  }): RulesyncHooks {
+    const { rulesyncHooks, overrideKey, describe, message } = params;
     const config = rulesyncHooks.getJson();
     const skipped: string[] = [];
     const filterHooks = (hooks: unknown): unknown => {
@@ -1850,9 +1936,9 @@ export class HooksProcessor extends FeatureProcessor {
           continue;
         }
         filtered[event] = defs.filter((def: unknown) => {
-          const condition = isPlainObject(def) ? def.if : undefined;
-          if (typeof condition !== "string" || condition.trim() === "") return true;
-          skipped.push(`${event} (${quoteValueForWarning(condition)})`);
+          const description = describe(def);
+          if (description === undefined) return true;
+          skipped.push(`${event} (${description})`);
           return false;
         });
       }
@@ -1869,9 +1955,7 @@ export class HooksProcessor extends FeatureProcessor {
     }
     if (skipped.length === 0) return rulesyncHooks;
 
-    this.logger.warn(
-      `Skipped hook(s) with an "if" condition for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookIf")} hooks formats support it, and without it the hook would run on every call its matcher selects): ${skipped.join(", ")}`,
-    );
+    this.logger.warn(message(skipped));
     return new RulesyncHooks({
       outputRoot: rulesyncHooks.getOutputRoot(),
       relativeDirPath: rulesyncHooks.getRelativeDirPath(),

@@ -1414,6 +1414,7 @@ const hooksGlobalTargets = [
   { target: "claudecode", outputPath: join(".claude", "settings.json") },
   { target: "codexcli", outputPath: join(".codex", "hooks.json") },
   { target: "openbitfun", outputPath: join(openbitfunGlobalConfigDir(), "hooks.json") },
+  { target: "openhands", outputPath: join(".openhands", "hooks.json") },
   { target: "qwencode", outputPath: join(".qwen", "settings.json") },
   {
     target: "goose",
@@ -1625,6 +1626,43 @@ describe("E2E: hooks (global mode)", () => {
     expect(parsed.hooks.PreToolUse).toEqual([
       { matcher: "bash", command: ".rulesync/hooks/audit.sh" },
     ]);
+  });
+
+  // The user-level ~/.openhands/hooks.json is unversioned and may hold hooks
+  // written by hand, so it is neither emptied nor deleted once no OpenHands
+  // hooks remain, even with --delete.
+  it("should keep ~/.openhands/hooks.json once no OpenHands hooks remain", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const hooksPath = join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH);
+    const outputPath = join(homeDir, ".openhands", "hooks.json");
+
+    await writeFileContent(hooksPath, JSON.stringify({ hooks: { stop: [{ command: "echo" }] } }));
+    await runGenerate({
+      target: "openhands",
+      features: "hooks",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    const generated = await readFileContent(outputPath);
+    expect(JSON.parse(generated)).toEqual({
+      stop: [{ hooks: [{ type: "command", command: "echo" }] }],
+    });
+
+    await writeFileContent(
+      hooksPath,
+      JSON.stringify({ hooks: { preCompact: [{ command: "echo" }] } }),
+    );
+    for (let run = 0; run < 2; run++) {
+      await runGenerate({
+        target: "openhands",
+        features: "hooks",
+        global: true,
+        deleteFiles: true,
+        env: { HOME_DIR: homeDir },
+      });
+      expect(await readFileContent(outputPath)).toBe(generated);
+    }
   });
 
   // Covers the global import -> generate round trip, including the `stop` <-> `TurnEnd` mapping.

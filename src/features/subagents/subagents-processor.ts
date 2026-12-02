@@ -79,6 +79,7 @@ import { OmpSubagent } from "./omp-subagent.js";
 import { OpenbitfunSubagent } from "./openbitfun-subagent.js";
 import { OpenCodeSubagent } from "./opencode-subagent.js";
 import { Opencodev1Subagent } from "./opencodev1-subagent.js";
+import { OpenhandsSubagent } from "./openhands-subagent.js";
 import { PoolSubagent } from "./pool-subagent.js";
 import { QoderSubagent } from "./qoder-subagent.js";
 import { QodercnSubagent } from "./qodercn-subagent.js";
@@ -1149,6 +1150,22 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
       // `.openbitfun/agents/` (project) and `<user root>/agents/` (global).
       // https://github.com/openBitFun/OpenBitFun/blob/main/src/crates/execution/agent-runtime/src/custom_agent.rs
       class: OpenbitfunSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: true,
+        filePattern: "*.md",
+      },
+    },
+  ],
+  [
+    "openhands",
+    {
+      // OpenHands file-based agents are Markdown + YAML frontmatter under
+      // `.openhands/agents/` (project) and `~/.openhands/agents/` (global);
+      // the shared `.agents/agents/` is left to the agentsmd/Antigravity output.
+      // https://docs.openhands.dev/sdk/guides/agent-file-based
+      class: OpenhandsSubagent,
       meta: {
         supportsProject: true,
         supportsSimulated: false,

@@ -259,7 +259,7 @@ export type ToolHooksConverterConfig = {
    * puts it back on every definition of that group.
    */
   groupPassthroughFields?: ReadonlyArray<{
-    readonly canonical: "metadata" | "commandRegex" | "loop_limit";
+    readonly canonical: "metadata" | "commandRegex" | "loop_limit" | "id" | "when";
     readonly tool: string;
     /**
      * The value shape the tool documents. Anything else is ignored in both
@@ -1098,7 +1098,8 @@ function importGroupPassthroughFields({
 /**
  * Emit the payload fields specific to a hook type — `url`/`headers`/
  * `allowedEnvVars` for http, `server`/`tool`/`input` for mcp_tool, `model`
- * for prompt/agent. https://code.claude.com/docs/en/hooks
+ * for prompt/agent, `model`/`effort` for Junie's model hooks.
+ * https://code.claude.com/docs/en/hooks
  */
 function emitTypePayloadFields({
   def,
@@ -1117,6 +1118,11 @@ function emitTypePayloadFields({
   }
   if ((hookType === "prompt" || hookType === "agent") && converterConfig.emitsPromptModel) {
     return compact({ model: def.model });
+  }
+  if (hookType === "model") {
+    // Only reachable for a tool that lists `model` in `supportedHookTypes`
+    // (JetBrains Junie). https://junie.jetbrains.com/docs/junie-cli-hooks.html
+    return compact({ model: def.model, effort: def.effort });
   }
   return {};
 }
@@ -1444,9 +1450,23 @@ function describeExportSkipReason({
   if (eventTypes !== undefined && isSkippedOnEvent({ hookType, eventName, converterConfig })) {
     return (
       `Skipping a "${eventName}" ${hookType} hook ` +
-      `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt)}): ` +
+      `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}): ` +
       `this tool does not run ${hookType} hooks on this event ` +
       `(supported types: ${[...eventTypes].join(", ")}).`
+    );
+  }
+  const carriesWhen =
+    isPlainObject(def.when) &&
+    !(converterConfig.groupPassthroughFields ?? []).some(({ canonical }) => canonical === "when");
+  if (carriesWhen) {
+    // `when` restricts when a hook runs (JetBrains Junie's matcher-entry
+    // condition); emitting the hook without it would make it run in every
+    // session.
+    return (
+      `Skipping a "${eventName}" ${hookType} hook ` +
+      `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}): ` +
+      `this tool does not support its "when" condition (${quoteValueForWarning(def.when)}), ` +
+      `and without it the hook would run in every session.`
     );
   }
   const field = converterConfig.skippedWhenFields?.find((name) => isNonEmptyString(def[name]));
@@ -1491,7 +1511,7 @@ function isEmittableDefinition({
     // Only reachable for a fail-closed event (see `isSkippedOnEvent`).
     warn?.(
       `Keeping a "${eventName}" ${hookType} hook ` +
-        `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt)}) ` +
+        `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}) ` +
         `although this tool cannot run ${hookType} hooks on this event ` +
         `(supported types: ${[...eventTypes].join(", ")}): it blocks everything the hook ` +
         `matches instead. Use one of the supported types to make the hook a working check.`,
@@ -1868,6 +1888,14 @@ function importTypePayloadFields({
     const model = importCanonicalString({ value: h.model, canonical: "model", warn });
     return model !== undefined ? { model } : {};
   }
+  if (hookType === "model") {
+    const model = importCanonicalString({ value: h.model, canonical: "model", warn });
+    const effort = importCanonicalString({ value: h.effort, canonical: "effort", warn });
+    return {
+      ...(model !== undefined && { model }),
+      ...(effort !== undefined && { effort }),
+    };
+  }
   return {};
 }
 
@@ -2077,6 +2105,9 @@ function definingFields({
   }
   if (hookType === "mcp_tool") {
     fields.push({ field: "server", value: h.server }, { field: "tool", value: h.tool });
+  }
+  if (hookType === "model") {
+    fields.push({ field: "model", value: h.model });
   }
   // `if` narrows when the hook runs, like `matcher`: importing the hook
   // without an unusable condition would make it fire on every call its
