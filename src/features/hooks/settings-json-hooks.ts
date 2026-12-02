@@ -240,7 +240,7 @@ function knownOverrideHooks({
  * or `undefined` when the block states none. The schema keeps every override
  * block loose, so the lookup goes through the record form.
  */
-function overrideHooksOf({
+export function overrideHooksOf({
   config,
   overrideKey,
 }: {
