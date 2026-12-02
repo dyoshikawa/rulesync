@@ -241,14 +241,132 @@ export const COPILOTCLI_DEFAULT_PERMISSION_MODES = ["manual", "assisted", "allow
 export type CopilotcliDefaultPermissionMode = (typeof COPILOTCLI_DEFAULT_PERMISSION_MODES)[number];
 
 /**
- * Tool-scoped override block for the GitHub Copilot CLI.
- * `defaultPermissionMode` writes the user-scope `defaultPermissionMode` key of
- * `~/.copilot/settings.json`; it has no canonical category, and the repository
- * settings file does not accept it.
+ * `sandbox.credentials.envVars` of the Copilot CLI: environment variable names
+ * (never their values) mapped to the non-empty list of HTTPS hosts the sandbox
+ * may inject each value into.
+ *
+ * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
+ */
+export const CopilotcliSandboxCredentialEnvVarsSchema = z.record(
+  z.string(),
+  z.strictObject({
+    injectHosts: z.array(z.string()).check(z.minLength(1)),
+  }),
+);
+
+/**
+ * A whole-field environment variable reference (`${VAR}` or `$VAR`), the only
+ * form a proxy password may be authored in: a literal would be written to
+ * `settings.json` in plain text, and `.rulesync/` is usually committed.
+ */
+export const COPILOTCLI_ENV_VAR_REFERENCE_PATTERN =
+  /^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$/;
+
+/**
+ * `sandbox.userPolicy.network.proxy` of the Copilot CLI: the upstream proxy
+ * sandboxed traffic reaches through the CLI's built-in local proxy. `password`
+ * accepts only an environment variable reference, never a literal secret.
+ */
+export const CopilotcliSandboxProxySchema = z.strictObject({
+  url: z.string(),
+  username: z.optional(z.string()),
+  password: z.optional(
+    z.string().check(
+      z.regex(COPILOTCLI_ENV_VAR_REFERENCE_PATTERN, {
+        message:
+          "must be a whole-field ${VAR} or $VAR environment variable reference; set a literal password through /sandbox",
+      }),
+    ),
+  ),
+});
+
+/**
+ * The user-scope `sandbox` block of `~/.copilot/settings.json`, with the same
+ * nested shape the CLI stores. Only the keys the CLI config-dir reference and
+ * changelog document are accepted: `enumeratePaths` (v1.0.108),
+ * `seatbelt.extraMachLookups` (v1.0.115) and `network.extraCaCertificates`
+ * (v1.0.117) come from the changelog. Managed-only keys
+ * (`sandbox.failIfUnavailable`) are not modeled.
+ *
+ * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
+ * @see https://github.com/github/copilot-cli/blob/main/changelog.md
+ */
+const CopilotcliSandboxSchema = z.strictObject({
+  enabled: z.optional(z.boolean()),
+  allowBypass: z.optional(z.boolean()),
+  auth: z.optional(
+    z.strictObject({
+      git: z.optional(z.boolean()),
+      gh: z.optional(z.boolean()),
+    }),
+  ),
+  credentials: z.optional(
+    z.strictObject({
+      envVars: z.optional(CopilotcliSandboxCredentialEnvVarsSchema),
+    }),
+  ),
+  userPolicy: z.optional(
+    z.strictObject({
+      network: z.optional(
+        z.strictObject({
+          allowOutbound: z.optional(z.boolean()),
+          allowLocalNetwork: z.optional(z.boolean()),
+          proxy: z.optional(CopilotcliSandboxProxySchema),
+          allowedHosts: z.optional(z.array(z.string())),
+          blockedHosts: z.optional(z.array(z.string())),
+          extraCaCertificates: z.optional(z.array(z.string())),
+        }),
+      ),
+      filesystem: z.optional(
+        z.strictObject({
+          readonlyPaths: z.optional(z.array(z.string())),
+          readwritePaths: z.optional(z.array(z.string())),
+          deniedPaths: z.optional(z.array(z.string())),
+          enumeratePaths: z.optional(z.array(z.string())),
+        }),
+      ),
+      seatbelt: z.optional(
+        z.strictObject({
+          keychainAccess: z.optional(z.boolean()),
+          extraMachLookups: z.optional(z.array(z.string())),
+        }),
+      ),
+    }),
+  ),
+});
+export type CopilotcliSandbox = z.infer<typeof CopilotcliSandboxSchema>;
+
+/**
+ * The keys the `copilotcli` override understands. Any other key is accepted by
+ * the loose schema (so a config written for a newer rulesync still loads) but
+ * is reported as ignored on generate.
+ */
+export const COPILOTCLI_PERMISSIONS_OVERRIDE_KEYS = [
+  "permission",
+  "defaultPermissionMode",
+  "sandbox",
+  "disabledSkills",
+  "disabledSubagents",
+] as const;
+
+/**
+ * Tool-scoped override block for the GitHub Copilot CLI. None of these keys has
+ * a canonical category:
+ * - `defaultPermissionMode` writes the user-scope `defaultPermissionMode` key
+ *   of `~/.copilot/settings.json`; the repository settings file does not
+ *   accept it.
+ * - `sandbox` writes the user-scope `sandbox` block of
+ *   `~/.copilot/settings.json`; sandbox settings are not repository-overridable.
+ * - `disabledSkills` writes `disabledSkills` at both scopes (the repository
+ *   list is merged into the user list as a union).
+ * - `disabledSubagents` writes the user-scope `subagents.disabledSubagents`.
  */
 const CopilotcliPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
   defaultPermissionMode: z.optional(z.enum(COPILOTCLI_DEFAULT_PERMISSION_MODES)),
+  sandbox: z.optional(CopilotcliSandboxSchema),
+  disabledSkills: z.optional(z.array(z.string())),
+  disabledSubagents: z.optional(z.array(z.string())),
 });
 
 /**
@@ -264,15 +382,32 @@ export const OMP_APPROVAL_MODES = ["always-ask", "always-ask-cached", "write", "
 export type OmpApprovalMode = (typeof OMP_APPROVAL_MODES)[number];
 
 /**
+ * oh-my-pi's `toolInterceptor` block (v19.4.1+): `enabled` and the `rules`
+ * that catch a tool call before the approval prompt (a regex `pattern` and/or
+ * a judge-model `question`) and redirect the agent with a `message`. Rules are
+ * written verbatim, so every rule shape oh-my-pi accepts (path-scoped wrappers
+ * included) passes through.
+ *
+ * @see https://github.com/can1357/oh-my-pi/blob/v19.4.1/docs/settings.md
+ */
+export const OmpToolInterceptorSchema = z.looseObject({
+  enabled: z.optional(z.boolean()),
+  rules: z.optional(z.array(z.unknown())),
+});
+
+/**
  * Tool-scoped override block for oh-my-pi (`omp`). `approvalMode` writes the
- * `tools.approvalMode` key of `config.yml`, and `restrictedFolders` the
+ * `tools.approvalMode` key of `config.yml`, `restrictedFolders` the
  * `tools.restrictedFolders` list (folders where every action prompts in every
- * approval mode, `yolo` included); neither has a canonical category.
+ * approval mode, `yolo` included), and `toolInterceptor` the top-level
+ * `toolInterceptor` block (rules that redirect the agent with guidance rather
+ * than allow or deny); none has a canonical category.
  */
 const OmpPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
   approvalMode: z.optional(z.enum(OMP_APPROVAL_MODES)),
   restrictedFolders: z.optional(z.array(z.string())),
+  toolInterceptor: z.optional(OmpToolInterceptorSchema),
 });
 export type OmpPermissionsOverride = z.infer<typeof OmpPermissionsOverrideSchema>;
 
@@ -502,10 +637,22 @@ const CommandcodePermissionsOverrideSchema = z.looseObject({
  * only ever authored explicitly here, verbatim in Vibe's tool-name vocabulary,
  * and round-trips through this override on import.
  *
+ * `allowlist_mode` picks the key canonical `allow` patterns are written to.
+ * `"replace"` (the default) writes `allowlist`, which REPLACES the tool's
+ * built-in defaults (Vibe's read-only shell commands such as `cat`, `ls`,
+ * `git status`) and, since Vibe v3.2.0, the `allowlist_extra` additions of the
+ * lower config layers (the user's "Always allow" choices). `"extend"` writes
+ * `allowlist_extra` instead (Vibe v3.2.0+), which adds to them and keeps both;
+ * older Vibe builds ignore that key. In `"extend"` mode an `allowlist` already on
+ * disk is folded into `allowlist_extra`, so the defaults apply again.
+ *
  * @example
  * { "permission": { "bash": { "sensitive_patterns": ["rm *", "sudo *"] } } }
  * @example
  * { "enabled_tools": ["bash", "read_file", "grep"] }
+ * @example
+ * { "allowlist_mode": "extend" }
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.0/vibe/core/config/builder.py
  */
 const VibePermissionsOverrideSchema = z.looseObject({
   permission: z.optional(
@@ -515,6 +662,7 @@ const VibePermissionsOverrideSchema = z.looseObject({
     ),
   ),
   enabled_tools: z.optional(z.array(z.string())),
+  allowlist_mode: z.optional(z.enum(["replace", "extend"])),
 });
 export type VibePermissionsOverride = z.infer<typeof VibePermissionsOverrideSchema>;
 
@@ -537,12 +685,23 @@ export type VibePermissionsOverride = z.infer<typeof VibePermissionsOverrideSche
  * Note: only `approvalMode` and `sandbox` round-trip back on import — other keys
  * authored here reach the global config on generate but are not re-extracted.
  *
+ * `ideAllowlists` is rulesync's own opt-in, never written to the CLI config:
+ * when `true`, the canonical `bash` and MCP allow rules are also written to the
+ * Cursor IDE (Agents Window) allowlists `terminalAllowlist` / `mcpAllowlist` in
+ * `.cursor/permissions.json` (project) or `~/.cursor/permissions.json`
+ * (global). Off by default because a key present there replaces the
+ * corresponding in-app allowlist entirely.
+ *
  * @example
- * { "approvalMode": "auto-review" }
+ * { "approvalMode": "auto-review", "ideAllowlists": true }
  */
 const CursorPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
-  // @see https://cursor.com/docs/cli/reference/configuration
+  // @see https://docs.grok.com/build/agents-window/reference/permissions
+  ideAllowlists: z.optional(z.boolean()),
+  // The legacy Cursor CLI (`cursor-agent`) config keys. The former reference
+  // page (https://cursor.com/docs/cli/reference/configuration) now redirects
+  // to the Grok Build Terminal UI docs.
   approvalMode: z.optional(z.enum(["allowlist", "auto-review", "unrestricted"])),
   // Deliberately NOT an enum: the CLI config reference documents `mode` and
   // `networkAccess` as plain strings without enumerating their accepted values.
@@ -1910,6 +2069,7 @@ export const PermissionsConfigSchema = z.looseObject({
   trae: z.optional(CanonicalPermissionsOverrideSchema),
   zoocode: z.optional(CanonicalPermissionsOverrideSchema),
   deepcode: z.optional(CanonicalPermissionsOverrideSchema),
+  maki: z.optional(CanonicalPermissionsOverrideSchema),
 });
 export type PermissionsConfig = z.infer<typeof PermissionsConfigSchema>;
 

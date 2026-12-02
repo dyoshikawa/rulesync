@@ -79,6 +79,7 @@ import { OmpSubagent } from "./omp-subagent.js";
 import { OpenbitfunSubagent } from "./openbitfun-subagent.js";
 import { OpenCodeSubagent } from "./opencode-subagent.js";
 import { Opencodev1Subagent } from "./opencodev1-subagent.js";
+import { OpenhandsSubagent } from "./openhands-subagent.js";
 import { PoolSubagent } from "./pool-subagent.js";
 import { QoderSubagent } from "./qoder-subagent.js";
 import { QodercnSubagent } from "./qodercn-subagent.js";
@@ -1158,6 +1159,22 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     },
   ],
   [
+    "openhands",
+    {
+      // OpenHands file-based agents are Markdown + YAML frontmatter under
+      // `.openhands/agents/` (project) and `~/.openhands/agents/` (global);
+      // the shared `.agents/agents/` is left to the agentsmd/Antigravity output.
+      // https://docs.openhands.dev/sdk/guides/agent-file-based
+      class: OpenhandsSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: true,
+        filePattern: "*.md",
+      },
+    },
+  ],
+  [
     "xum",
     {
       // Xum agent definitions are native Markdown + YAML frontmatter directly
@@ -1421,6 +1438,7 @@ export class SubagentsProcessor extends FeatureProcessor {
     if (factory.meta.supportsNestedPaths === true) {
       this.warnAboutDuplicateNames(toolSubagents);
     }
+    this.warnAboutDuplicateGeneratedAgentIds(toolSubagents);
     const { maxSubagents } = factory.meta;
     if (maxSubagents !== undefined && toolSubagents.length > maxSubagents) {
       this.logger.warn(
@@ -1450,6 +1468,31 @@ export class SubagentsProcessor extends FeatureProcessor {
       }
       this.logger.warn(
         `Subagents "${claimedPath}" and "${path}" both declare name "${name}" for ${this.toolTarget}, which may load only one of them; rename one to keep both.`,
+      );
+    }
+  }
+
+  /**
+   * Some tools let the frontmatter override the agent ID the file path would
+   * give (OpenCode V2's `name`), so two files can resolve to one ID, e.g.
+   * `code-review.md` with `name: reviewer` next to `reviewer.md`. Both files
+   * are still written; the warning makes the clash visible.
+   */
+  private warnAboutDuplicateGeneratedAgentIds(toolSubagents: readonly ToolSubagent[]): void {
+    const pathsById = new Map<string, string>();
+    for (const toolSubagent of toolSubagents) {
+      const id = toolSubagent.getGeneratedAgentId?.();
+      if (id === undefined) {
+        continue;
+      }
+      const path = toolSubagent.getRelativeFilePath();
+      const claimedPath = pathsById.get(id);
+      if (claimedPath === undefined) {
+        pathsById.set(id, path);
+        continue;
+      }
+      this.logger.warn(
+        `Subagents "${claimedPath}" and "${path}" both resolve to agent ID "${id}" for ${this.toolTarget}, which loads only one of them; rename one or change its \`name\` to keep both.`,
       );
     }
   }

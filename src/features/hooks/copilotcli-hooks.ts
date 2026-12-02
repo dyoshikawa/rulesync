@@ -298,6 +298,10 @@ function canonicalToCopilotCliHooks(
   config: HooksConfig,
   logger?: Logger,
 ): Record<string, CopilotCliHookEntry[]> {
+  // Keys outside the canonical schema pass through verbatim; canonical keys
+  // Copilot has no field for are dropped. That includes JetBrains Junie's
+  // `id`, `when` and `effort`: a hook carrying `when` is skipped before it
+  // gets here (HooksProcessor), and `id` / `effort` mean nothing to Copilot.
   const canonicalSchemaKeys = Object.keys(HookDefinitionSchema.shape);
   // `copilotcli` falls back to the shared `copilot.hooks` override key when no
   // `copilotcli.hooks` block is present, then lets `copilotcli.hooks` win on

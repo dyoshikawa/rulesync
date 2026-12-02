@@ -5,9 +5,14 @@ import {
   type HookType,
   QODER_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
-import { SettingsJsonHooks, type SettingsJsonHooksSpec } from "./settings-json-hooks.js";
+import type { Logger } from "../../utils/logger.js";
+import {
+  overrideHooksOf,
+  SettingsJsonHooks,
+  type SettingsJsonHooksSpec,
+} from "./settings-json-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
-import type { ToolHooksSettablePaths } from "./tool-hooks.js";
+import type { ToolHooksFromRulesyncHooksParams, ToolHooksSettablePaths } from "./tool-hooks.js";
 
 // Events the Qoder Event Reference documents without a matcher. TaskCreated,
 // TaskCompleted and TeammateIdle are listed by name only, so they follow
@@ -112,6 +117,28 @@ export class QoderHooks extends SettingsJsonHooks {
 
   /** The user-level config directory; Qoder CN reads `~/.qoder-cn/`. */
   protected static readonly globalConfigDir: string = QODER_DIR;
+
+  static override async fromRulesyncHooks(
+    params: ToolHooksFromRulesyncHooksParams & { global?: boolean; logger?: Logger },
+  ): Promise<SettingsJsonHooks> {
+    // Qoder's `PreModelSwitch` is notification-only: unlike Claude Code's, a
+    // blocking result (exit 2 or `decision: "block"`) does not stop the switch.
+    // The hook is still written, since it runs; the warning flags the gap.
+    // A `preModelSwitch` in the `qoder` override block replaces the shared
+    // one and was written for Qoder on purpose, so it is not warned about.
+    // https://docs.qoder.com/cli/hooks-reference
+    const config = params.rulesyncHooks.getJson();
+    const preModelSwitch = config.hooks?.preModelSwitch;
+    const overridden =
+      overrideHooksOf({ config, overrideKey: this.getSpec().overrideKey })?.preModelSwitch !==
+      undefined;
+    if (preModelSwitch && preModelSwitch.length > 0 && !overridden) {
+      params.logger?.warn(
+        "Qoder runs preModelSwitch hooks as notifications only: a blocking result does not stop the model switch.",
+      );
+    }
+    return super.fromRulesyncHooks(params);
+  }
 
   static override getSettablePaths({
     global = false,
