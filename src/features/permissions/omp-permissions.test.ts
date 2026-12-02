@@ -751,6 +751,46 @@ describe("OmpPermissions", () => {
     );
   });
 
+  it("should warn about toolInterceptor rules oh-my-pi would reject", async () => {
+    const logger = createLogger();
+    await OmpPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      logger: logger as never,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: {},
+        omp: {
+          toolInterceptor: {
+            rules: [
+              { tools: ["bash"], pattern: "^npm ", message: "Use pnpm." },
+              { question: "Is it slow?" },
+              { path: "~/w", rules: [{ question: "Q?", message: "M." }] },
+              { path: "~/w", rules: [{ message: "no matcher" }] },
+              { path: "~/w", pattern: "x", message: "own rule", items: [] },
+              "npm",
+            ],
+          },
+        },
+      }).forTarget({ toolTarget: "omp" }),
+    });
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[0]).toContain("entries [1, 3, 5]");
+  });
+
+  it("should not warn about well-formed toolInterceptor rules", async () => {
+    const logger = createLogger();
+    await OmpPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      logger: logger as never,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: {},
+        omp: { toolInterceptor: { enabled: true, rules: [{ pattern: "x", message: "m" }] } },
+      }).forTarget({ toolTarget: "omp" }),
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("should not import a malformed toolInterceptor block", () => {
     const importInterceptor = (lines: string[]) =>
       new OmpPermissions({

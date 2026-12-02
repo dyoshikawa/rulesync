@@ -1793,8 +1793,8 @@ export const CANONICAL_TO_OMP_EVENT_NAMES: Record<string, string> = {
   // spawned child, carrying the agent name in `event.agent`, which the
   // matcher is tested against. Observe-only, like Claude Code's SubagentStart.
   subagentStart: "before_subagent_spawn",
-  // `tool_approval_requested` fires when a tool call needs approval and an
-  // approval UI is attached, before the prompt is shown. Observe-only: the
+  // `tool_approval_requested` fires when a tool call needs approval, before
+  // the prompt is shown (and before a call without a UI is refused). Observe-only: the
   // handler cannot answer the prompt. `permissionRequest` tests its matcher
   // against the tool name; `notification` is Claude Code's
   // `permission_prompt` notification and tests it against that type.

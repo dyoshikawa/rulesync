@@ -133,6 +133,8 @@ const OMP_SESSION_STOP_BLOCKING_EVENT = "session_stop";
 type PiExtensionDialect = {
   /** Tool-scoped override block in `hooks.json` merged over the shared hooks. */
   overrideKey: "pi" | "omp";
+  /** The host's display name, used in payload text such as a notification message. */
+  hostName: string;
   /** Package the generated module imports `ExtensionAPI` and friends from. */
   typesPackage: string;
   /** Statement that lets a prompt through the `input` gate. */
@@ -276,6 +278,7 @@ const SHARED_CANONICAL_TOOL_NAMES = {
 
 const PI_EXTENSION_DIALECT: PiExtensionDialect = {
   overrideKey: "pi",
+  hostName: "Pi",
   typesPackage: "@earendil-works/pi-coding-agent",
   promptPassLine: 'return { action: "continue" };',
   promptCancelLine: 'return { action: "handled" };',
@@ -294,6 +297,7 @@ const PI_EXTENSION_DIALECT: PiExtensionDialect = {
  */
 export const OMP_EXTENSION_DIALECT: PiExtensionDialect = {
   overrideKey: "omp",
+  hostName: "oh-my-pi",
   typesPackage: "@oh-my-pi/pi-coding-agent",
   promptPassLine: "return {};",
   promptCancelLine: "return { handled: true };",
@@ -385,12 +389,41 @@ const STDIN_PAYLOAD_EXTRA_FIELDS: Record<string, string> = {
  * `before_subagent_spawn` carries no child id, so `SubagentStart` has no
  * `agent_id`.
  */
-const OBSERVED_PAYLOAD_FIELDS: Record<string, string> = {
-  SubagentStart: "agent_type: event.agent",
-  PermissionRequest: "tool_name: claudeToolName(event.toolName), tool_use_id: event.toolCallId",
-  Notification:
-    'notification_type: "permission_prompt", message: `oh-my-pi needs your permission to use ${claudeToolName(event.toolName)}`',
-};
+function observedPayloadFields(payload: string, dialect: PiExtensionDialect): string {
+  switch (payload) {
+    case "SubagentStart":
+      return "agent_type: event.agent";
+    case "PermissionRequest":
+      return "tool_name: claudeToolName(event.toolName), tool_use_id: event.toolCallId";
+    case "Notification": {
+      // Embedded in a template literal, so backticks and `${` are escaped.
+      const host = JSON.stringify(dialect.hostName).slice(1, -1).replace(/[`$]/g, "\\$&");
+      return `notification_type: "permission_prompt", message: \`${host} needs your permission to use \${claudeToolName(event.toolName)}\``;
+    }
+    default:
+      return "";
+  }
+}
+
+/**
+ * Builds the payload of an `OBSERVED_HOST_EVENTS` handler. Emitted only when
+ * one is present, so the output for the tool events alone stays unchanged.
+ */
+const HOOK_INPUT_HELPER_LINES = [
+  "function hookInput(",
+  "  hookEventName: string,",
+  "  ctx: ExtensionContext | undefined,",
+  "  fields: Record<string, unknown>,",
+  "): string {",
+  "  return JSON.stringify({",
+  "    session_id: ctx?.sessionManager?.getSessionId?.(),",
+  "    cwd: ctx?.cwd ?? process.cwd(),",
+  "    hook_event_name: hookEventName,",
+  "    ...fields,",
+  "  });",
+  "}",
+  "",
+];
 
 /**
  * Helpers emitted when a handler receives a stdin payload or tests a matcher.
@@ -411,7 +444,10 @@ const OBSERVED_PAYLOAD_FIELDS: Record<string, string> = {
  * added is dropped, so an extra argument (Pi's schemas allow them) cannot make
  * a guard check a different file or text than the one the tool acts on.
  */
-function buildToolPayloadHelperLines(dialect: PiExtensionDialect): string[] {
+function buildToolPayloadHelperLines(
+  dialect: PiExtensionDialect,
+  includeHookInput: boolean,
+): string[] {
   return [
     `const CLAUDE_TOOL_NAMES: Record<string, string> = ${JSON.stringify(dialect.toolNames)};`,
     "",
@@ -478,19 +514,7 @@ function buildToolPayloadHelperLines(dialect: PiExtensionDialect): string[] {
     '    .join("\\n");',
     "}",
     "",
-    "function hookInput(",
-    "  hookEventName: string,",
-    "  ctx: ExtensionContext | undefined,",
-    "  fields: Record<string, unknown>,",
-    "): string {",
-    "  return JSON.stringify({",
-    "    session_id: ctx?.sessionManager?.getSessionId?.(),",
-    "    cwd: ctx?.cwd ?? process.cwd(),",
-    "    hook_event_name: hookEventName,",
-    "    ...fields,",
-    "  });",
-    "}",
-    "",
+    ...(includeHookInput ? HOOK_INPUT_HELPER_LINES : []),
     "type ToolHookEvent = { toolName: string; toolCallId?: string; input?: unknown };",
     "",
     "function toolHookInput(",
@@ -500,7 +524,10 @@ function buildToolPayloadHelperLines(dialect: PiExtensionDialect): string[] {
     "  extra: Record<string, unknown> = {},",
     "): string {",
     "  const cwd = ctx?.cwd ?? process.cwd();",
-    "  return hookInput(hookEventName, ctx, {",
+    "  return JSON.stringify({",
+    "    session_id: ctx?.sessionManager?.getSessionId?.(),",
+    "    cwd,",
+    "    hook_event_name: hookEventName,",
     "    tool_name: claudeToolName(event.toolName),",
     "    tool_input: claudeToolInput(event.toolName, event.input, cwd),",
     "    tool_use_id: event.toolCallId,",
@@ -765,7 +792,7 @@ type Handler = {
   failClosed: boolean | undefined;
   /** The `hook_event_name` of the stdin payload, when the event has one. */
   payload?: string;
-  /** Whether the payload is built from the host event's own fields (`OBSERVED_PAYLOAD_FIELDS`). */
+  /** Whether the payload is built from the host event's own fields (`observedPayloadFields`). */
   observedPayload?: boolean;
 };
 type HandlerGroup = Record<string, Handler[]>;
@@ -935,7 +962,7 @@ function payloadAccessorName(hookEventName: string): string {
 }
 
 /** Lazily serialized payloads the handlers of one subscription use. */
-function buildPayloadLines(handlers: Handler[]): string[] {
+function buildPayloadLines(handlers: Handler[], dialect: PiExtensionDialect): string[] {
   const payloads = new Map<string, boolean>();
   for (const h of handlers) {
     if (h.payload) payloads.set(h.payload, Boolean(h.observedPayload));
@@ -945,7 +972,7 @@ function buildPayloadLines(handlers: Handler[]): string[] {
     const accessor = payloadAccessorName(payload);
     let build: string;
     if (observed) {
-      build = `hookInput(${JSON.stringify(payload)}, ctx, { ${OBSERVED_PAYLOAD_FIELDS[payload] ?? ""} })`;
+      build = `hookInput(${JSON.stringify(payload)}, ctx, { ${observedPayloadFields(payload, dialect)} })`;
     } else {
       const extra = STDIN_PAYLOAD_EXTRA_FIELDS[payload] ?? "";
       const extraArgument = extra ? `, { ${extra} }` : "";
@@ -1006,7 +1033,7 @@ function buildSubscriptionLines(
     if (collectsStopFailures) {
       lines.push("    const stopHookFailures: unknown[] = [];");
     }
-    lines.push(...buildPayloadLines(handlers));
+    lines.push(...buildPayloadLines(handlers, dialect));
     for (const handler of handlers) {
       lines.push(
         ...buildCommandLines({
@@ -1153,7 +1180,15 @@ export function generatePiExtensionCode({
     [true, RUN_HELPER_LINES],
     [needsBlockReasonHelper, BLOCK_REASON_HELPER_LINES],
     [hasToolGate, TOOL_DECISION_HELPER_LINES],
-    [needsToolHelpers, needsToolHelpers ? buildToolPayloadHelperLines(dialect) : []],
+    [
+      needsToolHelpers,
+      needsToolHelpers
+        ? buildToolPayloadHelperLines(
+            dialect,
+            allHandlers.some((h) => h.observedPayload),
+          )
+        : [],
+    ],
     [hasPromptGate, PROMPT_GATE_HELPER_LINES],
     [hasSettleGate || hasSessionStopGate, STOP_HOOK_BLOCK_HELPER_LINES],
     [hasSettleGate, STOP_HOOK_HELPER_LINES],
