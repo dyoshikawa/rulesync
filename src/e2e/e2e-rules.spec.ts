@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_MCP_RELATIVE_FILE_PATH,
@@ -43,6 +44,7 @@ const rulesRootTargets = [
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "chat-rules.md") },
   { target: "hermesagent", outputPath: ".hermes.md" },
   { target: "copilot", outputPath: join(".github", "copilot-instructions.md") },
+  { target: "maki", outputPath: "AGENTS.md" },
   { target: "mimocode", outputPath: "AGENTS.md" },
   { target: "omp", outputPath: join(".omp", "AGENTS.md") },
   { target: "gajaecode", outputPath: join(".gjc", "AGENTS.md") },
@@ -2242,6 +2244,7 @@ describe("E2E: rules (import)", () => {
       sourcePath: join(".github", "copilot-instructions.md"),
       importedFileName: "copilot-instructions.md",
     },
+    { target: "maki", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "mimocode", sourcePath: "AGENTS.md", importedFileName: "overview.md" },
     { target: "omp", sourcePath: join(".omp", "AGENTS.md"), importedFileName: "overview.md" },
     { target: "gajaecode", sourcePath: join(".gjc", "AGENTS.md"), importedFileName: "overview.md" },
@@ -2542,6 +2545,7 @@ const rulesGlobalTargets = [
   { target: "codebuddy", outputPath: join(".codebuddy", "CODEBUDDY.md") },
   { target: "codebuff", outputPath: ".AGENTS.md" },
   { target: "copilot", outputPath: join(".copilot", "copilot-instructions.md") },
+  { target: "maki", outputPath: join(makiGlobalConfigDir(), "AGENTS.md") },
   { target: "mimocode", outputPath: join(".config", "mimocode", "AGENTS.md") },
   { target: "omp", outputPath: join(".omp", "agent", "AGENTS.md") },
   { target: "gajaecode", outputPath: join(".gjc", "agent", "AGENTS.md") },
@@ -2764,6 +2768,7 @@ globs: ["src/**/*"]
     { target: "pi", outputPath: join(".pi", "agent", "AGENTS.md") },
     { target: "xum", outputPath: join(".xum", "AGENTS.md") },
     { target: "jcode", outputPath: join(".jcode", "prompt-overlay.md") },
+    { target: "maki", outputPath: join(makiGlobalConfigDir(), "AGENTS.md") },
   ] as const)(
     "should fold $target non-root rules into its global root file",
     async ({ target, outputPath }) => {

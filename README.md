@@ -102,6 +102,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Goose                     |  ✅   |        | ✅  |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |
 | Hermes Agent              |  ✅   |   ✅   | ✅  |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |
 | jcode                     |  ✅   |        | ✅  |          |           |   ✅   |  ✅   |             |        |
+| Maki                      |  ✅   |        | ✅  |    ✅    |           |   ✅   |       |     ✅      |        |
 | Grok CLI                  |  ✅   |   ✅   | ✅  |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |
 | Cursor                    |  ✅   |   ✅   | ✅  |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |
 | deepagents-cli            |  ✅   |        | ✅  |          |    ✅     |   ✅   |  ✅   |     ✅      |        |

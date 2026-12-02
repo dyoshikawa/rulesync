@@ -5,6 +5,7 @@ import * as smolToml from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CLAUDECODE_SETTINGS_SCHEMA_URL } from "../constants/claudecode-paths.js";
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import {
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_PERMISSIONS_LEGACY_RELATIVE_FILE_PATH,
@@ -71,6 +72,7 @@ const permissionsGenerateTargets = [
   "roo",
   "zoocode",
   "deepcode",
+  "maki",
 ] as const;
 
 // Permissions targets exercised by the global-scope generate `it`s below.
@@ -120,6 +122,7 @@ const permissionsGlobalTargets = [
   "kiro-cli",
   "kiro-ide",
   "deepcode",
+  "maki",
 ] as const;
 
 describe("E2E: permissions", () => {
@@ -1766,6 +1769,43 @@ web_search_request = true
     );
     expect(imported.permission.bash).toEqual({ "*": "ask", "git *": "allow", "git push*": "deny" });
     expect(imported.permission.webfetch).toEqual({ "*": "ask" });
+  });
+
+  it("should generate maki permissions into .maki/permissions.toml and import them back", async () => {
+    const testDir = getTestDir();
+    const permissionsPath = join(testDir, ".maki", "permissions.toml");
+
+    // A `[write]` allow list saved by Maki's own prompt survives the generate.
+    await writeFileContent(permissionsPath, '[write]\nallow = ["/home/me/project/**"]\n');
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          permission: {
+            bash: { "*": "ask", "git *": "allow", "rm -rf *": "deny" },
+            mcp__deepwiki__search: { "*": "allow" },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    await runGenerate({ target: "maki", features: "permissions" });
+
+    expect(smolToml.parse(await readFileContent(permissionsPath))).toEqual({
+      write: { allow: ["/home/me/project/**"] },
+      bash: { default: "prompt", allow: ["git *"], deny: ["rm -rf *"] },
+      mcp: { deepwiki: { allow: ["search"] } },
+    });
+
+    await runImport({ target: "maki", features: "permissions" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.permission.bash).toEqual({ "*": "ask", "git *": "allow", "rm -rf *": "deny" });
+    expect(imported.permission.mcp__deepwiki__search).toEqual({ "*": "allow" });
   });
 
   it("should import reasonix permissions from reasonix.toml", async () => {
@@ -4726,6 +4766,29 @@ describe("E2E: permissions (global mode)", () => {
       accessPreset: "ask",
       permissions: { bash: { "rm -rf *": "deny" } },
     });
+  });
+
+  it("should generate maki permissions in the user config directory with --global", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ root: true, permission: { bash: { "*": "allow", "sudo *": "deny" } } }),
+    );
+
+    await runGenerate({
+      target: "maki",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    expect(
+      smolToml.parse(
+        await readFileContent(join(homeDir, makiGlobalConfigDir(), "permissions.toml")),
+      ),
+    ).toEqual({ bash: { default: "allow", deny: ["sudo *"] } });
   });
 
   it("should generate reasonix permissions in home directory with --global", async () => {

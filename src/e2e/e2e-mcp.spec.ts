@@ -6,6 +6,7 @@ import { load } from "js-yaml";
 import * as smolToml from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
 
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_MCP_LEGACY_RELATIVE_FILE_PATH,
@@ -92,6 +93,7 @@ const mcpGenerateTargets = [
   { target: "zcode", outputPath: join(".zcode", "config.json") },
   { target: "zero", outputPath: join(".zero", "config.json") },
   { target: "deepcode", outputPath: "deepcode_config.json" },
+  { target: "maki", outputPath: join(".maki", "mcp.toml") },
 ] as const;
 
 describe("E2E: mcp", () => {
@@ -1163,6 +1165,13 @@ describe("E2E: mcp (import)", () => {
         2,
       ),
     },
+    // Maki keeps servers in `[mcp.<name>]` TOML tables with a single
+    // `command` array.
+    {
+      target: "maki",
+      sourcePath: join(".maki", "mcp.toml"),
+      sourceContent: ["[mcp.test-server]", 'command = ["echo", "hello"]'].join("\n"),
+    },
   ])("should import $target mcp", async ({ target, sourcePath, sourceContent }) => {
     const testDir = getTestDir();
 
@@ -1352,6 +1361,7 @@ const mcpGlobalTargets = [
   { target: "zero", outputPath: join(zeroGlobalConfigDir(), "config.json") },
   { target: "dsh", outputPath: join(".dsh", "cordis.patch.yml") },
   { target: "deepcode", outputPath: join(".deepcode", "deepcode_config.json") },
+  { target: "maki", outputPath: join(makiGlobalConfigDir(), "mcp.toml") },
 ] as const;
 
 describe("E2E: mcp (global mode)", () => {

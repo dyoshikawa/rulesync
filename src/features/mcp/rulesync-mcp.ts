@@ -146,6 +146,7 @@ export const RulesyncMcpFileSchema = z.looseObject({
   kilo: z.optional(toolScopedMcpSchema),
   "kimi-code": z.optional(kimiCodeScopedMcpSchema),
   kiro: z.optional(toolScopedMcpSchema),
+  maki: z.optional(toolScopedMcpSchema),
   mimocode: z.optional(toolScopedMcpSchema),
   omp: z.optional(toolScopedMcpSchema),
   openclaw: z.optional(toolScopedMcpSchema),
