@@ -437,6 +437,49 @@ describe("CursorPermissions", () => {
       expect(parsed.permissions.allow).toContain("Shell(git *)");
     });
 
+    it("keeps the ideAllowlists opt-in out of cli.json and cli-config.json without warning", async () => {
+      for (const global of [false, true]) {
+        const logger = createMockLogger();
+        const cursorPermissions = await CursorPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({
+              permission: { bash: { "git *": "allow" } },
+              cursor: { ideAllowlists: true },
+            }),
+          }),
+          logger,
+          global,
+        });
+
+        const parsed = JSON.parse(cursorPermissions.getFileContent());
+        expect(parsed.ideAllowlists).toBeUndefined();
+        expect(logger.warn).not.toHaveBeenCalled();
+      }
+    });
+
+    it("returns the IDE permissions.json as an auxiliary file only under the opt-in", async () => {
+      const logger = createMockLogger();
+      const off = await CursorPermissions.getAuxiliaryFiles({
+        outputRoot: testDir,
+        config: { permission: { bash: { "git *": "allow" } } },
+        global: false,
+        logger,
+      });
+      expect(off).toEqual([]);
+
+      const on = await CursorPermissions.getAuxiliaryFiles({
+        outputRoot: testDir,
+        config: { permission: { bash: { "git *": "allow" } }, cursor: { ideAllowlists: true } },
+        global: true,
+        logger,
+      });
+      expect(on.map((file) => file.getRelativeFilePath())).toEqual(["permissions.json"]);
+      expect(JSON.parse(on[0]?.getFileContent() ?? "")).toEqual({ terminalAllowlist: ["git"] });
+    });
+
     it("does not let the override clobber the managed permissions block", async () => {
       const cursorPermissions = await CursorPermissions.fromRulesyncPermissions({
         outputRoot: testDir,

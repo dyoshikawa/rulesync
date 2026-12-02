@@ -1,4 +1,7 @@
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+import { z } from "zod/mini";
 
 import {
   COPILOT_DIR,
@@ -8,18 +11,37 @@ import {
 import type { AiFileParams } from "../../types/ai-file.js";
 import {
   COPILOTCLI_DEFAULT_PERMISSION_MODES,
+  COPILOTCLI_ENV_VAR_REFERENCE_PATTERN,
+  COPILOTCLI_PERMISSIONS_OVERRIDE_KEYS,
   type CopilotcliDefaultPermissionMode,
+  type CopilotcliSandbox,
+  CopilotcliSandboxCredentialEnvVarsSchema,
+  CopilotcliSandboxProxySchema,
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import type { Logger } from "../../utils/logger.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
   parseSharedConfig,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
+import {
+  collectRestrictionLosingSandboxEntries,
+  collectTrustAffectingSandboxPaths,
+  isNonEmptyList,
+  isNonEmptyMap,
+  isNotFalse,
+  readSandboxPath,
+  type RestrictionLosingSandboxPath,
+  type TrustAffectingSandboxPath,
+  UNREADABLE_SANDBOX_PATH,
+  warnOnTrustAffectingEntries,
+} from "./sandbox-trust.js";
 import { honorAllToolsRestrictions, withholdAllowsShadowedByAsks } from "./shadowed-allows.js";
 import { ALL_TOOLS_PERMISSION_CATEGORY } from "./shell-command-categories.js";
 import {
@@ -54,6 +76,372 @@ function isCopilotcliDefaultPermissionMode(
   value: unknown,
 ): value is CopilotcliDefaultPermissionMode {
   return COPILOTCLI_DEFAULT_PERMISSION_MODES.some((mode) => mode === value);
+}
+
+const TOOL_LABEL = "Copilot CLI";
+
+/**
+ * `~/.copilot/settings.json` only: the sandbox policy, authored through the
+ * `copilotcli.sandbox` override. "Sandbox settings are user-level or
+ * enterprise-managed. They are not repository-overridable."
+ */
+const SANDBOX_KEY = "sandbox";
+
+/**
+ * Both settings files: skill names that are discovered but not loaded. The
+ * repository list is merged into the user list as a union (a repository may add entries,
+ * never remove them).
+ */
+const DISABLED_SKILLS_KEY = "disabledSkills";
+
+/** `~/.copilot/settings.json` only: `subagents.disabledSubagents`. */
+const SUBAGENTS_KEY = "subagents";
+const DISABLED_SUBAGENTS_KEY = "disabledSubagents";
+
+const StringListSchema = z.array(z.string());
+
+const PROXY_KEY = "proxy";
+const PROXY_CREDENTIAL_FIELDS = ["username", "password"] as const;
+
+/**
+ * The `copilotcli.sandbox` leaves rulesync manages, each addressed by its path
+ * under `sandbox` and re-checked with the shape the CLI documents on import, so
+ * a hand-written value the schema does not accept is skipped rather than
+ * failing the whole import. A leaf is written only when authored, so a value
+ * set through `/sandbox` survives unless the override states that same leaf.
+ */
+const SANDBOX_LEAVES: readonly { path: readonly string[]; schema: z.ZodMiniType }[] = [
+  { path: ["enabled"], schema: z.boolean() },
+  { path: ["allowBypass"], schema: z.boolean() },
+  { path: ["auth", "git"], schema: z.boolean() },
+  { path: ["auth", "gh"], schema: z.boolean() },
+  { path: ["credentials", "envVars"], schema: CopilotcliSandboxCredentialEnvVarsSchema },
+  { path: ["userPolicy", "network", "allowOutbound"], schema: z.boolean() },
+  { path: ["userPolicy", "network", "allowLocalNetwork"], schema: z.boolean() },
+  { path: ["userPolicy", "network", "proxy"], schema: CopilotcliSandboxProxySchema },
+  { path: ["userPolicy", "network", "allowedHosts"], schema: StringListSchema },
+  { path: ["userPolicy", "network", "blockedHosts"], schema: StringListSchema },
+  { path: ["userPolicy", "network", "extraCaCertificates"], schema: StringListSchema },
+  { path: ["userPolicy", "filesystem", "readonlyPaths"], schema: StringListSchema },
+  { path: ["userPolicy", "filesystem", "readwritePaths"], schema: StringListSchema },
+  { path: ["userPolicy", "filesystem", "deniedPaths"], schema: StringListSchema },
+  { path: ["userPolicy", "filesystem", "enumeratePaths"], schema: StringListSchema },
+  { path: ["userPolicy", "seatbelt", "keychainAccess"], schema: z.boolean() },
+  { path: ["userPolicy", "seatbelt", "extraMachLookups"], schema: StringListSchema },
+];
+
+/**
+ * `copilotcli.sandbox` values that loosen the CLI sandbox. They are still
+ * written — a sandbox policy is the user's call — but never silently.
+ */
+const COPILOTCLI_TRUST_AFFECTING_SANDBOX_PATHS: readonly TrustAffectingSandboxPath[] = [
+  {
+    path: ["enabled"],
+    reason: "turns the sandbox off, so shell commands and MCP/LSP servers run unconfined",
+    widens: (value) => value !== true,
+  },
+  {
+    path: ["allowBypass"],
+    reason: "lets sandboxed commands ask to bypass the sandbox for specific operations",
+    widens: isNotFalse,
+  },
+  {
+    path: ["auth", "git"],
+    reason: "hands your Git credentials to sandboxed commands",
+    widens: isNotFalse,
+  },
+  {
+    path: ["auth", "gh"],
+    reason: "hands your GitHub CLI credentials to sandboxed commands",
+    widens: isNotFalse,
+  },
+  {
+    path: ["credentials", "envVars"],
+    reason: "lets the sandbox send the named environment variables' values to the listed hosts",
+    widens: isNonEmptyMap,
+  },
+  {
+    path: ["userPolicy", "network", "allowOutbound"],
+    reason: "lets sandboxed commands reach public and private networks",
+    widens: isNotFalse,
+  },
+  {
+    path: ["userPolicy", "network", "allowLocalNetwork"],
+    reason: "lets sandboxed commands reach host-local services",
+    widens: isNotFalse,
+  },
+  {
+    path: ["userPolicy", "network", PROXY_KEY],
+    reason: "sends sandboxed network traffic through this proxy, which can observe it",
+    widens: () => true,
+  },
+  {
+    path: ["userPolicy", "network", "extraCaCertificates"],
+    reason: "makes sandboxed commands trust extra CA certificates for TLS",
+    widens: isNonEmptyList,
+  },
+  {
+    path: ["userPolicy", "filesystem", "readwritePaths"],
+    reason: "adds paths sandboxed commands may read and modify",
+    widens: isNonEmptyList,
+  },
+  {
+    path: ["userPolicy", "filesystem", "readonlyPaths"],
+    reason: "adds paths sandboxed commands may read",
+    widens: isNonEmptyList,
+  },
+  {
+    path: ["userPolicy", "filesystem", "enumeratePaths"],
+    reason: "adds directories sandboxed commands may list",
+    widens: isNonEmptyList,
+  },
+  {
+    path: ["userPolicy", "seatbelt", "keychainAccess"],
+    reason: "grants sandboxed commands access to the macOS keychain",
+    widens: isNotFalse,
+  },
+  {
+    path: ["userPolicy", "seatbelt", "extraMachLookups"],
+    reason: "lets sandboxed commands look up extra macOS Mach services",
+    widens: isNonEmptyList,
+  },
+];
+
+/**
+ * Restricting lists an authored leaf replaces whole: replacing one with a list
+ * that lacks entries the file had is reported, since a restriction is lost.
+ * `allowedHosts` is an allowlist ("empty lists add no restriction"), so it
+ * loosens by gaining entries or by emptying out.
+ */
+const COPILOTCLI_RESTRICTION_LOSING_SANDBOX_PATHS: readonly RestrictionLosingSandboxPath[] = [
+  {
+    path: ["userPolicy", "network", "allowedHosts"],
+    reason:
+      "adds to the host allowlist already in the file, or empties it so every host becomes reachable again",
+    loosens: ({ before, after }) =>
+      after.length === 0 || after.some((entry) => !before.includes(entry)),
+  },
+  {
+    path: ["userPolicy", "network", "blockedHosts"],
+    reason: "drops hosts the block list already in the file kept out of reach",
+    loosens: ({ before, after }) => before.some((entry) => !after.includes(entry)),
+  },
+  {
+    path: ["userPolicy", "filesystem", "deniedPaths"],
+    reason: "drops paths the deny list already in the file kept out of reach",
+    loosens: ({ before, after }) => before.some((entry) => !after.includes(entry)),
+  },
+];
+
+const ENV_VARS_LABEL = "sandbox.credentials.envVars";
+
+type CopilotcliSandboxEnvVars = NonNullable<
+  NonNullable<CopilotcliSandbox["credentials"]>["envVars"]
+>;
+
+/**
+ * Every `VAR -> host, host` pair of a `credentials.envVars` map. Names and
+ * hosts are JSON-quoted so control characters cannot forge log lines.
+ */
+function describeEnvVars(envVars: CopilotcliSandboxEnvVars): string {
+  return Object.entries(envVars)
+    .map(
+      ([name, { injectHosts }]) =>
+        `${JSON.stringify(name)} -> ${injectHosts.map((host) => JSON.stringify(host)).join(", ")}`,
+    )
+    .join("; ");
+}
+
+/**
+ * A separate, stronger warning for `injectHosts` entries containing `*`: the
+ * sandbox may then send the credential to any host the pattern matches.
+ */
+function warnOnWildcardInjectHosts({
+  envVars,
+  relativeFilePath,
+  logger,
+}: {
+  envVars: CopilotcliSandboxEnvVars | undefined;
+  relativeFilePath: string;
+  logger?: Logger;
+}): void {
+  if (envVars === undefined) {
+    return;
+  }
+  const wildcards = Object.entries(envVars).flatMap(([name, { injectHosts }]) =>
+    injectHosts
+      .filter((host) => host.includes("*"))
+      .map((host) => `${JSON.stringify(name)} -> ${JSON.stringify(host)}`),
+  );
+  if (wildcards.length === 0) {
+    return;
+  }
+  logger?.warn(
+    `${TOOL_LABEL}: '${ENV_VARS_LABEL}' in ${relativeFilePath} lets the sandbox send credentials to any host matching a wildcard: ${wildcards.join("; ")}. Review these patterns, since the credential can reach every matching host.`,
+  );
+}
+
+/**
+ * A copy of `target` with `value` set at `path`, creating (or replacing a
+ * non-object) container on the way. Siblings are kept.
+ */
+function setAtPath(
+  target: Record<string, unknown>,
+  path: readonly string[],
+  value: unknown,
+): Record<string, unknown> {
+  const [head, ...rest] = path;
+  if (head === undefined) {
+    return target;
+  }
+  if (rest.length === 0) {
+    return { ...target, [head]: value };
+  }
+  const child = target[head];
+  return { ...target, [head]: setAtPath(isPlainObject(child) ? child : {}, rest, value) };
+}
+
+/**
+ * The file's `sandbox` block with every authored leaf merged in. Leaves the
+ * override does not state keep the file's value, so authoring only
+ * `userPolicy.filesystem.deniedPaths` never disturbs an `enabled` the user set
+ * through `/sandbox`, and unmodeled keys (`userPolicy.capabilities`, ...) stay.
+ *
+ * `proxy` merges field-wise while its `url` is unchanged, so the `username` /
+ * `password` the file holds (a literal password is never imported) survive.
+ * When the authored `url` differs, only the authored fields are written: the
+ * stored credentials belong to the old proxy and must not be sent to a new
+ * host. `droppedProxyCredentials` lists the fields left behind then.
+ */
+function mergeSandbox({
+  existing,
+  authored,
+}: {
+  existing: Record<string, unknown>;
+  authored: CopilotcliSandbox;
+}): { merged: Record<string, unknown>; droppedProxyCredentials: string[] } {
+  let merged = existing;
+  const droppedProxyCredentials: string[] = [];
+  for (const { path } of SANDBOX_LEAVES) {
+    const value = readSandboxPath({ sandbox: authored, path });
+    if (value === undefined || value === UNREADABLE_SANDBOX_PATH) {
+      continue;
+    }
+    if (path.at(-1) === PROXY_KEY && isPlainObject(value)) {
+      const existingProxy = readSandboxPath({ sandbox: existing, path });
+      if (isPlainObject(existingProxy) && existingProxy.url === value.url) {
+        merged = setAtPath(merged, path, { ...existingProxy, ...value });
+        continue;
+      }
+      if (isPlainObject(existingProxy)) {
+        for (const field of PROXY_CREDENTIAL_FIELDS) {
+          if (existingProxy[field] !== undefined && value[field] === undefined) {
+            droppedProxyCredentials.push(field);
+          }
+        }
+      }
+    }
+    merged = setAtPath(merged, path, value);
+  }
+  return { merged, droppedProxyCredentials };
+}
+
+/**
+ * Whether an authored leaf leaves the file's value as it is, so a loosening
+ * value the file already held (e.g. after an import) is not announced again.
+ * A proxy counts as unchanged while its `url` is: the merge then keeps the
+ * file's credentials, and the url is what decides where traffic goes.
+ */
+function isUnchangedSandboxLeaf({
+  existing,
+  path,
+  value,
+}: {
+  existing: Record<string, unknown>;
+  path: readonly string[];
+  value: unknown;
+}): boolean {
+  const before = readSandboxPath({ sandbox: existing, path });
+  if (path.at(-1) === PROXY_KEY) {
+    return isPlainObject(before) && isPlainObject(value) && before.url === value.url;
+  }
+  return isDeepStrictEqual(before, value);
+}
+
+/**
+ * Every managed `sandbox` leaf the file holds in a shape the CLI documents,
+ * lifted into a `copilotcli.sandbox` object. A literal proxy `password` is
+ * never imported (see {@link withoutLiteralProxyPassword}).
+ */
+/**
+ * A proxy leaf without a literal `password`: that is a secret, and
+ * `.rulesync/` is usually committed. An environment variable reference is kept.
+ * Generate merges the proxy field-wise, so the file's password survives.
+ */
+function withoutLiteralProxyPassword({
+  path,
+  leaf,
+}: {
+  path: readonly string[];
+  leaf: unknown;
+}): unknown {
+  if (path.at(-1) !== PROXY_KEY || !isPlainObject(leaf) || leaf.password === undefined) {
+    return leaf;
+  }
+  if (
+    typeof leaf.password === "string" &&
+    COPILOTCLI_ENV_VAR_REFERENCE_PATTERN.test(leaf.password)
+  ) {
+    return leaf;
+  }
+  const { password: _password, ...rest } = leaf;
+  return rest;
+}
+
+function readSandboxFromSettings(value: unknown): CopilotcliSandbox | undefined {
+  if (!isPlainObject(value)) {
+    return undefined;
+  }
+  let sandbox: Record<string, unknown> = {};
+  for (const { path, schema } of SANDBOX_LEAVES) {
+    const leaf = readSandboxPath({ sandbox: value, path });
+    if (leaf === undefined || leaf === UNREADABLE_SANDBOX_PATH) {
+      continue;
+    }
+    const parsed = schema.safeParse(withoutLiteralProxyPassword({ path, leaf }));
+    if (!parsed.success) {
+      continue;
+    }
+    sandbox = setAtPath(sandbox, path, parsed.data);
+  }
+  return Object.keys(sandbox).length > 0 ? sandbox : undefined;
+}
+
+/**
+ * Keys of the loose `copilotcli` override that rulesync does not understand are
+ * kept by the schema (so a config written for a newer rulesync still loads)
+ * but would otherwise vanish without a word.
+ */
+function warnOnUnknownOverrideKeys({
+  override,
+  logger,
+}: {
+  override: Record<string, unknown>;
+  logger?: Logger;
+}): void {
+  const known: readonly string[] = COPILOTCLI_PERMISSIONS_OVERRIDE_KEYS;
+  const unknown = Object.keys(override).filter((key) => !known.includes(key));
+  if (unknown.length === 0) {
+    return;
+  }
+  logger?.warn(
+    `Copilot CLI permissions: ignoring unknown "copilotcli" override key(s) ${unknown.map((key) => JSON.stringify(key)).join(", ")}; supported keys are ${known.map((key) => JSON.stringify(key)).join(", ")}.`,
+  );
+}
+
+function toStringListOrUndefined(value: unknown): string[] | undefined {
+  const parsed = StringListSchema.safeParse(value);
+  return parsed.success && parsed.data.length > 0 ? parsed.data : undefined;
 }
 
 /** The given categories of a permission block, those it states. */
@@ -100,6 +488,166 @@ function splitUrlRules(rules: Record<string, PermissionAction>): {
 }
 
 /**
+ * The `defaultPermissionMode` patch for an authored
+ * `copilotcli.defaultPermissionMode`. Global scope only: the repository
+ * settings file does not accept it.
+ */
+function buildDefaultPermissionModePatch({
+  defaultPermissionMode,
+  global,
+  relativeFilePath,
+  logger,
+}: {
+  defaultPermissionMode: CopilotcliDefaultPermissionMode | undefined;
+  global: boolean;
+  relativeFilePath: string;
+  logger?: Logger;
+}): Record<string, unknown> {
+  if (defaultPermissionMode === undefined) {
+    return {};
+  }
+  if (!global) {
+    logger?.warn(
+      `Copilot CLI permissions: skipping "copilotcli.${DEFAULT_PERMISSION_MODE_KEY}" at project scope — ${relativeFilePath} does not accept "${DEFAULT_PERMISSION_MODE_KEY}" (it is a user setting). Author it in global scope (\`--global\`) instead.`,
+    );
+    return {};
+  }
+  if (defaultPermissionMode === "allow-all") {
+    logger?.warn(
+      `Copilot CLI permissions: writing "${DEFAULT_PERMISSION_MODE_KEY}": "allow-all" to ${relativeFilePath} — new interactive sessions will start with every tool, path and URL approved without prompting (equivalent to \`--allow-all\`). Deny rules and enterprise policy still apply.`,
+    );
+  }
+  return { [DEFAULT_PERMISSION_MODE_KEY]: defaultPermissionMode };
+}
+
+/**
+ * The `sandbox` patch for an authored `copilotcli.sandbox`, with its
+ * trust-affecting values named in one warning. Global scope only: the
+ * repository settings file does not accept `sandbox`.
+ */
+function buildSandboxPatch({
+  sandbox,
+  global,
+  existingSettings,
+  relativeFilePath,
+  logger,
+}: {
+  sandbox: CopilotcliSandbox | undefined;
+  global: boolean;
+  existingSettings: () => Record<string, unknown>;
+  relativeFilePath: string;
+  logger?: Logger;
+}): Record<string, unknown> {
+  if (sandbox === undefined) {
+    return {};
+  }
+  if (!global) {
+    if (Object.keys(sandbox).length > 0) {
+      logger?.warn(
+        `Copilot CLI permissions: skipping "copilotcli.${SANDBOX_KEY}" at project scope — ${relativeFilePath} does not accept "${SANDBOX_KEY}" (sandbox settings are user-level and not repository-overridable). Author it in global scope (\`--global\`) instead.`,
+      );
+    }
+    return {};
+  }
+  const existingSandboxValue = existingSettings()[SANDBOX_KEY];
+  const existingSandbox = isPlainObject(existingSandboxValue) ? existingSandboxValue : {};
+  const { merged: mergedSandbox, droppedProxyCredentials } = mergeSandbox({
+    existing: existingSandbox,
+    authored: sandbox,
+  });
+  if (droppedProxyCredentials.length > 0) {
+    logger?.warn(
+      `Copilot CLI permissions: the authored "sandbox.userPolicy.network.proxy.url" differs from the one in ${relativeFilePath}, so the proxy ${droppedProxyCredentials.join(" and ")} stored there ${droppedProxyCredentials.length === 1 ? "was" : "were"} not carried over to the new proxy. Re-enter ${droppedProxyCredentials.length === 1 ? "it" : "them"} through \`/sandbox\`, or author them in "copilotcli.sandbox" (the password as a \${VAR} reference).`,
+    );
+  }
+  const envVars = sandbox.credentials?.envVars;
+  warnOnTrustAffectingEntries({
+    toolLabel: TOOL_LABEL,
+    noun: "sandbox change",
+    entries: [
+      ...(existingSandboxValue !== undefined && !isPlainObject(existingSandboxValue)
+        ? [
+            {
+              label: SANDBOX_KEY,
+              reason: `replaces a value already in the file that is not the object ${TOOL_LABEL} documents, so what it restricted cannot be read`,
+            },
+          ]
+        : []),
+      // The authored block, not the merged one: a loosening value the file
+      // already held is the user's own.
+      ...collectTrustAffectingSandboxPaths({
+        sandbox,
+        paths: COPILOTCLI_TRUST_AFFECTING_SANDBOX_PATHS.map((entry) => ({
+          ...entry,
+          widens: (value: unknown) =>
+            entry.widens(value) &&
+            !isUnchangedSandboxLeaf({ existing: existingSandbox, path: entry.path, value }),
+        })),
+      }).map((entry) =>
+        entry.label === ENV_VARS_LABEL && envVars !== undefined
+          ? { ...entry, reason: `${entry.reason}: ${describeEnvVars(envVars)}` }
+          : entry,
+      ),
+      ...collectRestrictionLosingSandboxEntries({
+        existing: existingSandbox,
+        merged: mergedSandbox,
+        paths: COPILOTCLI_RESTRICTION_LOSING_SANDBOX_PATHS,
+        toolLabel: TOOL_LABEL,
+      }),
+    ],
+    relativeFilePath,
+    logger,
+  });
+  warnOnWildcardInjectHosts({ envVars, relativeFilePath, logger });
+  return { [SANDBOX_KEY]: mergedSandbox };
+}
+
+/**
+ * The `subagents` patch for an authored `copilotcli.disabledSubagents`: the
+ * file's own `subagents` object with only the owned list replaced (or removed
+ * when the authored list is empty). Global scope only.
+ */
+function buildDisabledSubagentsPatch({
+  disabledSubagents,
+  global,
+  existingSettings,
+  relativeFilePath,
+  logger,
+}: {
+  disabledSubagents: string[] | undefined;
+  global: boolean;
+  existingSettings: () => Record<string, unknown>;
+  relativeFilePath: string;
+  logger?: Logger;
+}): Record<string, unknown> {
+  if (disabledSubagents === undefined) {
+    return {};
+  }
+  if (!global) {
+    if (disabledSubagents.length > 0) {
+      logger?.warn(
+        `Copilot CLI permissions: skipping "copilotcli.${DISABLED_SUBAGENTS_KEY}" at project scope — ${relativeFilePath} does not accept "${SUBAGENTS_KEY}.${DISABLED_SUBAGENTS_KEY}" (it is a user setting). Author it in global scope (\`--global\`) instead.`,
+      );
+    }
+    return {};
+  }
+  const existingSubagents = existingSettings()[SUBAGENTS_KEY];
+  const subagents: Record<string, unknown> = isPlainObject(existingSubagents)
+    ? { ...existingSubagents }
+    : {};
+  if (disabledSubagents.length > 0) {
+    subagents[DISABLED_SUBAGENTS_KEY] = disabledSubagents;
+    return { [SUBAGENTS_KEY]: subagents };
+  }
+  if (!isPlainObject(existingSubagents)) {
+    return {};
+  }
+  // Retract only the owned list; sibling `subagents.*` keys stay.
+  delete subagents[DISABLED_SUBAGENTS_KEY];
+  return { [SUBAGENTS_KEY]: Object.keys(subagents).length > 0 ? subagents : undefined };
+}
+
+/**
  * Permissions generator for the GitHub Copilot CLI.
  *
  * The CLI keeps two persistent settings files: the user-scope
@@ -127,6 +675,15 @@ function splitUrlRules(rules: Record<string, PermissionAction>): {
  * settings file does not accept it. It is patched only when authored, so a mode
  * the user picked through `/settings` otherwise survives. Writing `allow-all`
  * warns, because it makes new sessions skip every approval prompt.
+ *
+ * The `copilotcli.sandbox` override writes the user-scope `sandbox` block in
+ * global mode only (sandbox settings are not repository-overridable, so project
+ * mode skips it with a warning). Only authored leaves are merged into the
+ * file's existing block, and values that loosen the sandbox are named in one
+ * warning. `copilotcli.disabledSkills` writes `disabledSkills` at both scopes,
+ * and `copilotcli.disabledSubagents` writes the user-scope
+ * `subagents.disabledSubagents` (skipped with a warning in project mode). Each
+ * is patched only when authored. Unknown override keys are reported as ignored.
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
  * @see https://github.com/github/copilot-cli/blob/main/changelog.md
@@ -213,21 +770,59 @@ export class CopilotcliPermissions extends ToolPermissions {
       }
     }
 
-    const defaultPermissionMode = config.copilotcli?.defaultPermissionMode;
-    if (defaultPermissionMode !== undefined) {
-      if (global) {
-        patch[DEFAULT_PERMISSION_MODE_KEY] = defaultPermissionMode;
-        if (defaultPermissionMode === "allow-all") {
-          logger?.warn(
-            `Copilot CLI permissions: writing "${DEFAULT_PERMISSION_MODE_KEY}": "allow-all" to ${join(paths.relativeDirPath, paths.relativeFilePath)} — new interactive sessions will start with every tool, path and URL approved without prompting (equivalent to \`--allow-all\`). Deny rules and enterprise policy still apply.`,
-          );
-        }
-      } else {
-        logger?.warn(
-          `Copilot CLI permissions: skipping "copilotcli.${DEFAULT_PERMISSION_MODE_KEY}" at project scope — ${join(paths.relativeDirPath, paths.relativeFilePath)} does not accept "${DEFAULT_PERMISSION_MODE_KEY}" (it is a user setting). Author it in global scope (\`--global\`) instead.`,
-        );
-      }
+    const relativeFilePath = join(paths.relativeDirPath, paths.relativeFilePath);
+    Object.assign(
+      patch,
+      buildDefaultPermissionModePatch({
+        defaultPermissionMode: config.copilotcli?.defaultPermissionMode,
+        global,
+        relativeFilePath,
+        logger,
+      }),
+    );
+    const override = config.copilotcli;
+    if (override !== undefined) {
+      warnOnUnknownOverrideKeys({ override, logger });
     }
+    let existingSettingsCache: Record<string, unknown> | undefined;
+    const existingSettings = (): Record<string, unknown> => {
+      existingSettingsCache ??= parseSharedConfig({
+        format: "json",
+        fileContent: existingContent,
+        filePath,
+        invalidRootPolicy: "error",
+      });
+      return existingSettingsCache;
+    };
+
+    Object.assign(
+      patch,
+      buildSandboxPatch({
+        sandbox: override?.sandbox,
+        global,
+        existingSettings,
+        relativeFilePath,
+        logger,
+      }),
+    );
+
+    // Patched only when authored, so a list maintained by hand otherwise
+    // survives; an authored empty list retracts the key.
+    const disabledSkills = override?.disabledSkills;
+    if (disabledSkills !== undefined) {
+      patch[DISABLED_SKILLS_KEY] = disabledSkills.length > 0 ? disabledSkills : undefined;
+    }
+
+    Object.assign(
+      patch,
+      buildDisabledSubagentsPatch({
+        disabledSubagents: override?.disabledSubagents,
+        global,
+        existingSettings,
+        relativeFilePath,
+        logger,
+      }),
+    );
 
     return new CopilotcliPermissions({
       outputRoot,
@@ -268,13 +863,32 @@ export class CopilotcliPermissions extends ToolPermissions {
     // Only a user-scope mode the CLI honors is carried into the override; a
     // project-scope value is not read upstream.
     const defaultPermissionMode = this.global ? settings[DEFAULT_PERMISSION_MODE_KEY] : undefined;
+    const override: Record<string, unknown> = {};
+    if (isCopilotcliDefaultPermissionMode(defaultPermissionMode)) {
+      override.defaultPermissionMode = defaultPermissionMode;
+    }
+    // `sandbox` and `subagents.disabledSubagents` are user settings; a
+    // project-scope value is not read upstream, so it is not imported.
+    const sandbox = this.global ? readSandboxFromSettings(settings[SANDBOX_KEY]) : undefined;
+    if (sandbox !== undefined) {
+      override.sandbox = sandbox;
+    }
+    const disabledSkills = toStringListOrUndefined(settings[DISABLED_SKILLS_KEY]);
+    if (disabledSkills !== undefined) {
+      override.disabledSkills = disabledSkills;
+    }
+    const subagents = this.global ? settings[SUBAGENTS_KEY] : undefined;
+    const disabledSubagents = isPlainObject(subagents)
+      ? toStringListOrUndefined(subagents[DISABLED_SUBAGENTS_KEY])
+      : undefined;
+    if (disabledSubagents !== undefined) {
+      override.disabledSubagents = disabledSubagents;
+    }
     return this.toRulesyncPermissionsDefault({
       fileContent: JSON.stringify(
         {
           permission,
-          ...(isCopilotcliDefaultPermissionMode(defaultPermissionMode) && {
-            copilotcli: { defaultPermissionMode },
-          }),
+          ...(Object.keys(override).length > 0 && { copilotcli: override }),
         },
         null,
         2,

@@ -114,6 +114,17 @@ export abstract class ToolHooks extends ToolFile {
     return false;
   }
 
+  /**
+   * Whether the adapter keeps handlers it did not generate when
+   * `preserveUnownedHooks` is not set in the config file. Only a destination
+   * the tool itself also writes hooks into, and that rulesync started writing
+   * after `preserveUnownedHooks` existed (Codebuff's `~/.agents/hooks.json`),
+   * answers `true`; an explicit `false` still replaces the hook list.
+   */
+  static preservesUnownedByDefault(): boolean {
+    return false;
+  }
+
   static getSettablePaths(_options?: { global?: boolean }): ToolHooksSettablePaths {
     throw new Error("Please implement this method in the subclass.");
   }
