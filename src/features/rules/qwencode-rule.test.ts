@@ -808,6 +808,12 @@ describe("QwencodeRule", () => {
         content: "a".repeat(25_001),
         reason: /larger than 25000 bytes/,
       },
+      {
+        case: "a file larger than 25 kB with invalid YAML",
+        fileName: "big.md",
+        content: `---\nname: [${"a".repeat(25_001)}\n---\nBody.\n`,
+        reason: /larger than 25000 bytes/,
+      },
     ])("should report a skip reason on import for $case", async ({ fileName, content, reason }) => {
       await writeFileContent(join(testDir, ".qwen", "output-styles", fileName), content);
 
@@ -908,6 +914,57 @@ describe("QwencodeRule", () => {
         );
       },
     );
+
+    it.each([
+      ['"true"', true],
+      ['" FALSE "', false],
+      ['"no"', false],
+      [undefined, undefined],
+    ])(
+      "should import keep-coding-instructions spelling %s with Qwen Code semantics",
+      async (value, expected) => {
+        const setting = value === undefined ? "" : `keep-coding-instructions: ${value}\r\n`;
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "reviewer.md"),
+          `\uFEFF--- \r\nname: Concise\r\n${setting}--- \t\r\nReview the diff.\r\n`,
+        );
+
+        const style = await QwencodeRule.fromFile({
+          outputRoot: testDir,
+          relativeDirPath: join(".qwen", "output-styles"),
+          relativeFilePath: "reviewer.md",
+        });
+        expect(style.getImportSkipReason()).toBeUndefined();
+        const rule = style.toRulesyncRule();
+        expect(rule.getFrontmatter().qwencode).toEqual({
+          channel: "output-style",
+          name: "Concise",
+          ...(expected === undefined ? {} : { "keep-coding-instructions": expected }),
+        });
+        expect(rule.getBody()).toBe("Review the diff.");
+      },
+    );
+
+    it.each([
+      "---\n# Review notes\n---\nCheck the diff.",
+      "---\nname: Review notes\nfocus: Changes only\n---\nCheck the diff.",
+      "---\n# Review notes\nCheck the diff.",
+    ])("should preserve prose starting with a horizontal rule", async (body) => {
+      await writeFileContent(join(testDir, ".qwen", "output-styles", "reviewer.md"), body);
+
+      const style = await QwencodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".qwen", "output-styles"),
+        relativeFilePath: "reviewer.md",
+      });
+      expect(style.getImportSkipReason()).toBeUndefined();
+      const rule = style.toRulesyncRule();
+      expect(rule.getFrontmatter().qwencode).toEqual({ channel: "output-style" });
+      expect(rule.getBody()).toBe(body);
+      expect(
+        QwencodeRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule: rule }).getFileContent(),
+      ).toBe(body);
+    });
 
     it("should import an output style without frontmatter", async () => {
       await writeFileContent(join(testDir, ".qwen", "output-styles", "terse.md"), "Be terse.\n");
