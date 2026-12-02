@@ -11,6 +11,11 @@ export class ClaudecodePluginCommand extends ClaudecodeCommand {
     });
   }
 
+  // Plugin commands load as `plugin:command`, so a reserved bare name never clashes.
+  protected static override warnsOnReservedNames(): boolean {
+    return false;
+  }
+
   static override getSettablePaths(): ToolCommandSettablePaths {
     return { relativeDirPath: CLAUDECODE_PLUGIN_COMMANDS_DIR };
   }

@@ -1,11 +1,17 @@
+import { basename, extname } from "node:path";
+
 import { z } from "zod/mini";
 
 import { CLAUDECODE_COMMANDS_DIR_PATH } from "../../constants/claudecode-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { ClaudecodeArgumentHintSchema } from "../shared/claudecode-argument-hint.js";
+import { warnOnClaudecodeReservedName } from "../shared/claudecode-reserved-names.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
-import type { ToolCommandSettablePaths } from "./tool-command.js";
+import type {
+  ToolCommandFromRulesyncCommandParams,
+  ToolCommandSettablePaths,
+} from "./tool-command.js";
 
 // looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
 export const ClaudecodeCommandFrontmatterSchema = z.looseObject({
@@ -27,6 +33,30 @@ export class ClaudecodeCommand extends FrontmatterMarkdownToolCommand<Claudecode
     return {
       relativeDirPath: CLAUDECODE_COMMANDS_DIR_PATH,
     };
+  }
+
+  static override fromRulesyncCommand(
+    params: ToolCommandFromRulesyncCommandParams,
+  ): FrontmatterMarkdownToolCommand {
+    const command = super.fromRulesyncCommand(params);
+    if (this.warnsOnReservedNames()) {
+      const relativeFilePath = command.getRelativeFilePath();
+      warnOnClaudecodeReservedName({
+        kind: "command",
+        names: [basename(relativeFilePath, extname(relativeFilePath))],
+        logger: params.logger,
+      });
+    }
+    return command;
+  }
+
+  /**
+   * Whether generation warns about a name Claude Code reserves. Plugin
+   * commands are namespaced (`plugin:command`), so the plugin subclass turns
+   * it off.
+   */
+  protected static warnsOnReservedNames(): boolean {
+    return true;
   }
 
   protected static override getToolTarget(): ToolTarget {

@@ -43,6 +43,7 @@ import { KimiCodePermissions } from "./kimi-code-permissions.js";
 import { KiroScopedPermissions } from "./kiro-capability-permissions.js";
 import { KiroPermissions } from "./kiro-permissions.js";
 import { LettacodePermissions } from "./lettacode-permissions.js";
+import { MakiPermissions } from "./maki-permissions.js";
 import { MimocodePermissions } from "./mimocode-permissions.js";
 import { OmpPermissions } from "./omp-permissions.js";
 import { OpencodePermissions } from "./opencode-permissions.js";
@@ -468,6 +469,19 @@ export const toolPermissionsFactories = new Map<
     {
       class: LettacodePermissions,
       meta: {
+        supportsProject: true,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
+    "maki",
+    {
+      class: MakiPermissions,
+      meta: {
+        // `.maki/permissions.toml` (project) and
+        // `~/.config/maki/permissions.toml` (user).
+        // https://maki.sh/docs/permissions/
         supportsProject: true,
         supportsGlobal: true,
       },
