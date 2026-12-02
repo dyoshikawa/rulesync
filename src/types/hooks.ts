@@ -933,6 +933,11 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   permissionDenied: "PermissionDenied",
   teammateIdle: "TeammateIdle",
   setup: "Setup",
+  // Added in Qoder CLI 1.1.98. Both fire only on an explicit session model
+  // change; the matcher is the destination model. Unlike Claude Code's,
+  // Qoder's `PreModelSwitch` is notification-only and cannot block the switch.
+  preModelSwitch: "PreModelSwitch",
+  postModelSwitch: "PostModelSwitch",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
@@ -942,7 +947,7 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
  * `<project>/.qoder/settings.json` and `<project>/.qoder/settings.local.json`
  * in the Claude-Code-shaped layout: PascalCase event names, a `matcher` per
  * group, and `command` / `http` / `prompt` / `agent` handlers with a `timeout`
- * in seconds. These are the 27 documented events; Claude Code's
+ * in seconds. These are the 29 documented events; Claude Code's
  * `MessageDisplay`, `UserPromptExpansion`, `PostToolBatch` and `DirectoryAdded`
  * have no Qoder counterpart.
  *

@@ -65,12 +65,63 @@ describe("QoderHooks", () => {
       expect(qoderHooks.getRelativeDirPath()).toBe(".qoder");
       expect(qoderHooks.getRelativeFilePath()).toBe("settings.json");
       const parsed = JSON.parse(qoderHooks.getFileContent());
-      expect(Object.keys(parsed.hooks)).toHaveLength(27);
+      expect(Object.keys(parsed.hooks)).toHaveLength(29);
       expect(parsed.hooks.UserPromptSubmit[0].hooks[0].command).toBe("beforeSubmitPrompt.sh");
       expect(parsed.hooks.PostToolUseFailure[0].hooks[0].command).toBe("postToolUseFailure.sh");
       expect(parsed.hooks.TeammateIdle[0].hooks[0].command).toBe("teammateIdle.sh");
       expect(parsed.hooks.Setup[0].hooks[0].command).toBe("setup.sh");
+      expect(parsed.hooks.PreModelSwitch[0].hooks[0].command).toBe("preModelSwitch.sh");
+      expect(parsed.hooks.PostModelSwitch[0].hooks[0].command).toBe("postModelSwitch.sh");
       expect(JSON.stringify(parsed.hooks)).not.toContain("model.sh");
+    });
+
+    it("should keep the destination-model matcher on model-switch hooks and warn that PreModelSwitch cannot block", async () => {
+      const rulesyncHooks = buildRulesyncHooks(testDir, {
+        version: 1,
+        hooks: {
+          preModelSwitch: [{ type: "command", command: "pre.sh", matcher: "opus" }],
+          postModelSwitch: [{ type: "command", command: "post.sh", matcher: "opus" }],
+        },
+      });
+
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      const qoderHooks = await QoderHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      const parsed = JSON.parse(qoderHooks.getFileContent());
+      expect(parsed.hooks.PreModelSwitch).toEqual([
+        { matcher: "opus", hooks: [{ type: "command", command: "pre.sh" }] },
+      ]);
+      expect(parsed.hooks.PostModelSwitch).toEqual([
+        { matcher: "opus", hooks: [{ type: "command", command: "post.sh" }] },
+      ]);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("preModelSwitch hooks as notifications only"),
+      );
+    });
+
+    it("should not warn about blocking when only postModelSwitch is authored", async () => {
+      const rulesyncHooks = buildRulesyncHooks(testDir, {
+        version: 1,
+        hooks: { postModelSwitch: [{ type: "command", command: "post.sh" }] },
+      });
+
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      await QoderHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      expect(warnSpy).not.toHaveBeenCalled();
     });
 
     it("should emit the four documented handler types and skip mcp_tool", async () => {
