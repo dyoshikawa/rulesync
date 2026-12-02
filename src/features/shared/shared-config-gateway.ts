@@ -1448,6 +1448,24 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       permissions: { kind: "replace-owned-keys", ownedKeys: ["allow_shell", "auto_review"] },
     },
   },
+  // Cursor IDE (Agents Window) allowlists, the same relative path in both
+  // scopes (`<workspace>/.cursor/permissions.json`, `~/.cursor/permissions.json`).
+  // Written only under the `cursor.ideAllowlists` opt-in. Permissions owns the
+  // two allowlists; `autoRun` (Auto-review steering) and any other key stay
+  // the user's. Cursor reads the file as JSONC, so comments are kept by editing
+  // in place, and an unparseable file fails closed rather than being replaced.
+  // https://docs.grok.com/build/agents-window/reference/permissions
+  ".cursor/permissions.json": {
+    format: "jsonc",
+    invalidRootPolicy: "error",
+    jsoncParseErrors: "error",
+    features: {
+      permissions: {
+        kind: "replace-owned-keys",
+        ownedKeys: ["terminalAllowlist", "mcpAllowlist"],
+      },
+    },
+  },
   // Letta Code settings: the project file (`.letta/settings.json`) and the
   // user file (`~/.letta/settings.json`) share one layout and carry unrelated
   // Letta Code settings (model, UI preferences, ...), so both are edited in
