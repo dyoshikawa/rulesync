@@ -1405,13 +1405,36 @@ function buildClaudePermissionEntry(toolName: string, pattern: string): string {
  * form is cleaned up on the next generate.
  */
 function managedClaudeToolNames(config: PermissionsConfig): Set<string> {
-  // The category's own spelling is claimed too: before a category was mapped
-  // (`skill` until `Skill`), it was written through lowercase, which Claude Code
-  // matches against no tool, so such stale entries are cleaned up on the next
-  // generate rather than left beside the corrected ones.
   return new Set(
-    Object.keys(config.permission).flatMap((category) => [toClaudeToolName(category), category]),
+    Object.keys(config.permission).flatMap((category) =>
+      LEGACY_LOWERCASE_CLAIMED_CATEGORIES.has(category)
+        ? [toClaudeToolName(category), category]
+        : [toClaudeToolName(category)],
+    ),
   );
+}
+
+/**
+ * Categories an earlier rulesync wrote through in their lowercase spelling
+ * before they gained a Claude Code tool name (`skill` until `Skill`). Their
+ * lowercase spelling is claimed as well, so such stale entries are replaced on
+ * the next generate. Only these: a lowercase entry of any other category was
+ * never written by rulesync, so it is the user's and is left alone.
+ */
+const LEGACY_LOWERCASE_CLAIMED_CATEGORIES: ReadonlySet<string> = new Set(["skill"]);
+
+/**
+ * Claude Code documents `Skill(name)` for an exact match, `Skill(name *)` for a
+ * prefix match with any arguments, and `Skill(mcp__<server>__*)` for an MCP
+ * server's skills. A `*` anywhere else is written as authored, but it may not
+ * match the skills the author meant.
+ * @see https://code.claude.com/docs/en/skills
+ * @see https://code.claude.com/docs/en/mcp
+ */
+function isDocumentedClaudeSkillPattern(pattern: string): boolean {
+  if (pattern === "*" || !pattern.includes("*")) return true;
+  if (/^mcp__[^*]+__\*$/.test(pattern)) return true;
+  return pattern.endsWith(" *") && !pattern.slice(0, -2).includes("*");
 }
 
 /**
@@ -1763,6 +1786,15 @@ function convertRulesyncToClaudePermissions({
 
   const allToolsPatterns: string[] = [];
 
+  const categories = Object.keys(config.permission);
+  if (categories.includes("skill") && categories.includes("Skill")) {
+    logger?.warn(
+      `Claude Code permissions: both the 'skill' and 'Skill' categories are set, and both are ` +
+        `written as Claude Code's 'Skill' tool. Merge them into the 'skill' category so the ` +
+        `rules live in one place.`,
+    );
+  }
+
   for (const [category, rules] of Object.entries(config.permission)) {
     const claudeToolName = toClaudeToolName(category);
     if (category === ALL_TOOLS_PERMISSION_CATEGORY) {
@@ -1775,6 +1807,14 @@ function convertRulesyncToClaudePermissions({
     }
     for (const [pattern, action] of Object.entries(rules)) {
       const entry = buildClaudePermissionEntry(claudeToolName, pattern);
+      if (claudeToolName === "Skill" && !isDocumentedClaudeSkillPattern(pattern)) {
+        logger?.warn(
+          `Claude Code permissions: '${displayKey(entry)}' is written as authored, but ` +
+            `Claude Code documents only 'Skill(name)' for an exact match, 'Skill(name *)' for a ` +
+            `prefix match and 'Skill(mcp__<server>__*)' for an MCP server's skills, so this ` +
+            `pattern may not match the skills you meant. Use one of those forms instead.`,
+        );
+      }
       const previous = actionByEntry.get(entry);
       if (previous !== undefined && previous !== action) {
         logger?.warn(

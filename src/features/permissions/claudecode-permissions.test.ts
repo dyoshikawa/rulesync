@@ -229,6 +229,71 @@ describe("ClaudecodePermissions", () => {
         expect(content.permissions.deny).toEqual(["Bash(rm *)", "Skill(docs:pdf)"]);
       });
 
+      it("leaves a user-authored lowercase entry of another category alone", async () => {
+        await ensureDir(join(testDir, ".claude"));
+        await writeFileContent(
+          join(testDir, ".claude", "settings.json"),
+          JSON.stringify({ permissions: { deny: ["bash(rm *)"] } }),
+        );
+
+        const instance = await ClaudecodePermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({ permission: { bash: { "git *": "deny" } } }),
+          }),
+        });
+
+        const content = JSON.parse(instance.getFileContent());
+        expect(content.permissions.deny).toEqual(["Bash(git *)", "bash(rm *)"]);
+      });
+
+      it("warns about skill patterns outside Claude Code's documented forms", async () => {
+        const mockLogger = createMockLogger();
+        const warnSpy = vi.spyOn(mockLogger, "warn");
+
+        const instance = await ClaudecodePermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: skillCase({
+            "internal-*": "deny",
+            deploy: "deny",
+            "review-pr *": "ask",
+            "mcp__docs__*": "deny",
+            "*": "ask",
+          }),
+          logger: mockLogger,
+        });
+
+        const content = JSON.parse(instance.getFileContent());
+        expect(content.permissions.deny).toContain("Skill(internal-*)");
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("'Skill(internal-*)' is written as authored"),
+        );
+      });
+
+      it("warns when both the skill and Skill categories are set", async () => {
+        const mockLogger = createMockLogger();
+        const warnSpy = vi.spyOn(mockLogger, "warn");
+
+        await ClaudecodePermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({
+              permission: { skill: { a: "deny" }, Skill: { b: "deny" } },
+            }),
+          }),
+          logger: mockLogger,
+        });
+
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("both the 'skill' and 'Skill' categories are set"),
+        );
+      });
+
       it("drops Skill(mcp__...) allow rules at project scope with a warning, keeping deny and ask", async () => {
         const mockLogger = createMockLogger();
         const warnSpy = vi.spyOn(mockLogger, "warn");
