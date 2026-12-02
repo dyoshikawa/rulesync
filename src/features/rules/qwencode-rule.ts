@@ -193,6 +193,21 @@ function parseOutputStyle({ fileContent, filePath }: { fileContent: string; file
   }
 }
 
+/** Warn that an imported `keep-coding-instructions` value is read as `false`. */
+function warnInvalidKeepCodingInstructions({
+  filePath,
+  value,
+}: {
+  filePath: string;
+  value: unknown;
+}): void {
+  const shown = stripControlCharacters(JSON.stringify(value) ?? String(value));
+  warnWithFallback(
+    undefined,
+    `Qwen Code output style ${stripControlCharacters(filePath)}: keep-coding-instructions value ${shown.length > 80 ? `${shown.slice(0, 80)}…` : shown} is not true or false; importing it as false, as Qwen Code treats it.`,
+  );
+}
+
 function normalizeOutputStyleText(fileContent: string): string {
   return fileContent.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 }
@@ -738,11 +753,7 @@ export class QwencodeRule extends ToolRule {
         ? keep === true || keep === "true"
         : undefined;
       if (keepCodingInstructions === false && keep !== false && keep !== "false") {
-        const shown = stripControlCharacters(JSON.stringify(rawKeep) ?? String(rawKeep));
-        warnWithFallback(
-          undefined,
-          `Qwen Code output style ${stripControlCharacters(filePath)}: keep-coding-instructions value ${shown.length > 80 ? `${shown.slice(0, 80)}…` : shown} is not true or false; importing it as false, as Qwen Code treats it.`,
-        );
+        warnInvalidKeepCodingInstructions({ filePath, value: rawKeep });
       }
       return new RulesyncRule({
         outputRoot: process.cwd(),
