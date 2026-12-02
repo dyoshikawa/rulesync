@@ -155,6 +155,28 @@ async function resolveOpenCodeAgentPrompts({
   return resolved;
 }
 
+/**
+ * The `name` to write into an OpenCode V2 agent file, or `undefined` when the
+ * agent ID OpenCode derives from the relative file path (`team/reviewer.md`
+ * -> `team/reviewer`) already equals the canonical name. OpenCode v2.4.3+
+ * uses a string `name` frontmatter field as the agent ID instead of the path.
+ *
+ * @see https://github.com/anomalyco/opencode/pull/67051
+ */
+function getOpencodeV2AgentNameOverride({
+  name,
+  relativeFilePath,
+}: {
+  name: string | undefined;
+  relativeFilePath: string;
+}): string | undefined {
+  if (!name) {
+    return undefined;
+  }
+  const pathDerivedId = relativeFilePath.replaceAll("\\", "/").replace(/\.md$/, "");
+  return name === pathDerivedId ? undefined : name;
+}
+
 export class OpenCodeSubagent extends OpenCodeStyleSubagent {
   /** Directory layout; OpenCode forks (MiMo Code) override it. */
   protected static readonly layout: OpencodeLayout = OPENCODE_LAYOUT;
@@ -242,16 +264,28 @@ export class OpenCodeSubagent extends OpenCodeStyleSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
     const opencodeSection = rulesyncFrontmatter[this.layout.toolTarget] ?? {};
 
-    // OpenCode V2 reads frontmatter mixing V1-only fields (`name` included)
-    // and V2 fields as V2 and ignores the V1 fields (before v2.1.4 it read it
-    // as V1 and ignored the V2 fields), so a V2 agent is written in the V2
-    // spelling alone, its ID coming from the file name.
+    // OpenCode V2 reads frontmatter mixing V1-only fields and V2 fields as V2
+    // and ignores the V1 fields (before v2.1.4 it read it as V1 and ignored
+    // the V2 fields), so a V2 agent is written in the V2 spelling alone. Its
+    // ID comes from the relative file path unless the frontmatter sets
+    // `name` (OpenCode v2.4.3+), so `name` is written only when the canonical
+    // name differs from that path-derived ID: the common case stays unchanged.
+    const v2AgentName =
+      this.layout.configVersion === "v2"
+        ? getOpencodeV2AgentNameOverride({
+            name: rulesyncFrontmatter.name,
+            relativeFilePath: rulesyncSubagent.getRelativeFilePath(),
+          })
+        : undefined;
     const parseResult = OpenCodeSubagentFrontmatterSchema.safeParse(
       this.layout.configVersion === "v2"
-        ? raiseOpencodeAgentToV2({
-            ...opencodeSection,
-            description: rulesyncFrontmatter.description,
-          })
+        ? {
+            ...(v2AgentName !== undefined && { name: v2AgentName }),
+            ...raiseOpencodeAgentToV2({
+              ...opencodeSection,
+              description: rulesyncFrontmatter.description,
+            }),
+          }
         : {
             ...opencodeSection,
             description: rulesyncFrontmatter.description,
