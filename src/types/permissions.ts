@@ -264,15 +264,32 @@ export const OMP_APPROVAL_MODES = ["always-ask", "always-ask-cached", "write", "
 export type OmpApprovalMode = (typeof OMP_APPROVAL_MODES)[number];
 
 /**
+ * oh-my-pi's `toolInterceptor` block (v19.4.1+): `enabled` and the `rules`
+ * that catch a tool call before the approval prompt (a regex `pattern` and/or
+ * a judge-model `question`) and redirect the agent with a `message`. Rules are
+ * written verbatim, so every rule shape oh-my-pi accepts (path-scoped wrappers
+ * included) passes through.
+ *
+ * @see https://github.com/can1357/oh-my-pi/blob/v19.4.1/docs/settings.md
+ */
+export const OmpToolInterceptorSchema = z.looseObject({
+  enabled: z.optional(z.boolean()),
+  rules: z.optional(z.array(z.unknown())),
+});
+
+/**
  * Tool-scoped override block for oh-my-pi (`omp`). `approvalMode` writes the
- * `tools.approvalMode` key of `config.yml`, and `restrictedFolders` the
+ * `tools.approvalMode` key of `config.yml`, `restrictedFolders` the
  * `tools.restrictedFolders` list (folders where every action prompts in every
- * approval mode, `yolo` included); neither has a canonical category.
+ * approval mode, `yolo` included), and `toolInterceptor` the top-level
+ * `toolInterceptor` block (rules that redirect the agent with guidance rather
+ * than allow or deny); none has a canonical category.
  */
 const OmpPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
   approvalMode: z.optional(z.enum(OMP_APPROVAL_MODES)),
   restrictedFolders: z.optional(z.array(z.string())),
+  toolInterceptor: z.optional(OmpToolInterceptorSchema),
 });
 export type OmpPermissionsOverride = z.infer<typeof OmpPermissionsOverrideSchema>;
 

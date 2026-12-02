@@ -6,6 +6,7 @@ import {
   OMP_APPROVAL_MODES,
   type OmpApprovalMode,
   type OmpPermissionsOverride,
+  OmpToolInterceptorSchema,
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
@@ -59,6 +60,10 @@ const APPROVAL_MODE_KEY = "approvalMode";
 // The `tools` key holding oh-my-pi's restricted folders (v18.13.1+), authored
 // through the `omp.restrictedFolders` override.
 const RESTRICTED_FOLDERS_KEY = "restrictedFolders";
+
+// The top-level key holding oh-my-pi's tool interceptor (v19.4.1+), authored
+// through the `omp.toolInterceptor` override.
+const TOOL_INTERCEPTOR_KEY = "toolInterceptor";
 
 const ACTION_TO_OMP_APPROVAL: Record<PermissionAction, OmpApproval> = {
   allow: "allow",
@@ -135,11 +140,12 @@ const MANAGED_OMP_TOOLS: ReadonlySet<string> = new Set([
  * import a recognized value is read back into the override. Likewise the
  * `omp.restrictedFolders` override writes `tools.restrictedFolders` (folders
  * where every action prompts in every approval mode, `yolo` included), is left
- * alone when absent, and is read back on import.
+ * alone when absent, and is read back on import, and the `omp.toolInterceptor`
+ * override writes the top-level `toolInterceptor` block verbatim the same way.
  *
  * `config.yml` carries every other oh-my-pi setting, so only `tools.approval`
  * (the keys rulesync manages), `bash.patterns` and an authored
- * `tools.approvalMode` or `tools.restrictedFolders` are rewritten; sibling
+ * `tools.approvalMode`, `tools.restrictedFolders` or `toolInterceptor` are rewritten; sibling
  * keys such as `bash.enabled` and `bash.allowedEnvVars` are kept, and the file
  * is never deleted.
  *
@@ -208,6 +214,7 @@ export class OmpPermissions extends ToolPermissions {
     const { approval, patterns, floor } = convertRulesyncToOmp({ config, logger });
     const approvalMode = config.omp?.approvalMode;
     const restrictedFolders = config.omp?.restrictedFolders;
+    const toolInterceptor = config.omp?.toolInterceptor;
 
     const existingTools = toRecord(existing.tools);
     // A kept key is still raised to the all-tools floor, so a hand-written
@@ -254,6 +261,9 @@ export class OmpPermissions extends ToolPermissions {
         patch: {
           tools: Object.keys(nextTools).length > 0 ? nextTools : undefined,
           bash: Object.keys(nextBash).length > 0 ? nextBash : undefined,
+          // Left out of the patch when the override is absent, so a
+          // hand-written block is kept as it is.
+          ...(toolInterceptor !== undefined && { [TOOL_INTERCEPTOR_KEY]: toolInterceptor }),
         },
         filePath,
         logger,
@@ -852,11 +862,15 @@ function convertOmpToRulesync(config: Record<string, unknown>, logger?: Logger):
 
   const approvalMode = tools[APPROVAL_MODE_KEY];
   const restrictedFolders = importRestrictedFolders(tools[RESTRICTED_FOLDERS_KEY]);
+  // Carried only in a shape the override accepts, so a malformed block is not
+  // imported into an invalid permissions file.
+  const toolInterceptor = OmpToolInterceptorSchema.safeParse(config[TOOL_INTERCEPTOR_KEY]);
   const omp: OmpPermissionsOverride = {
     // oh-my-pi matches the mode exactly and falls back to `yolo` otherwise, so
     // only a value it honors is carried into the override.
     ...(isOmpApprovalMode(approvalMode) && { approvalMode }),
     ...(restrictedFolders !== undefined && { restrictedFolders }),
+    ...(toolInterceptor.success && { toolInterceptor: toolInterceptor.data }),
   };
   return {
     permission,
