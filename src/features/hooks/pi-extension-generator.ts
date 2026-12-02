@@ -28,6 +28,36 @@ const PI_ASSISTANT_MESSAGE_EVENTS = new Set(["message_end"]);
 const PI_ERROR_GATED_CANONICAL_EVENTS = new Set(["postToolUseFailure"]);
 
 /**
+ * What a handler's canonical `matcher` is tested against: the tool name (Pi's
+ * and its canonical Claude Code name), the spawned agent's name, or the
+ * notification type Claude Code reports for a permission prompt.
+ */
+type MatcherSubject = "tool" | "agent" | "permissionPrompt";
+
+/**
+ * Observe-only oh-my-pi events that are not tool events, keyed by
+ * `<canonical event>:<host event>` (so Pi's `notification` → `ui_prompt_start`
+ * is not affected), with what the matcher is tested against and the
+ * `hook_event_name` of the stdin payload. Both events are awaited by oh-my-pi
+ * within its 30-second extension handler budget, so a slow command delays the
+ * spawn or the approval prompt until then.
+ *
+ * @see https://github.com/can1357/oh-my-pi/blob/v19.4.1/docs/extensions.md
+ * @see https://github.com/can1357/oh-my-pi/blob/v19.4.1/packages/coding-agent/src/extensibility/extensions/types.ts
+ */
+const OBSERVED_HOST_EVENTS: Record<string, { matcherSubject: MatcherSubject; payload: string }> = {
+  "subagentStart:before_subagent_spawn": { matcherSubject: "agent", payload: "SubagentStart" },
+  "permissionRequest:tool_approval_requested": {
+    matcherSubject: "tool",
+    payload: "PermissionRequest",
+  },
+  "notification:tool_approval_requested": {
+    matcherSubject: "permissionPrompt",
+    payload: "Notification",
+  },
+};
+
+/**
  * `tool_call` is Pi's tool gate. Its return contract is
  * `{ block: true, reason?: string, terminate?: boolean }`.
  *
@@ -348,6 +378,21 @@ const STDIN_PAYLOAD_EXTRA_FIELDS: Record<string, string> = {
 };
 
 /**
+ * The fields the payloads of `OBSERVED_HOST_EVENTS` add to `session_id`,
+ * `cwd` and `hook_event_name`, as TypeScript object entries evaluated against
+ * the host event. oh-my-pi's `tool_approval_requested` carries no tool
+ * arguments, so `PermissionRequest` has no `tool_input`, and
+ * `before_subagent_spawn` carries no child id, so `SubagentStart` has no
+ * `agent_id`.
+ */
+const OBSERVED_PAYLOAD_FIELDS: Record<string, string> = {
+  SubagentStart: "agent_type: event.agent",
+  PermissionRequest: "tool_name: claudeToolName(event.toolName), tool_use_id: event.toolCallId",
+  Notification:
+    'notification_type: "permission_prompt", message: `oh-my-pi needs your permission to use ${claudeToolName(event.toolName)}`',
+};
+
+/**
  * Helpers emitted when a handler receives a stdin payload or tests a matcher.
  *
  * `claudeToolName` maps the dialect's built-in tool names to the canonical
@@ -433,6 +478,19 @@ function buildToolPayloadHelperLines(dialect: PiExtensionDialect): string[] {
     '    .join("\\n");',
     "}",
     "",
+    "function hookInput(",
+    "  hookEventName: string,",
+    "  ctx: ExtensionContext | undefined,",
+    "  fields: Record<string, unknown>,",
+    "): string {",
+    "  return JSON.stringify({",
+    "    session_id: ctx?.sessionManager?.getSessionId?.(),",
+    "    cwd: ctx?.cwd ?? process.cwd(),",
+    "    hook_event_name: hookEventName,",
+    "    ...fields,",
+    "  });",
+    "}",
+    "",
     "type ToolHookEvent = { toolName: string; toolCallId?: string; input?: unknown };",
     "",
     "function toolHookInput(",
@@ -442,10 +500,7 @@ function buildToolPayloadHelperLines(dialect: PiExtensionDialect): string[] {
     "  extra: Record<string, unknown> = {},",
     "): string {",
     "  const cwd = ctx?.cwd ?? process.cwd();",
-    "  return JSON.stringify({",
-    "    session_id: ctx?.sessionManager?.getSessionId?.(),",
-    "    cwd,",
-    "    hook_event_name: hookEventName,",
+    "  return hookInput(hookEventName, ctx, {",
     "    tool_name: claudeToolName(event.toolName),",
     "    tool_input: claudeToolInput(event.toolName, event.input, cwd),",
     "    tool_use_id: event.toolCallId,",
@@ -701,6 +756,8 @@ function matcherToEmbeddedLiteral(matcher: string): string {
 type Handler = {
   command: string;
   matcher?: string;
+  /** What the matcher is tested against; a matcher without one is not tested. */
+  matcherSubject?: MatcherSubject;
   onlyOnError: boolean;
   /** Seconds before the command is killed. */
   timeout: number;
@@ -708,6 +765,8 @@ type Handler = {
   failClosed: boolean | undefined;
   /** The `hook_event_name` of the stdin payload, when the event has one. */
   payload?: string;
+  /** Whether the payload is built from the host event's own fields (`OBSERVED_PAYLOAD_FIELDS`). */
+  observedPayload?: boolean;
 };
 type HandlerGroup = Record<string, Handler[]>;
 
@@ -743,16 +802,26 @@ function addHandlers({
   definitions: NonNullable<HooksConfig["hooks"][string]>;
 }): void {
   const handlers: Handler[] = [];
+  const isToolEvent = PI_TOOL_EVENTS.has(piEvent);
+  const observed = OBSERVED_HOST_EVENTS[`${canonicalEvent}:${piEvent}`];
   for (const def of definitions) {
     if ((def.type ?? "command") !== "command") continue;
     if (!def.command) continue;
     handlers.push({
       command: def.command,
       matcher: def.matcher ? def.matcher : undefined,
+      ...(isToolEvent ? { matcherSubject: "tool" as const } : {}),
       onlyOnError: PI_ERROR_GATED_CANONICAL_EVENTS.has(canonicalEvent),
       ...hookTimingOf(def),
-      ...(PI_TOOL_EVENTS.has(piEvent) && STDIN_PAYLOAD_EVENTS[canonicalEvent]
+      ...(isToolEvent && STDIN_PAYLOAD_EVENTS[canonicalEvent]
         ? { payload: STDIN_PAYLOAD_EVENTS[canonicalEvent] }
+        : {}),
+      ...(observed
+        ? {
+            matcherSubject: observed.matcherSubject,
+            payload: observed.payload,
+            observedPayload: true,
+          }
         : {}),
     });
   }
@@ -767,14 +836,34 @@ function addHandlers({
   }
 }
 
+/** The condition that tests a handler's matcher, when it has one to test. */
+function matcherCondition(handler: Handler): string | undefined {
+  if (!handler.matcher || !handler.matcherSubject) return undefined;
+  const regex = `new RegExp(${matcherToEmbeddedLiteral(handler.matcher)})`;
+  switch (handler.matcherSubject) {
+    case "tool":
+      return `matchesTool(${regex}, event.toolName)`;
+    case "agent":
+      return `${regex}.test(event.agent)`;
+    case "permissionPrompt":
+      return `${regex}.test("permission_prompt")`;
+  }
+}
+
+/** Whether a handler's matcher test reads the host event. */
+function matcherReadsEvent(handler: Handler): boolean {
+  return (
+    Boolean(handler.matcher) &&
+    (handler.matcherSubject === "tool" || handler.matcherSubject === "agent")
+  );
+}
+
 function buildCommandLines({
   handler,
-  usesToolName,
   blocking,
   dialect,
 }: {
   handler: Handler;
-  usesToolName: boolean;
   blocking: BlockingMode;
   dialect: PiExtensionDialect;
 }): string[] {
@@ -783,10 +872,9 @@ function buildCommandLines({
   if (handler.onlyOnError) {
     conditions.push("event.isError");
   }
-  if (usesToolName && handler.matcher) {
-    conditions.push(
-      `matchesTool(new RegExp(${matcherToEmbeddedLiteral(handler.matcher)}), event.toolName)`,
-    );
+  const matcher = matcherCondition(handler);
+  if (matcher) {
+    conditions.push(matcher);
   }
   const gated = conditions.length > 0;
   const indent = gated ? "      " : "    ";
@@ -848,16 +936,23 @@ function payloadAccessorName(hookEventName: string): string {
 
 /** Lazily serialized payloads the handlers of one subscription use. */
 function buildPayloadLines(handlers: Handler[]): string[] {
-  const payloads = [...new Set(handlers.flatMap((h) => (h.payload ? [h.payload] : [])))];
+  const payloads = new Map<string, boolean>();
+  for (const h of handlers) {
+    if (h.payload) payloads.set(h.payload, Boolean(h.observedPayload));
+  }
   const lines: string[] = [];
-  for (const payload of payloads) {
+  for (const [payload, observed] of payloads) {
     const accessor = payloadAccessorName(payload);
-    const extra = STDIN_PAYLOAD_EXTRA_FIELDS[payload] ?? "";
-    const extraArgument = extra ? `, { ${extra} }` : "";
+    let build: string;
+    if (observed) {
+      build = `hookInput(${JSON.stringify(payload)}, ctx, { ${OBSERVED_PAYLOAD_FIELDS[payload] ?? ""} })`;
+    } else {
+      const extra = STDIN_PAYLOAD_EXTRA_FIELDS[payload] ?? "";
+      const extraArgument = extra ? `, { ${extra} }` : "";
+      build = `toolHookInput(${JSON.stringify(payload)}, event, ctx${extraArgument})`;
+    }
     lines.push(`    let ${accessor}Cache: string | undefined;`);
-    lines.push(
-      `    const ${accessor} = () => (${accessor}Cache ??= toolHookInput(${JSON.stringify(payload)}, event, ctx${extraArgument}));`,
-    );
+    lines.push(`    const ${accessor} = () => (${accessor}Cache ??= ${build});`);
   }
   return lines;
 }
@@ -892,11 +987,10 @@ function buildSubscriptionLines(
     const isSettleGate = blocking === "settle";
     const isSessionStopGate = blocking === "sessionStop";
     const collectsStopFailures = isSettleGate || isSessionStopGate;
-    const usesToolName = PI_TOOL_EVENTS.has(piEvent) && handlers.some((h) => h.matcher);
     const gatesOnAssistant = PI_ASSISTANT_MESSAGE_EVENTS.has(piEvent);
     const params = handlerParams({
       handlers,
-      readsEvent: usesToolName || gatesOnAssistant || collectsStopFailures,
+      readsEvent: handlers.some(matcherReadsEvent) || gatesOnAssistant || collectsStopFailures,
       isPromptGate,
     });
     lines.push(`  pi.on(${JSON.stringify(piEvent)}, async (${params}) => {`);
@@ -917,7 +1011,6 @@ function buildSubscriptionLines(
       lines.push(
         ...buildCommandLines({
           handler,
-          usesToolName,
           blocking,
           dialect,
         }),
@@ -970,13 +1063,6 @@ function buildSubscriptionLines(
     }
   }
   return lines;
-}
-
-/** Whether a handler belongs to a tool event, where its matcher is tested. */
-function handlerGroupHasToolEvent(handlerGroups: HandlerGroup, handler: Handler): boolean {
-  return Object.entries(handlerGroups).some(
-    ([piEvent, handlers]) => PI_TOOL_EVENTS.has(piEvent) && handlers.includes(handler),
-  );
 }
 
 /**
@@ -1032,7 +1118,7 @@ export function generatePiExtensionCode({
   const hasSessionStopGate = Boolean(handlerGroups[OMP_SESSION_STOP_BLOCKING_EVENT]);
   const allHandlers = Object.values(handlerGroups).flat();
   const needsToolHelpers = allHandlers.some(
-    (h) => h.payload || (h.matcher && handlerGroupHasToolEvent(handlerGroups, h)),
+    (h) => h.payload || (h.matcher && h.matcherSubject === "tool"),
   );
   const hasToolGate = Boolean(handlerGroups[PI_BLOCKING_EVENT]);
   const needsBlockReasonHelper =

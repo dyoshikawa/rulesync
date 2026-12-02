@@ -197,14 +197,87 @@ describe("OmpHooks", () => {
       expect(await readFileContent(markerPath)).toBe("started\n");
     });
 
-    it("should not map notification, which has no oh-my-pi equivalent", () => {
-      const content = generate({
+    it("should run subagentStart commands on before_subagent_spawn, matching the agent name", async () => {
+      const payloadPath = join(testDir, "payload.json");
+      const { registeredEvents, handlerFor } = await loadOmpExtension({
         testDir,
-        config: { version: 1, hooks: { notification: [{ command: "echo notify" }] } },
+        config: {
+          version: 1,
+          hooks: {
+            subagentStart: [
+              { matcher: "^explore$", command: `cat > ${JSON.stringify(payloadPath)}` },
+            ],
+          },
+        },
       });
+      expect(registeredEvents).toEqual(["before_subagent_spawn", "session_shutdown"]);
+      const handler = handlerFor("before_subagent_spawn");
+      const ctx = { cwd: testDir, sessionManager: { getSessionId: () => "session-1" } };
 
-      expect(content).not.toContain("ui_prompt_start");
-      expect(content).toContain("export default function () {}");
+      expect(
+        await handler({ agent: "task", invocationKind: "task", patterns: [] }, ctx),
+      ).toBeUndefined();
+      expect(await fileExists(payloadPath)).toBe(false);
+
+      // Observe-only: the handler never returns a block or model decision.
+      expect(
+        await handler({ agent: "explore", invocationKind: "task", patterns: [] }, ctx),
+      ).toBeUndefined();
+      expect(JSON.parse(await readFileContent(payloadPath))).toEqual({
+        session_id: "session-1",
+        cwd: testDir,
+        hook_event_name: "SubagentStart",
+        agent_type: "explore",
+      });
+    });
+
+    it("should run permissionRequest and notification commands on tool_approval_requested", async () => {
+      const permissionPath = join(testDir, "permission.json");
+      const notificationPath = join(testDir, "notification.json");
+      const idlePath = join(testDir, "idle.txt");
+      const { registeredEvents, handlerFor } = await loadOmpExtension({
+        testDir,
+        config: {
+          version: 1,
+          hooks: {
+            permissionRequest: [
+              { matcher: "Bash", command: `cat > ${JSON.stringify(permissionPath)}` },
+            ],
+            notification: [
+              {
+                matcher: "permission_prompt",
+                command: `cat > ${JSON.stringify(notificationPath)}`,
+              },
+              { matcher: "idle_prompt", command: `echo idle > ${JSON.stringify(idlePath)}` },
+            ],
+          },
+        },
+      });
+      expect(registeredEvents).toEqual(["tool_approval_requested", "session_shutdown"]);
+      const handler = handlerFor("tool_approval_requested");
+      const ctx = { cwd: testDir, sessionManager: { getSessionId: () => "session-1" } };
+
+      expect(
+        await handler(
+          { sessionId: "session-1", toolCallId: "call-1", toolName: "bash", approvalMode: "ask" },
+          ctx,
+        ),
+      ).toBeUndefined();
+      expect(JSON.parse(await readFileContent(permissionPath))).toEqual({
+        session_id: "session-1",
+        cwd: testDir,
+        hook_event_name: "PermissionRequest",
+        tool_name: "Bash",
+        tool_use_id: "call-1",
+      });
+      expect(JSON.parse(await readFileContent(notificationPath))).toEqual({
+        session_id: "session-1",
+        cwd: testDir,
+        hook_event_name: "Notification",
+        notification_type: "permission_prompt",
+        message: "oh-my-pi needs your permission to use Bash",
+      });
+      expect(await fileExists(idlePath)).toBe(false);
     });
 
     it("should merge config.omp.hooks and ignore config.pi.hooks", () => {
