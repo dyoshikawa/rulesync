@@ -85,6 +85,25 @@ describe("ZcodePluginMcp", () => {
     });
   });
 
+  it("drops isolation from the plugin's .mcp.json with a warning", async () => {
+    const logger = createMockLogger();
+    const mcp = await ZcodePluginMcp.fromRulesyncMcp({
+      outputRoot: ".",
+      rulesyncMcp: buildRulesyncMcp({
+        local: { command: "srv", isolation: "workspace", alwaysLoad: true },
+      }),
+      logger,
+    });
+
+    // ZCode's plugin loader reads isolation only for its built-in marketplace.
+    expect(JSON.parse(mcp.getFileContent())).toEqual({
+      mcpServers: { local: { command: "srv", args: [], alwaysLoad: true } },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"local": dropping isolation, as ZCode reads it only'),
+    );
+  });
+
   it("imports both the mcpServers wrapper and a bare server map", () => {
     const wrapped = new ZcodePluginMcp({
       outputRoot: ".",
