@@ -120,6 +120,72 @@ describe("OpenhandsRule", () => {
     });
   });
 
+  describe("files OpenHands does not load as rules", () => {
+    it("never deletes README.md or SKILL.md", () => {
+      for (const relativeFilePath of ["README.md", "skill.md", join("nested", "SKILL.md")]) {
+        expect(
+          OpenhandsRule.forDeletion({ relativeDirPath: RULES_DIR, relativeFilePath }).isDeletable(),
+        ).toBe(false);
+      }
+      expect(
+        OpenhandsRule.forDeletion({
+          relativeDirPath: RULES_DIR,
+          relativeFilePath: "typescript.md",
+        }).isDeletable(),
+      ).toBe(true);
+    });
+
+    it("skips README.md and SKILL.md on import with a warning", () => {
+      expect(
+        OpenhandsRule.getNonRootImportSkipWarning({
+          relativeFilePath: "Readme.md",
+          nonRootRelativeDirPath: RULES_DIR,
+        }),
+      ).toContain(join(RULES_DIR, "Readme.md"));
+      expect(
+        OpenhandsRule.getNonRootImportSkipWarning({
+          relativeFilePath: "typescript.md",
+          nonRootRelativeDirPath: RULES_DIR,
+        }),
+      ).toBeUndefined();
+    });
+
+    it("warns about rules named like files OpenHands treats differently", () => {
+      const named = (
+        relativeFilePath: string,
+        frontmatter: Partial<RulesyncRuleFrontmatter> = {},
+      ) =>
+        new RulesyncRule({
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath,
+          frontmatter: { ...frontmatter, targets: frontmatter.targets ?? ["*"] },
+          body: "Body.",
+        });
+
+      const warnings = OpenhandsRule.getRuleOptionWarnings([
+        named("readme.md"),
+        named(join("nested", "AGENTS.md")),
+        named("claude.md", { root: true }),
+        named("gemini.md", { targets: ["cursor"] }),
+        named("typescript.md"),
+      ]);
+
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain("readme.md");
+      expect(warnings[1]).toContain(join("nested", "AGENTS.md"));
+    });
+
+    it("warns at generate when a SKILL.md sits in the rules directory", async () => {
+      expect(await OpenhandsRule.getGenerationWarnings({ outputRoot: testDir })).toEqual([]);
+
+      await writeFileContent(join(testDir, RULES_DIR, "SKILL.md"), "---\nname: rules\n---\n");
+
+      const warnings = await OpenhandsRule.getGenerationWarnings({ outputRoot: testDir });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("single Agent Skill");
+    });
+  });
+
   describe("RulesProcessor", () => {
     it("leaves root and localRoot rules out without a missing-root warning", async () => {
       const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);

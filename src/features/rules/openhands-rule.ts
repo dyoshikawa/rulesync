@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { readdir } from "node:fs/promises";
+import { basename, join } from "node:path";
 
 import { z } from "zod/mini";
 
@@ -32,6 +33,30 @@ const OpenhandsRuleFrontmatterSchema = z.looseObject({
 });
 
 export type OpenhandsRuleFrontmatter = z.infer<typeof OpenhandsRuleFrontmatterSchema>;
+
+/**
+ * File names OpenHands does not load as rules from a skills directory:
+ * `README.md` is skipped, `SKILL.md` turns its directory into one Agent Skill
+ * (so none of the other files there load), and the third-party instruction
+ * names are loaded as always-on context under a fixed name that the root
+ * `AGENTS.md` already claims. Compared case-insensitively, like OpenHands.
+ * @see https://github.com/OpenHands/software-agent-sdk/blob/v1.65.0/openhands-sdk/openhands/sdk/skills/skill.py
+ */
+const RESERVED_FILE_NAMES = new Set([
+  "readme.md",
+  "skill.md",
+  "agents.md",
+  "agent.md",
+  "claude.md",
+  "gemini.md",
+]);
+
+/** Files in the rules directory rulesync neither imports nor deletes. */
+const UNOWNED_FILE_NAMES = new Set(["readme.md", "skill.md"]);
+
+function hasFileNameIn(relativeFilePath: string, names: ReadonlySet<string>): boolean {
+  return names.has(basename(relativeFilePath).toLowerCase());
+}
 
 /** Globs that match the whole project, and so mean "always loaded". */
 const UNIVERSAL_GLOBS = new Set(["**/*", "*", "**"]);
@@ -160,6 +185,67 @@ export class OpenhandsRule extends ToolRule {
       body: "",
       validate: false,
     });
+  }
+
+  /** `README.md` and `SKILL.md` are not rules rulesync wrote, so `--delete` leaves them. */
+  override isDeletable(): boolean {
+    return !hasFileNameIn(this.relativeFilePath, UNOWNED_FILE_NAMES);
+  }
+
+  static getNonRootImportSkipWarning({
+    relativeFilePath,
+    nonRootRelativeDirPath,
+  }: {
+    relativeFilePath: string;
+    nonRootRelativeDirPath: string;
+  }): string | undefined {
+    return hasFileNameIn(relativeFilePath, UNOWNED_FILE_NAMES)
+      ? `Skipping ${join(nonRootRelativeDirPath, relativeFilePath)} on OpenHands rules import: OpenHands does not read it as a rule.`
+      : undefined;
+  }
+
+  /**
+   * Warn about rules whose file name OpenHands does not load as a rule from a
+   * skills directory (see {@link RESERVED_FILE_NAMES}).
+   */
+  static getRuleOptionWarnings(rules: RulesyncRule[]): string[] {
+    return rules
+      .filter(
+        (rule) =>
+          !rule.getFrontmatter().root &&
+          !rule.getFrontmatter().localRoot &&
+          this.isTargetedByRulesyncRule(rule) &&
+          hasFileNameIn(rule.getRelativeFilePath(), RESERVED_FILE_NAMES),
+      )
+      .map(
+        (rule) =>
+          `The rule ${join(RULESYNC_RULES_RELATIVE_DIR_PATH, rule.getRelativeFilePath())} is written to ` +
+          `${join(OPENHANDS_RULES_DIR_PATH, rule.getRelativeFilePath())}, but OpenHands does not load a file ` +
+          "with that name as a rule (it skips README.md, treats SKILL.md as an Agent Skill and AGENTS.md, " +
+          "AGENT.md, CLAUDE.md or GEMINI.md as always-on instructions). Rename the rule.",
+      );
+  }
+
+  /**
+   * Warn when a `SKILL.md` sits directly in the rules directory: OpenHands
+   * then loads the directory as one Agent Skill and none of the rules in it.
+   */
+  static async getGenerationWarnings({ outputRoot }: { outputRoot: string }): Promise<string[]> {
+    const rulesDir = join(outputRoot, OPENHANDS_RULES_DIR_PATH);
+    let entries: string[];
+    try {
+      entries = await readdir(rulesDir);
+    } catch {
+      return [];
+    }
+    const skillFile = entries.find((entry) => entry.toLowerCase() === "skill.md");
+    if (skillFile === undefined) {
+      return [];
+    }
+    return [
+      `${join(OPENHANDS_RULES_DIR_PATH, skillFile)} makes OpenHands load ${OPENHANDS_RULES_DIR_PATH} as a ` +
+        "single Agent Skill, so none of the generated rules there are loaded. Move or remove it.",
+    ];
   }
 
   toRulesyncRule(): RulesyncRule {

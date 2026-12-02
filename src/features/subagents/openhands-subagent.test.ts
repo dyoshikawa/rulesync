@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
@@ -24,6 +25,7 @@ describe("OpenhandsSubagent", () => {
 
   afterEach(async () => {
     await cleanup();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -150,12 +152,89 @@ Look for vulnerabilities.
       expect(subagent.getFrontmatter().name).toBe("helper");
     });
 
-    it("throws on a file without a name", async () => {
-      await writeFileContent(join(testDir, agentsDir, "broken.md"), "---\ncolor: red\n---\n\nX\n");
+    it.each([false, true])(
+      "names an agent without a name after its file (global: %s)",
+      async (global) => {
+        await writeFileContent(
+          join(testDir, agentsDir, "nameless.md"),
+          "---\ncolor: red\n---\n\nX\n",
+        );
+
+        const subagent = await OpenhandsSubagent.fromFile({
+          outputRoot: testDir,
+          relativeFilePath: "nameless.md",
+          global,
+        });
+
+        expect(subagent.toRulesyncSubagent().getFrontmatter()).toEqual({
+          targets: ["*"],
+          name: "nameless",
+          openhands: { color: "red" },
+        });
+      },
+    );
+
+    it("throws on an invalid permission_mode", async () => {
+      await writeFileContent(
+        join(testDir, agentsDir, "broken.md"),
+        "---\nname: broken\npermission_mode: yolo\n---\n\nX\n",
+      );
 
       await expect(OpenhandsSubagent.fromFile({ relativeFilePath: "broken.md" })).rejects.toThrow(
         /Invalid frontmatter/,
       );
+    });
+  });
+
+  describe("isFileOwned", () => {
+    it("leaves README.md out, in any case, like OpenHands", async () => {
+      for (const relativeFilePath of ["README.md", "readme.md", "ReadMe.md"]) {
+        expect(await OpenhandsSubagent.isFileOwned({ relativeFilePath })).toBe(false);
+      }
+      expect(await OpenhandsSubagent.isFileOwned({ relativeFilePath: "reviewer.md" })).toBe(true);
+    });
+  });
+
+  describe("OH_PERSISTENCE_DIR", () => {
+    it("warns once in global mode when it points OpenHands elsewhere", () => {
+      vi.stubEnv("OH_PERSISTENCE_DIR", join(testDir, "persistence"));
+      const logger = createMockLogger();
+
+      for (let i = 0; i < 2; i++) {
+        OpenhandsSubagent.fromRulesyncSubagent({
+          outputRoot: testDir,
+          relativeDirPath: agentsDir,
+          rulesyncSubagent: createRulesyncSubagent({}),
+          global: true,
+          logger,
+        });
+      }
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(join(testDir, "persistence", "agents")),
+      );
+    });
+
+    it("does not warn in project mode or when it matches the written directory", () => {
+      const logger = createMockLogger();
+      vi.stubEnv("OH_PERSISTENCE_DIR", join(testDir, "persistence"));
+      OpenhandsSubagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: agentsDir,
+        rulesyncSubagent: createRulesyncSubagent({}),
+        logger,
+      });
+      vi.stubEnv("OH_PERSISTENCE_DIR", join(testDir, ".openhands"));
+      OpenhandsSubagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: agentsDir,
+        rulesyncSubagent: createRulesyncSubagent({}),
+        global: true,
+        logger,
+      });
+
+      expect(logger.warn).not.toHaveBeenCalled();
     });
   });
 

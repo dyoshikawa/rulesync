@@ -1727,3 +1727,110 @@ Non-root subagent body
     ).toContain("Shared global helper");
   });
 });
+
+// OpenHands skips README.md in its agents directories and names an agent
+// without `name` after its file, so rulesync neither imports nor deletes a
+// README and imports a name-less agent under its file name.
+describe("E2E: subagents (openhands)", () => {
+  const agentsDir = join(".openhands", "agents");
+  const readme = "# Our agents\n";
+  const namelessAgent = "---\ndescription: Reviews code\n---\n\nReview the diff.\n";
+  const rulesyncSubagent =
+    "---\ntargets: ['*']\nname: planner\ndescription: Plans work\n---\n\nPlan.\n";
+
+  describe("project mode", () => {
+    const { getTestDir } = useTestDirectory();
+
+    it("imports a name-less agent and skips README.md", async () => {
+      const testDir = getTestDir();
+      await writeFileContent(join(testDir, agentsDir, "README.md"), readme);
+      await writeFileContent(join(testDir, agentsDir, "reviewer.md"), namelessAgent);
+
+      await runImport({ target: "openhands", features: "subagents" });
+
+      const imported = await readFileContent(
+        join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+      );
+      expect(imported).toContain("name: reviewer");
+      expect(imported).toContain("Review the diff.");
+      expect(
+        await fileExists(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md")),
+      ).toBe(false);
+    });
+
+    it("keeps README.md on --delete", async () => {
+      const testDir = getTestDir();
+      await writeFileContent(
+        join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+        rulesyncSubagent,
+      );
+      await writeFileContent(join(testDir, agentsDir, "README.md"), readme);
+      await writeFileContent(
+        join(testDir, agentsDir, "orphan.md"),
+        "---\nname: orphan\n---\n\nX\n",
+      );
+
+      for (let run = 0; run < 2; run++) {
+        await runGenerate({ target: "openhands", features: "subagents", deleteFiles: true });
+
+        expect(await readFileContent(join(testDir, agentsDir, "README.md"))).toBe(readme);
+        expect(await fileExists(join(testDir, agentsDir, "orphan.md"))).toBe(false);
+        expect(await fileExists(join(testDir, agentsDir, "planner.md"))).toBe(true);
+      }
+    });
+  });
+
+  describe("global mode", () => {
+    const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
+
+    it("imports a name-less agent and skips README.md", async () => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
+      await writeFileContent(join(homeDir, agentsDir, "README.md"), readme);
+      await writeFileContent(join(homeDir, agentsDir, "reviewer.md"), namelessAgent);
+
+      await runImport({
+        target: "openhands",
+        features: "subagents",
+        global: true,
+        env: { HOME_DIR: homeDir },
+      });
+
+      const imported = await readFileContent(
+        join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+      );
+      expect(imported).toContain("name: reviewer");
+      expect(
+        await fileExists(join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md")),
+      ).toBe(false);
+    });
+
+    it("keeps README.md on --delete", async () => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
+      await writeFileContent(
+        join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+        rulesyncSubagent,
+      );
+      await writeFileContent(join(homeDir, agentsDir, "README.md"), readme);
+      await writeFileContent(
+        join(homeDir, agentsDir, "orphan.md"),
+        "---\nname: orphan\n---\n\nX\n",
+      );
+
+      for (let run = 0; run < 2; run++) {
+        await runGenerate({
+          target: "openhands",
+          features: "subagents",
+          global: true,
+          deleteFiles: true,
+          env: { HOME_DIR: homeDir },
+        });
+
+        expect(await readFileContent(join(homeDir, agentsDir, "README.md"))).toBe(readme);
+        expect(await fileExists(join(homeDir, agentsDir, "orphan.md"))).toBe(false);
+        expect(await fileExists(join(homeDir, agentsDir, "planner.md"))).toBe(true);
+      }
+    });
+  });
+});
