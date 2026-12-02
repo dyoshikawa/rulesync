@@ -48,8 +48,17 @@ export const safeString = z.pipe(
  * - `agent` — Claude Code, Codex CLI
  * - `mcp_tool` — Claude Code
  * - `function` — Qwen Code (internal Skill-system executor)
+ * - `model` — JetBrains Junie (in-process model selection on `ModelResolve`)
  */
-export const HOOK_TYPES = ["command", "prompt", "http", "agent", "mcp_tool", "function"] as const;
+export const HOOK_TYPES = [
+  "command",
+  "prompt",
+  "http",
+  "agent",
+  "mcp_tool",
+  "function",
+  "model",
+] as const;
 
 /** All canonical hook types. */
 export type HookType = (typeof HOOK_TYPES)[number];
@@ -162,8 +171,14 @@ export const HookDefinitionSchema = z.looseObject({
   input: z.optional(z.looseObject({})),
   // Claude Code `prompt` and `agent` hooks: the model used for evaluation
   // (defaults to a fast model when omitted). Also forwarded to Qwen Code
-  // prompt hooks.
+  // prompt hooks. On JetBrains Junie `model` hooks (`ModelResolve` only) it is
+  // the model ID the hook selects for the workflow phase.
   model: z.optional(safeString),
+  // JetBrains Junie `model` hooks: the reasoning effort wire ID selected
+  // alongside `model` (e.g. `low`, `medium`, `high`, `xhigh`, `max`). Junie
+  // documents the values only by example, so any string is accepted.
+  // https://junie.jetbrains.com/docs/junie-cli-hooks.html
+  effort: z.optional(safeString),
   // Qoder `agent` hooks: the tool allow-list of the verifier sub-agent (all
   // hook-safe tools when omitted) and its turn limit (50 upstream). A turn
   // count is a positive integer, so anything else is refused at parse time
@@ -236,6 +251,16 @@ export const HookDefinitionSchema = z.looseObject({
   // hooks). Defaults to false upstream.
   // https://junie.jetbrains.com/docs/junie-cli-hooks.html
   strictJsonOutput: z.optional(z.boolean()),
+  // JetBrains Junie matcher-entry fields: `id` is an optional identifier of
+  // the entry, and `when` an object of conditions (`phase`, `scope`, `agent`,
+  // `subagent`, `provider`, `sessionMode`, `hasPlan`, `interactive`) that must
+  // all match, on top of `matcher`. Both belong to the matcher entry rather
+  // than to a single hook, but are stored per definition so they survive the
+  // canonical, flat list of definitions. `when` is kept opaque: Junie owns its
+  // shape and validates it.
+  // https://junie.jetbrains.com/docs/junie-cli-hooks.html
+  id: z.optional(safeString),
+  when: z.optional(z.looseObject({})),
   // Factory Droid PreToolUse hooks: when the hook rewrites an `Execute` command
   // through `updatedInput`, keep the model's `riskLevel` instead of
   // re-assessing it. Defaults to false upstream.
@@ -305,6 +330,7 @@ export const HOOK_EVENTS = [
   "preModelSwitch",
   "postModelSwitch",
   "preSkillShellCommand",
+  "modelResolve",
 ] as const;
 
 /** All canonical hook event names. */
@@ -2405,6 +2431,7 @@ export const GITLABDUO_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invert
  */
 export const CANONICAL_TO_JUNIE_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
+  modelResolve: "ModelResolve",
   beforeSubmitPrompt: "UserPromptSubmit",
   preToolUse: "PreToolUse",
   postToolUse: "PostToolUse",
@@ -2417,15 +2444,15 @@ export const CANONICAL_TO_JUNIE_EVENT_NAMES: Record<string, string> = {
 /**
  * Hook events supported by JetBrains Junie CLI.
  *
- * Junie CLI exposes eight lifecycle events under the `"hooks"` key of
- * `~/.junie/config.json`: `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
- * `PostToolUse`, `Stop`, `StopFailure`, `PermissionRequest`, and `SessionEnd`.
- * Matchers apply to `SessionStart` (source), `PreToolUse` and `PostToolUse`
- * (tool name), `StopFailure` (error type), `PermissionRequest` (tool name), and
- * `SessionEnd` (reason);
- * `UserPromptSubmit` and `Stop` are matcher-less and always run. Only
- * `type: "command"` hooks are supported. Project-local hooks are ignored for
- * safety.
+ * Junie CLI exposes nine lifecycle events under the `"hooks"` key of
+ * `~/.junie/config.json`: `SessionStart`, `ModelResolve`, `UserPromptSubmit`,
+ * `PreToolUse`, `PostToolUse`, `Stop`, `StopFailure`, `PermissionRequest`, and
+ * `SessionEnd`. Matchers apply to `SessionStart` (source), `ModelResolve`
+ * (workflow phase), `PreToolUse` and `PostToolUse` (tool name), `StopFailure`
+ * (error type), `PermissionRequest` (tool name), and `SessionEnd` (reason);
+ * `UserPromptSubmit` and `Stop` are matcher-less and always run. Every event
+ * runs `type: "command"` hooks; `ModelResolve` also runs in-process
+ * `type: "model"` hooks. Project-local hooks are ignored for safety.
  * @see https://junie.jetbrains.com/docs/junie-cli-hooks.html
  */
 export const JUNIE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_JUNIE_EVENT_NAMES);

@@ -82,6 +82,10 @@ type CopilotHookEntry = z.infer<typeof CopilotHookEntrySchema>;
  * agent reads it from the repository).
  */
 function canonicalToCopilotHooks(config: HooksConfig): Record<string, CopilotHookEntry[]> {
+  // Keys outside the canonical schema pass through verbatim; canonical keys
+  // Copilot has no field for are dropped. That includes JetBrains Junie's
+  // `id`, `when` and `effort`: a hook carrying `when` is skipped before it
+  // gets here (HooksProcessor), and `id` / `effort` mean nothing to Copilot.
   const canonicalSchemaKeys = Object.keys(HookDefinitionSchema.shape);
   const supported: Set<string> = new Set(COPILOT_HOOK_EVENTS);
   const sharedConfigHooks: HooksConfig["hooks"] = {};
