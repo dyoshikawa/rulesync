@@ -75,6 +75,7 @@ import { ClaudecodeHooks } from "./claudecode-hooks.js";
 import { ClaudecodePluginHooks } from "./claudecode-plugin-hooks.js";
 import { ClineHooks } from "./cline-hooks.js";
 import { CodebuddyHooks } from "./codebuddy-hooks.js";
+import { CodebuffHooks } from "./codebuff-hooks.js";
 import { CodewhaleHooks } from "./codewhale-hooks.js";
 import { CODEXCLI_CONVERTER_CONFIG, CodexcliHooks } from "./codexcli-hooks.js";
 import { COMMANDCODE_CONVERTER_CONFIG, CommandcodeHooks } from "./commandcode-hooks.js";
@@ -632,6 +633,26 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       ...converterCapabilities(CodebuddyHooks.getConverterConfig()),
       supportsMatcher: true,
       matcherEvents: CODEBUDDY_MATCHER_HOOK_EVENTS,
+    },
+  ],
+  [
+    "codebuff",
+    {
+      class: CodebuffHooks,
+      meta: {
+        // Freebuff Desktop runs the user hooks file `~/.agents/hooks.json`
+        // (Claude Code's format); there is no project-level hooks file, and the
+        // Freebuff CLI does not run hooks.
+        // https://github.com/CodebuffAI/freebuff/blob/9cd8afdd0c21c74e639250d0299247435e314eba/common/src/desktop-cloud/hooks.ts
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsImport: true,
+      },
+      ...converterCapabilities(CodebuffHooks.getConverterConfig()),
+      supportsMatcher: true,
+      // The adapter only emits PreToolUse / PostToolUse; other override-block
+      // keys are dropped, so report them.
+      dropsUnknownOverrideEvents: true,
     },
   ],
   [

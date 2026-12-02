@@ -37,9 +37,9 @@ describe("CodebuffMcp", () => {
     expect(CodebuffMcp.getSettablePaths({ global: true })).toEqual(expected);
   });
 
-  it("writes only the keys Codebuff's strict server schema accepts", () => {
+  it("writes only the keys Codebuff's strict server schema accepts", async () => {
     const logger = createMockLogger();
-    const mcp = CodebuffMcp.fromRulesyncMcp({
+    const mcp = await CodebuffMcp.fromRulesyncMcp({
       outputRoot: testDir,
       logger,
       rulesyncMcp: rulesyncMcpOf(testDir, {
@@ -76,9 +76,9 @@ describe("CodebuffMcp", () => {
     expect(warnings.some((message) => message.includes('"URL"'))).toBe(true);
   });
 
-  it("skips disabled, WebSocket and command-less servers with a warning", () => {
+  it("skips disabled, WebSocket and command-less servers with a warning", async () => {
     const logger = createMockLogger();
-    const mcp = CodebuffMcp.fromRulesyncMcp({
+    const mcp = await CodebuffMcp.fromRulesyncMcp({
       outputRoot: testDir,
       logger,
       rulesyncMcp: rulesyncMcpOf(testDir, {
@@ -95,9 +95,9 @@ describe("CodebuffMcp", () => {
     expect(logger.warn).toHaveBeenCalledTimes(3);
   });
 
-  it("skips a server whose env value starts with $ but is not a whole ${VAR}", () => {
+  it("skips a server whose env value starts with $ but is not a whole ${VAR}", async () => {
     const logger = createMockLogger();
-    const mcp = CodebuffMcp.fromRulesyncMcp({
+    const mcp = await CodebuffMcp.fromRulesyncMcp({
       outputRoot: testDir,
       logger,
       rulesyncMcp: rulesyncMcpOf(testDir, {
@@ -113,9 +113,9 @@ describe("CodebuffMcp", () => {
     expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps string params and drops non-string ones with a warning", () => {
+  it("keeps string params and drops non-string ones with a warning", async () => {
     const logger = createMockLogger();
-    const mcp = CodebuffMcp.fromRulesyncMcp({
+    const mcp = await CodebuffMcp.fromRulesyncMcp({
       outputRoot: testDir,
       logger,
       rulesyncMcp: rulesyncMcpOf(testDir, {
@@ -133,8 +133,8 @@ describe("CodebuffMcp", () => {
     expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 
-  it("writes ~/.agents/mcp.json in global mode and never deletes it", () => {
-    const mcp = CodebuffMcp.fromRulesyncMcp({
+  it("writes ~/.agents/mcp.json in global mode and never deletes it", async () => {
+    const mcp = await CodebuffMcp.fromRulesyncMcp({
       outputRoot: testDir,
       global: true,
       rulesyncMcp: rulesyncMcpOf(testDir, { kept: { command: "node" } }),
@@ -167,6 +167,149 @@ describe("CodebuffMcp", () => {
     expect(mcp.toRulesyncMcp().getMcpServers()).toEqual({
       notion: { command: "npx", args: ["notion"], env: { KEY: "${NOTION_KEY}", MODE: "x" } },
       web: { type: "http", url: "https://example.com/mcp" },
+    });
+  });
+
+  describe("servers Freebuff's /import adds to ~/.agents/mcp.json", () => {
+    const importedServer = {
+      type: "stdio",
+      command: "npx",
+      args: ["imported"],
+      env: { TOKEN: "freebuff-keychain:0b5c7c1e-1111-4222-8333-944455556666" },
+    };
+
+    async function writeExisting(): Promise<void> {
+      await writeFileContent(
+        join(testDir, ".agents", "mcp.json"),
+        JSON.stringify({
+          mcpServers: {
+            "imported-x": importedServer,
+            "imported-off": { type: "http", url: "https://example.com/off" },
+            "hand-written": { type: "stdio", command: "node" },
+            kept: { type: "stdio", command: "old" },
+          },
+        }),
+      );
+      await writeFileContent(
+        join(testDir, ".agents", "mcp-imported-off.json"),
+        JSON.stringify({ servers: ["imported-off"] }),
+      );
+    }
+
+    it("replaces the file by default and warns about each imported server it drops", async () => {
+      await writeExisting();
+      const logger = createMockLogger();
+
+      const mcp = await CodebuffMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        global: true,
+        logger,
+        rulesyncMcp: rulesyncMcpOf(testDir, { kept: { command: "node" } }),
+      });
+
+      expect(JSON.parse(mcp.getFileContent())).toEqual({
+        mcpServers: { kept: { type: "stdio", command: "node" } },
+      });
+      const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+      expect(warnings).toHaveLength(2);
+      expect(warnings.some((message) => message.includes('"imported-x"'))).toBe(true);
+      expect(warnings.some((message) => message.includes('"imported-off"'))).toBe(true);
+      expect(warnings.every((message) => message.includes("preserveUnownedMcpServers"))).toBe(true);
+    });
+
+    it("keeps every undeclared server with preserveUnownedMcpServers, stable across runs", async () => {
+      await writeExisting();
+      const logger = createMockLogger();
+      const rulesyncMcp = rulesyncMcpOf(testDir, { kept: { command: "node" } });
+
+      const first = await CodebuffMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        global: true,
+        preserveUnowned: true,
+        logger,
+        rulesyncMcp,
+      });
+      await writeFileContent(first.getFilePath(), first.getFileContent());
+      const second = await CodebuffMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        global: true,
+        preserveUnowned: true,
+        logger,
+        rulesyncMcp,
+      });
+
+      const expected = {
+        mcpServers: {
+          "imported-x": importedServer,
+          "imported-off": { type: "http", url: "https://example.com/off" },
+          "hand-written": { type: "stdio", command: "node" },
+          kept: { type: "stdio", command: "node" },
+        },
+      };
+      expect(JSON.parse(first.getFileContent())).toEqual(expected);
+      expect(second.getFileContent()).toBe(first.getFileContent());
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("never carries over a declared server, even one skipped on conversion", async () => {
+      await writeExisting();
+
+      const mcp = await CodebuffMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        global: true,
+        preserveUnowned: true,
+        logger: createMockLogger(),
+        rulesyncMcp: rulesyncMcpOf(testDir, { kept: { type: "ws", url: "wss://example.com" } }),
+      });
+
+      expect(Object.keys(JSON.parse(mcp.getFileContent()).mcpServers).toSorted()).toEqual([
+        "hand-written",
+        "imported-off",
+        "imported-x",
+      ]);
+    });
+
+    it("ignores preserveUnownedMcpServers in project mode", async () => {
+      await writeFileContent(
+        join(testDir, ".agents", "mcp.json"),
+        JSON.stringify({ mcpServers: { "hand-written": { type: "stdio", command: "node" } } }),
+      );
+
+      const mcp = await CodebuffMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        preserveUnowned: true,
+        rulesyncMcp: rulesyncMcpOf(testDir, { kept: { command: "node" } }),
+      });
+
+      expect(JSON.parse(mcp.getFileContent())).toEqual({
+        mcpServers: { kept: { type: "stdio", command: "node" } },
+      });
+    });
+
+    it("refuses to preserve servers from an unparseable file", async () => {
+      await writeFileContent(join(testDir, ".agents", "mcp.json"), "{ not json");
+
+      await expect(
+        CodebuffMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          global: true,
+          preserveUnowned: true,
+          rulesyncMcp: rulesyncMcpOf(testDir, { kept: { command: "node" } }),
+        }),
+      ).rejects.toThrow(/Failed to parse existing Codebuff MCP config/);
+    });
+
+    it("skips imported servers on global import", async () => {
+      await writeExisting();
+      const logger = createMockLogger();
+
+      const mcp = await CodebuffMcp.fromFile({ outputRoot: testDir, global: true, logger });
+
+      expect(Object.keys(mcp.toRulesyncMcp().getMcpServers()).toSorted()).toEqual([
+        "hand-written",
+        "kept",
+      ]);
+      expect(logger.warn).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -905,6 +905,30 @@ export const CODEBUDDY_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invert
   CANONICAL_TO_CODEBUDDY_EVENT_NAMES,
 );
 
+/**
+ * Map canonical camelCase event names to Codebuff (Freebuff) PascalCase.
+ *
+ * Freebuff Desktop reads the user hooks file `~/.agents/hooks.json` in Claude
+ * Code's shape. It parses `PreToolUse`, `PostToolUse`, `SessionStart`,
+ * `UserPromptSubmit` and `Stop`, but runs only `PreToolUse` and
+ * `PostToolUse` (`RUNNABLE_HOOK_EVENTS`); the others are read and ignored, so
+ * only the two runnable events are emitted.
+ * @see https://github.com/CodebuffAI/freebuff/blob/9cd8afdd0c21c74e639250d0299247435e314eba/common/src/desktop-cloud/hooks.ts
+ */
+export const CANONICAL_TO_CODEBUFF_EVENT_NAMES: Record<string, string> = {
+  preToolUse: "PreToolUse",
+  postToolUse: "PostToolUse",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/** Hook events Freebuff Desktop runs from `~/.agents/hooks.json`. */
+export const CODEBUFF_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_CODEBUFF_EVENT_NAMES,
+);
+
+export const CODEBUFF_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
+  CANONICAL_TO_CODEBUFF_EVENT_NAMES,
+);
+
 export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
   sessionEnd: "SessionEnd",
