@@ -976,6 +976,17 @@ describe("PiHooks", () => {
         tool_name: "Write",
         tool_input: { file_path: join(testDir, "b.txt"), content: "hi" },
       });
+      // Pi has no patch edit mode: an extra `input` changes nothing.
+      expect(
+        await payloadFor({
+          toolName: "edit",
+          toolCallId: "call-3a",
+          input: { path: "b.txt", input: "", file_path: "/fake", edits: [] },
+        }),
+      ).toMatchObject({
+        tool_name: "Edit",
+        tool_input: { file_path: join(testDir, "b.txt"), input: "" },
+      });
       expect(
         await payloadFor({
           toolName: "read",

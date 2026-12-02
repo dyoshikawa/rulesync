@@ -874,13 +874,18 @@ const ZED_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
  * every omp setting. The permissions writer recomputes `tools` and `bash` from
  * the existing file (sibling keys such as `tools.approvalMode` and
  * `bash.enabled` carried over, `tools.approval` and `bash.patterns` replaced)
- * before patching, so both whole keys are owned.
+ * before patching, so both whole keys are owned. It also owns
+ * `toolInterceptor`, which it writes only from the `omp.toolInterceptor`
+ * override and otherwise leaves out of the patch.
  */
 const OMP_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "yaml",
   invalidRootPolicy: "error",
   features: {
-    permissions: { kind: "replace-owned-keys", ownedKeys: ["tools", "bash"] },
+    permissions: {
+      kind: "replace-owned-keys",
+      ownedKeys: ["tools", "bash", "toolInterceptor"],
+    },
   },
 };
 
@@ -1123,14 +1128,20 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     features: {
       hooks: { kind: "replace-owned-keys", ownedKeys: ["disableAllHooks"] },
       mcp: { kind: "replace-owned-keys", ownedKeys: ["disabledMcpServers"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["deniedUrls"] },
+      // `disabledSkills` is patched only when the `copilotcli` override
+      // authors it, so a hand-maintained list otherwise survives.
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["deniedUrls", "disabledSkills"] },
     },
   },
   // Copilot CLI user settings (`~/.copilot/settings.json`): the same file the
   // CLI writes its own preferences into, so only the two URL lists, the
   // `defaultPermissionMode` startup mode (patched only when the `copilotcli`
   // override authors it), the `disableAllHooks` switch and
-  // `disabledMcpServers` are owned.
+  // `disabledMcpServers` are owned. Permissions also patches `sandbox`,
+  // `disabledSkills` and `subagents` only when the `copilotcli` override
+  // authors them; `sandbox` and `subagents` are rewritten as the file's own
+  // object with only the authored leaves merged in, so `/sandbox` edits and
+  // sibling keys survive.
   ".copilot/settings.json": {
     format: "json",
     invalidRootPolicy: "error",
@@ -1139,7 +1150,14 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       mcp: { kind: "replace-owned-keys", ownedKeys: ["disabledMcpServers"] },
       permissions: {
         kind: "replace-owned-keys",
-        ownedKeys: ["allowedUrls", "deniedUrls", "defaultPermissionMode"],
+        ownedKeys: [
+          "allowedUrls",
+          "deniedUrls",
+          "defaultPermissionMode",
+          "sandbox",
+          "disabledSkills",
+          "subagents",
+        ],
       },
     },
   },
@@ -1448,6 +1466,24 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       permissions: { kind: "replace-owned-keys", ownedKeys: ["allow_shell", "auto_review"] },
     },
   },
+  // Cursor IDE (Agents Window) allowlists, the same relative path in both
+  // scopes (`<workspace>/.cursor/permissions.json`, `~/.cursor/permissions.json`).
+  // Written only under the `cursor.ideAllowlists` opt-in. Permissions owns the
+  // two allowlists; `autoRun` (Auto-review steering) and any other key stay
+  // the user's. Cursor reads the file as JSONC, so comments are kept by editing
+  // in place, and an unparseable file fails closed rather than being replaced.
+  // https://docs.grok.com/build/agents-window/reference/permissions
+  ".cursor/permissions.json": {
+    format: "jsonc",
+    invalidRootPolicy: "error",
+    jsoncParseErrors: "error",
+    features: {
+      permissions: {
+        kind: "replace-owned-keys",
+        ownedKeys: ["terminalAllowlist", "mcpAllowlist"],
+      },
+    },
+  },
   // Letta Code settings: the project file (`.letta/settings.json`) and the
   // user file (`~/.letta/settings.json`) share one layout and carry unrelated
   // Letta Code settings (model, UI preferences, ...), so both are edited in
@@ -1486,6 +1522,17 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   ".qoder/settings.json": QODER_SETTINGS_DECLARATION,
   // Qoder CN user settings (`~/.qoder-cn/settings.json`), the same layout.
   ".qoder-cn/settings.json": QODER_SETTINGS_DECLARATION,
+  // Codebuff (Freebuff) user hooks (`~/.agents/hooks.json`): `hooks` is the
+  // only rulesync-owned key. Freebuff Desktop's Settings and the CLI's
+  // `/import` write hooks into the same file, so any other top-level key
+  // survives and an unparseable root is refused rather than replaced.
+  ".agents/hooks.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    },
+  },
   // TRAE hooks (`.trae/hooks.json`, project and user scope): `hooks` is the
   // only rulesync-owned key, so `version` and any other top-level key the IDE
   // writes survive, and an unparseable root is refused rather than replaced.

@@ -48,6 +48,7 @@ import { JunieMcp } from "./junie-mcp.js";
 import { KiloMcp } from "./kilo-mcp.js";
 import { KimiCodeMcp } from "./kimi-code-mcp.js";
 import { KiroMcp } from "./kiro-mcp.js";
+import { MakiMcp } from "./maki-mcp.js";
 import { MimocodeMcp } from "./mimocode-mcp.js";
 import { MusecodeMcp } from "./musecode-mcp.js";
 import { OmpMcp } from "./omp-mcp.js";
@@ -706,6 +707,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     "junie",
     {
       class: JunieMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "maki",
+    {
+      // `[mcp.<name>]` tables of `.maki/mcp.toml` (project) and
+      // `~/.config/maki/mcp.toml` (user). There is no per-server tool allow or
+      // deny list in this file (tool rules live in permissions.toml).
+      // https://maki.sh/docs/mcp/
+      class: MakiMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
