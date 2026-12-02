@@ -53,18 +53,39 @@ const DSH_DUMP_SCHEMA = DUMP_SCHEMA.withTags(DSH_JS_TAG);
 const DSH_SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
 /**
- * `@deepseek-ai/dsh-mcp-client` config keys with no canonical counterpart.
- * They round-trip through the `dsh.mcpServers` block rather than the shared
- * `mcpServers` map, so they never leak into other tools' configs.
- * `toolCallTimeoutMs` is not derived from the canonical `timeout`, whose unit
- * differs between tools.
+ * `@deepseek-ai/dsh-mcp-client` config keys with no canonical counterpart,
+ * mapped to the kind of value each accepts. They round-trip through the
+ * `dsh.mcpServers` block rather than the shared `mcpServers` map, so they
+ * never leak into other tools' configs. `toolCallTimeoutMs` is not derived
+ * from the canonical `timeout`, whose unit differs between tools.
  */
-const DSH_PASSTHROUGH_FIELDS = [
-  "toolCallTimeoutMs",
-  "failOnStartupError",
-  "maxInstructionBytes",
-  "reconnect",
-] as const;
+const DSH_PASSTHROUGH_FIELDS = {
+  // Listed in output order; the first four keep their original order so
+  // existing rows are not rewritten.
+  toolCallTimeoutMs: "number",
+  failOnStartupError: "boolean",
+  maxInstructionBytes: "number",
+  reconnect: "object",
+  startupTimeoutMs: "number",
+  closeTimeoutMs: "number",
+  expandTemplates: "boolean",
+  toolLoading: "toolLoading",
+  catalogDescriptionMaxLength: "number",
+} as const satisfies Record<string, "number" | "boolean" | "toolLoading" | "object">;
+
+const DSH_PASSTHROUGH_FIELD_NAMES = Object.keys(DSH_PASSTHROUGH_FIELDS) as Array<
+  keyof typeof DSH_PASSTHROUGH_FIELDS
+>;
+
+/** Values `toolLoading` accepts upstream; anything else makes dsh refuse the row. */
+const DSH_TOOL_LOADING_VALUES: ReadonlySet<unknown> = new Set(["eager", "on-demand"]);
+
+/**
+ * The namespaced canonical key that carries dsh's per-server `oauth` object
+ * (`credentialKey`, `clientId`, `scope`, ...). The canonical `oauth` key
+ * already carries Claude Code's `{ clientId }` object, which dsh cannot read.
+ */
+const DSH_OAUTH_CANONICAL_KEY = "dshOauth";
 
 type DshTransport = "stdio" | "streamable-http";
 
@@ -253,24 +274,82 @@ function resolveDshTransport(
   return undefined;
 }
 
-function copyPassthroughFields(
-  source: Record<string, unknown>,
-  target: Record<string, unknown>,
-): boolean {
+function copyPassthroughFields({
+  source,
+  target,
+  serverName,
+  logger,
+}: {
+  source: Record<string, unknown>;
+  target: Record<string, unknown>;
+  serverName: string;
+  logger?: Logger;
+}): boolean {
   let copied = false;
-  for (const field of DSH_PASSTHROUGH_FIELDS) {
+  for (const field of DSH_PASSTHROUGH_FIELD_NAMES) {
     const value = source[field];
-    if (field === "reconnect") {
+    if (value === undefined) continue;
+    const kind = DSH_PASSTHROUGH_FIELDS[field];
+    if (kind === "object") {
       if (isPlainObject(value)) {
         target[field] = omitPrototypePollutionKeys(structuredClone(value));
         copied = true;
       }
-    } else if (typeof value === "number" || typeof value === "boolean") {
+    } else if (kind === "toolLoading") {
+      if (DSH_TOOL_LOADING_VALUES.has(value)) {
+        target[field] = value;
+        copied = true;
+      } else {
+        warnWithFallback(
+          logger,
+          `DeepSeek Harness MCP server ${quoteValueForWarning(serverName)}: dropping toolLoading ` +
+            `${quoteValueForWarning(value)}, as it must be "eager" or "on-demand".`,
+        );
+      }
+    } else if (typeof value === kind) {
       target[field] = value;
       copied = true;
     }
   }
   return copied;
+}
+
+function hasAuthorizationHeader(headers: unknown): boolean {
+  return isPlainObject(headers) && Object.keys(headers).some((key) => /^authorization$/i.test(key));
+}
+
+/**
+ * dsh's `oauth` object for a row, or `undefined` when there is none or it
+ * cannot be written: dsh accepts it only on a Streamable HTTP entry and
+ * refuses it beside an `Authorization` header.
+ */
+function resolveDshOauth({
+  oauth,
+  config,
+  serverName,
+  logger,
+}: {
+  oauth: unknown;
+  config: Record<string, unknown>;
+  serverName: string;
+  logger?: Logger;
+}): Record<string, unknown> | undefined {
+  if (oauth === undefined) return undefined;
+  const drop = (reason: string): undefined => {
+    warnWithFallback(
+      logger,
+      `DeepSeek Harness MCP server ${quoteValueForWarning(serverName)}: dropping its OAuth settings, ${reason}.`,
+    );
+    return undefined;
+  };
+  if (!isPlainObject(oauth)) return drop("as it must be an object");
+  if (config.transport !== "streamable-http") {
+    return drop("as dsh supports OAuth only on Streamable HTTP servers");
+  }
+  if (hasAuthorizationHeader(config.headers)) {
+    return drop("as dsh refuses OAuth beside an Authorization header");
+  }
+  return omitPrototypePollutionKeys(structuredClone(oauth));
 }
 
 /** Transport-specific config fields, or the reason the server cannot be written. */
@@ -298,11 +377,14 @@ function buildStreamableHttpFields(server: McpServer): Record<string, unknown> |
 function convertServerToDshRow({
   name,
   server,
+  rawServer,
   id,
   logger,
 }: {
   name: string;
   server: McpServer;
+  /** The server as authored, which still carries the stripped `dshOauth`. */
+  rawServer: unknown;
   id: string;
   logger?: Logger;
 }): DshMcpRow | null {
@@ -330,7 +412,19 @@ function convertServerToDshRow({
   if (typeof fields === "string") return skip(fields);
 
   const config: DshMcpRow["config"] = { serverName: name, transport, ...fields };
-  copyPassthroughFields(server as Record<string, unknown>, config);
+  copyPassthroughFields({
+    source: server as Record<string, unknown>,
+    target: config,
+    serverName: name,
+    logger,
+  });
+  const oauth = resolveDshOauth({
+    oauth: isPlainObject(rawServer) ? rawServer[DSH_OAUTH_CANONICAL_KEY] : undefined,
+    config,
+    serverName: name,
+    logger,
+  });
+  if (oauth !== undefined) config.oauth = oauth;
 
   return {
     id,
@@ -354,7 +448,7 @@ function copyStringRecord(value: unknown): Record<string, string> | undefined {
 
 /**
  * The first field that decides what a row runs, or whether or how it runs, and
- * is (or, for `reconnect`, contains) a `!!js` expression. Such a row has no faithful canonical form, so import
+ * is (or, for `reconnect` and `oauth`, contains) a `!!js` expression. Such a row has no faithful canonical form, so import
  * skips it instead of carrying a server with a hole in it. A `!!js` value in
  * `env` or `headers` only drops that one entry.
  */
@@ -368,7 +462,9 @@ function findJsExpressionField(row: Record<string, unknown>): string | undefined
   if (Array.isArray(config.args) && config.args.some((arg) => arg instanceof DshJsExpression)) {
     return "args";
   }
-  return DSH_PASSTHROUGH_FIELDS.find((field) => containsJsExpression(config[field]));
+  return [...DSH_PASSTHROUGH_FIELD_NAMES, "oauth"].find((field) =>
+    containsJsExpression(config[field]),
+  );
 }
 
 function containsJsExpression(value: unknown): boolean {
@@ -428,8 +524,20 @@ function convertRowsFromDsh(
     if (row.disabled === true) server.disabled = true;
 
     mcpServers[name] = server;
-    const dshServer = { ...server };
-    if (copyPassthroughFields(config, dshServer)) {
+    const dshServer: Record<string, unknown> = { ...server };
+    let hasDshOnlyFields = copyPassthroughFields({
+      source: config,
+      target: dshServer,
+      serverName: name,
+      logger,
+    });
+    // Imported under the namespaced key, never as canonical `oauth`.
+    const oauth = resolveDshOauth({ oauth: config.oauth, config, serverName: name, logger });
+    if (oauth !== undefined) {
+      dshServer[DSH_OAUTH_CANONICAL_KEY] = oauth;
+      hasDshOnlyFields = true;
+    }
+    if (hasDshOnlyFields) {
       dshOverrides[name] = dshServer;
     }
   }
@@ -512,7 +620,13 @@ export class DshMcp extends ToolMcp {
     const ids = assignRowIds({ serverNames: servers.map(([name]) => name), entries });
     const rows = servers
       .map(([name, server]) =>
-        convertServerToDshRow({ name, server, id: ids.get(name) ?? `mcp-${name}`, logger }),
+        convertServerToDshRow({
+          name,
+          server,
+          rawServer: rulesyncMcp.getRawMcpServer(name),
+          id: ids.get(name) ?? `mcp-${name}`,
+          logger,
+        }),
       )
       .filter((row) => row !== null);
 
