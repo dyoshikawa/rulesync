@@ -2027,7 +2027,7 @@ describe("toolHooksFactories capability table", () => {
       {
         meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
         supportedEvents: JUNIE_HOOK_EVENTS,
-        supportedHookTypes: ["command"],
+        supportedHookTypes: ["command", "model"],
         supportsMatcher: true,
       },
     ],
