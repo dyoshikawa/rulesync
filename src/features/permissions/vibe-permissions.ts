@@ -1030,6 +1030,18 @@ function mirrorFanOutState({
   });
   for (const key of fanOutPermissionKeys(allowlistMode)) {
     const value = primaryTool[key];
+    // An empty `allowlist` switches the tool's defaults off. It is kept on the
+    // table that already had it (see `writeAllowPatterns`), but spreading it
+    // onto a shell that never set the key would turn off Vibe's defaults on a
+    // shell the author never configured.
+    if (
+      key === "allowlist" &&
+      Array.isArray(value) &&
+      value.length === 0 &&
+      !Object.hasOwn(nextTool, key)
+    ) {
+      continue;
+    }
     if (value === undefined) {
       delete nextTool[key];
     } else {

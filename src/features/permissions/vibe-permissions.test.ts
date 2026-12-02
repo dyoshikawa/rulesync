@@ -3706,6 +3706,38 @@ describe("VibePermissions", () => {
       expect(parsed.tools.read_file).toEqual({ permission: "ask", allowlist: [] });
     });
 
+    it("does not spread an emptied bash allowlist onto shells that never set one", async () => {
+      const json = { permission: { bash: { "rm -rf *": "deny" } } };
+      const existing = ["[tools.bash]", 'allowlist = ["rm -rf build"]'].join("\n");
+      const first = await generate({ json, existing });
+
+      expect(first.parsed.tools.bash).toEqual({ allowlist: [], denylist: ["rm -rf *"] });
+      for (const shell of ["git_bash", "powershell"]) {
+        expect(first.parsed.tools[shell]).toEqual({ denylist: ["rm -rf *"] });
+      }
+
+      const second = await generate({ json, existing: first.content });
+      expect(second.content).toBe(first.content);
+    });
+
+    it("round-trips an empty allowlist guard next to allowlist_extra through import", async () => {
+      const existing = ["[tools.bash]", "allowlist = []", 'allowlist_extra = ["make lint"]'].join(
+        "\n",
+      );
+      const imported = importFile(existing);
+
+      expect(imported.permission.bash).toEqual({ "make lint": "allow" });
+
+      const first = await generate({ json: imported, existing });
+      expect(first.parsed.tools.bash).toEqual({ allowlist: [], allowlist_extra: ["make lint"] });
+      for (const shell of ["git_bash", "powershell"]) {
+        expect(first.parsed.tools[shell]?.allowlist).toBeUndefined();
+      }
+
+      const second = await generate({ json: imported, existing: first.content });
+      expect(second.content).toBe(first.content);
+    });
+
     it("drops an allowlist_extra a canonical deny leaves empty", async () => {
       const { parsed } = await generate({
         json: { permission: { read: { "secrets/*": "deny" } } },
