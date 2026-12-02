@@ -170,9 +170,9 @@ describe("OpenhandsRule", () => {
         named("typescript.md"),
       ]);
 
-      expect(warnings).toHaveLength(2);
-      expect(warnings[0]).toContain("readme.md");
-      expect(warnings[1]).toContain(join("nested", "AGENTS.md"));
+      // readme.md is skipped instead (see the RulesProcessor test below).
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(join("nested", "AGENTS.md"));
     });
 
     it("warns at generate when a SKILL.md sits in the rules directory", async () => {
@@ -213,6 +213,33 @@ describe("OpenhandsRule", () => {
         join(RULES_DIR, "typescript.md"),
       ]);
       expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("skips rules named README.md or SKILL.md, at any depth, with a warning", async () => {
+      const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+      await writeFileContent(join(rulesDir, "ReadMe.md"), "---\nglobs: ['**/*']\n---\n\nR\n");
+      await writeFileContent(
+        join(rulesDir, "nested", "skill.md"),
+        "---\nglobs: ['src/**']\n---\n\nS\n",
+      );
+      await writeFileContent(join(rulesDir, "typescript.md"), "---\nglobs: ['src/**']\n---\n\nT\n");
+      const logger = createMockLogger();
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "openhands",
+      });
+
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles(
+        await processor.loadRulesyncFiles(),
+      );
+
+      expect(toolFiles.map((file) => file.getRelativePathFromCwd())).toEqual([
+        join(RULES_DIR, "typescript.md"),
+      ]);
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("ReadMe.md"));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(join("nested", "skill.md")));
     });
 
     it("is project-only", () => {

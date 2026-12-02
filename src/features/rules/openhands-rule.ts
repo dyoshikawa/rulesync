@@ -205,8 +205,31 @@ export class OpenhandsRule extends ToolRule {
   }
 
   /**
-   * Warn about rules whose file name OpenHands does not load as a rule from a
-   * skills directory (see {@link RESERVED_FILE_NAMES}).
+   * Leave out rules named `README.md` or `SKILL.md`: OpenHands does not read
+   * them as rules, and rulesync never deletes such files from the rules
+   * directory (see {@link isDeletable}), so writing one would leave an orphan
+   * behind (a leftover `SKILL.md` would hide every rule there).
+   */
+  static alignRulesyncRules(rules: RulesyncRule[]): { rules: RulesyncRule[]; warnings: string[] } {
+    const skipped = rules.filter(
+      (rule) =>
+        !rule.getFrontmatter().root &&
+        hasFileNameIn(rule.getRelativeFilePath(), UNOWNED_FILE_NAMES),
+    );
+    return {
+      rules: rules.filter((rule) => !skipped.includes(rule)),
+      warnings: skipped.map(
+        (rule) =>
+          `Skipping the rule ${join(RULESYNC_RULES_RELATIVE_DIR_PATH, rule.getRelativeFilePath())} for ` +
+          "OpenHands: it does not load README.md or SKILL.md as a rule (it skips README.md and treats " +
+          "SKILL.md as an Agent Skill). Rename the rule.",
+      ),
+    };
+  }
+
+  /**
+   * Warn about rules whose file name OpenHands loads as always-on
+   * instructions instead of a rule (see {@link RESERVED_FILE_NAMES}).
    */
   static getRuleOptionWarnings(rules: RulesyncRule[]): string[] {
     return rules
@@ -215,14 +238,15 @@ export class OpenhandsRule extends ToolRule {
           !rule.getFrontmatter().root &&
           !rule.getFrontmatter().localRoot &&
           this.isTargetedByRulesyncRule(rule) &&
-          hasFileNameIn(rule.getRelativeFilePath(), RESERVED_FILE_NAMES),
+          hasFileNameIn(rule.getRelativeFilePath(), RESERVED_FILE_NAMES) &&
+          !hasFileNameIn(rule.getRelativeFilePath(), UNOWNED_FILE_NAMES),
       )
       .map(
         (rule) =>
           `The rule ${join(RULESYNC_RULES_RELATIVE_DIR_PATH, rule.getRelativeFilePath())} is written to ` +
-          `${join(OPENHANDS_RULES_DIR_PATH, rule.getRelativeFilePath())}, but OpenHands does not load a file ` +
-          "with that name as a rule (it skips README.md, treats SKILL.md as an Agent Skill and AGENTS.md, " +
-          "AGENT.md, CLAUDE.md or GEMINI.md as always-on instructions). Rename the rule.",
+          `${join(OPENHANDS_RULES_DIR_PATH, rule.getRelativeFilePath())}, but OpenHands loads AGENTS.md, ` +
+          "AGENT.md, CLAUDE.md or GEMINI.md as always-on instructions under a fixed name, not as a rule. " +
+          "Rename the rule.",
       );
   }
 
