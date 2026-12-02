@@ -1958,6 +1958,50 @@ describe("E2E: hooks (global mode)", () => {
     expect(await readFileContent(hooksJsonPath)).toBe(first);
   });
 
+  it("should keep Freebuff's own Codebuff hooks by default and replace them with preserveUnownedHooks: false", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const hooksJsonPath = join(homeDir, ".agents", "hooks.json");
+    const desktopHook = {
+      matcher: "Write",
+      hooks: [{ type: "command", command: "desktop.sh", timeout: 30 }],
+    };
+    const generatedHook = { matcher: "Bash", hooks: [{ type: "command", command: "guard.sh" }] };
+
+    await writeFileContent(hooksJsonPath, JSON.stringify({ hooks: { PreToolUse: [desktopHook] } }));
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: { preToolUse: [{ command: "guard.sh", matcher: "Bash" }] },
+      }),
+    );
+    const run = () =>
+      runGenerate({
+        target: "codebuff",
+        features: "hooks",
+        global: true,
+        env: { HOME_DIR: homeDir },
+      });
+
+    // No `preserveUnownedHooks` in the config: the Desktop hook survives.
+    await run();
+    expect(JSON.parse(await readFileContent(hooksJsonPath)).hooks.PreToolUse).toEqual([
+      desktopHook,
+      generatedHook,
+    ]);
+
+    // An explicit `false` replaces the whole hook list.
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedHooks: false }),
+    );
+    await run();
+    expect(JSON.parse(await readFileContent(hooksJsonPath)).hooks.PreToolUse).toEqual([
+      generatedHook,
+    ]);
+  });
+
   it("should generate jcode hooks into the [hooks] table of the user config", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();

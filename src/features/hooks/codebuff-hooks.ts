@@ -36,11 +36,12 @@ const CANONICAL_TO_CODEBUFF_TOOL_NAMES: Readonly<Record<string, string>> = {
   LS: "list_directory",
 };
 
-// `str_replace` is `Edit`'s tool (the first entry that maps to it upstream).
+// `str_replace` is both `Edit` and `MultiEdit`, so an imported guard on it
+// keeps covering both in other targets.
 const CODEBUFF_TO_CANONICAL_TOOL_NAMES: Readonly<Record<string, string>> = {
   run_terminal_command: "Bash",
   write_file: "Write",
-  str_replace: "Edit",
+  str_replace: "Edit|MultiEdit",
   read_files: "Read",
   code_search: "Grep",
   glob: "Glob",
@@ -118,6 +119,34 @@ function codebuffMatcherProblem(matcher: string): string | null {
   return null;
 }
 
+/**
+ * Why Freebuff Desktop's approval dialog would refuse to show a command, so
+ * the hook can never be switched on, or `null`. Mirrors upstream
+ * `hookCommandProblem`: printable ASCII plus newlines, at most 4000
+ * characters, no blank-line runs, no trailing spaces, at most 8 spaces in a row.
+ */
+function codebuffCommandProblem(command: string): string | null {
+  if (!command.trim()) return "it is empty";
+  if (command.length > 4000) return "it is longer than 4000 characters";
+  if (!/^[\x20-\x7e\n]*$/.test(command)) {
+    return "it has curly quotes or other characters outside printable ASCII";
+  }
+  if (command.includes("\n\n\n")) return "it has blank lines";
+  if (/ (\n|$)/.test(command)) return "a line ends with a space";
+  if (command.includes(" ".repeat(9))) return "it has more than 8 spaces in a row";
+  return null;
+}
+
+/**
+ * Why the approval dialog would refuse to show a matcher, or `null` (upstream
+ * `hookMatcherApprovalProblem`): at most 512 printable ASCII characters.
+ */
+function codebuffMatcherApprovalProblem(matcher: string): string | null {
+  if (matcher.length > 512) return "it is longer than 512 characters";
+  if (!/^[\x20-\x7e]*$/.test(matcher)) return "it has characters outside printable ASCII";
+  return null;
+}
+
 // Freebuff Desktop runs only `command` hooks with `timeout` in seconds (the
 // canonical unit). There is no project directory variable: hooks run from the
 // user file for every project, so commands are written as-is.
@@ -179,10 +208,36 @@ export class CodebuffHooks extends SettingsJsonHooks {
   }
 
   /**
-   * Skips matcher groups Freebuff would reject (a regex matcher or a Claude
-   * Code tool name Freebuff has no tool for), cuts a `timeout` above 60 s to
-   * the cap Freebuff applies anyway, and warns when the file would hold more
-   * hooks than Freebuff loads.
+   * Desktop's Settings and `/import` write hooks into the same file, and the
+   * target is newer than `preserveUnownedHooks`, so their hooks are kept unless
+   * the config file sets the option to `false`.
+   */
+  static override preservesUnownedByDefault(): boolean {
+    return true;
+  }
+
+  /**
+   * Warns when the merged file — generated hooks plus the ones kept from
+   * Freebuff — holds more hooks than Freebuff Desktop loads.
+   */
+  static override async fromRulesyncHooks(
+    params: Parameters<typeof SettingsJsonHooks.fromRulesyncHooks>[0],
+  ): Promise<SettingsJsonHooks> {
+    const result = await super.fromRulesyncHooks(params);
+    const hookCount = countHooks(JSON.parse(result.getFileContent()));
+    if (hookCount > CODEBUFF_HOOK_FILE_MAX_HOOKS) {
+      params.logger?.warn(
+        `Codebuff hooks: ~/.agents/hooks.json holds ${hookCount} hooks, but Freebuff Desktop loads at most ${CODEBUFF_HOOK_FILE_MAX_HOOKS}; the rest are reported as errors and never run.`,
+      );
+    }
+    return result;
+  }
+
+  /**
+   * Skips matcher groups Freebuff would reject (a regex matcher, a Claude Code
+   * tool name Freebuff has no tool for, or a matcher the approval dialog cannot
+   * show) and hooks whose command the approval dialog cannot show, and cuts a
+   * `timeout` above 60 s to the cap Freebuff applies anyway.
    */
   static override adjustGeneratedHooks({
     hooks,
@@ -192,7 +247,6 @@ export class CodebuffHooks extends SettingsJsonHooks {
     logger?: Logger;
   }): Record<string, unknown[]> {
     const result: Record<string, unknown[]> = {};
-    let hookCount = 0;
     for (const [eventName, groups] of Object.entries(hooks)) {
       const kept: unknown[] = [];
       for (const group of groups) {
@@ -201,15 +255,28 @@ export class CodebuffHooks extends SettingsJsonHooks {
           continue;
         }
         const matcher = typeof group.matcher === "string" ? group.matcher : "";
-        const problem = codebuffMatcherProblem(matcher);
+        const problem = codebuffMatcherProblem(matcher) ?? codebuffMatcherApprovalProblem(matcher);
         if (problem !== null) {
           logger?.warn(
             `Codebuff hooks: skipping ${eventName} hooks with matcher ${quoteValueForWarning(matcher)}: ${problem}.`,
           );
           continue;
         }
-        const groupHooks = Array.isArray(group.hooks) ? group.hooks : [];
-        hookCount += groupHooks.length;
+        const groupHooks = (Array.isArray(group.hooks) ? group.hooks : []).filter((hook) => {
+          const command =
+            isPlainObject(hook) && typeof hook.command === "string" ? hook.command : "";
+          const commandProblem = codebuffCommandProblem(command);
+          if (commandProblem === null) {
+            return true;
+          }
+          logger?.warn(
+            `Codebuff hooks: skipping ${eventName} hook ${quoteValueForWarning(command)}: ${commandProblem}, so Freebuff Desktop cannot show it for approval.`,
+          );
+          return false;
+        });
+        if (groupHooks.length === 0) {
+          continue;
+        }
         kept.push({
           ...group,
           hooks: groupHooks.map((hook) => clampTimeout({ hook, eventName, logger })),
@@ -218,11 +285,6 @@ export class CodebuffHooks extends SettingsJsonHooks {
       if (kept.length > 0) {
         result[eventName] = kept;
       }
-    }
-    if (hookCount > CODEBUFF_HOOK_FILE_MAX_HOOKS) {
-      logger?.warn(
-        `Codebuff hooks: ${hookCount} hooks generated, but Freebuff Desktop loads at most ${CODEBUFF_HOOK_FILE_MAX_HOOKS}; the rest are reported as errors and never run.`,
-      );
     }
     return result;
   }
@@ -248,4 +310,20 @@ function clampTimeout({
     `Codebuff hooks: cutting the ${hook.timeout}s timeout of a ${eventName} hook to ${CODEBUFF_HOOK_TIMEOUT_MAX_SECONDS}s, the most Freebuff Desktop allows.`,
   );
   return { ...hook, timeout: CODEBUFF_HOOK_TIMEOUT_MAX_SECONDS };
+}
+
+/** The number of hooks in a Claude-Code-shaped `{ hooks: { <Event>: [group] } }` file. */
+function countHooks(file: unknown): number {
+  if (!isPlainObject(file) || !isPlainObject(file.hooks)) {
+    return 0;
+  }
+  let count = 0;
+  for (const groups of Object.values(file.hooks)) {
+    for (const group of Array.isArray(groups) ? groups : []) {
+      if (isPlainObject(group) && Array.isArray(group.hooks)) {
+        count += group.hooks.length;
+      }
+    }
+  }
+  return count;
 }

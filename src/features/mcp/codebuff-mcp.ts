@@ -353,12 +353,21 @@ export class CodebuffMcp extends ToolMcp {
       }
     }
     const generated = Object.fromEntries(entries);
+    const importedOffNames = global ? await readImportedOffNames(outputRoot) : new Set<string>();
+    for (const name of Object.keys(generated)) {
+      if (importedOffNames.has(name)) {
+        logger?.warn(
+          `${TOOL_NAME} MCP: server ${quoteValueForWarning(name)} is listed in ~/.agents/${CODEBUFF_IMPORTED_MCP_OFF_FILE_NAME}, ` +
+            "so the Freebuff CLI does not start it until it is switched on in Freebuff (or removed from that list).",
+        );
+      }
+    }
     const mcpServers = global
       ? {
           ...(await this.undeclaredGlobalServers({
             filePath: join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
-            outputRoot,
             declaredNames: new Set(Object.keys(declared)),
+            importedOffNames,
             preserveUnowned,
             logger,
           })),
@@ -386,14 +395,14 @@ export class CodebuffMcp extends ToolMcp {
    */
   private static async undeclaredGlobalServers({
     filePath,
-    outputRoot,
     declaredNames,
+    importedOffNames,
     preserveUnowned,
     logger,
   }: {
     filePath: string;
-    outputRoot: string;
     declaredNames: ReadonlySet<string>;
+    importedOffNames: ReadonlySet<string>;
     preserveUnowned: boolean;
     logger?: Logger;
   }): Promise<Record<string, unknown>> {
@@ -421,7 +430,6 @@ export class CodebuffMcp extends ToolMcp {
     if (preserveUnowned) {
       return Object.fromEntries(undeclared);
     }
-    const importedOffNames = await readImportedOffNames(outputRoot);
     for (const [name, server] of undeclared) {
       if (isFreebuffImportedServer({ name, server, importedOffNames })) {
         logger?.warn(

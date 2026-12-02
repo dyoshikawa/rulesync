@@ -78,6 +78,11 @@ Example:
   // prior history is lost, so restore the matching lock or review and remove
   // the stale handlers by hand. `rulesync convert` honours it too when it
   // writes hooks into an existing destination.
+  // Codebuff is the exception to the default: Freebuff Desktop's Settings and
+  // the CLI's `/import` write hooks into `~/.agents/hooks.json` too, so while
+  // this key is left unset, Codebuff keeps the hooks Rulesync did not write
+  // (and records its own in `~/.agents/.rulesync-hooks-lock.json`). Setting it
+  // to `false` explicitly makes Codebuff replace the hook list like the others.
   "preserveUnownedHooks": false,
 
   // Keep content you write by hand in a root rule file (`AGENTS.md`,

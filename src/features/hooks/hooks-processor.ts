@@ -141,6 +141,11 @@ type ToolHooksFactory = {
     ): ToolHooks | Promise<ToolHooks>;
     fromFile(params: ToolHooksFromFileParams): Promise<ToolHooks>;
     forDeletion(params: ToolHooksForDeletionParams): ToolHooks;
+    /**
+     * Whether unowned handlers are kept when `preserveUnownedHooks` is unset.
+     * Every real class inherits it from `ToolHooks`; optional for test stand-ins.
+     */
+    preservesUnownedByDefault?: () => boolean;
     getSettablePaths(options?: { global?: boolean }): {
       relativeDirPath: string;
       relativeFilePath: string;
@@ -1555,7 +1560,7 @@ export class HooksProcessor extends FeatureProcessor {
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }
-  private readonly preserveUnownedHooks: boolean;
+  private readonly preserveUnownedHooks: boolean | undefined;
 
   constructor({
     outputRoot = process.cwd(),
@@ -1563,7 +1568,7 @@ export class HooksProcessor extends FeatureProcessor {
     toolTarget,
     global = false,
     dryRun = false,
-    preserveUnownedHooks = false,
+    preserveUnownedHooks,
     logger,
   }: {
     outputRoot?: string;
@@ -1768,7 +1773,7 @@ export class HooksProcessor extends FeatureProcessor {
         : this.withoutConditionalHooks({ rulesyncHooks, overrideKey }),
       validate: true,
       global: this.global,
-      preserveUnowned: this.preserveUnownedHooks,
+      preserveUnowned: this.resolvePreserveUnowned(factory),
       // The converter is shared by every target, so its warnings say what is
       // wrong but not which file is being written. Every other warning here
       // names the tool, and one generate run walks all of them.
@@ -1785,6 +1790,14 @@ export class HooksProcessor extends FeatureProcessor {
     result.push(...auxiliaryFiles);
 
     return result;
+  }
+
+  /**
+   * `preserveUnownedHooks` for this target: the config file's value when it
+   * sets one, otherwise the target's own default (on only for Codebuff).
+   */
+  private resolvePreserveUnowned(factory: ToolHooksFactory): boolean {
+    return this.preserveUnownedHooks ?? factory.class.preservesUnownedByDefault?.() ?? false;
   }
 
   /**

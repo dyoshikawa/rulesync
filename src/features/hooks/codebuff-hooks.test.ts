@@ -7,6 +7,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { CodebuffHooks } from "./codebuff-hooks.js";
+import { HooksProcessor } from "./hooks-processor.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
 const buildRulesyncHooks = (testDir: string, config: Record<string, unknown>): RulesyncHooks =>
@@ -233,9 +234,128 @@ describe("CodebuffHooks", () => {
     const hooks = await CodebuffHooks.fromFile({ outputRoot: testDir, global: true });
     const json = hooks.toRulesyncHooks({ logger: createMockLogger() }).getJson();
 
+    // `str_replace` is both Edit and MultiEdit, so the guard stays as wide.
     expect(json.hooks.preToolUse).toEqual([
-      { type: "command", command: "guard.sh", timeout: 5, matcher: "Bash|Edit" },
+      { type: "command", command: "guard.sh", timeout: 5, matcher: "Bash|Edit|MultiEdit" },
     ]);
     expect(json.hooks).not.toHaveProperty("sessionStart");
+  });
+
+  it("skips hooks whose command Freebuff Desktop cannot show for approval", async () => {
+    const { parsed, warnings } = await generate(testDir, {
+      version: 1,
+      hooks: {
+        preToolUse: [
+          { command: "echo \u201chi\u201d", matcher: "Bash" },
+          { command: "trailing.sh ", matcher: "Bash" },
+          { command: "a\n\n\nb", matcher: "Bash" },
+          { command: "a          b", matcher: "Bash" },
+          { command: "x".repeat(4001), matcher: "Bash" },
+          { command: "ok.sh", matcher: "Bash" },
+        ],
+      },
+    });
+
+    expect(parsed.hooks.PreToolUse).toEqual([
+      { matcher: "Bash", hooks: [{ type: "command", command: "ok.sh" }] },
+    ]);
+    expect(warnings).toHaveLength(5);
+    expect(warnings.every((message) => message.includes("cannot show it for approval"))).toBe(true);
+  });
+
+  it("skips matchers the approval dialog cannot show", async () => {
+    const { parsed, warnings } = await generate(testDir, {
+      version: 1,
+      hooks: {
+        preToolUse: [
+          {
+            command: "long.sh",
+            matcher: Array.from({ length: 80 }, (_, i) => `tool_${i}`).join("|"),
+          },
+          { command: "ok.sh", matcher: "Read" },
+        ],
+      },
+    });
+
+    expect(parsed.hooks.PreToolUse).toEqual([
+      { matcher: "Read", hooks: [{ type: "command", command: "ok.sh" }] },
+    ]);
+    expect(warnings.some((message) => message.includes("512"))).toBe(true);
+  });
+
+  it("counts the 200-hook limit over the merged file, kept hooks included", async () => {
+    await writeFileContent(
+      join(testDir, ".agents", "hooks.json"),
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "Write",
+              hooks: Array.from({ length: 150 }, (_, i) => ({
+                type: "command",
+                command: `desktop${i}.sh`,
+              })),
+            },
+          ],
+        },
+      }),
+    );
+
+    const { warnings } = await generate(
+      testDir,
+      {
+        version: 1,
+        hooks: {
+          preToolUse: Array.from({ length: 60 }, (_, i) => ({ command: `h${i}.sh` })),
+        },
+      },
+      { preserveUnowned: true },
+    );
+
+    expect(warnings.some((message) => message.includes("210 hooks"))).toBe(true);
+  });
+
+  describe("preserveUnownedHooks default", () => {
+    const desktopHook = {
+      matcher: "Write",
+      hooks: [{ type: "command", command: "desktop.sh", timeout: 30 }],
+    };
+
+    const runProcessor = async (preserveUnownedHooks: boolean | undefined) => {
+      await writeFileContent(
+        join(testDir, ".agents", "hooks.json"),
+        JSON.stringify({ hooks: { PreToolUse: [desktopHook] } }),
+      );
+      const processor = new HooksProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        toolTarget: "codebuff",
+        global: true,
+        preserveUnownedHooks,
+      });
+      const [toolFile] = await processor.convertRulesyncFilesToToolFiles([
+        buildRulesyncHooks(testDir, {
+          version: 1,
+          hooks: { preToolUse: [{ command: "pre.sh", matcher: "Bash" }] },
+        }),
+      ]);
+      return JSON.parse(toolFile?.getFileContent() ?? "{}");
+    };
+
+    it("keeps hooks Freebuff wrote when the option is unset", async () => {
+      expect(CodebuffHooks.preservesUnownedByDefault()).toBe(true);
+      const parsed = await runProcessor(undefined);
+      expect(parsed.hooks.PreToolUse).toEqual([
+        desktopHook,
+        { matcher: "Bash", hooks: [{ type: "command", command: "pre.sh" }] },
+      ]);
+    });
+
+    it("replaces them when the option is explicitly false", async () => {
+      const parsed = await runProcessor(false);
+      expect(parsed.hooks.PreToolUse).toEqual([
+        { matcher: "Bash", hooks: [{ type: "command", command: "pre.sh" }] },
+      ]);
+    });
   });
 });

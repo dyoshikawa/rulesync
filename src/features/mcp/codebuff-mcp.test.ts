@@ -299,6 +299,24 @@ describe("CodebuffMcp", () => {
       ).rejects.toThrow(/Failed to parse existing Codebuff MCP config/);
     });
 
+    it("warns when a generated server is on Freebuff's off list", async () => {
+      await writeExisting();
+      const logger = createMockLogger();
+
+      await CodebuffMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        global: true,
+        preserveUnowned: true,
+        logger,
+        rulesyncMcp: rulesyncMcpOf(testDir, { "imported-off": { command: "node" } }),
+      });
+
+      const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('"imported-off"');
+      expect(warnings[0]).toContain("mcp-imported-off.json");
+    });
+
     it("skips imported servers on global import", async () => {
       await writeExisting();
       const logger = createMockLogger();
