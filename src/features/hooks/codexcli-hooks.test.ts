@@ -282,6 +282,65 @@ describe("CodexcliHooks", () => {
       expect(json.hooks.sessionEnd?.[0]?.async).toBe(false);
     });
 
+    it("should write failClosed as onFailure on blocking command and mcp_tool hooks only", async () => {
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              preToolUse: [
+                { type: "command", command: "./check.sh", failClosed: true },
+                { type: "command", command: "./fail-open.sh", failClosed: false },
+                // Upstream: Codex runs async handlers in the background, so
+                // onFailure has no effect on them.
+                { type: "command", command: "./bg.sh", async: true, failClosed: true },
+                { type: "mcp_tool", server: "policy", tool: "check", failClosed: true },
+              ],
+              stop: [{ type: "command", command: "./on-stop.sh", failClosed: true }],
+              // Upstream: SessionEnd, Interrupt and the model-request events
+              // cannot block, so Codex ignores onFailure there.
+              sessionEnd: [{ type: "command", command: "./end.sh", failClosed: true }],
+              stopCancelled: [{ type: "command", command: "./interrupt.sh", failClosed: true }],
+              preModelInvocation: [{ type: "command", command: "./pre.sh", failClosed: true }],
+            },
+          }),
+        }),
+      );
+
+      const codexHooks = await CodexcliHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      const parsed = JSON.parse(codexHooks.getFileContent());
+      const [check, failOpen, background, mcpTool] = parsed.hooks.PreToolUse[0].hooks;
+      expect(check.onFailure).toBe("block");
+      expect(failOpen).not.toHaveProperty("onFailure");
+      expect(background).not.toHaveProperty("onFailure");
+      expect(background.async).toBe(true);
+      expect(mcpTool.onFailure).toBe("block");
+      expect(parsed.hooks.Stop[0].hooks[0].onFailure).toBe("block");
+      expect(parsed.hooks.SessionEnd[0].hooks[0]).not.toHaveProperty("onFailure");
+      expect(parsed.hooks.Interrupt[0].hooks[0]).not.toHaveProperty("onFailure");
+      expect(parsed.hooks.PreModelRequest[0].hooks[0]).not.toHaveProperty("onFailure");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('ignores "onFailure" on a hook that sets "async"'),
+      );
+      for (const event of ["sessionEnd", "stopCancelled", "preModelInvocation"]) {
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(`Dropping "failClosed" from a "command" hook on "${event}"`),
+        );
+      }
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('Dropping "failClosed" from a "mcp_tool" hook'),
+      );
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('Dropping "failClosed" from a "command" hook on "stop"'),
+      );
+    });
+
     it("should convert subagentStart, subagentStop, and preCompact to PascalCase", async () => {
       const rulesyncHooks = new RulesyncHooks(
         createMockAiFileParams({
@@ -1109,6 +1168,44 @@ describe("CodexcliHooks", () => {
         statusMessage: "Scanning edited files",
         matcher: "apply_patch",
       });
+    });
+
+    it("should read onFailure back as failClosed", () => {
+      const logger = createMockLogger();
+      const codexHooks = new CodexcliHooks(
+        createMockAiFileParams({
+          relativeDirPath: ".codex",
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({
+            hooks: {
+              PreToolUse: [
+                {
+                  matcher: "Bash",
+                  hooks: [
+                    { type: "command", command: "./block.sh", onFailure: "block" },
+                    { type: "command", command: "./continue.sh", onFailure: "continue" },
+                    { type: "command", command: "./typo.sh", onFailure: "Block" },
+                    { type: "command", command: "./bg.sh", async: true, onFailure: "block" },
+                    { type: "mcp_tool", server: "policy", tool: "check", onFailure: "block" },
+                  ],
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const parsed = codexHooks.toRulesyncHooks({ logger }).getJson();
+      const [block, cont, typo, background, mcpTool] = parsed.hooks.preToolUse ?? [];
+      expect(block?.failClosed).toBe(true);
+      expect(cont?.failClosed).toBe(false);
+      expect(typo).not.toHaveProperty("failClosed");
+      expect(background).not.toHaveProperty("failClosed");
+      expect(background?.async).toBe(true);
+      expect(mcpTool?.failClosed).toBe(true);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"Block" is not a value this tool documents for it'),
+      );
     });
 
     it("should ignore invalid entries", () => {
