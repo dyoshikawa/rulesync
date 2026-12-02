@@ -821,7 +821,13 @@ describe("translators never leave an allow that covers a restriction they cannot
         permission: { "*": { "**/.env": "deny" }, read: { "src/**": "allow" } },
       });
       expect(pattern).not.toContain('"always"');
-      expect(pattern).not.toContain("allowlist");
+      // The withheld `src/**` is gone and the allowlist grants nothing. The key
+      // itself stays as `[]`: the file already set `allowlist`, which replaces
+      // Vibe's default auto-allows, and dropping it would bring them back.
+      expect(pattern).not.toContain("src/**");
+      expect(pattern).toContain(
+        '[tools.read_file]\npermission = "ask"\nallowlist = []\ndenylist = [ "**/.env" ]',
+      );
     });
 
     it("Kilo restates the '*' deny after the read allow that would override it", async () => {

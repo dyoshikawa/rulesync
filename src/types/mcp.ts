@@ -191,6 +191,14 @@ export const McpServerSchema = z.looseObject({
   // secret, and its fields differ from Claude Code's canonical `oauth` shape.
   // https://docs.factory.com/harness/mcp
   factorydroidOauth: z.optional(z.looseObject({})),
+  // DeepSeek Harness-specific: the per-server `oauth` object of a
+  // `@deepseek-ai/dsh-mcp-client` Streamable HTTP row (`credentialKey`,
+  // `clientId`, `scope`, `requestTimeoutMs`, `authorizationTimeoutMs`).
+  // Written as `oauth` by `dsh-mcp.ts` and stripped by
+  // `RulesyncMcp.getMcpServers()`, like `zcodeOauth`: the canonical `oauth`
+  // key already carries Claude Code's `{ clientId }` object.
+  // https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md#oauth
+  dshOauth: z.optional(z.looseObject({})),
   // Pool-specific: the per-server `allow` list of tool-name glob patterns Pool's
   // approval layer auto-approves (`deny` wins over it). Written as `allow` by
   // `pool-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()`, like

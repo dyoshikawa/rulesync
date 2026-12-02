@@ -54,8 +54,9 @@ Example:
   // file. By default the generated hooks replace the destination's hook list
   // wholesale, so a handler another tool (or a person) added by hand is lost on
   // the next `generate`. Turning this on keeps such handlers and appends the
-  // generated ones. It applies to Claude Code, Codex CLI, Cursor, OpenBitFun,
-  // OpenHands (project only) and Qwen Code, in both project and global scope
+  // generated ones. It applies to Claude Code, Codebuff (global only), Codex
+  // CLI, Cursor, OpenBitFun, OpenHands (project only) and Qwen Code, in both
+  // project and global scope
   // where the tool has one; the Claude Code *plugin* bundle
   // always replaces, because Rulesync owns that directory outright. A kept
   // matcher group joins a generated one only when its other group-level keys
@@ -77,6 +78,11 @@ Example:
   // prior history is lost, so restore the matching lock or review and remove
   // the stale handlers by hand. `rulesync convert` honours it too when it
   // writes hooks into an existing destination.
+  // Codebuff is the exception to the default: Freebuff Desktop's Settings and
+  // the CLI's `/import` write hooks into `~/.agents/hooks.json` too, so while
+  // this key is left unset, Codebuff keeps the hooks Rulesync did not write
+  // (and records its own in `~/.agents/.rulesync-hooks-lock.json`). Setting it
+  // to `false` explicitly makes Codebuff replace the hook list like the others.
   "preserveUnownedHooks": false,
 
   // Keep content you write by hand in a root rule file (`AGENTS.md`,
@@ -131,7 +137,9 @@ Example:
   "preserveUnownedSkills": false,
 
   // Keep MCP servers another app wrote into the Codex CLI `config.toml`
-  // (`.codex/config.toml`, or `~/.codex/config.toml` with `--global`). By
+  // (`.codex/config.toml`, or `~/.codex/config.toml` with `--global`), or into
+  // Codebuff's `~/.agents/mcp.json` with `--global` (Freebuff's `/import`
+  // command adds servers there). By
   // default Rulesync replaces the whole `mcp_servers` table with the servers
   // declared in `.rulesync/mcp.jsonc`, so a server the Codex desktop app adds
   // itself (such as `node_repl`) disappears on every `generate`. Turning this
@@ -139,8 +147,12 @@ Example:
   // it is, and writes the declared servers over it: a declared server wins on a
   // name clash. `generate --check` does not report the kept servers as drift.
   // `config.toml` is never deleted, so `--delete` and `retireTargets` leave
-  // them alone too. It applies to Codex CLI only; other targets keep replacing
-  // their server list. Trade-off: Rulesync keeps no record of the servers it
+  // them alone too. For Codebuff the same holds for `~/.agents/mcp.json`
+  // (`mcpServers`), which is never deleted either; without the option each
+  // server Freebuff's `/import` added that is about to be dropped is named in a
+  // warning. It applies to Codex CLI and global Codebuff only; other targets
+  // (and Codebuff's project `.agents/mcp.json`) keep replacing their server
+  // list. Trade-off: Rulesync keeps no record of the servers it
   // generated earlier, so a server you remove from `.rulesync/mcp.jsonc`, or
   // stop targeting at Codex CLI (a per-server `targets` list, or a
   // `codexcli.mcpServers` override), is indistinguishable from one the app

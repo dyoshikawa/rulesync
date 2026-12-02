@@ -1421,6 +1421,7 @@ export class SubagentsProcessor extends FeatureProcessor {
     if (factory.meta.supportsNestedPaths === true) {
       this.warnAboutDuplicateNames(toolSubagents);
     }
+    this.warnAboutDuplicateGeneratedAgentIds(toolSubagents);
     const { maxSubagents } = factory.meta;
     if (maxSubagents !== undefined && toolSubagents.length > maxSubagents) {
       this.logger.warn(
@@ -1450,6 +1451,31 @@ export class SubagentsProcessor extends FeatureProcessor {
       }
       this.logger.warn(
         `Subagents "${claimedPath}" and "${path}" both declare name "${name}" for ${this.toolTarget}, which may load only one of them; rename one to keep both.`,
+      );
+    }
+  }
+
+  /**
+   * Some tools let the frontmatter override the agent ID the file path would
+   * give (OpenCode V2's `name`), so two files can resolve to one ID, e.g.
+   * `code-review.md` with `name: reviewer` next to `reviewer.md`. Both files
+   * are still written; the warning makes the clash visible.
+   */
+  private warnAboutDuplicateGeneratedAgentIds(toolSubagents: readonly ToolSubagent[]): void {
+    const pathsById = new Map<string, string>();
+    for (const toolSubagent of toolSubagents) {
+      const id = toolSubagent.getGeneratedAgentId?.();
+      if (id === undefined) {
+        continue;
+      }
+      const path = toolSubagent.getRelativeFilePath();
+      const claimedPath = pathsById.get(id);
+      if (claimedPath === undefined) {
+        pathsById.set(id, path);
+        continue;
+      }
+      this.logger.warn(
+        `Subagents "${claimedPath}" and "${path}" both resolve to agent ID "${id}" for ${this.toolTarget}, which loads only one of them; rename one or change its \`name\` to keep both.`,
       );
     }
   }
