@@ -530,4 +530,284 @@ describe("CopilotcliPermissions", () => {
       });
     });
   });
+
+  describe("sandbox, disabledSkills and disabledSubagents overrides", () => {
+    async function generate({
+      copilotcli,
+      global = true,
+      logger = createMockLogger(),
+    }: {
+      copilotcli: Record<string, unknown>;
+      global?: boolean;
+      logger?: ReturnType<typeof createMockLogger>;
+    }) {
+      return CopilotcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        global,
+        logger,
+        rulesyncPermissions: createRulesyncPermissionsFromJson({
+          permission: {},
+          copilotcli,
+        }).forTarget({ toolTarget: "copilotcli" }),
+      });
+    }
+
+    it("merges authored sandbox leaves into the user's existing sandbox block", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: {
+          model: "claude-sonnet-4.5",
+          sandbox: {
+            enabled: true,
+            userPolicy: {
+              capabilities: [],
+              filesystem: { readonlyPaths: ["/opt/tools"] },
+            },
+          },
+        },
+      });
+      const logger = createMockLogger();
+
+      const permissions = await generate({
+        logger,
+        copilotcli: {
+          sandbox: {
+            userPolicy: {
+              filesystem: { deniedPaths: [".env"] },
+              network: { blockedHosts: ["10.0.0.0/8"] },
+            },
+          },
+        },
+      });
+
+      const json = JSON.parse(permissions.getFileContent());
+      expect(json.model).toBe("claude-sonnet-4.5");
+      expect(json.sandbox).toEqual({
+        enabled: true,
+        userPolicy: {
+          capabilities: [],
+          filesystem: { readonlyPaths: ["/opt/tools"], deniedPaths: [".env"] },
+          network: { blockedHosts: ["10.0.0.0/8"] },
+        },
+      });
+      // Only restricting values were authored, so there is nothing to warn about.
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("names every authored value that loosens the sandbox in one warning", async () => {
+      const logger = createMockLogger();
+
+      const permissions = await generate({
+        logger,
+        copilotcli: {
+          sandbox: {
+            enabled: false,
+            auth: { gh: true },
+            credentials: { envVars: { NPM_TOKEN: { injectHosts: ["*.npmjs.org"] } } },
+            userPolicy: {
+              network: { extraCaCertificates: ["/etc/ssl/corp.pem"] },
+              filesystem: { enumeratePaths: ["C:\\Users"] },
+              seatbelt: { extraMachLookups: ["com.apple.foo"] },
+            },
+          },
+        },
+      });
+
+      expect(JSON.parse(permissions.getFileContent()).sandbox.enabled).toBe(false);
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      const summary = messages.find((message) => message.includes("trust-affecting"));
+      expect(summary).toBeDefined();
+      for (const label of [
+        "sandbox.enabled",
+        "sandbox.auth.gh",
+        'sandbox.credentials.envVars\' — lets the sandbox send the named environment variables\' values to the listed hosts: "NPM_TOKEN" -> "*.npmjs.org"',
+        "sandbox.userPolicy.network.extraCaCertificates",
+        "sandbox.userPolicy.filesystem.enumeratePaths",
+        "sandbox.userPolicy.seatbelt.extraMachLookups",
+      ]) {
+        expect(summary).toContain(label);
+      }
+      expect(messages.some((message) => message.includes("matching a wildcard"))).toBe(true);
+    });
+
+    it("warns when an authored list drops entries of a restricting list in the file", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: {
+          sandbox: { userPolicy: { filesystem: { deniedPaths: [".env", "secrets/"] } } },
+        },
+      });
+      const logger = createMockLogger();
+
+      await generate({
+        logger,
+        copilotcli: { sandbox: { userPolicy: { filesystem: { deniedPaths: [".env"] } } } },
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("sandbox.userPolicy.filesystem.deniedPaths"),
+      );
+    });
+
+    it("skips the sandbox at project scope with a warning", async () => {
+      const logger = createMockLogger();
+
+      const permissions = await generate({
+        global: false,
+        logger,
+        copilotcli: { sandbox: { enabled: true } },
+      });
+
+      expect(JSON.parse(permissions.getFileContent())).not.toHaveProperty("sandbox");
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"copilotcli.sandbox"'));
+    });
+
+    it("rejects an unknown sandbox key", () => {
+      expect(() =>
+        createRulesyncPermissionsFromJson({
+          permission: {},
+          copilotcli: { sandbox: { enable: true } },
+        }),
+      ).toThrow();
+    });
+
+    it("writes disabledSkills at project scope and leaves a hand-written list alone when not authored", async () => {
+      const written = await generate({
+        global: false,
+        copilotcli: { disabledSkills: ["legacy-skill"] },
+      });
+      expect(JSON.parse(written.getFileContent()).disabledSkills).toEqual(["legacy-skill"]);
+
+      await writeSettings({
+        testDir,
+        relativeDirPath: PROJECT_DIR,
+        settings: { disabledSkills: ["hand-written"] },
+      });
+      const untouched = await generate({ global: false, copilotcli: {} });
+      expect(JSON.parse(untouched.getFileContent()).disabledSkills).toEqual(["hand-written"]);
+
+      const retracted = await generate({ global: false, copilotcli: { disabledSkills: [] } });
+      expect(JSON.parse(retracted.getFileContent())).not.toHaveProperty("disabledSkills");
+    });
+
+    it("writes subagents.disabledSubagents at global scope and keeps sibling subagents keys", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: { subagents: { maxDepth: 2 } },
+      });
+
+      const written = await generate({ copilotcli: { disabledSubagents: ["explore"] } });
+      expect(JSON.parse(written.getFileContent()).subagents).toEqual({
+        maxDepth: 2,
+        disabledSubagents: ["explore"],
+      });
+
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: JSON.parse(written.getFileContent()),
+      });
+      const retracted = await generate({ copilotcli: { disabledSubagents: [] } });
+      expect(JSON.parse(retracted.getFileContent()).subagents).toEqual({ maxDepth: 2 });
+    });
+
+    it("skips disabledSubagents at project scope with a warning", async () => {
+      const logger = createMockLogger();
+
+      const permissions = await generate({
+        global: false,
+        logger,
+        copilotcli: { disabledSubagents: ["explore"] },
+      });
+
+      expect(JSON.parse(permissions.getFileContent())).not.toHaveProperty("subagents");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"copilotcli.disabledSubagents"'),
+      );
+    });
+
+    it("warns about unknown copilotcli override keys", async () => {
+      const logger = createMockLogger();
+
+      await generate({ logger, copilotcli: { disabledSkill: ["typo"] } });
+
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"disabledSkill"'));
+    });
+
+    it("produces the same file on a second generate and round-trips through import", async () => {
+      const copilotcli = {
+        sandbox: {
+          enabled: true,
+          userPolicy: {
+            network: {
+              allowedHosts: ["github.com"],
+              proxy: { url: "http://proxy.example:8080", username: "me", password: "secret" },
+            },
+            filesystem: { deniedPaths: [".env"] },
+          },
+        },
+        disabledSkills: ["legacy-skill"],
+        disabledSubagents: ["explore"],
+      };
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: { model: "claude-sonnet-4.5", sandbox: { userPolicy: { capabilities: [] } } },
+      });
+
+      const first = await generate({ copilotcli });
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: JSON.parse(first.getFileContent()),
+      });
+      const second = await generate({ copilotcli });
+      expect(second.getFileContent()).toBe(first.getFileContent());
+
+      const imported = JSON.parse(
+        (await CopilotcliPermissions.fromFile({ outputRoot: testDir, global: true }))
+          .toRulesyncPermissions()
+          .getFileContent(),
+      );
+      // The proxy password is a secret and is never imported; unmodeled keys
+      // (`userPolicy.capabilities`) stay in the file but are not imported.
+      expect(imported.copilotcli).toEqual({
+        sandbox: {
+          enabled: true,
+          userPolicy: {
+            network: {
+              allowedHosts: ["github.com"],
+              proxy: { url: "http://proxy.example:8080", username: "me" },
+            },
+            filesystem: { deniedPaths: [".env"] },
+          },
+        },
+        disabledSkills: ["legacy-skill"],
+        disabledSubagents: ["explore"],
+      });
+    });
+
+    it("imports disabledSkills but not sandbox or subagents at project scope", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: PROJECT_DIR,
+        settings: {
+          disabledSkills: ["legacy-skill"],
+          sandbox: { enabled: true },
+          subagents: { disabledSubagents: ["explore"] },
+        },
+      });
+
+      const imported = JSON.parse(
+        (await CopilotcliPermissions.fromFile({ outputRoot: testDir }))
+          .toRulesyncPermissions()
+          .getFileContent(),
+      );
+
+      expect(imported.copilotcli).toEqual({ disabledSkills: ["legacy-skill"] });
+    });
+  });
 });

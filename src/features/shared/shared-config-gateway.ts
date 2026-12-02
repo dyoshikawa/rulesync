@@ -1123,14 +1123,20 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     features: {
       hooks: { kind: "replace-owned-keys", ownedKeys: ["disableAllHooks"] },
       mcp: { kind: "replace-owned-keys", ownedKeys: ["disabledMcpServers"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["deniedUrls"] },
+      // `disabledSkills` is patched only when the `copilotcli` override
+      // authors it, so a hand-maintained list otherwise survives.
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["deniedUrls", "disabledSkills"] },
     },
   },
   // Copilot CLI user settings (`~/.copilot/settings.json`): the same file the
   // CLI writes its own preferences into, so only the two URL lists, the
   // `defaultPermissionMode` startup mode (patched only when the `copilotcli`
   // override authors it), the `disableAllHooks` switch and
-  // `disabledMcpServers` are owned.
+  // `disabledMcpServers` are owned. Permissions also patches `sandbox`,
+  // `disabledSkills` and `subagents` only when the `copilotcli` override
+  // authors them; `sandbox` and `subagents` are rewritten as the file's own
+  // object with only the authored leaves merged in, so `/sandbox` edits and
+  // sibling keys survive.
   ".copilot/settings.json": {
     format: "json",
     invalidRootPolicy: "error",
@@ -1139,7 +1145,14 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       mcp: { kind: "replace-owned-keys", ownedKeys: ["disabledMcpServers"] },
       permissions: {
         kind: "replace-owned-keys",
-        ownedKeys: ["allowedUrls", "deniedUrls", "defaultPermissionMode"],
+        ownedKeys: [
+          "allowedUrls",
+          "deniedUrls",
+          "defaultPermissionMode",
+          "sandbox",
+          "disabledSkills",
+          "subagents",
+        ],
       },
     },
   },
