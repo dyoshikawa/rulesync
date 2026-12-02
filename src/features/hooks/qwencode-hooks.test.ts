@@ -511,6 +511,37 @@ describe("QwencodeHooks", () => {
       },
     );
 
+    it("should warn when an exec-form command holds whitespace and is not a path", async () => {
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              preToolUse: [
+                { type: "command", command: "node check.js", args: [] },
+                { type: "command", command: "/opt/my tools/guard", args: ["x"] },
+                { type: "command", command: "node check.js" },
+                { type: "command", command: "node", args: ["check.js"] },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const qwencodeHooks = await QwencodeHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"node check.js"'));
+      // The hook is still written; Qwen Code loads it with its own warning.
+      const parsed = JSON.parse(qwencodeHooks.getFileContent());
+      expect(parsed.hooks.PreToolUse[0].hooks).toHaveLength(4);
+    });
+
     it("should not emit args onto non-command hooks", async () => {
       const rulesyncHooks = new RulesyncHooks(
         createMockAiFileParams({
@@ -1151,7 +1182,13 @@ describe("QwencodeHooks", () => {
       const parsed = qwencodeHooks.toRulesyncHooks({ logger }).getJson();
       expect(parsed.hooks.preToolUse).toEqual([{ type: "command", command: "echo kept" }]);
       expect(logger.warn).toHaveBeenCalledTimes(3);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"args"'));
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      // Not a list of strings: Qwen Code skips the hook itself.
+      expect(messages.filter((m) => m.includes("Qwen Code does not run it"))).toHaveLength(2);
+      // A control character: Qwen Code runs it, but Rulesync cannot keep it.
+      expect(
+        messages.filter((m) => m.includes("Qwen Code runs it, but Rulesync cannot represent it")),
+      ).toHaveLength(1);
     });
 
     it("should not import args from a non-command hook", () => {

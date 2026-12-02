@@ -5,7 +5,6 @@ import { z } from "zod/mini";
 import { QWENCODE_DIR, QWENCODE_SETTINGS_FILE_NAME } from "../../constants/qwencode-paths.js";
 import type { HooksConfig } from "../../types/hooks.js";
 import {
-  CONTROL_CHARS,
   QWENCODE_HOOK_EVENTS,
   QWENCODE_TO_CANONICAL_EVENT_NAMES,
   CANONICAL_TO_QWENCODE_EVENT_NAMES,
@@ -14,11 +13,12 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import { isStringArray } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
-import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
+import { buildImportedHooksConfig, isSafeStringArray } from "./tool-hooks-converter.js";
 import {
   ToolHooks,
   type ToolHooksFromRulesyncHooksParams,
@@ -126,6 +126,36 @@ function canonicalDefToQwencodeHook(
 }
 
 /**
+ * In the exec form Qwen Code looks `command` up as one executable, so a bare
+ * name holding whitespace (`node check.js`) cannot be found; upstream loads
+ * such a hook with a warning. A path (with `/` or `\`) may contain spaces.
+ */
+function warnOnExecFormCommandWithWhitespace({
+  def,
+  eventName,
+  logger,
+}: {
+  def: HooksConfig["hooks"][string][number];
+  eventName: string;
+  logger?: Logger;
+}): void {
+  const command = def.command;
+  if (
+    (def.type ?? "command") !== "command" ||
+    def.args === undefined ||
+    typeof command !== "string" ||
+    !/\s/.test(command) ||
+    command.includes("/") ||
+    command.includes("\\")
+  ) {
+    return;
+  }
+  logger?.warn(
+    `Qwen Code exec-form hook on '${eventName}' has whitespace in its 'command' ("${command}"); with 'args' set, 'command' must be the executable alone, so move its arguments into 'args'.`,
+  );
+}
+
+/**
  * Convert canonical hooks config to Qwen Code format.
  * Filters shared hooks to QWENCODE_HOOK_EVENTS, merges config.qwencode?.hooks,
  * then converts to PascalCase and Qwen Code matcher/hooks structure.
@@ -159,6 +189,7 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
       if (!qwencodeSupportedTypes.has(def.type ?? "command")) continue;
       // A prompt hook without a prompt body loads in Qwen Code and then fails
       // silently at runtime, so surface the misconfiguration at generate time.
+      warnOnExecFormCommandWithWhitespace({ def, eventName, logger });
       if (def.type === "prompt" && !def.prompt) {
         logger?.warn(
           `Qwen Code prompt hook on '${eventName}' has no 'prompt' field; Qwen Code will load it and fail it at runtime.`,
@@ -238,15 +269,27 @@ const QwencodeMatcherEntrySchema = z.looseObject({
 
 type QwencodeArgsReadResult =
   | { readonly invalid: false; readonly args: string[] | undefined }
-  | { readonly invalid: true };
+  | { readonly invalid: true; readonly reason: "not-string-list" | "control-char" };
+
+const QWENCODE_INVALID_ARGS_WARNINGS: Record<
+  "not-string-list" | "control-char",
+  (eventName: string) => string
+> = {
+  "not-string-list": (eventName) =>
+    `Skipped a Qwen Code command hook on '${eventName}': its "args" is not a list of strings, so Qwen Code does not run it.`,
+  "control-char": (eventName) =>
+    `Skipped a Qwen Code command hook on '${eventName}': an "args" entry contains a newline, carriage return or NUL. Qwen Code runs it, but Rulesync cannot represent it, so the hook will be dropped from settings.json on the next generate unless it is rewritten without them.`,
+};
 
 /**
- * Read a hook's exec-form `args`, which only command hooks carry. Qwen Code
- * skips a hook whose `args` is not a list of strings rather than falling back
- * to the shell, so such a hook (or one holding a newline, carriage return or
- * NUL, which the canonical `safeString` rejects) is reported as invalid:
- * importing it as a bare shell-form `command` would make it run, with none of
- * its arguments, on the next generate.
+ * Read a hook's exec-form `args`, which only command hooks carry. Either kind
+ * of invalid value skips the hook, since importing it as a bare shell-form
+ * `command` would make it run, with none of its arguments, on the next
+ * generate:
+ * - `not-string-list`: Qwen Code skips such a hook rather than falling back to
+ *   the shell, so it never runs.
+ * - `control-char`: an entry holds a newline, carriage return or NUL. Qwen Code
+ *   runs it, but the canonical `safeString` cannot represent it.
  */
 function readQwencodeArgs({
   args,
@@ -256,16 +299,9 @@ function readQwencodeArgs({
   isCommand: boolean;
 }): QwencodeArgsReadResult {
   if (!isCommand || args === undefined) return { invalid: false, args: undefined };
-  if (
-    Array.isArray(args) &&
-    args.every(
-      (entry): entry is string =>
-        typeof entry === "string" && !CONTROL_CHARS.some((char) => entry.includes(char)),
-    )
-  ) {
-    return { invalid: false, args: [...args] };
-  }
-  return { invalid: true };
+  if (!isStringArray(args)) return { invalid: true, reason: "not-string-list" };
+  if (!isSafeStringArray(args)) return { invalid: true, reason: "control-char" };
+  return { invalid: false, args: [...args] };
 }
 
 /**
@@ -300,9 +336,7 @@ function qwencodeHookEntryToCanonical({
   const shell = h.shell === "bash" || h.shell === "powershell" ? h.shell : undefined;
   const argsResult = readQwencodeArgs({ args: h.args, isCommand });
   if (argsResult.invalid) {
-    logger?.warn(
-      `Skipped a Qwen Code command hook on '${eventName}': its "args" is not a list of single-line strings, so Qwen Code does not run it.`,
-    );
+    logger?.warn(QWENCODE_INVALID_ARGS_WARNINGS[argsResult.reason](eventName));
     return undefined;
   }
   const timeout = readQwencodeTimeout(h.timeout);
