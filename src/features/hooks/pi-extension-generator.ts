@@ -102,7 +102,7 @@ const OMP_SESSION_STOP_BLOCKING_EVENT = "session_stop";
  */
 type PiExtensionDialect = {
   /** Tool-scoped override block in `hooks.json` merged over the shared hooks. */
-  overrideKey: "pi" | "omp";
+  overrideKey: "pi" | "omp" | "gajaecode";
   /** Package the generated module imports `ExtensionAPI` and friends from. */
   typesPackage: string;
   /** Statement that lets a prompt through the `input` gate. */
@@ -232,6 +232,54 @@ const OMP_PATH_RESOLVER_LINES = [
 ];
 
 /**
+ * Gajae-Code's `resolveToCwd` (`tools/path-utils.ts`): `local:/x` becomes
+ * `local://x`, a leading `@` is stripped only before an absolute path, `~`,
+ * a Windows absolute path or one of the `agent://`, `artifact://`, `rule://`
+ * and `local:` shorthands, Unicode spaces become plain spaces, a `file://`
+ * URL is converted and `~` is expanded. A top-level internal URL (`agent://`,
+ * `artifact://`, `rule://`, `local://`) is not a filesystem path (the tool
+ * routes or rejects it), a bare root (`/`) is the workspace root, and anything
+ * else is resolved against cwd.
+ *
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/tools/path-utils.ts
+ */
+const GAJAECODE_PATH_RESOLVER_LINES = [
+  'const INTERNAL_URL_PREFIXES = ["agent://", "artifact://", "rule://", "local://"];',
+  "",
+  "function absoluteToolPath(path: unknown, cwd: string): unknown {",
+  '  if (typeof path !== "string") return path;',
+  '  let normalized = path.replace(/^(local:)\\/(?!\\/)/, "$1//");',
+  '  if (normalized.startsWith("@")) {',
+  "    const rest = normalized.slice(1);",
+  "    if (",
+  '      rest.startsWith("/") ||',
+  '      rest === "~" ||',
+  '      rest.startsWith("~/") ||',
+  "      win32Path.isAbsolute(rest) ||",
+  '      ["agent://", "artifact://", "rule://", "local:"].some((prefix) => rest.startsWith(prefix))',
+  "    ) {",
+  "      normalized = rest;",
+  "    }",
+  "  }",
+  '  normalized = normalized.replace(/[\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]/g, " ");',
+  '  if (normalized.toLowerCase().startsWith("file://")) {',
+  "    try {",
+  "      normalized = fileURLToPath(normalized);",
+  "    } catch {",
+  "      // Gajae-Code keeps an unconvertible `file://` text as written.",
+  "    }",
+  "  }",
+  '  if (normalized === "~") normalized = homedir();',
+  '  else if (normalized.startsWith("~/") || normalized.startsWith("~\\\\")) normalized = homedir() + normalized.slice(1);',
+  '  else if (normalized.startsWith("~")) normalized = joinPath(homedir(), normalized.slice(1));',
+  '  normalized = normalized.replace(/^(local:)\\/(?!\\/)/, "$1//");',
+  "  if (INTERNAL_URL_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return normalized;",
+  "  if (/^\\/+$/.test(normalized)) return resolvePath(cwd);",
+  "  return resolvePath(cwd, normalized);",
+  "}",
+];
+
+/**
  * Tool names both Pi and oh-my-pi share with a canonical counterpart. Pi's
  * `powershell` tool is deliberately left out: Rulesync has no canonical name
  * for it, so it keeps its own.
@@ -282,6 +330,34 @@ export const OMP_EXTENSION_DIALECT: PiExtensionDialect = {
   // than `session_start`; its handlers are awaited and cannot cancel the reset.
   // https://github.com/can1357/oh-my-pi/blob/ce36c879d72b5a9ddf7d0b8dd10bb8e1bc62c4a4/docs/extensions.md
   extraEventNames: { sessionStart: ["session_clear"] },
+};
+
+/**
+ * Gajae-Code, a descendant of oh-my-pi, answers the `input` gate the way
+ * oh-my-pi does (`{ handled: true }` cancels, anything else without `text`
+ * passes). Its built-in grep tool is named `search` (`{ pattern, paths }`) and
+ * its glob tool `find` (`{ paths }` of globs), and its replace-mode edit takes
+ * `{ path, edits: [{ old_text, new_text, all? }] }`.
+ *
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/extensibility/extensions/runner.ts
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/edit/modes/replace.ts
+ */
+export const GAJAECODE_EXTENSION_DIALECT: PiExtensionDialect = {
+  overrideKey: "gajaecode",
+  typesPackage: "@gajae-code/coding-agent",
+  promptPassLine: "return {};",
+  promptCancelLine: "return { handled: true };",
+  toolNames: {
+    bash: "Bash",
+    read: "Read",
+    write: "Write",
+    edit: "Edit",
+    search: "Grep",
+    find: "Glob",
+  },
+  editTextKeys: { old: "old_text", new: "new_text" },
+  pathResolverLines: GAJAECODE_PATH_RESOLVER_LINES,
+  extraEventNames: {},
 };
 
 /**
@@ -1054,7 +1130,7 @@ export function generatePiExtensionCode({
   if (needsToolHelpers) {
     lines.push('import { homedir } from "node:os";');
     lines.push(
-      dialect.pathResolverLines === OMP_PATH_RESOLVER_LINES
+      dialect.pathResolverLines.some((line) => line.includes("win32Path."))
         ? 'import { join as joinPath, resolve as resolvePath, win32 as win32Path } from "node:path";'
         : 'import { join as joinPath, resolve as resolvePath } from "node:path";',
     );

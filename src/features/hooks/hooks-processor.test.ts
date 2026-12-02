@@ -46,6 +46,7 @@ import {
   KIRO_IDE_HOOK_EVENTS,
   LETTACODE_HOOK_EVENTS,
   OMP_HOOK_EVENTS,
+  GAJAECODE_HOOK_EVENTS,
   OPENCODE_HOOK_EVENTS,
   OPENCODE_MATCHER_HOOK_EVENTS,
   OPENCODE_V2_HOOK_EVENTS,
@@ -1244,6 +1245,7 @@ describe("HooksProcessor", () => {
         "opencodev1",
         "pi",
         "omp",
+        "gajaecode",
         "factorydroid",
         "cline",
         "goose",
@@ -1798,6 +1800,16 @@ describe("toolHooksFactories capability table", () => {
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: false },
         supportedEvents: OMP_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+        dropsUnknownOverrideEvents: true,
+      },
+    ],
+    [
+      "gajaecode",
+      {
+        meta: { supportsProject: false, supportsGlobal: true, supportsImport: false },
+        supportedEvents: GAJAECODE_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         dropsUnknownOverrideEvents: true,
