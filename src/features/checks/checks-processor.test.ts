@@ -27,6 +27,8 @@ describe("ChecksProcessor.getToolTargets", () => {
       "gitlabduo",
       "hermesagent",
       "kilo",
+      "kiro-cli",
+      "kiro-ide",
       "qwencode",
       "rovodev",
       "takt",
