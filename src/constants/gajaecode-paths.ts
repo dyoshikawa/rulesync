@@ -20,3 +20,15 @@ export const GAJAECODE_LAYOUT: OmpLayout = {
   globalDir: GAJAECODE_GLOBAL_DIR,
   commandsDirName: "commands",
 };
+
+/**
+ * Gajae-Code auto-discovers extension modules from the user agent directory's
+ * `extensions/` (`~/.gjc/agent/extensions/*.ts`). A repository
+ * `.gjc/extensions/` module is discovered but never loaded by an ordinary
+ * session, so hooks are generated in global mode only.
+ *
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/extensibility/extensions/loader.ts
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/examples/extensions/README.md
+ */
+export const GAJAECODE_GLOBAL_EXTENSIONS_DIR_PATH = join(GAJAECODE_GLOBAL_DIR, "extensions");
+export const GAJAECODE_HOOKS_FILE_NAME = "rulesync-hooks.ts";

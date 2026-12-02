@@ -712,6 +712,44 @@ web_search_request = true
     expect(generated.permissions.deny).toEqual(expect.arrayContaining(["Shell(rm -rf *)"]));
   });
 
+  it("should generate the cursor IDE allowlists into .cursor/permissions.json when opted in", async () => {
+    const testDir = getTestDir();
+    const permissionsJsonPath = join(testDir, ".cursor", "permissions.json");
+
+    // A hand-written autoRun block must survive, and repeated runs must be stable.
+    await writeFileContent(
+      permissionsJsonPath,
+      JSON.stringify({ autoRun: { block_instructions: ["Review deletes."] } }, null, 2),
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          permission: {
+            bash: { "git *": "allow", "git push *": "ask", "pnpm *": "allow" },
+            mcp__github__list_issues: { "*": "allow" },
+          },
+          cursor: { ideAllowlists: true },
+        },
+        null,
+        2,
+      ),
+    );
+
+    await runGenerate({ target: "cursor", features: "permissions" });
+    const first = await readFileContent(permissionsJsonPath);
+    await runGenerate({ target: "cursor", features: "permissions" });
+    expect(await readFileContent(permissionsJsonPath)).toBe(first);
+
+    expect(JSON.parse(first)).toEqual({
+      autoRun: { block_instructions: ["Review deletes."] },
+      terminalAllowlist: ["pnpm"],
+      mcpAllowlist: ["github:list_issues"],
+    });
+    const cliJson = JSON.parse(await readFileContent(join(testDir, ".cursor", "cli.json")));
+    expect(cliJson.ideAllowlists).toBeUndefined();
+  });
+
   it("should generate copilotcli permissions into .github/copilot/settings.json", async () => {
     const testDir = getTestDir();
 

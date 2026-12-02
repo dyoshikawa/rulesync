@@ -1,11 +1,16 @@
 import { join, resolve } from "node:path";
 
-import { OPENHANDS_DIR, OPENHANDS_HOOKS_FILE_NAME } from "../../constants/openhands-paths.js";
+import {
+  OPENHANDS_DIR,
+  OPENHANDS_HOOKS_FILE_NAME,
+  OPENHANDS_PERSISTENCE_DIR_ENV,
+} from "../../constants/openhands-paths.js";
 import {
   CANONICAL_TO_OPENHANDS_EVENT_NAMES,
   OPENHANDS_HOOK_EVENTS,
   OPENHANDS_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { fileExists, getHomeDirectory, readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
@@ -28,6 +33,7 @@ import {
 } from "./tool-hooks-converter.js";
 import {
   ToolHooks,
+  type ToolHooksForDeletionParams,
   type ToolHooksFromRulesyncHooksParams,
   type ToolHooksSettablePaths,
 } from "./tool-hooks.js";
@@ -426,7 +432,7 @@ function warnUntranslatedImportedNames({
  * @see https://github.com/OpenHands/software-agent-sdk/blob/main/openhands-sdk/openhands/sdk/hooks/config.py
  */
 function openhandsUserHooksPath(): string | undefined {
-  const persistenceDir = process.env.OH_PERSISTENCE_DIR;
+  const persistenceDir = process.env[OPENHANDS_PERSISTENCE_DIR_ENV];
   if (persistenceDir) {
     return join(persistenceDir, OPENHANDS_HOOKS_FILE_NAME);
   }
@@ -469,13 +475,42 @@ async function warnHiddenUserHooks({
 }
 
 /**
- * Hooks generator for OpenHands: `.openhands/hooks.json` in the project root,
- * written with the documented snake_case event keys and no wrapper. OpenHands
- * documents no user-level hooks file, so global mode is not supported. (The
- * SDK loader falls back to `~/.openhands/hooks.json` only when the project has
- * no `.openhands/hooks.json`, so a generated project file hides it: rulesync
- * warns when that file exists, and removes the project file instead of
- * leaving it empty when no hooks remain.)
+ * Warn in global mode when `OH_PERSISTENCE_DIR` points OpenHands at another
+ * user directory than the `~/.openhands/hooks.json` rulesync writes.
+ */
+function warnRelocatedUserHooks({
+  globalHooksPath,
+  logger,
+}: {
+  globalHooksPath: string;
+  logger: Logger | undefined;
+}): void {
+  const userHooksPath = openhandsUserHooksPath();
+  if (
+    !process.env[OPENHANDS_PERSISTENCE_DIR_ENV] ||
+    userHooksPath === undefined ||
+    isSamePath(userHooksPath, globalHooksPath)
+  ) {
+    return;
+  }
+  logger?.warn(
+    `${OPENHANDS_PERSISTENCE_DIR_ENV} is set, so OpenHands reads user-level hooks from ` +
+      `${quoteForLog(userHooksPath)}, not from the generated ` +
+      `${quoteForLog(globalHooksPath)}. Copy or link the generated file there.`,
+  );
+}
+
+/**
+ * Hooks generator for OpenHands, written with the documented snake_case event
+ * keys and no wrapper:
+ *
+ * - Project: `.openhands/hooks.json` in the project root.
+ * - Global: the user-level `~/.openhands/hooks.json`, which the SDK loader
+ *   reads only when the project has no `.openhands/hooks.json` (the project
+ *   file replaces it rather than merging). Generated project files therefore
+ *   hide it: rulesync warns when that file exists, and removes the project
+ *   file instead of leaving it empty when no hooks remain. The user-level file
+ *   itself is never deleted, nor created when there is nothing to write.
  *
  * By default the generated hooks replace the file; with
  * `preserveUnownedHooks`, handlers rulesync did not write are kept and an
@@ -503,13 +538,14 @@ export class OpenhandsHooks extends ToolHooks {
     outputRoot = process.cwd(),
     rulesyncHooks,
     validate = true,
+    global = false,
     preserveUnowned = false,
     logger,
   }: ToolHooksFromRulesyncHooksParams & {
     global?: boolean;
     logger?: Logger;
   }): Promise<OpenhandsHooks> {
-    const paths = OpenhandsHooks.getSettablePaths();
+    const paths = OpenhandsHooks.getSettablePaths({ global });
     const toolHooks = normalizeTimeouts({
       hooks: canonicalToToolHooks({
         config: rulesyncHooks.getJson(),
@@ -551,11 +587,11 @@ export class OpenhandsHooks extends ToolHooks {
       logger,
     });
 
-    if (Object.keys(merged.hooks).length > 0) {
-      await warnHiddenUserHooks({
-        projectHooksPath: join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
-        logger,
-      });
+    const hooksPath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
+    if (global) {
+      warnRelocatedUserHooks({ globalHooksPath: hooksPath, logger });
+    } else if (Object.keys(merged.hooks).length > 0) {
+      await warnHiddenUserHooks({ projectHooksPath: hooksPath, logger });
     }
 
     return new OpenhandsHooks({
@@ -565,7 +601,32 @@ export class OpenhandsHooks extends ToolHooks {
       fileContent: JSON.stringify(merged.hooks, null, 2),
       ownedHookRefs: preserveUnowned ? merged.owned : undefined,
       validate,
+      global,
     });
+  }
+
+  static override forDeletion({
+    outputRoot = process.cwd(),
+    relativeDirPath,
+    relativeFilePath,
+    global = false,
+  }: ToolHooksForDeletionParams): OpenhandsHooks {
+    return new OpenhandsHooks({
+      outputRoot,
+      relativeDirPath,
+      relativeFilePath,
+      fileContent: OpenhandsHooks.getDeletionFileContent(),
+      validate: false,
+      global,
+    });
+  }
+
+  /**
+   * The user-level hooks file is never removed by `--delete`: it is
+   * unversioned and may hold hooks written by hand before rulesync managed it.
+   */
+  override isDeletable(): boolean {
+    return !this.global;
   }
 
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
@@ -602,10 +663,17 @@ export class OpenhandsHooks extends ToolHooks {
   }
 
   /**
-   * Run from the home directory, the project file is the user-level hooks
-   * file itself, which rulesync must never delete.
+   * The user-level hooks file (global mode, or the project file when run from
+   * the home directory) is never deleted, so an empty payload leaves it as it
+   * is, with a warning, instead of removing or emptying it.
    */
   override describeRemovalRefusal(): string | undefined {
+    if (this.global) {
+      return (
+        "it is OpenHands' user-level hooks file, which rulesync never deletes. " +
+        "Remove it by hand if it should go."
+      );
+    }
     const userHooksPath = openhandsUserHooksPath();
     if (userHooksPath !== undefined && isSamePath(userHooksPath, this.getFilePath())) {
       return (

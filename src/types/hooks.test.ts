@@ -63,9 +63,10 @@ describe("Junie CLI event naming", () => {
     expect(CANONICAL_TO_JUNIE_EVENT_NAMES.sessionEnd).toBe("SessionEnd");
   });
 
-  it("should support the eight documented Junie CLI hook events", () => {
+  it("should support the nine documented Junie CLI hook events", () => {
     expect(JUNIE_HOOK_EVENTS).toEqual([
       "sessionStart",
+      "modelResolve",
       "beforeSubmitPrompt",
       "preToolUse",
       "postToolUse",
