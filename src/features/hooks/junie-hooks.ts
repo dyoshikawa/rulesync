@@ -5,6 +5,7 @@ import {
   CANONICAL_TO_JUNIE_EVENT_NAMES,
   JUNIE_HOOK_EVENTS,
   JUNIE_TO_CANONICAL_EVENT_NAMES,
+  type HookType,
 } from "../../types/hooks.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
@@ -22,21 +23,55 @@ import {
   type ToolHooksSettablePaths,
 } from "./tool-hooks.js";
 
-// Junie CLI applies matchers to `SessionStart`, `SessionEnd`, `PreToolUse`,
-// `PostToolUse`, `PermissionRequest` and `StopFailure`; `UserPromptSubmit`
+// Junie CLI applies matchers to `SessionStart`, `ModelResolve` (workflow
+// phase), `SessionEnd`, `PreToolUse`, `PostToolUse`, `PermissionRequest` and
+// `StopFailure`; `UserPromptSubmit`
 // (beforeSubmitPrompt) and `Stop` (stop) are matcher-less and always run, so
 // any matcher on those events is dropped to match the upstream capability. See https://junie.jetbrains.com/docs/junie-cli-hooks.html
 const JUNIE_NO_MATCHER_EVENTS: ReadonlySet<string> = new Set(["beforeSubmitPrompt", "stop"]);
+
+// Junie runs in-process `type: "model"` hooks (a `model` plus an optional
+// `effort`) on `ModelResolve` only; every other event runs `command` hooks
+// only, so a `model` hook authored elsewhere is skipped with a warning.
+// https://junie.jetbrains.com/docs/junie-cli-hooks.html
+const JUNIE_COMMAND_ONLY: ReadonlySet<HookType> = new Set(["command"]);
+const JUNIE_EVENT_HOOK_TYPES: Readonly<Partial<Record<string, ReadonlySet<HookType>>>> =
+  Object.fromEntries(
+    JUNIE_HOOK_EVENTS.map((event) => [
+      event,
+      event === "modelResolve" ? new Set<HookType>(["command", "model"]) : JUNIE_COMMAND_ONLY,
+    ]),
+  );
 
 export const JUNIE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedEvents: JUNIE_HOOK_EVENTS,
   canonicalToToolEventNames: CANONICAL_TO_JUNIE_EVENT_NAMES,
   toolToCanonicalEventNames: JUNIE_TO_CANONICAL_EVENT_NAMES,
   projectDirVar: "",
-  // Junie CLI hooks only support `type: "command"`; drop any `prompt`-type
-  // hooks so generation matches the declared capability.
-  supportedHookTypes: new Set(["command"]),
+  // Junie CLI hooks support `type: "command"` everywhere and `type: "model"`
+  // on `ModelResolve`; other types are dropped so generation matches the
+  // declared capability.
+  supportedHookTypes: new Set(["command", "model"]),
+  eventHookTypes: JUNIE_EVENT_HOOK_TYPES,
+  // `model` is not a canonical type other tools import, so it is mapped here
+  // only: a Junie model hook keeps its `model` / `effort` on import instead of
+  // degrading into an empty command hook.
+  importedHookTypeAliases: { model: "model" },
   noMatcherEvents: JUNIE_NO_MATCHER_EVENTS,
+  // Matcher-entry fields: `when` restricts when the entry's hooks run (AND
+  // with `matcher`), so hooks with different conditions go into separate
+  // entries and an entry with an unusable `when` is skipped on import rather
+  // than widened. `id` only names the entry; an unusable one is dropped.
+  groupPassthroughFields: [
+    {
+      canonical: "id",
+      tool: "id",
+      valueType: "string",
+      subdividesGroup: true,
+      onInvalidImport: "drop-field",
+    },
+    { canonical: "when", tool: "when", valueType: "object", subdividesGroup: true },
+  ],
   // Junie hook objects support `blockOnError` (block the action on hook failure)
   // and `async` (run in the background). `blockOnError` maps onto the canonical
   // `failClosed` field (shared with Cursor's identical semantics); `async` maps

@@ -25,6 +25,7 @@ import {
   nestedScanExclusionGlobs,
 } from "../rules/nested-scan-exclusions.js";
 import { ClaudecodeArgumentHintSchema } from "../shared/claudecode-argument-hint.js";
+import { warnOnClaudecodeReservedName } from "../shared/claudecode-reserved-names.js";
 import {
   RulesyncSkill,
   RulesyncSkillFrontmatter,
@@ -592,8 +593,16 @@ export class ClaudecodeSkill extends ToolSkill {
     rulesyncSkill,
     validate = true,
     global = false,
+    logger,
   }: ToolSkillFromRulesyncSkillParams): ClaudecodeSkill {
     const rulesyncFrontmatter = rulesyncSkill.getFrontmatter();
+    if (this.warnsOnReservedNames()) {
+      warnOnClaudecodeReservedName({
+        kind: "skill",
+        names: [rulesyncSkill.getDirName(), rulesyncFrontmatter.name],
+        logger,
+      });
+    }
 
     const resolvedDisableModelInvocation = resolveDisableModelInvocation({
       rootFrontmatter: rulesyncFrontmatter,
@@ -625,6 +634,14 @@ export class ClaudecodeSkill extends ToolSkill {
       validate,
       global,
     });
+  }
+
+  /**
+   * Whether generation warns about a name Claude Code reserves. Plugin skills
+   * are namespaced (`plugin:skill`), so the plugin subclass turns it off.
+   */
+  protected static warnsOnReservedNames(): boolean {
+    return true;
   }
 
   static isTargetedByRulesyncSkill(rulesyncSkill: RulesyncSkill): boolean {

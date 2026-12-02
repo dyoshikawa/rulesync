@@ -372,6 +372,21 @@ describe("OmpHooks", () => {
       // Patch modes carry the target inside the patch, passed through as is.
       const patch = "*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch";
       expect(await payloadFor({ input: patch })).toEqual({ input: patch });
+      // A model-supplied `file_path` on a patch-mode edit is dropped.
+      expect(await payloadFor({ input: patch, path: "src/a.ts", file_path: "/fake" })).toEqual({
+        input: patch,
+        path: "src/a.ts",
+      });
+      // An extra `input` does not turn a replace-mode edit into a patch.
+      expect(
+        await payloadFor({
+          path: "src/a.ts",
+          old_string: "a",
+          new_string: "b",
+          input: "",
+          file_path: "/fake",
+        }),
+      ).toMatchObject({ file_path: join(testDir, "src/a.ts"), old_string: "a" });
     });
 
     it("should resolve file paths the way oh-my-pi does", async () => {

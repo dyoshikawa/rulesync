@@ -132,7 +132,7 @@ const OMP_SESSION_STOP_BLOCKING_EVENT = "session_stop";
  */
 type PiExtensionDialect = {
   /** Tool-scoped override block in `hooks.json` merged over the shared hooks. */
-  overrideKey: "pi" | "omp";
+  overrideKey: "pi" | "omp" | "gajaecode";
   /** The host's display name, used in payload text such as a notification message. */
   hostName: string;
   /** Package the generated module imports `ExtensionAPI` and friends from. */
@@ -151,6 +151,14 @@ type PiExtensionDialect = {
   editTextKeys: { old: string; new: string };
   /** Body of `absoluteToolPath`, mirroring how the host resolves a tool `path`. */
   pathResolverLines: readonly string[];
+  /** Whether `pathResolverLines` call `win32Path`, so `node:path`'s `win32` is imported. */
+  usesWin32Path: boolean;
+  /**
+   * Whether the host has patch edit modes taking `{ input, path? }` (oh-my-pi's
+   * and Gajae-Code's patch modes such as `apply_patch`), whose target files are inside
+   * the patch.
+   */
+  hasPatchEditInput: boolean;
   /**
    * Host events a canonical event's handlers also subscribe to, beyond the one
    * its event map names (for example oh-my-pi's `session_clear` for
@@ -264,6 +272,54 @@ const OMP_PATH_RESOLVER_LINES = [
 ];
 
 /**
+ * Gajae-Code's `resolveToCwd` (`tools/path-utils.ts`): `local:/x` becomes
+ * `local://x`, a leading `@` is stripped only before an absolute path, `~`,
+ * a Windows absolute path or one of the `agent://`, `artifact://`, `rule://`
+ * and `local:` shorthands, Unicode spaces become plain spaces, a `file://`
+ * URL is converted and `~` is expanded. A top-level internal URL (`agent://`,
+ * `artifact://`, `rule://`, `local://`) is not a filesystem path (the tool
+ * routes or rejects it), a bare root (`/`) is the workspace root, and anything
+ * else is resolved against cwd.
+ *
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/tools/path-utils.ts
+ */
+const GAJAECODE_PATH_RESOLVER_LINES = [
+  'const INTERNAL_URL_PREFIXES = ["agent://", "artifact://", "rule://", "local://"];',
+  "",
+  "function absoluteToolPath(path: unknown, cwd: string): unknown {",
+  '  if (typeof path !== "string") return path;',
+  '  let normalized = path.replace(/^(local:)\\/(?!\\/)/, "$1//");',
+  '  if (normalized.startsWith("@")) {',
+  "    const rest = normalized.slice(1);",
+  "    if (",
+  '      rest.startsWith("/") ||',
+  '      rest === "~" ||',
+  '      rest.startsWith("~/") ||',
+  "      win32Path.isAbsolute(rest) ||",
+  '      ["agent://", "artifact://", "rule://", "local:"].some((prefix) => rest.startsWith(prefix))',
+  "    ) {",
+  "      normalized = rest;",
+  "    }",
+  "  }",
+  '  normalized = normalized.replace(/[\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]/g, " ");',
+  '  if (normalized.toLowerCase().startsWith("file://")) {',
+  "    try {",
+  "      normalized = fileURLToPath(normalized);",
+  "    } catch {",
+  "      // Gajae-Code keeps an unconvertible `file://` text as written.",
+  "    }",
+  "  }",
+  '  if (normalized === "~") normalized = homedir();',
+  '  else if (normalized.startsWith("~/") || normalized.startsWith("~\\\\")) normalized = homedir() + normalized.slice(1);',
+  '  else if (normalized.startsWith("~")) normalized = joinPath(homedir(), normalized.slice(1));',
+  '  normalized = normalized.replace(/^(local:)\\/(?!\\/)/, "$1//");',
+  "  if (INTERNAL_URL_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return normalized;",
+  "  if (/^\\/+$/.test(normalized)) return resolvePath(cwd);",
+  "  return resolvePath(cwd, normalized);",
+  "}",
+];
+
+/**
  * Tool names both Pi and oh-my-pi share with a canonical counterpart. Pi's
  * `powershell` tool is deliberately left out: Rulesync has no canonical name
  * for it, so it keeps its own.
@@ -286,6 +342,8 @@ const PI_EXTENSION_DIALECT: PiExtensionDialect = {
   toolNames: { ...SHARED_CANONICAL_TOOL_NAMES, find: "Glob" },
   editTextKeys: { old: "oldText", new: "newText" },
   pathResolverLines: PI_PATH_RESOLVER_LINES,
+  usesWin32Path: false,
+  hasPatchEditInput: false,
   extraEventNames: {},
 };
 
@@ -311,11 +369,44 @@ export const OMP_EXTENSION_DIALECT: PiExtensionDialect = {
   // https://github.com/can1357/oh-my-pi/blob/main/packages/coding-agent/src/edit/schemas.ts
   editTextKeys: { old: "old_string", new: "new_string" },
   pathResolverLines: OMP_PATH_RESOLVER_LINES,
+  usesWin32Path: true,
+  hasPatchEditInput: true,
   // Canonical SessionStart also fires after a context clear. oh-my-pi keeps
   // the session id on `/clear` and emits `session_clear` (v18.20.1+) rather
   // than `session_start`; its handlers are awaited and cannot cancel the reset.
   // https://github.com/can1357/oh-my-pi/blob/ce36c879d72b5a9ddf7d0b8dd10bb8e1bc62c4a4/docs/extensions.md
   extraEventNames: { sessionStart: ["session_clear"] },
+};
+
+/**
+ * Gajae-Code, a descendant of oh-my-pi, answers the `input` gate the way
+ * oh-my-pi does (`{ handled: true }` cancels, anything else without `text`
+ * passes). Its built-in grep tool is named `search` (`{ pattern, paths }`) and
+ * its glob tool `find` (`{ paths }` of globs), and its replace-mode edit takes
+ * `{ path, edits: [{ old_text, new_text, all? }] }`.
+ *
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/extensibility/extensions/runner.ts
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/edit/modes/replace.ts
+ */
+export const GAJAECODE_EXTENSION_DIALECT: PiExtensionDialect = {
+  overrideKey: "gajaecode",
+  hostName: "Gajae-Code",
+  typesPackage: "@gajae-code/coding-agent",
+  promptPassLine: "return {};",
+  promptCancelLine: "return { handled: true };",
+  toolNames: {
+    bash: "Bash",
+    read: "Read",
+    write: "Write",
+    edit: "Edit",
+    search: "Grep",
+    find: "Glob",
+  },
+  editTextKeys: { old: "old_text", new: "new_text" },
+  pathResolverLines: GAJAECODE_PATH_RESOLVER_LINES,
+  usesWin32Path: true,
+  hasPatchEditInput: true,
+  extraEventNames: {},
 };
 
 /**
@@ -426,6 +517,29 @@ const HOOK_INPUT_HELPER_LINES = [
 ];
 
 /**
+ * Body lines of `claudeToolInput` for hosts with patch edit modes. A patch-mode
+ * edit (`{ input, path? }`) names its files inside the patch, so it is passed
+ * through without a `file_path` that would cover only one of them. Only an
+ * `edit` call shaped like one (an `input` string and no replace-mode `edits`,
+ * `old_string` or `new_string`) qualifies, so an extra `input` argument cannot
+ * keep a `read` / `write` / replace-mode call from getting its resolved
+ * `file_path`, and a `file_path` / `old_string` / `new_string` the model added
+ * is dropped from the passed-through input.
+ */
+const PATCH_EDIT_PASS_THROUGH_LINES = [
+  "  if (",
+  '    toolName === "edit" &&',
+  '    typeof (input as Record<string, unknown>).input === "string" &&',
+  "    !Array.isArray((input as Record<string, unknown>).edits) &&",
+  "    (input as Record<string, unknown>).old_string === undefined &&",
+  "    (input as Record<string, unknown>).new_string === undefined",
+  "  ) {",
+  "    const { file_path: _filePath, old_string: _old, new_string: _new, ...patchInput } = input as Record<string, unknown>;",
+  "    return patchInput;",
+  "  }",
+];
+
+/**
  * Helpers emitted when a handler receives a stdin payload or tests a matcher.
  *
  * `claudeToolName` maps the dialect's built-in tool names to the canonical
@@ -443,6 +557,8 @@ const HOOK_INPUT_HELPER_LINES = [
  * change. The mapped keys are written last and any same-named key the model
  * added is dropped, so an extra argument (Pi's schemas allow them) cannot make
  * a guard check a different file or text than the one the tool acts on.
+ * A patch-mode edit (oh-my-pi's and Gajae-Code's `{ input, path? }`) is passed
+ * through without a `file_path`; see `PATCH_EDIT_PASS_THROUGH_LINES`.
  */
 function buildToolPayloadHelperLines(
   dialect: PiExtensionDialect,
@@ -486,6 +602,7 @@ function buildToolPayloadHelperLines(
     "function claudeToolInput(toolName: string, input: unknown, cwd: string): unknown {",
     '  if (!["read", "write", "edit"].includes(toolName)) return input;',
     '  if (!input || typeof input !== "object" || Array.isArray(input)) return input;',
+    ...(dialect.hasPatchEditInput ? PATCH_EDIT_PASS_THROUGH_LINES : []),
     "  const { path, file_path: _filePath, ...rest } = input as Record<string, unknown>;",
     "  if (!CLAUDE_EDIT_TEXT_KEYS) {",
     "    delete rest.old_string;",
@@ -1167,7 +1284,7 @@ export function generatePiExtensionCode({
   if (needsToolHelpers) {
     lines.push('import { homedir } from "node:os";');
     lines.push(
-      dialect.pathResolverLines === OMP_PATH_RESOLVER_LINES
+      dialect.usesWin32Path
         ? 'import { join as joinPath, resolve as resolvePath, win32 as win32Path } from "node:path";'
         : 'import { join as joinPath, resolve as resolvePath } from "node:path";',
     );
