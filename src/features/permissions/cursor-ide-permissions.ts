@@ -51,12 +51,15 @@ class CursorIdePermissionsFile extends ToolFile {
  * `git status`, not `github`), so only `<prefix> *` and a bare `<prefix>` map cleanly; a bare
  * `<prefix>` widens to every longer command line, as in the other prefix-only
  * adapters. Any other glob shape (`git * push`, `*.sh`) and the catch-all `*`,
- * which `terminalAllowlist` has no entry for, return `undefined`.
+ * which `terminalAllowlist` has no entry for, return `undefined`, as does any
+ * pattern holding a `:`, which Cursor reads as its `base:argsGlob` separator.
  */
 function toTerminalPrefix(pattern: string): string | undefined {
   const trimmed = pattern.trim();
   const prefix = trimmed.endsWith(" *") ? trimmed.slice(0, -2).trimEnd() : trimmed;
-  if (prefix.length === 0 || /[*?[\]{}]/.test(prefix)) {
+  // A `:` is Cursor's `base:argsGlob` separator (`npm:install*`), so a pattern
+  // carrying one would be read as an args glob rather than a literal prefix.
+  if (prefix.length === 0 || /[*?[\]{}:]/.test(prefix)) {
     return undefined;
   }
   return prefix;
@@ -209,6 +212,14 @@ function deriveMcpAllowlist({
   }
   for (const pattern of allToolsRestrictionPatterns(permission)) {
     restrictions.push({ pattern: pattern.toLowerCase(), fromAllToolsCategory: true });
+    // A pattern under `*` may name an MCP tool in the canonical
+    // `mcp__<server>__<tool>` form; compare it as the `server:tool` entry too.
+    if (pattern.startsWith(MCP_CATEGORY_PREFIX)) {
+      const entry = toMcpEntry(pattern, CATCH_ALL_PATTERN);
+      if (entry !== undefined) {
+        restrictions.push({ pattern: entry.toLowerCase(), fromAllToolsCategory: false });
+      }
+    }
   }
 
   const shadowing = createShadowingRestrictionsTest(restrictions, {

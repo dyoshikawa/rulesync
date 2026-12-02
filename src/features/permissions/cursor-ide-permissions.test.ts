@@ -55,6 +55,19 @@ describe("Cursor IDE permissions.json", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("not a command prefix"));
     });
 
+    it.each(["git:push", "git:"])(
+      "skips %s, which Cursor would read as a base:argsGlob entry",
+      (pattern) => {
+        const logger = createMockLogger();
+        const result = deriveCursorIdeAllowlists({
+          config: { permission: { bash: { [pattern]: "allow", "git push *": "deny" } } },
+          logger,
+        });
+        expect(result.terminalAllowlist).toEqual([]);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("not a command prefix"));
+      },
+    );
+
     it("withholds allows that overlap a bash deny or ask at prefix width", () => {
       const logger = createMockLogger();
       const result = deriveCursorIdeAllowlists({
@@ -122,6 +135,22 @@ describe("Cursor IDE permissions.json", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("no 'server:tool' form"));
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("withheld 1 MCP"));
     });
+  });
+
+  it("withholds MCP allows an all-tools restriction names in mcp__ form", () => {
+    const logger = createMockLogger();
+    const result = deriveCursorIdeAllowlists({
+      config: {
+        permission: {
+          "*": { mcp__github__delete_repo: "deny" },
+          mcp__github: { "*": "allow" },
+          mcp__linear: { "*": "allow" },
+        },
+      },
+      logger,
+    });
+    expect(result.mcpAllowlist).toEqual(["linear:*"]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("withheld 1 MCP"));
   });
 
   describe("createCursorIdePermissionsFile", () => {
