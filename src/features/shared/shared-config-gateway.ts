@@ -874,13 +874,18 @@ const ZED_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
  * every omp setting. The permissions writer recomputes `tools` and `bash` from
  * the existing file (sibling keys such as `tools.approvalMode` and
  * `bash.enabled` carried over, `tools.approval` and `bash.patterns` replaced)
- * before patching, so both whole keys are owned.
+ * before patching, so both whole keys are owned. It also owns
+ * `toolInterceptor`, which it writes only from the `omp.toolInterceptor`
+ * override and otherwise leaves out of the patch.
  */
 const OMP_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "yaml",
   invalidRootPolicy: "error",
   features: {
-    permissions: { kind: "replace-owned-keys", ownedKeys: ["tools", "bash"] },
+    permissions: {
+      kind: "replace-owned-keys",
+      ownedKeys: ["tools", "bash", "toolInterceptor"],
+    },
   },
 };
 

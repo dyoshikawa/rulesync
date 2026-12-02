@@ -7,7 +7,7 @@ import {
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { writeFileContent } from "../../utils/file.js";
+import { readFileContent, writeFileContent } from "../../utils/file.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { OmpPermissions } from "./omp-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -667,6 +667,144 @@ describe("OmpPermissions", () => {
     expect(importFolders(["  restrictedFolders:", "    - 42"]).omp).toEqual({
       approvalMode: "always-ask",
     });
+  });
+
+  it.each([false, true])(
+    "should write the omp.toolInterceptor override verbatim (global: %s)",
+    async (global) => {
+      const dir = global ? join(".omp", "agent") : ".omp";
+      await writeFileContent(
+        join(testDir, dir, "config.yml"),
+        ["theme: dark", "toolInterceptor:", "  enabled: false", ""].join("\n"),
+      );
+      const toolInterceptor = {
+        enabled: true,
+        rules: [
+          { tools: ["bash"], pattern: "^npm ", message: "Use pnpm." },
+          { path: "~/work", rules: [{ question: "Does it edit a lockfile?", message: "No." }] },
+        ],
+      };
+
+      const permissions = await OmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        global,
+        rulesyncPermissions: rulesyncPermissionsFrom({
+          permission: { read: { "*": "allow" } },
+          omp: { toolInterceptor },
+        }).forTarget({ toolTarget: "omp" }),
+      });
+
+      expect(permissions.getRelativeDirPath()).toBe(dir);
+      expect(loadYaml(permissions.getFileContent())).toEqual({
+        theme: "dark",
+        toolInterceptor,
+        tools: { approval: { read: "allow" } },
+      });
+    },
+  );
+
+  it("should keep a hand-written toolInterceptor stable across generate, import and generate", async () => {
+    const handWritten = [
+      "toolInterceptor:",
+      "  enabled: true",
+      "  rules:",
+      "    - tools: [eval]",
+      "      pattern: read",
+      "      message: Use the read tool.",
+      "",
+    ].join("\n");
+    await writeFileContent(join(testDir, ".omp", "config.yml"), handWritten);
+
+    // Not authored: the block is left as it is, twice over.
+    for (let i = 0; i < 2; i++) {
+      const permissions = await OmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissionsFrom({ permission: { read: { "*": "allow" } } }),
+      });
+      await writeFileContent(join(testDir, ".omp", "config.yml"), permissions.getFileContent());
+    }
+    const afterGenerate = loadYaml(await readFileContent(join(testDir, ".omp", "config.yml")));
+    expect(afterGenerate).toEqual({
+      toolInterceptor: {
+        enabled: true,
+        rules: [{ tools: ["eval"], pattern: "read", message: "Use the read tool." }],
+      },
+      tools: { approval: { read: "allow" } },
+    });
+
+    // Imported into the override, then generated again from it: unchanged.
+    const imported = (await OmpPermissions.fromFile({ outputRoot: testDir }))
+      .toRulesyncPermissions()
+      .getJson();
+    expect(imported.omp).toEqual({
+      toolInterceptor: (afterGenerate as Record<string, unknown>).toolInterceptor,
+    });
+    for (let i = 0; i < 2; i++) {
+      const permissions = await OmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissionsFrom(imported).forTarget({ toolTarget: "omp" }),
+      });
+      await writeFileContent(join(testDir, ".omp", "config.yml"), permissions.getFileContent());
+    }
+    expect(loadYaml(await readFileContent(join(testDir, ".omp", "config.yml")))).toEqual(
+      afterGenerate,
+    );
+  });
+
+  it("should warn about toolInterceptor rules oh-my-pi would reject", async () => {
+    const logger = createLogger();
+    await OmpPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      logger: logger as never,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: {},
+        omp: {
+          toolInterceptor: {
+            rules: [
+              { tools: ["bash"], pattern: "^npm ", message: "Use pnpm." },
+              { question: "Is it slow?" },
+              { path: "~/w", rules: [{ question: "Q?", message: "M." }] },
+              { path: "~/w", rules: [{ message: "no matcher" }] },
+              { path: "~/w", pattern: "x", message: "own rule", items: [] },
+              "npm",
+            ],
+          },
+        },
+      }).forTarget({ toolTarget: "omp" }),
+    });
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[0]).toContain("entries [1, 3, 5]");
+  });
+
+  it("should not warn about well-formed toolInterceptor rules", async () => {
+    const logger = createLogger();
+    await OmpPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      logger: logger as never,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: {},
+        omp: { toolInterceptor: { enabled: true, rules: [{ pattern: "x", message: "m" }] } },
+      }).forTarget({ toolTarget: "omp" }),
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("should not import a malformed toolInterceptor block", () => {
+    const importInterceptor = (lines: string[]) =>
+      new OmpPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".omp",
+        relativeFilePath: "config.yml",
+        fileContent: lines.join("\n"),
+      })
+        .toRulesyncPermissions()
+        .getJson().omp;
+
+    expect(importInterceptor(["toolInterceptor: true"])).toBeUndefined();
+    expect(importInterceptor(["toolInterceptor:", "  enabled: yes-please"])).toBeUndefined();
+    expect(importInterceptor(["toolInterceptor:", "  rules: npm"])).toBeUndefined();
   });
 
   it("should refuse to rewrite a config.yml whose root is not a mapping", async () => {

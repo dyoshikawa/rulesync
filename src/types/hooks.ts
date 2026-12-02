@@ -1845,16 +1845,29 @@ export const CANONICAL_TO_OMP_EVENT_NAMES: Record<string, string> = {
   stop: "session_stop",
   preCompact: "session_before_compact",
   postCompact: "session_compact",
+  // `before_subagent_spawn` (v18.2.11+) fires in the parent session once per
+  // spawned child, carrying the agent name in `event.agent`, which the
+  // matcher is tested against. Observe-only, like Claude Code's SubagentStart.
+  subagentStart: "before_subagent_spawn",
+  // `tool_approval_requested` fires when a tool call needs approval, before
+  // the prompt is shown (and before a call without a UI is refused). Observe-only: the
+  // handler cannot answer the prompt. `permissionRequest` tests its matcher
+  // against the tool name; `notification` is Claude Code's
+  // `permission_prompt` notification and tests it against that type.
+  permissionRequest: "tool_approval_requested",
+  notification: "tool_approval_requested",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
  * Hook events supported by oh-my-pi (`omp`), Pi's fork, through the same
- * generated TypeScript extension. oh-my-pi keeps Pi's names for every event
- * listed here except `stop`: it has no `agent_before_settle`, so `stop` maps to
- * its own `session_stop` event instead. It has no `ui_prompt_start` either, so
- * `notification` is not mapped. See CANONICAL_TO_OMP_EVENT_NAMES.
+ * generated TypeScript extension. oh-my-pi keeps Pi's names for the events it
+ * shares with Pi except `stop`: it has no `agent_before_settle`, so `stop` maps
+ * to its own `session_stop` event instead. It has no `ui_prompt_start` either,
+ * so `notification` rides on `tool_approval_requested`, its only "waiting for
+ * the user" signal, as `permissionRequest` does; `subagentStart` maps to
+ * `before_subagent_spawn`. See CANONICAL_TO_OMP_EVENT_NAMES.
  *
- * @see https://github.com/can1357/oh-my-pi/blob/fa5ff4a3a977a28b93d025f4cf50f046e019f18c/docs/extensions.md
+ * @see https://github.com/can1357/oh-my-pi/blob/v19.4.1/docs/extensions.md
  */
 export const OMP_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_OMP_EVENT_NAMES);
 

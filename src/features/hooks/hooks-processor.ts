@@ -927,7 +927,10 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportedEvents: OMP_HOOK_EVENTS,
       supportedHookTypes: ["command"],
       // Matchers are evaluated as regexes against `event.toolName` on
-      // oh-my-pi's tool_call / tool_result events.
+      // oh-my-pi's tool_call / tool_result events and on
+      // tool_approval_requested (permissionRequest), against `event.agent` on
+      // before_subagent_spawn, and against `permission_prompt` for
+      // notification.
       supportsMatcher: true,
       // The adapter only emits its own native events; unknown override-block
       // keys are dropped, so report them.
