@@ -104,6 +104,33 @@ describe("ZcodePluginMcp", () => {
     );
   });
 
+  it("keeps isolation on import but drops it with a warning when generating the bundle again", async () => {
+    const imported = new ZcodePluginMcp({
+      outputRoot: ".",
+      relativeDirPath: ".",
+      relativeFilePath: ".mcp.json",
+      fileContent: JSON.stringify({
+        mcpServers: { local: { command: "srv", args: [], isolation: "workspace" } },
+      }),
+    }).toRulesyncMcp();
+    expect(imported.getMcpServers()).toEqual({
+      local: { command: "srv", args: [], isolation: "workspace" },
+    });
+
+    const logger = createMockLogger();
+    const regenerated = await ZcodePluginMcp.fromRulesyncMcp({
+      outputRoot: ".",
+      rulesyncMcp: imported,
+      logger,
+    });
+    expect(JSON.parse(regenerated.getFileContent())).toEqual({
+      mcpServers: { local: { command: "srv", args: [] } },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"local": dropping isolation'),
+    );
+  });
+
   it("imports both the mcpServers wrapper and a bare server map", () => {
     const wrapped = new ZcodePluginMcp({
       outputRoot: ".",
