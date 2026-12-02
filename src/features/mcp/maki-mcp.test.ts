@@ -69,6 +69,11 @@ describe("MakiMcp", () => {
         socket: { type: "ws", url: "wss://mcp.example.com" },
         "bad.name": { command: "x" },
         bad__name: { command: "x" },
+        my_server: { command: "x" },
+        bash: { command: "x" },
+        ["x".repeat(65)]: { command: "x" },
+        literal: { command: "run", args: ["--token", "${TOKEN}"] },
+        "remote-literal": { type: "http", url: "https://mcp.example.com/${TENANT}/mcp" },
       }),
     });
 
@@ -86,6 +91,8 @@ describe("MakiMcp", () => {
           url: "https://mcp.example.com/mcp",
           headers: { Authorization: "Bearer ${ANALYTICS_TOKEN}" },
         },
+        literal: { command: ["run", "--token", "${TOKEN}"] },
+        "remote-literal": { url: "https://mcp.example.com/${TENANT}/mcp" },
       },
     });
     const warnings = logger.warn.mock.calls.map(([message]) => String(message)).join("\n");
@@ -93,6 +100,10 @@ describe("MakiMcp", () => {
     expect(warnings).toContain("socket");
     expect(warnings).toContain("bad.name");
     expect(warnings).toContain("bad__name");
+    expect(warnings).toContain("my_server");
+    expect(warnings).toContain('"bash"');
+    expect(warnings).toMatch(/literal.*command holds a \$\{VAR\} reference/);
+    expect(warnings).toMatch(/remote-literal.*url holds a \$\{VAR\} reference/);
     expect(warnings).toContain("dropping cwd");
   });
 

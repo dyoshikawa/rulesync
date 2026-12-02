@@ -24,7 +24,8 @@ const MAKI_NAMESPACE = "maki";
  * - Windows: `%APPDATA%\maki` (`~/AppData/Roaming/maki`)
  * - Linux, macOS and others: `~/.config/maki`
  *
- * `$XDG_CONFIG_HOME` is not followed; the default location is assumed.
+ * Rulesync does not follow `$XDG_CONFIG_HOME` here; it assumes the default
+ * location.
  */
 export function makiGlobalConfigDir(): string {
   return process.platform === "win32"

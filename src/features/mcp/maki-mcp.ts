@@ -76,13 +76,50 @@ export function parseMakiToml({
   }
 }
 
+/** Maki's MCP server names: letters, digits and dashes, at most 64 characters. */
+const MAKI_SERVER_NAME_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
+
 /**
- * Whether Maki accepts a server name: server names prefix tool names with a
- * `__` separator (so `__` is reserved) and cannot contain dots.
+ * Maki's built-in tool names, which an MCP server may not take.
+ * @see https://maki.sh/docs/tools/
  */
-function isValidMakiServerName(name: string): boolean {
-  return name.length > 0 && !name.includes(".") && !name.includes("__");
+const MAKI_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "bash",
+  "batch",
+  "code_execution",
+  "edit",
+  "edit_lines",
+  "glob",
+  "grep",
+  "index",
+  "insert_lines",
+  "list",
+  "memory",
+  "multiedit",
+  "question",
+  "read",
+  "skill",
+  "task",
+  "task_message",
+  "task_stop",
+  "todo_write",
+  "view_image",
+  "webfetch",
+  "websearch",
+  "write",
+]);
+
+/**
+ * Whether Maki accepts an MCP server name: `^[A-Za-z0-9-]{1,64}$` (server
+ * names prefix tool names with a reserved `__` separator) and not the name of
+ * a built-in tool.
+ */
+export function isValidMakiServerName(name: string): boolean {
+  return MAKI_SERVER_NAME_PATTERN.test(name) && !MAKI_BUILTIN_TOOL_NAMES.has(name);
 }
+
+/** A `${VAR}` reference, which Maki expands only in `environment`, `headers` and `ca_file`. */
+const ENV_VAR_REFERENCE_PATTERN = /\$\{[^}]+\}/;
 
 /**
  * Convert canonical rulesync servers to Maki's `[mcp.<name>]` tables. A stdio
@@ -117,7 +154,9 @@ export function convertToMakiFormat({
     };
 
     if (!isValidMakiServerName(name)) {
-      skip("a name Maki rejects (server names cannot contain dots or a double underscore)");
+      skip(
+        "a name Maki rejects (use 1 to 64 letters, digits or dashes, and not the name of a built-in tool)",
+      );
       continue;
     }
     if (declaresNoTransport(config)) {
@@ -126,7 +165,7 @@ export function convertToMakiFormat({
     }
 
     const converted = isRemoteMcpServer(config)
-      ? toMakiRemoteServer({ config, skip })
+      ? toMakiRemoteServer({ name, config, skip, logger })
       : toMakiStdioServer({ name, config, skip, logger });
     if (converted === undefined) continue;
     if (config.disabled === true) converted.enabled = false;
@@ -153,11 +192,15 @@ export function convertToMakiFormat({
 }
 
 function toMakiRemoteServer({
+  name,
   config,
   skip,
+  logger,
 }: {
+  name: string;
   config: McpServers[string];
   skip: (reason: string) => void;
+  logger?: Logger;
 }): Record<string, unknown> | undefined {
   const url = resolveRemoteMcpUrl(config);
   if (!url) {
@@ -175,6 +218,11 @@ function toMakiRemoteServer({
           : `the "${stated}" transport, which Maki does not document (only stdio and http)`,
     );
     return undefined;
+  }
+  if (ENV_VAR_REFERENCE_PATTERN.test(url)) {
+    logger?.warn(
+      `${TOOL_NAME} MCP server ${quoteValueForWarning(name)}: its url holds a \${VAR} reference, which Maki does not expand there (only in environment, headers and ca_file); it is written literally.`,
+    );
   }
   const converted: Record<string, unknown> = { url };
   const headers = copyStringMap(config.headers);
@@ -197,6 +245,11 @@ function toMakiStdioServer({
   if (command.length === 0 || !command[0]) {
     skip("a stdio transport without a command");
     return undefined;
+  }
+  if (command.some((part) => ENV_VAR_REFERENCE_PATTERN.test(part))) {
+    logger?.warn(
+      `${TOOL_NAME} MCP server ${quoteValueForWarning(name)}: its command holds a \${VAR} reference, which Maki does not expand there (only in environment, headers and ca_file); it is written literally.`,
+    );
   }
   const converted: Record<string, unknown> = { command };
   const environment = copyStringMap(config.env);

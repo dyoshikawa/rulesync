@@ -10,7 +10,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord, isStringArray } from "../../utils/type-guards.js";
-import { parseMakiToml } from "../mcp/maki-mcp.js";
+import { isValidMakiServerName, parseMakiToml } from "../mcp/maki-mcp.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsRestrictions, withholdAllowsShadowedByAsks } from "./shadowed-allows.js";
 import {
@@ -57,6 +57,19 @@ const ACTION_BY_MAKI_DEFAULT: Record<string, PermissionAction> = {
   prompt: "ask",
 };
 
+/**
+ * Maki's file-writing tools. Each is pre-allowed inside the working directory,
+ * so a top-level `default = "deny"` alone does not stop them; an all-tools
+ * catch-all deny therefore also writes `deny = ["*"]` to each of them.
+ */
+const MAKI_WRITE_TOOL_SECTIONS: readonly string[] = [
+  "write",
+  "edit",
+  "multiedit",
+  "edit_lines",
+  "insert_lines",
+];
+
 /** Maki's MCP tool names (`^[a-zA-Z0-9_-]{1,64}$`). */
 const MAKI_MCP_TOOL_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -73,7 +86,7 @@ function splitMcpCategory(category: string): { server: string; tool: string } | 
   if (separator <= 0) return undefined;
   const server = rest.slice(0, separator);
   const tool = rest.slice(separator + 2);
-  if (tool === "" || server.includes(".")) return undefined;
+  if (tool === "" || !isValidMakiServerName(server)) return undefined;
   return { server, tool };
 }
 
@@ -102,8 +115,17 @@ type MakiConversion = {
   global: boolean;
   topLevelDefault?: string;
   ownsTopLevelDefault: boolean;
+  /** Whether the all-tools `*` category is declared at all. */
+  ownsAllToolsCategory: boolean;
+  /** Whether the all-tools category carries a catch-all `deny`. */
+  denyAllWrites: boolean;
+  /** Whether the all-tools category carries a pattern-specific `ask` or `deny`. */
+  allToolsRestricted: boolean;
   sections: Map<string, MakiSection>;
   mcpServers: Map<string, MakiSection>;
+  /** Tables (`bash`, `mcp.<server>`) holding an `ask` Maki cannot write. */
+  tablesWithSkippedAsks: Set<string>;
+  downgradedDefaults: string[];
   skippedAsks: string[];
   skippedProjectAllowDefaults: string[];
   skippedCategories: string[];
@@ -136,18 +158,30 @@ function applyAllToolsCategory(
   state: MakiConversion,
   rules: Record<string, PermissionAction>,
 ): void {
-  state.ownsTopLevelDefault = true;
+  state.ownsAllToolsCategory = true;
   for (const [pattern, action] of Object.entries(rules)) {
     if (pattern === CATCH_ALL_PATTERN) {
+      state.ownsTopLevelDefault = true;
       const holder: MakiSection = {};
       setDefault({ state, target: holder, action, label: '"*" (top-level default)' });
       state.topLevelDefault = holder.default;
-    } else if (action === "deny") {
-      pushPattern(sectionOf(state.sections, SHELL_PERMISSION_CATEGORY), "deny", pattern);
+      if (action === "deny") state.denyAllWrites = true;
+      continue;
     }
-    // A pattern-specific `ask` is honored by withholding the allows it
-    // overlaps; a pattern-specific `allow` is not carried, as no single Maki
-    // section stands for every tool.
+    if (action === "allow") {
+      // Not carried: no single Maki table stands for every tool.
+      continue;
+    }
+    state.allToolsRestricted = true;
+    if (action === "deny") {
+      pushPattern(sectionOf(state.sections, SHELL_PERMISSION_CATEGORY), "deny", pattern);
+    } else {
+      // The ask covers shell commands too; the allows it overlaps are
+      // withheld, and the `[bash]` default must not auto-approve it.
+      sectionOf(state.sections, SHELL_PERMISSION_CATEGORY);
+      state.tablesWithSkippedAsks.add(SHELL_PERMISSION_CATEGORY);
+      state.skippedAsks.push(`*: ${pattern}`);
+    }
   }
 }
 
@@ -163,6 +197,7 @@ function applyMappedCategory(
       setDefault({ state, target: section, action, label: `"${category}"` });
     } else if (action === "ask") {
       state.skippedAsks.push(`${category}: ${pattern}`);
+      state.tablesWithSkippedAsks.add(category);
     } else {
       pushPattern(section, action, pattern);
     }
@@ -191,8 +226,35 @@ function applyMcpCategory(
       setDefault({ state, target: server, action, label: `"${category}"` });
     } else if (action === "ask") {
       state.skippedAsks.push(category);
+      state.tablesWithSkippedAsks.add(`${MAKI_MCP_SECTION_KEY}.${parsed.server}`);
     } else {
       pushPattern(server, action, parsed.tool);
+    }
+  }
+}
+
+/**
+ * Keep every skipped `ask` prompting. Maki resolves an input no rule matches
+ * through the table's `default`, then the top-level `default`, so a catch-all
+ * allow at either level would auto-approve it: such a table gets an explicit
+ * `default = "prompt"` instead. A top-level allow is downgraded the same way
+ * when the all-tools category also restricts a pattern, since that pattern may
+ * name an input of a tool without a table of its own.
+ */
+function keepSkippedAsksPrompting(state: MakiConversion): void {
+  if (state.allToolsRestricted && state.topLevelDefault === "allow") {
+    state.topLevelDefault = MAKI_DEFAULT_BY_ACTION.ask;
+    state.downgradedDefaults.push('"*" (top-level default)');
+  }
+  for (const key of state.tablesWithSkippedAsks) {
+    const isMcp = key.startsWith(`${MAKI_MCP_SECTION_KEY}.`);
+    const table = isMcp
+      ? state.mcpServers.get(key.slice(MAKI_MCP_SECTION_KEY.length + 1))
+      : state.sections.get(key);
+    if (table === undefined) continue;
+    if ((table.default ?? state.topLevelDefault) === "allow") {
+      table.default = MAKI_DEFAULT_BY_ACTION.ask;
+      state.downgradedDefaults.push(`[${key}]`);
     }
   }
 }
@@ -201,8 +263,23 @@ function warnAboutSkippedRules(state: MakiConversion, logger?: Logger): void {
   if (state.skippedAsks.length > 0) {
     warnWithFallback(
       logger,
-      `${TOOL_LABEL} permissions have no per-pattern "ask"; skipping ${state.skippedAsks.join(", ")} ` +
-        "(the input falls back to the section default, which prompts unless set otherwise).",
+      `${TOOL_LABEL} permissions have no per-pattern "ask"; skipping ${state.skippedAsks.join(", ")}. ` +
+        "Maki prompts for such an input through the table's default, so no allow that overlaps it is written.",
+    );
+  }
+  if (state.downgradedDefaults.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL}: writing default = "prompt" instead of the catch-all allow for ${state.downgradedDefaults.join(", ")}, ` +
+        'so the allow cannot auto-approve the inputs an "ask" (or a restriction under "*") covers.',
+    );
+  }
+  if (state.denyAllWrites) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL}: the all-tools "*" deny is also written as deny = ["*"] to ${MAKI_WRITE_TOOL_SECTIONS.join(", ")}, ` +
+        "which Maki pre-allows inside the working directory. read, glob and grep bypass Maki's permission manager, " +
+        "so they stay allowed; disable the read plugin in init.lua to block them.",
     );
   }
   if (state.skippedProjectAllowDefaults.length > 0) {
@@ -236,16 +313,18 @@ function warnAboutSkippedRules(state: MakiConversion, logger?: Logger): void {
  *   `deny` arrays, and a catch-all `*` rule becomes the section's `default`
  *   (`ask` is spelled `prompt`).
  * - A catch-all `*` rule of the all-tools `*` category becomes the top-level
- *   `default`. A pattern-specific `deny` there also covers shell commands, so
- *   it is added to `[bash].deny`.
+ *   `default`; a catch-all `deny` is also written as `deny = ["*"]` to the
+ *   write tools, which Maki pre-allows inside the working directory. A
+ *   pattern-specific `deny` there also covers shell commands, so it is added
+ *   to `[bash].deny`.
  * - `mcp__<server>__<tool>` categories with a `*` rule map to the
  *   `[mcp.<server>]` tables: the tool name goes into `allow` / `deny`, and a
  *   `mcp__<server>__*` rule becomes the server's `default`.
  *
- * Maki has no per-pattern `ask`, so such a rule is skipped (the input falls
- * back to the section default, `prompt` unless set otherwise), and any
- * `allow` it overlaps is withheld so it cannot auto-approve what the `ask`
- * should prompt for. A project file cannot set `default = "allow"` (Maki
+ * Maki has no per-pattern `ask` (nor an `ask` on a single MCP tool), so such
+ * a rule is skipped: any `allow` it overlaps is withheld, and a table whose
+ * own or inherited top-level `default` would allow the input gets
+ * `default = "prompt"`, so the input keeps prompting. A project file cannot set `default = "allow"` (Maki
  * ignores it), so that rule is skipped with a warning outside `--global`.
  * Other categories (`read`, `edit`, `write`, ...) are skipped with a warning:
  * Maki's read tools skip its permission manager, and its write tools match
@@ -264,6 +343,8 @@ export function convertToMakiPermissions({
 }): {
   topLevelDefault?: string;
   ownsTopLevelDefault: boolean;
+  ownsAllToolsCategory: boolean;
+  denyAllWrites: boolean;
   sections: Map<string, MakiSection>;
   mcpServers: Map<string, MakiSection>;
 } {
@@ -276,14 +357,25 @@ export function convertToMakiPermissions({
     }),
     toolLabel: TOOL_LABEL,
     logger,
-    isSkippedAsk: ({ pattern }) => pattern !== CATCH_ALL_PATTERN,
+    // A catch-all `*` ask is written as the table's `default = "prompt"`, except
+    // on a single MCP tool, which Maki can only allow or deny by name. That
+    // tool's server catch-all allow is handled by `keepSkippedAsksPrompting`.
+    isSkippedAsk: ({ category, pattern }) =>
+      pattern !== CATCH_ALL_PATTERN ||
+      (category.startsWith(MCP_CATEGORY_PREFIX) &&
+        splitMcpCategory(category)?.tool !== CATCH_ALL_PATTERN),
   });
 
   const state: MakiConversion = {
     global,
     ownsTopLevelDefault: false,
+    ownsAllToolsCategory: false,
+    denyAllWrites: false,
+    allToolsRestricted: false,
     sections: new Map(),
     mcpServers: new Map(),
+    tablesWithSkippedAsks: new Set(),
+    downgradedDefaults: [],
     skippedAsks: [],
     skippedProjectAllowDefaults: [],
     skippedCategories: [],
@@ -303,21 +395,57 @@ export function convertToMakiPermissions({
     }
   }
 
+  keepSkippedAsksPrompting(state);
   warnAboutSkippedRules(state, logger);
 
   return {
     topLevelDefault: state.topLevelDefault,
     ownsTopLevelDefault: state.ownsTopLevelDefault,
+    ownsAllToolsCategory: state.ownsAllToolsCategory,
+    denyAllWrites: state.denyAllWrites,
     sections: state.sections,
     mcpServers: state.mcpServers,
   };
 }
 
-function readSectionRules(section: unknown): Record<string, PermissionAction> {
+/**
+ * The canonical action of a Maki `default`. Maki ignores `default = "allow"`
+ * in a project file, so importing it there would grant other targets what
+ * Maki never did: it is dropped and reported through `ignored`.
+ */
+function readDefault({
+  value,
+  label,
+  global,
+  ignored,
+}: {
+  value: unknown;
+  label: string;
+  global: boolean;
+  ignored: string[];
+}): PermissionAction | undefined {
+  const action = typeof value === "string" ? ACTION_BY_MAKI_DEFAULT[value] : undefined;
+  if (action === "allow" && !global) {
+    ignored.push(label);
+    return undefined;
+  }
+  return action;
+}
+
+function readSectionRules({
+  section,
+  label,
+  global,
+  ignored,
+}: {
+  section: unknown;
+  label: string;
+  global: boolean;
+  ignored: string[];
+}): Record<string, PermissionAction> {
   const rules: Record<string, PermissionAction> = {};
   if (!isRecord(section)) return rules;
-  const defaultAction =
-    typeof section.default === "string" ? ACTION_BY_MAKI_DEFAULT[section.default] : undefined;
+  const defaultAction = readDefault({ value: section.default, label, global, ignored });
   if (section.allow === true) {
     rules[CATCH_ALL_PATTERN] = "allow";
   } else if (defaultAction) {
@@ -341,29 +469,94 @@ function readSectionRules(section: unknown): Record<string, PermissionAction> {
 
 /**
  * Convert the Maki tables rulesync maps back to a canonical permission block.
+ * In a project file, `default = "allow"` (top-level, per tool or per MCP
+ * server) is dropped with a warning, since Maki ignores it there.
  */
-export function convertFromMakiPermissions(document: Record<string, unknown>): Permission {
+export function convertFromMakiPermissions({
+  document,
+  global = false,
+  logger,
+}: {
+  document: Record<string, unknown>;
+  global?: boolean;
+  logger?: Logger;
+}): Permission {
   const permission: Permission = {};
-  const topLevelDefault =
-    typeof document.default === "string" ? ACTION_BY_MAKI_DEFAULT[document.default] : undefined;
+  const ignored: string[] = [];
+  const topLevelDefault = readDefault({
+    value: document.default,
+    label: "the top-level default",
+    global,
+    ignored,
+  });
   if (topLevelDefault) {
     permission[ALL_TOOLS_PERMISSION_CATEGORY] = { [CATCH_ALL_PATTERN]: topLevelDefault };
   }
   for (const category of MAKI_MAPPED_CATEGORIES) {
-    const rules = readSectionRules(document[category]);
+    const rules = readSectionRules({
+      section: document[category],
+      label: `[${category}]`,
+      global,
+      ignored,
+    });
     if (Object.keys(rules).length > 0) permission[category] = rules;
   }
   const mcp = document[MAKI_MCP_SECTION_KEY];
   if (isRecord(mcp)) {
     for (const [server, section] of Object.entries(mcp)) {
-      if (isPrototypePollutionKey(server) || server.includes(".") || !isRecord(section)) continue;
-      for (const [tool, action] of Object.entries(readSectionRules(section))) {
+      if (isPrototypePollutionKey(server) || !isValidMakiServerName(server) || !isRecord(section)) {
+        continue;
+      }
+      const rules = readSectionRules({
+        section,
+        label: `[${MAKI_MCP_SECTION_KEY}.${server}]`,
+        global,
+        ignored,
+      });
+      for (const [tool, action] of Object.entries(rules)) {
         if (tool !== CATCH_ALL_PATTERN && !MAKI_MCP_TOOL_NAME_PATTERN.test(tool)) continue;
         permission[`${MCP_CATEGORY_PREFIX}${server}__${tool}`] = { [CATCH_ALL_PATTERN]: action };
       }
     }
   }
+  if (ignored.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL} ignores default = "allow" in a project permissions.toml; not importing it for ${ignored.join(", ")}.`,
+    );
+  }
   return permission;
+}
+
+/**
+ * Write or retract the `"*"` entry of each write tool's `deny` list for the
+ * all-tools catch-all deny. Only that entry is owned: the rest of the table
+ * (an allow list saved by Maki's prompt, other deny patterns) is kept.
+ */
+function applyWriteToolsDenyAll({
+  document,
+  denyAllWrites,
+}: {
+  document: Record<string, unknown>;
+  denyAllWrites: boolean;
+}): void {
+  for (const key of MAKI_WRITE_TOOL_SECTIONS) {
+    const table: Record<string, unknown> = isRecord(document[key]) ? { ...document[key] } : {};
+    const existingDeny = isStringArray(table.deny)
+      ? table.deny.filter((pattern) => pattern !== CATCH_ALL_PATTERN)
+      : [];
+    const deny = denyAllWrites ? [...existingDeny, CATCH_ALL_PATTERN] : existingDeny;
+    if (deny.length > 0) {
+      table.deny = deny;
+    } else if (isStringArray(table.deny)) {
+      delete table.deny;
+    }
+    if (Object.keys(table).length > 0) {
+      document[key] = table;
+    } else {
+      delete document[key];
+    }
+  }
 }
 
 /**
@@ -374,9 +567,10 @@ export function convertFromMakiPermissions(document: Record<string, unknown>): P
  * on Windows). Maki's own prompt also saves "always" answers into these files,
  * so rulesync replaces only the tables of the categories the canonical config
  * declares (`[bash]`, `[webfetch]`, `[websearch]`, `[mcp.<server>]` per
- * declared server, and the top-level `default` when the all-tools `*` category
- * is declared) and keeps every other table, such as a `[write]` allow list
- * saved by Maki. The file is never deleted.
+ * declared server, the top-level `default` when the all-tools `*` category has
+ * a catch-all rule, and the `"*"` entry of the write tools' `deny` lists when
+ * that category is declared) and keeps everything else, such as a `[write]`
+ * allow list saved by Maki. The file is never deleted.
  *
  * In a project, only `deny` rules apply until the folder is trusted in Maki;
  * `allow` lists and `default` are dropped until then.
@@ -434,13 +628,22 @@ export class MakiPermissions extends ToolPermissions {
       ...parseMakiToml({ fileContent: existingContent, filePath }),
     };
 
-    const { topLevelDefault, ownsTopLevelDefault, sections, mcpServers } = convertToMakiPermissions(
-      {
-        permission: rulesyncPermissions.getJson().permission,
-        global,
-        logger,
-      },
-    );
+    const {
+      topLevelDefault,
+      ownsTopLevelDefault,
+      ownsAllToolsCategory,
+      denyAllWrites,
+      sections,
+      mcpServers,
+    } = convertToMakiPermissions({
+      permission: rulesyncPermissions.getJson().permission,
+      global,
+      logger,
+    });
+
+    if (ownsAllToolsCategory) {
+      applyWriteToolsDenyAll({ document, denyAllWrites });
+    }
 
     if (ownsTopLevelDefault) {
       if (topLevelDefault === undefined) {
@@ -488,13 +691,14 @@ export class MakiPermissions extends ToolPermissions {
     });
   }
 
-  toRulesyncPermissions(): RulesyncPermissions {
+  toRulesyncPermissions({ logger }: { logger?: Logger } = {}): RulesyncPermissions {
     const document = parseMakiToml({
       fileContent: this.getFileContent(),
       filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
     });
+    const permission = convertFromMakiPermissions({ document, global: this.global, logger });
     return this.toRulesyncPermissionsDefault({
-      fileContent: JSON.stringify({ permission: convertFromMakiPermissions(document) }, null, 2),
+      fileContent: JSON.stringify({ permission }, null, 2),
     });
   }
 }
