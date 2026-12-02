@@ -144,7 +144,7 @@ const ConfigParamsSchema = z.object({
   simulateSkills: optional(z.boolean()),
   // Keep hook entries a third party wrote into a destination rulesync also
   // writes (`.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`,
-  // `.openbitfun/config/hooks.json`, `.openhands/hooks.json`, `.qwen/settings.json`) instead of replacing the list. Off by default: with it on, rulesync records
+  // `.openbitfun/config/hooks.json`, `.openhands/hooks.json` (project and user level), `.qwen/settings.json`) instead of replacing the list. Off by default: with it on, rulesync records
   // what it generated in a `.rulesync-hooks-lock.json` beside the destination so
   // it can still retract its own hooks, and everything else is left alone.
   preserveUnownedHooks: optional(z.boolean()),
@@ -520,7 +520,9 @@ export class Config {
   private readonly simulateCommands: boolean;
   private readonly simulateSubagents: boolean;
   private readonly simulateSkills: boolean;
-  private readonly preserveUnownedHooks: boolean;
+  // `undefined` when the config file does not set it, so a target whose
+  // hooks file is user-managed (Codebuff) can preserve by default.
+  private readonly preserveUnownedHooks: boolean | undefined;
   private readonly preserveUnmanagedRuleContent: boolean;
   private readonly preserveUnownedSkills: boolean;
   private readonly preserveUnownedMcpServers: boolean;
@@ -635,7 +637,7 @@ export class Config {
     this.simulateCommands = simulateCommands ?? false;
     this.simulateSubagents = simulateSubagents ?? false;
     this.simulateSkills = simulateSkills ?? false;
-    this.preserveUnownedHooks = preserveUnownedHooks ?? false;
+    this.preserveUnownedHooks = preserveUnownedHooks;
     // `=== true` rather than `?? false` keeps the constructor under the complexity limit.
     this.preserveUnmanagedRuleContent = preserveUnmanagedRuleContent === true;
     // `=== true` rather than `?? false`: same result, and it keeps the
@@ -1069,7 +1071,12 @@ export class Config {
     return this.simulateCommands;
   }
 
-  public getPreserveUnownedHooks(): boolean {
+  /**
+   * `preserveUnownedHooks` as the config file sets it, or `undefined` when it
+   * does not: the hooks processor then applies each target's default (off
+   * everywhere except Codebuff's user-managed `~/.agents/hooks.json`).
+   */
+  public getPreserveUnownedHooks(): boolean | undefined {
     return this.preserveUnownedHooks;
   }
 

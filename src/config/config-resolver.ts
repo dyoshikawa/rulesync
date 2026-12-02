@@ -47,11 +47,17 @@ export type ConfigResolverResolveParams = Partial<
 // `inputRoot`/`inputRoots` are intentionally optional — omitting them means
 // "use CWD". All other fields are concrete defaults so callers (and the
 // resolver) can rely on `getDefaults().<field>` being populated.
-type ConfigDefaults = Omit<RequiredConfigParams, "inputRoot" | "inputRoots" | "language"> & {
+type ConfigDefaults = Omit<
+  RequiredConfigParams,
+  "inputRoot" | "inputRoots" | "language" | "preserveUnownedHooks"
+> & {
   inputRoot?: string;
   inputRoots?: string[];
   // `language` has no default on purpose: "unset" is the meaningful state.
   language?: RequiredConfigParams["language"];
+  // `preserveUnownedHooks` has no default either: unset lets each hooks target
+  // apply its own default (see `ToolHooks.preservesUnownedByDefault`).
+  preserveUnownedHooks?: boolean;
   configPath: string;
 };
 
@@ -67,7 +73,7 @@ const getDefaults = (): ConfigDefaults => ({
   simulateCommands: false,
   simulateSubagents: false,
   simulateSkills: false,
-  preserveUnownedHooks: false,
+  preserveUnownedHooks: undefined,
   preserveUnmanagedRuleContent: false,
   preserveUnownedSkills: false,
   preserveUnownedMcpServers: false,
