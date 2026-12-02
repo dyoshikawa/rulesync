@@ -1455,6 +1455,20 @@ function describeExportSkipReason({
       `(supported types: ${[...eventTypes].join(", ")}).`
     );
   }
+  const carriesWhen =
+    isPlainObject(def.when) &&
+    !(converterConfig.groupPassthroughFields ?? []).some(({ canonical }) => canonical === "when");
+  if (carriesWhen) {
+    // `when` restricts when a hook runs (JetBrains Junie's matcher-entry
+    // condition); emitting the hook without it would make it run in every
+    // session.
+    return (
+      `Skipping a "${eventName}" ${hookType} hook ` +
+      `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}): ` +
+      `this tool does not support its "when" condition (${quoteValueForWarning(def.when)}), ` +
+      `and without it the hook would run in every session.`
+    );
+  }
   const field = converterConfig.skippedWhenFields?.find((name) => isNonEmptyString(def[name]));
   if (field === undefined) {
     return undefined;

@@ -526,6 +526,25 @@ describe("JunieHooks", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('its "when"'));
     });
 
+    it("should drop a non-string id with a warning while still importing the hook", () => {
+      const logger = createLogger();
+      const json = importContent(
+        JSON.stringify({
+          hooks: {
+            PreToolUse: [
+              { id: 42, matcher: "Bash", hooks: [{ type: "command", command: "guard.sh" }] },
+            ],
+          },
+        }),
+        logger,
+      );
+
+      expect(json.hooks.preToolUse).toEqual([
+        { type: "command", command: "guard.sh", matcher: "Bash" },
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('unusable "id"'));
+    });
+
     it("should keep the output stable across repeated generate and import runs", async () => {
       const config = {
         version: 1,

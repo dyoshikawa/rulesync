@@ -69,6 +69,7 @@ import { CursorHooks } from "./cursor-hooks.js";
 import {
   HOOKS_OVERRIDE_KEY_ALIASES,
   HooksProcessor,
+  type HooksProcessorToolTarget,
   toolHooksFactories,
 } from "./hooks-processor.js";
 import { KiroIdeHooks } from "./kiro-ide-hooks.js";
@@ -1579,6 +1580,95 @@ describe("HooksProcessor per-hook if condition", () => {
   });
 });
 
+describe("HooksProcessor matcher-entry when condition", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory({ home: true }));
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const conditionalDef = {
+    type: "command",
+    matcher: "Bash",
+    when: { provider: "jetbrains-ai" },
+    command: "./when-approve.sh",
+  };
+  const plainDef = { type: "command", matcher: "Bash", command: "./plain-hook.sh" };
+
+  const generateFor = async (target: HooksProcessorToolTarget, global: boolean) => {
+    const warnLogger = createMockLogger();
+    const rulesyncHooks = new RulesyncHooks({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        version: 1,
+        hooks: {
+          preToolUse: [conditionalDef, plainDef],
+          permissionRequest: [conditionalDef, plainDef],
+        },
+      }),
+      validate: true,
+    });
+    const processor = new HooksProcessor({
+      logger: warnLogger,
+      outputRoot: testDir,
+      toolTarget: target,
+      global,
+    });
+    const files = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+    return { content: files.map((file) => file.getFileContent()).join("\n"), warnLogger };
+  };
+
+  it.each([...toolHooksFactories.entries()])(
+    "never emits a hook without its when condition for %s",
+    async (target, factory) => {
+      const { content, warnLogger } = await generateFor(target, !factory.meta.supportsProject);
+
+      if (factory.supportsPerHookWhen) {
+        expect(content).toContain("when-approve.sh");
+        expect(content).toContain("jetbrains-ai");
+        return;
+      }
+      expect(content).not.toContain("when-approve.sh");
+      const emitsAnyEvent = ["preToolUse", "permissionRequest"].some((event) =>
+        (factory.supportedEvents as readonly string[]).includes(event),
+      );
+      if (emitsAnyEvent) {
+        expect(warnLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Skipped hook(s) with a "when" condition'),
+        );
+      }
+    },
+  );
+
+  it.each(["claudecode", "cursor", "copilot"] as const)(
+    "skips the when-scoped hook but keeps the plain one for %s",
+    async (target) => {
+      const { content, warnLogger } = await generateFor(target, false);
+      expect(content).not.toContain("when-approve.sh");
+      expect(content).toContain("plain-hook.sh");
+      expect(warnLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`Skipped hook(s) with a "when" condition for ${target}`),
+      );
+    },
+  );
+
+  it("only junie declares when support", () => {
+    const supporting = [...toolHooksFactories.entries()]
+      .filter(([, factory]) => factory.supportsPerHookWhen)
+      .map(([target]) => target);
+    expect(supporting).toEqual(["junie"]);
+  });
+});
+
 describe("toolHooksFactories capability table", () => {
   // Pins every capability the processor reads (events, hook types, matcher
   // support, override-block handling, scope/import support) so a refactor of
@@ -2028,6 +2118,7 @@ describe("toolHooksFactories capability table", () => {
         meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
         supportedEvents: JUNIE_HOOK_EVENTS,
         supportedHookTypes: ["command", "model"],
+        supportsPerHookWhen: true,
         supportsMatcher: true,
       },
     ],
