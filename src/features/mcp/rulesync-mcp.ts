@@ -70,8 +70,10 @@ const toolScopedMcpSchema = z.looseObject({
  * MCP server, including ones rulesync did not write, and (Kimi Code 2.3.0)
  * `defaultDeferred`, which loads every server's tools on demand unless the
  * server opts out. Per-server `startupTimeoutMs` / `toolTimeoutMs` / `deferred`
- * in `mcpServers` still win. `defaultDeferred` only takes effect when Kimi's
- * experimental `tool-select` flag is on, and is captured when a server connects
+ * in `mcpServers` still win. `defaultDeferred` takes effect when the model
+ * declares `dynamically_loaded_tools` (Kimi Code 2.3.0 through 2.7.x also
+ * needed the experimental `tool-select` flag, removed in 2.8.0 by
+ * MoonshotAI/kimi-code#5237), and is captured when a server connects
  * (MoonshotAI/kimi-code#4210). `reconnectInitialDelayMs` / `reconnectMaxDelayMs`
  * (Kimi Code 2.4.0) set the first delay and the cap of the automatic reconnect
  * backoff for workspace-level servers (MoonshotAI/kimi-code#4283).
