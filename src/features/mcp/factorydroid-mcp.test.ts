@@ -174,6 +174,119 @@ describe("FactorydroidMcp", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"emptyAllow"'));
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("empty enabledTools"));
     });
+
+    describe("oauth", () => {
+      const toRulesyncMcp = (mcpServers: Record<string, unknown>): RulesyncMcp =>
+        new RulesyncMcp({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "rulesync.mcp.json",
+          fileContent: JSON.stringify({ mcpServers }),
+          validate: true,
+        });
+
+      it("should write factorydroidOauth as oauth and keep it out of other tools", () => {
+        const factorydroidOauth = {
+          authorizationServerIssuer: "https://auth.example.com",
+          clientId: "droid-client",
+          scopes: ["read"],
+          resource: false,
+        };
+        const rulesyncMcp = toRulesyncMcp({
+          remote: {
+            type: "http",
+            url: "https://mcp.example.com/mcp",
+            oauth: { clientId: "claude-client", callbackPort: 8080 },
+            factorydroidOauth,
+          },
+        });
+        const logger = createMockLogger();
+
+        const factorydroidMcp = FactorydroidMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp,
+          logger,
+        });
+
+        expect(factorydroidMcp.getJson()).toEqual({
+          mcpServers: {
+            remote: { type: "http", url: "https://mcp.example.com/mcp", oauth: factorydroidOauth },
+          },
+        });
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(rulesyncMcp.getMcpServers().remote).not.toHaveProperty("factorydroidOauth");
+      });
+
+      it("should drop factorydroidOauth on a stdio server with a warning", () => {
+        const logger = createMockLogger();
+
+        const factorydroidMcp = FactorydroidMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: toRulesyncMcp({
+            local: { command: "server", factorydroidOauth: { callbackPort: 9000 } },
+          }),
+          logger,
+        });
+
+        expect(factorydroidMcp.getJson()).toEqual({ mcpServers: { local: { command: "server" } } });
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("http/sse"));
+      });
+
+      it("should translate the canonical oauth into Factory Droid's shape", () => {
+        const logger = createMockLogger();
+
+        const factorydroidMcp = FactorydroidMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: toRulesyncMcp({
+            claudeShaped: {
+              type: "http",
+              url: "https://a.example.com/mcp",
+              oauth: {
+                clientId: "x",
+                callbackPort: 8080,
+                authServerMetadataUrl: "https://auth.example.com/.well-known/oauth",
+              },
+            },
+            onlyMetadataUrl: {
+              type: "http",
+              url: "https://b.example.com/mcp",
+              oauth: { authServerMetadataUrl: "https://auth.example.com/.well-known/oauth" },
+            },
+            withIssuer: {
+              type: "sse",
+              url: "https://c.example.com/sse",
+              oauth: { clientId: "y", authorizationServerIssuer: "https://auth.example.com" },
+            },
+            disabled: { type: "http", url: "https://d.example.com/mcp", oauth: false },
+          }),
+          logger,
+        });
+
+        expect(factorydroidMcp.getJson()).toEqual({
+          mcpServers: {
+            claudeShaped: {
+              type: "http",
+              url: "https://a.example.com/mcp",
+              oauth: { callbackPort: 8080 },
+            },
+            onlyMetadataUrl: { type: "http", url: "https://b.example.com/mcp" },
+            withIssuer: {
+              type: "sse",
+              url: "https://c.example.com/sse",
+              oauth: { clientId: "y", authorizationServerIssuer: "https://auth.example.com" },
+            },
+            disabled: { type: "http", url: "https://d.example.com/mcp", oauth: false },
+          },
+        });
+        expect(logger.warn).toHaveBeenCalledTimes(3);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("dropped `oauth.authServerMetadataUrl`"),
+        );
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("dropped `oauth.clientId`"),
+        );
+      });
+    });
   });
 
   describe("fromFile", () => {
@@ -239,6 +352,49 @@ describe("FactorydroidMcp", () => {
       });
 
       expect(mcp.toRulesyncMcp().getMcpServers()).toEqual(filteredConfig.mcpServers);
+    });
+
+    it("should import a Factory Droid oauth object as factorydroidOauth and regenerate it unchanged", () => {
+      const factoryConfig = {
+        mcpServers: {
+          remote: {
+            type: "http",
+            url: "https://mcp.example.com/mcp",
+            oauth: {
+              clientMetadataUrl: "https://auth.example.com/oauth/client-metadata.json",
+              tokenEndpointAuthMethod: "none",
+            },
+          },
+          disabled: { type: "http", url: "https://d.example.com/mcp", oauth: false },
+        },
+      };
+      const mcp = new FactorydroidMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".factory",
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify(factoryConfig),
+        validate: true,
+      });
+
+      const rulesyncMcp = mcp.toRulesyncMcp();
+
+      expect(rulesyncMcp.getJson().mcpServers).toEqual({
+        remote: {
+          type: "http",
+          url: "https://mcp.example.com/mcp",
+          factorydroidOauth: factoryConfig.mcpServers.remote.oauth,
+        },
+        disabled: factoryConfig.mcpServers.disabled,
+      });
+
+      // Round-trip twice: the output stays stable and nothing is lost.
+      const regenerated = FactorydroidMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+      expect(regenerated.getJson()).toEqual(factoryConfig);
+      const regeneratedAgain = FactorydroidMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: regenerated.toRulesyncMcp(),
+      });
+      expect(regeneratedAgain.getJson()).toEqual(factoryConfig);
     });
   });
 

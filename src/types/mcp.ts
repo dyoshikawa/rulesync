@@ -183,6 +183,14 @@ export const McpServerSchema = z.looseObject({
   // as `oauth` by `zero-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()`,
   // like `zcodeOauth`, so it never reaches another tool's config.
   zeroOauth: z.optional(z.looseObject({})),
+  // Factory Droid-specific: the per-server `oauth` overrides of
+  // `.factory/mcp.json` (`scopes`, `resource`, `authorizationServerIssuer`,
+  // `clientId`, `clientSecret`, `clientMetadataUrl`, `tokenEndpointAuthMethod`,
+  // `callbackPort`). Written as `oauth` by `factorydroid-mcp.ts` and stripped by
+  // `RulesyncMcp.getMcpServers()`, like `zeroOauth`: it may carry a client
+  // secret, and its fields differ from Claude Code's canonical `oauth` shape.
+  // https://docs.factory.com/harness/mcp
+  factorydroidOauth: z.optional(z.looseObject({})),
   // Pool-specific: the per-server `allow` list of tool-name glob patterns Pool's
   // approval layer auto-approves (`deny` wins over it). Written as `allow` by
   // `pool-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()`, like
