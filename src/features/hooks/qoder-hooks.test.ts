@@ -106,6 +106,27 @@ describe("QoderHooks", () => {
       );
     });
 
+    it("should not warn about blocking when the qoder override block sets preModelSwitch", async () => {
+      const rulesyncHooks = buildRulesyncHooks(testDir, {
+        version: 1,
+        hooks: { preModelSwitch: [{ type: "command", command: "shared.sh" }] },
+        qoder: { hooks: { preModelSwitch: [{ type: "command", command: "qoder-only.sh" }] } },
+      });
+
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      const qoderHooks = await QoderHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      const parsed = JSON.parse(qoderHooks.getFileContent());
+      expect(JSON.stringify(parsed.hooks.PreModelSwitch)).toContain("qoder-only.sh");
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
     it("should not warn about blocking when only postModelSwitch is authored", async () => {
       const rulesyncHooks = buildRulesyncHooks(testDir, {
         version: 1,
