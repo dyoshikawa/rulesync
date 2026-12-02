@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { CLAUDECODE_SETTINGS_SCHEMA_URL } from "../constants/claudecode-paths.js";
 import { openbitfunGlobalConfigDir } from "../constants/openbitfun-paths.js";
 import {
+  RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
@@ -1454,6 +1455,7 @@ const hooksGlobalTargets = [
 // enumeration matches the processor's declared set — not that a matching `it`
 // exists for each name; keep it in sync with the actual `it`s by hand.
 const hooksGlobalStandaloneTargets = [
+  "codebuff",
   "crush",
   "codewhale",
   "devin",
@@ -1898,6 +1900,106 @@ describe("E2E: hooks (global mode)", () => {
       hooks: [{ event: "turn_end", command: ".rulesync/hooks/audit.sh" }],
     });
     expect(await fileExists(join(homeDir, ".codewhale", "hooks.toml"))).toBe(false);
+  });
+
+  it("should generate Codebuff hooks into ~/.agents/hooks.json, keeping Freebuff's own hooks with preserveUnownedHooks", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const hooksJsonPath = join(homeDir, ".agents", "hooks.json");
+    const desktopHook = {
+      matcher: "Write",
+      hooks: [{ type: "command", command: "desktop.sh", timeout: 30 }],
+    };
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedHooks: true }),
+    );
+    await writeFileContent(hooksJsonPath, JSON.stringify({ hooks: { PreToolUse: [desktopHook] } }));
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: {
+          preToolUse: [{ command: "guard.sh", matcher: "Bash", timeout: 90 }],
+          postToolUse: [{ command: "fmt.sh", matcher: "Edit|Write" }],
+          stop: [{ command: "notify.sh" }],
+        },
+      }),
+    );
+
+    const run = (options: { deleteFiles?: boolean } = {}) =>
+      runGenerate({
+        target: "codebuff",
+        features: "hooks",
+        global: true,
+        ...options,
+        env: { HOME_DIR: homeDir },
+      });
+
+    await run();
+    const first = await readFileContent(hooksJsonPath);
+    // Only PreToolUse/PostToolUse run in Freebuff, and the timeout is capped at 60s.
+    expect(JSON.parse(first)).toEqual({
+      hooks: {
+        PreToolUse: [
+          desktopHook,
+          { matcher: "Bash", hooks: [{ type: "command", command: "guard.sh", timeout: 60 }] },
+        ],
+        PostToolUse: [{ matcher: "Edit|Write", hooks: [{ type: "command", command: "fmt.sh" }] }],
+      },
+    });
+
+    // Generating again, and with `--delete`, keeps the file byte for byte.
+    await run();
+    expect(await readFileContent(hooksJsonPath)).toBe(first);
+    await run({ deleteFiles: true });
+    await run({ deleteFiles: true });
+    expect(await readFileContent(hooksJsonPath)).toBe(first);
+  });
+
+  it("should keep Freebuff's own Codebuff hooks by default and replace them with preserveUnownedHooks: false", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const hooksJsonPath = join(homeDir, ".agents", "hooks.json");
+    const desktopHook = {
+      matcher: "Write",
+      hooks: [{ type: "command", command: "desktop.sh", timeout: 30 }],
+    };
+    const generatedHook = { matcher: "Bash", hooks: [{ type: "command", command: "guard.sh" }] };
+
+    await writeFileContent(hooksJsonPath, JSON.stringify({ hooks: { PreToolUse: [desktopHook] } }));
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: { preToolUse: [{ command: "guard.sh", matcher: "Bash" }] },
+      }),
+    );
+    const run = () =>
+      runGenerate({
+        target: "codebuff",
+        features: "hooks",
+        global: true,
+        env: { HOME_DIR: homeDir },
+      });
+
+    // No `preserveUnownedHooks` in the config: the Desktop hook survives.
+    await run();
+    expect(JSON.parse(await readFileContent(hooksJsonPath)).hooks.PreToolUse).toEqual([
+      desktopHook,
+      generatedHook,
+    ]);
+
+    // An explicit `false` replaces the whole hook list.
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedHooks: false }),
+    );
+    await run();
+    expect(JSON.parse(await readFileContent(hooksJsonPath)).hooks.PreToolUse).toEqual([
+      generatedHook,
+    ]);
   });
 
   it("should generate jcode hooks into the [hooks] table of the user config", async () => {

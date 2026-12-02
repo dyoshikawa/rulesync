@@ -94,6 +94,21 @@ export abstract class SettingsJsonHooks extends ToolHooks {
   }
 
   /**
+   * A last pass over the generated `hooks` map, after the shared converter and
+   * before the merge into the settings file, for tool rules the converter
+   * config cannot express (Codebuff's matcher and timeout limits). The default
+   * returns the map unchanged.
+   */
+  static adjustGeneratedHooks({
+    hooks,
+  }: {
+    hooks: Record<string, unknown[]>;
+    logger?: Logger;
+  }): Record<string, unknown[]> {
+    return hooks;
+  }
+
+  /**
    * The `SHARED_CONFIG_OWNERSHIP` key the settings file is merged under. By
    * default it is derived from the settable paths; an adapter whose file is
    * declared under another tool's key (the Claude Code plugin bundle) overrides
@@ -119,13 +134,16 @@ export abstract class SettingsJsonHooks extends ToolHooks {
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
 
     const config = rulesyncHooks.getJson();
-    const generatedHooks = canonicalToToolHooks({
-      config,
-      toolOverrideHooks: knownOverrideHooks({
-        hooks: overrideHooksOf({ config, overrideKey: this.getSpec().overrideKey }),
-        spec: this.getSpec(),
+    const generatedHooks = this.adjustGeneratedHooks({
+      hooks: canonicalToToolHooks({
+        config,
+        toolOverrideHooks: knownOverrideHooks({
+          hooks: overrideHooksOf({ config, overrideKey: this.getSpec().overrideKey }),
+          spec: this.getSpec(),
+        }),
+        converterConfig: this.getConverterConfig(),
+        logger,
       }),
-      converterConfig: this.getConverterConfig(),
       logger,
     });
     const preserving = preserveUnowned && this.supportsPreserveUnowned();
