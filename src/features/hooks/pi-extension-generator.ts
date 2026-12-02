@@ -119,6 +119,8 @@ type PiExtensionDialect = {
   editTextKeys: { old: string; new: string };
   /** Body of `absoluteToolPath`, mirroring how the host resolves a tool `path`. */
   pathResolverLines: readonly string[];
+  /** Whether `pathResolverLines` call `win32Path`, so `node:path`'s `win32` is imported. */
+  usesWin32Path: boolean;
   /**
    * Host events a canonical event's handlers also subscribe to, beyond the one
    * its event map names (for example oh-my-pi's `session_clear` for
@@ -301,6 +303,7 @@ const PI_EXTENSION_DIALECT: PiExtensionDialect = {
   toolNames: { ...SHARED_CANONICAL_TOOL_NAMES, find: "Glob" },
   editTextKeys: { old: "oldText", new: "newText" },
   pathResolverLines: PI_PATH_RESOLVER_LINES,
+  usesWin32Path: false,
   extraEventNames: {},
 };
 
@@ -325,6 +328,7 @@ export const OMP_EXTENSION_DIALECT: PiExtensionDialect = {
   // https://github.com/can1357/oh-my-pi/blob/main/packages/coding-agent/src/edit/schemas.ts
   editTextKeys: { old: "old_string", new: "new_string" },
   pathResolverLines: OMP_PATH_RESOLVER_LINES,
+  usesWin32Path: true,
   // Canonical SessionStart also fires after a context clear. oh-my-pi keeps
   // the session id on `/clear` and emits `session_clear` (v18.20.1+) rather
   // than `session_start`; its handlers are awaited and cannot cancel the reset.
@@ -357,6 +361,7 @@ export const GAJAECODE_EXTENSION_DIALECT: PiExtensionDialect = {
   },
   editTextKeys: { old: "old_text", new: "new_text" },
   pathResolverLines: GAJAECODE_PATH_RESOLVER_LINES,
+  usesWin32Path: true,
   extraEventNames: {},
 };
 
@@ -441,6 +446,8 @@ const STDIN_PAYLOAD_EXTRA_FIELDS: Record<string, string> = {
  * change. The mapped keys are written last and any same-named key the model
  * added is dropped, so an extra argument (Pi's schemas allow them) cannot make
  * a guard check a different file or text than the one the tool acts on.
+ * A patch-mode edit (oh-my-pi's and Gajae-Code's `{ input, path? }`) is passed
+ * through as is: its target files are inside the patch.
  */
 function buildToolPayloadHelperLines(dialect: PiExtensionDialect): string[] {
   return [
@@ -481,6 +488,9 @@ function buildToolPayloadHelperLines(dialect: PiExtensionDialect): string[] {
     "function claudeToolInput(toolName: string, input: unknown, cwd: string): unknown {",
     '  if (!["read", "write", "edit"].includes(toolName)) return input;',
     '  if (!input || typeof input !== "object" || Array.isArray(input)) return input;',
+    "  // A patch-mode edit (`{ input, path? }`) names its files inside the patch, so it",
+    "  // is passed through without a `file_path` that would cover only one of them.",
+    '  if (typeof (input as Record<string, unknown>).input === "string") return input;',
     "  const { path, file_path: _filePath, ...rest } = input as Record<string, unknown>;",
     "  if (!CLAUDE_EDIT_TEXT_KEYS) {",
     "    delete rest.old_string;",
@@ -1130,7 +1140,7 @@ export function generatePiExtensionCode({
   if (needsToolHelpers) {
     lines.push('import { homedir } from "node:os";');
     lines.push(
-      dialect.pathResolverLines.some((line) => line.includes("win32Path."))
+      dialect.usesWin32Path
         ? 'import { join as joinPath, resolve as resolvePath, win32 as win32Path } from "node:path";'
         : 'import { join as joinPath, resolve as resolvePath } from "node:path";',
     );

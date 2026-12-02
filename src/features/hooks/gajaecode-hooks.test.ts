@@ -1,3 +1,4 @@
+// cspell:ignore hashline
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, readFileContent, writeFileContent } from "../../utils/file.js";
+import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import { GajaecodeHooks } from "./gajaecode-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
@@ -286,6 +287,59 @@ describe("GajaecodeHooks", () => {
         old_string: "a\nc",
         new_string: "b\nd",
       });
+    });
+
+    it("should pass a hashline / apply_patch edit through without a file_path", async () => {
+      const payloadFor = await loadPayloadRecorder(testDir);
+      const patch = "*** Begin Patch\n*** Add File: src/new.ts\n+x\n*** End Patch";
+
+      // Hashline mode: `{ input, path? }`; the patch may touch other files.
+      const hashline = await payloadFor({
+        toolName: "edit",
+        input: { input: "@@ 1#ab\n-old\n+new", path: "src/a.ts" },
+      });
+      expect(hashline.tool_name).toBe("Edit");
+      expect(hashline.tool_input).toEqual({ input: "@@ 1#ab\n-old\n+new", path: "src/a.ts" });
+      expect(hashline.tool_input).not.toHaveProperty("file_path");
+
+      // apply_patch mode: `{ input }` only, which can also create files.
+      const applyPatch = await payloadFor({ toolName: "edit", input: { input: patch } });
+      expect(applyPatch.tool_input).toEqual({ input: patch });
+    });
+
+    it("should run postToolUseFailure commands only for a failed tool result", async () => {
+      const postPath = join(testDir, "post.txt");
+      const failurePath = join(testDir, "failure.txt");
+      const { registeredEvents, handlerFor } = await loadGajaecodeExtension({
+        testDir,
+        config: {
+          version: 1,
+          hooks: {
+            postToolUse: [{ command: `echo post >> ${JSON.stringify(postPath)}` }],
+            postToolUseFailure: [{ command: `echo failure >> ${JSON.stringify(failurePath)}` }],
+          },
+        },
+      });
+      expect(registeredEvents).toEqual(["tool_result", "session_shutdown"]);
+      const handler = handlerFor("tool_result");
+      const ctx = { cwd: testDir, sessionManager: { getSessionId: () => "session-1" } };
+      const result = (isError: boolean) => ({
+        type: "tool_result",
+        toolName: "bash",
+        toolCallId: "call-1",
+        input: { command: "ls" },
+        content: [{ type: "text", text: "out" }],
+        details: undefined,
+        isError,
+      });
+
+      await handler(result(false), ctx);
+      expect(await readFileContent(postPath)).toBe("post\n");
+      expect(await fileExists(failurePath)).toBe(false);
+
+      await handler(result(true), ctx);
+      expect(await readFileContent(postPath)).toBe("post\npost\n");
+      expect(await readFileContent(failurePath)).toBe("failure\n");
     });
 
     it("should resolve file paths the way Gajae-Code does", async () => {
