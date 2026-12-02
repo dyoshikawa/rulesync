@@ -738,7 +738,10 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsImport: true,
       },
       supportedEvents: COPILOT_HOOK_EVENTS,
-      supportedHookTypes: ["command"],
+      // `http` entries are documented for the cloud agent (VS Code runs only
+      // `command` entries; the adapter warns about that).
+      // https://docs.github.com/en/copilot/reference/hooks-reference
+      supportedHookTypes: ["command", "http"],
       supportsMatcher: true,
       matcherEvents: COPILOT_MATCHER_HOOK_EVENTS,
     },

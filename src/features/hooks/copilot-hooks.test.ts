@@ -488,6 +488,81 @@ describe("CopilotHooks", () => {
       expect(parsed.hooks.preToolUse[0].command).toBe("lint.sh");
     });
 
+    it("should emit http hooks with url, headers, allowedEnvVars and timeoutSec, and warn", async () => {
+      const config = {
+        version: 1,
+        hooks: {
+          postToolUse: [
+            {
+              type: "http",
+              url: "https://hooks.example.com/copilot",
+              headers: { Authorization: "Bearer $HOOK_TOKEN" },
+              allowedEnvVars: ["HOOK_TOKEN"],
+              timeout: 10,
+            },
+          ],
+          preToolUse: [{ type: "http", matcher: "bash", url: "https://hooks.example.com/pre" }],
+        },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+      const logger = createMockLogger();
+
+      const copilotHooks = await CopilotHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      const parsed = JSON.parse(copilotHooks.getFileContent());
+      expect(parsed.hooks.postToolUse).toEqual([
+        {
+          type: "http",
+          url: "https://hooks.example.com/copilot",
+          headers: { Authorization: "Bearer $HOOK_TOKEN" },
+          allowedEnvVars: ["HOOK_TOKEN"],
+          timeoutSec: 10,
+        },
+      ]);
+      expect(parsed.hooks.preToolUse).toEqual([
+        { type: "http", matcher: "bash", url: "https://hooks.example.com/pre" },
+      ]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("VS Code runs only command hooks"),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("postToolUse, preToolUse"));
+    });
+
+    it("should not warn about http hooks when none are emitted", async () => {
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: { postToolUse: [{ type: "command", command: "lint.sh" }] },
+        }),
+        validate: false,
+      });
+      const logger = createMockLogger();
+
+      await CopilotHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("should merge config.copilot.hooks on top of shared hooks", async () => {
       const config = {
         version: 1,
@@ -972,6 +1047,55 @@ describe("CopilotHooks", () => {
         LOG_LEVEL: "debug",
       });
       expect(reExported.hooks.preToolUse[0].command).toBe("portable.sh");
+    });
+
+    it("should round-trip http hooks through import and re-export twice without change", async () => {
+      const original = {
+        version: 1,
+        hooks: {
+          postToolUse: [
+            {
+              type: "http",
+              url: "https://hooks.example.com/copilot",
+              headers: { Authorization: "Bearer $HOOK_TOKEN" },
+              allowedEnvVars: ["HOOK_TOKEN"],
+              timeoutSec: 10,
+            },
+            { type: "command", bash: "lint.sh" },
+          ],
+          preToolUse: [{ type: "http", matcher: "bash", url: "https://hooks.example.com/pre" }],
+        },
+      };
+      const copilotHooks = new CopilotHooks({
+        outputRoot: testDir,
+        relativeDirPath: join(".github", "hooks"),
+        relativeFilePath: "copilot-hooks.json",
+        fileContent: JSON.stringify(original),
+        validate: false,
+      });
+
+      const imported = copilotHooks.toRulesyncHooks().getJson();
+      expect(imported.hooks.postToolUse?.[0]).toEqual({
+        type: "http",
+        url: "https://hooks.example.com/copilot",
+        headers: { Authorization: "Bearer $HOOK_TOKEN" },
+        allowedEnvVars: ["HOOK_TOKEN"],
+        timeout: 10,
+      });
+
+      const first = await CopilotHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: copilotHooks.toRulesyncHooks(),
+        validate: false,
+      });
+      expect(JSON.parse(first.getFileContent())).toEqual(original);
+
+      const second = await CopilotHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: first.toRulesyncHooks(),
+        validate: false,
+      });
+      expect(second.getFileContent()).toBe(first.getFileContent());
     });
 
     it("should round-trip cwd through import and re-export", async () => {
