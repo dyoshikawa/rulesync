@@ -229,6 +229,21 @@ export class OpenCodeSubagent extends OpenCodeStyleSubagent {
   }
 
   /**
+   * The agent ID OpenCode V2 resolves: the frontmatter `name` (v2.4.3+) or
+   * else the relative file path without `.md`. `undefined` for the targets
+   * on the V1 agent format.
+   */
+  getGeneratedAgentId(): string | undefined {
+    if ((this.constructor as typeof OpenCodeSubagent).layout.configVersion !== "v2") {
+      return undefined;
+    }
+    const { name } = this.frontmatter;
+    return typeof name === "string" && name !== ""
+      ? name
+      : this.getRelativeFilePath().replaceAll("\\", "/").replace(/\.md$/, "");
+  }
+
+  /**
    * Pure validation against the OpenCode schema (default application happens in
    * the constructor, not here), matching every sibling subagent.
    */
