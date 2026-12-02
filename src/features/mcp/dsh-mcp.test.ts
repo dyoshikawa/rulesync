@@ -492,7 +492,6 @@ describe("DshMcp", () => {
         closeTimeoutMs: 3000,
         expandTemplates: true,
         catalogDescriptionMaxLength: 80,
-        maxInstructionBytes: "not-a-number",
       },
       remote: {
         type: "http",
@@ -520,6 +519,8 @@ describe("DshMcp", () => {
         "- insert:",
         "    - id: mcp-big",
         "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      inject:",
+        "        - credentials",
         "      config:",
         "        serverName: big",
         "        transport: stdio",
@@ -531,6 +532,8 @@ describe("DshMcp", () => {
         "        catalogDescriptionMaxLength: 80",
         "    - id: mcp-remote",
         "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      inject:",
+        "        - credentials",
         "      config:",
         "        serverName: remote",
         "        transport: streamable-http",
@@ -599,11 +602,148 @@ describe("DshMcp", () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Authorization header"));
   });
 
+  it("drops dsh-only values and OAuth settings dsh's schema refuses, with a warning", async () => {
+    const rulesyncMcp = createRulesyncMcp(testDir, {
+      typed: {
+        command: "server",
+        startupTimeoutMs: "20000",
+        closeTimeoutMs: 0,
+        failOnStartupError: 1,
+        maxInstructionBytes: 1.5,
+        catalogDescriptionMaxLength: 3,
+        reconnect: false,
+        toolCallTimeoutMs: 90000,
+      },
+      key: {
+        type: "http",
+        url: "https://example.com/a",
+        dshOauth: { credentialKey: "grants/key" },
+      },
+      client: {
+        type: "http",
+        url: "https://example.com/b",
+        dshOauth: { credentialKey: "mcp-client/client", clientId: " " },
+      },
+    });
+    const logger = createMockLogger();
+
+    const dshMcp = await DshMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp,
+      global: true,
+      logger,
+    });
+    const rows = (load(dshMcp.getFileContent()) as Array<{ insert: unknown[] }>)[0]?.insert;
+
+    expect(rows).toEqual([
+      {
+        id: "mcp-typed",
+        name: "@deepseek-ai/dsh-mcp-client",
+        config: {
+          serverName: "typed",
+          transport: "stdio",
+          command: "server",
+          toolCallTimeoutMs: 90000,
+        },
+      },
+      {
+        id: "mcp-key",
+        name: "@deepseek-ai/dsh-mcp-client",
+        config: { serverName: "key", transport: "streamable-http", url: "https://example.com/a" },
+      },
+      {
+        id: "mcp-client",
+        name: "@deepseek-ai/dsh-mcp-client",
+        config: {
+          serverName: "client",
+          transport: "streamable-http",
+          url: "https://example.com/b",
+        },
+      },
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(8);
+    for (const fragment of [
+      'startupTimeoutMs "20000"',
+      "closeTimeoutMs 0",
+      "failOnStartupError 1",
+      "maxInstructionBytes 1.5",
+      "catalogDescriptionMaxLength 3",
+      "reconnect false",
+      'credentialKey must be a string starting with "mcp-client/"',
+      "clientId must be a non-blank string",
+    ]) {
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(fragment));
+    }
+  });
+
+  it("keeps an existing row's inject and adds credentials when the row needs it", async () => {
+    await writeFileContent(
+      join(testDir, ...PATCH_PATH),
+      [
+        "- insert:",
+        "    - id: mcp-remote",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      inject: [logger]",
+        "      config: { serverName: remote, transport: streamable-http, url: https://x/old }",
+        "    - id: mcp-plain",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      inject: { logger: { required: true } }",
+        "      config: { serverName: plain, transport: stdio, command: old }",
+      ].join("\n"),
+    );
+    const rulesyncMcp = createRulesyncMcp(testDir, {
+      remote: {
+        type: "http",
+        url: "https://x/new",
+        dshOauth: { credentialKey: "mcp-client/remote" },
+      },
+      plain: { command: "server" },
+    });
+
+    let expected: unknown;
+    for (let round = 0; round < 2; round++) {
+      const generated = await DshMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+      const entries = load(generated.getFileContent());
+      expected ??= entries;
+      expect(entries).toEqual(expected);
+      expect(entries).toEqual([
+        {
+          insert: [
+            {
+              id: "mcp-remote",
+              name: "@deepseek-ai/dsh-mcp-client",
+              inject: ["logger", "credentials"],
+              config: {
+                serverName: "remote",
+                transport: "streamable-http",
+                url: "https://x/new",
+                oauth: { credentialKey: "mcp-client/remote" },
+              },
+            },
+            {
+              id: "mcp-plain",
+              name: "@deepseek-ai/dsh-mcp-client",
+              inject: { logger: { required: true } },
+              config: { serverName: "plain", transport: "stdio", command: "server" },
+            },
+          ],
+        },
+      ]);
+      await writeFileContent(join(testDir, ...PATCH_PATH), generated.getFileContent());
+    }
+  });
+
   it("imports the newer dsh-only keys and oauth into the dsh block and regenerates them stably", async () => {
     const patch = [
       "- insert:",
       "    - id: mcp-remote",
       "      name: '@deepseek-ai/dsh-mcp-client'",
+      "      inject:",
+      "        - credentials",
       "      config:",
       "        serverName: remote",
       "        transport: streamable-http",

@@ -52,33 +52,82 @@ const DSH_DUMP_SCHEMA = DUMP_SCHEMA.withTags(DSH_JS_TAG);
 /** `serverName` pattern enforced by `@deepseek-ai/dsh-mcp-client`. */
 const DSH_SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
+/** Upper bound of a Node.js timer delay, which dsh enforces on its timeouts. */
+const DSH_MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+const isTimerDelay = (value: unknown): boolean =>
+  typeof value === "number" && value >= 1 && value <= DSH_MAX_TIMER_DELAY_MS;
+
 /**
  * `@deepseek-ai/dsh-mcp-client` config keys with no canonical counterpart,
- * mapped to the kind of value each accepts. They round-trip through the
- * `dsh.mcpServers` block rather than the shared `mcpServers` map, so they
- * never leak into other tools' configs. `toolCallTimeoutMs` is not derived
- * from the canonical `timeout`, whose unit differs between tools.
+ * each with the check dsh's schema applies to it (a value that fails it makes
+ * dsh refuse the row) and how a warning describes a valid value. They
+ * round-trip through the `dsh.mcpServers` block rather than the shared
+ * `mcpServers` map, so they never leak into other tools' configs.
+ * `toolCallTimeoutMs` is not derived from the canonical `timeout`, whose unit
+ * differs between tools.
+ *
+ * Listed in output order; the first four keep their original order so
+ * existing rows are not rewritten.
  */
-const DSH_PASSTHROUGH_FIELDS = {
-  // Listed in output order; the first four keep their original order so
-  // existing rows are not rewritten.
-  toolCallTimeoutMs: "number",
-  failOnStartupError: "boolean",
-  maxInstructionBytes: "number",
-  reconnect: "object",
-  startupTimeoutMs: "number",
-  closeTimeoutMs: "number",
-  expandTemplates: "boolean",
-  toolLoading: "toolLoading",
-  catalogDescriptionMaxLength: "number",
-} as const satisfies Record<string, "number" | "boolean" | "toolLoading" | "object">;
+const DSH_PASSTHROUGH_FIELDS: ReadonlyArray<{
+  field: string;
+  isValid: (value: unknown) => boolean;
+  expected: string;
+}> = [
+  {
+    field: "toolCallTimeoutMs",
+    isValid: (value) => typeof value === "number" && Number.isFinite(value),
+    expected: "a number",
+  },
+  {
+    field: "failOnStartupError",
+    isValid: (value) => typeof value === "boolean",
+    expected: "a boolean",
+  },
+  {
+    field: "maxInstructionBytes",
+    isValid: (value) => Number.isInteger(value) && (value as number) >= 1,
+    expected: "an integer of at least 1",
+  },
+  { field: "reconnect", isValid: isPlainObject, expected: "an object" },
+  {
+    field: "startupTimeoutMs",
+    isValid: isTimerDelay,
+    expected: `a number from 1 to ${DSH_MAX_TIMER_DELAY_MS}`,
+  },
+  {
+    field: "closeTimeoutMs",
+    isValid: isTimerDelay,
+    expected: `a number from 1 to ${DSH_MAX_TIMER_DELAY_MS}`,
+  },
+  {
+    field: "expandTemplates",
+    isValid: (value) => typeof value === "boolean",
+    expected: "a boolean",
+  },
+  {
+    field: "toolLoading",
+    isValid: (value) => value === "eager" || value === "on-demand",
+    expected: '"eager" or "on-demand"',
+  },
+  {
+    field: "catalogDescriptionMaxLength",
+    isValid: (value) => Number.isInteger(value) && (value as number) >= 4,
+    expected: "an integer of at least 4",
+  },
+];
 
-const DSH_PASSTHROUGH_FIELD_NAMES = Object.keys(DSH_PASSTHROUGH_FIELDS) as Array<
-  keyof typeof DSH_PASSTHROUGH_FIELDS
->;
+const DSH_PASSTHROUGH_FIELD_NAMES = DSH_PASSTHROUGH_FIELDS.map(({ field }) => field);
 
-/** Values `toolLoading` accepts upstream; anything else makes dsh refuse the row. */
-const DSH_TOOL_LOADING_VALUES: ReadonlySet<unknown> = new Set(["eager", "on-demand"]);
+/** `credentialKey` pattern enforced by dsh's OAuth schema. */
+const DSH_OAUTH_CREDENTIAL_KEY_PATTERN = /^mcp-client\//;
+
+/**
+ * The Cordis service a row's plugin must wait for when the row resolves
+ * credentials (OAuth grants or `${credential:REF}` templates).
+ */
+const DSH_CREDENTIALS_SERVICE = "credentials";
 
 /**
  * The namespaced canonical key that carries dsh's per-server `oauth` object
@@ -93,6 +142,7 @@ type DshMcpRow = {
   id: string;
   name: typeof DSH_MCP_CLIENT_PLUGIN_NAME;
   disabled?: true;
+  inject?: unknown;
   config: { serverName: string } & Record<string, unknown>;
 };
 
@@ -153,6 +203,27 @@ function hasOnlyInsertKey(entry: Record<string, unknown>): boolean {
 }
 
 /**
+ * Keep the row-level `inject` of the row being replaced: rows are rewritten
+ * whole, but `inject` (the services the plugin waits for) is the user's
+ * deployment wiring, not part of the server definition. A list gains the
+ * credentials service when the new row needs it; any other form is kept as is.
+ */
+function withExistingInject(existing: Record<string, unknown>, replacement: DshMcpRow): DshMcpRow {
+  const existingInject = existing.inject;
+  if (existingInject === undefined) return replacement;
+  const { inject: required, config, ...head } = replacement;
+  let inject: unknown = existingInject;
+  if (
+    Array.isArray(required) &&
+    Array.isArray(existingInject) &&
+    !existingInject.includes(DSH_CREDENTIALS_SERVICE)
+  ) {
+    inject = [...existingInject, DSH_CREDENTIALS_SERVICE];
+  }
+  return { ...head, inject, config };
+}
+
+/**
  * Replace every `@deepseek-ai/dsh-mcp-client` row with `rows`, leaving all
  * other patch entries and rows untouched. A server that already had a row is
  * written where that row stood, so it stays in the same entry (an `insert`
@@ -183,7 +254,7 @@ function replaceMcpClientRows(entries: unknown[], rows: DshMcpRow[]): unknown[] 
       const serverName = getRowServerName(row);
       const replacement = serverName === undefined ? undefined : pending.get(serverName);
       if (serverName !== undefined && replacement !== undefined) {
-        insert.push(replacement);
+        insert.push(withExistingInject(row, replacement));
         pending.delete(serverName);
       }
     }
@@ -286,30 +357,21 @@ function copyPassthroughFields({
   logger?: Logger;
 }): boolean {
   let copied = false;
-  for (const field of DSH_PASSTHROUGH_FIELD_NAMES) {
+  for (const { field, isValid, expected } of DSH_PASSTHROUGH_FIELDS) {
     const value = source[field];
     if (value === undefined) continue;
-    const kind = DSH_PASSTHROUGH_FIELDS[field];
-    if (kind === "object") {
-      if (isPlainObject(value)) {
-        target[field] = omitPrototypePollutionKeys(structuredClone(value));
-        copied = true;
-      }
-    } else if (kind === "toolLoading") {
-      if (DSH_TOOL_LOADING_VALUES.has(value)) {
-        target[field] = value;
-        copied = true;
-      } else {
-        warnWithFallback(
-          logger,
-          `DeepSeek Harness MCP server ${quoteValueForWarning(serverName)}: dropping toolLoading ` +
-            `${quoteValueForWarning(value)}, as it must be "eager" or "on-demand".`,
-        );
-      }
-    } else if (typeof value === kind) {
-      target[field] = value;
-      copied = true;
+    if (!isValid(value)) {
+      warnWithFallback(
+        logger,
+        `DeepSeek Harness MCP server ${quoteValueForWarning(serverName)}: dropping ${field} ` +
+          `${quoteValueForWarning(value)}, as it must be ${expected}.`,
+      );
+      continue;
     }
+    target[field] = isPlainObject(value)
+      ? omitPrototypePollutionKeys(structuredClone(value))
+      : value;
+    copied = true;
   }
   return copied;
 }
@@ -343,6 +405,18 @@ function resolveDshOauth({
     return undefined;
   };
   if (!isPlainObject(oauth)) return drop("as it must be an object");
+  if (
+    typeof oauth.credentialKey !== "string" ||
+    !DSH_OAUTH_CREDENTIAL_KEY_PATTERN.test(oauth.credentialKey)
+  ) {
+    return drop('as its credentialKey must be a string starting with "mcp-client/"');
+  }
+  if (
+    oauth.clientId !== undefined &&
+    (typeof oauth.clientId !== "string" || !/\S/.test(oauth.clientId))
+  ) {
+    return drop("as its clientId must be a non-blank string");
+  }
   if (config.transport !== "streamable-http") {
     return drop("as dsh supports OAuth only on Streamable HTTP servers");
   }
@@ -430,6 +504,11 @@ function convertServerToDshRow({
     id,
     name: DSH_MCP_CLIENT_PLUGIN_NAME,
     ...(server.disabled === true && { disabled: true }),
+    // dsh resolves OAuth grants and credential templates through the
+    // credentials service, so the plugin must wait for it at startup.
+    ...((oauth !== undefined || config.expandTemplates === true) && {
+      inject: [DSH_CREDENTIALS_SERVICE],
+    }),
     config,
   };
 }
