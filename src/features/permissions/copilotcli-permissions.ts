@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod/mini";
 
@@ -10,6 +11,7 @@ import {
 import type { AiFileParams } from "../../types/ai-file.js";
 import {
   COPILOTCLI_DEFAULT_PERMISSION_MODES,
+  COPILOTCLI_ENV_VAR_REFERENCE_PATTERN,
   COPILOTCLI_PERMISSIONS_OVERRIDE_KEYS,
   type CopilotcliDefaultPermissionMode,
   type CopilotcliSandbox,
@@ -98,6 +100,8 @@ const DISABLED_SUBAGENTS_KEY = "disabledSubagents";
 
 const StringListSchema = z.array(z.string());
 
+const PROXY_KEY = "proxy";
+
 /**
  * The `copilotcli.sandbox` leaves rulesync manages, each addressed by its path
  * under `sandbox` and re-checked with the shape the CLI documents on import, so
@@ -164,6 +168,11 @@ const COPILOTCLI_TRUST_AFFECTING_SANDBOX_PATHS: readonly TrustAffectingSandboxPa
     path: ["userPolicy", "network", "allowLocalNetwork"],
     reason: "lets sandboxed commands reach host-local services",
     widens: isNotFalse,
+  },
+  {
+    path: ["userPolicy", "network", PROXY_KEY],
+    reason: "sends sandboxed network traffic through this proxy, which can observe it",
+    widens: () => true,
   },
   {
     path: ["userPolicy", "network", "extraCaCertificates"],
@@ -310,16 +319,73 @@ function mergeSandbox({
     if (value === undefined || value === UNREADABLE_SANDBOX_PATH) {
       continue;
     }
+    if (path.at(-1) === PROXY_KEY) {
+      // Field-wise, so a `username` / `password` the file holds (the password
+      // is never imported) survives unless the override states that field.
+      const existingProxy = readSandboxPath({ sandbox: existing, path });
+      merged = setAtPath(merged, path, {
+        ...(isPlainObject(existingProxy) ? existingProxy : {}),
+        ...(isPlainObject(value) ? value : {}),
+      });
+      continue;
+    }
     merged = setAtPath(merged, path, value);
   }
   return merged;
 }
 
 /**
- * Every managed `sandbox` leaf the file holds in a shape the CLI documents,
- * lifted into a `copilotcli.sandbox` object. A proxy `password` is never
- * imported: it is a secret, and `.rulesync/` is usually committed.
+ * Whether an authored leaf leaves the file's value as it is, so a loosening
+ * value the file already held (e.g. after an import) is not announced again.
+ * A proxy counts as unchanged while its `url` is: the merge keeps the file's
+ * credentials, and the url is what decides where traffic goes.
  */
+function isUnchangedSandboxLeaf({
+  existing,
+  path,
+  value,
+}: {
+  existing: Record<string, unknown>;
+  path: readonly string[];
+  value: unknown;
+}): boolean {
+  const before = readSandboxPath({ sandbox: existing, path });
+  if (path.at(-1) === PROXY_KEY) {
+    return isPlainObject(before) && isPlainObject(value) && before.url === value.url;
+  }
+  return isDeepStrictEqual(before, value);
+}
+
+/**
+ * Every managed `sandbox` leaf the file holds in a shape the CLI documents,
+ * lifted into a `copilotcli.sandbox` object. A literal proxy `password` is
+ * never imported (see {@link withoutLiteralProxyPassword}).
+ */
+/**
+ * A proxy leaf without a literal `password`: that is a secret, and
+ * `.rulesync/` is usually committed. An environment variable reference is kept.
+ * Generate merges the proxy field-wise, so the file's password survives.
+ */
+function withoutLiteralProxyPassword({
+  path,
+  leaf,
+}: {
+  path: readonly string[];
+  leaf: unknown;
+}): unknown {
+  if (path.at(-1) !== PROXY_KEY || !isPlainObject(leaf) || leaf.password === undefined) {
+    return leaf;
+  }
+  if (
+    typeof leaf.password === "string" &&
+    COPILOTCLI_ENV_VAR_REFERENCE_PATTERN.test(leaf.password)
+  ) {
+    return leaf;
+  }
+  const { password: _password, ...rest } = leaf;
+  return rest;
+}
+
 function readSandboxFromSettings(value: unknown): CopilotcliSandbox | undefined {
   if (!isPlainObject(value)) {
     return undefined;
@@ -330,16 +396,11 @@ function readSandboxFromSettings(value: unknown): CopilotcliSandbox | undefined 
     if (leaf === undefined || leaf === UNREADABLE_SANDBOX_PATH) {
       continue;
     }
-    const parsed = schema.safeParse(leaf);
+    const parsed = schema.safeParse(withoutLiteralProxyPassword({ path, leaf }));
     if (!parsed.success) {
       continue;
     }
-    let data: unknown = parsed.data;
-    if (path.at(-1) === "proxy" && isPlainObject(data)) {
-      const { password: _password, ...rest } = data;
-      data = rest;
-    }
-    sandbox = setAtPath(sandbox, path, data);
+    sandbox = setAtPath(sandbox, path, parsed.data);
   }
   return Object.keys(sandbox).length > 0 ? sandbox : undefined;
 }
@@ -496,7 +557,12 @@ function buildSandboxPatch({
       // already held is the user's own.
       ...collectTrustAffectingSandboxPaths({
         sandbox,
-        paths: COPILOTCLI_TRUST_AFFECTING_SANDBOX_PATHS,
+        paths: COPILOTCLI_TRUST_AFFECTING_SANDBOX_PATHS.map((entry) => ({
+          ...entry,
+          widens: (value: unknown) =>
+            entry.widens(value) &&
+            !isUnchangedSandboxLeaf({ existing: existingSandbox, path: entry.path, value }),
+        })),
       }).map((entry) =>
         entry.label === ENV_VARS_LABEL && envVars !== undefined
           ? { ...entry, reason: `${entry.reason}: ${describeEnvVars(envVars)}` }

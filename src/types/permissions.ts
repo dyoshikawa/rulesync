@@ -255,13 +255,22 @@ export const CopilotcliSandboxCredentialEnvVarsSchema = z.record(
 );
 
 /**
+ * A whole-field environment variable reference (`${VAR}` or `$VAR`), the only
+ * form a proxy password may be authored in: a literal would be written to
+ * `settings.json` in plain text, and `.rulesync/` is usually committed.
+ */
+export const COPILOTCLI_ENV_VAR_REFERENCE_PATTERN =
+  /^\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)$/;
+
+/**
  * `sandbox.userPolicy.network.proxy` of the Copilot CLI: the upstream proxy
- * sandboxed traffic reaches through the CLI's built-in local proxy.
+ * sandboxed traffic reaches through the CLI's built-in local proxy. `password`
+ * accepts only an environment variable reference, never a literal secret.
  */
 export const CopilotcliSandboxProxySchema = z.strictObject({
   url: z.string(),
   username: z.optional(z.string()),
-  password: z.optional(z.string()),
+  password: z.optional(z.string().check(z.regex(COPILOTCLI_ENV_VAR_REFERENCE_PATTERN))),
 });
 
 /**

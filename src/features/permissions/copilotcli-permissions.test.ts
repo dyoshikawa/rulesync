@@ -744,7 +744,11 @@ describe("CopilotcliPermissions", () => {
           userPolicy: {
             network: {
               allowedHosts: ["github.com"],
-              proxy: { url: "http://proxy.example:8080", username: "me", password: "secret" },
+              proxy: {
+                url: "http://proxy.example:8080",
+                username: "me",
+                password: "${PROXY_PASSWORD}",
+              },
             },
             filesystem: { deniedPaths: [".env"] },
           },
@@ -772,15 +776,20 @@ describe("CopilotcliPermissions", () => {
           .toRulesyncPermissions()
           .getFileContent(),
       );
-      // The proxy password is a secret and is never imported; unmodeled keys
-      // (`userPolicy.capabilities`) stay in the file but are not imported.
+      // A password given as an environment variable reference is imported;
+      // unmodeled keys (`userPolicy.capabilities`) stay in the file but are
+      // not imported.
       expect(imported.copilotcli).toEqual({
         sandbox: {
           enabled: true,
           userPolicy: {
             network: {
               allowedHosts: ["github.com"],
-              proxy: { url: "http://proxy.example:8080", username: "me" },
+              proxy: {
+                url: "http://proxy.example:8080",
+                username: "me",
+                password: "${PROXY_PASSWORD}",
+              },
             },
             filesystem: { deniedPaths: [".env"] },
           },
@@ -788,6 +797,96 @@ describe("CopilotcliPermissions", () => {
         disabledSkills: ["legacy-skill"],
         disabledSubagents: ["explore"],
       });
+    });
+
+    it("keeps the file's proxy password and username through import and generate", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: {
+          sandbox: {
+            enabled: true,
+            allowBypass: true,
+            userPolicy: {
+              network: {
+                proxy: { url: "http://proxy.example:8080", username: "me", password: "literal" },
+              },
+            },
+          },
+        },
+      });
+
+      const imported = (
+        await CopilotcliPermissions.fromFile({ outputRoot: testDir, global: true })
+      ).toRulesyncPermissions();
+      // The literal password is a secret, so it never reaches the canonical file.
+      expect(imported.getJson().copilotcli?.sandbox?.userPolicy?.network?.proxy).toEqual({
+        url: "http://proxy.example:8080",
+        username: "me",
+      });
+
+      const logger = createMockLogger();
+      const regenerated = await generate({
+        logger,
+        copilotcli: imported.getJson().copilotcli ?? {},
+      });
+      expect(JSON.parse(regenerated.getFileContent()).sandbox.userPolicy.network.proxy).toEqual({
+        url: "http://proxy.example:8080",
+        username: "me",
+        password: "literal",
+      });
+      // Every loosening value equals what the file already held.
+      expect(logger.warn).not.toHaveBeenCalled();
+
+      const urlOnly = await generate({
+        copilotcli: {
+          sandbox: { userPolicy: { network: { proxy: { url: "http://proxy.example:8080" } } } },
+        },
+      });
+      expect(JSON.parse(urlOnly.getFileContent()).sandbox.userPolicy.network.proxy).toEqual({
+        url: "http://proxy.example:8080",
+        username: "me",
+        password: "literal",
+      });
+    });
+
+    it("rejects a literal proxy password and accepts an environment variable reference", () => {
+      const withPassword = (password: string) =>
+        createRulesyncPermissionsFromJson({
+          permission: {},
+          copilotcli: {
+            sandbox: {
+              userPolicy: { network: { proxy: { url: "http://proxy.example", password } } },
+            },
+          },
+        });
+
+      expect(() => withPassword("hunter2")).toThrow();
+      expect(() => withPassword("prefix-${PROXY_PASSWORD}")).toThrow();
+      expect(() => withPassword("${PROXY_PASSWORD}")).not.toThrow();
+      expect(() => withPassword("$PROXY_PASSWORD")).not.toThrow();
+    });
+
+    it("warns when the authored proxy url differs from the file's", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: {
+          sandbox: { userPolicy: { network: { proxy: { url: "http://old.example" } } } },
+        },
+      });
+      const logger = createMockLogger();
+
+      await generate({
+        logger,
+        copilotcli: {
+          sandbox: { userPolicy: { network: { proxy: { url: "http://new.example" } } } },
+        },
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("sandbox.userPolicy.network.proxy"),
+      );
     });
 
     it("imports disabledSkills but not sandbox or subagents at project scope", async () => {
