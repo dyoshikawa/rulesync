@@ -1,9 +1,15 @@
 import { join } from "node:path";
 
-import { CODEBUFF_AGENTS_DIR, CODEBUFF_MCP_FILE_NAME } from "../../constants/codebuff-paths.js";
+import {
+  CODEBUFF_AGENTS_DIR,
+  CODEBUFF_IMPORTED_MCP_OFF_FILE_NAME,
+  CODEBUFF_MCP_FILE_NAME,
+} from "../../constants/codebuff-paths.js";
 import type { McpServers } from "../../types/mcp.js";
-import { readFileContent } from "../../utils/file.js";
+import { formatError } from "../../utils/error.js";
+import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { omitPrototypePollutionKeys } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
 import {
@@ -187,6 +193,60 @@ function toCodebuffServer({
   };
 }
 
+/**
+ * The marker Freebuff's `/import` command writes in place of a secret it keeps
+ * in the OS keychain; `common/src/mcp/client.ts` resolves it at connect time.
+ * @see https://github.com/CodebuffAI/freebuff/blob/9cd8afdd0c21c74e639250d0299247435e314eba/common/src/mcp/client.ts
+ */
+const FREEBUFF_KEYCHAIN_MARKER = "freebuff-keychain:";
+
+/** Whether any string inside the server config holds a keychain marker. */
+function holdsKeychainMarker(value: unknown): boolean {
+  if (typeof value === "string") {
+    return value.includes(FREEBUFF_KEYCHAIN_MARKER);
+  }
+  if (Array.isArray(value)) {
+    return value.some(holdsKeychainMarker);
+  }
+  return isRecord(value) && Object.values(value).some(holdsKeychainMarker);
+}
+
+/**
+ * The server names listed in `~/.agents/mcp-imported-off.json`: servers
+ * Freebuff's `/import` added that the CLI must not start until the user turns
+ * them on. A missing or unreadable file lists none, as upstream reads it.
+ */
+async function readImportedOffNames(outputRoot: string): Promise<ReadonlySet<string>> {
+  const content = await readFileContentOrNull(
+    join(outputRoot, CODEBUFF_AGENTS_DIR, CODEBUFF_IMPORTED_MCP_OFF_FILE_NAME),
+  ).catch(() => null);
+  if (content === null) {
+    return new Set();
+  }
+  try {
+    const parsed: unknown = JSON.parse(content);
+    const names = isRecord(parsed) ? parsed.servers : undefined;
+    return new Set(
+      Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+/** Whether a server in `~/.agents/mcp.json` came from Freebuff's `/import`. */
+function isFreebuffImportedServer({
+  name,
+  server,
+  importedOffNames,
+}: {
+  name: string;
+  server: unknown;
+  importedOffNames: ReadonlySet<string>;
+}): boolean {
+  return importedOffNames.has(name) || holdsKeychainMarker(server);
+}
+
 /** Lift Codebuff's `$VAR` env references back into the canonical `${VAR}`. */
 function toRulesyncServer(server: unknown): unknown {
   if (!isRecord(server) || !isRecord(server.env)) {
@@ -213,10 +273,22 @@ function toRulesyncServer(server: unknown): unknown {
  */
 export class CodebuffMcp extends ToolMcp {
   private readonly json: Record<string, unknown>;
+  /**
+   * Kept on the instance because `toRulesyncMcp` is synchronous, while the off
+   * list lives in a different file that only the async `fromFile` can read.
+   */
+  private readonly importedOffNames: ReadonlySet<string>;
+  private readonly logger: Logger | undefined;
 
-  constructor(params: ToolMcpParams) {
+  constructor({
+    importedOffNames = new Set(),
+    logger,
+    ...params
+  }: ToolMcpParams & { importedOffNames?: ReadonlySet<string>; logger?: Logger }) {
     super(params);
     this.json = this.fileContent !== undefined ? JSON.parse(this.fileContent) : {};
+    this.importedOffNames = importedOffNames;
+    this.logger = logger;
   }
 
   getJson(): Record<string, unknown> {
@@ -242,6 +314,7 @@ export class CodebuffMcp extends ToolMcp {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromFileParams): Promise<CodebuffMcp> {
     const paths = this.getSettablePaths({ global });
     const fileContent = await readFileContent(
@@ -255,26 +328,52 @@ export class CodebuffMcp extends ToolMcp {
       fileContent,
       validate,
       global,
+      // Only Freebuff's `/import` writes the off list, and only in the home.
+      importedOffNames: global ? await readImportedOffNames(outputRoot) : new Set(),
+      logger,
     });
   }
 
-  static fromRulesyncMcp({
+  static async fromRulesyncMcp({
     outputRoot = process.cwd(),
     rulesyncMcp,
     validate = true,
     global = false,
+    preserveUnowned = false,
     logger,
-  }: ToolMcpFromRulesyncMcpParams): CodebuffMcp {
+  }: ToolMcpFromRulesyncMcpParams): Promise<CodebuffMcp> {
     const paths = this.getSettablePaths({ global });
 
+    const declared = rulesyncMcp.getMcpServers();
     const entries: Array<[string, Record<string, unknown>]> = [];
-    for (const [name, server] of Object.entries(rulesyncMcp.getMcpServers())) {
+    for (const [name, server] of Object.entries(declared)) {
       const converted = toCodebuffServer({ name, server, logger });
       if (converted !== null) {
         entries.push([name, converted]);
       }
     }
-    const mcpServers = Object.fromEntries(entries);
+    const generated = Object.fromEntries(entries);
+    const importedOffNames = global ? await readImportedOffNames(outputRoot) : new Set<string>();
+    for (const name of Object.keys(generated)) {
+      if (importedOffNames.has(name)) {
+        logger?.warn(
+          `${TOOL_NAME} MCP: server ${quoteValueForWarning(name)} is listed in ~/.agents/${CODEBUFF_IMPORTED_MCP_OFF_FILE_NAME}, ` +
+            "so the Freebuff CLI does not start it until it is switched on in Freebuff (or removed from that list).",
+        );
+      }
+    }
+    const mcpServers = global
+      ? {
+          ...(await this.undeclaredGlobalServers({
+            filePath: join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
+            declaredNames: new Set(Object.keys(declared)),
+            importedOffNames,
+            preserveUnowned,
+            logger,
+          })),
+          ...generated,
+        }
+      : generated;
 
     return new CodebuffMcp({
       outputRoot,
@@ -286,10 +385,81 @@ export class CodebuffMcp extends ToolMcp {
     });
   }
 
+  /**
+   * The servers `~/.agents/mcp.json` already lists that the sources do not
+   * declare, to keep under `preserveUnownedMcpServers`. Freebuff's `/import`
+   * adds servers there (their secrets as keychain markers, their names on the
+   * off list), so without the option each such server about to be dropped is
+   * named in a warning and nothing is kept. A declared server is never kept,
+   * even one skipped on conversion.
+   */
+  private static async undeclaredGlobalServers({
+    filePath,
+    declaredNames,
+    importedOffNames,
+    preserveUnowned,
+    logger,
+  }: {
+    filePath: string;
+    declaredNames: ReadonlySet<string>;
+    importedOffNames: ReadonlySet<string>;
+    preserveUnowned: boolean;
+    logger?: Logger;
+  }): Promise<Record<string, unknown>> {
+    const content = await readFileContentOrNull(filePath);
+    if (content === null) {
+      return {};
+    }
+    let existing: unknown;
+    try {
+      existing = JSON.parse(content);
+    } catch (error) {
+      if (preserveUnowned) {
+        throw new Error(
+          `Failed to parse existing Codebuff MCP config at ${filePath}: ${formatError(error)}`,
+          { cause: error },
+        );
+      }
+      return {};
+    }
+    const existingServers =
+      isRecord(existing) && isRecord(existing.mcpServers)
+        ? omitPrototypePollutionKeys(existing.mcpServers)
+        : {};
+    const undeclared = Object.entries(existingServers).filter(([name]) => !declaredNames.has(name));
+    if (preserveUnowned) {
+      return Object.fromEntries(undeclared);
+    }
+    for (const [name, server] of undeclared) {
+      if (isFreebuffImportedServer({ name, server, importedOffNames })) {
+        logger?.warn(
+          `${TOOL_NAME} MCP: removing server ${quoteValueForWarning(name)} that Freebuff's /import added to ${filePath}; ` +
+            'set "preserveUnownedMcpServers": true in rulesync.jsonc to keep servers the sources do not declare.',
+        );
+      }
+    }
+    return {};
+  }
+
   toRulesyncMcp(): RulesyncMcp {
     const servers = isRecord(this.json.mcpServers) ? this.json.mcpServers : {};
     const mcpServers = Object.fromEntries(
-      Object.entries(servers).map(([name, server]) => [name, toRulesyncServer(server)]),
+      Object.entries(servers)
+        .filter(([name, server]) => {
+          // A server Freebuff's `/import` added is the user's to switch on in
+          // Freebuff, and its keychain marker means nothing to other tools.
+          if (
+            !isFreebuffImportedServer({ name, server, importedOffNames: this.importedOffNames })
+          ) {
+            return true;
+          }
+          this.logger?.warn(
+            `${TOOL_NAME} MCP: skipping server ${quoteValueForWarning(name)} on import; ` +
+              "Freebuff's /import added it (keychain-stored secret or not switched on yet).",
+          );
+          return false;
+        })
+        .map(([name, server]) => [name, toRulesyncServer(server)]),
     );
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),

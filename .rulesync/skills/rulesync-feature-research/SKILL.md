@@ -31,6 +31,7 @@ surface, and the local rulesync implementation.
 | `kilo`                    | `references/kilo.md`                                                  |
 | `kiro`                    | `references/kiro.md`                                                  |
 | `opencode`                | `references/opencode.md`                                              |
+| `openhands`               | `references/openhands.md`                                             |
 | `pi`                      | `references/pi.md`                                                    |
 | `qwencode`                | `references/qwencode.md`                                              |
 | `replit`                  | `references/replit.md`                                                |

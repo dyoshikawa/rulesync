@@ -84,6 +84,7 @@ import { KiroCliSkill } from "./kiro-cli-skill.js";
 import { KiroIdeSkill } from "./kiro-ide-skill.js";
 import { KiroSkill } from "./kiro-skill.js";
 import { LettacodeSkill } from "./lettacode-skill.js";
+import { MakiSkill } from "./maki-skill.js";
 import { MimocodeSkill } from "./mimocode-skill.js";
 import { MusecodeSkill } from "./musecode-skill.js";
 import { OmpSkill } from "./omp-skill.js";
@@ -654,6 +655,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     "kiro-ide",
     {
       class: KiroIdeSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "maki",
+    {
+      // `.maki/skills/<name>/SKILL.md` (project) and
+      // `~/.config/maki/skills/<name>/SKILL.md` (user).
+      // https://maki.sh/docs/skills/
+      class: MakiSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],

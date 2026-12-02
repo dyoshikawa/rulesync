@@ -91,7 +91,7 @@ describe("OpenCodeSubagent", () => {
     }) as OpenCodeSubagent;
 
     expect(toolSubagent).toBeInstanceOf(OpenCodeSubagent);
-    // No `name`: OpenCode V2 reads frontmatter carrying it as a V1 agent.
+    // No `name`: the file name already gives OpenCode the same agent ID.
     expect(toolSubagent.getFrontmatter()).toEqual({
       description: "Writes documentation",
       model: "model-x",
@@ -170,6 +170,75 @@ describe("OpenCodeSubagent", () => {
       { action: "shell", resource: "*", effect: "allow" },
       { action: "edit", resource: "*", effect: "allow" },
     ]);
+  });
+
+  it("writes the canonical name only when it differs from the path-derived agent ID", () => {
+    const build = ({ relativeFilePath, name }: { relativeFilePath: string; name: string }) =>
+      OpenCodeSubagent.fromRulesyncSubagent({
+        rulesyncSubagent: new RulesyncSubagent({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+          relativeFilePath,
+          frontmatter: {
+            targets: ["*"],
+            name,
+            description: "Reviews code",
+            // A V1 `name` in the tool section is never written: the canonical name wins.
+            opencode: { name: "ignored", permissions: [] },
+          },
+          body: "Review",
+          validate: false,
+        }),
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      }) as OpenCodeSubagent;
+
+    const renamed = build({ relativeFilePath: "code-review.md", name: "reviewer" });
+    expect(renamed.getFrontmatter()).toEqual({
+      name: "reviewer",
+      description: "Reviews code",
+      mode: "subagent",
+      permissions: [],
+    });
+    expect(renamed.getFileContent()).toContain("\nname: reviewer\n");
+
+    expect(
+      build({ relativeFilePath: "reviewer.md", name: "reviewer" }).getFrontmatter().name,
+    ).toBeUndefined();
+    // OpenCode derives `team/reviewer` from a nested file, so `reviewer` needs `name`.
+    expect(
+      build({
+        relativeFilePath: join("team", "reviewer.md"),
+        name: "team/reviewer",
+      }).getFrontmatter().name,
+    ).toBeUndefined();
+    expect(
+      build({ relativeFilePath: join("team", "reviewer.md"), name: "reviewer" }).getFrontmatter()
+        .name,
+    ).toBe("reviewer");
+  });
+
+  it("keeps a V2 agent name that differs from the file name through a round trip", async () => {
+    const dirPath = join(testDir, ".opencode", "agents");
+    await writeFileContent(
+      join(dirPath, "code-review.md"),
+      "---\ndescription: Reviews code\nmode: subagent\nname: reviewer\n---\nReview\n",
+    );
+
+    const imported = await OpenCodeSubagent.fromFile({
+      outputRoot: testDir,
+      relativeFilePath: "code-review.md",
+    });
+    const rulesyncSubagent = imported.toRulesyncSubagent();
+    expect(rulesyncSubagent.getFrontmatter().name).toBe("reviewer");
+    expect(rulesyncSubagent.getFrontmatter().opencode).toEqual({ mode: "subagent" });
+
+    const regenerated = OpenCodeSubagent.fromRulesyncSubagent({
+      rulesyncSubagent,
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+    });
+    expect(regenerated.getFileContent()).toBe(imported.getFileContent());
   });
 
   it("should write V1 agent fields in the V2 spelling", () => {

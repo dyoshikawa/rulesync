@@ -6,6 +6,7 @@ import { load } from "js-yaml";
 import * as smolToml from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
 
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_MCP_LEGACY_RELATIVE_FILE_PATH,
@@ -92,6 +93,7 @@ const mcpGenerateTargets = [
   { target: "zcode", outputPath: join(".zcode", "config.json") },
   { target: "zero", outputPath: join(".zero", "config.json") },
   { target: "deepcode", outputPath: "deepcode_config.json" },
+  { target: "maki", outputPath: join(".maki", "mcp.toml") },
 ] as const;
 
 describe("E2E: mcp", () => {
@@ -1163,6 +1165,13 @@ describe("E2E: mcp (import)", () => {
         2,
       ),
     },
+    // Maki keeps servers in `[mcp.<name>]` TOML tables with a single
+    // `command` array.
+    {
+      target: "maki",
+      sourcePath: join(".maki", "mcp.toml"),
+      sourceContent: ["[mcp.test-server]", 'command = ["echo", "hello"]'].join("\n"),
+    },
   ])("should import $target mcp", async ({ target, sourcePath, sourceContent }) => {
     const testDir = getTestDir();
 
@@ -1352,6 +1361,7 @@ const mcpGlobalTargets = [
   { target: "zero", outputPath: join(zeroGlobalConfigDir(), "config.json") },
   { target: "dsh", outputPath: join(".dsh", "cordis.patch.yml") },
   { target: "deepcode", outputPath: join(".deepcode", "deepcode_config.json") },
+  { target: "maki", outputPath: join(makiGlobalConfigDir(), "mcp.toml") },
 ] as const;
 
 describe("E2E: mcp (global mode)", () => {
@@ -1429,6 +1439,58 @@ describe("E2E: mcp (global mode)", () => {
     await run({ deleteFiles: true });
     await run({ deleteFiles: true });
     expect(await readFileContent(configTomlPath)).toBe(first);
+  });
+
+  it("should keep Codebuff MCP servers added by Freebuff's /import with preserveUnownedMcpServers (global)", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const mcpJsonPath = join(homeDir, ".agents", "mcp.json");
+    const importedServer = {
+      type: "stdio",
+      command: "npx",
+      env: { TOKEN: "freebuff-keychain:0b5c7c1e-1111-4222-8333-944455556666" },
+    };
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedMcpServers: true }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { context7: { command: "npx", args: ["context7"] } } }),
+    );
+    await writeFileContent(
+      mcpJsonPath,
+      JSON.stringify({ mcpServers: { "imported-x": importedServer } }),
+    );
+
+    const run = (options: { deleteFiles?: boolean; check?: boolean } = {}) =>
+      runGenerate({
+        target: "codebuff",
+        features: "mcp",
+        global: true,
+        ...options,
+        // Overrides the runner's `NODE_ENV=test`, which silences the CLI output.
+        env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+      });
+
+    await run();
+    const first = await readFileContent(mcpJsonPath);
+    expect(JSON.parse(first)).toEqual({
+      mcpServers: {
+        "imported-x": importedServer,
+        context7: { type: "stdio", command: "npx", args: ["context7"] },
+      },
+    });
+
+    const { stdout } = await run({ check: true });
+    expect(stdout).toContain("All files are up to date.");
+
+    await run();
+    expect(await readFileContent(mcpJsonPath)).toBe(first);
+    await run({ deleteFiles: true });
+    await run({ deleteFiles: true });
+    expect(await readFileContent(mcpJsonPath)).toBe(first);
   });
 
   it("should generate and import the Kimi Code global MCP [mcp] defaults", async () => {
