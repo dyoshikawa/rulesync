@@ -1257,7 +1257,10 @@ const TaktPermissionsOverrideSchema = z.looseObject({
  *   confirmation).
  * - `dangerouslyAllowAll` — `amp.dangerouslyAllowAll` (disable all confirmation).
  * Kept `looseObject` (verbatim passthrough). Both project and global scope are
- * supported.
+ * supported, except that `mcpPermissions` and `dangerouslyAllowAll` are written
+ * only in global mode: Amp ignores both in workspace settings
+ * (https://ampcode.com/docs/cli/settings), so project mode skips them with a
+ * warning.
  *
  * @example
  * { "dangerouslyAllowAll": false, "guardedFiles": { "allowlist": ["docs/**"] },
