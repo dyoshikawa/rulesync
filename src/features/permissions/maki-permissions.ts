@@ -665,6 +665,35 @@ function applyWriteToolsDenyAll({
 }
 
 /**
+ * Write a table the canonical config declares. A generated table with content
+ * replaces the existing one. One that comes out empty (its rules are all
+ * ones Maki cannot write, such as a project catch-all allow) keeps only the
+ * existing `deny` list, so no allow or default from an earlier generate
+ * survives while a deny the user wrote is not lost; with no deny left, the
+ * table is removed.
+ */
+function setOwnedTable({
+  container,
+  key,
+  table,
+}: {
+  container: Record<string, unknown>;
+  key: string;
+  table: Record<string, unknown>;
+}): void {
+  if (Object.keys(table).length > 0) {
+    container[key] = table;
+    return;
+  }
+  const existing = container[key];
+  if (isRecord(existing) && isStringArray(existing.deny) && existing.deny.length > 0) {
+    container[key] = { deny: existing.deny };
+  } else {
+    delete container[key];
+  }
+}
+
+/**
  * Merge all-tools rules into a `[bash]` table the canonical config does not
  * declare: the denies are appended (other entries and keys are kept), and an
  * allow default is switched to prompt when an all-tools ask covers commands.
@@ -785,20 +814,15 @@ export class MakiPermissions extends ToolPermissions {
         document.default = topLevelDefault;
       }
     }
-    // A table that would come out empty is left as it is, so the user's own
-    // entries survive a category whose rules Maki cannot write (such as a
-    // project catch-all allow).
     for (const [key, section] of sections) {
-      const table = toTomlSection(section);
-      if (Object.keys(table).length > 0) document[key] = table;
+      setOwnedTable({ container: document, key, table: toTomlSection(section) });
     }
     if (mcpServers.size > 0) {
       const mcp: Record<string, unknown> = isRecord(document[MAKI_MCP_SECTION_KEY])
         ? { ...document[MAKI_MCP_SECTION_KEY] }
         : {};
       for (const [server, section] of mcpServers) {
-        const table = toTomlSection(section);
-        if (Object.keys(table).length > 0) mcp[server] = table;
+        setOwnedTable({ container: mcp, key: server, table: toTomlSection(section) });
       }
       if (Object.keys(mcp).length > 0) {
         document[MAKI_MCP_SECTION_KEY] = mcp;

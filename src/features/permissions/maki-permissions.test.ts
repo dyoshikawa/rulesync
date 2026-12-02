@@ -354,6 +354,60 @@ describe("MakiPermissions", () => {
     });
   });
 
+  it.each([
+    {
+      name: "a bash allow turned into an ask",
+      before: { bash: { "git push *": "allow" } },
+      after: { bash: { "git push *": "ask" } },
+    },
+    {
+      name: "an MCP tool allow turned into an ask",
+      before: { mcp__srv__x: { "*": "allow" } },
+      after: { mcp__srv__x: { "*": "ask" } },
+    },
+    {
+      name: "a webfetch allow turned into an ask",
+      before: { webfetch: { "evil.com": "allow" } },
+      after: { webfetch: { "evil.com": "ask" } },
+    },
+    {
+      name: "a bash category emptied",
+      before: { bash: { "git *": "allow" } },
+      after: { bash: {} },
+    },
+  ])("should not keep a stale allow after $name", async ({ before, after }) => {
+    const filePath = join(testDir, ".maki", "permissions.toml");
+    const generate = async (permission: Record<string, unknown>) => {
+      const generated = await MakiPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissionsFrom({ permission }),
+      });
+      await writeFileContent(filePath, generated.getFileContent());
+      return generated.getFileContent();
+    };
+    await generate(before);
+    const first = await generate(after);
+    const second = await generate(after);
+    expect(second).toBe(first);
+    expect(smolToml.parse(second)).toEqual({});
+  });
+
+  it("should keep only the user's deny list of a declared table that comes out empty", async () => {
+    await writeFileContent(
+      join(testDir, ".maki", "permissions.toml"),
+      '[mcp.srv]\ndefault = "allow"\nallow = ["y"]\ndeny = ["x"]\n',
+    );
+    const permissions = await MakiPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: { "mcp__srv__*": { "*": "allow" } },
+      }),
+    });
+    expect(smolToml.parse(permissions.getFileContent())).toEqual({
+      mcp: { srv: { deny: ["x"] } },
+    });
+  });
+
   it("should not let a top-level or server allow approve an MCP tool with argument-specific restrictions", async () => {
     const topLevel = await MakiPermissions.fromRulesyncPermissions({
       outputRoot: testDir,
