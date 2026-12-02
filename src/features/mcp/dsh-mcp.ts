@@ -205,20 +205,45 @@ function hasOnlyInsertKey(entry: Record<string, unknown>): boolean {
 /**
  * Keep the row-level `inject` of the row being replaced: rows are rewritten
  * whole, but `inject` (the services the plugin waits for) is the user's
- * deployment wiring, not part of the server definition. A list gains the
- * credentials service when the new row needs it; any other form is kept as is.
+ * deployment wiring, not part of the server definition. When the new row needs
+ * the credentials service, a list gains `credentials` and a plain object map
+ * gains `credentials: {}`; any other form (such as a `!!js` expression) is
+ * kept as is, with a warning that it may not inject credentials.
+ *
+ * A `credentials` entry added here is never removed later, even when the row
+ * stops needing it: once written it cannot be told apart from one the user
+ * added by hand.
  */
-function withExistingInject(existing: Record<string, unknown>, replacement: DshMcpRow): DshMcpRow {
+function withExistingInject({
+  existing,
+  replacement,
+  logger,
+}: {
+  existing: Record<string, unknown>;
+  replacement: DshMcpRow;
+  logger?: Logger;
+}): DshMcpRow {
   const existingInject = existing.inject;
   if (existingInject === undefined) return replacement;
   const { inject: required, config, ...head } = replacement;
   let inject: unknown = existingInject;
-  if (
-    Array.isArray(required) &&
-    Array.isArray(existingInject) &&
-    !existingInject.includes(DSH_CREDENTIALS_SERVICE)
-  ) {
-    inject = [...existingInject, DSH_CREDENTIALS_SERVICE];
+  if (required !== undefined) {
+    if (Array.isArray(existingInject)) {
+      if (!existingInject.includes(DSH_CREDENTIALS_SERVICE)) {
+        inject = [...existingInject, DSH_CREDENTIALS_SERVICE];
+      }
+    } else if (isPlainObject(existingInject)) {
+      if (!Object.hasOwn(existingInject, DSH_CREDENTIALS_SERVICE)) {
+        inject = { ...existingInject, [DSH_CREDENTIALS_SERVICE]: {} };
+      }
+    } else {
+      warnWithFallback(
+        logger,
+        `DeepSeek Harness MCP server ${quoteValueForWarning(config.serverName)}: keeping the ` +
+          `existing row's inject, which is neither a list nor a map, so it may not inject the ` +
+          `credentials service its OAuth or credential templates need.`,
+      );
+    }
   }
   return { ...head, inject, config };
 }
@@ -233,7 +258,7 @@ function withExistingInject(existing: Record<string, unknown>, replacement: DshM
  * only if `insert` was its sole key. New servers are appended to the first
  * plain top-level `insert` entry, or to a new one at the end of the file.
  */
-function replaceMcpClientRows(entries: unknown[], rows: DshMcpRow[]): unknown[] {
+function replaceMcpClientRows(entries: unknown[], rows: DshMcpRow[], logger?: Logger): unknown[] {
   const pending = new Map(rows.map((row) => [row.config.serverName, row]));
   const result: unknown[] = [];
   for (const entry of entries) {
@@ -254,7 +279,7 @@ function replaceMcpClientRows(entries: unknown[], rows: DshMcpRow[]): unknown[] 
       const serverName = getRowServerName(row);
       const replacement = serverName === undefined ? undefined : pending.get(serverName);
       if (serverName !== undefined && replacement !== undefined) {
-        insert.push(withExistingInject(row, replacement));
+        insert.push(withExistingInject({ existing: row, replacement, logger }));
         pending.delete(serverName);
       }
     }
@@ -416,6 +441,14 @@ function resolveDshOauth({
     (typeof oauth.clientId !== "string" || !/\S/.test(oauth.clientId))
   ) {
     return drop("as its clientId must be a non-blank string");
+  }
+  if (oauth.scope !== undefined && typeof oauth.scope !== "string") {
+    return drop("as its scope must be a string");
+  }
+  for (const field of ["requestTimeoutMs", "authorizationTimeoutMs"] as const) {
+    if (oauth[field] !== undefined && !isTimerDelay(oauth[field])) {
+      return drop(`as its ${field} must be a number from 1 to ${DSH_MAX_TIMER_DELAY_MS}`);
+    }
   }
   if (config.transport !== "streamable-http") {
     return drop("as dsh supports OAuth only on Streamable HTTP servers");
@@ -718,7 +751,7 @@ export class DshMcp extends ToolMcp {
       fileContent:
         !hasMcpRows && rows.length === 0 && existingContent !== ""
           ? existingContent
-          : stringifyCordisPatchList(replaceMcpClientRows(entries, rows)),
+          : stringifyCordisPatchList(replaceMcpClientRows(entries, rows, logger)),
       validate,
       global,
     });

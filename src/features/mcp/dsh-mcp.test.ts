@@ -624,6 +624,16 @@ describe("DshMcp", () => {
         url: "https://example.com/b",
         dshOauth: { credentialKey: "mcp-client/client", clientId: " " },
       },
+      scoped: {
+        type: "http",
+        url: "https://example.com/c",
+        dshOauth: { credentialKey: "mcp-client/scoped", scope: ["read"] },
+      },
+      timed: {
+        type: "http",
+        url: "https://example.com/d",
+        dshOauth: { credentialKey: "mcp-client/timed", authorizationTimeoutMs: 0 },
+      },
     });
     const logger = createMockLogger();
 
@@ -660,8 +670,26 @@ describe("DshMcp", () => {
           url: "https://example.com/b",
         },
       },
+      {
+        id: "mcp-scoped",
+        name: "@deepseek-ai/dsh-mcp-client",
+        config: {
+          serverName: "scoped",
+          transport: "streamable-http",
+          url: "https://example.com/c",
+        },
+      },
+      {
+        id: "mcp-timed",
+        name: "@deepseek-ai/dsh-mcp-client",
+        config: {
+          serverName: "timed",
+          transport: "streamable-http",
+          url: "https://example.com/d",
+        },
+      },
     ]);
-    expect(logger.warn).toHaveBeenCalledTimes(8);
+    expect(logger.warn).toHaveBeenCalledTimes(10);
     for (const fragment of [
       'startupTimeoutMs "20000"',
       "closeTimeoutMs 0",
@@ -671,6 +699,8 @@ describe("DshMcp", () => {
       "reconnect false",
       'credentialKey must be a string starting with "mcp-client/"',
       "clientId must be a non-blank string",
+      "scope must be a string",
+      "authorizationTimeoutMs must be a number from 1 to 2147483647",
     ]) {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(fragment));
     }
@@ -735,6 +765,47 @@ describe("DshMcp", () => {
       ]);
       await writeFileContent(join(testDir, ...PATCH_PATH), generated.getFileContent());
     }
+  });
+
+  it("adds credentials to an object-form inject and warns about any other form", async () => {
+    await writeFileContent(
+      join(testDir, ...PATCH_PATH),
+      [
+        "- insert:",
+        "    - id: mcp-mapped",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      inject: { logger: { required: true } }",
+        "      config: { serverName: mapped, transport: streamable-http, url: https://x/a }",
+        "    - id: mcp-dynamic",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      inject: !!js process.env.INJECT",
+        "      config: { serverName: dynamic, transport: streamable-http, url: https://x/b }",
+      ].join("\n"),
+    );
+    const rulesyncMcp = createRulesyncMcp(testDir, {
+      mapped: { type: "http", url: "https://x/a", dshOauth: { credentialKey: "mcp-client/a" } },
+      dynamic: { type: "http", url: "https://x/b", dshOauth: { credentialKey: "mcp-client/b" } },
+    });
+    const logger = createMockLogger();
+
+    const generated = await DshMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp,
+      global: true,
+      logger,
+    });
+
+    expect(generated.getFileContent()).toContain(
+      [
+        "      inject:",
+        "        logger:",
+        "          required: true",
+        "        credentials: {}",
+      ].join("\n"),
+    );
+    expect(generated.getFileContent()).toContain("      inject: !!js process.env.INJECT");
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"dynamic"'));
   });
 
   it("imports the newer dsh-only keys and oauth into the dsh block and regenerates them stably", async () => {
