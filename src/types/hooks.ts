@@ -931,6 +931,30 @@ export const CODEBUDDY_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invert
   CANONICAL_TO_CODEBUDDY_EVENT_NAMES,
 );
 
+/**
+ * Map canonical camelCase event names to Codebuff (Freebuff) PascalCase.
+ *
+ * Freebuff Desktop reads the user hooks file `~/.agents/hooks.json` in Claude
+ * Code's shape. It parses `PreToolUse`, `PostToolUse`, `SessionStart`,
+ * `UserPromptSubmit` and `Stop`, but runs only `PreToolUse` and
+ * `PostToolUse` (`RUNNABLE_HOOK_EVENTS`); the others are read and ignored, so
+ * only the two runnable events are emitted.
+ * @see https://github.com/CodebuffAI/freebuff/blob/9cd8afdd0c21c74e639250d0299247435e314eba/common/src/desktop-cloud/hooks.ts
+ */
+export const CANONICAL_TO_CODEBUFF_EVENT_NAMES: Record<string, string> = {
+  preToolUse: "PreToolUse",
+  postToolUse: "PostToolUse",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/** Hook events Freebuff Desktop runs from `~/.agents/hooks.json`. */
+export const CODEBUFF_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_CODEBUFF_EVENT_NAMES,
+);
+
+export const CODEBUFF_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
+  CANONICAL_TO_CODEBUFF_EVENT_NAMES,
+);
+
 export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
   sessionEnd: "SessionEnd",
@@ -959,6 +983,11 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   permissionDenied: "PermissionDenied",
   teammateIdle: "TeammateIdle",
   setup: "Setup",
+  // Added in Qoder CLI 1.1.98. Both fire only on an explicit session model
+  // change; the matcher is the destination model. Unlike Claude Code's,
+  // Qoder's `PreModelSwitch` is notification-only and cannot block the switch.
+  preModelSwitch: "PreModelSwitch",
+  postModelSwitch: "PostModelSwitch",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
@@ -968,7 +997,7 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
  * `<project>/.qoder/settings.json` and `<project>/.qoder/settings.local.json`
  * in the Claude-Code-shaped layout: PascalCase event names, a `matcher` per
  * group, and `command` / `http` / `prompt` / `agent` handlers with a `timeout`
- * in seconds. These are the 27 documented events; Claude Code's
+ * in seconds. These are the 29 documented events; Claude Code's
  * `MessageDisplay`, `UserPromptExpansion`, `PostToolBatch` and `DirectoryAdded`
  * have no Qoder counterpart.
  *

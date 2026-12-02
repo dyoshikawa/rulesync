@@ -1806,9 +1806,10 @@ export function isSafeEnvEntry(entry: { key: string; value: unknown }): boolean 
  * Control characters cannot ride from an existing tool config into a canonical
  * field the schema guards with `safeString`, or the next generate fails
  * validation on a file this import itself wrote — and the hooks feature is
- * skipped wholesale when that read fails.
+ * skipped wholesale when that read fails. Exported for the adapters that read
+ * `args` outside the shared converter (Qwen Code) so they apply the same rule.
  */
-function isSafeStringArray(value: unknown): value is string[] {
+export function isSafeStringArray(value: unknown): value is string[] {
   return (
     isStringArray(value) &&
     value.every((entry) => !CONTROL_CHARS.some((char) => entry.includes(char)))
