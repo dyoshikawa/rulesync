@@ -3554,4 +3554,143 @@ describe("VibePermissions", () => {
     expect(reported[0]).toContain("read_*");
     expect(reported[0]).not.toContain("shell_*");
   });
+
+  describe("allowlist_extra (Vibe v3.2.0+)", () => {
+    const generate = async ({
+      json,
+      existing,
+      logger = createMockLogger(),
+    }: {
+      json: Record<string, unknown>;
+      existing?: string;
+      logger?: ReturnType<typeof createMockLogger>;
+    }): Promise<{ content: string; parsed: any }> => {
+      if (existing !== undefined) {
+        await ensureDir(join(testDir, ".vibe"));
+        await writeFileContent(join(testDir, ".vibe", "config.toml"), existing);
+      }
+      const vibePermissions = await VibePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify(json),
+        }),
+        logger,
+      });
+      const content = vibePermissions.getFileContent();
+      return { content, parsed: smolToml.parse(content) as any };
+    };
+
+    const importFile = (fileContent: string): any =>
+      JSON.parse(
+        new VibePermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".vibe",
+          relativeFilePath: "config.toml",
+          fileContent,
+        })
+          .toRulesyncPermissions()
+          .getFileContent(),
+      );
+
+    it("keeps writing allowlist by default", async () => {
+      const { parsed } = await generate({
+        json: { permission: { bash: { "npm test": "allow", "rm -rf *": "deny" } } },
+      });
+
+      for (const shell of ["bash", "git_bash", "powershell"]) {
+        expect(parsed.tools[shell].allowlist).toEqual(["npm test"]);
+        expect(parsed.tools[shell].allowlist_extra).toBeUndefined();
+        expect(parsed.tools[shell].denylist).toEqual(["rm -rf *"]);
+      }
+    });
+
+    it("writes allow rules to allowlist_extra on every shell in extend mode, stably", async () => {
+      const json = {
+        permission: { bash: { "npm test": "allow", "rm -rf *": "deny" } },
+        vibe: { allowlist_mode: "extend" },
+      };
+      const first = await generate({ json });
+
+      for (const shell of ["bash", "git_bash", "powershell"]) {
+        expect(first.parsed.tools[shell].allowlist_extra).toEqual(["npm test"]);
+        expect(first.parsed.tools[shell].allowlist).toBeUndefined();
+        expect(first.parsed.tools[shell].denylist).toEqual(["rm -rf *"]);
+      }
+
+      const second = await generate({ json, existing: first.content });
+      expect(second.content).toBe(first.content);
+    });
+
+    it("folds an on-disk allowlist into allowlist_extra in extend mode and warns", async () => {
+      const logger = createMockLogger();
+      const { parsed } = await generate({
+        json: { permission: { read: { "*": "ask" } }, vibe: { allowlist_mode: "extend" } },
+        existing: [
+          "[tools.read_file]",
+          'allowlist = ["docs/*"]',
+          'allowlist_extra = ["src/*"]',
+        ].join("\n"),
+        logger,
+      });
+
+      expect(parsed.tools.read_file.allowlist).toBeUndefined();
+      expect(parsed.tools.read_file.allowlist_extra).toEqual(["docs/*", "src/*"]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "Moved the 'allowlist' of [tools.read_file] into 'allowlist_extra'",
+        ),
+      );
+    });
+
+    it("preserves an on-disk allowlist_extra in replace mode without copying it into allowlist", async () => {
+      const existing = ["[tools.bash]", 'allowlist_extra = ["make lint"]'].join("\n");
+      const json = { permission: { bash: { "make lint": "allow", "npm test": "allow" } } };
+      const first = await generate({ json, existing });
+
+      expect(first.parsed.tools.bash.allowlist_extra).toEqual(["make lint"]);
+      expect(first.parsed.tools.bash.allowlist).toEqual(["npm test"]);
+
+      const second = await generate({ json, existing: first.content });
+      expect(second.content).toBe(first.content);
+    });
+
+    it("retires an allowlist_extra entry a canonical deny now covers", async () => {
+      const { parsed } = await generate({
+        json: { permission: { bash: { "rm -rf *": "deny" } } },
+        existing: ["[tools.bash]", 'allowlist_extra = ["make lint", "rm -rf *"]'].join("\n"),
+      });
+
+      expect(parsed.tools.bash.allowlist_extra).toEqual(["make lint"]);
+      expect(parsed.tools.bash.denylist).toEqual(["rm -rf *"]);
+    });
+
+    it("imports allowlist_extra as allow rules and the extend mode, and round-trips", async () => {
+      const fileContent = [
+        "[tools.bash]",
+        'allowlist_extra = ["make lint"]',
+        'denylist = ["rm -rf *"]',
+      ].join("\n");
+      const imported = importFile(fileContent);
+
+      expect(imported.permission.bash).toEqual({ "make lint": "allow", "rm -rf *": "deny" });
+      expect(imported.vibe).toEqual({ allowlist_mode: "extend" });
+
+      // Regenerated from scratch, the imported config writes the same key back.
+      const { parsed } = await generate({ json: imported });
+      expect(parsed.tools.bash.allowlist_extra).toEqual(["make lint"]);
+      expect(parsed.tools.bash.allowlist).toBeUndefined();
+    });
+
+    it("does not import the extend mode when the file also uses allowlist", () => {
+      const imported = importFile(
+        ["[tools.bash]", 'allowlist = ["npm test"]', 'allowlist_extra = ["make lint"]'].join("\n"),
+      );
+
+      expect(imported.permission.bash).toEqual({ "npm test": "allow", "make lint": "allow" });
+      expect(imported.vibe).toBeUndefined();
+    });
+  });
 });
