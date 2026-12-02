@@ -122,7 +122,10 @@ function isOutputStyleFrontmatter(block: string): boolean {
  * holds a nested list or map; those lines are skipped and the key is kept as
  * a non-scalar value (so `keep-coding-instructions` resolves to `false`, as
  * upstream). Every other line, indented or not, is read as `key: value`.
- * Only the keys an output style reads are kept.
+ * Only the keys an output style reads are kept. Not reproduced: upstream
+ * ends a `  - ` list at the first line that is not a list item and reads an
+ * indented line after it as `key: value`; here the whole indented run is
+ * skipped.
  * @see https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/utils/yaml-parser.ts
  */
 function parseOutputStyleFrontmatterLeniently(block: string): Record<string, unknown> {
@@ -151,8 +154,14 @@ function parseOutputStyleFrontmatterLeniently(block: string): Record<string, unk
       }
       continue;
     }
+    if (!OUTPUT_STYLE_FRONTMATTER_KEYS.has(key)) {
+      continue;
+    }
+    // A later `null` clears an earlier value, as upstream strips nulls last.
     const value = parseLenientFrontmatterValue(raw);
-    if (OUTPUT_STYLE_FRONTMATTER_KEYS.has(key) && value !== null) {
+    if (value === null) {
+      delete frontmatter[key];
+    } else {
       frontmatter[key] = value;
     }
   }
@@ -201,10 +210,11 @@ function warnInvalidKeepCodingInstructions({
   filePath: string;
   value: unknown;
 }): void {
-  const shown = stripControlCharacters(JSON.stringify(value) ?? String(value));
+  const shown = Array.from(stripControlCharacters(JSON.stringify(value) ?? String(value)));
+  const truncated = shown.length > 80 ? `${shown.slice(0, 80).join("")}…` : shown.join("");
   warnWithFallback(
     undefined,
-    `Qwen Code output style ${stripControlCharacters(filePath)}: keep-coding-instructions value ${shown.length > 80 ? `${shown.slice(0, 80)}…` : shown} is not true or false; importing it as false, as Qwen Code treats it.`,
+    `Qwen Code output style ${stripControlCharacters(filePath)}: keep-coding-instructions value ${truncated} is not true or false; importing it as false, as Qwen Code treats it.`,
   );
 }
 
