@@ -453,6 +453,90 @@ describe("QwencodeHooks", () => {
       expect(hook.once).toBeUndefined();
     });
 
+    it.each([{ global: false }, { global: true }])(
+      "should emit exec-form args on a command hook and round-trip them (global: $global)",
+      async ({ global }) => {
+        const execFormHook = {
+          type: "command",
+          matcher: "Bash",
+          command: "node",
+          args: ["${QWEN_PROJECT_DIR}/.qwen/hooks/guard.js", "--mode=strict", "it's `x` $HOME"],
+          shell: "bash",
+        };
+        const rulesyncHooks = new RulesyncHooks(
+          createMockAiFileParams({
+            fileContent: JSON.stringify({
+              hooks: {
+                preToolUse: [execFormHook, { type: "command", command: "node", args: [] }],
+              },
+            }),
+          }),
+        );
+
+        const qwencodeHooks = await QwencodeHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks,
+          validate: true,
+          global,
+        });
+
+        expect(qwencodeHooks.getRelativeDirPath()).toBe(".qwen");
+        const parsed = JSON.parse(qwencodeHooks.getFileContent());
+        // `command` stays the bare executable and each argument is written as
+        // is; an empty list still selects the exec form, so it is kept too.
+        expect(parsed.hooks.PreToolUse).toEqual([
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "command",
+                command: "node",
+                args: [
+                  "${QWEN_PROJECT_DIR}/.qwen/hooks/guard.js",
+                  "--mode=strict",
+                  "it's `x` $HOME",
+                ],
+                shell: "bash",
+              },
+            ],
+          },
+          { hooks: [{ type: "command", command: "node", args: [] }] },
+        ]);
+
+        const imported = qwencodeHooks.toRulesyncHooks().getJson();
+        expect(imported.hooks.preToolUse).toEqual([
+          execFormHook,
+          { type: "command", command: "node", args: [] },
+        ]);
+      },
+    );
+
+    it("should not emit args onto non-command hooks", async () => {
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              preToolUse: [
+                { type: "http", url: "https://example.com/hook", args: ["x"] },
+                { type: "prompt", prompt: "Check $ARGUMENTS", args: ["x"] },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const qwencodeHooks = await QwencodeHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+      });
+
+      const parsed = JSON.parse(qwencodeHooks.getFileContent());
+      const hooks = parsed.hooks.PreToolUse[0].hooks;
+      expect(hooks).toHaveLength(2);
+      expect(hooks.every((hook: Record<string, unknown>) => !("args" in hook))).toBe(true);
+    });
+
     it("should emit http-only per-hook fields (headers/allowedEnvVars/once/statusMessage)", async () => {
       const rulesyncHooks = new RulesyncHooks(
         createMockAiFileParams({
@@ -1008,6 +1092,83 @@ describe("QwencodeHooks", () => {
         type: "command",
         command: "ls",
       });
+    });
+
+    it("should import exec-form args from a hand-written command hook", () => {
+      const qwencodeHooks = new QwencodeHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              PreToolUse: [
+                {
+                  matcher: "run_shell_command",
+                  hooks: [
+                    {
+                      type: "command",
+                      command: "node",
+                      args: ["${QWEN_PROJECT_DIR}/.qwen/hooks dir/guard.js", "--mode=strict"],
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const parsed = qwencodeHooks.toRulesyncHooks().getJson();
+      expect(parsed.hooks.preToolUse).toEqual([
+        {
+          type: "command",
+          command: "node",
+          args: ["${QWEN_PROJECT_DIR}/.qwen/hooks dir/guard.js", "--mode=strict"],
+          matcher: "run_shell_command",
+        },
+      ]);
+    });
+
+    it("should skip a command hook whose args Qwen Code would not run, keeping the rest of its group", () => {
+      const logger = createMockLogger();
+      const qwencodeHooks = new QwencodeHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              PreToolUse: [
+                {
+                  hooks: [
+                    { type: "command", command: "node", args: "malformed.js" },
+                    { type: "command", command: "node", args: ["ok.js", 1] },
+                    { type: "command", command: "node", args: ["line\nbreak.js"] },
+                    { type: "command", command: "echo kept" },
+                  ],
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const parsed = qwencodeHooks.toRulesyncHooks({ logger }).getJson();
+      expect(parsed.hooks.preToolUse).toEqual([{ type: "command", command: "echo kept" }]);
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"args"'));
+    });
+
+    it("should not import args from a non-command hook", () => {
+      const qwencodeHooks = new QwencodeHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              PreToolUse: [
+                { hooks: [{ type: "http", url: "https://example.com/hook", args: "ignored" }] },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const parsed = qwencodeHooks.toRulesyncHooks().getJson();
+      expect(parsed.hooks.preToolUse).toEqual([{ type: "http", url: "https://example.com/hook" }]);
     });
 
     it("should import command-only per-hook fields (async/env/shell/statusMessage)", () => {

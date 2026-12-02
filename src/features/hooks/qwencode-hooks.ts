@@ -5,6 +5,7 @@ import { z } from "zod/mini";
 import { QWENCODE_DIR, QWENCODE_SETTINGS_FILE_NAME } from "../../constants/qwencode-paths.js";
 import type { HooksConfig } from "../../types/hooks.js";
 import {
+  CONTROL_CHARS,
   QWENCODE_HOOK_EVENTS,
   QWENCODE_TO_CANONICAL_EVENT_NAMES,
   CANONICAL_TO_QWENCODE_EVENT_NAMES,
@@ -80,7 +81,7 @@ function qwencodeCommandTimeoutToCanonicalTimeout(timeout: number | undefined): 
 
 /**
  * Build a single Qwen Code hook object from a canonical hook definition.
- * Command-only fields (`async`/`env`/`shell`) are emitted only on command hooks
+ * Command-only fields (`args`/`async`/`env`/`shell`) are emitted only on command hooks
  * and http-only fields (`headers`/`allowedEnvVars`/`once`) only on http hooks,
  * matching upstream. `statusMessage` applies to both.
  * https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md
@@ -106,6 +107,11 @@ function canonicalDefToQwencodeHook(
       // override.
       prompt: isPrompt ? def.prompt : undefined,
       model: isPrompt ? def.model : undefined,
+      // Exec form (Qwen Code v0.29.2, PR #18818): with `args` present — an
+      // empty list counts — `command` is spawned directly as an executable and
+      // each element reaches it as one argument, with no shell. Commands are
+      // written verbatim for Qwen Code, so `command` needs no rewriting here.
+      args: isCommand ? def.args : undefined,
       // Command-only per-hook fields (Qwen Code PR #2827) — upstream documents
       // these for command hooks only, so gate on the command type explicitly.
       async: isCommand ? def.async : undefined,
@@ -190,6 +196,10 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
 const QwencodeHookEntrySchema = z.looseObject({
   type: z.optional(z.string()),
   command: z.optional(z.string()),
+  // Exec-form argument list (Qwen Code v0.29.2, PR #18818). Read as `unknown`
+  // so a malformed value is handled by `readQwencodeArgs` instead of failing
+  // the whole matcher group.
+  args: z.optional(z.unknown()),
   // Target URL for `http` hooks (the hook POSTs JSON to this URL).
   url: z.optional(z.string()),
   // A numeric string is accepted because Qwen Code honors one; see
@@ -226,18 +236,55 @@ const QwencodeMatcherEntrySchema = z.looseObject({
   sequential: z.optional(z.boolean()),
 });
 
+type QwencodeArgsReadResult =
+  | { readonly invalid: false; readonly args: string[] | undefined }
+  | { readonly invalid: true };
+
+/**
+ * Read a hook's exec-form `args`, which only command hooks carry. Qwen Code
+ * skips a hook whose `args` is not a list of strings rather than falling back
+ * to the shell, so such a hook (or one holding a newline, carriage return or
+ * NUL, which the canonical `safeString` rejects) is reported as invalid:
+ * importing it as a bare shell-form `command` would make it run, with none of
+ * its arguments, on the next generate.
+ */
+function readQwencodeArgs({
+  args,
+  isCommand,
+}: {
+  args: unknown;
+  isCommand: boolean;
+}): QwencodeArgsReadResult {
+  if (!isCommand || args === undefined) return { invalid: false, args: undefined };
+  if (
+    Array.isArray(args) &&
+    args.every(
+      (entry): entry is string =>
+        typeof entry === "string" && !CONTROL_CHARS.some((char) => entry.includes(char)),
+    )
+  ) {
+    return { invalid: false, args: [...args] };
+  }
+  return { invalid: true };
+}
+
 /**
  * Convert a single parsed Qwen Code matcher group into canonical hook definitions.
+ * Returns `undefined` for a hook that must be skipped.
  */
 function qwencodeHookEntryToCanonical({
   hook,
   sequential,
   matcher,
+  eventName,
+  logger,
 }: {
   hook: z.infer<typeof QwencodeHookEntrySchema>;
   sequential: boolean;
   matcher: string | undefined;
-}): HooksConfig["hooks"][string][number] {
+  eventName: string;
+  logger?: Logger;
+}): HooksConfig["hooks"][string][number] | undefined {
   const h = hook;
   // Preserve every documented Qwen Code hook type (`command`, `prompt`,
   // `http`, `function`) instead of collapsing unknown types to `command`.
@@ -251,6 +298,13 @@ function qwencodeHookEntryToCanonical({
   // The canonical schema restricts `shell` to the two values Qwen accepts;
   // drop anything else rather than failing the whole import.
   const shell = h.shell === "bash" || h.shell === "powershell" ? h.shell : undefined;
+  const argsResult = readQwencodeArgs({ args: h.args, isCommand });
+  if (argsResult.invalid) {
+    logger?.warn(
+      `Skipped a Qwen Code command hook on '${eventName}': its "args" is not a list of single-line strings, so Qwen Code does not run it.`,
+    );
+    return undefined;
+  }
   const timeout = readQwencodeTimeout(h.timeout);
   return {
     type: hookType,
@@ -262,6 +316,8 @@ function qwencodeHookEntryToCanonical({
       description: h.description,
       // `statusMessage` applies to both command and http hooks.
       statusMessage: h.statusMessage,
+      // Exec-form argument list (Qwen Code v0.29.2) — command type only.
+      args: argsResult.args,
       // Command-only per-hook fields (Qwen Code PR #2827) — command type only.
       async: isCommand ? h.async : undefined,
       env: isCommand ? h.env : undefined,
@@ -279,23 +335,36 @@ function qwencodeHookEntryToCanonical({
   };
 }
 
-function qwencodeMatcherEntryToCanonical(
-  entry: z.infer<typeof QwencodeMatcherEntrySchema>,
-): HooksConfig["hooks"][string] {
+function qwencodeMatcherEntryToCanonical({
+  entry,
+  eventName,
+  logger,
+}: {
+  entry: z.infer<typeof QwencodeMatcherEntrySchema>;
+  eventName: string;
+  logger?: Logger;
+}): HooksConfig["hooks"][string] {
   const sequential = entry.sequential === true;
   const matcher =
     entry.matcher !== undefined && entry.matcher !== null && entry.matcher !== ""
       ? entry.matcher
       : undefined;
-  return (entry.hooks ?? []).map((hook) =>
-    qwencodeHookEntryToCanonical({ hook, sequential, matcher }),
-  );
+  return (entry.hooks ?? []).flatMap((hook) => {
+    const def = qwencodeHookEntryToCanonical({ hook, sequential, matcher, eventName, logger });
+    return def ? [def] : [];
+  });
 }
 
 /**
  * Extract hooks from Qwen Code settings.json into canonical format.
  */
-function qwencodeHooksToCanonical(qwencodeHooks: unknown): HooksConfig["hooks"] {
+function qwencodeHooksToCanonical({
+  qwencodeHooks,
+  logger,
+}: {
+  qwencodeHooks: unknown;
+  logger?: Logger;
+}): HooksConfig["hooks"] {
   if (qwencodeHooks === null || qwencodeHooks === undefined || typeof qwencodeHooks !== "object") {
     return {};
   }
@@ -309,7 +378,7 @@ function qwencodeHooksToCanonical(qwencodeHooks: unknown): HooksConfig["hooks"] 
     for (const rawEntry of matcherEntries) {
       const parseResult = QwencodeMatcherEntrySchema.safeParse(rawEntry);
       if (!parseResult.success) continue;
-      defs.push(...qwencodeMatcherEntryToCanonical(parseResult.data));
+      defs.push(...qwencodeMatcherEntryToCanonical({ entry: parseResult.data, eventName, logger }));
     }
     if (defs.length > 0) {
       canonical[eventName] = defs;
@@ -387,7 +456,7 @@ export class QwencodeHooks extends ToolHooks {
       displayName: "Qwen Code",
       parse: (fileContent) => JSON.parse(fileContent),
     });
-    const hooks = qwencodeHooksToCanonical(settings.hooks);
+    const hooks = qwencodeHooksToCanonical({ qwencodeHooks: settings.hooks, logger });
     // Preserve the top-level `disableAllHooks` switch under the qwencode namespace.
     const canonical: HooksConfig = buildImportedHooksConfig({
       logger,
