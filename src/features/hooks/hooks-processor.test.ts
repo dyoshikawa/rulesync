@@ -1832,7 +1832,7 @@ describe("toolHooksFactories capability table", () => {
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
         supportedEvents: COPILOT_HOOK_EVENTS,
-        supportedHookTypes: ["command"],
+        supportedHookTypes: ["command", "http"],
         supportsMatcher: true,
         matcherEvents: COPILOT_MATCHER_HOOK_EVENTS,
       },

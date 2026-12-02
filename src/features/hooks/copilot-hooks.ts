@@ -18,6 +18,7 @@ import {
 } from "../../types/hooks.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
@@ -45,6 +46,11 @@ import {
  * {@link COPILOT_MATCHER_HOOK_EVENTS}. The VS Code per-OS override fields come
  * from the legacy Local hooks reference and are kept for existing files.
  *
+ * `http` entries (`url`, `headers`, `allowedEnvVars`, `timeoutSec`) POST the
+ * hook payload as JSON. The hooks reference documents them for the cloud
+ * agent, whose filesystem is ephemeral, as the way to keep hook output past
+ * the job; VS Code documents only `command` entries.
+ *
  * @see https://docs.github.com/en/copilot/reference/hooks-reference
  * @see https://code.visualstudio.com/docs/agent-customization/hooks
  * @see https://code.visualstudio.com/docs/agents/reference/hooks-reference
@@ -58,6 +64,9 @@ const CopilotHookEntrySchema = z.looseObject({
   windows: z.optional(z.string()),
   linux: z.optional(z.string()),
   osx: z.optional(z.string()),
+  url: z.optional(z.string()),
+  headers: z.optional(z.record(z.string(), z.string())),
+  allowedEnvVars: z.optional(z.array(z.string())),
   cwd: z.optional(z.string()),
   env: z.optional(z.record(z.string(), z.string())),
   timeoutSec: z.optional(z.number()),
@@ -67,6 +76,62 @@ const CopilotHookEntrySchema = z.looseObject({
 });
 
 type CopilotHookEntry = z.infer<typeof CopilotHookEntrySchema>;
+
+type HookDefinition = HooksConfig["hooks"][string][number];
+
+/**
+ * Build a Copilot `http` entry. `url`, `headers` and `allowedEnvVars` are
+ * canonical keys, so they are filtered out of `rest` and written explicitly.
+ */
+function toCopilotHttpEntry(def: HookDefinition, rest: Record<string, unknown>): CopilotHookEntry {
+  return {
+    type: "http",
+    ...(def.matcher && { matcher: def.matcher }),
+    ...compact({
+      url: def.url,
+      headers: def.headers,
+      allowedEnvVars: def.allowedEnvVars,
+      timeoutSec: def.timeout,
+    }),
+    ...rest,
+  };
+}
+
+/**
+ * Build a Copilot `command` entry. The command goes into the field named by
+ * the canonical `shell` selector, or the portable `command` field.
+ */
+function toCopilotCommandEntry(
+  def: HookDefinition,
+  rest: Record<string, unknown>,
+): CopilotHookEntry {
+  const commandField = def.shell ?? "command";
+  return {
+    type: "command",
+    ...(def.matcher && { matcher: def.matcher }),
+    ...(def.command !== undefined && def.command !== null && { [commandField]: def.command }),
+    // `env` is a canonical field Copilot supports natively on command
+    // hooks. It is filtered out of `rest` as a canonical key, so without
+    // this an authored `env` never reached the generated file.
+    ...(def.env !== undefined && { env: def.env }),
+    ...(def.timeout !== undefined && def.timeout !== null && { timeoutSec: def.timeout }),
+    ...rest,
+  };
+}
+
+/** Read a Copilot `http` entry back into a canonical definition. */
+function fromCopilotHttpEntry(entry: CopilotHookEntry): HookDefinition {
+  return {
+    type: "http",
+    ...(entry.matcher !== undefined && entry.matcher !== "" && { matcher: entry.matcher }),
+    ...compact({
+      url: entry.url,
+      headers: entry.headers,
+      allowedEnvVars: entry.allowedEnvVars,
+      timeout: entry.timeoutSec ?? entry.timeout,
+    }),
+  };
+}
 
 /**
  * Convert canonical hooks config to Copilot format.
@@ -81,7 +146,10 @@ type CopilotHookEntry = z.infer<typeof CopilotHookEntrySchema>;
  * machine, which shows up as churn for anyone who checks the file in (the cloud
  * agent reads it from the repository).
  */
-function canonicalToCopilotHooks(config: HooksConfig): Record<string, CopilotHookEntry[]> {
+function canonicalToCopilotHooks(
+  config: HooksConfig,
+  logger?: Logger,
+): Record<string, CopilotHookEntry[]> {
   // Keys outside the canonical schema pass through verbatim; canonical keys
   // Copilot has no field for are dropped. That includes JetBrains Junie's
   // `id`, `when` and `effort`: a hook carrying `when` is skipped before it
@@ -100,6 +168,7 @@ function canonicalToCopilotHooks(config: HooksConfig): Record<string, CopilotHoo
   };
   const matcherEvents: Set<string> = new Set(COPILOT_MATCHER_HOOK_EVENTS);
   const copilot: Record<string, CopilotHookEntry[]> = {};
+  const httpEvents = new Set<string>();
   for (const [eventName, definitions] of Object.entries(effectiveHooks)) {
     const matcherSupported = matcherEvents.has(eventName);
     const copilotEventName =
@@ -114,34 +183,33 @@ function canonicalToCopilotHooks(config: HooksConfig): Record<string, CopilotHoo
       // entry that depends on a matcher is dropped rather than emitted
       // unscoped; the processor reports it as a skipped matcher hook.
       if (def.matcher && !matcherSupported) continue;
-      if (hookType !== "command") continue;
-
-      const command = def.command;
-      const timeout = def.timeout;
-      const commandField = def.shell ?? "command";
+      if (hookType !== "command" && hookType !== "http") continue;
 
       const rest = Object.fromEntries(
         Object.entries(def).filter(([k]) => !canonicalSchemaKeys.includes(k)),
       );
 
-      entries.push({
-        type: hookType,
-        ...(def.matcher && { matcher: def.matcher }),
-        ...(command !== undefined && command !== null && { [commandField]: command }),
-        // `env` is a canonical field Copilot supports natively on command
-        // hooks. It is filtered out of `rest` as a canonical key, so without
-        // this an authored `env` never reached the generated file.
-        ...(def.env !== undefined && { env: def.env }),
-        ...(timeout !== undefined && timeout !== null && { timeoutSec: timeout }),
-        ...rest,
-      });
+      if (hookType === "http") {
+        entries.push(toCopilotHttpEntry(def, rest));
+        httpEvents.add(copilotEventName);
+      } else {
+        entries.push(toCopilotCommandEntry(def, rest));
+      }
     }
 
     if (entries.length > 0) {
       copilot[copilotEventName] = entries;
     }
   }
+  warnAboutHttpHooks([...httpEvents], logger);
   return copilot;
+}
+
+function warnAboutHttpHooks(httpEvents: string[], logger?: Logger): void {
+  if (httpEvents.length === 0) return;
+  logger?.warn(
+    `Copilot http hook(s) on ${httpEvents.join(", ")} are run by the Copilot cloud agent (and Copilot CLI), but VS Code runs only command hooks and ignores them. The cloud agent firewall allows only GitHub and Copilot hosts by default, so the hook URL's host needs an admin-configured allow rule.`,
+  );
 }
 
 /**
@@ -225,6 +293,10 @@ function copilotHooksToCanonical(copilotHooks: unknown, logger?: Logger): HooksC
       const parseResult = CopilotHookEntrySchema.safeParse(rawEntry);
       if (!parseResult.success) continue;
       const entry = parseResult.data;
+      if (entry.type === "http") {
+        defs.push(fromCopilotHttpEntry(entry));
+        continue;
+      }
       const { command, shell } = resolveImportCommand(entry, logger);
       const timeout = entry.timeoutSec ?? entry.timeout;
       const passthrough = importPassthrough(entry);
@@ -291,12 +363,13 @@ export class CopilotHooks extends ToolHooks {
     rulesyncHooks,
     validate = true,
     global = false,
+    logger,
   }: ToolHooksFromRulesyncHooksParams & {
     global?: boolean;
   }): Promise<CopilotHooks> {
     const paths = CopilotHooks.getSettablePaths({ global });
     const config = rulesyncHooks.getJson();
-    const copilotHooks = canonicalToCopilotHooks(config);
+    const copilotHooks = canonicalToCopilotHooks(config, logger);
     const fileContent = JSON.stringify({ version: 1, hooks: copilotHooks }, null, 2);
     return new CopilotHooks({
       outputRoot,
