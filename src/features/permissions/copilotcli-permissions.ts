@@ -87,7 +87,7 @@ const SANDBOX_KEY = "sandbox";
 
 /**
  * Both settings files: skill names that are discovered but not loaded. The
- * repository list is unioned with the user list (a repository may add entries,
+ * repository list is merged into the user list as a union (a repository may add entries,
  * never remove them).
  */
 const DISABLED_SKILLS_KEY = "disabledSkills";

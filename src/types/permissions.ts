@@ -342,7 +342,7 @@ export const COPILOTCLI_PERMISSIONS_OVERRIDE_KEYS = [
  * - `sandbox` writes the user-scope `sandbox` block of
  *   `~/.copilot/settings.json`; sandbox settings are not repository-overridable.
  * - `disabledSkills` writes `disabledSkills` at both scopes (the repository
- *   list is unioned with the user list).
+ *   list is merged into the user list as a union).
  * - `disabledSubagents` writes the user-scope `subagents.disabledSubagents`.
  */
 const CopilotcliPermissionsOverrideSchema = z.looseObject({
