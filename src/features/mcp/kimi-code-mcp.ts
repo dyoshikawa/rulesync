@@ -272,10 +272,13 @@ type KimiCodeMcpDefaults = {
   toolTimeoutMs?: number;
   /**
    * `[mcp] default_deferred` (Kimi Code 2.3.0): load every server's tools on
-   * demand unless the server sets `deferred: false` in `mcp.json`. Only takes
-   * effect when Kimi's experimental `tool-select` flag is on, and is captured
-   * when a server connects (a change applies after reconnect or restart).
+   * demand unless the server sets `deferred: false` in `mcp.json`. Takes
+   * effect when the model declares `dynamically_loaded_tools` (official models
+   * do); Kimi Code 2.3.0 through 2.7.x also needed the experimental
+   * `tool-select` flag, which 2.8.0 removed. Captured when a server connects
+   * (a change applies after reconnect or restart).
    * @see https://github.com/MoonshotAI/kimi-code/pull/4210
+   * @see https://github.com/MoonshotAI/kimi-code/pull/5237
    * @see https://moonshotai.github.io/kimi-code/en/customization/mcp.html
    */
   defaultDeferred?: boolean;

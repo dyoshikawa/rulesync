@@ -119,6 +119,31 @@ describe("RulesyncPermissionsFileSchema tool-scoped override enums", () => {
     });
   });
 
+  describe("omp.toolInterceptor", () => {
+    it("should accept enabled and any rule shape", () => {
+      const result = RulesyncPermissionsFileSchema.safeParse(
+        withOverride({
+          omp: {
+            toolInterceptor: {
+              enabled: true,
+              rules: [{ tools: ["bash"], pattern: "^npm ", message: "Use pnpm." }, { path: "~/w" }],
+            },
+          },
+        }),
+      );
+      expect(result.success).toBe(true);
+    });
+
+    it("should reject a non-boolean enabled or non-list rules", () => {
+      for (const toolInterceptor of [{ enabled: "yes" }, { rules: "npm" }, true]) {
+        const result = RulesyncPermissionsFileSchema.safeParse(
+          withOverride({ omp: { toolInterceptor } }),
+        );
+        expect(result.success).toBe(false);
+      }
+    });
+  });
+
   describe("warp.agent_mode_coding_permissions", () => {
     it.each(["always_ask_before_reading", "always_allow_reading", "allow_reading_specific_files"])(
       "should accept %s",

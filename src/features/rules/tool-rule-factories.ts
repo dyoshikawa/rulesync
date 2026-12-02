@@ -65,12 +65,14 @@ import { KimiCodeRule } from "./kimi-code-rule.js";
 import { KiroCliRule } from "./kiro-cli-rule.js";
 import { KiroIdeRule } from "./kiro-ide-rule.js";
 import { KiroRule } from "./kiro-rule.js";
+import { MakiRule } from "./maki-rule.js";
 import { MimocodeRule } from "./mimocode-rule.js";
 import { MusecodeRule } from "./musecode-rule.js";
 import { OmpRule } from "./omp-rule.js";
 import { OpenclawRule } from "./openclaw-rule.js";
 import { OpenCodeRule } from "./opencode-rule.js";
 import { Opencodev1Rule } from "./opencodev1-rule.js";
+import { OpenhandsRule } from "./openhands-rule.js";
 import { PiRule } from "./pi-rule.js";
 import { PoolRule } from "./pool-rule.js";
 import { QoderRule } from "./qoder-rule.js";
@@ -268,6 +270,13 @@ export type ToolRuleFactory = {
      * already writes (e.g. Codebuff reads the `agentsmd` target's `AGENTS.md`).
      */
     supportsProject?: boolean;
+    /**
+     * The tool reads the project root rule from a file another target writes
+     * (OpenHands reads the `agentsmd` target's `AGENTS.md`), so this target
+     * emits non-root rules only: root and `localRoot` rules are left out, and
+     * no "missing root rule" warning is printed. Project scope only.
+     */
+    skipsRootRule?: boolean;
     /** Whether this tool supports global (user scope) mode */
     supportsGlobal: boolean;
     /** How non-root rules are discovered or referenced */
@@ -954,6 +963,23 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
     },
   ],
   [
+    "maki",
+    {
+      // Maki reads the shared project-root `AGENTS.md` (first of the
+      // `AGENTS.md` / `CLAUDE.md` / ... family per directory) and the user
+      // `~/.config/maki/AGENTS.md`. There is no rules directory, so topic
+      // rules fold into the single file.
+      // https://maki.sh/docs/context/
+      class: MakiRule,
+      meta: {
+        extension: "md",
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
+      },
+    },
+  ],
+  [
     "mimocode",
     {
       class: MimocodeRule,
@@ -1073,6 +1099,24 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         supportsGlobal: true,
         ruleDiscoveryMode: "auto",
         collisionPolicy: "fold",
+      },
+    },
+  ],
+  [
+    "openhands",
+    {
+      class: OpenhandsRule,
+      meta: {
+        // Non-root rules are legacy OpenHands skill files under
+        // `.openhands/skills/rules/`, with `paths:` for path-triggered rules.
+        // The root rule stays in the `agentsmd` target's `AGENTS.md`, which
+        // OpenHands loads on its own. User-level skills have no root file
+        // rulesync could pair them with, so the target is project-only.
+        // https://docs.openhands.dev/overview/skills/path
+        extension: "md",
+        supportsGlobal: false,
+        ruleDiscoveryMode: "auto",
+        skipsRootRule: true,
       },
     },
   ],

@@ -31,6 +31,7 @@ export const TOOL_DISPLAY: ReadonlyArray<ToolDisplayEntry> = [
   { key: "goose", label: "Goose", group: "ai" },
   { key: "hermesagent", label: "Hermes Agent", group: "ai" },
   { key: "jcode", label: "jcode", group: "ai" },
+  { key: "maki", label: "Maki", group: "ai" },
   { key: "grokcli", label: "Grok CLI", group: "ai" },
   { key: "cursor", label: "Cursor", group: "ai" },
   { key: "deepagents", label: "deepagents-cli", group: "ai" },
