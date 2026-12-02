@@ -483,6 +483,9 @@ function qoderHooksFactory(hooksClass: typeof QoderHooks): ToolHooksFactory {
       "permissionRequest",
       "permissionDenied",
       "setup",
+      // The matcher is the destination model of an explicit model switch.
+      "preModelSwitch",
+      "postModelSwitch",
     ],
   };
 }
