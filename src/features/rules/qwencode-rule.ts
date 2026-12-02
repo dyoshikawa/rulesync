@@ -738,9 +738,10 @@ export class QwencodeRule extends ToolRule {
         ? keep === true || keep === "true"
         : undefined;
       if (keepCodingInstructions === false && keep !== false && keep !== "false") {
+        const shown = stripControlCharacters(JSON.stringify(rawKeep) ?? String(rawKeep));
         warnWithFallback(
           undefined,
-          `Qwen Code output style ${stripControlCharacters(filePath)}: keep-coding-instructions value ${stripControlCharacters(JSON.stringify(rawKeep) ?? String(rawKeep))} is not true or false; importing it as false, as Qwen Code treats it.`,
+          `Qwen Code output style ${stripControlCharacters(filePath)}: keep-coding-instructions value ${shown.length > 80 ? `${shown.slice(0, 80)}…` : shown} is not true or false; importing it as false, as Qwen Code treats it.`,
         );
       }
       return new RulesyncRule({
