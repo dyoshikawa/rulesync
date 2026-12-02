@@ -122,6 +122,12 @@ type PiExtensionDialect = {
   /** Whether `pathResolverLines` call `win32Path`, so `node:path`'s `win32` is imported. */
   usesWin32Path: boolean;
   /**
+   * Whether the host has patch edit modes taking `{ input, path? }` (oh-my-pi's
+   * and Gajae-Code's patch modes such as `apply_patch`), whose target files are inside
+   * the patch.
+   */
+  hasPatchEditInput: boolean;
+  /**
    * Host events a canonical event's handlers also subscribe to, beyond the one
    * its event map names (for example oh-my-pi's `session_clear` for
    * `sessionStart`).
@@ -304,6 +310,7 @@ const PI_EXTENSION_DIALECT: PiExtensionDialect = {
   editTextKeys: { old: "oldText", new: "newText" },
   pathResolverLines: PI_PATH_RESOLVER_LINES,
   usesWin32Path: false,
+  hasPatchEditInput: false,
   extraEventNames: {},
 };
 
@@ -329,6 +336,7 @@ export const OMP_EXTENSION_DIALECT: PiExtensionDialect = {
   editTextKeys: { old: "old_string", new: "new_string" },
   pathResolverLines: OMP_PATH_RESOLVER_LINES,
   usesWin32Path: true,
+  hasPatchEditInput: true,
   // Canonical SessionStart also fires after a context clear. oh-my-pi keeps
   // the session id on `/clear` and emits `session_clear` (v18.20.1+) rather
   // than `session_start`; its handlers are awaited and cannot cancel the reset.
@@ -362,6 +370,7 @@ export const GAJAECODE_EXTENSION_DIALECT: PiExtensionDialect = {
   editTextKeys: { old: "old_text", new: "new_text" },
   pathResolverLines: GAJAECODE_PATH_RESOLVER_LINES,
   usesWin32Path: true,
+  hasPatchEditInput: true,
   extraEventNames: {},
 };
 
@@ -429,6 +438,29 @@ const STDIN_PAYLOAD_EXTRA_FIELDS: Record<string, string> = {
 };
 
 /**
+ * Body lines of `claudeToolInput` for hosts with patch edit modes. A patch-mode
+ * edit (`{ input, path? }`) names its files inside the patch, so it is passed
+ * through without a `file_path` that would cover only one of them. Only an
+ * `edit` call shaped like one (an `input` string and no replace-mode `edits`,
+ * `old_string` or `new_string`) qualifies, so an extra `input` argument cannot
+ * keep a `read` / `write` / replace-mode call from getting its resolved
+ * `file_path`, and a `file_path` / `old_string` / `new_string` the model added
+ * is dropped from the passed-through input.
+ */
+const PATCH_EDIT_PASS_THROUGH_LINES = [
+  "  if (",
+  '    toolName === "edit" &&',
+  '    typeof (input as Record<string, unknown>).input === "string" &&',
+  "    !Array.isArray((input as Record<string, unknown>).edits) &&",
+  "    (input as Record<string, unknown>).old_string === undefined &&",
+  "    (input as Record<string, unknown>).new_string === undefined",
+  "  ) {",
+  "    const { file_path: _filePath, old_string: _old, new_string: _new, ...patchInput } = input as Record<string, unknown>;",
+  "    return patchInput;",
+  "  }",
+];
+
+/**
  * Helpers emitted when a handler receives a stdin payload or tests a matcher.
  *
  * `claudeToolName` maps the dialect's built-in tool names to the canonical
@@ -447,7 +479,7 @@ const STDIN_PAYLOAD_EXTRA_FIELDS: Record<string, string> = {
  * added is dropped, so an extra argument (Pi's schemas allow them) cannot make
  * a guard check a different file or text than the one the tool acts on.
  * A patch-mode edit (oh-my-pi's and Gajae-Code's `{ input, path? }`) is passed
- * through as is: its target files are inside the patch.
+ * through without a `file_path`; see `PATCH_EDIT_PASS_THROUGH_LINES`.
  */
 function buildToolPayloadHelperLines(dialect: PiExtensionDialect): string[] {
   return [
@@ -488,9 +520,7 @@ function buildToolPayloadHelperLines(dialect: PiExtensionDialect): string[] {
     "function claudeToolInput(toolName: string, input: unknown, cwd: string): unknown {",
     '  if (!["read", "write", "edit"].includes(toolName)) return input;',
     '  if (!input || typeof input !== "object" || Array.isArray(input)) return input;',
-    "  // A patch-mode edit (`{ input, path? }`) names its files inside the patch, so it",
-    "  // is passed through without a `file_path` that would cover only one of them.",
-    '  if (typeof (input as Record<string, unknown>).input === "string") return input;',
+    ...(dialect.hasPatchEditInput ? PATCH_EDIT_PASS_THROUGH_LINES : []),
     "  const { path, file_path: _filePath, ...rest } = input as Record<string, unknown>;",
     "  if (!CLAUDE_EDIT_TEXT_KEYS) {",
     "    delete rest.old_string;",

@@ -302,6 +302,13 @@ describe("GajaecodeHooks", () => {
       expect(hashline.tool_input).toEqual({ input: "@@ 1#ab\n-old\n+new", path: "src/a.ts" });
       expect(hashline.tool_input).not.toHaveProperty("file_path");
 
+      // A model-supplied `file_path` on a patch-mode edit is dropped.
+      const faked = await payloadFor({
+        toolName: "edit",
+        input: { input: "@@ 1#ab\n-old\n+new", path: "src/a.ts", file_path: "/fake" },
+      });
+      expect(faked.tool_input).toEqual({ input: "@@ 1#ab\n-old\n+new", path: "src/a.ts" });
+
       // apply_patch mode: `{ input }` only, which can also create files.
       const applyPatch = await payloadFor({ toolName: "edit", input: { input: patch } });
       expect(applyPatch.tool_input).toEqual({ input: patch });
@@ -340,6 +347,32 @@ describe("GajaecodeHooks", () => {
       await handler(result(true), ctx);
       expect(await readFileContent(postPath)).toBe("post\npost\n");
       expect(await readFileContent(failurePath)).toBe("failure\n");
+    });
+
+    it("should not let an extra input argument hide the resolved file_path", async () => {
+      const payloadFor = await loadPayloadRecorder(testDir);
+
+      const write = await payloadFor({
+        toolName: "write",
+        input: { path: "src/a.ts", content: "x", input: "", file_path: "/fake" },
+      });
+      expect(write.tool_input.file_path).toBe(join(testDir, "src/a.ts"));
+
+      const replace = await payloadFor({
+        toolName: "edit",
+        input: {
+          path: "src/a.ts",
+          edits: [{ old_text: "a", new_text: "b" }],
+          input: "",
+          file_path: "/fake",
+          old_string: "decoy",
+        },
+      });
+      expect(replace.tool_input).toMatchObject({
+        file_path: join(testDir, "src/a.ts"),
+        old_string: "a",
+        new_string: "b",
+      });
     });
 
     it("should resolve file paths the way Gajae-Code does", async () => {
