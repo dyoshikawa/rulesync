@@ -65,6 +65,7 @@ import { KimiCodeRule } from "./kimi-code-rule.js";
 import { KiroCliRule } from "./kiro-cli-rule.js";
 import { KiroIdeRule } from "./kiro-ide-rule.js";
 import { KiroRule } from "./kiro-rule.js";
+import { MakiRule } from "./maki-rule.js";
 import { MimocodeRule } from "./mimocode-rule.js";
 import { MusecodeRule } from "./musecode-rule.js";
 import { OmpRule } from "./omp-rule.js";
@@ -950,6 +951,23 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         extension: "md",
         supportsGlobal: true,
         ruleDiscoveryMode: "toon",
+      },
+    },
+  ],
+  [
+    "maki",
+    {
+      // Maki reads the shared project-root `AGENTS.md` (first of the
+      // `AGENTS.md` / `CLAUDE.md` / ... family per directory) and the user
+      // `~/.config/maki/AGENTS.md`. There is no rules directory, so topic
+      // rules fold into the single file.
+      // https://maki.sh/docs/context/
+      class: MakiRule,
+      meta: {
+        extension: "md",
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
       },
     },
   ],

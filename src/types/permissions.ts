@@ -1907,6 +1907,7 @@ export const PermissionsConfigSchema = z.looseObject({
   trae: z.optional(CanonicalPermissionsOverrideSchema),
   zoocode: z.optional(CanonicalPermissionsOverrideSchema),
   deepcode: z.optional(CanonicalPermissionsOverrideSchema),
+  maki: z.optional(CanonicalPermissionsOverrideSchema),
 });
 export type PermissionsConfig = z.infer<typeof PermissionsConfigSchema>;
 

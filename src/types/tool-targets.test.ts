@@ -58,6 +58,7 @@ describe("tool targets", () => {
         "kiro-cli",
         "kiro-ide",
         "musecode",
+        "maki",
         "mimocode",
         "omp",
         "opencode",
