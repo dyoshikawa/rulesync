@@ -64,7 +64,14 @@ const MATCHER_EVENTS: ReadonlySet<string> = new Set(CODEWHALE_MATCHER_HOOK_EVENT
  * Codewhale events with no canonical counterpart. Import files them under the
  * `codewhale.hooks` override block by their native name, and generation emits
  * them verbatim from that block so an import/generate round-trip keeps them.
- * @see https://github.com/Hmbown/Codewhale/blob/main/crates/tui/src/hooks/config.rs
+ *
+ * `pre_compact` (an observer event fired before context compaction) is listed
+ * here rather than mapped from the canonical `preCompact`: it first appears
+ * after Codewhale v0.10.4, whose hook loader rejects an unknown event and then
+ * skips the whole hooks file, so emitting it from the shared `hooks` block
+ * would silently disable every Codewhale hook on the released versions.
+ * @see https://github.com/codewhale-hq/Codewhale/blob/main/docs/HOOKS.md
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.4/crates/engine/src/hooks/config.rs
  */
 const CODEWHALE_NATIVE_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "mode_change",
@@ -72,6 +79,7 @@ const CODEWHALE_NATIVE_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "session_idle",
   "waiting_for_user",
   "session_busy",
+  "pre_compact",
 ]);
 
 /**
