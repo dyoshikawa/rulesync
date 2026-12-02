@@ -598,6 +598,52 @@ describe("SubagentsProcessor", () => {
     );
   });
 
+  it("warns but still writes both OpenCode V2 agents that resolve to the same agent ID", async () => {
+    const makeSubagent = (relativeFilePath: string, name: string) =>
+      new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath,
+        frontmatter: { name, description: "Review", targets: ["*"] },
+        body: "Review.",
+      });
+    const sources = [
+      makeSubagent("code-review.md", "reviewer"),
+      makeSubagent("reviewer.md", "reviewer"),
+    ];
+
+    const logger = createMockLogger();
+    const opencode = new SubagentsProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "opencode",
+    });
+    expect(await opencode.convertRulesyncFilesToToolFiles(sources)).toHaveLength(2);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Subagents "code-review.md" and "reviewer.md" both resolve to agent ID "reviewer" for opencode',
+      ),
+    );
+
+    // Distinct IDs, and the V1 agent format, do not warn.
+    const quietLogger = createMockLogger();
+    await new SubagentsProcessor({
+      logger: quietLogger,
+      outputRoot: testDir,
+      toolTarget: "opencode",
+    }).convertRulesyncFilesToToolFiles([
+      makeSubagent("code-review.md", "reviewer"),
+      makeSubagent("planner.md", "planner"),
+    ]);
+    await new SubagentsProcessor({
+      logger: quietLogger,
+      outputRoot: testDir,
+      toolTarget: "opencodev1",
+    }).convertRulesyncFilesToToolFiles(sources);
+    expect(quietLogger.warn).not.toHaveBeenCalled();
+  });
+
   it("warns about nested Kimi Code subagents whose override resolves to the same name", async () => {
     const logger = createMockLogger();
     const kimiCode = new SubagentsProcessor({

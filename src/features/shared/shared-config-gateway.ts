@@ -1486,6 +1486,17 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   ".qoder/settings.json": QODER_SETTINGS_DECLARATION,
   // Qoder CN user settings (`~/.qoder-cn/settings.json`), the same layout.
   ".qoder-cn/settings.json": QODER_SETTINGS_DECLARATION,
+  // Codebuff (Freebuff) user hooks (`~/.agents/hooks.json`): `hooks` is the
+  // only rulesync-owned key. Freebuff Desktop's Settings and the CLI's
+  // `/import` write hooks into the same file, so any other top-level key
+  // survives and an unparseable root is refused rather than replaced.
+  ".agents/hooks.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    },
+  },
   // TRAE hooks (`.trae/hooks.json`, project and user scope): `hooks` is the
   // only rulesync-owned key, so `version` and any other top-level key the IDE
   // writes survive, and an unparseable root is refused rather than replaced.

@@ -109,6 +109,13 @@ export abstract class ToolSubagent extends ToolFile {
   }
 
   /**
+   * Optional: the ID the tool gives this generated agent, for tools where it
+   * can differ from the file path (e.g. OpenCode V2's `name` override). The
+   * processor warns when two generated agents resolve to the same ID.
+   */
+  getGeneratedAgentId?(): string | undefined;
+
+  /**
    * Optional fan-out hook for tools whose native format aggregates several
    * subagents into one file (e.g. Roo's `.roomodes`). When implemented, the
    * processor uses it during import so one tool file yields N rulesync
