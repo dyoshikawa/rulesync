@@ -166,10 +166,72 @@ describe("KiroCheck", () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring the `kiro-cli`"));
   });
 
-  it("warns when a rule is longer than Kiro accepts", async () => {
+  it("skips a rule longer than Kiro accepts, naming the check", async () => {
     const logger = createMockLogger();
-    await generate([createCheck({ name: "long", body: "x".repeat(4001) })], logger);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("at most 4000"));
+    const [file] = await generate(
+      [createCheck({ name: "long", body: "x".repeat(4001) }), createCheck({ name: "short" })],
+      logger,
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/skipped .*long\.md.*at most 4000/),
+    );
+    expect(loadYaml(file?.getFileContent() ?? "")).toEqual({
+      "custom-rules": [{ id: "short", rule: "Build SQL with parameters." }],
+    });
+  });
+
+  it("writes nothing when every targeted check is skipped", async () => {
+    const logger = createMockLogger();
+    expect(await generate([createCheck({ name: "long", body: "x".repeat(4001) })], logger)).toEqual(
+      [],
+    );
+  });
+
+  it("rejects more than 20 kiro.filePatterns", async () => {
+    await expect(
+      generate([
+        createCheck({
+          name: "many",
+          frontmatter: { kiro: { filePatterns: Array.from({ length: 21 }, (_, i) => `d${i}/**`) } },
+        }),
+      ]),
+    ).rejects.toThrow(/Invalid `kiro` block/);
+  });
+
+  it("fails rather than writing more than 20 rules, counting the ones already in the file", async () => {
+    await writeFileContent(
+      join(testDir, RULES_PATH),
+      `custom-rules:\n${Array.from({ length: 15 }, (_, i) => `  - id: hand-${i}\n    rule: Hand ${i}.\n`).join("")}`,
+    );
+    const before = await readFileContent(join(testDir, RULES_PATH));
+    await expect(
+      generate(Array.from({ length: 6 }, (_, i) => createCheck({ name: `gen-${i}` }))),
+    ).rejects.toThrow(/21 custom rules .*at most 20/);
+    expect(await readFileContent(join(testDir, RULES_PATH))).toBe(before);
+  });
+
+  it("keeps a suffixed id within Kiro's 64-character limit", async () => {
+    const longName = "a".repeat(64);
+    const [file] = await generate([
+      createCheck({ name: longName }),
+      createCheck({ name: "b", frontmatter: { kiro: { id: longName } } }),
+    ]);
+    const ids = (
+      loadYaml(file?.getFileContent() ?? "") as { "custom-rules": Array<{ id: string }> }
+    )["custom-rules"].map((rule) => rule.id);
+    expect(ids).toEqual([longName, `${"a".repeat(62)}-2`]);
+  });
+
+  it("warns about duplicate ids already in the file", async () => {
+    await writeFileContent(
+      join(testDir, RULES_PATH),
+      "custom-rules:\n  - id: dup\n    rule: One.\n  - id: dup\n    rule: Two.\n",
+    );
+    const logger = createMockLogger();
+    await generate([createCheck({ name: "other" })], logger);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('more than one rule with the id "dup"'),
+    );
   });
 
   it("is targeted by a check aimed at either Kiro target", () => {

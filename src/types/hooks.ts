@@ -2306,7 +2306,7 @@ export const KIRO_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecor
  */
 export const CANONICAL_TO_KIRO_IDE_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
-  // CLI V3 only (the IDE does not fire it); see the note on KIRO_IDE_HOOK_EVENTS.
+  // CLI V3 only; see the note on KIRO_IDE_HOOK_EVENTS.
   sessionEnd: "SessionEnd",
   beforeSubmitPrompt: "UserPromptSubmit",
   preToolUse: "PreToolUse",
@@ -2331,9 +2331,11 @@ export const CANONICAL_TO_KIRO_IDE_EVENT_NAMES: Record<string, string> = {
  * The CLI-only triggers are in this one shared list rather than in a
  * `kiro-cli`-only one on purpose: `kiro-cli` and `kiro-ide` write the very same
  * `.kiro/hooks/rulesync.json`, so a per-target event list would make that
- * file's content depend on which target was generated last. Kiro IDE simply
- * never fires a CLI-only trigger — the same way the IDE-only triggers below
- * already sat in the shared file before CLI V3 adopted them.
+ * file's content depend on which target was generated last. Kiro IDE is
+ * expected not to fire a CLI-only trigger (the docs mark them unsupported in
+ * the IDE but do not say how it treats such an entry, so that is unverified) —
+ * the same way the IDE-only triggers below already sat in the shared file
+ * before CLI V3 adopted them.
  *
  * Kiro also documents
  * file-event (`PostFileCreate`/`PostFileSave`/`PostFileDelete`) and spec-task
