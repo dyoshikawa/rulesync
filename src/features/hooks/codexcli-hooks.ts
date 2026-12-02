@@ -35,6 +35,18 @@ import {
   type ToolHooksSettablePaths,
 } from "./tool-hooks.js";
 
+/**
+ * Canonical events whose Codex hooks never block, so Codex ignores
+ * `onFailure` on them.
+ * @see https://github.com/openai/codex/tree/rust-v0.173.0/codex-rs/hooks/src/events
+ */
+const CODEXCLI_ON_FAILURE_IGNORED_EVENTS: ReadonlySet<string> = new Set([
+  "sessionEnd",
+  "stopCancelled",
+  "preModelInvocation",
+  "postModelInvocation",
+]);
+
 export const CODEXCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedEvents: CODEXCLI_HOOK_EVENTS,
   canonicalToToolEventNames: CANONICAL_TO_CODEXCLI_EVENT_NAMES,
@@ -67,6 +79,24 @@ export const CODEXCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // synchronous one (up to eight concurrent per session). Command hooks only.
   // https://learn.chatgpt.com/docs/hooks
   booleanPassthroughFields: [{ canonical: "async", tool: "async", commandOnly: true }],
+  // `onFailure: "block"` (shipped in rust-v0.173.0, PR #62831) makes a command
+  // or `mcp_tool` handler that fails to run or returns unusable output apply
+  // the event's blocking behavior; `"continue"` is the default. Codex runs
+  // `async` handlers in the background, and its `SessionEnd`, `Interrupt`
+  // (the turn is already interrupted) and model-request events cannot block,
+  // so the field is ignored there. Older Codex ignores the unknown key.
+  // https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/protocol/src/hooks.rs
+  keywordPassthroughFields: [
+    {
+      canonical: "failClosed",
+      tool: "onFailure",
+      trueValue: "block",
+      falseValue: "continue",
+      hookTypes: new Set(["command", "mcp_tool"]),
+      ignoredEvents: CODEXCLI_ON_FAILURE_IGNORED_EVENTS,
+      ignoredWhenFlags: ["async"],
+    },
+  ],
 };
 
 /**
