@@ -66,6 +66,7 @@ import { KiroCliCommand } from "./kiro-cli-command.js";
 import { KiroCommand } from "./kiro-command.js";
 import { KiroIdeCommand } from "./kiro-ide-command.js";
 import { LettacodeCommand } from "./lettacode-command.js";
+import { MakiCommand } from "./maki-command.js";
 import { MimocodeCommand } from "./mimocode-command.js";
 import { OmpCommand } from "./omp-command.js";
 import { OpenCodeCommand } from "./opencode-command.js";
@@ -712,6 +713,21 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // is committed and may hold hand-written prompts: not gitignored, and
         // never swept by `--delete`.
         committedOutput: true,
+      },
+    },
+  ],
+  [
+    "maki",
+    {
+      // `.maki/commands/` (project) and `~/.config/maki/commands/` (user).
+      // https://maki.sh/docs/commands/
+      class: MakiCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
       },
     },
   ],

@@ -3012,6 +3012,7 @@ Content that would fail parsing`;
         "kiro",
         "kiro-cli",
         "kiro-ide",
+        "maki",
         "mimocode",
         "gajaecode",
         "omp",
@@ -3112,7 +3113,8 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("jcode");
       expect(globalTargets).toContain("gajaecode");
       expect(globalTargets).toContain("deepcode");
-      expect(globalTargets.length).toBe(57);
+      expect(globalTargets).toContain("maki");
+      expect(globalTargets.length).toBe(58);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
@@ -6461,6 +6463,7 @@ targets: ["factorydroid"]
         // `grokcli` left this list when it gained `.grok/rules/`.
         "junie",
         "kimi-code",
+        "maki",
         "openclaw",
         "pi",
         "pool",

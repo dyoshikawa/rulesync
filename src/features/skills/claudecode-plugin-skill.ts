@@ -13,6 +13,11 @@ export class ClaudecodePluginSkill extends ClaudecodeSkill {
     });
   }
 
+  // Plugin skills load as `plugin:skill`, so a reserved bare name never clashes.
+  protected static override warnsOnReservedNames(): boolean {
+    return false;
+  }
+
   static override getSettablePaths(): ToolSkillSettablePaths {
     return { relativeDirPath: CLAUDECODE_PLUGIN_SKILLS_DIR };
   }

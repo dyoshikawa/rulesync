@@ -6,6 +6,7 @@ import { AMP_DIR, AMP_GLOBAL_DIR, AMP_SETTINGS_FILE_NAME } from "../../constants
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
+import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
@@ -176,7 +177,10 @@ function toPermissionsList(value: unknown): AmpPermissionEntry[] {
  * `amp.permissions` entries with non-`cmd` matchers / `context` / `delegate` /
  * `reject`+`message` (appended after the generated canonical entries), plus the
  * sibling `amp.mcpPermissions`, `amp.guardedFiles.allowlist`, and
- * `amp.dangerouslyAllowAll` settings.
+ * `amp.dangerouslyAllowAll` settings. `amp.mcpPermissions` and
+ * `amp.dangerouslyAllowAll` are written only in global mode, because Amp
+ * ignores them in workspace settings
+ * (https://ampcode.com/docs/cli/settings).
  */
 export class AmpPermissions extends ToolPermissions {
   constructor(params: AiFileParams) {
@@ -264,17 +268,13 @@ export class AmpPermissions extends ToolPermissions {
       [AMP_PERMISSIONS_KEY]: mergedPermissions.length > 0 ? mergedPermissions : undefined,
     };
 
-    // Author the sibling settings that have no canonical category; when not
-    // authored they are absent from the patch, so existing values survive.
-    if (override?.guardedFiles?.allowlist !== undefined) {
-      patch[AMP_GUARDED_FILES_ALLOWLIST_KEY] = override.guardedFiles.allowlist;
-    }
-    if (override?.dangerouslyAllowAll !== undefined) {
-      patch[AMP_DANGEROUSLY_ALLOW_ALL_KEY] = override.dangerouslyAllowAll;
-    }
-    if (override?.mcpPermissions !== undefined) {
-      patch[AMP_MCP_PERMISSIONS_KEY] = override.mcpPermissions;
-    }
+    applyAmpSiblingSettings({
+      patch,
+      override,
+      global,
+      settingsPath: join(basePaths.relativeDirPath, relativeFilePath),
+      logger,
+    });
 
     return new AmpPermissions({
       outputRoot,
@@ -359,6 +359,54 @@ export class AmpPermissions extends ToolPermissions {
       };
     }
   }
+}
+
+/**
+ * Author the sibling settings that have no canonical category onto `patch`.
+ * When not authored they are absent from the patch, so existing values
+ * survive.
+ *
+ * Amp ignores `amp.dangerouslyAllowAll` and `amp.mcpPermissions` in workspace
+ * settings (https://ampcode.com/docs/cli/settings), so in project mode they are
+ * not written (an existing value is left untouched) and the user is pointed at
+ * `--global`.
+ */
+function applyAmpSiblingSettings({
+  patch,
+  override,
+  global,
+  settingsPath,
+  logger,
+}: {
+  patch: Record<string, unknown>;
+  override: PermissionsConfig["amp"];
+  global: boolean;
+  settingsPath: string;
+  logger?: Logger;
+}): void {
+  if (override?.guardedFiles?.allowlist !== undefined) {
+    patch[AMP_GUARDED_FILES_ALLOWLIST_KEY] = override.guardedFiles.allowlist;
+  }
+
+  const userOnly: Array<[string, unknown]> = [
+    [AMP_DANGEROUSLY_ALLOW_ALL_KEY, override?.dangerouslyAllowAll],
+    [AMP_MCP_PERMISSIONS_KEY, override?.mcpPermissions],
+  ];
+  const skipped: string[] = [];
+  for (const [key, value] of userOnly) {
+    if (value === undefined) continue;
+    if (global) {
+      patch[key] = value;
+    } else {
+      skipped.push(key);
+    }
+  }
+  if (skipped.length === 0) return;
+
+  const pronoun = skipped.length === 1 ? "it" : "them";
+  logger?.warn(
+    `Amp ignores ${skipped.map((key) => `"${key}"`).join(" and ")} in workspace settings, so rulesync did not write ${pronoun} to ${settingsPath}. Generate with --global to write ${pronoun} to ~/.config/amp/settings.json instead. See https://ampcode.com/docs/cli/settings.`,
+  );
 }
 
 /**

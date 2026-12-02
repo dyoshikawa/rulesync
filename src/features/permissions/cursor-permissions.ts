@@ -7,13 +7,19 @@ import {
   CURSOR_PERMISSIONS_FILE_NAME,
   CURSOR_PERMISSIONS_GLOBAL_FILE_NAME,
 } from "../../constants/cursor-paths.js";
+import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import type { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import {
+  CURSOR_IDE_PERMISSIONS_PATHS,
+  createCursorIdePermissionsFile,
+} from "./cursor-ide-permissions.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsRestrictions, withholdAllowsShadowedByAsks } from "./shadowed-allows.js";
@@ -21,16 +27,20 @@ import { MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
 import { buildToolPatternEntry, parseToolPatternEntry } from "./tool-pattern-entry.js";
 import {
   ToolPermissions,
+  type ToolPermissionsAuxiliaryFilesParams,
   type ToolPermissionsFromFileParams,
   type ToolPermissionsFromRulesyncPermissionsParams,
   type ToolPermissionsSettablePaths,
 } from "./tool-permissions.js";
 
 /**
- * Mapping from rulesync canonical tool category names (lowercase) to Cursor CLI
- * permission types (PascalCase).
+ * Mapping from rulesync canonical tool category names (lowercase) to the legacy
+ * Cursor CLI (`cursor-agent`) permission types (PascalCase).
  *
- * Reference: https://cursor.com/docs/cli/reference/permissions
+ * The former reference page (https://cursor.com/docs/cli/reference/permissions)
+ * now redirects to the Grok Build Terminal UI docs; the Agents Window docs
+ * mention `cli-config.json` only as the legacy CLI's config:
+ * https://docs.grok.com/build/agents-window/agent/security/run-modes
  *
  * Cursor CLI defines five permission types:
  * - `Shell(commandBase)` — shell command access
@@ -209,7 +219,9 @@ function asCursorPermissionEntryArray(
  * produces keys Cursor ignores, which silently strands an authored
  * `cursor.approvalMode`.
  *
- * @see https://cursor.com/docs/cli/reference/configuration
+ * The quoted rule comes from the legacy Cursor CLI configuration reference
+ * (formerly https://cursor.com/docs/cli/reference/configuration, which now
+ * redirects to the Grok Build Terminal UI docs).
  */
 function mergeCursorCliConfig({
   settings,
@@ -290,6 +302,21 @@ function asExistingEditor({
 const CURSOR_OVERRIDE_KEYS_ALWAYS_CLOBBERED = new Set(["version", "editor", "permissions"]);
 
 /**
+ * Override keys that are rulesync's own switches rather than CLI config keys,
+ * so they never reach `cli.json` / `cli-config.json` in any scope.
+ * `ideAllowlists` opts into the Cursor IDE `permissions.json` output (see
+ * `cursor-ide-permissions.ts`).
+ */
+const CURSOR_OVERRIDE_RULESYNC_KEYS = new Set(["ideAllowlists"]);
+
+/** The `cursor` override without rulesync's own switches. */
+function cliConfigOverride(cursorOverride: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(cursorOverride).filter(([key]) => !CURSOR_OVERRIDE_RULESYNC_KEYS.has(key)),
+  );
+}
+
+/**
  * Name the override keys that would have been written in global scope but are
  * dropped here, so the user learns the setting did not take effect and how to
  * make it.
@@ -323,10 +350,31 @@ export class CursorPermissions extends ToolPermissions {
     });
   }
 
+  /**
+   * The Cursor IDE `.cursor/permissions.json` beside the legacy CLI file, in
+   * both scopes; written only under the `cursor.ideAllowlists` opt-in.
+   */
+  static getExtraSharedWritePaths(_options?: { global?: boolean }): SharedWritePath[] {
+    return [{ ...CURSOR_IDE_PERMISSIONS_PATHS }];
+  }
+
+  /**
+   * The Cursor IDE allowlists (`terminalAllowlist`, `mcpAllowlist`), when the
+   * `cursor.ideAllowlists` opt-in is set.
+   */
+  static async getAuxiliaryFiles({
+    outputRoot,
+    config,
+    logger,
+  }: ToolPermissionsAuxiliaryFilesParams): Promise<ToolFile[]> {
+    const file = await createCursorIdePermissionsFile({ outputRoot, config, logger });
+    return file ? [file] : [];
+  }
+
   static getSettablePaths({
     global = false,
   }: { global?: boolean } = {}): ToolPermissionsSettablePaths {
-    // Per https://cursor.com/docs/cli/reference/configuration:
+    // The legacy Cursor CLI (`cursor-agent`) config files:
     //   - Project-level: `<project>/.cursor/cli.json`
     //   - Global: `~/.cursor/cli-config.json`
     return {
@@ -431,7 +479,7 @@ export class CursorPermissions extends ToolPermissions {
     const merged = mergeCursorCliConfig({
       settings,
       mergedPermissions,
-      cursorOverride: config.cursor ?? {},
+      cursorOverride: cliConfigOverride(config.cursor ?? {}),
       global,
       filePath,
       logger,

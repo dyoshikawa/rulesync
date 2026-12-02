@@ -54,6 +54,10 @@ const CANONICAL_TO_CLAUDE_TOOL_NAMES: Record<string, string> = {
   glob: "Glob",
   notebookedit: "NotebookEdit",
   agent: "Agent",
+  // `Skill(<name>)`, `Skill(skill:<name>)` and `Skill(mcp__<server>__*)`; the
+  // shared `skill` category the OpenCode, Kilo, CodeBuddy and Bob adapters use.
+  // @see https://code.claude.com/docs/en/permissions
+  skill: "Skill",
 };
 
 /**
@@ -993,6 +997,7 @@ const CLAUDECODE_PROJECT_SCOPE_IGNORED_VALUES: Readonly<
  */
 const CLAUDECODE_ENV_IGNORED_IN_EVERY_FILE: ReadonlySet<string> = new Set([
   "CLAUDE_CODE_ACCOUNT_UUID",
+  "CLAUDE_CODE_ATTRIBUTION_PROJECT",
   "CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT",
   "CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT",
   "CLAUDE_CODE_DISABLE_MOUNTED_DRIVE_RM_PROMPT",
@@ -1198,7 +1203,7 @@ function stripIgnoredEnvVariables({
   }
   if (ignoredEverywhere.length > 0) {
     logger?.warn(
-      `Claude Code permissions: Claude Code ignores ${ignoredEverywhere.map((name) => `'env.${name}'`).join(", ")} in every settings file, so ${ignoredEverywhere.length === 1 ? "it is" : "they are"} not written to ${relativeFilePath}. Set ${ignoredEverywhere.length === 1 ? "it" : "them"} in the environment Claude Code starts from instead, and check ${relativeFilePath} for a stale value an earlier generate may have left there.`,
+      `Claude Code permissions: Claude Code ignores ${ignoredEverywhere.map((name) => `'env.${name}'`).join(", ")} in every settings file, so ${ignoredEverywhere.length === 1 ? "it is" : "they are"} not written to ${relativeFilePath}. Set ${ignoredEverywhere.length === 1 ? "it" : "them"} in the environment Claude Code starts from instead, and check ${relativeFilePath} for a stale value an earlier generate may have left there.${ignoredEverywhere.includes("CLAUDE_CODE_ATTRIBUTION_PROJECT") ? " To name the claude.ai Project in a settings file, author the top-level 'attributionProject' key instead." : ""}`,
     );
   }
   if (ignoredAtProjectScope.length > 0) {
@@ -1400,7 +1405,70 @@ function buildClaudePermissionEntry(toolName: string, pattern: string): string {
  * form is cleaned up on the next generate.
  */
 function managedClaudeToolNames(config: PermissionsConfig): Set<string> {
-  return new Set(Object.keys(config.permission).map((category) => toClaudeToolName(category)));
+  return new Set(
+    Object.keys(config.permission).flatMap((category) =>
+      LEGACY_LOWERCASE_CLAIMED_CATEGORIES.has(category)
+        ? [toClaudeToolName(category), category]
+        : [toClaudeToolName(category)],
+    ),
+  );
+}
+
+/**
+ * Categories an earlier rulesync wrote through in their lowercase spelling
+ * before they gained a Claude Code tool name (`skill` until `Skill`). Their
+ * lowercase spelling is claimed as well, so such stale entries are replaced on
+ * the next generate. Only these: a lowercase entry of any other category was
+ * never written by rulesync, so it is the user's and is left alone.
+ */
+const LEGACY_LOWERCASE_CLAIMED_CATEGORIES: ReadonlySet<string> = new Set(["skill"]);
+
+/**
+ * Claude Code documents `Skill(name)` for an exact match, `Skill(name *)` for a
+ * prefix match with any arguments, and `Skill(mcp__<server>__*)` for an MCP
+ * server's skills. A `*` anywhere else is written as authored, but it may not
+ * match the skills the author meant.
+ * @see https://code.claude.com/docs/en/skills
+ * @see https://code.claude.com/docs/en/mcp
+ */
+function isDocumentedClaudeSkillPattern(pattern: string): boolean {
+  if (pattern === "*" || !pattern.includes("*")) return true;
+  if (/^mcp__[^*]+__\*$/.test(pattern)) return true;
+  return pattern.endsWith(" *") && !pattern.slice(0, -2).includes("*");
+}
+
+/**
+ * `Skill(mcp__<server>__*)` allow rules work only from user or managed
+ * settings: "It works for servers you added at user or local scope and for
+ * managed servers, but not for connectors, `.mcp.json` servers, or plugin
+ * servers." A project file is where `.mcp.json` servers live, so at project
+ * scope such an allow is dropped with a warning. `deny` and `ask` rules for
+ * MCP skills stay, since they apply from any settings file.
+ * @see https://code.claude.com/docs/en/mcp
+ */
+function isClaudeMcpSkillAllowEntry(entry: string): boolean {
+  const { toolName, pattern } = parseToolPatternEntry(entry);
+  return toolName === "Skill" && pattern.startsWith("mcp__");
+}
+
+function stripProjectIgnoredAllowEntries({
+  allow,
+  global,
+  relativeFilePath,
+  logger,
+}: {
+  allow: string[];
+  global: boolean;
+  relativeFilePath: string;
+  logger?: Logger;
+}): string[] {
+  if (global) return allow;
+  const dropped = allow.filter((entry) => isClaudeMcpSkillAllowEntry(entry));
+  if (dropped.length === 0) return allow;
+  logger?.warn(
+    `Claude Code permissions: ${dropped.map((entry) => `'${displayKey(entry)}'`).join(", ")} in 'allow' ${dropped.length === 1 ? "is" : "are"} not honored in the project-scoped ${relativeFilePath}, so ${dropped.length === 1 ? "it is" : "they are"} not written there — Claude Code approves MCP skills only from an allow rule in user or managed settings. Author ${dropped.length === 1 ? "it" : "them"} in the global scope instead, and check that file for a stale value an earlier generate may have left there.`,
+  );
+  return allow.filter((entry) => !isClaudeMcpSkillAllowEntry(entry));
 }
 
 export class ClaudecodePermissions extends ToolPermissions {
@@ -1454,7 +1522,14 @@ export class ClaudecodePermissions extends ToolPermissions {
     }
 
     const config = rulesyncPermissions.getJson();
-    const { allow, ask, deny } = convertRulesyncToClaudePermissions({ config, logger });
+    const converted = convertRulesyncToClaudePermissions({ config, logger });
+    const { ask, deny } = converted;
+    const allow = stripProjectIgnoredAllowEntries({
+      allow: converted.allow,
+      global,
+      relativeFilePath: toPosixPath(join(paths.relativeDirPath, paths.relativeFilePath)),
+      logger,
+    });
 
     // Every setting below that widens what Claude Code trusts lands here and is
     // reported in one line at the end, so a file that sets a dozen of them does
@@ -1711,6 +1786,15 @@ function convertRulesyncToClaudePermissions({
 
   const allToolsPatterns: string[] = [];
 
+  const categories = Object.keys(config.permission);
+  if (categories.includes("skill") && categories.includes("Skill")) {
+    logger?.warn(
+      `Claude Code permissions: both the 'skill' and 'Skill' categories are set, and both are ` +
+        `written as Claude Code's 'Skill' tool. Merge them into the 'skill' category so the ` +
+        `rules live in one place.`,
+    );
+  }
+
   for (const [category, rules] of Object.entries(config.permission)) {
     const claudeToolName = toClaudeToolName(category);
     if (category === ALL_TOOLS_PERMISSION_CATEGORY) {
@@ -1723,6 +1807,14 @@ function convertRulesyncToClaudePermissions({
     }
     for (const [pattern, action] of Object.entries(rules)) {
       const entry = buildClaudePermissionEntry(claudeToolName, pattern);
+      if (claudeToolName === "Skill" && !isDocumentedClaudeSkillPattern(pattern)) {
+        logger?.warn(
+          `Claude Code permissions: '${displayKey(entry)}' is written as authored, but ` +
+            `Claude Code documents only 'Skill(name)' for an exact match, 'Skill(name *)' for a ` +
+            `prefix match and 'Skill(mcp__<server>__*)' for an MCP server's skills, so this ` +
+            `pattern may not match the skills you meant. Use one of those forms instead.`,
+        );
+      }
       const previous = actionByEntry.get(entry);
       if (previous !== undefined && previous !== action) {
         logger?.warn(

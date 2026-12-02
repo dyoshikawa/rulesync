@@ -48,8 +48,17 @@ export const safeString = z.pipe(
  * - `agent` — Claude Code, Codex CLI
  * - `mcp_tool` — Claude Code
  * - `function` — Qwen Code (internal Skill-system executor)
+ * - `model` — JetBrains Junie (in-process model selection on `ModelResolve`)
  */
-export const HOOK_TYPES = ["command", "prompt", "http", "agent", "mcp_tool", "function"] as const;
+export const HOOK_TYPES = [
+  "command",
+  "prompt",
+  "http",
+  "agent",
+  "mcp_tool",
+  "function",
+  "model",
+] as const;
 
 /** All canonical hook types. */
 export type HookType = (typeof HOOK_TYPES)[number];
@@ -162,8 +171,14 @@ export const HookDefinitionSchema = z.looseObject({
   input: z.optional(z.looseObject({})),
   // Claude Code `prompt` and `agent` hooks: the model used for evaluation
   // (defaults to a fast model when omitted). Also forwarded to Qwen Code
-  // prompt hooks.
+  // prompt hooks. On JetBrains Junie `model` hooks (`ModelResolve` only) it is
+  // the model ID the hook selects for the workflow phase.
   model: z.optional(safeString),
+  // JetBrains Junie `model` hooks: the reasoning effort wire ID selected
+  // alongside `model` (e.g. `low`, `medium`, `high`, `xhigh`, `max`). Junie
+  // documents the values only by example, so any string is accepted.
+  // https://junie.jetbrains.com/docs/junie-cli-hooks.html
+  effort: z.optional(safeString),
   // Qoder `agent` hooks: the tool allow-list of the verifier sub-agent (all
   // hook-safe tools when omitted) and its turn limit (50 upstream). A turn
   // count is a positive integer, so anything else is refused at parse time
@@ -236,6 +251,16 @@ export const HookDefinitionSchema = z.looseObject({
   // hooks). Defaults to false upstream.
   // https://junie.jetbrains.com/docs/junie-cli-hooks.html
   strictJsonOutput: z.optional(z.boolean()),
+  // JetBrains Junie matcher-entry fields: `id` is an optional identifier of
+  // the entry, and `when` an object of conditions (`phase`, `scope`, `agent`,
+  // `subagent`, `provider`, `sessionMode`, `hasPlan`, `interactive`) that must
+  // all match, on top of `matcher`. Both belong to the matcher entry rather
+  // than to a single hook, but are stored per definition so they survive the
+  // canonical, flat list of definitions. `when` is kept opaque: Junie owns its
+  // shape and validates it.
+  // https://junie.jetbrains.com/docs/junie-cli-hooks.html
+  id: z.optional(safeString),
+  when: z.optional(z.looseObject({})),
   // Factory Droid PreToolUse hooks: when the hook rewrites an `Execute` command
   // through `updatedInput`, keep the model's `riskLevel` instead of
   // re-assessing it. Defaults to false upstream.
@@ -305,6 +330,7 @@ export const HOOK_EVENTS = [
   "preModelSwitch",
   "postModelSwitch",
   "preSkillShellCommand",
+  "modelResolve",
 ] as const;
 
 /** All canonical hook event names. */
@@ -905,6 +931,30 @@ export const CODEBUDDY_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invert
   CANONICAL_TO_CODEBUDDY_EVENT_NAMES,
 );
 
+/**
+ * Map canonical camelCase event names to Codebuff (Freebuff) PascalCase.
+ *
+ * Freebuff Desktop reads the user hooks file `~/.agents/hooks.json` in Claude
+ * Code's shape. It parses `PreToolUse`, `PostToolUse`, `SessionStart`,
+ * `UserPromptSubmit` and `Stop`, but runs only `PreToolUse` and
+ * `PostToolUse` (`RUNNABLE_HOOK_EVENTS`); the others are read and ignored, so
+ * only the two runnable events are emitted.
+ * @see https://github.com/CodebuffAI/freebuff/blob/9cd8afdd0c21c74e639250d0299247435e314eba/common/src/desktop-cloud/hooks.ts
+ */
+export const CANONICAL_TO_CODEBUFF_EVENT_NAMES: Record<string, string> = {
+  preToolUse: "PreToolUse",
+  postToolUse: "PostToolUse",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/** Hook events Freebuff Desktop runs from `~/.agents/hooks.json`. */
+export const CODEBUFF_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_CODEBUFF_EVENT_NAMES,
+);
+
+export const CODEBUFF_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
+  CANONICAL_TO_CODEBUFF_EVENT_NAMES,
+);
+
 export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
   sessionEnd: "SessionEnd",
@@ -933,6 +983,11 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   permissionDenied: "PermissionDenied",
   teammateIdle: "TeammateIdle",
   setup: "Setup",
+  // Added in Qoder CLI 1.1.98. Both fire only on an explicit session model
+  // change; the matcher is the destination model. Unlike Claude Code's,
+  // Qoder's `PreModelSwitch` is notification-only and cannot block the switch.
+  preModelSwitch: "PreModelSwitch",
+  postModelSwitch: "PostModelSwitch",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
@@ -942,7 +997,7 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
  * `<project>/.qoder/settings.json` and `<project>/.qoder/settings.local.json`
  * in the Claude-Code-shaped layout: PascalCase event names, a `matcher` per
  * group, and `command` / `http` / `prompt` / `agent` handlers with a `timeout`
- * in seconds. These are the 27 documented events; Claude Code's
+ * in seconds. These are the 29 documented events; Claude Code's
  * `MessageDisplay`, `UserPromptExpansion`, `PostToolBatch` and `DirectoryAdded`
  * have no Qoder counterpart.
  *
@@ -1264,6 +1319,7 @@ export const HooksConfigSchema = z.looseObject({
   mimocode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   pi: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   omp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
+  gajaecode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   amp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   factorydroid: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   codexcli: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
@@ -1789,18 +1845,71 @@ export const CANONICAL_TO_OMP_EVENT_NAMES: Record<string, string> = {
   stop: "session_stop",
   preCompact: "session_before_compact",
   postCompact: "session_compact",
+  // `before_subagent_spawn` (v18.2.11+) fires in the parent session once per
+  // spawned child, carrying the agent name in `event.agent`, which the
+  // matcher is tested against. Observe-only, like Claude Code's SubagentStart.
+  subagentStart: "before_subagent_spawn",
+  // `tool_approval_requested` fires when a tool call needs approval, before
+  // the prompt is shown (and before a call without a UI is refused). Observe-only: the
+  // handler cannot answer the prompt. `permissionRequest` tests its matcher
+  // against the tool name; `notification` is Claude Code's
+  // `permission_prompt` notification and tests it against that type.
+  permissionRequest: "tool_approval_requested",
+  notification: "tool_approval_requested",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
  * Hook events supported by oh-my-pi (`omp`), Pi's fork, through the same
- * generated TypeScript extension. oh-my-pi keeps Pi's names for every event
- * listed here except `stop`: it has no `agent_before_settle`, so `stop` maps to
- * its own `session_stop` event instead. It has no `ui_prompt_start` either, so
- * `notification` is not mapped. See CANONICAL_TO_OMP_EVENT_NAMES.
+ * generated TypeScript extension. oh-my-pi keeps Pi's names for the events it
+ * shares with Pi except `stop`: it has no `agent_before_settle`, so `stop` maps
+ * to its own `session_stop` event instead. It has no `ui_prompt_start` either,
+ * so `notification` rides on `tool_approval_requested`, its only "waiting for
+ * the user" signal, as `permissionRequest` does; `subagentStart` maps to
+ * `before_subagent_spawn`. See CANONICAL_TO_OMP_EVENT_NAMES.
  *
- * @see https://github.com/can1357/oh-my-pi/blob/fa5ff4a3a977a28b93d025f4cf50f046e019f18c/docs/extensions.md
+ * @see https://github.com/can1357/oh-my-pi/blob/v19.4.1/docs/extensions.md
  */
 export const OMP_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_OMP_EVENT_NAMES);
+
+/**
+ * Map canonical camelCase event names to Gajae-Code extension event names.
+ * Gajae-Code, a descendant of oh-my-pi, keeps oh-my-pi's names for the events
+ * listed here, but it has neither `session_stop` nor `session_before_compact`
+ * nor `session_clear`: `stop` maps to `agent_end`, the once-per-agent-loop
+ * event Gajae-Code's own hook model treats as the stop overlap (observe-only,
+ * so a stop command cannot continue the agent), and `preCompact` is not
+ * mapped (`session.compacting` customizes the compaction prompt instead).
+ * Gajae-Code runs `tool_call` handlers without a timeout (a thrown error
+ * blocks the tool), gives `session_shutdown` handlers 60 seconds and every
+ * other handler 30 seconds.
+ *
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/extensibility/extensions/types.ts
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/extensibility/extensions/runner.ts
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/hooks.md
+ */
+export const CANONICAL_TO_GAJAECODE_EVENT_NAMES: Record<string, string> = {
+  sessionStart: "session_start",
+  sessionEnd: "session_shutdown",
+  preToolUse: "tool_call",
+  // `tool_result` carries `isError`; `postToolUseFailure` handlers gate on it.
+  postToolUse: "tool_result",
+  postToolUseFailure: "tool_result",
+  preModelInvocation: "context",
+  // Filtered to assistant messages by the generated handler, as for Pi.
+  postModelInvocation: "message_end",
+  beforeSubmitPrompt: "input",
+  stop: "agent_end",
+  postCompact: "session_compact",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/**
+ * Hook events supported by Gajae-Code (`gajaecode`) through the same generated
+ * TypeScript extension as Pi and oh-my-pi. See
+ * CANONICAL_TO_GAJAECODE_EVENT_NAMES.
+ */
+export const GAJAECODE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_GAJAECODE_EVENT_NAMES,
+);
 
 /** Map canonical hook events to Amp Plugin API events. */
 export const CANONICAL_TO_AMP_EVENT_NAMES: Record<string, string> = {
@@ -2376,6 +2485,7 @@ export const GITLABDUO_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invert
  */
 export const CANONICAL_TO_JUNIE_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
+  modelResolve: "ModelResolve",
   beforeSubmitPrompt: "UserPromptSubmit",
   preToolUse: "PreToolUse",
   postToolUse: "PostToolUse",
@@ -2388,15 +2498,15 @@ export const CANONICAL_TO_JUNIE_EVENT_NAMES: Record<string, string> = {
 /**
  * Hook events supported by JetBrains Junie CLI.
  *
- * Junie CLI exposes eight lifecycle events under the `"hooks"` key of
- * `~/.junie/config.json`: `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
- * `PostToolUse`, `Stop`, `StopFailure`, `PermissionRequest`, and `SessionEnd`.
- * Matchers apply to `SessionStart` (source), `PreToolUse` and `PostToolUse`
- * (tool name), `StopFailure` (error type), `PermissionRequest` (tool name), and
- * `SessionEnd` (reason);
- * `UserPromptSubmit` and `Stop` are matcher-less and always run. Only
- * `type: "command"` hooks are supported. Project-local hooks are ignored for
- * safety.
+ * Junie CLI exposes nine lifecycle events under the `"hooks"` key of
+ * `~/.junie/config.json`: `SessionStart`, `ModelResolve`, `UserPromptSubmit`,
+ * `PreToolUse`, `PostToolUse`, `Stop`, `StopFailure`, `PermissionRequest`, and
+ * `SessionEnd`. Matchers apply to `SessionStart` (source), `ModelResolve`
+ * (workflow phase), `PreToolUse` and `PostToolUse` (tool name), `StopFailure`
+ * (error type), `PermissionRequest` (tool name), and `SessionEnd` (reason);
+ * `UserPromptSubmit` and `Stop` are matcher-less and always run. Every event
+ * runs `type: "command"` hooks; `ModelResolve` also runs in-process
+ * `type: "model"` hooks. Project-local hooks are ignored for safety.
  * @see https://junie.jetbrains.com/docs/junie-cli-hooks.html
  */
 export const JUNIE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_JUNIE_EVENT_NAMES);

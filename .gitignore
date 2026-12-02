@@ -337,6 +337,7 @@ rulesync.local.jsonc
 **/.omp/AGENTS.md
 **/.omp/rules/
 **/.opencode/memories/
+**/.openhands/skills/rules/
 **/.pi/APPEND_SYSTEM.md
 **/AGENTS.override.md
 **/.qoder/rules/
@@ -376,6 +377,7 @@ rulesync.local.jsonc
 **/.kilo/commands/
 **/.kimi-code/skills/
 **/.kiro/prompts/
+**/.maki/commands/
 **/.mimocode/commands/
 **/.gjc/commands/
 **/.omp/commands/
@@ -415,6 +417,7 @@ rulesync.local.jsonc
 **/.junie/skills/
 **/.kilo/skills/
 **/.kiro/skills/
+**/.maki/skills/
 **/.mimocode/skills/
 **/.gjc/skills/
 **/.omp/skills/
@@ -472,6 +475,7 @@ rulesync.local.jsonc
 **/.trae/agents/
 **/.vibe/agents/
 **/.openbitfun/agents/
+**/.openhands/agents/
 **/.xum/agents/
 **/.zcode/agents/
 **/.zero/specialists/
@@ -494,6 +498,7 @@ rulesync.local.jsonc
 **/.kimi-code/mcp.json
 **/.kiro/settings/mcp.json
 **/.junie/mcp/mcp.json
+**/.maki/mcp.toml
 **/.gjc/mcp.json
 **/.omp/mcp.json
 **/.pi/mcp.json
@@ -533,6 +538,7 @@ rulesync.local.jsonc
 **/.grok/hooks/rulesync.json
 **/.cline/command-permissions.json
 **/.cursor/cli.json
+**/.maki/permissions.toml
 **/.pi/settings.json
 **/.aiignore
 **/.aiexclude

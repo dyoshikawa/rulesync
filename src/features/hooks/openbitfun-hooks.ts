@@ -195,8 +195,8 @@ function describeRejectedOpenbitfunHandler(handler: Record<string, unknown>): st
  * `type: "command"` handlers (`prompt` and `agent` handlers are parsed but
  * skipped), in its runtime tool names (`ExecCommand` for `Bash`), and in the
  * handler fields it reads: `command`, `commandWindows`, `timeout` and
- * `statusMessage` only, so Codex's `async` and `additionalContextLimit` are
- * not forwarded.
+ * `statusMessage` only, so Codex's `async`, `additionalContextLimit` and
+ * `onFailure` are not forwarded.
  * @see https://github.com/openBitFun/OpenBitFun/blob/main/docs/features/agent-hooks.md
  * @see https://github.com/openBitFun/OpenBitFun/blob/main/src/crates/execution/agent-runtime/src/native_hooks/settings.rs
  */
@@ -208,6 +208,7 @@ export const OPENBITFUN_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedHookTypes: new Set(["command"]),
   numberPassthroughFields: [],
   booleanPassthroughFields: [],
+  keywordPassthroughFields: [],
   matcherTranslation: {
     toTool: canonicalToOpenbitfunMatcher,
     toCanonical: openbitfunToCanonicalMatcher,

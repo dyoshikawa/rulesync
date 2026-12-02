@@ -121,6 +121,68 @@ describe("TaktCheck", () => {
       ]);
     });
 
+    it("writes run_at, covers and guidance on a before-report command gate", async () => {
+      const content = await generate([
+        rulesyncCheck({
+          name: "unit-tests",
+          frontmatter: {
+            takt: {
+              command: "pnpm test",
+              run_at: "before_report",
+              covers: ["unit tests pass"],
+              guidance: "Fix the failing tests before reporting.",
+            },
+          },
+        }),
+      ]);
+
+      expect(workflowOverridesOf(content).quality_gates).toEqual([
+        {
+          type: "command",
+          name: "unit-tests",
+          command: "pnpm test",
+          run_at: "before_report",
+          covers: ["unit tests pass"],
+          guidance: "Fix the failing tests before reporting.",
+        },
+      ]);
+    });
+
+    it("warns and drops covers and guidance without run_at: before_report", async () => {
+      const logger = createMockLogger();
+      const [toolCheck] = await TaktCheck.fromRulesyncChecks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
+        rulesyncChecks: [
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: {
+              takt: { command: "pnpm lint", covers: ["lint passes"], guidance: "Run lint." },
+            },
+          }),
+        ],
+        logger,
+      });
+
+      expect(workflowOverridesOf(toolCheck?.getFileContent() ?? "").quality_gates).toEqual([
+        { type: "command", name: "lint", command: "pnpm lint" },
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("without `run_at: before_report`"),
+      );
+    });
+
+    it("rejects a run_at value Takt does not accept", async () => {
+      await expect(
+        generate([
+          rulesyncCheck({
+            name: "bad",
+            frontmatter: { takt: { command: "./x.sh", run_at: "after_report" } },
+          }),
+        ]),
+      ).rejects.toThrow(/Invalid `takt` block/);
+    });
+
     it("scopes a gate to the named steps and personas", async () => {
       const content = await generate([
         rulesyncCheck({
@@ -434,6 +496,74 @@ describe("TaktCheck", () => {
       );
 
       expect(checks).toEqual([]);
+    });
+
+    it("keeps run_at, covers and guidance of a hand-written before-report gate", () => {
+      const checks = imported(
+        [
+          "workflow_overrides:",
+          "  quality_gates:",
+          "    - type: command",
+          "      name: tests",
+          '      command: "pnpm test"',
+          "      run_at: before_report",
+          "      covers:",
+          "        - unit tests pass",
+          "      guidance: Fix the failing tests.",
+          "",
+        ].join("\n"),
+      );
+
+      expect(checks[0]?.getFrontmatter().takt).toEqual({
+        name: "tests",
+        command: "pnpm test",
+        run_at: "before_report",
+        covers: ["unit tests pass"],
+        guidance: "Fix the failing tests.",
+      });
+    });
+
+    it("skips a command gate with covers but no run_at, which Takt refuses to load", () => {
+      const checks = imported(
+        [
+          "workflow_overrides:",
+          "  quality_gates:",
+          "    - type: command",
+          '      command: "pnpm test"',
+          "      covers:",
+          "        - unit tests pass",
+          "",
+        ].join("\n"),
+      );
+
+      expect(checks).toEqual([]);
+    });
+
+    it("round-trips a before-report gate through generate and import twice", async () => {
+      const source = rulesyncCheck({
+        name: "gate",
+        frontmatter: {
+          targets: ["takt"],
+          takt: {
+            command: "./check.sh",
+            run_at: "before_report",
+            covers: ["build passes"],
+            guidance: "Rebuild.",
+          },
+        },
+      });
+      const first = await generate([source]);
+      const reimported = imported(first);
+      const second = await generate(reimported);
+
+      expect(second).toBe(first);
+      expect(imported(second)[0]?.getFrontmatter().takt).toEqual({
+        name: "gate",
+        command: "./check.sh",
+        run_at: "before_report",
+        covers: ["build passes"],
+        guidance: "Rebuild.",
+      });
     });
 
     it("round-trips a generated block back to the same gates", async () => {
