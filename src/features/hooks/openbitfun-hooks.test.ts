@@ -98,6 +98,20 @@ describe("OpenbitfunHooks", () => {
       });
     });
 
+    it("should not forward Codex's onFailure, which OpenBitFun does not read", async () => {
+      const hooks = await OpenbitfunHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: makeRulesyncHooks({
+          hooks: { preToolUse: [{ command: "./check.sh", failClosed: true }] },
+        }),
+      });
+
+      expect(JSON.parse(hooks.getFileContent()).hooks.PreToolUse[0].hooks[0]).toEqual({
+        type: "command",
+        command: "./check.sh",
+      });
+    });
+
     it("should translate a Bash matcher to OpenBitFun's ExecCommand tool", async () => {
       const logger = createMockLogger();
       const hooks = await OpenbitfunHooks.fromRulesyncHooks({
