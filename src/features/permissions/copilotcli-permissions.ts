@@ -101,6 +101,7 @@ const DISABLED_SUBAGENTS_KEY = "disabledSubagents";
 const StringListSchema = z.array(z.string());
 
 const PROXY_KEY = "proxy";
+const PROXY_CREDENTIAL_FIELDS = ["username", "password"] as const;
 
 /**
  * The `copilotcli.sandbox` leaves rulesync manages, each addressed by its path
@@ -305,6 +306,12 @@ function setAtPath(
  * override does not state keep the file's value, so authoring only
  * `userPolicy.filesystem.deniedPaths` never disturbs an `enabled` the user set
  * through `/sandbox`, and unmodeled keys (`userPolicy.capabilities`, ...) stay.
+ *
+ * `proxy` merges field-wise while its `url` is unchanged, so the `username` /
+ * `password` the file holds (a literal password is never imported) survive.
+ * When the authored `url` differs, only the authored fields are written: the
+ * stored credentials belong to the old proxy and must not be sent to a new
+ * host. `droppedProxyCredentials` lists the fields left behind then.
  */
 function mergeSandbox({
   existing,
@@ -312,33 +319,38 @@ function mergeSandbox({
 }: {
   existing: Record<string, unknown>;
   authored: CopilotcliSandbox;
-}): Record<string, unknown> {
+}): { merged: Record<string, unknown>; droppedProxyCredentials: string[] } {
   let merged = existing;
+  const droppedProxyCredentials: string[] = [];
   for (const { path } of SANDBOX_LEAVES) {
     const value = readSandboxPath({ sandbox: authored, path });
     if (value === undefined || value === UNREADABLE_SANDBOX_PATH) {
       continue;
     }
-    if (path.at(-1) === PROXY_KEY) {
-      // Field-wise, so a `username` / `password` the file holds (the password
-      // is never imported) survives unless the override states that field.
+    if (path.at(-1) === PROXY_KEY && isPlainObject(value)) {
       const existingProxy = readSandboxPath({ sandbox: existing, path });
-      merged = setAtPath(merged, path, {
-        ...(isPlainObject(existingProxy) ? existingProxy : {}),
-        ...(isPlainObject(value) ? value : {}),
-      });
-      continue;
+      if (isPlainObject(existingProxy) && existingProxy.url === value.url) {
+        merged = setAtPath(merged, path, { ...existingProxy, ...value });
+        continue;
+      }
+      if (isPlainObject(existingProxy)) {
+        for (const field of PROXY_CREDENTIAL_FIELDS) {
+          if (existingProxy[field] !== undefined && value[field] === undefined) {
+            droppedProxyCredentials.push(field);
+          }
+        }
+      }
     }
     merged = setAtPath(merged, path, value);
   }
-  return merged;
+  return { merged, droppedProxyCredentials };
 }
 
 /**
  * Whether an authored leaf leaves the file's value as it is, so a loosening
  * value the file already held (e.g. after an import) is not announced again.
- * A proxy counts as unchanged while its `url` is: the merge keeps the file's
- * credentials, and the url is what decides where traffic goes.
+ * A proxy counts as unchanged while its `url` is: the merge then keeps the
+ * file's credentials, and the url is what decides where traffic goes.
  */
 function isUnchangedSandboxLeaf({
   existing,
@@ -539,7 +551,15 @@ function buildSandboxPatch({
   }
   const existingSandboxValue = existingSettings()[SANDBOX_KEY];
   const existingSandbox = isPlainObject(existingSandboxValue) ? existingSandboxValue : {};
-  const mergedSandbox = mergeSandbox({ existing: existingSandbox, authored: sandbox });
+  const { merged: mergedSandbox, droppedProxyCredentials } = mergeSandbox({
+    existing: existingSandbox,
+    authored: sandbox,
+  });
+  if (droppedProxyCredentials.length > 0) {
+    logger?.warn(
+      `Copilot CLI permissions: the authored "sandbox.userPolicy.network.proxy.url" differs from the one in ${relativeFilePath}, so the proxy ${droppedProxyCredentials.join(" and ")} stored there ${droppedProxyCredentials.length === 1 ? "was" : "were"} not carried over to the new proxy. Re-enter ${droppedProxyCredentials.length === 1 ? "it" : "them"} through \`/sandbox\`, or author them in "copilotcli.sandbox" (the password as a \${VAR} reference).`,
+    );
+  }
   const envVars = sandbox.credentials?.envVars;
   warnOnTrustAffectingEntries({
     toolLabel: TOOL_LABEL,

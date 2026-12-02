@@ -861,10 +861,41 @@ describe("CopilotcliPermissions", () => {
           },
         });
 
-      expect(() => withPassword("hunter2")).toThrow();
+      expect(() => withPassword("hunter2")).toThrow(/whole-field \$\{VAR\} or \$VAR/);
       expect(() => withPassword("prefix-${PROXY_PASSWORD}")).toThrow();
       expect(() => withPassword("${PROXY_PASSWORD}")).not.toThrow();
       expect(() => withPassword("$PROXY_PASSWORD")).not.toThrow();
+    });
+
+    it("does not carry the file's proxy credentials over to a different proxy url", async () => {
+      await writeSettings({
+        testDir,
+        relativeDirPath: GLOBAL_DIR,
+        settings: {
+          sandbox: {
+            userPolicy: {
+              network: {
+                proxy: { url: "http://old.example", username: "me", password: "literal" },
+              },
+            },
+          },
+        },
+      });
+      const logger = createMockLogger();
+
+      const permissions = await generate({
+        logger,
+        copilotcli: {
+          sandbox: { userPolicy: { network: { proxy: { url: "http://new.example" } } } },
+        },
+      });
+
+      expect(JSON.parse(permissions.getFileContent()).sandbox.userPolicy.network.proxy).toEqual({
+        url: "http://new.example",
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("username and password stored there were not carried over"),
+      );
     });
 
     it("warns when the authored proxy url differs from the file's", async () => {

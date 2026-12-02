@@ -270,7 +270,14 @@ export const COPILOTCLI_ENV_VAR_REFERENCE_PATTERN =
 export const CopilotcliSandboxProxySchema = z.strictObject({
   url: z.string(),
   username: z.optional(z.string()),
-  password: z.optional(z.string().check(z.regex(COPILOTCLI_ENV_VAR_REFERENCE_PATTERN))),
+  password: z.optional(
+    z.string().check(
+      z.regex(COPILOTCLI_ENV_VAR_REFERENCE_PATTERN, {
+        message:
+          "must be a whole-field ${VAR} or $VAR environment variable reference; set a literal password through /sandbox",
+      }),
+    ),
+  ),
 });
 
 /**
