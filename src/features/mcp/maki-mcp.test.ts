@@ -173,7 +173,7 @@ describe("MakiMcp", () => {
         "[mcp.acme]",
         'url = "https://mcp.acme.example.com/mcp"',
         'headers = { X = "y" }',
-        'oauth = { client_secret = "s3cret" }',
+        'oauth = { client_secret = "hidden" }',
         'ca_file = "/certs/ca.pem"',
         "[mcp.empty]",
         "timeout = 1",

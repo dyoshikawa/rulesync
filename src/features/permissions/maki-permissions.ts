@@ -221,7 +221,7 @@ function warnAboutSkippedRules(state: MakiConversion, logger?: Logger): void {
   if (state.skippedCategories.length > 0) {
     warnWithFallback(
       logger,
-      `${TOOL_LABEL} permissions cannot express the categor${state.skippedCategories.length === 1 ? "y" : "ies"} ` +
+      `${TOOL_LABEL} permissions cannot express ${state.skippedCategories.length === 1 ? "the category" : "the categories"} ` +
         `${state.skippedCategories.join(", ")} (only bash, webfetch, websearch, the all-tools "*" default and ` +
         "mcp__<server>__<tool> are mapped); skipping them.",
     );
