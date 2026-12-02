@@ -22,6 +22,7 @@ import {
   FIREBENDER_HOOK_EVENTS,
   CLINE_HOOK_EVENTS,
   CRUSH_HOOK_EVENTS,
+  GAJAECODE_HOOK_EVENTS,
   HERMESAGENT_HOOK_EVENTS,
   JCODE_HOOK_EVENTS,
   JCODE_NATIVE_ONLY_HOOK_EVENTS,
@@ -90,6 +91,7 @@ import { DEVIN_CONVERTER_CONFIG, DevinHooks } from "./devin-hooks.js";
 import { DevinPluginHooks } from "./devin-plugin-hooks.js";
 import { FACTORYDROID_CONVERTER_CONFIG, FactorydroidHooks } from "./factorydroid-hooks.js";
 import { FirebenderHooks } from "./firebender-hooks.js";
+import { GajaecodeHooks } from "./gajaecode-hooks.js";
 import { GITLABDUO_CONVERTER_CONFIG, GitlabduoHooks } from "./gitlabduo-hooks.js";
 import { GOOSE_CONVERTER_CONFIG, GooseHooks } from "./goose-hooks.js";
 import { GROKCLI_CONVERTER_CONFIG, GrokcliHooks } from "./grokcli-hooks.js";
@@ -929,6 +931,28 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       supportsMatcher: true,
       // The adapter only emits its own native events; unknown override-block
       // keys are dropped, so report them.
+      dropsUnknownOverrideEvents: true,
+    },
+  ],
+  [
+    "gajaecode",
+    {
+      class: GajaecodeHooks,
+      meta: {
+        // Gajae-Code loads extensions from `~/.gjc/agent/extensions/` only; a
+        // repository `.gjc/extensions/` or `.gjc/hooks/` module is never
+        // loaded by an ordinary session, so hooks are global-only. rulesync
+        // generates the same kind of TypeScript extension as for oh-my-pi, so
+        // import is unsupported.
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsImport: false,
+      },
+      supportedEvents: GAJAECODE_HOOK_EVENTS,
+      supportedHookTypes: ["command"],
+      // Matchers are evaluated as regexes against `event.toolName` on
+      // Gajae-Code's tool_call / tool_result events.
+      supportsMatcher: true,
       dropsUnknownOverrideEvents: true,
     },
   ],

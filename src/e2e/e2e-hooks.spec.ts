@@ -150,21 +150,22 @@ function assertOpencodePluginHooks({
   expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
 }
 
-function isPiExtensionTarget(target: string): target is "pi" | "omp" {
-  return target === "pi" || target === "omp";
+function isPiExtensionTarget(target: string): target is "pi" | "omp" | "gajaecode" {
+  return target === "pi" || target === "omp" || target === "gajaecode";
 }
 
 /**
- * Pi and its fork oh-my-pi emit a TypeScript extension subscribing to
- * snake_case extension events (sessionStart → session_start). Pi maps stop to
- * agent_before_settle; oh-my-pi has no agent_before_settle and maps stop to
- * its own session_stop event instead.
+ * Pi, its fork oh-my-pi and oh-my-pi's descendant Gajae-Code emit a TypeScript
+ * extension subscribing to snake_case extension events (sessionStart →
+ * session_start). Pi maps stop to agent_before_settle; oh-my-pi has no
+ * agent_before_settle and maps stop to its own session_stop event instead, and
+ * Gajae-Code, which has neither, maps it to agent_end.
  */
 function assertPiExtensionHooks({
   target,
   generatedContent,
 }: {
-  target: "pi" | "omp";
+  target: "pi" | "omp" | "gajaecode";
   generatedContent: string;
 }): void {
   expect(generatedContent).toContain('pi.on("session_start"');
@@ -172,6 +173,12 @@ function assertPiExtensionHooks({
   if (target === "pi") {
     expect(generatedContent).toContain('from "@earendil-works/pi-coding-agent"');
     expect(generatedContent).toContain('pi.on("agent_before_settle"');
+    expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
+  } else if (target === "gajaecode") {
+    expect(generatedContent).toContain('from "@gajae-code/coding-agent"');
+    expect(generatedContent).not.toContain("agent_before_settle");
+    expect(generatedContent).not.toContain("session_stop");
+    expect(generatedContent).toContain('pi.on("agent_end"');
     expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
   } else {
     expect(generatedContent).toContain('from "@oh-my-pi/pi-coding-agent"');
@@ -1422,6 +1429,10 @@ const hooksGlobalTargets = [
   { target: "kilo", outputPath: join(".config", "kilo", "plugins", "rulesync-hooks.js") },
   { target: "pi", outputPath: join(".pi", "agent", "extensions", "rulesync-hooks.ts") },
   { target: "omp", outputPath: join(".omp", "agent", "extensions", "rulesync-hooks.ts") },
+  {
+    target: "gajaecode",
+    outputPath: join(".gjc", "agent", "extensions", "rulesync-hooks.ts"),
+  },
   { target: "factorydroid", outputPath: join(".factory", "hooks.json") },
   { target: "deepagents", outputPath: join(".deepagents", "hooks.json") },
   { target: "junie", outputPath: join(".junie", "config.json") },
@@ -1938,6 +1949,24 @@ describe("E2E: hooks (global mode)", () => {
       hooks: [{ event: "turn_end", command: ".rulesync/hooks/audit.sh" }],
     });
     expect(await fileExists(join(homeDir, ".codewhale", "hooks.toml"))).toBe(false);
+  });
+
+  it("should not generate gajaecode hooks in project mode, where Gajae-Code loads none", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({ version: 1, hooks: { preToolUse: [{ command: "echo pre" }] } }),
+    );
+
+    await runGenerate({ target: "gajaecode", features: "hooks", env: { HOME_DIR: homeDir } });
+
+    expect(await fileExists(join(projectDir, ".gjc", "extensions", "rulesync-hooks.ts"))).toBe(
+      false,
+    );
+    expect(
+      await fileExists(join(homeDir, ".gjc", "agent", "extensions", "rulesync-hooks.ts")),
+    ).toBe(false);
   });
 
   it("should generate Codebuff hooks into ~/.agents/hooks.json, keeping Freebuff's own hooks with preserveUnownedHooks", async () => {

@@ -1319,6 +1319,7 @@ export const HooksConfigSchema = z.looseObject({
   mimocode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   pi: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   omp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
+  gajaecode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   amp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   factorydroid: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   codexcli: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
@@ -1856,6 +1857,46 @@ export const CANONICAL_TO_OMP_EVENT_NAMES: Record<string, string> = {
  * @see https://github.com/can1357/oh-my-pi/blob/fa5ff4a3a977a28b93d025f4cf50f046e019f18c/docs/extensions.md
  */
 export const OMP_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_OMP_EVENT_NAMES);
+
+/**
+ * Map canonical camelCase event names to Gajae-Code extension event names.
+ * Gajae-Code, a descendant of oh-my-pi, keeps oh-my-pi's names for the events
+ * listed here, but it has neither `session_stop` nor `session_before_compact`
+ * nor `session_clear`: `stop` maps to `agent_end`, the once-per-agent-loop
+ * event Gajae-Code's own hook model treats as the stop overlap (observe-only,
+ * so a stop command cannot continue the agent), and `preCompact` is not
+ * mapped (`session.compacting` customizes the compaction prompt instead).
+ * Gajae-Code runs `tool_call` handlers without a timeout (a thrown error
+ * blocks the tool), gives `session_shutdown` handlers 60 seconds and every
+ * other handler 30 seconds.
+ *
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/extensibility/extensions/types.ts
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/coding-agent/src/extensibility/extensions/runner.ts
+ * @see https://github.com/Yeachan-Heo/gajae-code/blob/main/docs/hooks.md
+ */
+export const CANONICAL_TO_GAJAECODE_EVENT_NAMES: Record<string, string> = {
+  sessionStart: "session_start",
+  sessionEnd: "session_shutdown",
+  preToolUse: "tool_call",
+  // `tool_result` carries `isError`; `postToolUseFailure` handlers gate on it.
+  postToolUse: "tool_result",
+  postToolUseFailure: "tool_result",
+  preModelInvocation: "context",
+  // Filtered to assistant messages by the generated handler, as for Pi.
+  postModelInvocation: "message_end",
+  beforeSubmitPrompt: "input",
+  stop: "agent_end",
+  postCompact: "session_compact",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/**
+ * Hook events supported by Gajae-Code (`gajaecode`) through the same generated
+ * TypeScript extension as Pi and oh-my-pi. See
+ * CANONICAL_TO_GAJAECODE_EVENT_NAMES.
+ */
+export const GAJAECODE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_GAJAECODE_EVENT_NAMES,
+);
 
 /** Map canonical hook events to Amp Plugin API events. */
 export const CANONICAL_TO_AMP_EVENT_NAMES: Record<string, string> = {

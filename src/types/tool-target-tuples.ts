@@ -411,6 +411,7 @@ export const hooksProcessorToolTargetTuple = [
   "cortexcode",
   "crush",
   "mimocode",
+  "gajaecode",
   "omp",
   "opencode",
   "opencodev1",
