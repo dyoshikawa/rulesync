@@ -1238,6 +1238,7 @@ describe("HooksProcessor", () => {
         "codewhale",
         "codexcli",
         "openbitfun",
+        "openhands",
         "commandcode",
         "copilot",
         "copilotcli",
@@ -1356,6 +1357,7 @@ describe("HooksProcessor", () => {
         "codewhale",
         "codexcli",
         "openbitfun",
+        "openhands",
         "commandcode",
         "copilot",
         "copilotcli",
@@ -1807,7 +1809,7 @@ describe("toolHooksFactories capability table", () => {
     [
       "openhands",
       {
-        meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
+        meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
         supportedEvents: OPENHANDS_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
