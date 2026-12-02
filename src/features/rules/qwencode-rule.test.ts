@@ -1058,6 +1058,60 @@ describe("QwencodeRule", () => {
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("is not valid YAML"));
     });
 
+    it.each([
+      {
+        case: "an indented key outside a nested value",
+        block: "name: [Reviewer\n  keep-coding-instructions: true",
+        qwencode: { name: "[Reviewer", "keep-coding-instructions": true },
+        description: undefined,
+        warns: false,
+      },
+      {
+        case: "a nested keep-coding-instructions value",
+        block: "name: [Reviewer\nkeep-coding-instructions:\n  enabled: true",
+        qwencode: { name: "[Reviewer", "keep-coding-instructions": false },
+        description: undefined,
+        warns: true,
+      },
+      {
+        case: "a value with a colon and a single-quoted value",
+        block: "name: 'Reviewer'\ndescription: Findings: first\nkeep-coding-instructions: [x",
+        qwencode: { name: "'Reviewer'", "keep-coding-instructions": false },
+        description: "Findings: first",
+        warns: true,
+      },
+      {
+        case: "null and empty values",
+        block: "name: [Reviewer\nkeep-coding-instructions: null\ndescription:",
+        qwencode: { name: "[Reviewer" },
+        description: undefined,
+        warns: false,
+      },
+    ])(
+      "should read invalid-YAML frontmatter like Qwen Code's fallback: $case",
+      async ({ block, qwencode, description, warns }) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "reviewer.md"),
+          `---\n${block}\n---\nReview the diff.\n`,
+        );
+
+        const style = await QwencodeRule.fromFile({
+          outputRoot: testDir,
+          relativeDirPath: join(".qwen", "output-styles"),
+          relativeFilePath: "reviewer.md",
+        });
+        const rule = style.toRulesyncRule();
+
+        expect(rule.getFrontmatter().qwencode).toEqual({ channel: "output-style", ...qwencode });
+        expect(rule.getFrontmatter().description).toBe(description);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("is not valid YAML"));
+        expect(
+          warnSpy.mock.calls.some(([message]) => String(message).includes("is not true or false")),
+        ).toBe(warns);
+      },
+    );
+
     it.each(["---\ndescription: Notes\n---\nCheck the diff.", "---\n---\nCheck the diff."])(
       "should keep a bare body that starts with a frontmatter-like block as prose",
       async (body) => {

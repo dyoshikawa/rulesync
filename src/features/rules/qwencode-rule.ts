@@ -115,27 +115,44 @@ function isOutputStyleFrontmatter(block: string): boolean {
 }
 
 /**
- * Qwen Code's fallback for frontmatter its YAML parser rejects: one
- * `key: value` per top-level line, with `true` / `false` / `null`, a
- * double-quoted string or a number recognized as such and anything else
- * kept as a string. Only the flat keys an output style reads are kept, so
- * indented continuation lines are dropped.
+ * Qwen Code's fallback for frontmatter its YAML parser rejects
+ * (`parseSimple`): one `key: value` per line, with `true` / `false` / `null`,
+ * a double-quoted string or a number recognized as such and anything else
+ * kept as a string. A key with an empty value followed by `  `-indented lines
+ * holds a nested list or map; those lines are skipped and the key is kept as
+ * a non-scalar value (so `keep-coding-instructions` resolves to `false`, as
+ * upstream). Every other line, indented or not, is read as `key: value`.
+ * Only the keys an output style reads are kept.
  * @see https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/utils/yaml-parser.ts
  */
 function parseOutputStyleFrontmatterLeniently(block: string): Record<string, unknown> {
   const frontmatter: Record<string, unknown> = Object.create(null);
-  for (const line of block.split("\n")) {
-    if (line.trim() === "" || line.trim().startsWith("#") || /^\s/.test(line)) {
+  const lines = block
+    .split("\n")
+    .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
+  let inNested = false;
+  for (const [index, line] of lines.entries()) {
+    if (line.startsWith("  ") && inNested) {
       continue;
     }
+    inNested = false;
     const separator = line.indexOf(":");
+    if (separator === -1) {
+      continue;
+    }
     const key = line.slice(0, separator).trim();
     const raw = line.slice(separator + 1).trim();
-    if (separator === -1 || !OUTPUT_STYLE_FRONTMATTER_KEYS.has(key) || raw === "") {
+    if (raw === "") {
+      if (lines[index + 1]?.startsWith("  ")) {
+        inNested = true;
+        if (OUTPUT_STYLE_FRONTMATTER_KEYS.has(key)) {
+          frontmatter[key] = {};
+        }
+      }
       continue;
     }
     const value = parseLenientFrontmatterValue(raw);
-    if (value !== null) {
+    if (OUTPUT_STYLE_FRONTMATTER_KEYS.has(key) && value !== null) {
       frontmatter[key] = value;
     }
   }
@@ -675,16 +692,12 @@ export class QwencodeRule extends ToolRule {
     if (sizeProblem !== undefined) {
       return `${sizeProblem}, so Qwen Code skips it.`;
     }
-    let frontmatter: Record<string, unknown>;
-    let body: string;
-    try {
-      ({ frontmatter, body } = parseOutputStyle({
-        fileContent,
-        filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
-      }));
-    } catch (error) {
-      return `its frontmatter cannot be parsed (${formatError(error)})`;
-    }
+    // Frontmatter that is not valid YAML is read leniently (see
+    // parseOutputStyle), as Qwen Code does, so parsing never skips a style.
+    const { frontmatter, body } = parseOutputStyle({
+      fileContent,
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+    });
     const styleName =
       typeof frontmatter.name === "string"
         ? frontmatter.name
