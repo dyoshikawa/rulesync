@@ -3647,14 +3647,72 @@ describe("VibePermissions", () => {
 
     it("preserves an on-disk allowlist_extra in replace mode without copying it into allowlist", async () => {
       const existing = ["[tools.bash]", 'allowlist_extra = ["make lint"]'].join("\n");
-      const json = { permission: { bash: { "make lint": "allow", "npm test": "allow" } } };
+      const json = {
+        permission: { bash: { "make lint": "allow", "npm test": "allow", "rm -rf *": "deny" } },
+      };
       const first = await generate({ json, existing });
 
       expect(first.parsed.tools.bash.allowlist_extra).toEqual(["make lint"]);
       expect(first.parsed.tools.bash.allowlist).toEqual(["npm test"]);
+      // `[tools.bash]`'s own additions are not mirrored onto the other shells,
+      // which would widen them.
+      for (const shell of ["git_bash", "powershell"]) {
+        expect(first.parsed.tools[shell].allowlist).toEqual(["npm test"]);
+        expect(first.parsed.tools[shell].denylist).toEqual(["rm -rf *"]);
+        expect(first.parsed.tools[shell].allowlist_extra).toBeUndefined();
+      }
 
       const second = await generate({ json, existing: first.content });
       expect(second.content).toBe(first.content);
+    });
+
+    it("keeps a shell's own allowlist_extra without standing it down in replace mode", async () => {
+      const logger = createMockLogger();
+      const json = { permission: { bash: { "*": "ask", "npm test": "allow" } } };
+      const existing = ["[tools.git_bash]", 'allowlist_extra = ["make lint"]'].join("\n");
+      const first = await generate({ json, existing, logger });
+
+      expect(first.parsed.tools.git_bash).toEqual({
+        permission: "ask",
+        allowlist: ["npm test"],
+        allowlist_extra: ["make lint"],
+      });
+      expect(first.parsed.tools.powershell.allowlist_extra).toBeUndefined();
+      expect(logger.warn).not.toHaveBeenCalled();
+
+      const second = await generate({ json, existing: first.content });
+      expect(second.content).toBe(first.content);
+    });
+
+    it("keeps an on-disk empty allowlist guard in extend mode", async () => {
+      const logger = createMockLogger();
+      const { parsed } = await generate({
+        json: { permission: { read: { "src/*": "allow" } }, vibe: { allowlist_mode: "extend" } },
+        existing: ["[tools.read_file]", "allowlist = []"].join("\n"),
+        logger,
+      });
+
+      expect(parsed.tools.read_file.allowlist).toEqual([]);
+      expect(parsed.tools.read_file.allowlist_extra).toEqual(["src/*"]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("keeps an on-disk empty allowlist guard in replace mode", async () => {
+      const { parsed } = await generate({
+        json: { permission: { read: { "*": "ask" } } },
+        existing: ["[tools.read_file]", "allowlist = []"].join("\n"),
+      });
+
+      expect(parsed.tools.read_file).toEqual({ permission: "ask", allowlist: [] });
+    });
+
+    it("drops an allowlist_extra a canonical deny leaves empty", async () => {
+      const { parsed } = await generate({
+        json: { permission: { read: { "secrets/*": "deny" } } },
+        existing: ["[tools.read_file]", 'allowlist_extra = ["secrets/*"]'].join("\n"),
+      });
+
+      expect(parsed.tools.read_file).toEqual({ denylist: ["secrets/*"] });
     });
 
     it("retires an allowlist_extra entry a canonical deny now covers", async () => {
