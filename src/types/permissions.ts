@@ -668,12 +668,23 @@ export type VibePermissionsOverride = z.infer<typeof VibePermissionsOverrideSche
  * Note: only `approvalMode` and `sandbox` round-trip back on import — other keys
  * authored here reach the global config on generate but are not re-extracted.
  *
+ * `ideAllowlists` is rulesync's own opt-in, never written to the CLI config:
+ * when `true`, the canonical `bash` and MCP allow rules are also written to the
+ * Cursor IDE (Agents Window) allowlists `terminalAllowlist` / `mcpAllowlist` in
+ * `.cursor/permissions.json` (project) or `~/.cursor/permissions.json`
+ * (global). Off by default because a key present there replaces the
+ * corresponding in-app allowlist entirely.
+ *
  * @example
- * { "approvalMode": "auto-review" }
+ * { "approvalMode": "auto-review", "ideAllowlists": true }
  */
 const CursorPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
-  // @see https://cursor.com/docs/cli/reference/configuration
+  // @see https://docs.grok.com/build/agents-window/reference/permissions
+  ideAllowlists: z.optional(z.boolean()),
+  // The legacy Cursor CLI (`cursor-agent`) config keys. The former reference
+  // page (https://cursor.com/docs/cli/reference/configuration) now redirects
+  // to the Grok Build Terminal UI docs.
   approvalMode: z.optional(z.enum(["allowlist", "auto-review", "unrestricted"])),
   // Deliberately NOT an enum: the CLI config reference documents `mode` and
   // `networkAccess` as plain strings without enumerating their accepted values.
