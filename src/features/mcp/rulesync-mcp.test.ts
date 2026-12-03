@@ -2150,6 +2150,23 @@ describe("mergeMcpJsonOverlays", () => {
 });
 
 describe("RulesyncMcp deprecated target aliases", () => {
+  it("keeps a server whose per-server targets name grokcli for the grokbuild target", () => {
+    const mcp = new RulesyncMcp({
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: "mcp.json",
+      fileContent: JSON.stringify({
+        mcpServers: {
+          grokOnly: { command: "grok", targets: ["grokcli"] },
+          cursorOnly: { command: "cursor", targets: ["cursor"] },
+        },
+      }),
+    });
+
+    expect(Object.keys(mcp.forTarget({ toolTarget: "grokbuild" }).getJson().mcpServers)).toEqual([
+      "grokOnly",
+    ]);
+  });
+
   it("applies a grokcli block to the grokbuild target", () => {
     const mcp = new RulesyncMcp({
       relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,

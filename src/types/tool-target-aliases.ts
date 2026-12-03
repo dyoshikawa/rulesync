@@ -1,4 +1,5 @@
-import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
+import { fallbackLogger, type Logger, warnOnceWithFallback } from "../utils/logger.js";
+import { claimWarnOncePerScope } from "../utils/warned-once.js";
 
 /**
  * Deprecated tool target names that are still accepted for backward
@@ -33,11 +34,6 @@ export function isDeprecatedToolTargetAlias(name: string): name is DeprecatedToo
   return Object.prototype.hasOwnProperty.call(DEPRECATED_TOOL_TARGET_ALIASES, name);
 }
 
-// Aliases already reported in this process. The per-run warn-once state is
-// reset when `generate` starts, after the configuration (which may name the
-// alias too) has been resolved, so it alone would report the same alias twice.
-const reportedAliases = new Set<DeprecatedToolTargetAlias>();
-
 function warnDeprecatedToolTargetAlias({
   alias,
   logger,
@@ -45,12 +41,16 @@ function warnDeprecatedToolTargetAlias({
   alias: DeprecatedToolTargetAlias;
   logger?: Logger;
 }): void {
-  if (reportedAliases.has(alias)) return;
-  reportedAliases.add(alias);
-  warnOnceWithFallback(
-    logger,
-    `The '${alias}' target is deprecated and will be removed in a future major version. Use '${DEPRECATED_TOOL_TARGET_ALIASES[alias]}' instead.`,
-  );
+  // Like `warnOnceWithFallback`, a silent logger does not spend the report: a
+  // long-lived process (the MCP server, or the JS API, which is silent by
+  // default) would otherwise never tell a later, reporting run.
+  const destination = logger ?? fallbackLogger;
+  if (destination.silent && !destination.reportsWhileSilent) return;
+  // Once per scope rather than per run: the configuration is resolved before
+  // `generate` resets the run's warnings, and the sources may name the alias too.
+  const message = `The '${alias}' target is deprecated and will be removed in a future major version. Use '${DEPRECATED_TOOL_TARGET_ALIASES[alias]}' instead.`;
+  if (!claimWarnOncePerScope(message)) return;
+  destination.warn(message);
 }
 
 /**

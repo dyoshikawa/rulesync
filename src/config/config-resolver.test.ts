@@ -294,6 +294,15 @@ describe("config-resolver", () => {
       expect(config.getRetireTargets()).toEqual(["cursor"]);
     });
 
+    it("resolves a deprecated target alias in retired targets", async () => {
+      const config = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+        retireTargets: ["grokcli"] as unknown as ["grokbuild"],
+        features: ["rules"],
+      });
+      expect(config.getRetireTargets()).toEqual(["grokbuild"]);
+    });
+
     it("requires --features", async () => {
       await expect(
         ConfigResolver.resolve({

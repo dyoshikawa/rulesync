@@ -39,6 +39,17 @@ describe("tool target aliases", () => {
       );
     });
 
+    it("does not spend the warning on a silent logger", async () => {
+      const silent = { ...createMockLogger(), silent: true, reportsWhileSilent: false };
+      const reporting = createMockLogger();
+      await withWarnOnceScope(async () => {
+        resolveToolTargetAlias({ name: "grokcli", logger: silent });
+        resolveToolTargetAlias({ name: "grokcli", logger: reporting });
+      });
+      expect(silent.warn).not.toHaveBeenCalled();
+      expect(reporting.warn).toHaveBeenCalledTimes(1);
+    });
+
     it("leaves a current target name unchanged without warning", () => {
       const logger = createMockLogger();
       expect(resolveToolTargetAlias({ name: "claudecode", logger })).toBe("claudecode");

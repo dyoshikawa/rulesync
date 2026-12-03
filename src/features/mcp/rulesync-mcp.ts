@@ -16,7 +16,10 @@ import {
   RulesyncFileFromFileParams,
   RulesyncFileParams,
 } from "../../types/rulesync-file.js";
-import { resolveToolTargetAliasesInBlocks } from "../../types/tool-target-aliases.js";
+import {
+  resolveToolTargetAliasesInBlocks,
+  resolveToolTargetAliasesInList,
+} from "../../types/tool-target-aliases.js";
 import { mcpProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { RulesyncTargetsSchema, ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
@@ -824,7 +827,11 @@ export class RulesyncMcp extends RulesyncFile {
       Object.entries(sharedServers).filter(([, serverConfig]) => {
         const targets = serverConfig.targets;
         if (targets === undefined) return true;
-        return targets.some((target) => target === "*" || acceptedTargetNames.has(target));
+        // `this.json` is the raw source, which the schema's alias rewrite never
+        // touches, so a deprecated alias (`grokcli`) is resolved here.
+        return resolveToolTargetAliasesInList({ names: targets, logger }).some(
+          (target) => target === "*" || acceptedTargetNames.has(target),
+        );
       }),
     );
 
