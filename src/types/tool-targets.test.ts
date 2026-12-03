@@ -46,7 +46,7 @@ describe("tool targets", () => {
         "firebender",
         "gajaecode",
         "goose",
-        "grokcli",
+        "grokbuild",
         "gitlabduo",
         "hermesagent",
         "jcode",
@@ -219,6 +219,15 @@ describe("tool targets", () => {
   });
 
   describe("RulesyncTargetsSchema", () => {
+    it("should rewrite the deprecated grokcli alias to grokbuild", () => {
+      expect(RulesyncTargetsSchema.parse(["cursor", "grokcli"])).toEqual(["cursor", "grokbuild"]);
+      expect(RulesyncTargetsSchema.parse(["grokcli", "grokbuild"])).toEqual(["grokbuild"]);
+    });
+
+    it("should not accept the deprecated grokcli alias as a ToolTarget", () => {
+      expect(ToolTargetSchema.safeParse("grokcli").success).toBe(false);
+    });
+
     it("should validate array with wildcard", () => {
       const targets = ["cursor", "claudecode", "*"];
       const result = RulesyncTargetsSchema.parse(targets);

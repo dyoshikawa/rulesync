@@ -1,8 +1,11 @@
-import { GROKCLI_HOOKS_DIR_PATH, GROKCLI_HOOKS_FILE_NAME } from "../../constants/grokcli-paths.js";
 import {
-  CANONICAL_TO_GROKCLI_EVENT_NAMES,
-  GROKCLI_HOOK_EVENTS,
-  GROKCLI_TO_CANONICAL_EVENT_NAMES,
+  GROKBUILD_HOOKS_DIR_PATH,
+  GROKBUILD_HOOKS_FILE_NAME,
+} from "../../constants/grokbuild-paths.js";
+import {
+  CANONICAL_TO_GROKBUILD_EVENT_NAMES,
+  GROKBUILD_HOOK_EVENTS,
+  GROKBUILD_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -20,7 +23,7 @@ import {
 } from "./tool-hooks.js";
 
 /**
- * Grok CLI hook events that have no `matcher` field.
+ * Grok Build hook events that have no `matcher` field.
  *
  * Grok's hooks guide enumerates what `matcher` (a regex) tests per event: the
  * tool name on `PreToolUse` / `PostToolUse` / `PostToolUseFailure` /
@@ -40,12 +43,12 @@ import {
  * @see https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/10-hooks.md
  * @see https://docs.x.ai/build/features/hooks
  */
-const GROKCLI_NO_MATCHER_EVENTS: ReadonlySet<string> = new Set(["stop", "beforeSubmitPrompt"]);
+const GROKBUILD_NO_MATCHER_EVENTS: ReadonlySet<string> = new Set(["stop", "beforeSubmitPrompt"]);
 
-export const GROKCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
-  supportedEvents: GROKCLI_HOOK_EVENTS,
-  canonicalToToolEventNames: CANONICAL_TO_GROKCLI_EVENT_NAMES,
-  toolToCanonicalEventNames: GROKCLI_TO_CANONICAL_EVENT_NAMES,
+export const GROKBUILD_CONVERTER_CONFIG: ToolHooksConverterConfig = {
+  supportedEvents: GROKBUILD_HOOK_EVENTS,
+  canonicalToToolEventNames: CANONICAL_TO_GROKBUILD_EVENT_NAMES,
+  toolToCanonicalEventNames: GROKBUILD_TO_CANONICAL_EVENT_NAMES,
   // Grok documents plain shell commands with no project-directory variable, so
   // commands are emitted verbatim.
   projectDirVar: "",
@@ -91,11 +94,11 @@ export const GROKCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // for the tools that honour it.
   skippedWhenFields: ["if"],
   stringPassthroughFields: [{ canonical: "if", tool: "if" }],
-  noMatcherEvents: GROKCLI_NO_MATCHER_EVENTS,
+  noMatcherEvents: GROKBUILD_NO_MATCHER_EVENTS,
 };
 
 /**
- * Hooks generator for Grok CLI (xAI Grok Build).
+ * Hooks generator for Grok Build (xAI).
  *
  * Grok Build adopts a Claude-Code-compatible lifecycle hooks model: each event
  * maps to an array of `{ matcher?, hooks: [{ type, command, timeout? }] }`
@@ -107,13 +110,13 @@ export const GROKCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
  *
  * @see https://docs.x.ai/build/features/hooks
  */
-export class GrokcliHooks extends ToolHooks {
+export class GrokbuildHooks extends ToolHooks {
   static getSettablePaths(_options: { global?: boolean } = {}): ToolHooksSettablePaths {
     // Grok resolves project vs global scope by the directory it runs in, so both
     // scopes share the same relative layout (`.grok/hooks/rulesync.json`).
     return {
-      relativeDirPath: GROKCLI_HOOKS_DIR_PATH,
-      relativeFilePath: GROKCLI_HOOKS_FILE_NAME,
+      relativeDirPath: GROKBUILD_HOOKS_DIR_PATH,
+      relativeFilePath: GROKBUILD_HOOKS_FILE_NAME,
     };
   }
 
@@ -126,19 +129,19 @@ export class GrokcliHooks extends ToolHooks {
   }: ToolHooksFromRulesyncHooksParams & {
     global?: boolean;
     logger?: Logger;
-  }): Promise<GrokcliHooks> {
-    const paths = GrokcliHooks.getSettablePaths({ global });
+  }): Promise<GrokbuildHooks> {
+    const paths = GrokbuildHooks.getSettablePaths({ global });
     const config = rulesyncHooks.getJson();
     const grokHooks = canonicalToToolHooks({
       config,
-      toolOverrideHooks: config.grokcli?.hooks,
-      converterConfig: GROKCLI_CONVERTER_CONFIG,
+      toolOverrideHooks: config.grokbuild?.hooks,
+      converterConfig: GROKBUILD_CONVERTER_CONFIG,
       logger,
     });
     // The standalone rulesync.json is dedicated to hooks, so any existing
     // content is fully replaced; the write happens later in `writeAiFiles`.
     const fileContent = JSON.stringify({ hooks: grokHooks }, null, 2);
-    return new GrokcliHooks({
+    return new GrokbuildHooks({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -155,12 +158,12 @@ export class GrokcliHooks extends ToolHooks {
     const events = isRecord(parsed) && isRecord(parsed.hooks) ? parsed.hooks : {};
     const hooks = toolHooksToCanonical({
       hooks: events,
-      converterConfig: GROKCLI_CONVERTER_CONFIG,
+      converterConfig: GROKBUILD_CONVERTER_CONFIG,
       logger,
     });
     return this.toRulesyncHooksDefault({
       fileContent: JSON.stringify(
-        buildImportedHooksConfig({ logger, hooks, overrideKey: "grokcli" }),
+        buildImportedHooksConfig({ logger, hooks, overrideKey: "grokbuild" }),
         null,
         2,
       ),

@@ -2062,7 +2062,7 @@ export const PermissionsConfigSchema = z.looseObject({
   goose: z.optional(CanonicalPermissionsOverrideSchema),
   omp: z.optional(OmpPermissionsOverrideSchema),
   pool: z.optional(CanonicalPermissionsOverrideSchema),
-  grokcli: z.optional(CanonicalPermissionsOverrideSchema),
+  grokbuild: z.optional(CanonicalPermissionsOverrideSchema),
   "kimi-code": z.optional(KimiCodePermissionsOverrideSchema),
   roo: z.optional(CanonicalPermissionsOverrideSchema),
   rovodev: z.optional(CanonicalPermissionsOverrideSchema),

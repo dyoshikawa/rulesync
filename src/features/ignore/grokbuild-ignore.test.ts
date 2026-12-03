@@ -10,7 +10,7 @@ import {
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { readFileContent, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
-import { GrokcliIgnore, toGrokcliDenyEntries } from "./grokcli-ignore.js";
+import { GrokbuildIgnore, toGrokbuildDenyEntries } from "./grokbuild-ignore.js";
 import { RulesyncIgnore } from "./rulesync-ignore.js";
 
 const rulesyncIgnoreOf = (fileContent: string): RulesyncIgnore =>
@@ -20,7 +20,7 @@ const rulesyncIgnoreOf = (fileContent: string): RulesyncIgnore =>
     fileContent,
   });
 
-describe("GrokcliIgnore", () => {
+describe("GrokbuildIgnore", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -37,12 +37,12 @@ describe("GrokcliIgnore", () => {
   describe("getSettablePaths", () => {
     it("should return .grok/sandbox.toml in both scopes", () => {
       const expected = { relativeDirPath: ".grok", relativeFilePath: "sandbox.toml" };
-      expect(GrokcliIgnore.getSettablePaths()).toEqual(expected);
-      expect(GrokcliIgnore.getSettablePaths({ global: true })).toEqual(expected);
+      expect(GrokbuildIgnore.getSettablePaths()).toEqual(expected);
+      expect(GrokbuildIgnore.getSettablePaths({ global: true })).toEqual(expected);
     });
   });
 
-  describe("toGrokcliDenyEntries", () => {
+  describe("toGrokbuildDenyEntries", () => {
     it.each([
       ["*.pem", ["**/*.pem", "**/*.pem/**"]],
       [".env", ["**/.env", "**/.env/**"]],
@@ -59,7 +59,7 @@ describe("GrokcliIgnore", () => {
       ["key[!0-9].txt", ["**/key[!0-9].txt", "**/key[!0-9].txt/**"]],
       ["/{draft}.md", ["{draft}.md"]],
     ])("should translate %j to %j", (pattern, entries) => {
-      expect(toGrokcliDenyEntries(pattern)).toEqual({ entries });
+      expect(toGrokbuildDenyEntries(pattern)).toEqual({ entries });
     });
 
     it.each([
@@ -77,7 +77,7 @@ describe("GrokcliIgnore", () => {
       ["key[0-9", /not closed/],
       ["/", /whole workspace/],
     ])("should reject %j", (pattern, reason) => {
-      const result = toGrokcliDenyEntries(pattern);
+      const result = toGrokbuildDenyEntries(pattern);
       expect(result.entries).toBeUndefined();
       expect(result.reason).toMatch(reason);
     });
@@ -85,14 +85,14 @@ describe("GrokcliIgnore", () => {
 
   describe("fromRulesyncIgnore", () => {
     it("should write the patterns as the deny list of the rulesync profile", async () => {
-      const grokcliIgnore = await GrokcliIgnore.fromRulesyncIgnore({
+      const grokbuildIgnore = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: rulesyncIgnoreOf("# secrets\n*.pem\ntmp/\n/secrets\n"),
       });
 
-      expect(grokcliIgnore.getRelativeDirPath()).toBe(".grok");
-      expect(grokcliIgnore.getRelativeFilePath()).toBe("sandbox.toml");
-      expect(parseToml(grokcliIgnore.getFileContent())).toEqual({
+      expect(grokbuildIgnore.getRelativeDirPath()).toBe(".grok");
+      expect(grokbuildIgnore.getRelativeFilePath()).toBe("sandbox.toml");
+      expect(parseToml(grokbuildIgnore.getFileContent())).toEqual({
         profiles: {
           rulesync: {
             extends: "workspace",
@@ -100,7 +100,7 @@ describe("GrokcliIgnore", () => {
           },
         },
       });
-      expect(grokcliIgnore.getPatterns()).toEqual([
+      expect(grokbuildIgnore.getPatterns()).toEqual([
         "**/*.pem",
         "**/*.pem/**",
         "**/tmp/**",
@@ -111,12 +111,12 @@ describe("GrokcliIgnore", () => {
     it("should skip patterns Grok cannot express, with a warning", async () => {
       const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
 
-      const grokcliIgnore = await GrokcliIgnore.fromRulesyncIgnore({
+      const grokbuildIgnore = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: rulesyncIgnoreOf("*.env\n!keep.env\n*.{pem,key}\n"),
       });
 
-      expect(parseToml(grokcliIgnore.getFileContent())).toEqual({
+      expect(parseToml(grokbuildIgnore.getFileContent())).toEqual({
         profiles: { rulesync: { extends: "workspace", deny: ["**/*.env", "**/*.env/**"] } },
       });
       expect(warn).toHaveBeenCalledTimes(2);
@@ -125,12 +125,12 @@ describe("GrokcliIgnore", () => {
     });
 
     it("should deduplicate patterns that translate to the same entry", async () => {
-      const grokcliIgnore = await GrokcliIgnore.fromRulesyncIgnore({
+      const grokbuildIgnore = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: rulesyncIgnoreOf("*.log\n*.log/\n"),
       });
 
-      expect(grokcliIgnore.getPatterns()).toEqual(["**/*.log", "**/*.log/**"]);
+      expect(grokbuildIgnore.getPatterns()).toEqual(["**/*.log", "**/*.log/**"]);
     });
 
     it("should preserve other profiles, top-level keys and keys added to the rulesync profile", async () => {
@@ -151,12 +151,12 @@ describe("GrokcliIgnore", () => {
         ].join("\n"),
       );
 
-      const grokcliIgnore = await GrokcliIgnore.fromRulesyncIgnore({
+      const grokbuildIgnore = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: rulesyncIgnoreOf("*.pem\n"),
       });
 
-      expect(parseToml(grokcliIgnore.getFileContent())).toEqual({
+      expect(parseToml(grokbuildIgnore.getFileContent())).toEqual({
         note: "mine",
         profiles: {
           mine: { extends: "strict", deny: ["/data"] },
@@ -175,12 +175,12 @@ describe("GrokcliIgnore", () => {
         '[profiles.mine]\ndeny = ["/data"]\n\n[profiles.rulesync]\ndeny = ["**/old"]\n',
       );
 
-      const grokcliIgnore = await GrokcliIgnore.fromRulesyncIgnore({
+      const grokbuildIgnore = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: rulesyncIgnoreOf("# nothing\n"),
       });
 
-      expect(parseToml(grokcliIgnore.getFileContent())).toEqual({
+      expect(parseToml(grokbuildIgnore.getFileContent())).toEqual({
         profiles: { mine: { deny: ["/data"] }, rulesync: { extends: "workspace", deny: [] } },
       });
     });
@@ -188,21 +188,21 @@ describe("GrokcliIgnore", () => {
     it("should not create the rulesync profile when there are no patterns", async () => {
       await writeFileContent(join(testDir, ".grok", "sandbox.toml"), 'note = "mine"\n');
 
-      const grokcliIgnore = await GrokcliIgnore.fromRulesyncIgnore({
+      const grokbuildIgnore = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: rulesyncIgnoreOf("# nothing\n"),
       });
 
-      expect(parseToml(grokcliIgnore.getFileContent())).toEqual({ note: "mine" });
+      expect(parseToml(grokbuildIgnore.getFileContent())).toEqual({ note: "mine" });
     });
 
     it("should write nothing for a missing file and no patterns", async () => {
-      const grokcliIgnore = await GrokcliIgnore.fromRulesyncIgnore({
+      const grokbuildIgnore = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: rulesyncIgnoreOf(""),
       });
 
-      expect(grokcliIgnore.getFileContent().trim()).toBe("");
+      expect(grokbuildIgnore.getFileContent().trim()).toBe("");
     });
 
     it("should read the global file from the home-relative path", async () => {
@@ -211,14 +211,14 @@ describe("GrokcliIgnore", () => {
         '[profiles.mine]\ndeny = ["/data"]\n',
       );
 
-      const grokcliIgnore = await GrokcliIgnore.fromRulesyncIgnore({
+      const grokbuildIgnore = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: rulesyncIgnoreOf("*.pem\n"),
         global: true,
       });
 
-      expect(grokcliIgnore.getFilePath()).toBe(join(testDir, ".grok", "sandbox.toml"));
-      expect(parseToml(grokcliIgnore.getFileContent())).toEqual({
+      expect(grokbuildIgnore.getFilePath()).toBe(join(testDir, ".grok", "sandbox.toml"));
+      expect(parseToml(grokbuildIgnore.getFileContent())).toEqual({
         profiles: {
           mine: { deny: ["/data"] },
           rulesync: { extends: "workspace", deny: ["**/*.pem", "**/*.pem/**"] },
@@ -230,7 +230,7 @@ describe("GrokcliIgnore", () => {
       await writeFileContent(join(testDir, ".grok", "sandbox.toml"), 'profiles = "mine"\n');
 
       await expect(
-        GrokcliIgnore.fromRulesyncIgnore({
+        GrokbuildIgnore.fromRulesyncIgnore({
           outputRoot: testDir,
           rulesyncIgnore: rulesyncIgnoreOf("*.pem\n"),
         }),
@@ -241,7 +241,7 @@ describe("GrokcliIgnore", () => {
       await writeFileContent(join(testDir, ".grok", "sandbox.toml"), "[profiles\n");
 
       await expect(
-        GrokcliIgnore.fromRulesyncIgnore({
+        GrokbuildIgnore.fromRulesyncIgnore({
           outputRoot: testDir,
           rulesyncIgnore: rulesyncIgnoreOf("*.pem\n"),
         }),
@@ -266,8 +266,8 @@ describe("GrokcliIgnore", () => {
         ].join("\n"),
       );
 
-      const grokcliIgnore = await GrokcliIgnore.fromFile({ outputRoot: testDir });
-      const rulesyncIgnore = grokcliIgnore.toRulesyncIgnore();
+      const grokbuildIgnore = await GrokbuildIgnore.fromFile({ outputRoot: testDir });
+      const rulesyncIgnore = grokbuildIgnore.toRulesyncIgnore();
 
       expect(rulesyncIgnore.getRelativeDirPath()).toBe(RULESYNC_RELATIVE_DIR_PATH);
       expect(rulesyncIgnore.getRelativeFilePath()).toBe(RULESYNC_AIIGNORE_FILE_NAME);
@@ -279,13 +279,13 @@ describe("GrokcliIgnore", () => {
     });
 
     it("should round-trip generated entries back to equivalent patterns", async () => {
-      const generated = await GrokcliIgnore.fromRulesyncIgnore({
+      const generated = await GrokbuildIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: rulesyncIgnoreOf("*.pem\n*.log/\n/secrets\nconfig/app.key\n"),
       });
       await writeFileContent(generated.getFilePath(), generated.getFileContent());
 
-      const imported = await GrokcliIgnore.fromFile({ outputRoot: testDir });
+      const imported = await GrokbuildIgnore.fromFile({ outputRoot: testDir });
 
       expect(imported.toRulesyncIgnore().getFileContent()).toBe(
         "*.pem\n*.log/\n/secrets\nconfig/app.key",
@@ -294,22 +294,22 @@ describe("GrokcliIgnore", () => {
     });
 
     it("should yield no patterns when the file is missing", async () => {
-      const grokcliIgnore = await GrokcliIgnore.fromFile({ outputRoot: testDir });
+      const grokbuildIgnore = await GrokbuildIgnore.fromFile({ outputRoot: testDir });
 
-      expect(grokcliIgnore.getPatterns()).toEqual([]);
-      expect(grokcliIgnore.toRulesyncIgnore().getFileContent()).toBe("");
+      expect(grokbuildIgnore.getPatterns()).toEqual([]);
+      expect(grokbuildIgnore.toRulesyncIgnore().getFileContent()).toBe("");
     });
   });
 
   describe("isDeletable / forDeletion", () => {
     it("should never be deletable because the file holds user profiles", () => {
-      const grokcliIgnore = GrokcliIgnore.forDeletion({
+      const grokbuildIgnore = GrokbuildIgnore.forDeletion({
         outputRoot: testDir,
         relativeDirPath: ".grok",
         relativeFilePath: "sandbox.toml",
       });
 
-      expect(grokcliIgnore.isDeletable()).toBe(false);
+      expect(grokbuildIgnore.isDeletable()).toBe(false);
     });
   });
 });

@@ -1438,7 +1438,7 @@ function expressesVibePermission(rules: Record<string, PermissionAction>): boole
  * (`glob`, `notebookedit`) resolves to `undefined`: Vibe has no such tool, so a
  * `deny` authored there would look applied while being silently inert — the
  * dangerous direction. There is no correct name to rename to, so the caller
- * skips it with a warning (the grokcli adapter's pattern). `grep` is in the
+ * skips it with a warning (the grokbuild adapter's pattern). `grep` is in the
  * same position since Vibe 3.x, and `agent` goes to `enable_subagents`
  * instead of a table.
  *

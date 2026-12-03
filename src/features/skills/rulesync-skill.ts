@@ -5,6 +5,7 @@ import { z } from "zod/mini";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiDir, AiDirFile, containsPathSeparator, ValidationResult } from "../../types/ai-dir.js";
+import { resolveToolTargetAliasesInBlocks } from "../../types/tool-target-aliases.js";
 import { RulesyncTargetsSchema } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
@@ -63,7 +64,7 @@ export const RulesyncSkillFrontmatterSchema = z.looseObject({
   description: z.string(),
   targets: z._default(RulesyncTargetsSchema, ["*"]),
   // Default for tools that support the flag (claudecode, codebuddy, copilot, copilotcli, crush,
-  // cursor, zed, pi, omp, gajaecode, qwencode, vibe, grokcli, factorydroid, dsh, reasonix, commandcode,
+  // cursor, zed, pi, omp, gajaecode, qwencode, vibe, grokbuild, factorydroid, dsh, reasonix, commandcode,
   // lettacode, opencode, opencodev1, mimocode, xum, firebender, openclaw).
   // A target-section value of the same key overrides this default.
   // `devin` also consumes this root value (mapping `true` onto a user-only
@@ -75,7 +76,7 @@ export const RulesyncSkillFrontmatterSchema = z.looseObject({
   // also write this root value into `SKILL.md`; their section value overrides it.
   "disable-model-invocation": z.optional(z.boolean()),
   // Default for tools that support the flag (claudecode, codebuddy, copilot, copilotcli,
-  // crush, cursor, qwencode, vibe, grokcli, factorydroid, dsh, reasonix, commandcode, lettacode,
+  // crush, cursor, qwencode, vibe, grokbuild, factorydroid, dsh, reasonix, commandcode, lettacode,
   // xum, openclaw).
   // A target-section value of the same key overrides this default.
   // `devin` also consumes this root value (mapping `false` onto a model-only
@@ -357,7 +358,7 @@ export const RulesyncSkillFrontmatterSchema = z.looseObject({
   ),
   // Grok honours both flags: `user-invocable: false` hides a skill from the
   // skill tool, `disable-model-invocation: true` blocks auto-invocation.
-  grokcli: z.optional(
+  grokbuild: z.optional(
     z.looseObject({
       "disable-model-invocation": z.optional(z.boolean()),
       "user-invocable": z.optional(z.boolean()),
@@ -711,10 +712,16 @@ export class RulesyncSkill extends AiDir {
 
     const fileContent = await readFileContent(skillFilePath);
     const {
-      frontmatter,
+      frontmatter: rawFrontmatter,
       body: content,
       hasFrontmatter,
     } = parseFrontmatterWithYamlRepair(fileContent, skillFilePath);
+    // A section under a deprecated target alias (`grokcli:`) is read as its
+    // replacement's section.
+    const frontmatter = resolveToolTargetAliasesInBlocks({
+      value: rawFrontmatter,
+      label: skillFilePath,
+    });
 
     if (!hasFrontmatter) {
       throw new Error(

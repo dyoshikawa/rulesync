@@ -39,6 +39,7 @@ import type {
   GitHubFileEntry,
   ParsedSource,
 } from "../types/fetch.js";
+import { resolveToolTargetAlias } from "../types/tool-target-aliases.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { describeConfusableNames, readingFormOf } from "../utils/confusable-names.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
@@ -1625,7 +1626,9 @@ export async function fetchFiles(params: FetchParams): Promise<FetchSummary> {
   const conflictStrategy: ConflictStrategy = options.conflict ?? "overwrite";
   const prune = options.prune ?? true;
   const enabledFeatures = resolveFeatures(options.features);
-  const target: FetchTarget = options.target ?? "rulesync";
+  // The CLI flag reaches here unparsed, so a deprecated alias (`grokcli`) is
+  // rewritten here too.
+  const target: FetchTarget = resolveToolTargetAlias({ name: options.target ?? "rulesync" });
   const requestedSkills = options.skills ?? [];
   const interactive = options.interactive ?? false;
 

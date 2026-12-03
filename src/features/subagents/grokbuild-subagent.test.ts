@@ -5,20 +5,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
-import { GrokcliSubagent } from "./grokcli-subagent.js";
+import { GrokbuildSubagent } from "./grokbuild-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import { ToolSubagent } from "./tool-subagent.js";
 
-describe("GrokcliSubagent", () => {
+describe("GrokbuildSubagent", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
   const validMarkdownContent = `---
-name: Test Grokcli Agent
-description: Test grokcli agent description
+name: Test Grokbuild Agent
+description: Test grokbuild agent description
 ---
 
-This is the body of the grokcli agent.
+This is the body of the grokbuild agent.
 It can be multiline.`;
 
   const invalidMarkdownContent = `---
@@ -43,8 +43,8 @@ Body content`;
   });
 
   describe("getSettablePaths", () => {
-    it("should return correct paths for grokcli subagents", () => {
-      const paths = GrokcliSubagent.getSettablePaths();
+    it("should return correct paths for grokbuild subagents", () => {
+      const paths = GrokbuildSubagent.getSettablePaths();
       expect(paths).toEqual({
         relativeDirPath: join(".grok", "agents"),
       });
@@ -54,7 +54,7 @@ Body content`;
       // Grok Build discovers agent definitions from `.grok/agents/` (project)
       // and `~/.grok/agents/` (global) — the same relative directory resolved
       // against the home dir in global mode (verified via `grok inspect`).
-      const paths = GrokcliSubagent.getSettablePaths({ global: true });
+      const paths = GrokbuildSubagent.getSettablePaths({ global: true });
       expect(paths).toEqual({
         relativeDirPath: join(".grok", "agents"),
       });
@@ -63,30 +63,30 @@ Body content`;
 
   describe("constructor", () => {
     it("should create instance with valid markdown content", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "test-agent.md",
         frontmatter: {
-          name: "Test Grokcli Agent",
-          description: "Test grokcli agent description",
+          name: "Test Grokbuild Agent",
+          description: "Test grokbuild agent description",
         },
-        body: "This is the body of the grokcli agent.\nIt can be multiline.",
+        body: "This is the body of the grokbuild agent.\nIt can be multiline.",
         validate: true,
       });
 
-      expect(subagent).toBeInstanceOf(GrokcliSubagent);
+      expect(subagent).toBeInstanceOf(GrokbuildSubagent);
       expect(subagent.getBody()).toBe(
-        "This is the body of the grokcli agent.\nIt can be multiline.",
+        "This is the body of the grokbuild agent.\nIt can be multiline.",
       );
       expect(subagent.getFrontmatter()).toEqual({
-        name: "Test Grokcli Agent",
-        description: "Test grokcli agent description",
+        name: "Test Grokbuild Agent",
+        description: "Test grokbuild agent description",
       });
     });
 
     it("should create instance with empty name and description", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "test-agent.md",
@@ -94,11 +94,11 @@ Body content`;
           name: "",
           description: "",
         },
-        body: "This is a grokcli agent without name or description.",
+        body: "This is a grokbuild agent without name or description.",
         validate: true,
       });
 
-      expect(subagent.getBody()).toBe("This is a grokcli agent without name or description.");
+      expect(subagent.getBody()).toBe("This is a grokbuild agent without name or description.");
       expect(subagent.getFrontmatter()).toEqual({
         name: "",
         description: "",
@@ -106,7 +106,7 @@ Body content`;
     });
 
     it("should create instance without validation when validate is false", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "test-agent.md",
@@ -118,13 +118,13 @@ Body content`;
         validate: false,
       });
 
-      expect(subagent).toBeInstanceOf(GrokcliSubagent);
+      expect(subagent).toBeInstanceOf(GrokbuildSubagent);
     });
 
     it("should throw error for invalid frontmatter when validation is enabled", () => {
       expect(
         () =>
-          new GrokcliSubagent({
+          new GrokbuildSubagent({
             outputRoot: testDir,
             relativeDirPath: ".grok/agents",
             relativeFilePath: "invalid-agent.md",
@@ -140,7 +140,7 @@ Body content`;
 
   describe("getBody", () => {
     it("should return the body content", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "test-agent.md",
@@ -158,13 +158,13 @@ Body content`;
 
   describe("getFrontmatter", () => {
     it("should return frontmatter with name and description", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "test-agent.md",
         frontmatter: {
-          name: "Test Grokcli Agent",
-          description: "Test grokcli agent",
+          name: "Test Grokbuild Agent",
+          description: "Test grokbuild agent",
         },
         body: "Test body",
         validate: true,
@@ -172,13 +172,13 @@ Body content`;
 
       const frontmatter = subagent.getFrontmatter();
       expect(frontmatter).toEqual({
-        name: "Test Grokcli Agent",
-        description: "Test grokcli agent",
+        name: "Test Grokbuild Agent",
+        description: "Test grokbuild agent",
       });
     });
 
     it("should preserve grok-specific tuning keys via the loose schema", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "tuned-agent.md",
@@ -207,7 +207,7 @@ Body content`;
 
   describe("toRulesyncSubagent", () => {
     it("should convert to RulesyncSubagent", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "test-agent.md",
@@ -226,8 +226,8 @@ Body content`;
       expect(rulesyncSubagent.getBody()).toBe("Test body");
     });
 
-    it("should carry grok tuning keys into the grokcli section", () => {
-      const subagent = new GrokcliSubagent({
+    it("should carry grok tuning keys into the grokbuild section", () => {
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "tuned-agent.md",
@@ -241,18 +241,18 @@ Body content`;
       });
 
       const rulesyncSubagent = subagent.toRulesyncSubagent();
-      expect(rulesyncSubagent.getFrontmatter().grokcli).toEqual({ permission_mode: "plan" });
+      expect(rulesyncSubagent.getFrontmatter().grokbuild).toEqual({ permission_mode: "plan" });
     });
   });
 
   describe("fromRulesyncSubagent", () => {
-    it("should create GrokcliSubagent from RulesyncSubagent", () => {
+    it("should create GrokbuildSubagent from RulesyncSubagent", () => {
       const rulesyncSubagent = new RulesyncSubagent({
         outputRoot: testDir,
         relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
         relativeFilePath: "test-agent.md",
         frontmatter: {
-          targets: ["grokcli"],
+          targets: ["grokbuild"],
           name: "Test Agent",
           description: "Test description from rulesync",
         },
@@ -260,46 +260,46 @@ Body content`;
         validate: true,
       });
 
-      const grokcliSubagent = GrokcliSubagent.fromRulesyncSubagent({
+      const grokbuildSubagent = GrokbuildSubagent.fromRulesyncSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         rulesyncSubagent,
         validate: true,
-      }) as GrokcliSubagent;
+      }) as GrokbuildSubagent;
 
-      expect(grokcliSubagent).toBeInstanceOf(GrokcliSubagent);
-      expect(grokcliSubagent.getBody()).toBe("Test agent content");
-      expect(grokcliSubagent.getFrontmatter()).toEqual({
+      expect(grokbuildSubagent).toBeInstanceOf(GrokbuildSubagent);
+      expect(grokbuildSubagent.getBody()).toBe("Test agent content");
+      expect(grokbuildSubagent.getFrontmatter()).toEqual({
         name: "Test Agent",
         description: "Test description from rulesync",
       });
-      expect(grokcliSubagent.getRelativeFilePath()).toBe("test-agent.md");
-      expect(grokcliSubagent.getRelativeDirPath()).toBe(".grok/agents");
+      expect(grokbuildSubagent.getRelativeFilePath()).toBe("test-agent.md");
+      expect(grokbuildSubagent.getRelativeDirPath()).toBe(".grok/agents");
     });
 
-    it("should restore grok tuning keys from the grokcli section", () => {
+    it("should restore grok tuning keys from the grokbuild section", () => {
       const rulesyncSubagent = new RulesyncSubagent({
         outputRoot: testDir,
         relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
         relativeFilePath: "tuned-agent.md",
         frontmatter: {
-          targets: ["grokcli"],
+          targets: ["grokbuild"],
           name: "Tuned Agent",
           description: "Tuned description",
-          grokcli: { permission_mode: "plan", prompt_mode: "full" },
+          grokbuild: { permission_mode: "plan", prompt_mode: "full" },
         },
         body: "Test content",
         validate: true,
       });
 
-      const grokcliSubagent = GrokcliSubagent.fromRulesyncSubagent({
+      const grokbuildSubagent = GrokbuildSubagent.fromRulesyncSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         rulesyncSubagent,
         validate: true,
-      }) as GrokcliSubagent;
+      }) as GrokbuildSubagent;
 
-      expect(grokcliSubagent.getFrontmatter()).toEqual({
+      expect(grokbuildSubagent.getFrontmatter()).toEqual({
         name: "Tuned Agent",
         description: "Tuned description",
         permission_mode: "plan",
@@ -313,7 +313,7 @@ Body content`;
         relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
         relativeFilePath: "complex-agent.txt",
         frontmatter: {
-          targets: ["grokcli"],
+          targets: ["grokbuild"],
           name: "Complex Agent",
           description: "Complex agent",
         },
@@ -321,14 +321,14 @@ Body content`;
         validate: true,
       });
 
-      const grokcliSubagent = GrokcliSubagent.fromRulesyncSubagent({
+      const grokbuildSubagent = GrokbuildSubagent.fromRulesyncSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         rulesyncSubagent,
         validate: true,
-      }) as GrokcliSubagent;
+      }) as GrokbuildSubagent;
 
-      expect(grokcliSubagent.getRelativeFilePath()).toBe("complex-agent.txt");
+      expect(grokbuildSubagent.getRelativeFilePath()).toBe("complex-agent.txt");
     });
 
     it("should handle empty name and description", () => {
@@ -337,7 +337,7 @@ Body content`;
         relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
         relativeFilePath: "test-agent.md",
         frontmatter: {
-          targets: ["grokcli"],
+          targets: ["grokbuild"],
           name: "",
           description: "",
         },
@@ -345,14 +345,14 @@ Body content`;
         validate: true,
       });
 
-      const grokcliSubagent = GrokcliSubagent.fromRulesyncSubagent({
+      const grokbuildSubagent = GrokbuildSubagent.fromRulesyncSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         rulesyncSubagent,
         validate: true,
-      }) as GrokcliSubagent;
+      }) as GrokbuildSubagent;
 
-      expect(grokcliSubagent.getFrontmatter()).toEqual({
+      expect(grokbuildSubagent.getFrontmatter()).toEqual({
         name: "",
         description: "",
       });
@@ -360,25 +360,25 @@ Body content`;
   });
 
   describe("fromFile", () => {
-    it("should load GrokcliSubagent from file", async () => {
+    it("should load GrokbuildSubagent from file", async () => {
       const subagentsDir = join(testDir, ".grok", "agents");
       const filePath = join(subagentsDir, "test-file-agent.md");
 
       await writeFileContent(filePath, validMarkdownContent);
 
-      const subagent = await GrokcliSubagent.fromFile({
+      const subagent = await GrokbuildSubagent.fromFile({
         outputRoot: testDir,
         relativeFilePath: "test-file-agent.md",
         validate: true,
       });
 
-      expect(subagent).toBeInstanceOf(GrokcliSubagent);
+      expect(subagent).toBeInstanceOf(GrokbuildSubagent);
       expect(subagent.getBody()).toBe(
-        "This is the body of the grokcli agent.\nIt can be multiline.",
+        "This is the body of the grokbuild agent.\nIt can be multiline.",
       );
       expect(subagent.getFrontmatter()).toEqual({
-        name: "Test Grokcli Agent",
-        description: "Test grokcli agent description",
+        name: "Test Grokbuild Agent",
+        description: "Test grokbuild agent description",
       });
       expect(subagent.getRelativeFilePath()).toBe("test-file-agent.md");
     });
@@ -389,7 +389,7 @@ Body content`;
 
       await writeFileContent(filePath, validMarkdownContent);
 
-      const subagent = await GrokcliSubagent.fromFile({
+      const subagent = await GrokbuildSubagent.fromFile({
         outputRoot: testDir,
         relativeFilePath: "subdir/nested-agent.md",
         validate: true,
@@ -400,7 +400,7 @@ Body content`;
 
     it("should throw error when file does not exist", async () => {
       await expect(
-        GrokcliSubagent.fromFile({
+        GrokbuildSubagent.fromFile({
           outputRoot: testDir,
           relativeFilePath: "non-existent-agent.md",
           validate: true,
@@ -415,7 +415,7 @@ Body content`;
       await writeFileContent(filePath, invalidMarkdownContent);
 
       await expect(
-        GrokcliSubagent.fromFile({
+        GrokbuildSubagent.fromFile({
           outputRoot: testDir,
           relativeFilePath: "invalid-agent.md",
           validate: true,
@@ -430,7 +430,7 @@ Body content`;
       await writeFileContent(filePath, markdownWithoutFrontmatter);
 
       await expect(
-        GrokcliSubagent.fromFile({
+        GrokbuildSubagent.fromFile({
           outputRoot: testDir,
           relativeFilePath: "no-frontmatter.md",
           validate: true,
@@ -441,7 +441,7 @@ Body content`;
 
   describe("validate", () => {
     it("should return success for valid frontmatter", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "valid-agent.md",
@@ -459,7 +459,7 @@ Body content`;
     });
 
     it("should handle frontmatter with additional properties", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "agent-with-extras.md",
@@ -479,7 +479,7 @@ Body content`;
 
   describe("edge cases", () => {
     it("should handle empty body content", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "empty-body.md",
@@ -502,7 +502,7 @@ Body content`;
       const specialContent =
         "Special characters: @#$%^&*()\nUnicode: 你好世界 🌍\nQuotes: \"Hello 'World'\"";
 
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "special-char.md",
@@ -523,7 +523,7 @@ Body content`;
     it("should handle very long content", () => {
       const longContent = "A".repeat(10000);
 
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "long-content.md",
@@ -542,7 +542,7 @@ Body content`;
     it("should handle Windows-style line endings", () => {
       const windowsContent = "Line 1\r\nLine 2\r\nLine 3";
 
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "windows-lines.md",
@@ -560,7 +560,7 @@ Body content`;
 
   describe("inheritance", () => {
     it("should be an instance of ToolSubagent", () => {
-      const subagent = new GrokcliSubagent({
+      const subagent = new GrokbuildSubagent({
         outputRoot: testDir,
         relativeDirPath: ".grok/agents",
         relativeFilePath: "test.md",
@@ -572,19 +572,19 @@ Body content`;
         validate: true,
       });
 
-      expect(subagent).toBeInstanceOf(GrokcliSubagent);
+      expect(subagent).toBeInstanceOf(GrokbuildSubagent);
       expect(subagent).toBeInstanceOf(ToolSubagent);
     });
   });
 
   describe("isTargetedByRulesyncSubagent", () => {
-    it("should return true when targets includes grokcli", () => {
+    it("should return true when targets includes grokbuild", () => {
       const rulesyncSubagent = new RulesyncSubagent({
         outputRoot: testDir,
         relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
         relativeFilePath: "test-agent.md",
         frontmatter: {
-          targets: ["grokcli"],
+          targets: ["grokbuild"],
           name: "Test Agent",
           description: "Test description",
         },
@@ -592,7 +592,7 @@ Body content`;
         validate: true,
       });
 
-      expect(GrokcliSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(true);
+      expect(GrokbuildSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(true);
     });
 
     it("should return true when targets includes asterisk", () => {
@@ -609,7 +609,7 @@ Body content`;
         validate: true,
       });
 
-      expect(GrokcliSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(true);
+      expect(GrokbuildSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(true);
     });
 
     it("should return false when targets array is empty", () => {
@@ -626,10 +626,10 @@ Body content`;
         validate: false,
       });
 
-      expect(GrokcliSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(false);
+      expect(GrokbuildSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(false);
     });
 
-    it("should return false when targets does not include grokcli", () => {
+    it("should return false when targets does not include grokbuild", () => {
       const rulesyncSubagent = new RulesyncSubagent({
         outputRoot: testDir,
         relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
@@ -643,16 +643,16 @@ Body content`;
         validate: true,
       });
 
-      expect(GrokcliSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(false);
+      expect(GrokbuildSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(false);
     });
 
-    it("should return true when targets includes grokcli among other targets", () => {
+    it("should return true when targets includes grokbuild among other targets", () => {
       const rulesyncSubagent = new RulesyncSubagent({
         outputRoot: testDir,
         relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
         relativeFilePath: "test-agent.md",
         frontmatter: {
-          targets: ["copilot", "grokcli", "cline"],
+          targets: ["copilot", "grokbuild", "cline"],
           name: "Test Agent",
           description: "Test description",
         },
@@ -660,7 +660,7 @@ Body content`;
         validate: true,
       });
 
-      expect(GrokcliSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(true);
+      expect(GrokbuildSubagent.isTargetedByRulesyncSubagent(rulesyncSubagent)).toBe(true);
     });
   });
 });

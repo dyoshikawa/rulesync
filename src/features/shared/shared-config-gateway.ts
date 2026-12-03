@@ -612,7 +612,7 @@ const HERMES_HOME_CONFIG_SHARED_FILE_KEY = "config.yaml";
 export const TAKT_CONFIG_SHARED_FILE_KEY = ".takt/config.yaml";
 export const CODEXCLI_CONFIG_SHARED_FILE_KEY = ".codex/config.toml";
 export const CODEWHALE_CONFIG_SHARED_FILE_KEY = ".codewhale/config.toml";
-const GROKCLI_CONFIG_SHARED_FILE_KEY = ".grok/config.toml";
+const GROKBUILD_CONFIG_SHARED_FILE_KEY = ".grok/config.toml";
 export const VIBE_CONFIG_SHARED_FILE_KEY = ".vibe/config.toml";
 export const KIMI_CODE_CONFIG_SHARED_FILE_KEY = ".kimi-code/config.toml";
 const KIMI_CODE_HOME_CONFIG_SHARED_FILE_KEY = "config.toml";
@@ -1653,7 +1653,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // fine-grained `permission` allow/ask/deny arrays and the coarse `ui`
   // fallback. Both are recomputed from the existing file (unmanaged entries
   // preserved) before being applied.
-  [GROKCLI_CONFIG_SHARED_FILE_KEY]: {
+  [GROKBUILD_CONFIG_SHARED_FILE_KEY]: {
     format: "toml",
     features: {
       // `disabled_mcp_tools` is recomputed per server: entries for servers

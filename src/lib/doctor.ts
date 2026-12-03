@@ -25,6 +25,10 @@ import {
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ALL_FEATURES, DEPRECATED_FEATURE_REPLACEMENTS } from "../types/features.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
+import {
+  DEPRECATED_TOOL_TARGET_ALIASES,
+  isDeprecatedToolTargetAlias,
+} from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
@@ -157,6 +161,15 @@ function checkTargetName({
   context: string;
 }): DoctorDiagnostic | undefined {
   if ((ALL_TOOL_TARGETS as readonly string[]).includes(name)) return undefined;
+  if (isDeprecatedToolTargetAlias(name)) {
+    return {
+      severity: "warning",
+      code: "config/deprecated-target",
+      file,
+      message: `Tool target '${name}' in ${context} is deprecated.`,
+      hint: `Use '${DEPRECATED_TOOL_TARGET_ALIASES[name]}' instead.`,
+    };
+  }
   return {
     severity: "error",
     code: "config/unknown-target",

@@ -2148,3 +2148,21 @@ describe("mergeMcpJsonOverlays", () => {
     expect(() => mergeMcpJsonOverlays({ base: {}, overlay: { cursor: null } })).toThrow(/cursor/);
   });
 });
+
+describe("RulesyncMcp deprecated target aliases", () => {
+  it("applies a grokcli block to the grokbuild target", () => {
+    const mcp = new RulesyncMcp({
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: "mcp.json",
+      fileContent: JSON.stringify({
+        mcpServers: { shared: { command: "shared" } },
+        grokcli: { mcpServers: { grok: { command: "grok" } } },
+      }),
+    });
+
+    expect(mcp.forTarget({ toolTarget: "grokbuild" }).getJson().mcpServers).toEqual({
+      shared: { command: "shared" },
+      grok: { command: "grok" },
+    });
+  });
+});

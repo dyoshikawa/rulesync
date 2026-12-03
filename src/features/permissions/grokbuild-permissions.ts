@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { uniq } from "es-toolkit";
 import * as smolToml from "smol-toml";
 
-import { GROKCLI_CONFIG_FILE_NAME, GROKCLI_DIR } from "../../constants/grokcli-paths.js";
+import { GROKBUILD_CONFIG_FILE_NAME, GROKBUILD_DIR } from "../../constants/grokbuild-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import {
   PermissionActionSchema,
@@ -36,9 +36,9 @@ import {
 // rules as Claude-style entries under the `[permission]` allow/deny/ask arrays.
 // https://docs.x.ai/build/settings/reference
 // https://docs.x.ai/build/modes-and-commands
-const GROKCLI_UI_KEY = "ui";
-const GROKCLI_PERMISSION_MODE_KEY = "permission_mode";
-const GROKCLI_PERMISSION_KEY = "permission";
+const GROKBUILD_UI_KEY = "ui";
+const GROKBUILD_PERMISSION_MODE_KEY = "permission_mode";
+const GROKBUILD_PERMISSION_KEY = "permission";
 
 type GrokPermissionMode = "ask" | "always-approve";
 
@@ -49,7 +49,7 @@ type GrokPermissionMode = "ask" | "always-approve";
 // off that default. Any other value (`auto`, `default`) has no canonical
 // counterpart and is left alone too.
 // https://docs.x.ai/build/features/permissions
-const GROKCLI_DERIVED_PERMISSION_MODES: ReadonlySet<unknown> = new Set<GrokPermissionMode>([
+const GROKBUILD_DERIVED_PERMISSION_MODES: ReadonlySet<unknown> = new Set<GrokPermissionMode>([
   "ask",
   "always-approve",
 ]);
@@ -138,7 +138,7 @@ const GROK_TOOL_TO_CATEGORY_LOWER: Record<string, string> = {
 const GROK_MCP_TOOL_ALIASES: ReadonlySet<string> = new Set(["mcp", GROK_MCP_TOOL.toLowerCase()]);
 
 // Key of the verbose rule form inside `[permission]`.
-const GROKCLI_PERMISSION_RULES_KEY = "rules";
+const GROKBUILD_PERMISSION_RULES_KEY = "rules";
 
 // Categories whose pattern is a file-path glob on the Grok side (`Read`,
 // `Edit`, `Grep`, `Glob`). Their anchors differ from Claude Code's: Claude
@@ -339,7 +339,7 @@ function parseGrokRule(
 }
 
 /**
- * Permissions adapter for the xAI Grok Build CLI (`grokcli`).
+ * Permissions adapter for the xAI Grok Build (`grokbuild`).
  *
  * Grok Build CLI ships a Claude-style rule system under `[permission]` in
  * `~/.grok/config.toml`: `allow` / `deny` / `ask` arrays of entries such as
@@ -403,7 +403,7 @@ function parseGrokRule(
  * entries for tool prefixes rulesync cannot model (e.g. a pattern-only entry such as `src/**`) are preserved.
  * The file is never deleted.
  */
-export class GrokcliPermissions extends ToolPermissions {
+export class GrokbuildPermissions extends ToolPermissions {
   constructor(params: AiFileParams) {
     super({
       ...params,
@@ -414,10 +414,10 @@ export class GrokcliPermissions extends ToolPermissions {
   static getSettablePaths(_options?: { global?: boolean }): ToolPermissionsSettablePaths {
     // Both project (./.grok/config.toml) and global (~/.grok/config.toml) use
     // the same relative path; the scope is resolved by the outputRoot passed to
-    // the processor (mirrors GrokcliMcp.getSettablePaths).
+    // the processor (mirrors GrokbuildMcp.getSettablePaths).
     return {
-      relativeDirPath: GROKCLI_DIR,
-      relativeFilePath: GROKCLI_CONFIG_FILE_NAME,
+      relativeDirPath: GROKBUILD_DIR,
+      relativeFilePath: GROKBUILD_CONFIG_FILE_NAME,
     };
   }
 
@@ -425,11 +425,11 @@ export class GrokcliPermissions extends ToolPermissions {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
-  }: ToolPermissionsFromFileParams): Promise<GrokcliPermissions> {
-    const paths = GrokcliPermissions.getSettablePaths({ global });
+  }: ToolPermissionsFromFileParams): Promise<GrokbuildPermissions> {
+    const paths = GrokbuildPermissions.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? "";
-    return new GrokcliPermissions({
+    return new GrokbuildPermissions({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -444,8 +444,8 @@ export class GrokcliPermissions extends ToolPermissions {
     rulesyncPermissions,
     logger,
     global = false,
-  }: ToolPermissionsFromRulesyncPermissionsParams): Promise<GrokcliPermissions> {
-    const paths = GrokcliPermissions.getSettablePaths({ global });
+  }: ToolPermissionsFromRulesyncPermissionsParams): Promise<GrokbuildPermissions> {
+    const paths = GrokbuildPermissions.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     // Read without initializing so a dry-run/check does not create the user's
     // config.toml as a side effect (mirrors the Goose adapter).
@@ -467,8 +467,8 @@ export class GrokcliPermissions extends ToolPermissions {
     // owns the entries for the tools it models; other `[permission]` keys (e.g.
     // verbose `rules`) and user-authored entries for tool prefixes rulesync
     // cannot model (e.g. a pattern-only entry such as `src/**`) are preserved.
-    const existingPermission = isRecord(parsed[GROKCLI_PERMISSION_KEY])
-      ? parsed[GROKCLI_PERMISSION_KEY]
+    const existingPermission = isRecord(parsed[GROKBUILD_PERMISSION_KEY])
+      ? parsed[GROKBUILD_PERMISSION_KEY]
       : {};
     const buckets = buildGrokPermissionArrays(config, existingPermission, logger);
     const permission = {
@@ -490,18 +490,18 @@ export class GrokcliPermissions extends ToolPermissions {
     // own default (`auto` in the TUI since 1.0.80, `ask` for `grok -p`), and
     // writing `ask` there would pin the user out of it. `auto` and `default`
     // have no canonical counterpart and are left exactly as they are.
-    const existingUi = toRecord(parsed[GROKCLI_UI_KEY]);
+    const existingUi = toRecord(parsed[GROKBUILD_UI_KEY]);
     const uiPatch =
-      global && GROKCLI_DERIVED_PERMISSION_MODES.has(existingUi[GROKCLI_PERMISSION_MODE_KEY])
+      global && GROKBUILD_DERIVED_PERMISSION_MODES.has(existingUi[GROKBUILD_PERMISSION_MODE_KEY])
         ? {
-            [GROKCLI_UI_KEY]: {
+            [GROKBUILD_UI_KEY]: {
               ...existingUi,
-              [GROKCLI_PERMISSION_MODE_KEY]: deriveGrokPermissionMode(config),
+              [GROKBUILD_PERMISSION_MODE_KEY]: deriveGrokPermissionMode(config),
             },
           }
         : {};
 
-    return new GrokcliPermissions({
+    return new GrokbuildPermissions({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -509,7 +509,7 @@ export class GrokcliPermissions extends ToolPermissions {
         fileKey: sharedConfigFileKey(paths),
         feature: "permissions",
         existingContent,
-        patch: { [GROKCLI_PERMISSION_KEY]: permission, ...uiPatch },
+        patch: { [GROKBUILD_PERMISSION_KEY]: permission, ...uiPatch },
         filePath,
       }),
       validate: true,
@@ -529,8 +529,8 @@ export class GrokcliPermissions extends ToolPermissions {
       );
     }
 
-    const permission = isRecord(parsed[GROKCLI_PERMISSION_KEY])
-      ? parsed[GROKCLI_PERMISSION_KEY]
+    const permission = isRecord(parsed[GROKBUILD_PERMISSION_KEY])
+      ? parsed[GROKBUILD_PERMISSION_KEY]
       : {};
     const fineGrained = parseGrokPermissionArrays(permission);
 
@@ -575,7 +575,7 @@ function buildGrokPermissionArrays(
   for (const [category, rules] of Object.entries(
     honorAllToolsRestrictions({
       permission: config.permission,
-      toolLabel: "Grok CLI",
+      toolLabel: "Grok Build",
       logger,
       writesAllToolsCatchAll: true,
     }),
@@ -585,7 +585,7 @@ function buildGrokPermissionArrays(
       if (entry === null) {
         if (category === ALL_TOOLS_PERMISSION_CATEGORY) {
           logger?.warn(
-            `Grok CLI permissions: skipping the all-tools '*' rule '${pattern}' — Grok's bare '*' ` +
+            `Grok Build permissions: skipping the all-tools '*' rule '${pattern}' — Grok's bare '*' ` +
               `rule takes no pattern. Write it under the categories it is meant for ` +
               `(for example 'bash' or 'read').`,
           );
@@ -593,7 +593,7 @@ function buildGrokPermissionArrays(
         }
         if (action === "deny" && logger) {
           logger.warn(
-            `Grok CLI has no permission tool for the '${category}' category; ` +
+            `Grok Build has no permission tool for the '${category}' category; ` +
               `its 'deny' rule could not be represented and was skipped.`,
           );
         }
@@ -659,7 +659,7 @@ function warnRemovedAllToolsRestrictions({
       continue;
     }
     logger.warn(
-      `Grok CLI permissions: removing the existing bare '*' entry from the '${action}' array — ` +
+      `Grok Build permissions: removing the existing bare '*' entry from the '${action}' array — ` +
         `Rulesync now manages it through the all-tools '*' category, and the canonical config ` +
         `has no '*' '${action}' rule. Add "*": { "*": "${action}" } to keep restricting every tool.`,
     );
@@ -693,7 +693,7 @@ function warnEntriesShadowedByAllTools({
     .toSorted();
   if (shadowed.length === 0) return;
   logger.warn(
-    `Grok CLI permissions: the bare '*' '${allTools}' rule applies to every tool, and Grok ` +
+    `Grok Build permissions: the bare '*' '${allTools}' rule applies to every tool, and Grok ` +
       `evaluates deny > ask > allow, so these less strict entries never take effect: ` +
       `${shadowed.join(", ")}.`,
   );
@@ -714,8 +714,8 @@ function parseGrokPermissionArrays(
   const allow = isStringArray(permission.allow) ? permission.allow : undefined;
   const deny = isStringArray(permission.deny) ? permission.deny : undefined;
   const ask = isStringArray(permission.ask) ? permission.ask : undefined;
-  const rules = Array.isArray(permission[GROKCLI_PERMISSION_RULES_KEY])
-    ? permission[GROKCLI_PERMISSION_RULES_KEY]
+  const rules = Array.isArray(permission[GROKBUILD_PERMISSION_RULES_KEY])
+    ? permission[GROKBUILD_PERMISSION_RULES_KEY]
     : undefined;
   // Treat absent *and* all-empty forms as "no fine-grained rules" so the
   // coarse `permission_mode` fallback still applies (a freshly generated
@@ -774,8 +774,8 @@ function parseGrokPermissionArrays(
  * which has no canonical counterpart, so the narrower `ask` reading is kept.
  */
 function legacyModeAction(parsed: smolToml.TomlTable): PermissionAction {
-  const ui = toRecord(parsed[GROKCLI_UI_KEY]);
-  return ui[GROKCLI_PERMISSION_MODE_KEY] === "always-approve" ? "allow" : "ask";
+  const ui = toRecord(parsed[GROKBUILD_UI_KEY]);
+  return ui[GROKBUILD_PERMISSION_MODE_KEY] === "always-approve" ? "allow" : "ask";
 }
 
 /**

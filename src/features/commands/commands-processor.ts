@@ -56,7 +56,7 @@ import { FirebenderCommand } from "./firebender-command.js";
 import { GajaecodeCommand } from "./gajaecode-command.js";
 import { GitlabduoCommand } from "./gitlabduo-command.js";
 import { GooseCommand } from "./goose-command.js";
-import { GrokcliCommand } from "./grokcli-command.js";
+import { GrokbuildCommand } from "./grokbuild-command.js";
 import { HermesagentCommand } from "./hermesagent-command.js";
 import { JunieCommand } from "./junie-command.js";
 import { KiloCommand } from "./kilo-command.js";
@@ -551,9 +551,9 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
-      class: GrokcliCommand,
+      class: GrokbuildCommand,
       meta: {
         // `.grok/commands/*.md` (project) / `~/.grok/commands/*.md` (global).
         extension: "md",

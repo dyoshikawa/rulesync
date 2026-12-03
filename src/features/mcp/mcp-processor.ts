@@ -41,7 +41,7 @@ import { FirebenderMcp } from "./firebender-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
 import { GooseMcp } from "./goose-mcp.js";
-import { GrokcliMcp } from "./grokcli-mcp.js";
+import { GrokbuildMcp } from "./grokbuild-mcp.js";
 import { HermesagentMcp } from "./hermesagent-mcp.js";
 import { JcodeMcp } from "./jcode-mcp.js";
 import { JunieMcp } from "./junie-mcp.js";
@@ -563,16 +563,16 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
       // Grok Build stores MCP servers in `.grok/config.toml` (project) and
       // `~/.grok/config.toml` (global) as `[mcp_servers.<name>]` tables.
       // `disabledTools` maps onto the user-config-only top-level
-      // `[disabled_mcp_tools]` table, so `GrokcliMcp` writes it in global
+      // `[disabled_mcp_tools]` table, so `GrokbuildMcp` writes it in global
       // mode and warns and drops it in project mode. There is no per-server
       // tool allowlist, so `enabledTools` stays unsupported.
       // https://docs.x.ai/build/overview
-      class: GrokcliMcp,
+      class: GrokbuildMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
