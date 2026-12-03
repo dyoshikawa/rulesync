@@ -153,6 +153,44 @@ describe("KiroCliHooks", () => {
     expect(entries[0]?.action).toEqual({ type: "agent", prompt: "Summarize the session" });
   });
 
+  it("warns about the CLI-only SessionEnd and SubagentStop triggers for kiro-ide only", async () => {
+    const rulesyncHooks = new RulesyncHooks({
+      outputRoot: "/mock",
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        hooks: {
+          sessionEnd: [{ command: "echo bye" }],
+          subagentStop: [{ command: "./check-subagent.sh" }],
+          stop: [{ command: "echo done" }],
+        },
+      }),
+    });
+
+    const ideLogger = createMockLogger();
+    const ide = await KiroIdeHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: true,
+      logger: ideLogger,
+    });
+    expect(ideLogger.warn).toHaveBeenCalledTimes(1);
+    expect(ideLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Kiro IDE does not run the CLI-only "SessionEnd", "SubagentStop"'),
+    );
+
+    const cliLogger = createMockLogger();
+    const cli = await KiroCliHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: true,
+      logger: cliLogger,
+    });
+    expect(cliLogger.warn).not.toHaveBeenCalled();
+    // The triggers are still written, so the shared file is the same for both targets.
+    expect(ide.getFileContent()).toBe(cli.getFileContent());
+  });
+
   it("maps sessionEnd and subagentStop to Kiro CLI V3's SessionEnd and SubagentStop triggers", async () => {
     const rulesyncHooks = new RulesyncHooks({
       outputRoot: "/mock",

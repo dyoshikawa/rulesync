@@ -2440,11 +2440,11 @@ export const CANONICAL_TO_KIRO_IDE_EVENT_NAMES: Record<string, string> = {
  * The CLI-only triggers are in this one shared list rather than in a
  * `kiro-cli`-only one on purpose: `kiro-cli` and `kiro-ide` write the very same
  * `.kiro/hooks/rulesync.json`, so a per-target event list would make that
- * file's content depend on which target was generated last. Kiro IDE is
- * expected not to fire a CLI-only trigger (the docs mark them unsupported in
- * the IDE but do not say how it treats such an entry, so that is unverified) —
- * the same way the IDE-only triggers below already sat in the shared file
- * before CLI V3 adopted them.
+ * file's content depend on which target was generated last. The kiro.dev
+ * availability table marks both unsupported in the IDE (it does not say how
+ * the IDE treats such an entry), so generating `kiro-ide` warns about them
+ * instead of skipping them — the same way the IDE-only triggers below already
+ * sat in the shared file before CLI V3 adopted them.
  *
  * Kiro also documents
  * file-event (`PostFileCreate`/`PostFileSave`/`PostFileDelete`) and spec-task
