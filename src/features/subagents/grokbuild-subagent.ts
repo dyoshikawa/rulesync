@@ -1,6 +1,6 @@
 import { z } from "zod/mini";
 
-import { GROKCLI_AGENTS_DIR_PATH } from "../../constants/grokcli-paths.js";
+import { GROKBUILD_AGENTS_DIR_PATH } from "../../constants/grokbuild-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type { ToolSubagentSettablePaths } from "./tool-subagent.js";
@@ -8,15 +8,15 @@ import type { ToolSubagentSettablePaths } from "./tool-subagent.js";
 // Grok Build agent profiles use `name` + `description` plus optional tuning keys
 // (`prompt_mode`, `model`, `permission_mode`, `agents_md`, ...). looseObject
 // preserves those extra keys verbatim on round-trip.
-const GrokcliSubagentFrontmatterSchema = z.looseObject({
+const GrokbuildSubagentFrontmatterSchema = z.looseObject({
   name: z.string(),
   description: z.optional(z.string()),
 });
 
-type GrokcliSubagentFrontmatter = z.infer<typeof GrokcliSubagentFrontmatterSchema>;
+type GrokbuildSubagentFrontmatter = z.infer<typeof GrokbuildSubagentFrontmatterSchema>;
 
 /**
- * Subagent (agent profile) generator for xAI Grok Build CLI.
+ * Subagent (agent profile) generator for xAI Grok Build.
  *
  * Grok Build discovers agent definitions from `.grok/agents/*.md` (project) and
  * `~/.grok/agents/*.md` (global), each a Markdown file with YAML frontmatter
@@ -28,20 +28,20 @@ type GrokcliSubagentFrontmatter = z.infer<typeof GrokcliSubagentFrontmatterSchem
  *
  * @see https://docs.x.ai/build/overview
  */
-export class GrokcliSubagent extends FrontmatterMarkdownToolSubagent<GrokcliSubagentFrontmatter> {
+export class GrokbuildSubagent extends FrontmatterMarkdownToolSubagent<GrokbuildSubagentFrontmatter> {
   static getSettablePaths(_options: { global?: boolean } = {}): ToolSubagentSettablePaths {
     // Project (`.grok/agents/`) and global (`~/.grok/agents/`) share the same
     // relative directory; global mode resolves it against the home directory.
     return {
-      relativeDirPath: GROKCLI_AGENTS_DIR_PATH,
+      relativeDirPath: GROKBUILD_AGENTS_DIR_PATH,
     };
   }
 
   protected static override getToolTarget(): ToolTarget {
-    return "grokcli";
+    return "grokbuild";
   }
 
   protected static override getFrontmatterSchema() {
-    return GrokcliSubagentFrontmatterSchema;
+    return GrokbuildSubagentFrontmatterSchema;
   }
 }

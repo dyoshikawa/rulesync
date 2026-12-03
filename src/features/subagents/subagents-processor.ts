@@ -63,7 +63,7 @@ import { FirebenderSubagent } from "./firebender-subagent.js";
 import { GajaecodeSubagent } from "./gajaecode-subagent.js";
 import { GitlabduoSubagent, GITLABDUO_MAX_SUBAGENTS } from "./gitlabduo-subagent.js";
 import { GooseSubagent } from "./goose-subagent.js";
-import { GrokcliSubagent } from "./grokcli-subagent.js";
+import { GrokbuildSubagent } from "./grokbuild-subagent.js";
 import { HermesagentSubagent } from "./hermesagent-subagent.js";
 import { JunieSubagent } from "./junie-subagent.js";
 import { KiloSubagent } from "./kilo-subagent.js";
@@ -717,9 +717,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
-      class: GrokcliSubagent,
+      class: GrokbuildSubagent,
       meta: {
         supportsProject: true,
         supportsSimulated: false,

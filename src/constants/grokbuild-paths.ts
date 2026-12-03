@@ -19,20 +19,20 @@ import { join } from "node:path";
  */
 
 /** Root directory for Grok Build configuration, relative to the scope root. */
-export const GROKCLI_DIR = ".grok";
+export const GROKBUILD_DIR = ".grok";
 
 /** MCP servers and other settings live in `config.toml` under `.grok/`. */
-export const GROKCLI_MCP_FILE_NAME = "config.toml";
+export const GROKBUILD_MCP_FILE_NAME = "config.toml";
 
 /**
- * Shared Grok CLI config file (`config.toml`). MCP servers, the `[ui]`
+ * Shared Grok Build config file (`config.toml`). MCP servers, the `[ui]`
  * permission mode, and other settings all live here; permissions reuse the same
  * file name as MCP since Grok consolidates everything into one config.
  */
-export const GROKCLI_CONFIG_FILE_NAME = "config.toml";
+export const GROKBUILD_CONFIG_FILE_NAME = "config.toml";
 
 /** Skills directory under `.grok/` (project: `./.grok/skills`, global: `~/.grok/skills`). */
-export const GROKCLI_SKILLS_DIR_PATH = join(GROKCLI_DIR, "skills");
+export const GROKBUILD_SKILLS_DIR_PATH = join(GROKBUILD_DIR, "skills");
 
 /**
  * Hooks directory under `.grok/`. Grok Build discovers hook config files from
@@ -41,10 +41,10 @@ export const GROKCLI_SKILLS_DIR_PATH = join(GROKCLI_DIR, "skills");
  * shape. rulesync writes all its hooks into a single `rulesync.json`.
  * @see https://docs.x.ai/build/features/hooks
  */
-export const GROKCLI_HOOKS_DIR_PATH = join(GROKCLI_DIR, "hooks");
+export const GROKBUILD_HOOKS_DIR_PATH = join(GROKBUILD_DIR, "hooks");
 
 /** rulesync-managed Grok hooks file under `.grok/hooks/`. */
-export const GROKCLI_HOOKS_FILE_NAME = "rulesync.json";
+export const GROKBUILD_HOOKS_FILE_NAME = "rulesync.json";
 
 /**
  * Subagents (agent profiles) directory under `.grok/`. Grok Build discovers
@@ -52,7 +52,7 @@ export const GROKCLI_HOOKS_FILE_NAME = "rulesync.json";
  * (global), each a Markdown file with YAML frontmatter (verified via
  * `grok inspect`; format matches the bundled `~/.grok/bundled/agents/*.md`).
  */
-export const GROKCLI_AGENTS_DIR_PATH = join(GROKCLI_DIR, "agents");
+export const GROKBUILD_AGENTS_DIR_PATH = join(GROKBUILD_DIR, "agents");
 
 /**
  * Instruction file. Grok reads the AGENTS.md instruction-file family natively,
@@ -60,7 +60,7 @@ export const GROKCLI_AGENTS_DIR_PATH = join(GROKCLI_DIR, "agents");
  * `grok inspect`, consistent with the `.grok/` global discovery used by the
  * MCP/skills/subagents adapters).
  */
-export const GROKCLI_RULE_FILE_NAME = "AGENTS.md";
+export const GROKBUILD_RULE_FILE_NAME = "AGENTS.md";
 
 /**
  * Custom slash commands directory. Grok's `find_command_paths` scans
@@ -74,7 +74,7 @@ export const GROKCLI_RULE_FILE_NAME = "AGENTS.md";
  * `.grok/skills/<name>/` shadows `.grok/commands/<name>.md`.
  * @see https://docs.x.ai/build/features/skills-plugins-marketplaces
  */
-export const GROKCLI_COMMANDS_DIR_PATH = join(GROKCLI_DIR, "commands");
+export const GROKBUILD_COMMANDS_DIR_PATH = join(GROKBUILD_DIR, "commands");
 
 /**
  * Non-root rules directory. Grok scans `*.md` here — flat, sorted by name —
@@ -82,7 +82,7 @@ export const GROKCLI_COMMANDS_DIR_PATH = join(GROKCLI_DIR, "commands");
  * walks, and `~/.grok/rules/` in the home scope.
  * @see https://docs.x.ai/build/overview
  */
-export const GROKCLI_RULES_DIR_PATH = join(GROKCLI_DIR, "rules");
+export const GROKBUILD_RULES_DIR_PATH = join(GROKBUILD_DIR, "rules");
 
 /**
  * Sandbox profile file. Grok Build loads custom sandbox profiles from
@@ -96,10 +96,10 @@ export const GROKCLI_RULES_DIR_PATH = join(GROKCLI_DIR, "rules");
  * `merge_project_profiles`) and `user-guide/18-sandbox.md`.
  * @see https://docs.x.ai/build/features/sandbox
  */
-export const GROKCLI_SANDBOX_FILE_NAME = "sandbox.toml";
+export const GROKBUILD_SANDBOX_FILE_NAME = "sandbox.toml";
 
 /**
  * Name of the rulesync-owned custom sandbox profile (`[profiles.rulesync]`).
  * Grok rejects a custom profile that reuses a built-in profile name.
  */
-export const GROKCLI_SANDBOX_PROFILE_NAME = "rulesync";
+export const GROKBUILD_SANDBOX_PROFILE_NAME = "rulesync";

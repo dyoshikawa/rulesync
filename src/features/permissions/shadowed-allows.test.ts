@@ -22,7 +22,7 @@ import { CopilotcliPermissions } from "./copilotcli-permissions.js";
 import { CrushPermissions } from "./crush-permissions.js";
 import { CursorPermissions } from "./cursor-permissions.js";
 import { DevinPermissions } from "./devin-permissions.js";
-import { GrokcliPermissions } from "./grokcli-permissions.js";
+import { GrokbuildPermissions } from "./grokbuild-permissions.js";
 import { JuniePermissions } from "./junie-permissions.js";
 import { KiloPermissions } from "./kilo-permissions.js";
 import { KimiCodePermissions } from "./kimi-code-permissions.js";
@@ -958,7 +958,7 @@ describe("translators never leave an allow that covers a restriction they cannot
 
     it.each([
       ["Continue", ContinuePermissions, true],
-      ["Grok CLI", GrokcliPermissions, false],
+      ["Grok Build", GrokbuildPermissions, false],
       ["Kiro permissions.yaml", KiroCapabilityPermissions, true],
     ] as const)("%s writes no allow for the covered categories", async (_, generator, global) => {
       const baseline = await generate({

@@ -32,7 +32,7 @@ export const TOOL_DISPLAY: ReadonlyArray<ToolDisplayEntry> = [
   { key: "hermesagent", label: "Hermes Agent", group: "ai" },
   { key: "jcode", label: "jcode", group: "ai" },
   { key: "maki", label: "Maki", group: "ai" },
-  { key: "grokcli", label: "Grok CLI", group: "ai" },
+  { key: "grokbuild", label: "Grok Build", group: "ai" },
   { key: "cursor", label: "Cursor", group: "ai" },
   { key: "deepagents", label: "deepagents-cli", group: "ai" },
   { key: "factorydroid", label: "Factory Droid", group: "ai" },

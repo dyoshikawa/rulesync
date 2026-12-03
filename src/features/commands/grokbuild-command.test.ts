@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { GROKCLI_COMMANDS_DIR_PATH } from "../../constants/grokcli-paths.js";
+import { GROKBUILD_COMMANDS_DIR_PATH } from "../../constants/grokbuild-paths.js";
 import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
@@ -11,7 +11,7 @@ import {
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
-import { GrokcliCommand } from "./grokcli-command.js";
+import { GrokbuildCommand } from "./grokbuild-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
 const commandNamed = (name: string): RulesyncCommand =>
@@ -22,7 +22,7 @@ const commandNamed = (name: string): RulesyncCommand =>
     body: "b",
   });
 
-describe("GrokcliCommand", () => {
+describe("GrokbuildCommand", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -38,20 +38,20 @@ describe("GrokcliCommand", () => {
 
   describe("getSettablePaths", () => {
     it("should use .grok/commands in both scopes", () => {
-      expect(GrokcliCommand.getSettablePaths()).toEqual({
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+      expect(GrokbuildCommand.getSettablePaths()).toEqual({
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
       });
-      expect(GrokcliCommand.getSettablePaths({ global: true })).toEqual({
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+      expect(GrokbuildCommand.getSettablePaths({ global: true })).toEqual({
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
       });
     });
   });
 
   describe("constructor", () => {
     it("should create a valid instance and render frontmatter", () => {
-      const command = new GrokcliCommand({
+      const command = new GrokbuildCommand({
         outputRoot: testDir,
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
         relativeFilePath: "test.md",
         frontmatter: { description: "Test command", "argument-hint": "<file>" },
         body: "This is a test command body",
@@ -67,9 +67,9 @@ describe("GrokcliCommand", () => {
 
     it("should reject a non-string description when validating", () => {
       expect(() => {
-        new GrokcliCommand({
+        new GrokbuildCommand({
           outputRoot: testDir,
-          relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+          relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
           relativeFilePath: "test.md",
           frontmatter: { description: 123 as unknown as string },
           body: "body",
@@ -79,28 +79,28 @@ describe("GrokcliCommand", () => {
     });
 
     it("should skip validation when validate is false", () => {
-      const command = new GrokcliCommand({
+      const command = new GrokbuildCommand({
         outputRoot: testDir,
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
         relativeFilePath: "test.md",
         frontmatter: { description: 123 as unknown as string },
         body: "body",
         validate: false,
       });
 
-      expect(command).toBeInstanceOf(GrokcliCommand);
+      expect(command).toBeInstanceOf(GrokbuildCommand);
     });
   });
 
   describe("fromRulesyncCommand", () => {
-    it("should map description and the grokcli section", () => {
+    it("should map description and the grokbuild section", () => {
       const rulesyncCommand = new RulesyncCommand({
         relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
         relativeFilePath: "review.md",
         frontmatter: {
           targets: ["*"],
           description: "Review the diff",
-          grokcli: {
+          grokbuild: {
             "argument-hint": "<path>",
             "user-invocable": false,
             "disable-model-invocation": true,
@@ -109,12 +109,12 @@ describe("GrokcliCommand", () => {
         body: "Review $ARGUMENTS",
       });
 
-      const command = GrokcliCommand.fromRulesyncCommand({
+      const command = GrokbuildCommand.fromRulesyncCommand({
         outputRoot: testDir,
         rulesyncCommand,
       });
 
-      expect(command.getRelativeDirPath()).toBe(GROKCLI_COMMANDS_DIR_PATH);
+      expect(command.getRelativeDirPath()).toBe(GROKBUILD_COMMANDS_DIR_PATH);
       expect(command.getRelativeFilePath()).toBe("review.md");
       expect(command.getFrontmatter()).toEqual({
         description: "Review the diff",
@@ -135,13 +135,13 @@ describe("GrokcliCommand", () => {
 
       // Grok's scan is flat, so the processor is configured with
       // `supportsSubdirectory: false` and hands the adapter a flattened path.
-      const command = GrokcliCommand.fromRulesyncCommand({
+      const command = GrokbuildCommand.fromRulesyncCommand({
         outputRoot: testDir,
         rulesyncCommand: rulesyncCommand.withRelativeFilePath("commit.md"),
       });
 
       expect(command.getRelativeFilePath()).toBe("commit.md");
-      expect(command.getRelativeDirPath()).toBe(GROKCLI_COMMANDS_DIR_PATH);
+      expect(command.getRelativeDirPath()).toBe(GROKBUILD_COMMANDS_DIR_PATH);
     });
 
     it("should use the same relative dir in global scope", () => {
@@ -152,28 +152,28 @@ describe("GrokcliCommand", () => {
         body: "b",
       });
 
-      const command = GrokcliCommand.fromRulesyncCommand({
+      const command = GrokbuildCommand.fromRulesyncCommand({
         outputRoot: testDir,
         rulesyncCommand,
         global: true,
       });
 
-      expect(command.getRelativeDirPath()).toBe(GROKCLI_COMMANDS_DIR_PATH);
+      expect(command.getRelativeDirPath()).toBe(GROKBUILD_COMMANDS_DIR_PATH);
     });
 
-    it("should let the grokcli section override the shared description", () => {
+    it("should let the grokbuild section override the shared description", () => {
       const rulesyncCommand = new RulesyncCommand({
         relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
         relativeFilePath: "review.md",
         frontmatter: {
           targets: ["*"],
           description: "shared",
-          grokcli: { description: "grok-specific" },
+          grokbuild: { description: "grok-specific" },
         },
         body: "body",
       });
 
-      const command = GrokcliCommand.fromRulesyncCommand({
+      const command = GrokbuildCommand.fromRulesyncCommand({
         outputRoot: testDir,
         rulesyncCommand,
       });
@@ -187,7 +187,7 @@ describe("GrokcliCommand", () => {
       const targeted = new RulesyncCommand({
         relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
         relativeFilePath: "a.md",
-        frontmatter: { targets: ["grokcli"], description: "d" },
+        frontmatter: { targets: ["grokbuild"], description: "d" },
         body: "b",
       });
       const notTargeted = new RulesyncCommand({
@@ -204,17 +204,17 @@ describe("GrokcliCommand", () => {
         body: "b",
       });
 
-      expect(GrokcliCommand.isTargetedByRulesyncCommand(targeted)).toBe(true);
-      expect(GrokcliCommand.isTargetedByRulesyncCommand(notTargeted)).toBe(false);
-      expect(GrokcliCommand.isTargetedByRulesyncCommand(wildcard)).toBe(true);
+      expect(GrokbuildCommand.isTargetedByRulesyncCommand(targeted)).toBe(true);
+      expect(GrokbuildCommand.isTargetedByRulesyncCommand(notTargeted)).toBe(false);
+      expect(GrokbuildCommand.isTargetedByRulesyncCommand(wildcard)).toBe(true);
     });
   });
 
   describe("fromFile", () => {
     it("should read a command file from .grok/commands", async () => {
-      await ensureDir(join(testDir, GROKCLI_COMMANDS_DIR_PATH));
+      await ensureDir(join(testDir, GROKBUILD_COMMANDS_DIR_PATH));
       await writeFileContent(
-        join(testDir, GROKCLI_COMMANDS_DIR_PATH, "deploy.md"),
+        join(testDir, GROKBUILD_COMMANDS_DIR_PATH, "deploy.md"),
         [
           "---",
           "description: Deploy the app",
@@ -225,7 +225,7 @@ describe("GrokcliCommand", () => {
         ].join("\n"),
       );
 
-      const command = await GrokcliCommand.fromFile({
+      const command = await GrokbuildCommand.fromFile({
         outputRoot: testDir,
         relativeFilePath: "deploy.md",
       });
@@ -238,37 +238,37 @@ describe("GrokcliCommand", () => {
     });
 
     it("should throw when description is not a string", async () => {
-      await ensureDir(join(testDir, GROKCLI_COMMANDS_DIR_PATH));
+      await ensureDir(join(testDir, GROKBUILD_COMMANDS_DIR_PATH));
       await writeFileContent(
-        join(testDir, GROKCLI_COMMANDS_DIR_PATH, "bad-description.md"),
+        join(testDir, GROKBUILD_COMMANDS_DIR_PATH, "bad-description.md"),
         ["---", "description: 1", "---", "", "body"].join("\n"),
       );
 
       await expect(
-        GrokcliCommand.fromFile({ outputRoot: testDir, relativeFilePath: "bad-description.md" }),
+        GrokbuildCommand.fromFile({ outputRoot: testDir, relativeFilePath: "bad-description.md" }),
       ).rejects.toThrow(/Invalid frontmatter/);
     });
 
     it("should throw when user-invocable is not a boolean", async () => {
-      await ensureDir(join(testDir, GROKCLI_COMMANDS_DIR_PATH));
+      await ensureDir(join(testDir, GROKBUILD_COMMANDS_DIR_PATH));
       await writeFileContent(
-        join(testDir, GROKCLI_COMMANDS_DIR_PATH, "bad-flag.md"),
+        join(testDir, GROKBUILD_COMMANDS_DIR_PATH, "bad-flag.md"),
         ["---", "description: ok", 'user-invocable: "yes"', "---", "", "body"].join("\n"),
       );
 
       await expect(
-        GrokcliCommand.fromFile({ outputRoot: testDir, relativeFilePath: "bad-flag.md" }),
+        GrokbuildCommand.fromFile({ outputRoot: testDir, relativeFilePath: "bad-flag.md" }),
       ).rejects.toThrow(/Invalid frontmatter/);
     });
 
     it("should preserve unknown frontmatter keys", async () => {
-      await ensureDir(join(testDir, GROKCLI_COMMANDS_DIR_PATH));
+      await ensureDir(join(testDir, GROKBUILD_COMMANDS_DIR_PATH));
       await writeFileContent(
-        join(testDir, GROKCLI_COMMANDS_DIR_PATH, "extra.md"),
+        join(testDir, GROKBUILD_COMMANDS_DIR_PATH, "extra.md"),
         ["---", "description: ok", "model: grok-4", "---", "", "body"].join("\n"),
       );
 
-      const command = await GrokcliCommand.fromFile({
+      const command = await GrokbuildCommand.fromFile({
         outputRoot: testDir,
         relativeFilePath: "extra.md",
       });
@@ -279,9 +279,9 @@ describe("GrokcliCommand", () => {
 
   describe("validate", () => {
     it("should succeed for valid frontmatter", () => {
-      const command = new GrokcliCommand({
+      const command = new GrokbuildCommand({
         outputRoot: testDir,
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
         relativeFilePath: "ok.md",
         frontmatter: { description: "ok" },
         body: "body",
@@ -291,9 +291,9 @@ describe("GrokcliCommand", () => {
     });
 
     it("should fail for frontmatter that skipped construction-time validation", () => {
-      const command = new GrokcliCommand({
+      const command = new GrokbuildCommand({
         outputRoot: testDir,
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
         relativeFilePath: "bad.md",
         frontmatter: { description: 1 as unknown as string },
         body: "body",
@@ -315,7 +315,7 @@ describe("GrokcliCommand", () => {
       );
       const logger = { warn: vi.fn() };
 
-      await GrokcliCommand.validateRulesyncCommands({
+      await GrokbuildCommand.validateRulesyncCommands({
         inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
         rulesyncCommands: [commandNamed("review")],
         logger: logger as unknown as Logger,
@@ -335,7 +335,7 @@ describe("GrokcliCommand", () => {
       );
       const logger = { warn: vi.fn() };
 
-      await GrokcliCommand.validateRulesyncCommands({
+      await GrokbuildCommand.validateRulesyncCommands({
         inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
         rulesyncCommands: [commandNamed("review")],
         logger: logger as unknown as Logger,
@@ -352,7 +352,7 @@ describe("GrokcliCommand", () => {
       );
       const logger = { warn: vi.fn() };
 
-      await GrokcliCommand.validateRulesyncCommands({
+      await GrokbuildCommand.validateRulesyncCommands({
         inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
         rulesyncCommands: [commandNamed("review")],
         logger: logger as unknown as Logger,
@@ -363,10 +363,10 @@ describe("GrokcliCommand", () => {
   });
 
   describe("toRulesyncCommand", () => {
-    it("should keep description shared and push Grok-only keys into the grokcli section", () => {
-      const command = new GrokcliCommand({
+    it("should keep description shared and push Grok-only keys into the grokbuild section", () => {
+      const command = new GrokbuildCommand({
         outputRoot: testDir,
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
         relativeFilePath: "review.md",
         frontmatter: {
           description: "Review the diff",
@@ -381,15 +381,15 @@ describe("GrokcliCommand", () => {
       expect(rulesyncCommand.getFrontmatter()).toEqual({
         targets: ["*"],
         description: "Review the diff",
-        grokcli: { "argument-hint": "<path>", "user-invocable": false },
+        grokbuild: { "argument-hint": "<path>", "user-invocable": false },
       });
       expect(rulesyncCommand.getRelativeFilePath()).toBe("review.md");
     });
 
-    it("should omit the grokcli section when there are no Grok-only keys", () => {
-      const command = new GrokcliCommand({
+    it("should omit the grokbuild section when there are no Grok-only keys", () => {
+      const command = new GrokbuildCommand({
         outputRoot: testDir,
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
         relativeFilePath: "plain.md",
         frontmatter: { description: "Plain" },
         body: "body",
@@ -402,9 +402,9 @@ describe("GrokcliCommand", () => {
     });
 
     it("should round-trip through rulesync without losing fields", () => {
-      const original = new GrokcliCommand({
+      const original = new GrokbuildCommand({
         outputRoot: testDir,
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
         relativeFilePath: "review.md",
         frontmatter: {
           description: "Review the diff",
@@ -414,7 +414,7 @@ describe("GrokcliCommand", () => {
         body: "Review $ARGUMENTS",
       });
 
-      const roundTripped = GrokcliCommand.fromRulesyncCommand({
+      const roundTripped = GrokbuildCommand.fromRulesyncCommand({
         outputRoot: testDir,
         rulesyncCommand: original.toRulesyncCommand(),
       });
@@ -426,9 +426,9 @@ describe("GrokcliCommand", () => {
 
   describe("forDeletion", () => {
     it("should build an empty command for deletion", () => {
-      const command = GrokcliCommand.forDeletion({
+      const command = GrokbuildCommand.forDeletion({
         outputRoot: testDir,
-        relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+        relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
         relativeFilePath: "gone.md",
       });
 

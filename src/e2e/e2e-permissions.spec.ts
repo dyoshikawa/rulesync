@@ -65,7 +65,7 @@ const permissionsGenerateTargets = [
   "tabnine",
   "vibe",
   "reasonix",
-  "grokcli",
+  "grokbuild",
   "takt",
   "claudecode",
   "rovodev",
@@ -107,7 +107,7 @@ const permissionsGlobalTargets = [
   "vibe",
   "rovodev",
   "goose",
-  "grokcli",
+  "grokbuild",
   "takt",
   "hermesagent",
   "kimi-code",
@@ -1647,7 +1647,7 @@ web_search_request = true
     expect(parsed.defaultModel).toBe("sonnet");
   });
 
-  it("should generate grokcli permissions into .grok/config.toml and preserve MCP config", async () => {
+  it("should generate grokbuild permissions into .grok/config.toml and preserve MCP config", async () => {
     const testDir = getTestDir();
 
     // Pre-seed the project config.toml with an [mcp_servers] table (written by
@@ -1671,7 +1671,7 @@ web_search_request = true
       ),
     );
 
-    await runGenerate({ target: "grokcli", features: "permissions" });
+    await runGenerate({ target: "grokbuild", features: "permissions" });
 
     const parsed = toTable(
       smolToml.parse(await readFileContent(join(testDir, ".grok", "config.toml"))),
@@ -1688,7 +1688,7 @@ web_search_request = true
     expect(toTable(toTable(parsed.mcp_servers).example).command).toBe("echo");
   });
 
-  it("should import grokcli permissions from the verbose [[permission.rules]] form", async () => {
+  it("should import grokbuild permissions from the verbose [[permission.rules]] form", async () => {
     const testDir = getTestDir();
 
     // A config written entirely in the verbose form: no allow/deny/ask arrays,
@@ -1716,7 +1716,7 @@ web_search_request = true
       ].join("\n"),
     );
 
-    await runImport({ target: "grokcli", features: "permissions" });
+    await runImport({ target: "grokbuild", features: "permissions" });
 
     const content = JSON.parse(
       await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
@@ -4497,7 +4497,7 @@ describe("E2E: permissions (global mode)", () => {
     expect(smartApprove.always_allow).toEqual(["shell"]);
   });
 
-  it("should generate grokcli permissions in home directory with --global", async () => {
+  it("should generate grokbuild permissions in home directory with --global", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
 
@@ -4530,7 +4530,7 @@ describe("E2E: permissions (global mode)", () => {
     );
 
     await runGenerate({
-      target: "grokcli",
+      target: "grokbuild",
       features: "permissions",
       global: true,
       env: { HOME_DIR: homeDir },

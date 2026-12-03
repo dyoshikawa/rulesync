@@ -54,7 +54,7 @@ import { FirebenderRule } from "./firebender-rule.js";
 import { GajaecodeRule } from "./gajaecode-rule.js";
 import { GitlabduoRule } from "./gitlabduo-rule.js";
 import { GooseRule } from "./goose-rule.js";
-import { GrokcliRule } from "./grokcli-rule.js";
+import { GrokbuildRule } from "./grokbuild-rule.js";
 import { HermesagentRule } from "./hermesagent-rule.js";
 import { ProjectInstructionBudget } from "./instruction-budget.js";
 import { JcodeRule } from "./jcode-rule.js";
@@ -844,14 +844,14 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
       // Grok Build reads the AGENTS.md instruction-file family natively
       // (root/subdir AGENTS.md + global ~/.grok/AGENTS.md) and scans a rules
       // directory beside it — `.grok/rules/` per project directory and
       // `~/.grok/rules/` in the home scope — so a topic rule keeps its own file
       // rather than being folded into the root one.
-      class: GrokcliRule,
+      class: GrokbuildRule,
       meta: {
         extension: "md",
         supportsGlobal: true,

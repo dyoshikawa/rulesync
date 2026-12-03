@@ -2,6 +2,7 @@ import { ConfigResolver, ConfigResolverResolveParams } from "../../config/config
 import { convertFromTool } from "../../lib/convert.js";
 import type { RulesyncFeatures } from "../../types/features.js";
 import { CLIError, ErrorCodes } from "../../types/json-output.js";
+import { resolveToolTargetAlias } from "../../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS, type ToolTarget, ToolTargetSchema } from "../../types/tool-targets.js";
 import type { Logger } from "../../utils/logger.js";
 import {
@@ -20,7 +21,7 @@ export type ConvertOptions = Omit<
 };
 
 function parseToolTarget(value: string, label: string): ToolTarget {
-  const result = ToolTargetSchema.safeParse(value);
+  const result = ToolTargetSchema.safeParse(resolveToolTargetAlias({ name: value }));
   if (!result.success) {
     throw new CLIError(
       `Invalid ${label} tool '${value}'. Must be one of: ${ALL_TOOL_TARGETS.join(", ")}`,

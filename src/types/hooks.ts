@@ -44,7 +44,7 @@ export const safeString = z.pipe(
  * supported tool:
  * - `command` — universal (Claude Code, Codex CLI, Qwen Code, Cursor, …)
  * - `prompt` — Claude Code, Codex CLI, Qwen Code, Copilot CLI, Cursor, Devin
- * - `http` — Claude Code, Qwen Code, Copilot CLI, Grok CLI
+ * - `http` — Claude Code, Qwen Code, Copilot CLI, Grok Build
  * - `agent` — Claude Code, Codex CLI
  * - `mcp_tool` — Claude Code
  * - `function` — Qwen Code (internal Skill-system executor)
@@ -605,7 +605,7 @@ export const CANONICAL_TO_KIMI_CODE_EVENT_NAMES: Record<string, string> = {
  * added in 0.32.0 (`TurnStarted`, `UserPromptQueued`, `TaskStarted`,
  * `SessionHeartbeat`), none of which is mapped onto a canonical rulesync event
  * here. `Interrupt` (fires instead of `Stop` when the user interrupts a turn)
- * does have a canonical shape — `stopCancelled`, which Grok CLI, Codex CLI and
+ * does have a canonical shape — `stopCancelled`, which Grok Build, Codex CLI and
  * Cline map — but Kimi keeps it native-only for now, since an existing `kimi-code`
  * override addressing it by name would otherwise double up with a canonical
  * `stopCancelled` block; folding it in is a follow-up. All six are listed in
@@ -1341,7 +1341,7 @@ export const HooksConfigSchema = z.looseObject({
   vibe: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   codewhale: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   reasonix: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
-  grokcli: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
+  grokbuild: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   "kimi-code": z.optional(
     z.looseObject({
       hooks: z.optional(hooksRecordSchema),
@@ -1969,7 +1969,7 @@ export const CANONICAL_TO_CLINE_EVENT_NAMES: Record<string, string> = {
  * the platform the other one owns — see `generateClineHookScript` and
  * `generateClineHookPowerShellScript`.
  *
- * `TaskCancel` is the shape of canonical `stopCancelled` (as Grok CLI's
+ * `TaskCancel` is the shape of canonical `stopCancelled` (as Grok Build's
  * `StopCancelled` and Codex CLI's `Interrupt` are): both runtimes fire it
  * *instead of* `TaskComplete` when the run ends aborted — the VS Code
  * extension from `afterRun` when the result status is `aborted`, the SDK/CLI
@@ -2800,12 +2800,12 @@ export const REASONIX_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertR
 );
 
 /**
- * Map canonical camelCase event names to Grok CLI PascalCase.
+ * Map canonical camelCase event names to Grok Build PascalCase.
  * Grok Build reuses the same Claude-style PascalCase event names, so each
  * canonical arm maps to its PascalCase equivalent.
  * @see https://docs.x.ai/build/features/hooks
  */
-export const CANONICAL_TO_GROKCLI_EVENT_NAMES: Record<string, string> = {
+export const CANONICAL_TO_GROKBUILD_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
   sessionEnd: "SessionEnd",
   beforeSubmitPrompt: "UserPromptSubmit",
@@ -2828,7 +2828,7 @@ export const CANONICAL_TO_GROKCLI_EVENT_NAMES: Record<string, string> = {
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
- * Hook events supported by Grok CLI (xAI Grok Build).
+ * Hook events supported by Grok Build (xAI).
  *
  * Grok Build documents a Claude-Code-compatible hooks surface with fourteen
  * PascalCase events, all of which map 1:1 onto an existing canonical arm:
@@ -2841,11 +2841,13 @@ export const CANONICAL_TO_GROKCLI_EVENT_NAMES: Record<string, string> = {
  * the remaining lifecycle events are matcher-less.
  * @see https://docs.x.ai/build/features/hooks
  */
-export const GROKCLI_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_GROKCLI_EVENT_NAMES);
+export const GROKBUILD_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_GROKBUILD_EVENT_NAMES,
+);
 
 /**
- * Map Grok CLI PascalCase event names to canonical camelCase.
+ * Map Grok Build PascalCase event names to canonical camelCase.
  */
-export const GROKCLI_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
-  CANONICAL_TO_GROKCLI_EVENT_NAMES,
+export const GROKBUILD_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
+  CANONICAL_TO_GROKBUILD_EVENT_NAMES,
 );

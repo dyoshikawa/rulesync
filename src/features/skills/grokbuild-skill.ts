@@ -1,7 +1,7 @@
 import { z } from "zod/mini";
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
-import { GROKCLI_SKILLS_DIR_PATH } from "../../constants/grokcli-paths.js";
+import { GROKBUILD_SKILLS_DIR_PATH } from "../../constants/grokbuild-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -17,7 +17,7 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
-const GrokcliSkillFrontmatterSchema = z.looseObject({
+const GrokbuildSkillFrontmatterSchema = z.looseObject({
   name: z.string(),
   description: z.string(),
   // Invocation control Grok honours: a skill with `user-invocable: false` is
@@ -50,13 +50,13 @@ const GrokcliSkillFrontmatterSchema = z.looseObject({
   metadata: z.optional(z.looseObject({})),
 });
 
-export type GrokcliSkillFrontmatter = z.infer<typeof GrokcliSkillFrontmatterSchema>;
+export type GrokbuildSkillFrontmatter = z.infer<typeof GrokbuildSkillFrontmatterSchema>;
 
-export type GrokcliSkillParams = {
+export type GrokbuildSkillParams = {
   outputRoot?: string;
   relativeDirPath?: string;
   dirName: string;
-  frontmatter: GrokcliSkillFrontmatter;
+  frontmatter: GrokbuildSkillFrontmatter;
   body: string;
   otherFiles?: SkillFile[];
   validate?: boolean;
@@ -70,20 +70,20 @@ export type GrokcliSkillParams = {
  * `~/.grok/skills/` (global), each a directory containing a `SKILL.md` with
  * `name`/`description` frontmatter (verified via `grok inspect`). The format is
  * Claude-compatible, so only `name` and `description` are required; every
- * other key round-trips through the `grokcli` section of the rulesync skill.
+ * other key round-trips through the `grokbuild` section of the rulesync skill.
  * @see https://docs.x.ai/build/features/skills-plugins-marketplaces
  */
-export class GrokcliSkill extends ToolSkill {
+export class GrokbuildSkill extends ToolSkill {
   constructor({
     outputRoot = process.cwd(),
-    relativeDirPath = GROKCLI_SKILLS_DIR_PATH,
+    relativeDirPath = GROKBUILD_SKILLS_DIR_PATH,
     dirName,
     frontmatter,
     body,
     otherFiles = [],
     validate = true,
     global = false,
-  }: GrokcliSkillParams) {
+  }: GrokbuildSkillParams) {
     super({
       outputRoot,
       relativeDirPath,
@@ -120,29 +120,29 @@ export class GrokcliSkill extends ToolSkill {
     // `.grok/skills/` root, matching how the other native-skill tools target a
     // single canonical directory.
     return {
-      relativeDirPath: GROKCLI_SKILLS_DIR_PATH,
+      relativeDirPath: GROKBUILD_SKILLS_DIR_PATH,
     };
   }
 
-  getFrontmatter(): GrokcliSkillFrontmatter {
-    return GrokcliSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
+  getFrontmatter(): GrokbuildSkillFrontmatter {
+    return GrokbuildSkillFrontmatterSchema.parse(this.requireMainFileFrontmatter());
   }
 
   validate(): ValidationResult {
-    return this.validateMainFileFrontmatter(GrokcliSkillFrontmatterSchema);
+    return this.validateMainFileFrontmatter(GrokbuildSkillFrontmatterSchema);
   }
 
   toRulesyncSkill(): RulesyncSkill {
-    // Everything beyond `name` / `description` goes into the `grokcli` section,
+    // Everything beyond `name` / `description` goes into the `grokbuild` section,
     // not the root: the root values are shared defaults for every tool that
     // honours the field, so importing one tool's setting there would apply it
     // to Claude Code, Cursor, Zed and the rest. Keys are kept as spelled
     // (`when_to_use` stays `when_to_use`), since Grok reads both spellings.
-    const { name, description, ...grokcliSection } = this.getFrontmatter();
+    const { name, description, ...grokbuildSection } = this.getFrontmatter();
     const rulesyncFrontmatter: RulesyncSkillFrontmatterInput = {
       name,
       description,
-      ...(Object.keys(grokcliSection).length > 0 && { grokcli: grokcliSection }),
+      ...(Object.keys(grokbuildSection).length > 0 && { grokbuild: grokbuildSection }),
       targets: ["*"],
     };
 
@@ -154,37 +154,37 @@ export class GrokcliSkill extends ToolSkill {
     rulesyncSkill,
     validate = true,
     global = false,
-  }: ToolSkillFromRulesyncSkillParams): GrokcliSkill {
+  }: ToolSkillFromRulesyncSkillParams): GrokbuildSkill {
     const rulesyncFrontmatter = rulesyncSkill.getFrontmatter();
-    const settablePaths = GrokcliSkill.getSettablePaths({ global });
+    const settablePaths = GrokbuildSkill.getSettablePaths({ global });
 
-    // The `grokcli` section carries Grok-specific frontmatter verbatim; the
+    // The `grokbuild` section carries Grok-specific frontmatter verbatim; the
     // canonical name/description always win over a stray same-named key in it.
     const {
       name: _sectionName,
       description: _sectionDescription,
-      ...grokcliSection
-    } = rulesyncFrontmatter.grokcli ?? {};
+      ...grokbuildSection
+    } = rulesyncFrontmatter.grokbuild ?? {};
     // The Agent Skills packaging fields and the two invocation gates fall back
     // to the root-level rulesync value when the section omits them. Every
     // resolver prefers a defined section value, so re-applying the resolved
     // values over the spread never discards one.
     const resolvedUserInvocable = resolveUserInvocable({
       rootFrontmatter: rulesyncFrontmatter,
-      section: grokcliSection,
+      section: grokbuildSection,
     });
     const resolvedDisableModelInvocation = resolveDisableModelInvocation({
       rootFrontmatter: rulesyncFrontmatter,
-      section: grokcliSection,
+      section: grokbuildSection,
     });
 
-    const grokcliFrontmatter: GrokcliSkillFrontmatter = {
-      ...grokcliSection,
+    const grokbuildFrontmatter: GrokbuildSkillFrontmatter = {
+      ...grokbuildSection,
       name: rulesyncFrontmatter.name,
       description: rulesyncFrontmatter.description,
       ...resolveStandardSkillFields({
         rootFrontmatter: rulesyncFrontmatter,
-        section: grokcliSection,
+        section: grokbuildSection,
       }),
       ...(resolvedUserInvocable !== undefined && { "user-invocable": resolvedUserInvocable }),
       ...(resolvedDisableModelInvocation !== undefined && {
@@ -192,11 +192,11 @@ export class GrokcliSkill extends ToolSkill {
       }),
     };
 
-    return new GrokcliSkill({
+    return new GrokbuildSkill({
       outputRoot,
       relativeDirPath: settablePaths.relativeDirPath,
       dirName: rulesyncSkill.getDirName(),
-      frontmatter: grokcliFrontmatter,
+      frontmatter: grokbuildFrontmatter,
       body: rulesyncSkill.getBody(),
       otherFiles: rulesyncSkill.getOtherFiles(),
       validate,
@@ -204,15 +204,15 @@ export class GrokcliSkill extends ToolSkill {
     });
   }
 
-  protected static override readonly toolTarget = "grokcli";
+  protected static override readonly toolTarget = "grokbuild";
 
-  static async fromDir(params: ToolSkillFromDirParams): Promise<GrokcliSkill> {
-    return new GrokcliSkill(
-      await this.loadStandardSkillParams({ params, schema: GrokcliSkillFrontmatterSchema }),
+  static async fromDir(params: ToolSkillFromDirParams): Promise<GrokbuildSkill> {
+    return new GrokbuildSkill(
+      await this.loadStandardSkillParams({ params, schema: GrokbuildSkillFrontmatterSchema }),
     );
   }
 
-  static forDeletion(params: ToolSkillForDeletionParams): GrokcliSkill {
-    return new GrokcliSkill(this.forDeletionParams(params));
+  static forDeletion(params: ToolSkillForDeletionParams): GrokbuildSkill {
+    return new GrokbuildSkill(this.forDeletionParams(params));
   }
 }

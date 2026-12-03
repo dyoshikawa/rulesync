@@ -324,6 +324,25 @@ describe("Config", () => {
     });
   });
 
+  describe("deprecated target aliases", () => {
+    it("should resolve grokcli to grokbuild in array-form targets", () => {
+      const config = createConfig({
+        targets: ["grokcli", "cursor"] as unknown as ConfigParams["targets"],
+      });
+      expect(config.getTargets()).toEqual(["grokbuild", "cursor"]);
+    });
+
+    it("should resolve grokcli keys in object-form targets and outputRoots", () => {
+      const config = createConfig({
+        targets: { grokcli: ["rules", "mcp"] } as unknown as ConfigParams["targets"],
+        outputRoots: { grokcli: "./grok" } as unknown as ConfigParams["outputRoots"],
+      });
+      expect(config.getTargets()).toEqual(["grokbuild"]);
+      expect(config.getFeatures("grokbuild")).toEqual(["rules", "mcp"]);
+      expect(config.getOutputRoots("grokbuild")).toEqual(["./grok"]);
+    });
+  });
+
   describe("object-form targets (per-target configuration)", () => {
     it("should derive target list from targets object keys", () => {
       const config = createConfig({

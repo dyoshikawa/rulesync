@@ -152,3 +152,21 @@ describe("RulesyncHooks", () => {
     });
   });
 });
+
+describe("RulesyncHooks deprecated target aliases", () => {
+  it("reads a grokcli block as the grokbuild block", () => {
+    const instance = new RulesyncHooks({
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: RULESYNC_HOOKS_FILE_NAME,
+      fileContent: JSON.stringify({
+        hooks: {},
+        grokcli: { hooks: { stop: [{ command: "echo done" }] } },
+      }),
+    });
+
+    expect(instance.getJson()).toEqual({
+      hooks: {},
+      grokbuild: { hooks: { stop: [{ command: "echo done" }] } },
+    });
+  });
+});

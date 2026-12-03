@@ -79,7 +79,7 @@ const subagentsGenerateTargets = [
     outputPath: join(".cursor", "agents", "planner.md"),
   },
   {
-    target: "grokcli",
+    target: "grokbuild",
     outputPath: join(".grok", "agents", "planner.md"),
   },
   {
@@ -276,7 +276,7 @@ const subagentsGlobalTargets = [
   { target: "copilot", outputPath: join(".copilot", "agents", "planner.agent.md") },
   { target: "copilotcli", outputPath: join(".copilot", "agents", "planner.agent.md") },
   { target: "cursor", outputPath: join(".cursor", "agents", "planner.md") },
-  { target: "grokcli", outputPath: join(".grok", "agents", "planner.md") },
+  { target: "grokbuild", outputPath: join(".grok", "agents", "planner.md") },
   { target: "qwencode", outputPath: join(".qwen", "agents", "planner.md") },
   { target: "tabnine", outputPath: join(".tabnine", "agent", "agents", "planner.md") },
   { target: "cortexcode", outputPath: join(".snowflake", "cortex", "agents", "planner.md") },
@@ -506,7 +506,7 @@ You are a subagent-only helper.
   it.each([
     { target: "claudecode", orphanPath: join(".claude", "agents", "orphan.md") },
     { target: "cursor", orphanPath: join(".cursor", "agents", "orphan.md") },
-    { target: "grokcli", orphanPath: join(".grok", "agents", "orphan.md") },
+    { target: "grokbuild", orphanPath: join(".grok", "agents", "orphan.md") },
     { target: "tabnine", orphanPath: join(".tabnine", "agent", "agents", "orphan.md") },
     { target: "trae", orphanPath: join(".trae", "agents", "orphan.md") },
     { target: "cortexcode", orphanPath: join(".cortex", "agents", "orphan.md") },

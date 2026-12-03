@@ -31,6 +31,11 @@ describe("resolveGitignoreTargets", () => {
     expect(result).toEqual(["cursor"]);
   });
 
+  it("resolves a deprecated target alias in CLI targets", async () => {
+    const result = await resolveGitignoreTargets({ cliTargets: ["grokcli", "cursor"] });
+    expect(result).toEqual(["grokbuild", "cursor"]);
+  });
+
   it("returns undefined when no config file exists (emit all tools)", async () => {
     const result = await resolveGitignoreTargets({ cliTargets: undefined });
 

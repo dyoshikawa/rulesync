@@ -6,10 +6,10 @@ import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
-import { GrokcliMcp } from "./grokcli-mcp.js";
+import { GrokbuildMcp } from "./grokbuild-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
-describe("GrokcliMcp", () => {
+describe("GrokbuildMcp", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -25,13 +25,13 @@ describe("GrokcliMcp", () => {
 
   describe("getSettablePaths", () => {
     it("writes MCP servers to .grok/config.toml", () => {
-      const paths = GrokcliMcp.getSettablePaths();
+      const paths = GrokbuildMcp.getSettablePaths();
       expect(paths.relativeDirPath).toBe(".grok");
       expect(paths.relativeFilePath).toBe("config.toml");
     });
 
     it("uses the same relative path in global mode (resolved by outputRoot)", () => {
-      const paths = GrokcliMcp.getSettablePaths({ global: true });
+      const paths = GrokbuildMcp.getSettablePaths({ global: true });
       expect(paths.relativeDirPath).toBe(".grok");
       expect(paths.relativeFilePath).toBe("config.toml");
     });
@@ -49,11 +49,11 @@ describe("GrokcliMcp", () => {
         fileContent: JSON.stringify({ mcpServers: {} }),
       });
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
 
       // An empty `[mcp_servers]` table would leave a managed key behind that
       // states nothing; the key is removed and the user's `model` survives.
-      expect(grokcliMcp.getToml()).toEqual({ model: "grok-4" });
+      expect(grokbuildMcp.getToml()).toEqual({ model: "grok-4" });
     });
 
     it("emits a [mcp_servers.<name>] table for a stdio server with args and env", async () => {
@@ -71,8 +71,8 @@ describe("GrokcliMcp", () => {
         }),
       });
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
-      const servers = grokcliMcp.getToml().mcp_servers;
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+      const servers = grokbuildMcp.getToml().mcp_servers;
       const filesystem = isRecord(servers) ? servers.filesystem : undefined;
 
       expect(filesystem).toEqual({
@@ -91,8 +91,8 @@ describe("GrokcliMcp", () => {
         }),
       });
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
-      const servers = grokcliMcp.getToml().mcp_servers;
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+      const servers = grokbuildMcp.getToml().mcp_servers;
       const off = isRecord(servers) ? servers.off : undefined;
 
       expect(isRecord(off) && off.enabled).toBe(false);
@@ -108,12 +108,12 @@ describe("GrokcliMcp", () => {
         }),
       });
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
-      const servers = grokcliMcp.getToml().mcp_servers;
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+      const servers = grokbuildMcp.getToml().mcp_servers;
       const plain = isRecord(servers) ? servers.plain : undefined;
 
       expect(isRecord(plain) && "env" in plain).toBe(false);
-      expect(grokcliMcp.getFileContent()).not.toContain("[mcp_servers.plain.env]");
+      expect(grokbuildMcp.getFileContent()).not.toContain("[mcp_servers.plain.env]");
     });
 
     it("emits url for a remote server", async () => {
@@ -125,8 +125,8 @@ describe("GrokcliMcp", () => {
         }),
       });
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
-      const servers = grokcliMcp.getToml().mcp_servers;
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+      const servers = grokbuildMcp.getToml().mcp_servers;
       const remote = isRecord(servers) ? servers.remote : undefined;
 
       expect(isRecord(remote) && remote.url).toBe("https://mcp.example.com/mcp");
@@ -147,8 +147,8 @@ describe("GrokcliMcp", () => {
         }),
       });
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
-      const servers = grokcliMcp.getToml().mcp_servers;
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+      const servers = grokbuildMcp.getToml().mcp_servers;
       const remote = isRecord(servers) ? servers.remote : undefined;
 
       expect(isRecord(remote) && remote.headers_helper).toBe("~/bin/mint-headers");
@@ -166,8 +166,11 @@ describe("GrokcliMcp", () => {
           fileContent: JSON.stringify({ mcpServers: { remote: remoteConfig } }),
         });
 
-        const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
-        const servers = grokcliMcp.getToml().mcp_servers;
+        const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp,
+        });
+        const servers = grokbuildMcp.getToml().mcp_servers;
         const remote = isRecord(servers) ? servers.remote : undefined;
 
         expect(isRecord(remote) && remote.headers_helper).toBe("b");
@@ -192,8 +195,8 @@ name = "grok-4"
         fileContent: JSON.stringify({ mcpServers: { a: { command: "a" } } }),
       });
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
-      const toml = grokcliMcp.getToml();
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+      const toml = grokbuildMcp.getToml();
 
       // The unrelated tables survive the round-trip untouched...
       expect(toml.ui).toEqual({ theme: "dark" });
@@ -214,8 +217,8 @@ name = "grok-4"
         }),
       });
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
-      const back = grokcliMcp.toRulesyncMcp();
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp });
+      const back = grokbuildMcp.toRulesyncMcp();
       const servers = JSON.parse(back.getFileContent()).mcpServers;
 
       expect(servers.off.disabled).toBe(true);
@@ -235,8 +238,8 @@ name = "grok-4"
         ].join("\n"),
       );
 
-      const grokcliMcp = await GrokcliMcp.fromFile({ outputRoot: testDir });
-      const servers = JSON.parse(grokcliMcp.toRulesyncMcp().getFileContent()).mcpServers;
+      const grokbuildMcp = await GrokbuildMcp.fromFile({ outputRoot: testDir });
+      const servers = JSON.parse(grokbuildMcp.toRulesyncMcp().getFileContent()).mcpServers;
 
       expect(servers.remote).toEqual({
         url: "https://mcp.example.com/mcp",
@@ -256,8 +259,8 @@ name = "grok-4"
         ].join("\n"),
       );
 
-      const grokcliMcp = await GrokcliMcp.fromFile({ outputRoot: testDir });
-      const servers = JSON.parse(grokcliMcp.toRulesyncMcp().getFileContent()).mcpServers;
+      const grokbuildMcp = await GrokbuildMcp.fromFile({ outputRoot: testDir });
+      const servers = JSON.parse(grokbuildMcp.toRulesyncMcp().getFileContent()).mcpServers;
 
       expect(servers.remote.headersHelper).toBe("~/bin/mint-headers");
     });
@@ -273,7 +276,7 @@ name = "grok-4"
       });
 
     it("lifts disabledTools into a top-level [disabled_mcp_tools.<server>] table in global mode", async () => {
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({
         outputRoot: testDir,
         global: true,
         rulesyncMcp: makeRulesyncMcp({
@@ -281,14 +284,14 @@ name = "grok-4"
           plain: { command: "plain" },
         }),
       });
-      const toml = grokcliMcp.getToml();
+      const toml = grokbuildMcp.getToml();
 
       expect(toml.disabled_mcp_tools).toEqual({ github: ["delete_repo", "push"] });
       expect(toml.mcp_servers).toEqual({
         github: { command: "gh-mcp" },
         plain: { command: "plain" },
       });
-      expect(grokcliMcp.getFileContent()).toContain("[disabled_mcp_tools]");
+      expect(grokbuildMcp.getFileContent()).toContain("[disabled_mcp_tools]");
     });
 
     it("keeps entries for undeclared servers and replaces or removes declared ones", async () => {
@@ -304,7 +307,7 @@ name = "grok-4"
         ].join("\n"),
       );
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({
         outputRoot: testDir,
         global: true,
         rulesyncMcp: makeRulesyncMcp({
@@ -313,7 +316,7 @@ name = "grok-4"
         }),
       });
 
-      expect(grokcliMcp.getToml().disabled_mcp_tools).toEqual({
+      expect(grokbuildMcp.getToml().disabled_mcp_tools).toEqual({
         github: ["push"],
         ui_server: ["y"],
         __managed_gateway_connectors: ["managed_gateway:a"],
@@ -326,12 +329,12 @@ name = "grok-4"
         'model = "grok-4"\n\n[disabled_mcp_tools]\ngithub = ["push"]\n',
       );
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({
         outputRoot: testDir,
         global: true,
         rulesyncMcp: makeRulesyncMcp({ github: { command: "gh-mcp" } }),
       });
-      const toml = grokcliMcp.getToml();
+      const toml = grokbuildMcp.getToml();
 
       expect("disabled_mcp_tools" in toml).toBe(false);
       expect(toml.model).toBe("grok-4");
@@ -341,17 +344,17 @@ name = "grok-4"
       await writeFileContent(configPath(), '[disabled_mcp_tools]\nother = ["z"]\n');
       const warn = vi.fn();
       const logger = { warn } as unknown as Parameters<
-        typeof GrokcliMcp.fromRulesyncMcp
+        typeof GrokbuildMcp.fromRulesyncMcp
       >[0]["logger"];
 
-      const grokcliMcp = await GrokcliMcp.fromRulesyncMcp({
+      const grokbuildMcp = await GrokbuildMcp.fromRulesyncMcp({
         outputRoot: testDir,
         logger,
         rulesyncMcp: makeRulesyncMcp({
           github: { command: "gh-mcp", disabledTools: ["push"] },
         }),
       });
-      const toml = grokcliMcp.getToml();
+      const toml = grokbuildMcp.getToml();
 
       expect(toml.mcp_servers).toEqual({ github: { command: "gh-mcp" } });
       expect(toml.disabled_mcp_tools).toEqual({ other: ["z"] });
@@ -377,14 +380,14 @@ name = "grok-4"
         ].join("\n"),
       );
 
-      const globalMcp = await GrokcliMcp.fromFile({ outputRoot: testDir, global: true });
+      const globalMcp = await GrokbuildMcp.fromFile({ outputRoot: testDir, global: true });
       const globalServers = JSON.parse(globalMcp.toRulesyncMcp().getFileContent()).mcpServers;
       expect(globalServers).toEqual({
         github: { command: "gh-mcp", disabledTools: ["push"] },
         plain: { command: "plain" },
       });
 
-      const projectMcp = await GrokcliMcp.fromFile({ outputRoot: testDir });
+      const projectMcp = await GrokbuildMcp.fromFile({ outputRoot: testDir });
       const projectServers = JSON.parse(projectMcp.toRulesyncMcp().getFileContent()).mcpServers;
       expect(projectServers.github).toEqual({ command: "gh-mcp" });
     });
@@ -392,8 +395,8 @@ name = "grok-4"
 
   describe("isDeletable", () => {
     it("never deletes config.toml since it holds other Grok settings", async () => {
-      const grokcliMcp = await GrokcliMcp.fromFile({ outputRoot: testDir, validate: false });
-      expect(grokcliMcp.isDeletable()).toBe(false);
+      const grokbuildMcp = await GrokbuildMcp.fromFile({ outputRoot: testDir, validate: false });
+      expect(grokbuildMcp.isDeletable()).toBe(false);
     });
   });
 });

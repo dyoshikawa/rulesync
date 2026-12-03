@@ -31,6 +31,7 @@ import {
   expandWildcardTargets,
   PartialConfigParams,
   RequiredConfigParams,
+  resolveConfigTargetAliases,
 } from "./config.js";
 import type { OutputRoots } from "./config.js";
 
@@ -127,8 +128,10 @@ const loadConfigFromFile = async (filePath: string): Promise<PartialConfigParams
   const jsonData = parseConfigFileContent({ content: fileContent, filePath });
   // Parse with ConfigFileSchema to allow $schema property, then extract config params
   const parsed: ConfigFile = ConfigFileSchema.parse(jsonData);
-  // Exclude $schema from config params
-  const { $schema: _schema, ...configParams } = parsed;
+  // Exclude $schema from config params, and rewrite deprecated target aliases
+  // used as object keys (array-form `targets` is rewritten by the schema).
+  const { $schema: _schema, ...parsedConfigParams } = parsed;
+  const configParams = resolveConfigTargetAliases(parsedConfigParams);
   // Enforce mutual-exclusivity between object-form `targets` and
   // `features` on the user-authored file (before defaults are merged).
   assertTargetsFeaturesExclusive({
@@ -462,11 +465,11 @@ function splitRetireFeatures({
 export class ConfigResolver {
   public static async resolve(
     {
-      targets,
+      targets: rawTargets,
       features,
       verbose,
       delete: isDelete,
-      outputRoots,
+      outputRoots: rawOutputRoots,
       configPath = getDefaults().configPath,
       global,
       silent,
@@ -477,7 +480,7 @@ export class ConfigResolver {
       gitignoreTargetsOnly,
       dryRun,
       check,
-      retireTargets,
+      retireTargets: rawRetireTargets,
       gitignoreDestination,
       inputRoot,
       inputRoots,
@@ -495,7 +498,11 @@ export class ConfigResolver {
     // `inputRoots` winning (see `resolveEffectiveInputRoots`).
     assertInputRootFieldsExclusive({ inputRoot, inputRoots });
     assertInputRootsNonEmpty({ inputRoots });
-    assertRetireTargetsExplicit({ retireTargets, targets, features });
+    assertRetireTargetsExplicit({
+      retireTargets: rawRetireTargets,
+      targets: rawTargets,
+      features,
+    });
 
     // Validate configPath to prevent path traversal attacks.
     //
@@ -575,6 +582,15 @@ export class ConfigResolver {
       logger.configure({ verbose: resolvedVerbose, silent: resolvedSilent });
       fallbackLogger.configure({ verbose: resolvedVerbose, silent: resolvedSilent });
     }
+
+    // Deprecated target aliases on the command line or in the programmatic
+    // call (`--targets grokcli`) become their replacement here; the files'
+    // aliases were rewritten when they were loaded.
+    const { targets, outputRoots, retireTargets } = resolveConfigTargetAliases({
+      targets: rawTargets,
+      outputRoots: rawOutputRoots,
+      retireTargets: rawRetireTargets,
+    });
 
     // Compute the effective input roots via CLI > file precedence, preferring
     // `inputRoots` over `inputRoot` when both survive the merge (this supports

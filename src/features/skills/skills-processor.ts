@@ -73,7 +73,7 @@ import { FirebenderSkill } from "./firebender-skill.js";
 import { GajaecodeSkill } from "./gajaecode-skill.js";
 import { GitlabduoSkill } from "./gitlabduo-skill.js";
 import { GooseSkill } from "./goose-skill.js";
-import { GrokcliSkill } from "./grokcli-skill.js";
+import { GrokbuildSkill } from "./grokbuild-skill.js";
 import { HermesagentSkill } from "./hermesagent-skill.js";
 import { JcodeSkill } from "./jcode-skill.js";
 import { JunieSkill } from "./junie-skill.js";
@@ -575,12 +575,12 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
       // Grok Build discovers skills under .grok/skills/ (project) and
       // ~/.grok/skills/ (global), each a SKILL.md directory.
       // https://docs.x.ai/build/features/skills-plugins-marketplaces
-      class: GrokcliSkill,
+      class: GrokbuildSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],

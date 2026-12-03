@@ -40,7 +40,7 @@ const rulesRootTargets = [
   { target: "qodercn", outputPath: "AGENTS.md" },
   { target: "xum", outputPath: join(".xum", "AGENTS.md") },
   { target: "jcode", outputPath: join(".jcode", "prompt-overlay.md") },
-  { target: "grokcli", outputPath: "AGENTS.md" },
+  { target: "grokbuild", outputPath: "AGENTS.md" },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "chat-rules.md") },
   { target: "hermesagent", outputPath: ".hermes.md" },
   { target: "copilot", outputPath: join(".github", "copilot-instructions.md") },
@@ -154,6 +154,30 @@ This is a test rule for E2E testing.
 
     const generatedContent = await readFileContent(join(testDir, outputPath));
     expect(generatedContent).toContain("Test Rule");
+  });
+
+  it("should generate grokbuild rules through the deprecated grokcli alias", async () => {
+    const testDir = getTestDir();
+
+    // Both the `--targets` flag and the rule's `targets` frontmatter use the
+    // deprecated name; each resolves to `grokbuild`.
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["grokcli"]
+description: "Test rule"
+globs: ["**/*"]
+---
+
+# Deprecated Alias Rule
+`,
+    );
+
+    await runGenerate({ target: "grokcli", features: "rules" });
+
+    const generatedContent = await readFileContent(join(testDir, "AGENTS.md"));
+    expect(generatedContent).toContain("Deprecated Alias Rule");
   });
 
   it.each(rulesNonRootTargets)(
@@ -2557,7 +2581,7 @@ const rulesGlobalTargets = [
   { target: "qodercn", outputPath: join(".qoder-cn", "AGENTS.md") },
   { target: "xum", outputPath: join(".xum", "AGENTS.md") },
   { target: "jcode", outputPath: join(".jcode", "prompt-overlay.md") },
-  { target: "grokcli", outputPath: join(".grok", "AGENTS.md") },
+  { target: "grokbuild", outputPath: join(".grok", "AGENTS.md") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "chat-rules.md") },
   { target: "amp", outputPath: join(".config", "amp", "AGENTS.md") },
   { target: "cline", outputPath: join(".agents", "AGENTS.md") },

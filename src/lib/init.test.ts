@@ -303,6 +303,14 @@ describe("init", () => {
       expect(config).not.toHaveProperty("features");
     });
 
+    it("writes the replacement of a deprecated target alias into the new config", async () => {
+      stubUserConfig(`{ "targets": { "grokcli": ["rules"] } }`);
+
+      await init();
+
+      expect(readGeneratedConfig().targets).toEqual({ grokbuild: ["rules"] });
+    });
+
     it("falls back to the built-in defaults when the user config sets neither key", async () => {
       stubUserConfig(`{ "verbose": true }`);
 

@@ -11,6 +11,7 @@ import type { ValidationResult } from "../../types/ai-file.js";
 import { type HooksConfig, HooksConfigSchema } from "../../types/hooks.js";
 import type { RulesyncFileFromFileParams, RulesyncFileParams } from "../../types/rulesync-file.js";
 import { RulesyncFile } from "../../types/rulesync-file.js";
+import { resolveToolTargetAliasesInBlocks } from "../../types/tool-target-aliases.js";
 import { fileExistsStrict, readFileContent } from "../../utils/file.js";
 import { droppedPollutionKeysError, parseJsoncReportingDroppedKeys } from "../../utils/jsonc.js";
 import {
@@ -43,7 +44,12 @@ export class RulesyncHooks extends RulesyncFile {
     // Sources may be authored as JSONC (`hooks.jsonc`); plain JSON is valid
     // JSONC, so both variants parse through the same strict parser.
     const { value, droppedKeys } = parseJsoncReportingDroppedKeys({ content: this.fileContent });
-    this.json = value as HooksConfig;
+    // A block under a deprecated target alias (`grokcli`) is read as its
+    // replacement's block.
+    this.json = resolveToolTargetAliasesInBlocks({
+      value,
+      label: join(this.relativeDirPath, this.relativeFilePath),
+    }) as HooksConfig;
     this.droppedKeys = droppedKeys;
     if (params.validate) {
       const result = this.validate();

@@ -167,6 +167,19 @@ describe("RulesyncCommand", () => {
         description: 123, // Should be string
       };
 
+      const aliasCommand = new RulesyncCommand({
+        ...validParams,
+        frontmatter: {
+          ...validFrontmatter,
+          grokcli: { "argument-hint": "<path>" },
+        } as RulesyncCommandFrontmatter,
+      });
+      // A deprecated `grokcli:` section is read as the `grokbuild:` section.
+      expect(aliasCommand.getFrontmatter()).toMatchObject({
+        grokbuild: { "argument-hint": "<path>" },
+      });
+      expect(aliasCommand.getFrontmatter()).not.toHaveProperty("grokcli");
+
       const command = new RulesyncCommand({
         ...validParams,
         frontmatter: invalidFrontmatter as any,

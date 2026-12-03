@@ -2,7 +2,7 @@ import { basename, join } from "node:path";
 
 import { z } from "zod/mini";
 
-import { GROKCLI_COMMANDS_DIR_PATH } from "../../constants/grokcli-paths.js";
+import { GROKBUILD_COMMANDS_DIR_PATH } from "../../constants/grokbuild-paths.js";
 import { SKILLS_FEATURE_SUBDIR } from "../../constants/rulesync-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import type { Logger } from "../../utils/logger.js";
@@ -12,7 +12,7 @@ import type { RulesyncCommand } from "./rulesync-command.js";
 import type { ToolCommandSettablePaths } from "./tool-command.js";
 
 /**
- * Grok CLI custom slash commands are Markdown files under `.grok/commands/`
+ * Grok Build custom slash commands are Markdown files under `.grok/commands/`
  * (project) / `~/.grok/commands/` (global), discovered by the same
  * Claude-Code-compatible frontmatter parser Grok uses for skills.
  *
@@ -26,39 +26,39 @@ import type { ToolCommandSettablePaths } from "./tool-command.js";
  *
  * `description` and `argument-hint` describe the command, while
  * `user-invocable` (default true) and `disable-model-invocation` (default
- * false) control who may invoke it — the same pair `GrokcliSkill` emits.
+ * false) control who may invoke it — the same pair `GrokbuildSkill` emits.
  * @see https://docs.x.ai/build/features/skills-plugins-marketplaces
  */
 // looseObject preserves unknown keys during parsing (like passthrough in Zod 3)
-const GrokcliCommandFrontmatterSchema = z.looseObject({
+const GrokbuildCommandFrontmatterSchema = z.looseObject({
   description: z.optional(z.string()),
   "argument-hint": z.optional(z.string()),
   "user-invocable": z.optional(z.boolean()),
   "disable-model-invocation": z.optional(z.boolean()),
 });
 
-export type GrokcliCommandFrontmatter = z.infer<typeof GrokcliCommandFrontmatterSchema>;
+export type GrokbuildCommandFrontmatter = z.infer<typeof GrokbuildCommandFrontmatterSchema>;
 
-export class GrokcliCommand extends FrontmatterMarkdownToolCommand<GrokcliCommandFrontmatter> {
+export class GrokbuildCommand extends FrontmatterMarkdownToolCommand<GrokbuildCommandFrontmatter> {
   static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {
     // Both scopes use the same relative dir; the processor supplies the home
     // directory as outputRoot in global mode.
     return {
-      relativeDirPath: GROKCLI_COMMANDS_DIR_PATH,
+      relativeDirPath: GROKBUILD_COMMANDS_DIR_PATH,
     };
   }
 
-  // `user-invocable` / `disable-model-invocation` are read from the `grokcli`
-  // section only, not from a shared root key the way `GrokcliSkill` reads
+  // `user-invocable` / `disable-model-invocation` are read from the `grokbuild`
+  // section only, not from a shared root key the way `GrokbuildSkill` reads
   // them: the canonical command frontmatter has no root-level equivalent (it
   // carries `targets` and `description` and nothing else), so this matches
   // how every other commands adapter handles its tool-only keys.
   protected static override getToolTarget(): ToolTarget {
-    return "grokcli";
+    return "grokbuild";
   }
 
   protected static override getFrontmatterSchema() {
-    return GrokcliCommandFrontmatterSchema;
+    return GrokbuildCommandFrontmatterSchema;
   }
 
   /**
@@ -99,7 +99,7 @@ export class GrokcliCommand extends FrontmatterMarkdownToolCommand<GrokcliComman
 
     if (shadowed.length > 0) {
       logger.warn(
-        `Grok CLI resolves skills before commands, so these skills shadow the same-named ` +
+        `Grok Build resolves skills before commands, so these skills shadow the same-named ` +
           `commands, which will never be reachable: ${[...new Set(shadowed)].toSorted().join(", ")}. ` +
           `Rename either side to make both invocable.`,
       );

@@ -2,13 +2,13 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { GROKCLI_DIR, GROKCLI_RULE_FILE_NAME } from "../../constants/grokcli-paths.js";
+import { GROKBUILD_DIR, GROKBUILD_RULE_FILE_NAME } from "../../constants/grokbuild-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
-import { GrokcliRule } from "./grokcli-rule.js";
+import { GrokbuildRule } from "./grokbuild-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
-describe("GrokcliRule", () => {
+describe("GrokbuildRule", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -23,8 +23,8 @@ describe("GrokcliRule", () => {
   });
 
   describe("constructor", () => {
-    it("should create a GrokcliRule with valid parameters", () => {
-      const rule = new GrokcliRule({
+    it("should create a GrokbuildRule with valid parameters", () => {
+      const rule = new GrokbuildRule({
         outputRoot: testDir,
         relativeDirPath: ".",
         relativeFilePath: "AGENTS.md",
@@ -34,8 +34,8 @@ describe("GrokcliRule", () => {
       expect(rule.getFileContent()).toBe("# Test\n\nSome content.");
     });
 
-    it("should create a GrokcliRule with root flag", () => {
-      const rule = new GrokcliRule({
+    it("should create a GrokbuildRule with root flag", () => {
+      const rule = new GrokbuildRule({
         outputRoot: testDir,
         relativeDirPath: ".",
         relativeFilePath: "AGENTS.md",
@@ -47,7 +47,7 @@ describe("GrokcliRule", () => {
     });
 
     it("should default root to false when not specified", () => {
-      const rule = new GrokcliRule({
+      const rule = new GrokbuildRule({
         outputRoot: testDir,
         relativeDirPath: ".",
         relativeFilePath: "AGENTS.md",
@@ -60,7 +60,7 @@ describe("GrokcliRule", () => {
 
   describe("getSettablePaths", () => {
     it("should return the project-root AGENTS.md path", () => {
-      const paths = GrokcliRule.getSettablePaths();
+      const paths = GrokbuildRule.getSettablePaths();
       expect(paths.root.relativeDirPath).toBe(".");
       expect(paths.root.relativeFilePath).toBe("AGENTS.md");
     });
@@ -68,27 +68,27 @@ describe("GrokcliRule", () => {
     it("should expose the .grok/rules non-root directory Grok scans", () => {
       // grok 0.2.112 scans `.grok/rules/*.md` alongside the AGENTS.md family;
       // 0.2.54, the release the old handling was verified against, did not.
-      expect(GrokcliRule.getSettablePaths().nonRoot).toEqual({
+      expect(GrokbuildRule.getSettablePaths().nonRoot).toEqual({
         relativeDirPath: join(".grok", "rules"),
       });
-      expect(GrokcliRule.getSettablePaths({ global: true }).nonRoot).toEqual({
+      expect(GrokbuildRule.getSettablePaths({ global: true }).nonRoot).toEqual({
         relativeDirPath: join(".grok", "rules"),
       });
     });
 
     it("should return the user-level ~/.grok/AGENTS.md path for global mode", () => {
-      const paths = GrokcliRule.getSettablePaths({ global: true });
+      const paths = GrokbuildRule.getSettablePaths({ global: true });
       expect(paths.root.relativeDirPath).toBe(".grok");
       expect(paths.root.relativeFilePath).toBe("AGENTS.md");
     });
   });
 
   describe("fromFile", () => {
-    it("should create GrokcliRule from the root AGENTS.md file", async () => {
+    it("should create GrokbuildRule from the root AGENTS.md file", async () => {
       const content = "# Root Agent Configuration";
       await writeFileContent(join(testDir, "AGENTS.md"), content);
 
-      const rule = await GrokcliRule.fromFile({
+      const rule = await GrokbuildRule.fromFile({
         outputRoot: testDir,
         relativeFilePath: "AGENTS.md",
       });
@@ -104,7 +104,7 @@ describe("GrokcliRule", () => {
       await ensureDir(join(testDir, ".grok", "rules"));
       await writeFileContent(join(testDir, ".grok", "rules", "some-topic.md"), content);
 
-      const rule = await GrokcliRule.fromFile({
+      const rule = await GrokbuildRule.fromFile({
         outputRoot: testDir,
         relativeFilePath: "some-topic.md",
       });
@@ -122,11 +122,11 @@ describe("GrokcliRule", () => {
         outputRoot: testDir,
         relativeDirPath: ".rulesync/rules",
         relativeFilePath: "test.md",
-        frontmatter: { targets: ["grokcli"] },
+        frontmatter: { targets: ["grokbuild"] },
         body: "# Agent Config\n\nContent.",
       });
 
-      const rule = GrokcliRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+      const rule = GrokbuildRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
 
       expect(rule.getFileContent()).toBe("# Agent Config\n\nContent.");
       // Grok scans this directory alongside the AGENTS.md family, so a topic
@@ -136,16 +136,16 @@ describe("GrokcliRule", () => {
       expect(rule.isRoot()).toBe(false);
     });
 
-    it("should create a root GrokcliRule from a root RulesyncRule", () => {
+    it("should create a root GrokbuildRule from a root RulesyncRule", () => {
       const rulesyncRule = new RulesyncRule({
         outputRoot: testDir,
         relativeDirPath: ".rulesync/rules",
         relativeFilePath: "root.md",
-        frontmatter: { root: true, targets: ["grokcli"] },
+        frontmatter: { root: true, targets: ["grokbuild"] },
         body: "# Root Content",
       });
 
-      const rule = GrokcliRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+      const rule = GrokbuildRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
 
       expect(rule.getFileContent()).toBe("# Root Content");
       expect(rule.getRelativeDirPath()).toBe(".");
@@ -158,11 +158,11 @@ describe("GrokcliRule", () => {
         outputRoot: testDir,
         relativeDirPath: ".rulesync/rules",
         relativeFilePath: "root.md",
-        frontmatter: { root: true, targets: ["grokcli"] },
+        frontmatter: { root: true, targets: ["grokbuild"] },
         body: "# Global Content",
       });
 
-      const rule = GrokcliRule.fromRulesyncRule({
+      const rule = GrokbuildRule.fromRulesyncRule({
         outputRoot: testDir,
         rulesyncRule,
         global: true,
@@ -176,7 +176,7 @@ describe("GrokcliRule", () => {
 
   describe("forDeletion", () => {
     it("should create a placeholder root rule for deletion", () => {
-      const rule = GrokcliRule.forDeletion({
+      const rule = GrokbuildRule.forDeletion({
         outputRoot: testDir,
         relativeDirPath: ".",
         relativeFilePath: "AGENTS.md",
@@ -189,7 +189,7 @@ describe("GrokcliRule", () => {
     });
 
     it("should treat the global .grok/AGENTS.md as a root rule", () => {
-      const rule = GrokcliRule.forDeletion({
+      const rule = GrokbuildRule.forDeletion({
         outputRoot: testDir,
         relativeDirPath: ".grok",
         relativeFilePath: "AGENTS.md",
@@ -200,16 +200,16 @@ describe("GrokcliRule", () => {
   });
 
   describe("isTargetedByRulesyncRule", () => {
-    it("should return true when target is grokcli", () => {
+    it("should return true when target is grokbuild", () => {
       const rulesyncRule = new RulesyncRule({
         outputRoot: testDir,
         relativeDirPath: ".rulesync/rules",
         relativeFilePath: "test.md",
-        frontmatter: { targets: ["grokcli"] },
+        frontmatter: { targets: ["grokbuild"] },
         body: "Content",
       });
 
-      expect(GrokcliRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(true);
+      expect(GrokbuildRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(true);
     });
 
     it("should return true when target is wildcard", () => {
@@ -221,7 +221,7 @@ describe("GrokcliRule", () => {
         body: "Content",
       });
 
-      expect(GrokcliRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(true);
+      expect(GrokbuildRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(true);
     });
 
     it("should return false when target is a different tool", () => {
@@ -233,13 +233,13 @@ describe("GrokcliRule", () => {
         body: "Content",
       });
 
-      expect(GrokcliRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(false);
+      expect(GrokbuildRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(false);
     });
   });
 
   describe("validate", () => {
     it("should always return success", () => {
-      const rule = new GrokcliRule({
+      const rule = new GrokbuildRule({
         outputRoot: testDir,
         relativeDirPath: ".",
         relativeFilePath: "AGENTS.md",
@@ -275,18 +275,18 @@ describe("GrokcliRule", () => {
         outputRoot: homeDir,
         relativeDirPath: ".rulesync/rules",
         relativeFilePath: "root.md",
-        frontmatter: { root: true, targets: ["grokcli"] },
+        frontmatter: { root: true, targets: ["grokbuild"] },
         body: "# Global Grok Instructions\n\nGlobal content.",
       });
 
-      const generated = GrokcliRule.fromRulesyncRule({
+      const generated = GrokbuildRule.fromRulesyncRule({
         outputRoot: homeDir,
         rulesyncRule,
         global: true,
       });
 
-      expect(generated.getRelativeDirPath()).toBe(GROKCLI_DIR);
-      expect(generated.getRelativeFilePath()).toBe(GROKCLI_RULE_FILE_NAME);
+      expect(generated.getRelativeDirPath()).toBe(GROKBUILD_DIR);
+      expect(generated.getRelativeFilePath()).toBe(GROKBUILD_RULE_FILE_NAME);
 
       // Write the generated content to its resolved global location.
       const dirPath = join(homeDir, generated.getRelativeDirPath());
@@ -297,14 +297,14 @@ describe("GrokcliRule", () => {
       );
 
       // Read it back from the pseudo-home directory in global mode.
-      const readBack = await GrokcliRule.fromFile({
+      const readBack = await GrokbuildRule.fromFile({
         outputRoot: homeDir,
-        relativeFilePath: GROKCLI_RULE_FILE_NAME,
+        relativeFilePath: GROKBUILD_RULE_FILE_NAME,
         global: true,
       });
 
-      expect(readBack.getRelativeDirPath()).toBe(GROKCLI_DIR);
-      expect(readBack.getRelativeFilePath()).toBe(GROKCLI_RULE_FILE_NAME);
+      expect(readBack.getRelativeDirPath()).toBe(GROKBUILD_DIR);
+      expect(readBack.getRelativeFilePath()).toBe(GROKBUILD_RULE_FILE_NAME);
       expect(readBack.isRoot()).toBe(true);
       expect(readBack.getFileContent()).toBe("# Global Grok Instructions\n\nGlobal content.");
     });

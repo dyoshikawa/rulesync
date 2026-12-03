@@ -135,7 +135,7 @@ const skillsGenerateTargets = [
     outputPath: join(".agents", "skills", "test-skill", "SKILL.md"),
   },
   {
-    target: "grokcli",
+    target: "grokbuild",
     outputPath: join(".grok", "skills", "test-skill", "SKILL.md"),
   },
   {
@@ -1418,7 +1418,7 @@ const skillsGlobalTargets = [
     outputPath: join(".copilot", "skills", "test-skill", "SKILL.md"),
   },
   {
-    target: "grokcli",
+    target: "grokbuild",
     outputPath: join(".grok", "skills", "test-skill", "SKILL.md"),
   },
   {

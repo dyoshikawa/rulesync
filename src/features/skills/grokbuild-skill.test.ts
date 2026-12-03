@@ -3,14 +3,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
-import { GROKCLI_SKILLS_DIR_PATH } from "../../constants/grokcli-paths.js";
+import { GROKBUILD_SKILLS_DIR_PATH } from "../../constants/grokbuild-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { stringifyFrontmatter } from "../../utils/frontmatter.js";
-import { GrokcliSkill } from "./grokcli-skill.js";
+import { GrokbuildSkill } from "./grokbuild-skill.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
 
-describe("GrokcliSkill", () => {
+describe("GrokbuildSkill", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -26,11 +26,13 @@ describe("GrokcliSkill", () => {
 
   describe("getSettablePaths", () => {
     it("discovers skills under .grok/skills", () => {
-      expect(GrokcliSkill.getSettablePaths().relativeDirPath).toBe(".grok/skills");
+      expect(GrokbuildSkill.getSettablePaths().relativeDirPath).toBe(".grok/skills");
     });
 
     it("uses the same relative path in global mode (resolved by outputRoot)", () => {
-      expect(GrokcliSkill.getSettablePaths({ global: true }).relativeDirPath).toBe(".grok/skills");
+      expect(GrokbuildSkill.getSettablePaths({ global: true }).relativeDirPath).toBe(
+        ".grok/skills",
+      );
     });
   });
 
@@ -42,26 +44,29 @@ describe("GrokcliSkill", () => {
         body: "Say hello.",
       });
 
-      const grokcliSkill = GrokcliSkill.fromRulesyncSkill({ outputRoot: testDir, rulesyncSkill });
-      const frontmatter = grokcliSkill.getFrontmatter();
+      const grokbuildSkill = GrokbuildSkill.fromRulesyncSkill({
+        outputRoot: testDir,
+        rulesyncSkill,
+      });
+      const frontmatter = grokbuildSkill.getFrontmatter();
 
       expect(frontmatter.name).toBe("greet");
       expect(frontmatter.description).toBe("Greet the user");
-      expect(grokcliSkill.getDirName()).toBe("greet");
-      expect(grokcliSkill.getBody()).toBe("Say hello.");
+      expect(grokbuildSkill.getDirName()).toBe("greet");
+      expect(grokbuildSkill.getBody()).toBe("Say hello.");
     });
   });
 
   describe("toRulesyncSkill", () => {
     it("converts back to a rulesync skill targeting all tools", () => {
-      const grokcliSkill = new GrokcliSkill({
+      const grokbuildSkill = new GrokbuildSkill({
         outputRoot: testDir,
         dirName: "greet",
         frontmatter: { name: "greet", description: "Greet the user" },
         body: "Say hello.",
       });
 
-      const rulesyncSkill = grokcliSkill.toRulesyncSkill();
+      const rulesyncSkill = grokbuildSkill.toRulesyncSkill();
       const frontmatter = rulesyncSkill.getFrontmatter();
 
       expect(frontmatter.name).toBe("greet");
@@ -71,10 +76,10 @@ describe("GrokcliSkill", () => {
   });
 
   describe("isTargetedByRulesyncSkill", () => {
-    it("targets skills for grokcli and for all tools (*)", () => {
+    it("targets skills for grokbuild and for all tools (*)", () => {
       const grok = new RulesyncSkill({
         dirName: "s",
-        frontmatter: { name: "s", description: "d", targets: ["grokcli"] },
+        frontmatter: { name: "s", description: "d", targets: ["grokbuild"] },
         body: "b",
       });
       const all = new RulesyncSkill({
@@ -88,15 +93,15 @@ describe("GrokcliSkill", () => {
         body: "b",
       });
 
-      expect(GrokcliSkill.isTargetedByRulesyncSkill(grok)).toBe(true);
-      expect(GrokcliSkill.isTargetedByRulesyncSkill(all)).toBe(true);
-      expect(GrokcliSkill.isTargetedByRulesyncSkill(other)).toBe(false);
+      expect(GrokbuildSkill.isTargetedByRulesyncSkill(grok)).toBe(true);
+      expect(GrokbuildSkill.isTargetedByRulesyncSkill(all)).toBe(true);
+      expect(GrokbuildSkill.isTargetedByRulesyncSkill(other)).toBe(false);
     });
   });
 
   describe("validate", () => {
     it("succeeds for a well-formed skill", () => {
-      const grokcliSkill = new GrokcliSkill({
+      const grokbuildSkill = new GrokbuildSkill({
         outputRoot: testDir,
         dirName: "greet",
         frontmatter: { name: "greet", description: "Greet the user" },
@@ -104,7 +109,7 @@ describe("GrokcliSkill", () => {
         validate: false,
       });
 
-      const result = grokcliSkill.validate();
+      const result = grokbuildSkill.validate();
       expect(result.success).toBe(true);
       expect(result.error).toBeNull();
     });
@@ -136,7 +141,7 @@ describe("GrokcliSkill", () => {
         body: "Say hello.",
       });
 
-      const grokcliSkill = GrokcliSkill.fromRulesyncSkill({
+      const grokbuildSkill = GrokbuildSkill.fromRulesyncSkill({
         outputRoot: homeDir,
         rulesyncSkill,
         global: true,
@@ -144,26 +149,26 @@ describe("GrokcliSkill", () => {
 
       // The skill targets the canonical `.grok/skills` root for both project and
       // global modes; the global location differs only via outputRoot.
-      expect(grokcliSkill.getRelativeDirPath()).toBe(GROKCLI_SKILLS_DIR_PATH);
-      expect(grokcliSkill.getGlobal()).toBe(true);
+      expect(grokbuildSkill.getRelativeDirPath()).toBe(GROKBUILD_SKILLS_DIR_PATH);
+      expect(grokbuildSkill.getGlobal()).toBe(true);
 
       // Write the generated SKILL.md to its resolved global location.
-      const skillDir = join(homeDir, GROKCLI_SKILLS_DIR_PATH, grokcliSkill.getDirName());
+      const skillDir = join(homeDir, GROKBUILD_SKILLS_DIR_PATH, grokbuildSkill.getDirName());
       await ensureDir(skillDir);
       await writeFileContent(
         join(skillDir, SKILL_FILE_NAME),
-        stringifyFrontmatter(grokcliSkill.getBody(), grokcliSkill.getFrontmatter()),
+        stringifyFrontmatter(grokbuildSkill.getBody(), grokbuildSkill.getFrontmatter()),
       );
 
       // Read it back from the pseudo-home directory in global mode.
-      const readBack = await GrokcliSkill.fromDir({
+      const readBack = await GrokbuildSkill.fromDir({
         outputRoot: homeDir,
         dirName: "greet",
         global: true,
       });
 
       expect(readBack.getGlobal()).toBe(true);
-      expect(readBack.getRelativeDirPath()).toBe(GROKCLI_SKILLS_DIR_PATH);
+      expect(readBack.getRelativeDirPath()).toBe(GROKBUILD_SKILLS_DIR_PATH);
       expect(readBack.getDirName()).toBe("greet");
       expect(readBack.getBody()).toBe("Say hello.");
       const frontmatter = readBack.getFrontmatter();
@@ -173,8 +178,8 @@ describe("GrokcliSkill", () => {
   });
 });
 
-function buildGrokcliSkill(frontmatter: Record<string, unknown>): GrokcliSkill {
-  return GrokcliSkill.fromRulesyncSkill({
+function buildGrokbuildSkill(frontmatter: Record<string, unknown>): GrokbuildSkill {
+  return GrokbuildSkill.fromRulesyncSkill({
     rulesyncSkill: new RulesyncSkill({
       relativeDirPath: ".rulesync/skills",
       dirName: "sample",
@@ -184,11 +189,11 @@ function buildGrokcliSkill(frontmatter: Record<string, unknown>): GrokcliSkill {
   });
 }
 
-describe("GrokcliSkill invocation flags", () => {
+describe("GrokbuildSkill invocation flags", () => {
   it("carries the shared flags Grok honours", () => {
     // A skill with `user-invocable: false` is hidden from the skill tool, and
     // `disable-model-invocation: true` blocks auto-invocation.
-    const frontmatter = buildGrokcliSkill({
+    const frontmatter = buildGrokbuildSkill({
       "user-invocable": false,
       "disable-model-invocation": true,
     }).getFrontmatter();
@@ -197,34 +202,34 @@ describe("GrokcliSkill invocation flags", () => {
     expect(frontmatter["disable-model-invocation"]).toBe(true);
   });
 
-  it("lets the grokcli section override the shared default", () => {
-    const frontmatter = buildGrokcliSkill({
+  it("lets the grokbuild section override the shared default", () => {
+    const frontmatter = buildGrokbuildSkill({
       "disable-model-invocation": true,
-      grokcli: { "disable-model-invocation": false },
+      grokbuild: { "disable-model-invocation": false },
     }).getFrontmatter();
 
     expect(frontmatter["disable-model-invocation"]).toBe(false);
   });
 
-  it("takes a restriction stated only in the grokcli section", () => {
+  it("takes a restriction stated only in the grokbuild section", () => {
     // The direction that matters: the section is the only place the flag is set,
     // so reading the root alone would drop the restriction entirely.
-    const frontmatter = buildGrokcliSkill({
-      grokcli: { "user-invocable": false },
+    const frontmatter = buildGrokbuildSkill({
+      grokbuild: { "user-invocable": false },
     }).getFrontmatter();
 
     expect(frontmatter["user-invocable"]).toBe(false);
   });
 
   it("omits both when neither is set", () => {
-    const frontmatter = buildGrokcliSkill({}).getFrontmatter();
+    const frontmatter = buildGrokbuildSkill({}).getFrontmatter();
 
     expect(frontmatter["user-invocable"]).toBeUndefined();
     expect(frontmatter["disable-model-invocation"]).toBeUndefined();
   });
 
   it("reads both back on import", () => {
-    const skill = new GrokcliSkill({
+    const skill = new GrokbuildSkill({
       dirName: "sample",
       frontmatter: {
         name: "sample",
@@ -236,10 +241,10 @@ describe("GrokcliSkill invocation flags", () => {
     });
 
     const imported = skill.toRulesyncSkill().getFrontmatter();
-    // Into the `grokcli` section: the root is the shared default for every tool
+    // Into the `grokbuild` section: the root is the shared default for every tool
     // that honours these flags, so importing there would apply Grok's setting
     // to Claude Code, Cursor, Zed and the rest.
-    expect(imported.grokcli).toEqual({
+    expect(imported.grokbuild).toEqual({
       "user-invocable": false,
       "disable-model-invocation": true,
     });
@@ -248,16 +253,16 @@ describe("GrokcliSkill invocation flags", () => {
   });
 });
 
-describe("GrokcliSkill paths", () => {
+describe("GrokbuildSkill paths", () => {
   // Grok's `parse_skill_paths` accepts a YAML list or a comma-separated string
   // and keeps the skill out of the listing until a tool touches a matching file.
   // https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-tools/src/implementations/skills/discovery.rs
-  it("emits the grokcli section's paths as authored, list or string", () => {
+  it("emits the grokbuild section's paths as authored, list or string", () => {
     expect(
-      buildGrokcliSkill({ grokcli: { paths: ["src/api/**", "*.sql"] } }).getFrontmatter().paths,
+      buildGrokbuildSkill({ grokbuild: { paths: ["src/api/**", "*.sql"] } }).getFrontmatter().paths,
     ).toEqual(["src/api/**", "*.sql"]);
     expect(
-      buildGrokcliSkill({ grokcli: { paths: "src/api/**, *.sql" } }).getFrontmatter().paths,
+      buildGrokbuildSkill({ grokbuild: { paths: "src/api/**, *.sql" } }).getFrontmatter().paths,
     ).toBe("src/api/**, *.sql");
   });
 
@@ -266,13 +271,13 @@ describe("GrokcliSkill paths", () => {
     // Code each carry their own, so a value authored for one of them must not
     // gate the Grok skill.
     expect(
-      buildGrokcliSkill({ claudecode: { paths: ["src/**"] } }).getFrontmatter().paths,
+      buildGrokbuildSkill({ claudecode: { paths: ["src/**"] } }).getFrontmatter().paths,
     ).toBeUndefined();
-    expect(buildGrokcliSkill({}).getFrontmatter().paths).toBeUndefined();
+    expect(buildGrokbuildSkill({}).getFrontmatter().paths).toBeUndefined();
   });
 
-  it("reads paths back into the grokcli section on import", () => {
-    const skill = new GrokcliSkill({
+  it("reads paths back into the grokbuild section on import", () => {
+    const skill = new GrokbuildSkill({
       dirName: "sample",
       frontmatter: {
         name: "sample",
@@ -283,15 +288,15 @@ describe("GrokcliSkill paths", () => {
     });
 
     const imported = skill.toRulesyncSkill().getFrontmatter();
-    expect(imported.grokcli).toEqual({ paths: ["src/api/**"] });
+    expect(imported.grokbuild).toEqual({ paths: ["src/api/**"] });
     expect(imported.paths).toBeUndefined();
   });
 });
 
-describe("GrokcliSkill optional frontmatter fields", () => {
+describe("GrokbuildSkill optional frontmatter fields", () => {
   // The optional fields Grok's skill parser reads besides the invocation flags.
   // https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md
-  const grokcliSection = {
+  const grokbuildSection = {
     "when-to-use": "When the user asks to deploy",
     "allowed-tools": ["Bash", "Read"],
     "argument-hint": "[environment]",
@@ -302,15 +307,15 @@ describe("GrokcliSkill optional frontmatter fields", () => {
     metadata: { author: "example-org", "short-description": "Deploy" },
   };
 
-  it("emits the grokcli section's fields verbatim", () => {
-    const frontmatter = buildGrokcliSkill({ grokcli: grokcliSection }).getFrontmatter();
+  it("emits the grokbuild section's fields verbatim", () => {
+    const frontmatter = buildGrokbuildSkill({ grokbuild: grokbuildSection }).getFrontmatter();
 
-    expect(frontmatter).toEqual({ name: "sample", description: "Sample", ...grokcliSection });
+    expect(frontmatter).toEqual({ name: "sample", description: "Sample", ...grokbuildSection });
   });
 
   it("keeps the when_to_use spelling and unknown keys as authored", () => {
-    const frontmatter = buildGrokcliSkill({
-      grokcli: { when_to_use: "When deploying", origin: "example" },
+    const frontmatter = buildGrokbuildSkill({
+      grokbuild: { when_to_use: "When deploying", origin: "example" },
     }).getFrontmatter();
 
     expect(frontmatter.when_to_use).toBe("When deploying");
@@ -319,11 +324,11 @@ describe("GrokcliSkill optional frontmatter fields", () => {
   });
 
   it("falls back to the root packaging fields and lets the section override them", () => {
-    const frontmatter = buildGrokcliSkill({
+    const frontmatter = buildGrokbuildSkill({
       license: "MIT",
       compatibility: "Requires jq",
       metadata: { author: "root" },
-      grokcli: { metadata: { author: "grok" } },
+      grokbuild: { metadata: { author: "grok" } },
     }).getFrontmatter();
 
     expect(frontmatter.license).toBe("MIT");
@@ -332,20 +337,20 @@ describe("GrokcliSkill optional frontmatter fields", () => {
   });
 
   it("does not read the fields from another tool's section", () => {
-    const frontmatter = buildGrokcliSkill({
+    const frontmatter = buildGrokbuildSkill({
       claudecode: { model: "opus", "allowed-tools": ["Bash"], when_to_use: "Never" },
     }).getFrontmatter();
 
     expect(frontmatter).toEqual({ name: "sample", description: "Sample" });
   });
 
-  it("reads every field back into the grokcli section on import", () => {
-    const skill = new GrokcliSkill({
+  it("reads every field back into the grokbuild section on import", () => {
+    const skill = new GrokbuildSkill({
       dirName: "sample",
       frontmatter: {
         name: "sample",
         description: "Sample",
-        ...grokcliSection,
+        ...grokbuildSection,
         when_to_use: "Alias",
         origin: "example",
       },
@@ -353,8 +358,8 @@ describe("GrokcliSkill optional frontmatter fields", () => {
     });
 
     const imported = skill.toRulesyncSkill().getFrontmatter();
-    expect(imported.grokcli).toEqual({
-      ...grokcliSection,
+    expect(imported.grokbuild).toEqual({
+      ...grokbuildSection,
       when_to_use: "Alias",
       origin: "example",
     });
@@ -363,15 +368,15 @@ describe("GrokcliSkill optional frontmatter fields", () => {
   });
 
   it("round-trips the fields through import and generate", () => {
-    const skill = new GrokcliSkill({
+    const skill = new GrokbuildSkill({
       dirName: "sample",
-      frontmatter: { name: "sample", description: "Sample", ...grokcliSection },
+      frontmatter: { name: "sample", description: "Sample", ...grokbuildSection },
       body: "Body.",
     });
 
-    const regenerated = GrokcliSkill.fromRulesyncSkill({
+    const regenerated = GrokbuildSkill.fromRulesyncSkill({
       rulesyncSkill: skill.toRulesyncSkill(),
     }).getFrontmatter();
-    expect(regenerated).toEqual({ name: "sample", description: "Sample", ...grokcliSection });
+    expect(regenerated).toEqual({ name: "sample", description: "Sample", ...grokbuildSection });
   });
 });

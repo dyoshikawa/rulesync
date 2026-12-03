@@ -58,7 +58,7 @@ const mcpGenerateTargets = [
   { target: "xum", outputPath: join(".xum", "mcp.jsonc") },
   { target: "jcode", outputPath: join(".jcode", "mcp.json") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "mcp.json") },
-  { target: "grokcli", outputPath: join(".grok", "config.toml") },
+  { target: "grokbuild", outputPath: join(".grok", "config.toml") },
   { target: "copilot", outputPath: join(".vscode", "mcp.json") },
   { target: "copilotcli", outputPath: join(".github", "mcp.json") },
   { target: "crush", outputPath: "crush.json" },
@@ -533,7 +533,7 @@ describe("E2E: mcp", () => {
   });
 
   it.each([
-    // amp, codexcli, grokcli, opencode, kilo use merged config files
+    // amp, codexcli, grokbuild, opencode, kilo use merged config files
     // (isDeletable=false) — excluded
     { target: "claudecode", orphanPath: ".mcp.json" },
     { target: "codebuff", orphanPath: join(".agents", "mcp.json") },
@@ -605,7 +605,7 @@ describe("E2E: mcp", () => {
       content: '[ui]\ntheme = "dark"\n',
     },
     {
-      target: "grokcli",
+      target: "grokbuild",
       outputPath: join(".grok", "config.toml"),
       content: '[ui]\ntheme = "dark"\n',
     },
@@ -1313,7 +1313,7 @@ const mcpGlobalTargets = [
   { target: "pool", outputPath: join(".config", "poolside", "settings.yaml") },
   { target: "codexcli", outputPath: join(".codex", "config.toml") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "mcp.json") },
-  { target: "grokcli", outputPath: join(".grok", "config.toml") },
+  { target: "grokbuild", outputPath: join(".grok", "config.toml") },
   { target: "copilotcli", outputPath: join(".copilot", "mcp-config.json") },
   { target: "factorydroid", outputPath: join(".factory", "mcp.json") },
   { target: "firebender", outputPath: join(".firebender", "firebender.json") },

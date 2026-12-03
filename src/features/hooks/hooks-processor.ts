@@ -94,7 +94,7 @@ import { FirebenderHooks } from "./firebender-hooks.js";
 import { GajaecodeHooks } from "./gajaecode-hooks.js";
 import { GITLABDUO_CONVERTER_CONFIG, GitlabduoHooks } from "./gitlabduo-hooks.js";
 import { GOOSE_CONVERTER_CONFIG, GooseHooks } from "./goose-hooks.js";
-import { GROKCLI_CONVERTER_CONFIG, GrokcliHooks } from "./grokcli-hooks.js";
+import { GROKBUILD_CONVERTER_CONFIG, GrokbuildHooks } from "./grokbuild-hooks.js";
 import { HermesagentHooks } from "./hermesagent-hooks.js";
 import { JcodeHooks } from "./jcode-hooks.js";
 import { JUNIE_CONVERTER_CONFIG, JunieHooks } from "./junie-hooks.js";
@@ -1494,21 +1494,21 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
-      // Grok CLI (xAI Grok Build) hooks live in a standalone, Claude-Code-
+      // Grok Build (xAI) hooks live in a standalone, Claude-Code-
       // compatible JSON file: `.grok/hooks/rulesync.json` (project) /
       // `~/.grok/hooks/rulesync.json` (global). All 14 documented events map 1:1
       // onto existing canonical arms; a `matcher` is honored on the tool-name
       // events (PreToolUse/PostToolUse/PostToolUseFailure/PermissionDenied).
       // Reference: https://docs.x.ai/build/features/hooks
-      class: GrokcliHooks,
+      class: GrokbuildHooks,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
         supportsImport: true,
       },
-      ...converterCapabilities(GROKCLI_CONVERTER_CONFIG),
+      ...converterCapabilities(GROKBUILD_CONVERTER_CONFIG),
       // Tool-name events honor `matcher`; the adapter drops it (with a warning)
       // on the matcher-less lifecycle events.
       supportsMatcher: true,

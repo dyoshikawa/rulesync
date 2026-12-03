@@ -16,6 +16,10 @@ import {
   RulesyncFileFromFileParams,
   RulesyncFileParams,
 } from "../../types/rulesync-file.js";
+import {
+  resolveToolTargetAliasesInBlocks,
+  resolveToolTargetAliasesInList,
+} from "../../types/tool-target-aliases.js";
 import { mcpProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { RulesyncTargetsSchema, ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
@@ -139,7 +143,7 @@ export const RulesyncMcpFileSchema = z.looseObject({
   gajaecode: z.optional(toolScopedMcpSchema),
   gitlabduo: z.optional(toolScopedMcpSchema),
   goose: z.optional(toolScopedMcpSchema),
-  grokcli: z.optional(toolScopedMcpSchema),
+  grokbuild: z.optional(toolScopedMcpSchema),
   hermesagent: z.optional(toolScopedMcpSchema),
   jcode: z.optional(toolScopedMcpSchema),
   junie: z.optional(toolScopedMcpSchema),
@@ -354,7 +358,12 @@ export class RulesyncMcp extends RulesyncFile {
     // Sources may be authored as JSONC (`mcp.jsonc`); plain JSON is valid
     // JSONC, so both variants parse through the same strict parser.
     const { value, droppedKeys } = parseJsoncReportingDroppedKeys({ content: this.fileContent });
-    this.json = value as RulesyncMcpConfig;
+    // A block under a deprecated target alias (`grokcli`) is read as its
+    // replacement's block.
+    this.json = resolveToolTargetAliasesInBlocks({
+      value,
+      label: join(this.relativeDirPath, this.relativeFilePath),
+    }) as RulesyncMcpConfig;
     this.droppedKeys = droppedKeys;
 
     if (params.validate) {
@@ -499,7 +508,13 @@ export class RulesyncMcp extends RulesyncFile {
           throw new Error("Expected a JSON object.");
         }
 
-        parsed = result.value;
+        // Rewrite deprecated alias blocks (`grokcli`) per file, before the
+        // overlay merge, so an overlay's alias block still overrides the
+        // base file's block under the current name.
+        parsed = resolveToolTargetAliasesInBlocks({
+          value: result.value,
+          label: filePath,
+        }) as Record<string, unknown>;
         droppedKeys = result.droppedKeys;
       } catch (error) {
         throw new Error(`Invalid MCP source file '${filePath}': ${formatError(error)}`, {
@@ -685,7 +700,7 @@ export class RulesyncMcp extends RulesyncFile {
           // generators the same way; it may carry a client secret. `zeroOauth`
           // is the same arrangement for Zero, `factorydroidOauth` for Factory
           // Droid, and `dshOauth` for DeepSeek Harness.
-          // `enabled` is stripped because OpenCode, Kilo, Grok CLI
+          // `enabled` is stripped because OpenCode, Kilo, Grok Build
           // and Goose have a NATIVE `enabled` field with different semantics a
           // leaked value would silently collide with.
           return [
@@ -812,7 +827,11 @@ export class RulesyncMcp extends RulesyncFile {
       Object.entries(sharedServers).filter(([, serverConfig]) => {
         const targets = serverConfig.targets;
         if (targets === undefined) return true;
-        return targets.some((target) => target === "*" || acceptedTargetNames.has(target));
+        // `this.json` is the raw source, which the schema's alias rewrite never
+        // touches, so a deprecated alias (`grokcli`) is resolved here.
+        return resolveToolTargetAliasesInList({ names: targets, logger }).some(
+          (target) => target === "*" || acceptedTargetNames.has(target),
+        );
       }),
     );
 

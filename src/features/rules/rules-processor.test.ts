@@ -3005,7 +3005,7 @@ Content that would fail parsing`;
         "jcode",
         "goose",
         "gitlabduo",
-        "grokcli",
+        "grokbuild",
         "junie",
         "kilo",
         "kimi-code",
@@ -3085,7 +3085,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("kilo");
       expect(globalTargets).toContain("kimi-code");
       expect(globalTargets).toContain("goose");
-      expect(globalTargets).toContain("grokcli");
+      expect(globalTargets).toContain("grokbuild");
       expect(globalTargets).toContain("gitlabduo");
       expect(globalTargets).toContain("mimocode");
       expect(globalTargets).toContain("opencode");
@@ -6460,7 +6460,7 @@ targets: ["factorydroid"]
         "jcode",
         "goose",
         "gitlabduo",
-        // `grokcli` left this list when it gained `.grok/rules/`.
+        // `grokbuild` left this list when it gained `.grok/rules/`.
         "junie",
         "kimi-code",
         "maki",

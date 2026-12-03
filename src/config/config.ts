@@ -23,6 +23,10 @@ import {
 } from "../types/features.js";
 import { Language, LanguageSchema } from "../types/language.js";
 import {
+  resolveToolTargetAliasesInKeys,
+  resolveToolTargetAliasesInList,
+} from "../types/tool-target-aliases.js";
+import {
   ALL_TOOL_TARGETS,
   PACKAGING_TOOL_TARGETS,
   isRulesyncConfigTargetsObject,
@@ -231,6 +235,39 @@ const ConfigParamsSchema = z.object({
 // `Config` directly must respect these invariants.
 type InferredConfigParams = z.infer<typeof ConfigParamsSchema>;
 export type OutputRoots = string[] | Partial<Record<ToolTarget, string | string[]>>;
+/**
+ * Rewrite deprecated target aliases (`grokcli` → `grokbuild`) wherever a
+ * configuration names a target: the array and object forms of `targets`, the
+ * object form of `outputRoots`, and `retireTargets`. Array-form `targets` in a
+ * configuration file is already rewritten by its schema; the CLI flags and
+ * the programmatic API reach here unparsed.
+ */
+export function resolveConfigTargetAliases<
+  T extends {
+    targets?: RulesyncConfigTargets;
+    outputRoots?: OutputRoots;
+    retireTargets?: ToolTarget[];
+  },
+>(params: T): T {
+  const { targets, outputRoots, retireTargets } = params;
+  const resolved: T = { ...params };
+  if (targets !== undefined) {
+    resolved.targets = Array.isArray(targets)
+      ? resolveToolTargetAliasesInList({ names: targets })
+      : resolveToolTargetAliasesInKeys({ record: targets, label: "'targets'" });
+  }
+  if (outputRoots !== undefined && !Array.isArray(outputRoots)) {
+    resolved.outputRoots = resolveToolTargetAliasesInKeys({
+      record: outputRoots,
+      label: "'outputRoots'",
+    });
+  }
+  if (retireTargets !== undefined) {
+    resolved.retireTargets = resolveToolTargetAliasesInList({ names: retireTargets });
+  }
+  return resolved;
+}
+
 export type ConfigParams = Omit<InferredConfigParams, "targets" | "features"> & {
   outputRoots: OutputRoots;
   targets?: RulesyncConfigTargets;
@@ -556,8 +593,6 @@ export class Config {
   private readonly sources: SourceEntry[];
 
   constructor({
-    outputRoots,
-    targets,
     features,
     verbose,
     delete: isDelete,
@@ -577,7 +612,6 @@ export class Config {
     gitignoreDestination,
     dryRun,
     check,
-    retireTargets,
     retireFeatures,
     inputRoot,
     inputRoots,
@@ -585,7 +619,9 @@ export class Config {
     sources,
     configFileTargets,
     configFileSelection,
+    ...aliasedParams
   }: ConfigParams) {
+    const { targets, outputRoots, retireTargets } = resolveConfigTargetAliases(aliasedParams);
     // Defense-in-depth: enforce the same mutual-exclusivity rule that the
     // file loader applies, so programmatic `new Config(...)` callers can't
     // silently enter the double-defined state. `assertTargetsFeaturesExclusive`
