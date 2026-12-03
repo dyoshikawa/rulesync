@@ -1,4 +1,5 @@
 import { fallbackLogger, type Logger, warnOnceWithFallback } from "../utils/logger.js";
+import { isPrototypePollutionKey } from "../utils/prototype-pollution.js";
 import { claimWarnOncePerScope } from "../utils/warned-once.js";
 
 /**
@@ -42,8 +43,8 @@ function warnDeprecatedToolTargetAlias({
   logger?: Logger;
 }): void {
   // Like `warnOnceWithFallback`, a silent logger does not spend the report: a
-  // long-lived process (the MCP server, or the JS API, which is silent by
-  // default) would otherwise never tell a later, reporting run.
+  // long-lived process (the MCP server) reads with silent loggers, and would
+  // otherwise never tell a later, reporting run.
   const destination = logger ?? fallbackLogger;
   if (destination.silent && !destination.reportsWhileSilent) return;
   // Once per scope rather than per run: the configuration is resolved before
@@ -104,7 +105,9 @@ export function resolveToolTargetAliasesInKeys<V>({
   if (!keys.some((key) => isDeprecatedToolTargetAlias(key))) return { ...record };
   const result: Record<string, V> = {};
   for (const key of keys) {
-    if (!isDeprecatedToolTargetAlias(key)) {
+    // An own `__proto__` key would replace the result's prototype on
+    // assignment; the spread above copies it as data, but this loop would not.
+    if (!isDeprecatedToolTargetAlias(key) && !isPrototypePollutionKey(key)) {
       result[key] = record[key] as V;
     }
   }

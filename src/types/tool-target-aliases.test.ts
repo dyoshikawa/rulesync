@@ -92,6 +92,18 @@ describe("tool target aliases", () => {
       });
     });
 
+    it("drops an own __proto__ key instead of replacing the result's prototype", async () => {
+      const record = JSON.parse('{"grokcli": 1, "__proto__": {"polluted": true}}') as Record<
+        string,
+        unknown
+      >;
+      await withWarnOnceScope(async () => {
+        const result = resolveToolTargetAliasesInKeys({ record, label: "x" });
+        expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+        expect(result).toEqual({ grokbuild: 1 });
+      });
+    });
+
     it("keeps the replacement's value when both keys are present", async () => {
       const logger = createMockLogger();
       await withWarnOnceScope(async () => {
