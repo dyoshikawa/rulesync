@@ -187,9 +187,9 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
     const byMatcher = new Map<string, HooksConfig["hooks"][string]>();
     for (const def of definitions) {
       if (!qwencodeSupportedTypes.has(def.type ?? "command")) continue;
+      warnOnExecFormCommandWithWhitespace({ def, eventName, logger });
       // A prompt hook without a prompt body loads in Qwen Code and then fails
       // silently at runtime, so surface the misconfiguration at generate time.
-      warnOnExecFormCommandWithWhitespace({ def, eventName, logger });
       if (def.type === "prompt" && !def.prompt) {
         logger?.warn(
           `Qwen Code prompt hook on '${eventName}' has no 'prompt' field; Qwen Code will load it and fail it at runtime.`,

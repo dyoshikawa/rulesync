@@ -147,6 +147,20 @@ function codebuffMatcherApprovalProblem(matcher: string): string | null {
   return null;
 }
 
+const PLAIN_NAME_MATCHER_PATTERN = /^[A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*$/;
+
+/**
+ * Map the Freebuff tool names of an imported matcher back to Claude Code
+ * names. `str_replace` widens to `Edit|MultiEdit`, so a plain `a|b` list that
+ * also names `Edit` (`str_replace|Edit`) is deduplicated rather than written
+ * as `Edit|MultiEdit|Edit`.
+ */
+function codebuffMatcherToCanonical(matcher: string): string {
+  const replaced = replaceMatcherNames(matcher, CODEBUFF_TO_CANONICAL_TOOL_NAMES);
+  if (!PLAIN_NAME_MATCHER_PATTERN.test(replaced)) return replaced;
+  return [...new Set(replaced.split("|"))].join("|");
+}
+
 // Freebuff Desktop runs only `command` hooks with `timeout` in seconds (the
 // canonical unit). There is no project directory variable: hooks run from the
 // user file for every project, so commands are written as-is.
@@ -160,7 +174,7 @@ const CODEBUFF_CONVERTER_CONFIG: ToolHooksConverterConfig = {
     // Freebuff takes the Claude Code names as they are (and widens `Bash`,
     // `Edit` and `Write` to the related Freebuff tools), so generate keeps them.
     toTool: ({ matcher }) => matcher,
-    toCanonical: (matcher) => replaceMatcherNames(matcher, CODEBUFF_TO_CANONICAL_TOOL_NAMES),
+    toCanonical: codebuffMatcherToCanonical,
   },
 };
 

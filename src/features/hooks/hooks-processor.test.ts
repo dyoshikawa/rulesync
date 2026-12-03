@@ -803,6 +803,36 @@ describe("HooksProcessor", () => {
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"confirm" prompt'));
     });
 
+    it("should warn that a commandRegex filter is dropped outside factorydroid", async () => {
+      const config = {
+        version: 1,
+        hooks: {
+          preToolUse: [
+            { type: "command", command: "guard.sh", matcher: "Bash", commandRegex: "^git " },
+          ],
+          postToolUse: [{ type: "command", command: "fmt.sh" }],
+        },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+
+      const claude = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+      await claude.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Emitting hook(s) without their "commandRegex" filter for claudecode (only the factorydroid hooks formats support it, so the hook runs on every command its matcher selects): preToolUse',
+      );
+
+      logger.warn.mockClear();
+      const droid = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "factorydroid" });
+      await droid.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"commandRegex"'));
+    });
+
     it("should warn that a disabled hook is emitted as active outside kiro-ide", async () => {
       const config = {
         version: 1,
@@ -1926,6 +1956,7 @@ describe("toolHooksFactories capability table", () => {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
         supportedEvents: FACTORYDROID_HOOK_EVENTS,
         supportedHookTypes: ["command"],
+        supportsCommandRegex: true,
         supportsMatcher: true,
       },
     ],

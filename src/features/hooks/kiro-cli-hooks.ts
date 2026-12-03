@@ -19,4 +19,9 @@ import { KiroIdeHooks } from "./kiro-ide-hooks.js";
  * @see https://kiro.dev/docs/cli/v3/hooks-migration/
  * @see https://kiro.dev/docs/hooks/
  */
-export class KiroCliHooks extends KiroIdeHooks {}
+export class KiroCliHooks extends KiroIdeHooks {
+  // Kiro CLI V3 runs `SessionEnd` and `SubagentStop`, so it has nothing to warn about.
+  protected static override warnsAboutCliOnlyTriggers(): boolean {
+    return false;
+  }
+}

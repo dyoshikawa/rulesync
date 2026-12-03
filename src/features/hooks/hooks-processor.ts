@@ -226,6 +226,12 @@ type ToolHooksFactory = {
    * the hook would run in every session rather than only where it matches.
    */
   supportsPerHookWhen?: boolean;
+  /**
+   * Whether the target forwards the matcher-group `commandRegex` filter
+   * (Factory Droid). Every other target emits the hook without it, with a
+   * warning, because the hook then runs on every command its matcher selects.
+   */
+  supportsCommandRegex?: boolean;
 };
 
 /**
@@ -444,6 +450,7 @@ function converterCapabilities(
   | "supportsPerHookEnabled"
   | "supportsPerHookIf"
   | "supportsPerHookWhen"
+  | "supportsCommandRegex"
 > {
   if (!config.supportedHookTypes) {
     throw new Error("Hooks converter config must declare its supportedHookTypes");
@@ -457,12 +464,16 @@ function converterCapabilities(
   const passesThroughWhen = (config.groupPassthroughFields ?? []).some(
     (field) => field.canonical === "when",
   );
+  const passesThroughCommandRegex = (config.groupPassthroughFields ?? []).some(
+    (field) => field.canonical === "commandRegex",
+  );
   return {
     supportedEvents: config.supportedEvents,
     supportedHookTypes: [...config.supportedHookTypes],
     ...(passesThroughEnabled ? { supportsPerHookEnabled: true } : {}),
     ...(passesThroughIf ? { supportsPerHookIf: true } : {}),
     ...(passesThroughWhen ? { supportsPerHookWhen: true } : {}),
+    ...(passesThroughCommandRegex ? { supportsCommandRegex: true } : {}),
   };
 }
 
@@ -1583,7 +1594,8 @@ function targetsSupporting(
     | "supportsPerHookEnabled"
     | "supportsPerHookConfirm"
     | "supportsPerHookIf"
-    | "supportsPerHookWhen",
+    | "supportsPerHookWhen"
+    | "supportsCommandRegex",
 ): string {
   return [...toolHooksFactories.entries()]
     .filter(([, f]) => f[capability])
@@ -2010,6 +2022,21 @@ export class HooksProcessor extends FeatureProcessor {
       if (eventsWithConfirmHooks.length > 0) {
         this.logger.warn(
           `Emitting hook(s) without their "confirm" prompt for ${this.toolTarget} (only the ${targetsSupporting("supportsPerHookConfirm")} hooks formats support it): ${eventsWithConfirmHooks.join(", ")}`,
+        );
+      }
+    }
+
+    // The Factory Droid `commandRegex` narrows a matcher group to the shell
+    // commands it matches; without it the hook runs on every command the
+    // matcher selects.
+    if (!factory.supportsCommandRegex) {
+      const eventsWithCommandRegexHooks = emittedEventsWithHook({
+        canonicalHooks,
+        predicate: (def) => def.commandRegex !== undefined,
+      });
+      if (eventsWithCommandRegexHooks.length > 0) {
+        this.logger.warn(
+          `Emitting hook(s) without their "commandRegex" filter for ${this.toolTarget} (only the ${targetsSupporting("supportsCommandRegex")} hooks formats support it, so the hook runs on every command its matcher selects): ${eventsWithCommandRegexHooks.join(", ")}`,
         );
       }
     }

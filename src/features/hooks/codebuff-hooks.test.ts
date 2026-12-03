@@ -241,6 +241,29 @@ describe("CodebuffHooks", () => {
     expect(json.hooks).not.toHaveProperty("sessionStart");
   });
 
+  it("deduplicates names when an imported matcher names both str_replace and Edit", async () => {
+    await writeFileContent(
+      join(testDir, ".agents", "hooks.json"),
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "str_replace|Edit|MultiEdit",
+              hooks: [{ type: "command", command: "guard.sh" }],
+            },
+          ],
+        },
+      }),
+    );
+
+    const hooks = await CodebuffHooks.fromFile({ outputRoot: testDir, global: true });
+    const json = hooks.toRulesyncHooks({ logger: createMockLogger() }).getJson();
+
+    expect(json.hooks.preToolUse).toEqual([
+      { type: "command", command: "guard.sh", matcher: "Edit|MultiEdit" },
+    ]);
+  });
+
   it("skips hooks whose command Freebuff Desktop cannot show for approval", async () => {
     const { parsed, warnings } = await generate(testDir, {
       version: 1,
