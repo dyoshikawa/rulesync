@@ -82,8 +82,8 @@ importers:
         specifier: 0.3.335
         version: 0.3.335(@anthropic-ai/sdk@1.16.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)
       '@openrouter/sdk':
-        specifier: 1.5.167
-        version: 1.5.167
+        specifier: 1.5.168
+        version: 1.5.168
       '@secretlint/secretlint-rule-preset-recommend':
         specifier: 13.1.0
         version: 13.1.0
@@ -1046,8 +1046,8 @@ packages:
   '@octokit/types@18.0.0':
     resolution: {integrity: sha512-l6bAF43PNxkJp6g+W4PjoUSSkxHomXw2nOum5CTftJz1NlV3vu93NImgOYtLf6CbBUb5j+fiuzW0PPQ5JTSvZA==}
 
-  '@openrouter/sdk@1.5.167':
-    resolution: {integrity: sha512-EINzLRsW42yV46zXs5CNMXIynbQVeF2euCxM4rjyyry5ZJeSne+7/ucamjLeN2/Icg+RSG0jb5YMly8Ct3buXw==}
+  '@openrouter/sdk@1.5.168':
+    resolution: {integrity: sha512-aEqRTtyqqXR/6C/CfH+Yn03m/ikvEQsHCnElk6LqFBzBKREoP18hM/q23dWIY85/zU/EUnN5ad2H83YbfaVRmQ==}
 
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
@@ -4675,7 +4675,7 @@ snapshots:
     dependencies:
       '@octokit/openapi-types': 29.0.1
 
-  '@openrouter/sdk@1.5.167':
+  '@openrouter/sdk@1.5.168':
     dependencies:
       zod: 4.6.7
 
