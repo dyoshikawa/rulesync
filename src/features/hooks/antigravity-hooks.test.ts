@@ -215,8 +215,68 @@ describe("AntigravityHooks", () => {
         "$HOME/bin/check.sh",
         "C:/tools/check.exe",
         "curl https://example.com/hook",
+        "npx @biomejs/biome check --write",
+        "deno run jsr:@std/fmt",
+        "HOOK_DIR=/opt/hooks /opt/hooks/run.sh",
+        '"C:\\Program Files\\nodejs\\node.exe" C:\\hooks\\check.js',
+        "'/Users/me/My Projects/repo/scripts/check.sh'",
       ])("should not warn for %s", async (command) => {
         const warnSpy = await generate({ command });
+
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+
+      it("should list every flagged command in one warning", async () => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        await HooksClass.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({
+              fileContent: JSON.stringify({
+                version: 1,
+                hooks: {
+                  preToolUse: [{ type: "command", command: "node scripts/a.mjs" }],
+                  stop: [{ type: "command", command: "./hooks/b.sh" }],
+                },
+              }),
+            }),
+          ),
+          validate: true,
+          logger,
+        });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"node scripts/a.mjs"'));
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"./hooks/b.sh"'));
+      });
+
+      it("should not warn about a relative path written in an Antigravity override block", async () => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        await HooksClass.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({
+              fileContent: JSON.stringify({
+                version: 1,
+                hooks: { preToolUse: [{ type: "command", command: "node scripts/check.mjs" }] },
+                "antigravity-ide": {
+                  hooks: {
+                    preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
+                  },
+                },
+                "antigravity-cli": {
+                  hooks: {
+                    preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
+                  },
+                },
+              }),
+            }),
+          ),
+          validate: true,
+          logger,
+        });
 
         expect(warnSpy).not.toHaveBeenCalled();
       });

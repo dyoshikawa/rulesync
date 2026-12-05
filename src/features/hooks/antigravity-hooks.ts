@@ -202,25 +202,69 @@ function toMatcherGroupEventMap(eventMap: Record<string, unknown>): Record<strin
 }
 
 /**
+ * Split a shell command into words, keeping a single- or double-quoted span
+ * (`"C:\Program Files\node.exe"`, `'a b/c'`) inside one word with its quotes
+ * removed. This is a light tokenizer for the warning below, not a shell parser.
+ */
+function splitShellWords(command: string): string[] {
+  const words: string[] = [];
+  let current = "";
+  let inWord = false;
+  let quote: '"' | "'" | undefined;
+  for (const char of command) {
+    if (quote !== undefined) {
+      if (char === quote) {
+        quote = undefined;
+      } else {
+        current += char;
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      inWord = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (inWord) {
+        words.push(current);
+      }
+      current = "";
+      inWord = false;
+      continue;
+    }
+    current += char;
+    inWord = true;
+  }
+  if (inWord) {
+    words.push(current);
+  }
+  return words;
+}
+
+/**
  * Whether a shell word names a relative file path: `./x`, `../x`, or a word
  * with a path separator that is not absolute, home-relative, variable-based,
- * a Windows drive path or a URL (`scripts/check.mjs`, `scripts\check.mjs`).
- * A bare command name (`node`, `npx`) or an option (`--flag=a/b`) is not one.
+ * a Windows drive path, a URL or package specifier (`jsr:@std/x`), or an npm
+ * scope (`@scope/pkg`) — e.g. `scripts/check.mjs` or `scripts\check.mjs`. A
+ * bare command name (`node`, `npx`) or an option (`--flag=a/b`) is not one.
+ * This is a heuristic: a relative file without a separator (`node check.mjs`)
+ * is missed, and an argument such as `grep foo/bar` is flagged.
  */
 function isRelativePathWord(word: string): boolean {
   // A redirection's target (`2>/dev/null`, `<input.txt`) is read for the word
-  // after the operator.
-  const unquoted = word.replace(/^\d*[<>]+&?/, "").replace(/^["']+|["']+$/g, "");
-  if (unquoted === "" || unquoted.startsWith("-")) {
+  // after the operator, and an assignment (`DIR=/opt/hooks`) for its value.
+  const value = word.replace(/^\d*[<>]+&?/, "").replace(/^[A-Za-z_][A-Za-z0-9_]*=/, "");
+  if (value === "" || value.startsWith("-") || value.startsWith("@")) {
     return false;
   }
-  if (/^\.\.?[\\/]/.test(unquoted)) {
+  if (/^\.\.?[\\/]/.test(value)) {
     return true;
   }
-  if (!/[\\/]/.test(unquoted)) {
+  if (!/[\\/]/.test(value)) {
     return false;
   }
-  return !/^(?:[\\/~$%]|[A-Za-z]:|[A-Za-z][\w+.-]*:\/\/)/.test(unquoted);
+  return !/^(?:[\\/~$%]|[A-Za-z]:|[A-Za-z][\w+.-]*:)/.test(value);
 }
 
 /** Every `command` string in an Antigravity event map, in order. */
@@ -250,22 +294,40 @@ function collectAntigravityCommands(eventMap: Record<string, unknown[]>): string
  * hooks from the directory of `hooks.json` (`.agents/`), so a relative path
  * such as `scripts/check.mjs` is looked up there and the hook fails. rulesync
  * cannot anchor such a path without a documented variable, so it warns once
- * per project-scope generate, naming the affected commands.
+ * per target on a project-scope generate, naming the commands its heuristic
+ * flags.
  * https://antigravity.google/docs/hooks
  */
 function warnRelativeAntigravityCommands({
   eventMap,
+  overrideHooks,
   hooksDirPath,
   logger,
 }: {
   eventMap: Record<string, unknown[]>;
+  overrideHooks: Record<string, unknown> | undefined;
   hooksDirPath: string;
   logger?: Logger;
 }): void {
+  // A command from the target's own override block was written for
+  // Antigravity, which is where the warning tells the user to put a path
+  // relative to the hooks directory, so it is not warned about again.
+  const overrideCommands = new Set(
+    Object.values(overrideHooks ?? {}).flatMap((definitions) =>
+      Array.isArray(definitions)
+        ? definitions.flatMap((definition) =>
+            isPlainObject(definition) && typeof definition.command === "string"
+              ? [definition.command]
+              : [],
+          )
+        : [],
+    ),
+  );
   const relative = [
     ...new Set(
-      collectAntigravityCommands(eventMap).filter((command) =>
-        command.split(/\s+/).some(isRelativePathWord),
+      collectAntigravityCommands(eventMap).filter(
+        (command) =>
+          !overrideCommands.has(command) && splitShellWords(command).some(isRelativePathWord),
       ),
     ),
   ];
@@ -275,10 +337,11 @@ function warnRelativeAntigravityCommands({
   logger?.warn(
     `Antigravity documents no project-directory variable for hook commands, and agy CLI ` +
       `runs hooks from the directory of the generated hooks.json ("${hooksDirPath}"), so ` +
-      `the relative path in ${relative.map((command) => quoteValueForWarning(command)).join(", ")} ` +
-      `is resolved against that directory, not the project root, and the hook will likely ` +
-      `fail. Use an absolute path, or a path relative to "${hooksDirPath}" in an ` +
-      `"antigravity-cli" / "antigravity-ide" override.`,
+      `relative paths are resolved against that directory, not the project root, and these ` +
+      `hook commands will likely fail: ` +
+      `${relative.map((command) => quoteValueForWarning(command)).join(", ")}. Use an ` +
+      `absolute path, or a path relative to "${hooksDirPath}" in an "antigravity-cli" / ` +
+      `"antigravity-ide" override block, which is not warned about.`,
   );
 }
 
@@ -399,6 +462,7 @@ class AntigravityHooks extends ToolHooks {
     if (!global) {
       warnRelativeAntigravityCommands({
         eventMap,
+        overrideHooks: config[this.getOverrideKey()]?.hooks,
         hooksDirPath: toPosixPath(paths.relativeDirPath),
         logger,
       });
