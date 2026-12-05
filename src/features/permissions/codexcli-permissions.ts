@@ -21,6 +21,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { matchesGlob, parseGlobPattern } from "../../utils/glob.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -589,14 +590,19 @@ function convertRulesyncToCodexProfile({
   };
 }
 
+/** How many denied paths the Windows warning lists before summarizing. */
+const WINDOWS_DENY_WARNING_PATH_LIMIT = 10;
+
 /**
  * Warn, when generating on Windows, that a profile with a filesystem `deny`
- * entry can make Codex CLI hang there. Any `deny` makes Codex run its
- * filesystem sandbox helper, whose response it reads with no timeout, so a
- * helper that never answers hangs `codex exec` forever (openai/codex#53537,
- * open as of Codex 0.174.0; reported with a rulesync profile in
- * dyoshikawa/rulesync#4089). The profile itself is valid, so it is still
- * written; other platforms are not affected and are not warned.
+ * entry can make Codex CLI hang there (dyoshikawa/rulesync#4089: `codex exec`
+ * hangs with any deny and completes without one). This is likely
+ * openai/codex#53537: a profile without full-disk access, which any deny
+ * implies, makes Codex start its filesystem sandbox helper, and Codex reads
+ * the helper's answer with no timeout. Upstream has not confirmed what the
+ * main process waits on, and no fix has shipped as of Codex 0.174.0. The hang
+ * has only been observed on Windows, so other platforms are not warned. The
+ * profile itself is valid, so it is still written.
  */
 function warnAboutWindowsFilesystemDeny({
   filesystem,
@@ -621,8 +627,16 @@ function warnAboutWindowsFilesystemDeny({
   if (denied.length === 0) {
     return;
   }
+  const listed = denied
+    .slice(0, WINDOWS_DENY_WARNING_PATH_LIMIT)
+    .map((pattern) => quoteValueForWarning(pattern))
+    .join(", ");
+  const more =
+    denied.length > WINDOWS_DENY_WARNING_PATH_LIMIT
+      ? ` and ${denied.length - WINDOWS_DENY_WARNING_PATH_LIMIT} more`
+      : "";
   logger?.warn(
-    `Codex CLI on Windows can hang indefinitely (e.g. \`codex exec\` prints nothing after "Reading additional input from stdin...") when the active permission profile has a filesystem "deny" entry: any deny makes Codex start its filesystem sandbox helper, whose answer it waits for with no timeout (openai/codex#53537). The generated "${RULESYNC_PROFILE_NAME}" profile denies ${denied.map((pattern) => JSON.stringify(pattern)).join(", ")}. If Codex hangs, drop the filesystem read denies for Codex CLI or start it with \`-c 'default_permissions=":workspace"'\` until upstream fixes it.`,
+    `Codex CLI on Windows has been seen to hang indefinitely (\`codex exec\` prints nothing after "Reading additional input from stdin...") when the active permission profile has a filesystem "deny" entry, likely openai/codex#53537 (Codex waits for its filesystem sandbox helper with no timeout). The generated "${RULESYNC_PROFILE_NAME}" profile denies ${listed}${more}. If Codex hangs, leave those denies out for Codex CLI only with a "codexcli.permission" block, or start Codex with \`-c 'default_permissions=":workspace"'\` (PowerShell quoting), which drops the whole "${RULESYNC_PROFILE_NAME}" profile, including the ".git" write carve-out and network domains. Either way the listed paths are no longer protected from Codex.`,
   );
 }
 

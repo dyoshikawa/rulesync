@@ -24,6 +24,9 @@ describe("CodexcliPermissions", () => {
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory());
     vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    // Pin a non-Windows platform so the Windows-only deny warning does not
+    // leak into the other tests' warning assertions on a Windows machine.
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
   });
 
   afterEach(async () => {
@@ -32,20 +35,16 @@ describe("CodexcliPermissions", () => {
   });
 
   describe("Windows filesystem deny warning", () => {
-    const originalPlatform = process.platform;
-
-    afterEach(() => {
-      Object.defineProperty(process, "platform", { value: originalPlatform });
-    });
-
     const generate = async ({
       platform,
       permission,
+      codexcli,
     }: {
       platform: NodeJS.Platform;
       permission: Record<string, Record<string, string>>;
+      codexcli?: Record<string, unknown>;
     }) => {
-      Object.defineProperty(process, "platform", { value: platform });
+      vi.spyOn(process, "platform", "get").mockReturnValue(platform);
       const logger = createMockLogger();
       await CodexcliPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
@@ -53,7 +52,7 @@ describe("CodexcliPermissions", () => {
           outputRoot: testDir,
           relativeDirPath: ".rulesync",
           relativeFilePath: "permissions.json",
-          fileContent: JSON.stringify({ permission }),
+          fileContent: JSON.stringify({ permission, ...(codexcli ? { codexcli } : {}) }),
         }),
         logger,
       });
@@ -78,6 +77,41 @@ describe("CodexcliPermissions", () => {
       const warnings = await generate({
         platform: "win32",
         permission: { read: { "src/**": "allow" }, webfetch: { "example.com": "deny" } },
+      });
+
+      expect(warnings).toHaveLength(0);
+    });
+
+    it("should warn on Windows for a direct :workspace_roots deny", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { ":workspace_roots": "deny" } },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('":workspace_roots"');
+    });
+
+    it("should summarize past ten denied paths", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: {
+          read: Object.fromEntries(
+            Array.from({ length: 12 }, (_, index) => [`/secret${index}/**`, "deny"]),
+          ),
+        },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("and 2 more");
+      expect(warnings[0]).not.toContain('"/secret11/**"');
+    });
+
+    it("should not warn on Windows under :danger-full-access", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { ".env": "deny" } },
+        codexcli: { base_permission_profile: ":danger-full-access" },
       });
 
       expect(warnings).toHaveLength(0);
