@@ -163,6 +163,71 @@ describe("AntigravityHooks", () => {
       });
     });
 
+    describe("relative command paths", () => {
+      const generate = async ({
+        command,
+        global = false,
+      }: {
+        command: string;
+        global?: boolean;
+      }) => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        await HooksClass.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({
+              fileContent: JSON.stringify({
+                version: 1,
+                hooks: {
+                  preToolUse: [{ type: "command", command }],
+                  stop: [{ type: "command", command }],
+                },
+              }),
+            }),
+          ),
+          validate: true,
+          global,
+          logger,
+        });
+        return warnSpy;
+      };
+
+      it.each([
+        "node scripts/block-secrets.mjs",
+        "./hooks/check.sh",
+        "../tools/check.sh --fast",
+        "python 'scripts/check.py'",
+        "node scripts\\check.mjs",
+      ])("should warn once that %s resolves against .agents/", async (command) => {
+        const warnSpy = await generate({ command });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('".agents"'));
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify(command)));
+      });
+
+      it.each([
+        "echo pre",
+        "npx some-tool --config=a/b",
+        "/usr/local/bin/check.sh 2>/dev/null",
+        "~/bin/check.sh",
+        "$HOME/bin/check.sh",
+        "C:/tools/check.exe",
+        "curl https://example.com/hook",
+      ])("should not warn for %s", async (command) => {
+        const warnSpy = await generate({ command });
+
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+
+      it("should not warn in global mode", async () => {
+        const warnSpy = await generate({ command: "node scripts/block-secrets.mjs", global: true });
+
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+    });
+
     describe("matcher translation", () => {
       const generate = async (matcher: string) => {
         const logger = createMockLogger();

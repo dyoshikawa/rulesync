@@ -8,6 +8,7 @@ import {
   ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
   CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES,
 } from "../../types/hooks.js";
+import { toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -201,6 +202,87 @@ function toMatcherGroupEventMap(eventMap: Record<string, unknown>): Record<strin
 }
 
 /**
+ * Whether a shell word names a relative file path: `./x`, `../x`, or a word
+ * with a path separator that is not absolute, home-relative, variable-based,
+ * a Windows drive path or a URL (`scripts/check.mjs`, `scripts\check.mjs`).
+ * A bare command name (`node`, `npx`) or an option (`--flag=a/b`) is not one.
+ */
+function isRelativePathWord(word: string): boolean {
+  // A redirection's target (`2>/dev/null`, `<input.txt`) is read for the word
+  // after the operator.
+  const unquoted = word.replace(/^\d*[<>]+&?/, "").replace(/^["']+|["']+$/g, "");
+  if (unquoted === "" || unquoted.startsWith("-")) {
+    return false;
+  }
+  if (/^\.\.?[\\/]/.test(unquoted)) {
+    return true;
+  }
+  if (!/[\\/]/.test(unquoted)) {
+    return false;
+  }
+  return !/^(?:[\\/~$%]|[A-Za-z]:|[A-Za-z][\w+.-]*:\/\/)/.test(unquoted);
+}
+
+/** Every `command` string in an Antigravity event map, in order. */
+function collectAntigravityCommands(eventMap: Record<string, unknown[]>): string[] {
+  const commands: string[] = [];
+  const addHandler = (handler: unknown): void => {
+    if (isPlainObject(handler) && typeof handler.command === "string") {
+      commands.push(handler.command);
+    }
+  };
+  for (const entries of Object.values(eventMap)) {
+    for (const entry of entries) {
+      if (isPlainObject(entry) && Array.isArray(entry.hooks)) {
+        entry.hooks.forEach(addHandler);
+      } else {
+        addHandler(entry);
+      }
+    }
+  }
+  return commands;
+}
+
+/**
+ * Antigravity documents no project-directory variable for hook commands and
+ * does not say which directory a hook runs in (its payload `cwd` is "not the
+ * hook process's working directory"). agy CLI 1.5.21 was observed running
+ * hooks from the directory of `hooks.json` (`.agents/`), so a relative path
+ * such as `scripts/check.mjs` is looked up there and the hook fails. rulesync
+ * cannot anchor such a path without a documented variable, so it warns once
+ * per project-scope generate, naming the affected commands.
+ * https://antigravity.google/docs/hooks
+ */
+function warnRelativeAntigravityCommands({
+  eventMap,
+  hooksDirPath,
+  logger,
+}: {
+  eventMap: Record<string, unknown[]>;
+  hooksDirPath: string;
+  logger?: Logger;
+}): void {
+  const relative = [
+    ...new Set(
+      collectAntigravityCommands(eventMap).filter((command) =>
+        command.split(/\s+/).some(isRelativePathWord),
+      ),
+    ),
+  ];
+  if (relative.length === 0) {
+    return;
+  }
+  logger?.warn(
+    `Antigravity documents no project-directory variable for hook commands, and agy CLI ` +
+      `runs hooks from the directory of the generated hooks.json ("${hooksDirPath}"), so ` +
+      `the relative path in ${relative.map((command) => quoteValueForWarning(command)).join(", ")} ` +
+      `is resolved against that directory, not the project root, and the hook will likely ` +
+      `fail. Use an absolute path, or a path relative to "${hooksDirPath}" in an ` +
+      `"antigravity-cli" / "antigravity-ide" override.`,
+  );
+}
+
+/**
  * Antigravity's `hooks.json` is keyed by a named hook whose value holds the
  * per-event map (plus an optional `enabled` flag). rulesync writes a single
  * generated hook under this stable name.
@@ -312,6 +394,15 @@ class AntigravityHooks extends ToolHooks {
         logger,
       }),
     );
+    // Only the project scope is warned about: the directory a global hook
+    // (`~/.gemini/config/hooks.json`) runs in has not been observed.
+    if (!global) {
+      warnRelativeAntigravityCommands({
+        eventMap,
+        hooksDirPath: toPosixPath(paths.relativeDirPath),
+        logger,
+      });
+    }
     // Antigravity expects the event map nested under a named hook
     // (`{ "<name>": { "<Event>": [...] } }`), not flat at the top level.
     const antigravityHooks =
