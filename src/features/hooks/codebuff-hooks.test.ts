@@ -283,7 +283,7 @@ describe("CodebuffHooks", () => {
     const json = hooks.toRulesyncHooks({ logger: createMockLogger() }).getJson();
 
     // Only a plain `a|b` name list is deduplicated; splitting a regex on `|`
-    // could change what it matches, so it is returned as the name mapping left it.
+    // could change what it matches, so it is returned unchanged.
     expect(json.hooks.preToolUse).toEqual([
       { type: "command", command: "guard.sh", matcher: "Edit|Edit|Write.*" },
     ]);

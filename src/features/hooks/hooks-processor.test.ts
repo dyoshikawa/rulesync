@@ -809,8 +809,12 @@ describe("HooksProcessor", () => {
         hooks: {
           preToolUse: [
             { type: "command", command: "guard.sh", matcher: "Bash", commandRegex: "^git " },
+            { type: "command", command: "audit.sh", matcher: "Bash", commandRegex: "^rm " },
           ],
-          postToolUse: [{ type: "command", command: "fmt.sh" }],
+          postToolUse: [
+            { type: "command", command: "fmt.sh" },
+            { type: "command", command: "log.sh", matcher: "Bash", commandRegex: "^npm " },
+          ],
         },
       };
       const rulesyncHooks = new RulesyncHooks({
@@ -824,9 +828,9 @@ describe("HooksProcessor", () => {
       const claude = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
       await claude.convertRulesyncFilesToToolFiles([rulesyncHooks]);
       expect(logger.warn).toHaveBeenCalledWith(
-        'Emitting hook(s) without their "commandRegex" filter for claudecode (only the factorydroid hooks formats support it, so the hook runs on every command its matcher selects): preToolUse',
+        'Emitting hook(s) without their "commandRegex" filter for claudecode (only the factorydroid hooks formats support it, so the hook runs on every command its matcher selects): preToolUse, postToolUse',
       );
-      // Exactly one warning per target, however many hooks carry the filter.
+      // Exactly one warning per target, however many hooks and events carry the filter.
       expect(
         logger.warn.mock.calls.filter(([message]) => String(message).includes('"commandRegex"')),
       ).toHaveLength(1);
