@@ -264,6 +264,31 @@ describe("CodebuffHooks", () => {
     ]);
   });
 
+  it("returns a regex matcher unchanged on import, duplicates included", async () => {
+    await writeFileContent(
+      join(testDir, ".agents", "hooks.json"),
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "Edit|Edit|Write.*",
+              hooks: [{ type: "command", command: "guard.sh" }],
+            },
+          ],
+        },
+      }),
+    );
+
+    const hooks = await CodebuffHooks.fromFile({ outputRoot: testDir, global: true });
+    const json = hooks.toRulesyncHooks({ logger: createMockLogger() }).getJson();
+
+    // Only a plain `a|b` name list is deduplicated; splitting a regex on `|`
+    // could change what it matches, so it is returned unchanged.
+    expect(json.hooks.preToolUse).toEqual([
+      { type: "command", command: "guard.sh", matcher: "Edit|Edit|Write.*" },
+    ]);
+  });
+
   it("skips hooks whose command Freebuff Desktop cannot show for approval", async () => {
     const { parsed, warnings } = await generate(testDir, {
       version: 1,
