@@ -4,9 +4,12 @@ import { z } from "zod/mini";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import { quoteForLog } from "../../utils/control-characters.js";
+import type { Logger } from "../../utils/logger.js";
 import {
   asOpencodeEntries,
   getOpencodeCommandEntries,
+  isSafeOpencodeEntryName,
   mergeOpencodeEntryLayers,
   readOpencodeConfigLayers,
 } from "../opencode-config.js";
@@ -151,9 +154,11 @@ export class OpenCodeCommand extends FrontmatterMarkdownToolCommand<OpenCodeComm
   static async loadAdditionalImportFiles({
     outputRoot = process.cwd(),
     global = false,
+    logger,
   }: {
     outputRoot?: string;
     global?: boolean;
+    logger?: Logger;
   } = {}): Promise<OpenCodeCommand[]> {
     // Each file is lowered on its own and later files win, as OpenCode merges
     // `.opencode/opencode.json(c)` over the root config.
@@ -169,6 +174,14 @@ export class OpenCodeCommand extends FrontmatterMarkdownToolCommand<OpenCodeComm
     const commands: OpenCodeCommand[] = [];
 
     for (const [name, rawEntry] of Object.entries(commandEntries)) {
+      // The entry name becomes the file path `<name>.md`; a crafted key must
+      // not lead out of the commands directory.
+      if (!isSafeOpencodeEntryName(name)) {
+        logger?.warn(
+          `Skipped OpenCode command ${quoteForLog(name)}: its name is not a safe file name.`,
+        );
+        continue;
+      }
       const entry = asOpencodeEntries(rawEntry);
       if (!entry) {
         continue;

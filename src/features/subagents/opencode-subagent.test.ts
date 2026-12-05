@@ -529,6 +529,33 @@ Body content`,
   });
 
   describe("loadAdditionalImportFiles", () => {
+    it("skips inline agents whose names would lead out of the subagents directory", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          agent: {
+            "../rules/overview": { description: "a", mode: "subagent", prompt: "Escapes" },
+            "..": { description: "b", prompt: "Parent" },
+            "nested/reviewer": { description: "c", prompt: "Nested" },
+          },
+        }),
+      );
+      const logger = createMockLogger();
+
+      const subagents = await OpenCodeSubagent.loadAdditionalImportFiles({
+        outputRoot: testDir,
+        logger,
+      });
+
+      expect(subagents.map((agent) => agent.getRelativeFilePath())).toEqual(["nested/reviewer.md"]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Skipped OpenCode agent "../rules/overview": its name is not a safe file name.',
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Skipped OpenCode agent "..": its name is not a safe file name.',
+      );
+    });
+
     it("imports inline agents from opencode.json", async () => {
       await writeFileContent(
         join(testDir, "opencode.json"),
