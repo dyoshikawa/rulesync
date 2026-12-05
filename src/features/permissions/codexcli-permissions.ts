@@ -561,6 +561,8 @@ function convertRulesyncToCodexProfile({
     filesystem[CODEX_WORKSPACE_ROOTS_KEY] = workspaceRootFilesystem;
   }
 
+  warnAboutWindowsFilesystemDeny({ filesystem, logger });
+
   // The managed profile always extends a built-in baseline. The baseline comes
   // from the `codexcli.base_permission_profile` override and defaults to
   // `:workspace` (workspace-wide + temp-dir write); filesystem entries then
@@ -585,6 +587,43 @@ function convertRulesyncToCodexProfile({
     filesystem,
     ...(network ? { network } : {}),
   };
+}
+
+/**
+ * Warn, when generating on Windows, that a profile with a filesystem `deny`
+ * entry can make Codex CLI hang there. Any `deny` makes Codex run its
+ * filesystem sandbox helper, whose response it reads with no timeout, so a
+ * helper that never answers hangs `codex exec` forever (openai/codex#53537,
+ * open as of Codex 0.174.0; reported with a rulesync profile in
+ * dyoshikawa/rulesync#4089). The profile itself is valid, so it is still
+ * written; other platforms are not affected and are not warned.
+ */
+function warnAboutWindowsFilesystemDeny({
+  filesystem,
+  logger,
+}: {
+  filesystem: CodexFilesystem;
+  logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+}): void {
+  if (process.platform !== "win32") {
+    return;
+  }
+  const denied = Object.entries(filesystem).flatMap(([pattern, access]) => {
+    if (access === "deny") {
+      return [pattern];
+    }
+    return isCodexFilesystemRuleTable(access)
+      ? Object.entries(access).flatMap(([subpath, subAccess]) =>
+          subAccess === "deny" ? [subpath] : [],
+        )
+      : [];
+  });
+  if (denied.length === 0) {
+    return;
+  }
+  logger?.warn(
+    `Codex CLI on Windows can hang indefinitely (e.g. \`codex exec\` prints nothing after "Reading additional input from stdin...") when the active permission profile has a filesystem "deny" entry: any deny makes Codex start its filesystem sandbox helper, whose answer it waits for with no timeout (openai/codex#53537). The generated "${RULESYNC_PROFILE_NAME}" profile denies ${denied.map((pattern) => JSON.stringify(pattern)).join(", ")}. If Codex hangs, drop the filesystem read denies for Codex CLI or start it with \`-c 'default_permissions=":workspace"'\` until upstream fixes it.`,
+  );
 }
 
 function addCodexFilesystemRules({

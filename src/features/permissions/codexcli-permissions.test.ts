@@ -31,6 +31,65 @@ describe("CodexcliPermissions", () => {
     vi.restoreAllMocks();
   });
 
+  describe("Windows filesystem deny warning", () => {
+    const originalPlatform = process.platform;
+
+    afterEach(() => {
+      Object.defineProperty(process, "platform", { value: originalPlatform });
+    });
+
+    const generate = async ({
+      platform,
+      permission,
+    }: {
+      platform: NodeJS.Platform;
+      permission: Record<string, Record<string, string>>;
+    }) => {
+      Object.defineProperty(process, "platform", { value: platform });
+      const logger = createMockLogger();
+      await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission }),
+        }),
+        logger,
+      });
+      return logger.warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes("openai/codex#53537"));
+    };
+
+    it("should warn once on Windows, naming every denied path", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { ".env": "deny", "/secrets/**": "deny", "src/**": "allow" } },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('".env"');
+      expect(warnings[0]).toContain('"/secrets/**"');
+      expect(warnings[0]).not.toContain('"src/**"');
+    });
+
+    it("should not warn on Windows without a filesystem deny", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { "src/**": "allow" }, webfetch: { "example.com": "deny" } },
+      });
+
+      expect(warnings).toHaveLength(0);
+    });
+
+    it.each<NodeJS.Platform>(["linux", "darwin"])("should not warn on %s", async (platform) => {
+      const warnings = await generate({ platform, permission: { read: { ".env": "deny" } } });
+
+      expect(warnings).toHaveLength(0);
+    });
+  });
+
   it("should convert rulesync permissions to Codex CLI config.toml profile", async () => {
     const logger = createMockLogger();
     const rulesyncPermissions = new RulesyncPermissions({
