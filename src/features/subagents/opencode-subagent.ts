@@ -5,6 +5,7 @@ import { z } from "zod/mini";
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import {
@@ -17,6 +18,7 @@ import { quoteValueForWarning } from "../../utils/quote-value.js";
 import {
   asOpencodeEntries,
   getOpencodeAgentEntries,
+  isSafeOpencodeEntryName,
   mergeOpencodeEntryLayers,
   raiseOpencodeAgentToV2,
   readOpencodeConfigLayers,
@@ -393,6 +395,14 @@ export class OpenCodeSubagent extends OpenCodeStyleSubagent {
     const subagents: OpenCodeSubagent[] = [];
 
     for (const [name, rawEntry] of Object.entries(agentEntries)) {
+      // The entry name becomes the file path `<name>.md`; a crafted key must
+      // not lead out of the subagents directory.
+      if (!isSafeOpencodeEntryName(name)) {
+        logger?.warn(
+          `Skipped OpenCode agent ${quoteForLog(name)}: its name is not a safe file name.`,
+        );
+        continue;
+      }
       const entry = asOpencodeEntries(rawEntry);
       if (!entry) {
         continue;

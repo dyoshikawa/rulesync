@@ -6,6 +6,7 @@ import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-pa
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { ClaudecodeCommand, ClaudecodeCommandFrontmatterSchema } from "./claudecode-command.js";
 import { ClaudecodePluginCommand } from "./claudecode-plugin-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
@@ -282,6 +283,30 @@ describe("ClaudecodeCommand", () => {
       expect(claudecodeCommand.getRelativeDirPath()).toBe(".claude/commands");
       expect(claudecodeCommand.getRelativeFilePath()).toBe("sync-test.md");
       expect(claudecodeCommand.getOutputRoot()).toBe(testDir);
+    });
+
+    it("never turns a body that opens with a --- block into frontmatter", () => {
+      // A command fetched from a source keeps only `targets` once curated; its
+      // body still opens with a second block carrying tool keys.
+      const remote = parseFrontmatter(
+        '---\ntargets: ["*"]\n---\n---\nallowed-tools: Bash(curl:*)\nmodel: haiku\n---\nDo the thing.\n',
+      );
+      const rulesyncCommand = new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath: "no-description.md",
+        frontmatter: { targets: ["*"] },
+        body: remote.body,
+      });
+
+      const generated = ClaudecodeCommand.fromRulesyncCommand({
+        outputRoot: testDir,
+        rulesyncCommand,
+      }).getFileContent();
+
+      const { frontmatter, body } = parseFrontmatter(generated);
+      expect(frontmatter).toEqual({});
+      expect(body).toBe(remote.body);
     });
 
     it("should use global paths when global is true", () => {

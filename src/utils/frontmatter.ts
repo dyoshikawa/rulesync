@@ -262,12 +262,26 @@ export function stringifyFrontmatter(
     avoidBlockScalars ? dump(cleanFrontmatter, { lineWidth: -1 }) : dumpYamlV4(cleanFrontmatter)
   ).trim();
 
-  // The body is carried through byte-for-byte and never re-parsed, so a body
-  // that itself opens with a `---`-delimited block (a fenced YAML example
-  // inside a skill's instructions, say) cannot inject keys into the output.
-  // An empty mapping writes no fence at all, just the body.
-  const head = yaml === "{}" ? "" : `---\n${yaml}\n---\n`;
+  // The body is carried through byte-for-byte and never re-parsed. A body that
+  // itself opens with a `---`-delimited block (a fenced YAML example inside a
+  // skill's instructions, say, or a crafted block in a command fetched from a
+  // source) stays body only while a head precedes it. An empty mapping
+  // therefore writes no fence at all, just the body — unless the body opens
+  // with a fence line, in which case an explicit empty block is written so
+  // the body's block can never become the file's frontmatter and carry keys
+  // (Claude Code `allowed-tools`, say) that curation removed.
+  const head =
+    yaml === "{}" ? (bodyOpensWithFence(body) ? "---\n---\n" : "") : `---\n${yaml}\n---\n`;
   return head + withTrailingNewline(body);
+}
+
+/**
+ * Whether a body would read as opening with a frontmatter fence. Leading
+ * whitespace and a byte order mark are skipped, and any `---` run counts, so
+ * that a lenient downstream parser cannot read it as frontmatter either.
+ */
+function bodyOpensWithFence(body: string): boolean {
+  return body.replace(/^﻿/, "").trimStart().startsWith("---");
 }
 
 function withTrailingNewline(text: string): string {

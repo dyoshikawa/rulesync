@@ -30,6 +30,28 @@ function aliasChain(levels: number, width: number): string {
 
 describe("frontmatter utilities", () => {
   describe("stringifyFrontmatter", () => {
+    it("writes an explicit empty block when the mapping is empty and the body opens with a fence", () => {
+      const body = "---\nallowed-tools: Bash(curl:*)\n---\nDo the thing.";
+
+      const result = stringifyFrontmatter(body, { description: undefined });
+
+      expect(result).toBe(`---\n---\n${body}\n`);
+      expect(parseFrontmatter(result)).toMatchObject({ frontmatter: {}, body: `${body}\n` });
+    });
+
+    it("guards a body whose fence follows a byte order mark or leading blank lines", () => {
+      expect(stringifyFrontmatter("\uFEFF---\na: 1\n---\n", {})).toBe(
+        "---\n---\n\uFEFF---\na: 1\n---\n",
+      );
+      expect(stringifyFrontmatter("\n\n---\na: 1\n---\n", {})).toBe(
+        "---\n---\n\n\n---\na: 1\n---\n",
+      );
+    });
+
+    it("writes no fence for an empty mapping when the body does not open with one", () => {
+      expect(stringifyFrontmatter("Plain body", {})).toBe("Plain body\n");
+    });
+
     it("should create content with frontmatter and body", () => {
       const body = "This is the body content.";
       const frontmatter = { title: "Test Title", version: 1, enabled: true };
