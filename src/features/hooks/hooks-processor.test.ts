@@ -826,6 +826,10 @@ describe("HooksProcessor", () => {
       expect(logger.warn).toHaveBeenCalledWith(
         'Emitting hook(s) without their "commandRegex" filter for claudecode (only the factorydroid hooks formats support it, so the hook runs on every command its matcher selects): preToolUse',
       );
+      // Exactly one warning per target, however many hooks carry the filter.
+      expect(
+        logger.warn.mock.calls.filter(([message]) => String(message).includes('"commandRegex"')),
+      ).toHaveLength(1);
 
       logger.warn.mockClear();
       const droid = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "factorydroid" });
