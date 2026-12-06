@@ -251,7 +251,7 @@ describe("AntigravityHooks", () => {
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"./hooks/b.sh"'));
       });
 
-      it("should not warn about a relative path written in an Antigravity override block", async () => {
+      it("should warn only about shared relative paths when an override defines another event", async () => {
         const logger = createMockLogger();
         const warnSpy = vi.spyOn(logger, "warn");
         await HooksClass.fromRulesyncHooks({
@@ -260,7 +260,7 @@ describe("AntigravityHooks", () => {
             createMockAiFileParams({
               fileContent: JSON.stringify({
                 version: 1,
-                hooks: { preToolUse: [{ type: "command", command: "node scripts/check.mjs" }] },
+                hooks: { stop: [{ type: "command", command: "node scripts/check.mjs" }] },
                 "antigravity-ide": {
                   hooks: {
                     preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
@@ -278,7 +278,11 @@ describe("AntigravityHooks", () => {
           logger,
         });
 
-        expect(warnSpy).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"node scripts/check.mjs"'));
+        expect(warnSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining('"node ../scripts/check.mjs"'),
+        );
       });
 
       it("should not warn in global mode", async () => {
