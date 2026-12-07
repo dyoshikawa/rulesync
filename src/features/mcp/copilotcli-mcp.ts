@@ -14,6 +14,7 @@ import { McpServerSchema, type McpServer, type McpServers } from "../../types/mc
 import { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import {
@@ -261,6 +262,87 @@ function removeTypeField(config: CopilotcliMcpConfig): McpServers {
 }
 
 /**
+ * The per-checkout MCP file Copilot CLI reads next to `.github/mcp.json`.
+ *
+ * @see https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers
+ */
+const WORKSPACE_MCP_FILE_NAME = ".mcp.json";
+
+/**
+ * The server names a workspace `.mcp.json` defines. Copilot CLI accepts both
+ * the `mcpServers` wrapper and the bare format where every top-level key is a
+ * server name. Returns `null` when the file cannot be parsed or holds no
+ * object, so the caller can say so instead of guessing.
+ */
+function workspaceMcpServerNames(content: string): Set<string> | null {
+  let parsed: unknown;
+  try {
+    parsed = parseJsonc(content);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(parsed)) {
+    return null;
+  }
+  const servers = isPlainObject(parsed.mcpServers) ? parsed.mcpServers : parsed;
+  return new Set(Object.keys(servers));
+}
+
+/**
+ * Warn when a project-root `.mcp.json` hides servers rulesync writes to
+ * `.github/mcp.json`. Copilot CLI ignores a directory's `.github/mcp.json`
+ * when the same directory has a `.mcp.json` (changelog: "copilot help mcp now
+ * says that a directory's .github/mcp.json is ignored when the same directory
+ * has a .mcp.json"), so a stale hand-written file shadows the generated one
+ * with no diff to notice.
+ *
+ * The warning fires only when the `.mcp.json` lacks a server name rulesync
+ * writes. A `.mcp.json` that another target (such as `claudecode`) generates
+ * from the same sources lists the same servers, so the common case of
+ * targeting both tools stays quiet.
+ *
+ * @see https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers
+ * @see https://github.com/github/copilot-cli/blob/main/changelog.md
+ */
+async function warnIfShadowedByWorkspaceMcp({
+  outputRoot,
+  serverNames,
+  logger,
+}: {
+  outputRoot: string;
+  serverNames: readonly string[];
+  logger?: Logger;
+}): Promise<void> {
+  if (logger === undefined || serverNames.length === 0) {
+    return;
+  }
+  const content = await readFileContentOrNull(join(outputRoot, WORKSPACE_MCP_FILE_NAME));
+  if (content === null) {
+    return;
+  }
+  const generatedPath = join(GITHUB_DIR, COPILOTCLI_PROJECT_MCP_FILE_NAME);
+  const workspaceNames = workspaceMcpServerNames(content);
+  if (workspaceNames === null) {
+    logger.warn(
+      `[CopilotcliMcp] ${WORKSPACE_MCP_FILE_NAME} exists but cannot be read as an MCP config. ` +
+        `GitHub Copilot CLI ignores ${generatedPath} when ${WORKSPACE_MCP_FILE_NAME} is in the same directory, ` +
+        `so the servers rulesync writes there will not load. Fix or remove ${WORKSPACE_MCP_FILE_NAME}.`,
+    );
+    return;
+  }
+  const missing = serverNames.filter((name) => !workspaceNames.has(name));
+  if (missing.length === 0) {
+    return;
+  }
+  logger.warn(
+    `[CopilotcliMcp] ${WORKSPACE_MCP_FILE_NAME} takes precedence over ${generatedPath} in GitHub Copilot CLI, ` +
+      `which then ignores ${generatedPath}. These servers rulesync writes are missing from ${WORKSPACE_MCP_FILE_NAME} ` +
+      `and will not load: ${missing.map((name) => `"${name}"`).join(", ")}. ` +
+      `Remove ${WORKSPACE_MCP_FILE_NAME}, or also target a tool that generates it (such as claudecode).`,
+  );
+}
+
+/**
  * The Copilot CLI settings file carrying `disabledMcpServers`:
  * `.github/copilot/settings.json` (project) / `~/.copilot/settings.json`
  * (global). Both scopes document the key ("MCP server names to disable. Listed
@@ -499,6 +581,14 @@ export class CopilotcliMcp extends ToolMcp {
     // Convert rulesync format to Copilot CLI format (add "type": "stdio")
     const copilotCliMcpServers = addTypeField(mcpServers, logger);
     const mcpJson = { ...json, mcpServers: copilotCliMcpServers };
+
+    if (!global) {
+      await warnIfShadowedByWorkspaceMcp({
+        outputRoot,
+        serverNames: Object.keys(copilotCliMcpServers ?? {}),
+        logger,
+      });
+    }
 
     return new CopilotcliMcp({
       outputRoot,

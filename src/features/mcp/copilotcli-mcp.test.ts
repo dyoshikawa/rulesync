@@ -312,6 +312,113 @@ describe("CopilotcliMcp", () => {
       });
     });
 
+    describe("workspace .mcp.json precedence warning", () => {
+      const buildRulesyncMcp = () =>
+        new RulesyncMcp({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "mcp.json",
+          fileContent: JSON.stringify({
+            mcpServers: { alpha: { command: "npx" }, beta: { command: "uvx" } },
+          }),
+        });
+
+      it("should warn and name the servers a project-root .mcp.json hides", async () => {
+        const mockLogger = { warn: vi.fn() } as unknown as Logger;
+        await writeFileContent(
+          join(testDir, ".mcp.json"),
+          JSON.stringify({ mcpServers: { alpha: { command: "npx" } } }),
+        );
+
+        await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp(),
+          logger: mockLogger,
+        });
+
+        expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(".mcp.json takes precedence over .github/mcp.json"),
+        );
+        expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('"beta"'));
+        expect(mockLogger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"alpha"'));
+      });
+
+      it("should stay quiet when .mcp.json lists every generated server", async () => {
+        // The case of also targeting claudecode, which writes .mcp.json from
+        // the same sources.
+        const mockLogger = { warn: vi.fn() } as unknown as Logger;
+        await writeFileContent(
+          join(testDir, ".mcp.json"),
+          JSON.stringify({ mcpServers: { alpha: { command: "npx" }, beta: { command: "uvx" } } }),
+        );
+
+        await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp(),
+          logger: mockLogger,
+        });
+
+        expect(mockLogger.warn).not.toHaveBeenCalled();
+      });
+
+      it("should read the bare format and comments in .mcp.json", async () => {
+        const mockLogger = { warn: vi.fn() } as unknown as Logger;
+        await writeFileContent(
+          join(testDir, ".mcp.json"),
+          '{\n  // bare format\n  "alpha": { "command": "npx" },\n  "beta": { "command": "uvx" },\n}',
+        );
+
+        await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp(),
+          logger: mockLogger,
+        });
+
+        expect(mockLogger.warn).not.toHaveBeenCalled();
+      });
+
+      it("should warn when .mcp.json cannot be parsed", async () => {
+        const mockLogger = { warn: vi.fn() } as unknown as Logger;
+        await writeFileContent(join(testDir, ".mcp.json"), "{ not json");
+
+        await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp(),
+          logger: mockLogger,
+        });
+
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(".mcp.json exists but cannot be read as an MCP config"),
+        );
+      });
+
+      it("should not warn when there is no .mcp.json", async () => {
+        const mockLogger = { warn: vi.fn() } as unknown as Logger;
+
+        await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp(),
+          logger: mockLogger,
+        });
+
+        expect(mockLogger.warn).not.toHaveBeenCalled();
+      });
+
+      it("should not check .mcp.json in global mode", async () => {
+        const mockLogger = { warn: vi.fn() } as unknown as Logger;
+        await writeFileContent(join(testDir, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
+
+        await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp(),
+          logger: mockLogger,
+          global: true,
+        });
+
+        expect(mockLogger.warn).not.toHaveBeenCalled();
+      });
+    });
+
     it("should preserve env field when converting", async () => {
       const inputMcpServers = {
         "custom-server": {
