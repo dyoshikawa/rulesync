@@ -23,16 +23,23 @@ import {
 } from "../../utils/rulesync-source-path.js";
 
 // models.dev fields, reused verbatim. Unknown fields are stripped per tool.
+// Value constraints follow models.dev (and OpenCode, which rejects values
+// outside them): token limits are integers, modalities come from a fixed set,
+// and release dates are `YYYY-MM` or `YYYY-MM-DD`.
 const ModelsDevLimitSchema = z.looseObject({
-  context: z.optional(z.number()),
-  input: z.optional(z.number()),
-  output: z.optional(z.number()),
+  context: z.optional(z.int()),
+  input: z.optional(z.int()),
+  output: z.optional(z.int()),
 });
 
+export const MODELS_DEV_MODALITIES = ["text", "audio", "image", "video", "pdf"] as const;
+
 const ModelsDevModalitiesSchema = z.looseObject({
-  input: z.optional(z.array(z.string())),
-  output: z.optional(z.array(z.string())),
+  input: z.optional(z.array(z.enum(MODELS_DEV_MODALITIES))),
+  output: z.optional(z.array(z.enum(MODELS_DEV_MODALITIES))),
 });
+
+export const MODELS_DEV_RELEASE_DATE_PATTERN = /^\d{4}-\d{2}(-\d{2})?$/;
 
 const EnvVarNameSchema = z.string().check(z.regex(/^[A-Za-z_][A-Za-z0-9_]*$/));
 
@@ -55,7 +62,7 @@ const RulesyncModelSchema = z.looseObject({
   temperature: z.optional(z.boolean()),
   open_weights: z.optional(z.boolean()),
   knowledge: z.optional(z.string()),
-  release_date: z.optional(z.string()),
+  release_date: z.optional(z.string().check(z.regex(MODELS_DEV_RELEASE_DATE_PATTERN))),
   cost: z.optional(ModelsDevCostSchema),
 });
 
@@ -71,9 +78,11 @@ const RulesyncModelProviderSchema = z.looseObject({
   models: z.optional(z.record(z.string(), RulesyncModelSchema)),
 });
 
+// OpenCode joins these as `<provider>/<model>`, where the provider cannot
+// contain `/` or `#` and `#` starts a variant.
 const ModelsDefaultSchema = z.object({
-  provider: z.string(),
-  model: z.string(),
+  provider: z.string().check(z.regex(/^[^/#]+$/)),
+  model: z.string().check(z.regex(/^[^#]+$/)),
 });
 
 // Tool-scoped override block (preferred over a `targets` field):

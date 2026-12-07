@@ -305,6 +305,48 @@ describe("OpenCode V2 mapping", () => {
     expect(warnings.some((message) => message.includes('"provider"'))).toBe(true);
   });
 
+  it("warns when a .opencode overlay sets a default the source does not declare", async () => {
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ model: "other/m" }),
+    );
+    const logger = createMockLogger();
+    await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, { providers: {} }),
+      logger,
+    });
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings.some((message) => message.includes('"model"'))).toBe(true);
+  });
+
+  it("drops imported values outside the models.dev formats", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: {
+          p: {
+            models: {
+              m: {
+                releaseDate: "January 2025",
+                capabilities: { input: ["text", "custom"] },
+                limit: { context: 1000.5, output: 100 },
+              },
+            },
+          },
+        },
+      }),
+    );
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.providers.p?.models?.m).toEqual({
+      id: "m",
+      limit: { output: 100 },
+      modalities: { input: ["text"] },
+    });
+  });
+
   it("reports no models content for an unrelated config", async () => {
     await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ theme: "dark" }));
     const toolModels = await OpencodeModels.fromFile({ outputRoot: testDir });

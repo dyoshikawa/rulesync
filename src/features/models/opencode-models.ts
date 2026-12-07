@@ -29,6 +29,8 @@ import {
   type RulesyncModel,
   type RulesyncModelProvider,
   type RulesyncModels,
+  MODELS_DEV_MODALITIES,
+  MODELS_DEV_RELEASE_DATE_PATTERN,
 } from "./rulesync-models.js";
 import {
   ToolModels,
@@ -168,6 +170,22 @@ function pickEnvNames(env: string[] | undefined): string[] | undefined {
   return names && names.length > 0 ? names : undefined;
 }
 
+type ModelsDevModality = (typeof MODELS_DEV_MODALITIES)[number];
+
+const isModelsDevModality = (value: string): value is ModelsDevModality =>
+  (MODELS_DEV_MODALITIES as readonly string[]).includes(value);
+
+/** Media types read from a tool config, keeping only the models.dev set. */
+function pickKnownModalities(values: string[] | undefined): ModelsDevModality[] | undefined {
+  const known = values?.filter(isModelsDevModality);
+  return known && known.length > 0 ? known : undefined;
+}
+
+/** A release date read from a tool config, kept only in the models.dev format. */
+function pickReleaseDate(value: string | undefined): string | undefined {
+  return value !== undefined && MODELS_DEV_RELEASE_DATE_PATTERN.test(value) ? value : undefined;
+}
+
 const isOpencodeNativePackage = (pkg: string): boolean =>
   OPENCODE_NATIVE_PACKAGE_PREFIXES.some((prefix) => pkg.startsWith(prefix));
 
@@ -177,16 +195,18 @@ const OPENCODE_ENV_REFERENCE_PATTERN = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/;
 function pickLimit(limit: RulesyncModel["limit"]): z.infer<typeof LimitSchema> | undefined {
   if (!limit) return undefined;
   const picked = {
-    ...(limit.context !== undefined && { context: limit.context }),
-    ...(limit.input !== undefined && { input: limit.input }),
-    ...(limit.output !== undefined && { output: limit.output }),
+    // Token limits are integers (a fractional one would make OpenCode 2.x
+    // reject the config, and the source file rejects it too).
+    ...(Number.isInteger(limit.context) && { context: limit.context }),
+    ...(Number.isInteger(limit.input) && { input: limit.input }),
+    ...(Number.isInteger(limit.output) && { output: limit.output }),
   };
   return Object.keys(picked).length > 0 ? picked : undefined;
 }
 
-function pickModalities(
-  modalities: RulesyncModel["modalities"],
-): z.infer<typeof ModalitiesSchema> | undefined {
+function pickModalities<T extends string>(
+  modalities: { input?: T[] | undefined; output?: T[] | undefined } | undefined,
+): { input?: T[]; output?: T[] } | undefined {
   if (!modalities) return undefined;
   const picked = {
     ...(modalities.input !== undefined && { input: modalities.input }),
@@ -399,7 +419,10 @@ export function toOpencodeV2Providers(
 
 function fromOpencodeV1Model(modelKey: string, model: OpencodeV1Model): RulesyncModel {
   const limit = pickLimit(model.limit);
-  const modalities = pickModalities(model.modalities);
+  const modalities = pickModalities({
+    input: pickKnownModalities(model.modalities?.input),
+    output: pickKnownModalities(model.modalities?.output),
+  });
   const cost = pickCost(model.cost);
   return {
     id: model.id ?? modelKey,
@@ -410,7 +433,9 @@ function fromOpencodeV1Model(modelKey: string, model: OpencodeV1Model): Rulesync
     ...(model.reasoning !== undefined && { reasoning: model.reasoning }),
     ...(model.attachment !== undefined && { attachment: model.attachment }),
     ...(model.temperature !== undefined && { temperature: model.temperature }),
-    ...(model.release_date !== undefined && { release_date: model.release_date }),
+    ...(pickReleaseDate(model.release_date) !== undefined && {
+      release_date: model.release_date,
+    }),
     ...(modalities !== undefined && { modalities }),
     ...(cost !== undefined && { cost }),
   };
@@ -420,15 +445,16 @@ function fromOpencodeV2Model(modelKey: string, model: OpencodeV2Model): Rulesync
   const limit = pickLimit(model.limit);
   const cost = fromOpencodeV2Cost(model.cost);
   const capabilities = model.capabilities;
+  // V2 capability media types are free strings; only the models.dev set maps.
   const modalities = pickModalities({
-    input: capabilities?.input,
-    output: capabilities?.output,
+    input: pickKnownModalities(capabilities?.input),
+    output: pickKnownModalities(capabilities?.output),
   });
   return {
     id: model.modelID ?? modelKey,
     ...(model.name !== undefined && { name: model.name }),
     ...(model.family !== undefined && { family: model.family }),
-    ...(model.releaseDate !== undefined && { release_date: model.releaseDate }),
+    ...(pickReleaseDate(model.releaseDate) !== undefined && { release_date: model.releaseDate }),
     ...(limit !== undefined && { limit }),
     ...(capabilities?.tools !== undefined && { tool_call: capabilities.tools }),
     ...(capabilities?.temperature !== undefined && { temperature: capabilities.temperature }),
@@ -604,7 +630,8 @@ export class OpencodeModels extends ToolModels {
         ...Object.fromEntries(
           Object.entries(patch).map(([key, value]) => [key, value === undefined ? null : value]),
         ),
-        model,
+        // Likewise a retracted default that an overlay sets again.
+        model: model ?? null,
       },
       outputRoot,
       global,

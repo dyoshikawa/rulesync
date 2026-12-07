@@ -43,6 +43,42 @@ describe("RulesyncModels", () => {
     ).toBe(true);
   });
 
+  it("rejects values OpenCode would reject", () => {
+    const withModel = (model: Record<string, unknown>) => ({
+      providers: { p: { models: { m: { id: "m", ...model } } } },
+    });
+    expect(
+      RulesyncModelsFileSchema.safeParse(withModel({ release_date: "2025/01/15" })).success,
+    ).toBe(false);
+    expect(RulesyncModelsFileSchema.safeParse(withModel({ release_date: "2025-01" })).success).toBe(
+      true,
+    );
+    expect(RulesyncModelsFileSchema.safeParse(withModel({ limit: { context: 1.5 } })).success).toBe(
+      false,
+    );
+    expect(
+      RulesyncModelsFileSchema.safeParse(withModel({ modalities: { input: ["images"] } })).success,
+    ).toBe(false);
+    expect(
+      RulesyncModelsFileSchema.safeParse({
+        providers: {},
+        default: { provider: "a/b", model: "m" },
+      }).success,
+    ).toBe(false);
+    expect(
+      RulesyncModelsFileSchema.safeParse({
+        providers: {},
+        default: { provider: "a", model: "m#x" },
+      }).success,
+    ).toBe(false);
+    expect(
+      RulesyncModelsFileSchema.safeParse({
+        providers: {},
+        default: { provider: "a", model: "b/c" },
+      }).success,
+    ).toBe(true);
+  });
+
   it("rejects a source file with prototype pollution keys", () => {
     expect(
       () =>

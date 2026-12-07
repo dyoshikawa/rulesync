@@ -1,4 +1,4 @@
-import { RulesyncModels } from "../features/models/rulesync-models.js";
+import { RulesyncModels, type RulesyncModelsFile } from "../features/models/rulesync-models.js";
 
 export const MODELS_SOURCE = {
   providers: {
@@ -21,7 +21,7 @@ export const MODELS_SOURCE = {
   },
   default: { provider: "local", model: "qwen3-coder" },
   opencodev1: { default: { provider: "opencode-go", model: "glm-5.3" } },
-};
+} satisfies RulesyncModelsFile;
 
 export function rulesyncModelsFixture(
   outputRoot: string,
