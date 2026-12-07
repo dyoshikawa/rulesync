@@ -34,6 +34,7 @@ import { stripControlCharacters } from "../utils/control-characters.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
+import { checkSubagentSkillReferences } from "./doctor-subagent-skills.js";
 import {
   ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
   DEFAULT_NPM_REGISTRY_URL,
@@ -982,7 +983,8 @@ function reportDiagnostics({
 
 /**
  * `rulesync doctor` — read-only diagnostics for the configuration files (and,
- * for Codex CLI, the size of the `AGENTS.md` files on disk).
+ * for Codex CLI, the size of the `AGENTS.md` files on disk, and the skills
+ * subagents reference).
  * Never writes; exits non-zero when errors (or, with --strict, warnings) are
  * found.
  */
@@ -1048,6 +1050,9 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
   if (!diagnostics.some((d) => d.severity === "error")) {
     diagnostics.push(
       ...(await checkCodexcliInstructionBudget({ configPath: options.configPath, toDisplayPath })),
+    );
+    diagnostics.push(
+      ...(await checkSubagentSkillReferences({ configPath: options.configPath, toDisplayPath })),
     );
   }
 
