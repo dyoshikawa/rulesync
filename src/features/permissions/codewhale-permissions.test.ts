@@ -886,6 +886,66 @@ describe("CodewhalePermissions", () => {
       });
     });
 
+    it("keeps an existing [auto_review] when only posture keys are set globally", async () => {
+      await writeConfig('[auto_review]\nreviewer_model = "kept"\n');
+
+      const files = await auxiliaryFiles({ permission: {}, codewhale: posture }, true);
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({
+        ...posture,
+        auto_review: { reviewer_model: "kept" },
+      });
+    });
+
+    it("skips a value the config loader rejects in global mode", async () => {
+      const logger = createMockLogger();
+
+      const files = await CodewhalePermissions.getAuxiliaryFiles({
+        outputRoot: testDir,
+        config: rulesyncPermissions({
+          permission: {},
+          codewhale: { approval_policy: "denied", sandbox_mode: "read-only" },
+        }).getJson(),
+        global: true,
+        logger,
+      });
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({ sandbox_mode: "read-only" });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('skipping codewhale.approval_policy = "denied"'),
+      );
+    });
+
+    it.each([
+      ["authored", undefined, { disabled: true }],
+      ["already in the file", "[auto_review]\ndisabled = true\n", undefined],
+    ])(
+      'skips approval_policy = "auto" when [auto_review] disabled = true is %s',
+      async (_label, existing, autoReview) => {
+        if (existing !== undefined) await writeConfig(existing);
+        const logger = createMockLogger();
+
+        const files = await CodewhalePermissions.getAuxiliaryFiles({
+          outputRoot: testDir,
+          config: rulesyncPermissions({
+            permission: {},
+            codewhale: {
+              approval_policy: "auto",
+              ...(autoReview !== undefined && { auto_review: autoReview }),
+            },
+          }).getJson(),
+          global: true,
+          logger,
+        });
+
+        const written = files.map((file) => smolToml.parse(file.getFileContent()));
+        expect(written.every((doc) => doc.approval_policy === undefined)).toBe(true);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('skipping codewhale.approval_policy = "auto"'),
+        );
+      },
+    );
+
     it("rejects an override that is not a string", () => {
       expect(
         PermissionsConfigSchema.safeParse({ permission: {}, codewhale: { sandbox_mode: 1 } })

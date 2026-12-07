@@ -188,6 +188,46 @@ describe("codewhale project config overlay (.codewhale/config.toml)", () => {
       });
     });
 
+    it("skips the aliases the config loader rejects, but writes suggest", async () => {
+      const logger = createMockLogger();
+
+      expect(await createWith({ approval_policy: "deny" }, {}, logger)).toBeNull();
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        expect.stringContaining('skipping codewhale.approval_policy = "deny"'),
+      );
+
+      const file = await createWith({ approval_policy: "suggest" });
+      expect(smolToml.parse(file?.getFileContent() ?? "")).toEqual({ approval_policy: "suggest" });
+    });
+
+    it("writes a posture key and still warns about a kept allow_shell = false", async () => {
+      await writeFileContent(configPath(), "allow_shell = false\n");
+      const logger = createMockLogger();
+
+      const file = await createWith({ sandbox_mode: "read-only" }, {}, logger);
+
+      expect(smolToml.parse(file?.getFileContent() ?? "")).toEqual({
+        allow_shell: false,
+        sandbox_mode: "read-only",
+      });
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        expect.stringContaining('keeping "allow_shell = false"'),
+      );
+    });
+
+    it("warns that external-sandbox rarely applies in the overlay", async () => {
+      const logger = createMockLogger();
+
+      const file = await createWith({ sandbox_mode: "external-sandbox" }, {}, logger);
+
+      expect(smolToml.parse(file?.getFileContent() ?? "")).toEqual({
+        sandbox_mode: "external-sandbox",
+      });
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        expect.stringContaining('"external-sandbox" in the project overlay'),
+      );
+    });
+
     it("refuses an existing file that is not valid TOML when a key has to be written", async () => {
       await writeFileContent(configPath(), "model = \n");
 

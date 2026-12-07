@@ -37,30 +37,19 @@ const CODEWHALE_AUTO_REVIEW_KEY = "auto_review";
 /**
  * The top-level posture keys of a Codewhale `config.toml` that the
  * `codewhale.approval_policy` / `codewhale.sandbox_mode` overrides write, with
- * the values Codewhale recognizes (compared trimmed and case-insensitively, as
- * Codewhale does). In the per-project overlay Codewhale applies a value only
- * when it tightens the user's current posture and ignores it with a startup
- * warning otherwise; an unrecognized value is ignored there too, so it is
- * skipped with a warning instead of being written.
+ * the closed vocabulary Codewhale's config loader accepts for each (compared
+ * trimmed and case-insensitively, as Codewhale does). A value outside it makes
+ * Codewhale refuse to load the user config, and `codewhale config set` rejects
+ * it, so it is skipped with a warning instead of being written. In the
+ * per-project overlay Codewhale applies a value only when it tightens the
+ * user's current posture and ignores it with a startup warning otherwise.
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.4/crates/config/src/project_config.rs (`config_toml_choices`)
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.4/crates/runtime/src/config.rs (`Config::validate`)
  * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.4/docs/CONFIGURATION.md#per-project-overlay-485
- * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.4/crates/config/src/project_config.rs
  */
 const CODEWHALE_POSTURE_KEYS = {
-  approval_policy: new Set([
-    "auto",
-    "accept-edits",
-    "accept_edits",
-    "acceptedits",
-    "edits",
-    "suggest",
-    "suggested",
-    "on-request",
-    "untrusted",
-    "never",
-    "deny",
-    "denied",
-  ]),
-  sandbox_mode: new Set(["danger-full-access", "external-sandbox", "workspace-write", "read-only"]),
+  approval_policy: new Set(["on-request", "untrusted", "never", "auto", "suggest", "accept-edits"]),
+  sandbox_mode: new Set(["read-only", "workspace-write", "danger-full-access", "external-sandbox"]),
 } as const;
 
 type CodewhalePostureKey = keyof typeof CODEWHALE_POSTURE_KEYS;
@@ -139,15 +128,20 @@ function authoredPostureKeys({
   for (const key of CODEWHALE_POSTURE_KEY_NAMES) {
     const value = config.codewhale?.[key];
     if (typeof value !== "string") continue;
-    if (!CODEWHALE_POSTURE_KEYS[key].has(value.trim().toLowerCase())) {
+    if (!CODEWHALE_POSTURE_KEYS[key].has(normalizePostureValue(value))) {
       logger?.warn(
-        `Codewhale permissions: skipping codewhale.${key} = ${JSON.stringify(value)} because Codewhale does not recognize it (expected one of: ${[...CODEWHALE_POSTURE_KEYS[key]].join(", ")}).`,
+        `Codewhale permissions: skipping codewhale.${key} = ${JSON.stringify(value)} because Codewhale does not accept it (expected one of: ${[...CODEWHALE_POSTURE_KEYS[key]].join(", ")}).`,
       );
       continue;
     }
     result[key] = value;
   }
   return result;
+}
+
+/** A posture value as Codewhale compares it: trimmed and lowercased. */
+function normalizePostureValue(value: string): string {
+  return value.trim().toLowerCase();
 }
 
 /**
@@ -254,6 +248,14 @@ export async function createCodewhaleProjectConfigFile({
   const existingContent = await readFileContentOrNull(filePath);
   const shellDenied = deniesEveryShellCommand(config.permission);
   const posture = authoredPostureKeys({ config, logger });
+  if (
+    posture.sandbox_mode !== undefined &&
+    normalizePostureValue(posture.sandbox_mode) === "external-sandbox"
+  ) {
+    logger?.warn(
+      `Codewhale permissions: codewhale.sandbox_mode = "external-sandbox" in the project overlay takes effect only when the user config already sets it, since Codewhale never treats it as tightening; otherwise Codewhale ignores it with a startup warning.`,
+    );
+  }
 
   if (
     !shellDenied &&
@@ -335,14 +337,31 @@ export async function createCodewhaleUserConfigFile({
   logger?: Logger;
 }): Promise<CodewhaleConfigFile | null> {
   const autoReview = authoredAutoReview(config);
-  const patch: Record<string, unknown> = {
-    ...authoredPostureKeys({ config, logger }),
-    ...(autoReview !== undefined && { [CODEWHALE_AUTO_REVIEW_KEY]: autoReview }),
-  };
-  if (Object.keys(patch).length === 0) return null;
+  const posture = authoredPostureKeys({ config, logger });
   const filePath = codewhaleConfigFilePath(outputRoot);
   // Read without initializing so a dry run or `--check` stays side-effect-free.
   const existingContent = (await readFileContentOrNull(filePath)) ?? "";
+  if (
+    posture.approval_policy !== undefined &&
+    normalizePostureValue(posture.approval_policy) === "auto"
+  ) {
+    // Codewhale refuses to load a config whose `[auto_review]` table has
+    // `disabled = true` beside `approval_policy = "auto"`.
+    const effectiveAutoReview =
+      autoReview ??
+      parseProjectConfig({ fileContent: existingContent, filePath })[CODEWHALE_AUTO_REVIEW_KEY];
+    if (isRecord(effectiveAutoReview) && effectiveAutoReview.disabled === true) {
+      logger?.warn(
+        `Codewhale permissions: skipping codewhale.approval_policy = "auto" because [auto_review] in ${filePath} has disabled = true, and Codewhale refuses to load that combination.`,
+      );
+      delete posture.approval_policy;
+    }
+  }
+  const patch: Record<string, unknown> = {
+    ...posture,
+    ...(autoReview !== undefined && { [CODEWHALE_AUTO_REVIEW_KEY]: autoReview }),
+  };
+  if (Object.keys(patch).length === 0) return null;
   return new CodewhaleConfigFile({
     outputRoot,
     ...CODEWHALE_PROJECT_CONFIG_PATHS,

@@ -123,8 +123,8 @@ export type CodewhalePermissionRule = z.infer<typeof CodewhalePermissionRuleSche
  * name in the `config.toml` of the active scope: the per-project
  * `.codewhale/config.toml` overlay (where Codewhale applies only a value that
  * tightens the user's posture) or the user `~/.codewhale/config.toml`. A value
- * Codewhale does not recognize is skipped with a warning on generate, so the
- * schema only checks that each is a string.
+ * outside Codewhale's closed vocabulary is skipped with a warning on generate,
+ * so the schema only checks that each is a string.
  *
  * @see https://github.com/codewhale-hq/Codewhale/blob/main/docs/CONFIGURATION.md
  */
