@@ -466,7 +466,7 @@ export function mergeByIdentity<T>({
  * (`AGENTS.md -> ~/.bashrc`, a tool directory linked to `/etc`, `CLAUDE.md ->
  * .git/config`), and a write through it would land wherever the link points.
  */
-export async function writeRefusalReason({
+async function writeRefusalReason({
   rootPath,
   targetPath,
 }: {
