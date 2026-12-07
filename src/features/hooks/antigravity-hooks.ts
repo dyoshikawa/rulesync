@@ -281,13 +281,17 @@ function isRelativePathWord(word: string): boolean {
 
 /**
  * Whether a hook command looks like it uses a relative path. A command that
- * starts with `cd` moves to a directory of its own choosing first, so the
- * paths after it are not judged against the hooks directory.
+ * starts with `cd` to a parent (`..`), absolute, home-relative or
+ * variable-based directory moves to a directory of its own choosing first, so
+ * the paths after it are not judged against the hooks directory. Any other
+ * `cd` target (`cd tools && ./run.sh`) is itself resolved against the hooks
+ * directory, so the command is flagged.
  */
 function commandUsesRelativePath(command: string): boolean {
   const words = splitShellWords(command);
-  if (words[0] === "cd") {
-    return false;
+  if (words[0] === "cd" && words[1] !== undefined) {
+    const target = words[1].replace(/;$/, "");
+    return !/^(?:\.\.(?:[\\/]|$)|[\\/~$%]|[A-Za-z]:)/.test(target);
   }
   return words.some(isRelativePathWord);
 }
@@ -320,9 +324,10 @@ function collectAntigravityCommands(eventMap: Record<string, unknown[]>): string
  * such as `scripts/check.mjs` is looked up there and the hook fails. rulesync
  * cannot anchor such a path without a documented variable, so it warns once
  * per target on a project-scope generate, naming the commands its heuristic
- * flags. A command that starts with `cd` (`cd .. && node scripts/a.mjs`,
+ * flags. A command that starts with `cd` to a parent, absolute or
+ * variable-based directory (`cd .. && node scripts/a.mjs`,
  * `cd "$(git rev-parse --show-toplevel)" && ...`) sets its own working
- * directory, so it is not flagged; the `cd` target itself is not checked.
+ * directory, so it is not flagged.
  * https://antigravity.google/docs/hooks
  */
 function warnRelativeAntigravityCommands({

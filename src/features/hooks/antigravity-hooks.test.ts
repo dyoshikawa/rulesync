@@ -204,6 +204,8 @@ describe("AntigravityHooks", () => {
         "npx some-tool --config=a/b",
         "node file:./x.mjs",
         "node --import=file:./hook.mjs x",
+        "cd tools/hooks && ./run.sh",
+        "cd tools && node x.mjs",
       ])("should warn once that %s resolves against .agents/", async (command) => {
         const warnSpy = await generate({ command });
 
