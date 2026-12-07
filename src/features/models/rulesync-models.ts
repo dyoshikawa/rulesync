@@ -80,7 +80,7 @@ const RulesyncModelProviderSchema = z.looseObject({
 
 // OpenCode joins these as `<provider>/<model>`, where the provider cannot
 // contain `/` or `#` and `#` starts a variant.
-const ModelsDefaultSchema = z.object({
+export const ModelsDefaultSchema = z.object({
   provider: z.string().check(z.regex(/^[^/#]+$/)),
   model: z.string().check(z.regex(/^[^#]+$/)),
 });

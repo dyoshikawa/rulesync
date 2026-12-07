@@ -31,6 +31,7 @@ import {
   type RulesyncModels,
   MODELS_DEV_MODALITIES,
   MODELS_DEV_RELEASE_DATE_PATTERN,
+  ModelsDefaultSchema,
 } from "./rulesync-models.js";
 import {
   ToolModels,
@@ -197,9 +198,9 @@ function pickLimit(limit: RulesyncModel["limit"]): z.infer<typeof LimitSchema> |
   const picked = {
     // Token limits are integers (a fractional one would make OpenCode 2.x
     // reject the config, and the source file rejects it too).
-    ...(Number.isInteger(limit.context) && { context: limit.context }),
-    ...(Number.isInteger(limit.input) && { input: limit.input }),
-    ...(Number.isInteger(limit.output) && { output: limit.output }),
+    ...(Number.isSafeInteger(limit.context) && { context: limit.context }),
+    ...(Number.isSafeInteger(limit.input) && { input: limit.input }),
+    ...(Number.isSafeInteger(limit.output) && { output: limit.output }),
   };
   return Object.keys(picked).length > 0 ? picked : undefined;
 }
@@ -268,7 +269,11 @@ function fromOpencodeDefault(model: unknown): ModelsDefault | undefined {
   if (!selection) return undefined;
   const slash = selection.indexOf("/");
   if (slash <= 0 || slash === selection.length - 1) return undefined;
-  return { provider: selection.slice(0, slash), model: selection.slice(slash + 1) };
+  const candidate = { provider: selection.slice(0, slash), model: selection.slice(slash + 1) };
+  // The object form joins `providerID` and `model` without splitting off a
+  // `#`, so check the pair against the source schema rather than failing the
+  // whole import on it.
+  return ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
 }
 
 /**
@@ -520,6 +525,19 @@ function fromOpencodeV2Providers(
   return out;
 }
 
+/** The existing root config as a plain object, or `{}` when unreadable. */
+function parseExistingRoot(fileContent: string | null): Record<string, unknown> {
+  if (!fileContent) return {};
+  try {
+    const parsed = parseJsonc(fileContent);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Models generator for **OpenCode 2.x**. It writes the native V2 `providers`
  * map plus the top-level default `model` into `opencode.json(c)`.
@@ -623,16 +641,19 @@ export class OpencodeModels extends ToolModels {
         : { provider: undefinedWhenEmpty(toOpencodeV1Providers(providers)), providers: undefined };
     const model = toOpencodeDefault(defaultValue);
 
+    // A key this run actually retracts from the root config (it was there and
+    // is now removed) is reported as a whole when an overlay sets it again,
+    // since the overlay brings back exactly what the retraction removed.
+    const existingRoot = parseExistingRoot(fileContent);
+    const generated = Object.fromEntries(
+      Object.entries({ ...patch, model }).map(([key, value]) => [
+        key,
+        value === undefined && Object.hasOwn(existingRoot, key) ? null : value,
+      ]),
+    );
+
     await this.warnDotDirOverrides({
-      // A retracted map that an overlay still sets is reported too (as a
-      // whole), since it brings back exactly what the retraction removes.
-      generated: {
-        ...Object.fromEntries(
-          Object.entries(patch).map(([key, value]) => [key, value === undefined ? null : value]),
-        ),
-        // Likewise a retracted default that an overlay sets again.
-        model: model ?? null,
-      },
+      generated,
       outputRoot,
       global,
       rootFileName: relativeFilePath,

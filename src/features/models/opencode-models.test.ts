@@ -292,6 +292,10 @@ describe("OpenCode V2 mapping", () => {
 
   it("warns when a .opencode overlay sets the retracted V1 provider map", async () => {
     await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({ provider: { legacy: {} } }),
+    );
+    await writeFileContent(
       join(testDir, ".opencode", "opencode.json"),
       JSON.stringify({ provider: { legacy: {} } }),
     );
@@ -305,7 +309,8 @@ describe("OpenCode V2 mapping", () => {
     expect(warnings.some((message) => message.includes('"provider"'))).toBe(true);
   });
 
-  it("warns when a .opencode overlay sets a default the source does not declare", async () => {
+  it("warns when a .opencode overlay sets a retracted default", async () => {
+    await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ model: "old/m" }));
     await writeFileContent(
       join(testDir, ".opencode", "opencode.json"),
       JSON.stringify({ model: "other/m" }),
@@ -345,6 +350,35 @@ describe("OpenCode V2 mapping", () => {
       limit: { output: 100 },
       modalities: { input: ["text"] },
     });
+  });
+
+  it("does not warn about an overlay default when there was nothing to retract", async () => {
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ model: "other/m" }),
+    );
+    const logger = createMockLogger();
+    await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, { providers: {} }),
+      logger,
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("drops an object-form default and limits that the source schema would reject", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: { p: { models: { m: { limit: { context: 1e20, output: 10 } } } } },
+        model: { providerID: "p", model: "m#x" },
+      }),
+    );
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.default).toBeUndefined();
+    expect(json.providers.p?.models?.m).toEqual({ id: "m", limit: { output: 10 } });
   });
 
   it("reports no models content for an unrelated config", async () => {
