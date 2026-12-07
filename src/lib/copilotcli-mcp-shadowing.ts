@@ -39,7 +39,7 @@ export async function warnCopilotcliMcpShadowing({
     return;
   }
   // Project mode only, where a tool's output root is the configured root as is.
-  for (const outputRoot of config.getOutputRoots("copilotcli")) {
+  for (const outputRoot of new Set(config.getOutputRoots("copilotcli"))) {
     await warnIfCopilotcliMcpShadowed({ outputRoot, logger });
   }
 }

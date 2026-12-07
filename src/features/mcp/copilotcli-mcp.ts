@@ -362,7 +362,7 @@ export async function warnIfCopilotcliMcpShadowed({
     `[CopilotcliMcp] ${WORKSPACE_MCP_FILE_NAME} takes precedence over ${generatedPath} in GitHub Copilot CLI, ` +
       `which then ignores ${generatedPath}. These servers in ${generatedPath} are missing from ${WORKSPACE_MCP_FILE_NAME} ` +
       `and will not load: ${missing.map((name) => quoteForLog(name)).join(", ")}. ` +
-      `Remove ${WORKSPACE_MCP_FILE_NAME}, or also target a tool that generates it (such as claudecode).`,
+      `Add them to ${WORKSPACE_MCP_FILE_NAME}, remove it, or also target a tool that generates it (such as claudecode).`,
   );
 }
 

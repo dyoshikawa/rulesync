@@ -8,7 +8,7 @@ import {
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ensureDir, removeFile, writeFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import {
   CopilotcliMcp,
@@ -1503,10 +1503,18 @@ describe("CopilotcliMcp", () => {
 
     it("should not warn when either file is missing or nothing is generated", async () => {
       const logger = newLogger();
+
+      // Generated servers, no .mcp.json: the common case.
+      await writeGenerated({ alpha: { type: "stdio", command: "npx" } });
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      // An empty generated file next to a .mcp.json.
+      await writeGenerated({});
       await writeFileContent(join(testDir, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
       await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
 
-      await writeGenerated({});
+      // A .mcp.json with no generated file.
+      await removeFile(join(testDir, ".github", "mcp.json"));
       await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
 
       expect(logger.warn).not.toHaveBeenCalled();
