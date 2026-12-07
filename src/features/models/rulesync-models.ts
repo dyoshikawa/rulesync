@@ -34,6 +34,15 @@ const ModelsDevModalitiesSchema = z.looseObject({
   output: z.optional(z.array(z.string())),
 });
 
+const EnvVarNameSchema = z.string().check(z.regex(/^[A-Za-z_][A-Za-z0-9_]*$/));
+
+const ModelsDevCostSchema = z.looseObject({
+  input: z.optional(z.number()),
+  output: z.optional(z.number()),
+  cache_read: z.optional(z.number()),
+  cache_write: z.optional(z.number()),
+});
+
 const RulesyncModelSchema = z.looseObject({
   id: z.string(),
   name: z.optional(z.string()),
@@ -47,13 +56,16 @@ const RulesyncModelSchema = z.looseObject({
   open_weights: z.optional(z.boolean()),
   knowledge: z.optional(z.string()),
   release_date: z.optional(z.string()),
+  cost: z.optional(ModelsDevCostSchema),
 });
 
 const RulesyncModelProviderSchema = z.looseObject({
   name: z.optional(z.string()),
   // `api` is the OpenAI-compatible base URL, `env` the key's env vars.
   api: z.optional(z.string()),
-  env: z.optional(z.array(z.string())),
+  // Names of the environment variables holding the credential (never the
+  // credential itself), so each must look like a variable name.
+  env: z.optional(z.array(EnvVarNameSchema)),
   npm: z.optional(z.string()),
   doc: z.optional(z.string()),
   models: z.optional(z.record(z.string(), RulesyncModelSchema)),

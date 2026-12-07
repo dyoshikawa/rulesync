@@ -243,7 +243,10 @@ export function asOpencodeEntries(value: unknown): Record<string, unknown> | nul
  * `#variant` suffix, or `{ providerID, model, variant }` — into V1's separate
  * `model` / `variant` fields. Returns an empty object for anything else.
  */
-function lowerOpencodeV2ModelSelection(value: unknown): { model?: string; variant?: string } {
+export function lowerOpencodeV2ModelSelection(value: unknown): {
+  model?: string;
+  variant?: string;
+} {
   if (typeof value === "string") {
     const index = value.indexOf("#");
     if (index === -1) {
