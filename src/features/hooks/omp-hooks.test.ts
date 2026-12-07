@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { tsImport } from "tsx/esm/api";
@@ -8,6 +9,7 @@ import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import { OmpHooks } from "./omp-hooks.js";
+import { OMP_EXTENSION_DIALECT } from "./pi-extension-generator.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
 function buildRulesyncHooks({
@@ -421,6 +423,10 @@ describe("OmpHooks", () => {
       expect(await filePathFor("a://../.env")).toBe(join(testDir, ".env"));
       // A bare root is the workspace root.
       expect(await filePathFor("/")).toBe(testDir);
+      // `~` is expanded the way oh-my-pi's `expandTilde` does, `~name` included.
+      expect(await filePathFor("~")).toBe(homedir());
+      expect(await filePathFor("~/notes.md")).toBe(join(homedir(), "notes.md"));
+      expect(await filePathFor("~foo/x")).toBe(join(homedir(), "foo", "x"));
     });
 
     it.skipIf(process.platform !== "linux")(
@@ -460,20 +466,50 @@ describe("OmpHooks", () => {
       },
     );
 
-    it("should mirror oh-my-pi's Windows extended-length and drive-alias handling", () => {
-      const content = generate({
-        testDir,
-        config: {
-          version: 1,
-          hooks: { preToolUse: [{ type: "command", command: "true" }] },
-        },
-      });
+    it("should strip Win32 extended-length prefixes and map drive aliases on Windows as oh-my-pi does", async () => {
+      // Load the generated resolver helpers on their own, so the Windows-only
+      // branches run without spawning a hook command through a Windows shell.
+      const modulePath = join(testDir, "omp-path-resolver.ts");
+      await writeFileContent(
+        modulePath,
+        [
+          'import { homedir } from "node:os";',
+          'import { join as joinPath, resolve as resolvePath, win32 as win32Path } from "node:path";',
+          'import { fileURLToPath } from "node:url";',
+          ...OMP_EXTENSION_DIALECT.pathResolverLines,
+          "export { absoluteToolPath, reconcileDriveAlias, stripExtendedLengthPrefix };",
+        ].join("\n"),
+      );
+      const resolver = await tsImport(pathToFileURL(modulePath).href, import.meta.url);
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
 
-      // Executed only on Windows (and WSL), so check the generated helpers.
-      expect(content).toContain("function stripExtendedLengthPrefix(path: string): string {");
-      expect(content).toContain("function reconcileDriveAlias(path: string): string {");
-      expect(content).toContain("normalized = stripExtendedLengthPrefix(normalized);");
-      expect(content).toContain("normalized = reconcileDriveAlias(normalized);");
+      for (const [input, expected] of [
+        ["\\\\?\\C:\\a\\b", "C:\\a\\b"],
+        ["\\\\??\\D:/x", "D:/x"],
+        ["\\\\?\\UNC\\srv\\share\\f", "\\\\srv\\share\\f"],
+        ["\\\\??\\unc\\srv\\share\\f", "\\\\srv\\share\\f"],
+        ["//?/C:/a", "C:/a"],
+        ["//?/UNC/srv/share/f", "//srv/share/f"],
+        ["C:\\plain", "C:\\plain"],
+      ]) {
+        expect(resolver.stripExtendedLengthPrefix(input)).toBe(expected);
+      }
+      for (const [input, expected] of [
+        ["/c/Users/x", "C:\\Users\\x"],
+        ["/mnt/d/a//b", "D:\\a\\b"],
+        ["/MNT/e/q", "E:\\q"],
+        ["/c", "C:\\"],
+        ["/mnt", "/mnt"],
+        ["//srv/share", "//srv/share"],
+        ["/usr/bin", "/usr/bin"],
+        ["rel", "rel"],
+      ]) {
+        expect(resolver.reconcileDriveAlias(input)).toBe(expected);
+      }
+      // `~\` is a home-relative path on Windows too.
+      expect(resolver.absoluteToolPath("~\\notes.md", testDir)).toBe(
+        resolvePath(testDir, `${homedir()}\\notes.md`),
+      );
     });
 
     it("should map oh-my-pi's glob tool to Glob but leave its find tool alone", async () => {

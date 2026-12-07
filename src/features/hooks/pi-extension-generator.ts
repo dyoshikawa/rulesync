@@ -234,6 +234,19 @@ const OMP_INTERNAL_URL_SCHEMES = [
 ];
 
 /**
+ * `expandTilde` of oh-my-pi's `@oh-my-pi/pi-utils`, shared by oh-my-pi and
+ * Gajae-Code: `~` is the home directory, `~/…` and `~\…` are joined onto it,
+ * and any other `~name` is joined onto it as `name` (not another user's home).
+ *
+ * @see https://github.com/can1357/oh-my-pi/blob/21f977076f84f8d78626db2d7864a8fcdac7966c/packages/utils/src/path.ts
+ */
+const EXPAND_TILDE_LINES = [
+  '  if (normalized === "~") normalized = homedir();',
+  String.raw`  else if (normalized.startsWith("~/") || normalized.startsWith("~\\")) normalized = homedir() + normalized.slice(1);`,
+  '  else if (normalized.startsWith("~")) normalized = joinPath(homedir(), normalized.slice(1));',
+];
+
+/**
  * oh-my-pi's `resolveToCwd` (`tools/path-utils.ts`): `expandPath` strips a
  * stray leading `:` before a path shape, strips a leading `@` only before an
  * absolute path, `~` or an internal URL, turns Unicode spaces into plain
@@ -305,9 +318,7 @@ const OMP_PATH_RESOLVER_LINES = [
   "    }",
   "  }",
   "  normalized = stripExtendedLengthPrefix(normalized);",
-  '  if (normalized === "~") normalized = homedir();',
-  String.raw`  else if (normalized.startsWith("~/") || normalized.startsWith("~\\")) normalized = homedir() + normalized.slice(1);`,
-  '  else if (normalized.startsWith("~")) normalized = joinPath(homedir(), normalized.slice(1));',
+  ...EXPAND_TILDE_LINES,
   "  normalized = reconcileDriveAlias(normalized);",
   "  if (INTERNAL_URL_SCHEME.test(normalized)) return normalized;",
   "  if (/^\\/+$/.test(normalized)) return resolvePath(cwd);",
@@ -353,9 +364,7 @@ const GAJAECODE_PATH_RESOLVER_LINES = [
   "      // Gajae-Code keeps an unconvertible `file://` text as written.",
   "    }",
   "  }",
-  '  if (normalized === "~") normalized = homedir();',
-  '  else if (normalized.startsWith("~/") || normalized.startsWith("~\\\\")) normalized = homedir() + normalized.slice(1);',
-  '  else if (normalized.startsWith("~")) normalized = joinPath(homedir(), normalized.slice(1));',
+  ...EXPAND_TILDE_LINES,
   '  normalized = normalized.replace(/^(local:)\\/(?!\\/)/, "$1//");',
   "  if (INTERNAL_URL_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return normalized;",
   "  if (/^\\/+$/.test(normalized)) return resolvePath(cwd);",
