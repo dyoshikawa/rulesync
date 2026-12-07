@@ -55,6 +55,13 @@ export const DEVIN_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   projectDirVar: "",
   supportedHookTypes: new Set(["command", "prompt"]),
   noMatcherEvents: DEVIN_NO_MATCHER_EVENTS,
+  // Devin CLI v3000.11.205+ also accepts a matcher written as a list of
+  // strings that matches any of them. Only the changelog documents it (the
+  // hooks docs still describe a regex string), so a hand-written list is read
+  // back as the equivalent regex alternation and generation keeps writing the
+  // documented string form.
+  // https://docs.devin.ai/cli/changelog/stable
+  importsListMatcher: true,
   // Devin CLI v3000.11.205+ reads a per-hook `fail_closed: true`, which blocks
   // the action a hook guards when the hook itself fails to run instead of going
   // ahead without it — the canonical `failClosed` semantics. Only the changelog
