@@ -117,6 +117,44 @@ describe("CodexcliPermissions", () => {
       expect(warnings).toHaveLength(0);
     });
 
+    it("should warn on Windows for a path ask, which is written as a deny", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { "/data/asked/**": "ask" } },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('"/data/asked/**"');
+      expect(warnings[0]).toContain('a path "ask"');
+    });
+
+    it("should warn on Windows for a deny from the all-tools '*' category", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        // The '*' rule is restated only when a filesystem category is stated.
+        permission: { "*": { ".env": "deny" }, edit: { "src/**": "allow" } },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('".env"');
+      expect(warnings[0]).toContain('the all-tools "*" category');
+    });
+
+    it.each(["sandbox_mode", "sandbox_workspace_write"])(
+      "should not warn on Windows when the legacy %s override disables the profile",
+      async (key) => {
+        const warnings = await generate({
+          platform: "win32",
+          permission: { read: { ".env": "deny" } },
+          codexcli: {
+            [key]: key === "sandbox_mode" ? "workspace-write" : { network_access: false },
+          },
+        });
+
+        expect(warnings).toHaveLength(0);
+      },
+    );
+
     it.each<NodeJS.Platform>(["linux", "darwin"])("should not warn on %s", async (platform) => {
       const warnings = await generate({ platform, permission: { read: { ".env": "deny" } } });
 
@@ -455,14 +493,16 @@ describe("CodexcliPermissions", () => {
       "\\\\.\\UNC\\server\\share\\notes",
     ]) {
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining(`filesystem entry for Windows device path "${pattern}"`),
+        expect.stringContaining(
+          `filesystem entry for Windows device path ${JSON.stringify(pattern)}`,
+        ),
       );
     }
     // The warning must make clear that even a deny is dropped and the path is
     // left unprotected.
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringMatching(
-        /Windows device path "\\\\\.\\C:\\proj\\secret".*the rule is dropped entirely — even a deny — and the path is NOT protected/,
+        /Windows device path "\\\\\\\\\.\\\\C:\\\\proj\\\\secret".*the rule is dropped entirely — even a deny — and the path is NOT protected/,
       ),
     );
   });
@@ -495,17 +535,17 @@ describe("CodexcliPermissions", () => {
     expect(logger.warn).toHaveBeenCalledTimes(3);
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Skipping Codex CLI read filesystem entry for Windows device path "\\\\.\\C:\\proj\\docs"',
+        'Skipping Codex CLI read filesystem entry for Windows device path "\\\\\\\\.\\\\C:\\\\proj\\\\docs"',
       ),
     );
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Skipping Codex CLI write filesystem entry for Windows device path "\\\\.\\C:\\proj\\src"',
+        'Skipping Codex CLI write filesystem entry for Windows device path "\\\\\\\\.\\\\C:\\\\proj\\\\src"',
       ),
     );
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Skipping Codex CLI write filesystem entry for Windows device path "\\\\.\\C:\\proj\\out"',
+        'Skipping Codex CLI write filesystem entry for Windows device path "\\\\\\\\.\\\\C:\\\\proj\\\\out"',
       ),
     );
   });

@@ -199,6 +199,11 @@ describe("AntigravityHooks", () => {
         "../tools/check.sh --fast",
         "python 'scripts/check.py'",
         "node scripts\\check.mjs",
+        "node --import=./hook.mjs x",
+        "npx some-tool --config=./x",
+        "npx some-tool --config=a/b",
+        "node file:./x.mjs",
+        "node --import=file:./hook.mjs x",
       ])("should warn once that %s resolves against .agents/", async (command) => {
         const warnSpy = await generate({ command });
 
@@ -209,7 +214,12 @@ describe("AntigravityHooks", () => {
 
       it.each([
         "echo pre",
-        "npx some-tool --config=a/b",
+        "npx some-tool --config=/opt/a/b --verbose",
+        "node --import=@scope/pkg/register x",
+        "node file:///opt/hooks/x.mjs",
+        "cd .. && node scripts/a.mjs",
+        'cd "$(git rev-parse --show-toplevel)" && node scripts/a.mjs',
+        "cd ..; node scripts/a.mjs",
         "/usr/local/bin/check.sh 2>/dev/null",
         "~/bin/check.sh",
         "$HOME/bin/check.sh",
