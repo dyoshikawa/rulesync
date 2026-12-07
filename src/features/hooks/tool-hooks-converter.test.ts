@@ -1192,3 +1192,39 @@ describe("toolHooksToCanonical with real converter configs", () => {
     },
   );
 });
+
+describe("toolHooksToCanonical with a matcher that is not a string", () => {
+  const hooks = {
+    PreToolUse: [
+      { matcher: ["exec", "edit"], hooks: [{ type: "command", command: "list.sh" }] },
+      { matcher: 123, hooks: [{ type: "command", command: "number.sh" }] },
+      { hooks: [{ type: "command", command: "none.sh" }] },
+    ],
+  };
+
+  it("skips the group with a warning when the tool does not import list matchers", () => {
+    const logger = createMockLogger();
+    const canonical = toolHooksToCanonical({ hooks, converterConfig: BASE_CONFIG, logger });
+
+    expect(canonical.preToolUse).toEqual([{ type: "command", command: "none.sh" }]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("its matcher is not a string"),
+    );
+  });
+
+  it("joins a list matcher when the tool imports list matchers", () => {
+    const logger = createMockLogger();
+    const canonical = toolHooksToCanonical({
+      hooks,
+      converterConfig: { ...BASE_CONFIG, importsListMatcher: true },
+      logger,
+    });
+
+    expect(canonical.preToolUse).toEqual([
+      { type: "command", command: "list.sh", matcher: "exec|edit" },
+      { type: "command", command: "none.sh" },
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+});

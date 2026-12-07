@@ -312,6 +312,9 @@ describe("DevinHooks", () => {
         PreToolUse: [
           { matcher: [], hooks: [{ type: "command", command: "empty.sh" }] },
           { matcher: ["exec", ""], hooks: [{ type: "command", command: "blank.sh" }] },
+          { matcher: [".*"], hooks: [{ type: "command", command: "all.sh" }] },
+          { matcher: ["*"], hooks: [{ type: "command", command: "star.sh" }] },
+          { matcher: ["(exec", "edit)"], hooks: [{ type: "command", command: "split.sh" }] },
           { matcher: { tool_name: ["exec"] }, hooks: [{ type: "command", command: "obj.sh" }] },
           { matcher: "exec", hooks: [{ type: "command", command: "kept.sh" }] },
         ],
@@ -329,9 +332,9 @@ describe("DevinHooks", () => {
       expect(parsed.hooks.preToolUse).toEqual([
         { type: "command", command: "kept.sh", matcher: "exec" },
       ]);
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("its matcher is not a string"),
-      );
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings.filter((m) => m.includes("would match every tool"))).toHaveLength(5);
+      expect(warnings.filter((m) => m.includes("its matcher is not a string"))).toHaveLength(1);
     });
 
     it("should read hooks from under the hooks key for a global config.json", () => {
