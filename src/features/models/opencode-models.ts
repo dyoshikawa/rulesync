@@ -292,7 +292,7 @@ function toOpencodeV2Cost(
 function fromOpencodeV2Cost(
   value: z.infer<typeof OpencodeV2CostSchema> | z.infer<typeof OpencodeV2CostSchema>[] | undefined,
 ): RulesyncModel["cost"] {
-  // Tiered prices have no models.dev equivalent; the untiered entry (the base
+  // Tiered prices have no models.dev equivalent; the entry without a tier (the base
   // price) is imported when there is one.
   const cost = Array.isArray(value) ? value.find((entry) => entry.tier === undefined) : value;
   if (!cost) return undefined;

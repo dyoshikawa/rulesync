@@ -261,7 +261,7 @@ describe("OpenCode V2 mapping", () => {
     });
   });
 
-  it("imports the untiered price of a tiered V2 cost and capabilities.temperature", async () => {
+  it("imports the base price of a tiered V2 cost and capabilities.temperature", async () => {
     await writeFileContent(
       join(testDir, "opencode.json"),
       JSON.stringify({
