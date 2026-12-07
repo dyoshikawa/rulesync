@@ -52,7 +52,6 @@ import { CopilotCommand } from "./copilot-command.js";
 import { CursorCommand } from "./cursor-command.js";
 import { DevinCommand } from "./devin-command.js";
 import { FactorydroidCommand } from "./factorydroid-command.js";
-import { FirebenderCommand } from "./firebender-command.js";
 import { GajaecodeCommand } from "./gajaecode-command.js";
 import { GitlabduoCommand } from "./gitlabduo-command.js";
 import { GooseCommand } from "./goose-command.js";
@@ -494,22 +493,6 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // .factory/commands/ (project) and ~/.factory/commands/ (personal/global).
         // https://docs.factory.com/harness/custom-slash-commands
         extension: "md",
-        supportsProject: true,
-        supportsGlobal: true,
-        isSimulated: false,
-        supportsSubdirectory: false,
-      },
-    },
-  ],
-  [
-    "firebender",
-    {
-      class: FirebenderCommand,
-      meta: {
-        // Firebender commands are `.mdc` files under .firebender/commands/
-        // (project) and ~/.firebender/commands/ (personal/global).
-        // https://docs.firebender.com/api-reference/commands
-        extension: "mdc",
         supportsProject: true,
         supportsGlobal: true,
         isSimulated: false,

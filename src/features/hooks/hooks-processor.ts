@@ -19,7 +19,6 @@ import {
   COPILOTCLI_HOOK_EVENTS,
   CURSOR_HOOK_EVENTS,
   DEEPAGENTS_HOOK_EVENTS,
-  FIREBENDER_HOOK_EVENTS,
   CLINE_HOOK_EVENTS,
   CRUSH_HOOK_EVENTS,
   GAJAECODE_HOOK_EVENTS,
@@ -90,7 +89,6 @@ import { DeepagentsHooks } from "./deepagents-hooks.js";
 import { DEVIN_CONVERTER_CONFIG, DevinHooks } from "./devin-hooks.js";
 import { DevinPluginHooks } from "./devin-plugin-hooks.js";
 import { FACTORYDROID_CONVERTER_CONFIG, FactorydroidHooks } from "./factorydroid-hooks.js";
-import { FirebenderHooks } from "./firebender-hooks.js";
 import { GajaecodeHooks } from "./gajaecode-hooks.js";
 import { GITLABDUO_CONVERTER_CONFIG, GitlabduoHooks } from "./gitlabduo-hooks.js";
 import { GOOSE_CONVERTER_CONFIG, GooseHooks } from "./goose-hooks.js";
@@ -597,25 +595,6 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       },
       supportedEvents: CURSOR_HOOK_EVENTS,
       supportedHookTypes: ["command", "prompt"],
-      supportsMatcher: true,
-    },
-  ],
-  [
-    "firebender",
-    {
-      class: FirebenderHooks,
-      meta: {
-        // `.firebender/hooks.json` (project) and `~/.firebender/hooks.json`
-        // (global), in Cursor's `{ version, hooks }` layout.
-        // https://docs.firebender.com/multi-agent/hooks
-        supportsProject: true,
-        supportsGlobal: true,
-        supportsImport: true,
-      },
-      supportedEvents: FIREBENDER_HOOK_EVENTS,
-      // The config table lists `type: "command" | "prompt"`, but what a prompt
-      // hook does is undocumented, so only command hooks are generated.
-      supportedHookTypes: ["command"],
       supportsMatcher: true,
     },
   ],

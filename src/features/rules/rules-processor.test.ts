@@ -3001,7 +3001,6 @@ Content that would fail parsing`;
         "crush",
         "deepagents",
         "factorydroid",
-        "firebender",
         "jcode",
         "goose",
         "gitlabduo",
@@ -3114,7 +3113,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("gajaecode");
       expect(globalTargets).toContain("deepcode");
       expect(globalTargets).toContain("maki");
-      expect(globalTargets.length).toBe(58);
+      expect(globalTargets.length).toBe(57);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");

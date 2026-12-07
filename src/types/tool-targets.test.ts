@@ -43,7 +43,6 @@ describe("tool targets", () => {
         "cursor",
         "deepagents",
         "factorydroid",
-        "firebender",
         "gajaecode",
         "goose",
         "grokbuild",

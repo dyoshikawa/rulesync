@@ -37,7 +37,6 @@ import { DevinMcp } from "./devin-mcp.js";
 import { DevinPluginMcp } from "./devin-plugin-mcp.js";
 import { DshMcp } from "./dsh-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
-import { FirebenderMcp } from "./firebender-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
 import { GooseMcp } from "./goose-mcp.js";
@@ -509,22 +508,6 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // https://docs.factory.com/harness/mcp
         supportsEnabledTools: true,
         supportsDisabledTools: true,
-      },
-    },
-  ],
-  [
-    "firebender",
-    {
-      // Firebender reads the `mcpServers` key of the project-root
-      // `firebender.json` and of `~/.firebender/firebender.json`. Per-server
-      // tool filters are not part of the documented entry shape.
-      // https://docs.firebender.com/api-reference/syntax
-      class: FirebenderMcp,
-      meta: {
-        supportsProject: true,
-        supportsGlobal: true,
-        supportsEnabledTools: false,
-        supportsDisabledTools: false,
       },
     },
   ],

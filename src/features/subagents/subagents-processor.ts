@@ -59,7 +59,6 @@ import { DeepcodeSubagent } from "./deepcode-subagent.js";
 import { DevinPluginSubagent } from "./devin-plugin-subagent.js";
 import { DevinSubagent } from "./devin-subagent.js";
 import { FactorydroidSubagent } from "./factorydroid-subagent.js";
-import { FirebenderSubagent } from "./firebender-subagent.js";
 import { GajaecodeSubagent } from "./gajaecode-subagent.js";
 import { GitlabduoSubagent, GITLABDUO_MAX_SUBAGENTS } from "./gitlabduo-subagent.js";
 import { GooseSubagent } from "./goose-subagent.js";
@@ -127,12 +126,6 @@ type ToolSubagentFactory = {
       rulesyncSubagents: RulesyncSubagent[];
       global?: boolean;
       logger?: Logger;
-      /**
-       * Whether this run's `--delete` sweep will remove the orphaned files in
-       * the tool's subagent directory, so an aggregate that indexes those
-       * files (Firebender's `agents` registry) can drop them in the same run.
-       */
-      deleteOrphans?: boolean;
     }): ToolSubagent | ToolSubagent[] | Promise<ToolSubagent | ToolSubagent[]>;
     fromFile(params: ToolSubagentFromFileParams): Promise<ToolSubagent>;
     forDeletion(params: ToolSubagentForDeletionParams): ToolSubagent;
@@ -183,15 +176,6 @@ type ToolSubagentFactory = {
      * unset and rely on orphan deletion instead.
      */
     emitsEmptyAggregate?: boolean;
-    /**
-     * With {@link emitsEmptyAggregate}, also emit the empty aggregate when the
-     * rulesync subagents directory does not exist at all, as long as the run
-     * sweeps orphans (`--delete`). Set by a tool whose aggregate indexes
-     * per-agent files that the sweep deletes even without a source directory
-     * (Firebender's `agents` registry), so the index is not left pointing at
-     * files that are gone.
-     */
-    emitsEmptyAggregateOnDelete?: boolean;
     /**
      * File pattern for import (e.g., "*.md", "*.json").
      *
@@ -647,27 +631,6 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
-        filePattern: "*.md",
-      },
-    },
-  ],
-  [
-    "firebender",
-    {
-      // Firebender agents are Markdown files that only load once listed in
-      // the `agents` array of `firebender.json` (project root, or
-      // `~/.firebender/firebender.json`). rulesync writes them to
-      // .firebender/agents/ (project) and ~/.firebender/agents/ (global) and
-      // registers each one; the shared config file is never deleted, so an
-      // empty aggregate is what unregisters stale agents.
-      // https://docs.firebender.com/api-reference/agents
-      class: FirebenderSubagent,
-      meta: {
-        supportsProject: true,
-        supportsSimulated: false,
-        supportsGlobal: true,
-        emitsEmptyAggregate: true,
-        emitsEmptyAggregateOnDelete: true,
         filePattern: "*.md",
       },
     },
@@ -1314,7 +1277,6 @@ export class SubagentsProcessor extends FeatureProcessor {
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }
-  private readonly deleteOrphans: boolean;
   private readonly getFactory: GetFactory;
   /**
    * Whether the last `loadRulesyncFiles` found a `subagents/` directory under
@@ -1330,7 +1292,6 @@ export class SubagentsProcessor extends FeatureProcessor {
     global = false,
     getFactory = defaultGetFactory,
     dryRun = false,
-    deleteOrphans = false,
     logger,
   }: {
     outputRoot?: string;
@@ -1339,12 +1300,9 @@ export class SubagentsProcessor extends FeatureProcessor {
     global?: boolean;
     getFactory?: GetFactory;
     dryRun?: boolean;
-    /** Whether the run sweeps orphaned subagent files (`--delete`). */
-    deleteOrphans?: boolean;
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
-    this.deleteOrphans = deleteOrphans;
     const result = SubagentsProcessorToolTargetSchema.safeParse(toolTarget);
     if (!result.success) {
       throw new Error(
@@ -1361,10 +1319,7 @@ export class SubagentsProcessor extends FeatureProcessor {
     if (meta.emitsEmptyAggregate !== true) {
       return false;
     }
-    return (
-      this.rulesyncSourceDirFound ||
-      (this.deleteOrphans && meta.emitsEmptyAggregateOnDelete === true)
-    );
+    return this.rulesyncSourceDirFound;
   }
 
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
@@ -1418,9 +1373,6 @@ export class SubagentsProcessor extends FeatureProcessor {
         rulesyncSubagents: targeted,
         global: this.global,
         logger: this.logger,
-        // The sweep is skipped when a source failed to load (see generate.ts),
-        // so the aggregate must not assume those files go away either.
-        deleteOrphans: this.deleteOrphans && !this.hasRulesyncSourceLoadFailure(),
       });
 
       return Array.isArray(toolSubagents) ? toolSubagents : [toolSubagents];
