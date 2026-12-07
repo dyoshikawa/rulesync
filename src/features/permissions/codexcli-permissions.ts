@@ -408,7 +408,7 @@ function addCodexWebfetchRules({
     }
     if (pattern === GLOBAL_WILDCARD_DOMAIN && action === "deny") {
       logger?.warn(
-        `Codex CLI rejects the global wildcard "${pattern}" in denied network domains at config load time. Skipping webfetch rule; unlisted domains are denied by default.`,
+        `Codex CLI rejects the global wildcard ${quoteValueForWarning(pattern)} in denied network domains at config load time. Skipping webfetch rule; unlisted domains are denied by default.`,
       );
       continue;
     }
@@ -562,7 +562,7 @@ function convertRulesyncToCodexProfile({
     filesystem[CODEX_WORKSPACE_ROOTS_KEY] = workspaceRootFilesystem;
   }
 
-  warnAboutWindowsFilesystemDeny({ filesystem, logger });
+  warnAboutWindowsFilesystemDeny({ filesystem, config, logger });
 
   // The managed profile always extends a built-in baseline. The baseline comes
   // from the `codexcli.base_permission_profile` override and defaults to
@@ -602,16 +602,26 @@ const WINDOWS_DENY_WARNING_PATH_LIMIT = 10;
  * the helper's answer with no timeout. Upstream has not confirmed what the
  * main process waits on, and no fix has shipped as of Codex 0.174.0. The hang
  * has only been observed on Windows, so other platforms are not warned. The
- * profile itself is valid, so it is still written.
+ * profile itself is valid, so it is still written. With a legacy
+ * `sandbox_mode` / `sandbox_workspace_write` override Codex ignores the
+ * profile, and a deprecation warning already says so, so this one is skipped.
  */
 function warnAboutWindowsFilesystemDeny({
   filesystem,
+  config,
   logger,
 }: {
   filesystem: CodexFilesystem;
+  config: PermissionsConfig;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
 }): void {
   if (process.platform !== "win32") {
+    return;
+  }
+  if (
+    config.codexcli?.sandbox_mode !== undefined ||
+    config.codexcli?.sandbox_workspace_write !== undefined
+  ) {
     return;
   }
   const denied = Object.entries(filesystem).flatMap(([pattern, access]) => {
@@ -636,7 +646,7 @@ function warnAboutWindowsFilesystemDeny({
       ? ` and ${denied.length - WINDOWS_DENY_WARNING_PATH_LIMIT} more`
       : "";
   logger?.warn(
-    `Codex CLI on Windows has been seen to hang indefinitely (\`codex exec\` prints nothing after "Reading additional input from stdin...") when the active permission profile has a filesystem "deny" entry, likely openai/codex#53537 (Codex waits for its filesystem sandbox helper with no timeout). The generated "${RULESYNC_PROFILE_NAME}" profile denies ${listed}${more}. If Codex hangs, leave those denies out for Codex CLI only with a "codexcli.permission" block, or start Codex with \`-c 'default_permissions=":workspace"'\` (PowerShell quoting), which drops the whole "${RULESYNC_PROFILE_NAME}" profile, including the ".git" write carve-out and network domains. Either way the listed paths are no longer protected from Codex.`,
+    `Codex CLI on Windows has been seen to hang indefinitely (\`codex exec\` prints nothing after "Reading additional input from stdin...") when the active permission profile has a filesystem "deny" entry, likely openai/codex#53537 (Codex waits for its filesystem sandbox helper with no timeout). The generated "${RULESYNC_PROFILE_NAME}" profile denies ${listed}${more} (a path "ask", which Codex cannot prompt for, and a deny or ask in the all-tools "*" category are written as "deny" too). If Codex hangs, leave those denies out for Codex CLI only with a "codexcli.permission" block, or start Codex with \`-c 'default_permissions=":workspace"'\` (PowerShell quoting), which drops the whole "${RULESYNC_PROFILE_NAME}" profile, including the ".git" write carve-out and network domains. Either way the listed paths are no longer protected from Codex.`,
   );
 }
 
@@ -675,14 +685,14 @@ function addCodexFilesystemRules({
 
     if (access === "read" && rule.writeRestriction === "ask") {
       logger?.warn(
-        `Codex CLI cannot express "ask" for filesystem write permissions: pattern "${rule.pattern}" will be emitted as read-only.`,
+        `Codex CLI cannot express "ask" for filesystem write permissions: pattern ${quoteValueForWarning(rule.pattern)} will be emitted as read-only.`,
       );
     }
     // Only warn when the read side was unspecified: an explicit `read: allow`
     // on the same pattern already asks for exactly Codex's `"read"` level.
     if (access === "read" && rule.writeRestriction === "deny" && rule.readUnspecified) {
       logger?.warn(
-        `Codex CLI maps a write-side deny to read-only access: pattern "${rule.pattern}" will be emitted as "read". A broader read deny may be overridden by this more-specific path.`,
+        `Codex CLI maps a write-side deny to read-only access: pattern ${quoteValueForWarning(rule.pattern)} will be emitted as "read". A broader read deny may be overridden by this more-specific path.`,
       );
     }
 
@@ -759,13 +769,13 @@ function applyDefaultGitWriteRules({
     }
     if (allToolsRestriction !== undefined) {
       logger?.warn(
-        `Skipping the default Codex CLI "${pattern}" = "${access}" carve-out: the all-tools '*' rule "${allToolsRestriction}" restricts paths in ".git", which the carve-out would reopen. To keep it, author read and edit allows for "${pattern}"; to silence this warning, set codexcli.git_write_rules to false.`,
+        `Skipping the default Codex CLI ${quoteValueForWarning(pattern)} = "${access}" carve-out: the all-tools '*' rule "${allToolsRestriction}" restricts paths in ".git", which the carve-out would reopen. To keep it, author read and edit allows for ${quoteValueForWarning(pattern)}; to silence this warning, set codexcli.git_write_rules to false.`,
       );
       continue;
     }
     if (isRestrictedInWorkspaceRootTable({ pattern, table: workspaceRootFilesystem })) {
       logger?.warn(
-        `Skipping the default Codex CLI "${pattern}" = "${access}" carve-out: ".git" is covered by a broader workspace-relative deny or read-only rule, which the carve-out would reopen. To keep it, author read and edit allows for "${pattern}"; to silence this warning, set codexcli.git_write_rules to false.`,
+        `Skipping the default Codex CLI ${quoteValueForWarning(pattern)} = "${access}" carve-out: ".git" is covered by a broader workspace-relative deny or read-only rule, which the carve-out would reopen. To keep it, author read and edit allows for ${quoteValueForWarning(pattern)}; to silence this warning, set codexcli.git_write_rules to false.`,
       );
       continue;
     }
@@ -1248,7 +1258,7 @@ function normalizeWorkspaceRelativeCategoryRules({
           : toWorkspaceRootSubpath(pattern);
       if (key === undefined) {
         logger?.warn(
-          `Skipping Codex CLI ${category} filesystem entry for workspace-relative pattern "${pattern}": Codex rejects a ":workspace_roots" subpath containing a ".." segment or an empty leading segment and would refuse the whole config, so the rule is dropped entirely — even a deny — and the path is NOT protected by the generated profile. Use a normalized relative path instead.`,
+          `Skipping Codex CLI ${category} filesystem entry for workspace-relative pattern ${quoteValueForWarning(pattern)}: Codex rejects a ":workspace_roots" subpath containing a ".." segment or an empty leading segment and would refuse the whole config, so the rule is dropped entirely — even a deny — and the path is NOT protected by the generated profile. Use a normalized relative path instead.`,
         );
         continue;
       }
@@ -1322,31 +1332,31 @@ function normalizeCodexFilesystemAccess({
     // under the POSIX convention, so no entry — not even a deny — can express
     // it. Skip it entirely.
     logger?.warn(
-      `Skipping Codex CLI ${access} filesystem entry for Windows device path "${pattern}": Codex cannot express it as a workspace-root entry (it is rejected on Windows and matches nothing elsewhere), so the rule is dropped entirely — even a deny — and the path is NOT protected by the generated profile. Use a plain drive path such as "C:\\..." instead.`,
+      `Skipping Codex CLI ${access} filesystem entry for Windows device path ${quoteValueForWarning(pattern)}: Codex cannot express it as a workspace-root entry (it is rejected on Windows and matches nothing elsewhere), so the rule is dropped entirely — even a deny — and the path is NOT protected by the generated profile. Use a plain drive path such as "C:\\..." instead.`,
     );
     return undefined;
   }
   if ((access === "read" || access === "write") && isWindowsDevicePath(pattern)) {
     if (writeRestriction !== undefined) {
       logger?.warn(
-        `Codex CLI does not support Windows device paths for read/write access: pattern "${pattern}" will be emitted as "deny" because its write-side ${writeRestriction} restriction cannot be represented as read-only access. Use a plain drive path such as "C:\\..." instead.`,
+        `Codex CLI does not support Windows device paths for read/write access: pattern ${quoteValueForWarning(pattern)} will be emitted as "deny" because its write-side ${writeRestriction} restriction cannot be represented as read-only access. Use a plain drive path such as "C:\\..." instead.`,
       );
       return "deny";
     }
     logger?.warn(
-      `Skipping unsupported Codex CLI ${access} filesystem entry for Windows device path "${pattern}"; the base permission profile remains in effect. Use a plain drive path such as "C:\\..." instead.`,
+      `Skipping unsupported Codex CLI ${access} filesystem entry for Windows device path ${quoteValueForWarning(pattern)}; the base permission profile remains in effect. Use a plain drive path such as "C:\\..." instead.`,
     );
     return undefined;
   }
   if ((access === "read" || access === "write") && hasUnsupportedCodexFilesystemGlob(pattern)) {
     if (writeRestriction !== undefined) {
       logger?.warn(
-        `Codex CLI only supports deny access for non-trailing filesystem globs: pattern "${pattern}" will be emitted as "deny" because its write-side ${writeRestriction} restriction cannot be represented as read-only access. Use an exact path or trailing "/**" for read/write access.`,
+        `Codex CLI only supports deny access for non-trailing filesystem globs: pattern ${quoteValueForWarning(pattern)} will be emitted as "deny" because its write-side ${writeRestriction} restriction cannot be represented as read-only access. Use an exact path or trailing "/**" for read/write access.`,
       );
       return "deny";
     }
     logger?.warn(
-      `Skipping unsupported Codex CLI ${access} filesystem glob "${pattern}"; the base permission profile remains in effect. Use an exact path or trailing "/**" for read/write access.`,
+      `Skipping unsupported Codex CLI ${access} filesystem glob ${quoteValueForWarning(pattern)}; the base permission profile remains in effect. Use an exact path or trailing "/**" for read/write access.`,
     );
     return undefined;
   }
@@ -1450,7 +1460,7 @@ function computeCodexcliOverridePatch({
       continue;
     if (!allowed.has(key)) {
       logger?.warn(
-        `Codex CLI permission override key "${key}" is not managed and was skipped. "permissions"/"default_permissions" are owned by the canonical permission model and "mcp_servers" gating by the MCP feature.`,
+        `Codex CLI permission override key ${quoteValueForWarning(key)} is not managed and was skipped. "permissions"/"default_permissions" are owned by the canonical permission model and "mcp_servers" gating by the MCP feature.`,
       );
       continue;
     }
@@ -1459,7 +1469,7 @@ function computeCodexcliOverridePatch({
     if (key === "auto_review" && isRecord(value)) warnAboutRemovedAutoReviewKeys({ value, logger });
     if (key === "sandbox_mode" || key === "sandbox_workspace_write") {
       logger?.warn(
-        `Codex CLI permission override key "${key}" is deprecated. Codex prioritizes the legacy sandbox settings over permission profiles when both are present, so it disables the generated "${RULESYNC_PROFILE_NAME}" permissions profile. Use "base_permission_profile" and the shared "permission" block instead.`,
+        `Codex CLI permission override key ${quoteValueForWarning(key)} is deprecated. Codex prioritizes the legacy sandbox settings over permission profiles when both are present, so it disables the generated "${RULESYNC_PROFILE_NAME}" permissions profile. Use "base_permission_profile" and the shared "permission" block instead.`,
       );
     }
     const existingValue = existing[key];
@@ -1721,7 +1731,7 @@ function mergeFilesystemCategoryRules({
     if (readAction !== undefined && readAction !== "allow") {
       if (writeAction === "allow") {
         logger?.warn(
-          `Codex CLI cannot express "writable but not readable": pattern "${pattern}" has read: ${readAction} and a write-side allow. Emitting "deny".`,
+          `Codex CLI cannot express "writable but not readable": pattern ${quoteValueForWarning(pattern)} has read: ${readAction} and a write-side allow. Emitting "deny".`,
         );
       }
       merged.push({ pattern, access: "deny" });
@@ -1737,7 +1747,7 @@ function mergeFilesystemCategoryRules({
       // denied.
       if (writeRestriction === undefined) {
         logger?.warn(
-          `Codex CLI cannot express "writable but not readable": pattern "${pattern}" has a write-side allow but is covered by a broader read deny/ask rule. Emitting "deny".`,
+          `Codex CLI cannot express "writable but not readable": pattern ${quoteValueForWarning(pattern)} has a write-side allow but is covered by a broader read deny/ask rule. Emitting "deny".`,
         );
       }
       merged.push({ pattern, access: "deny" });
@@ -2060,7 +2070,7 @@ function toCodexPrefixRuleTokens({
   if (/^\*+(\s+\*+)*$/.test(normalized)) {
     warnWithFallback(
       logger,
-      `Skipping Codex CLI bash rule "${commandPattern}" (${action}): it matches every command, which a Codex prefix_rule cannot express, so no rule is written for it. Set codexcli.approval_policy to control how Codex approves commands in general.`,
+      `Skipping Codex CLI bash rule ${quoteValueForWarning(commandPattern)} (${action}): it matches every command, which a Codex prefix_rule cannot express, so no rule is written for it. Set codexcli.approval_policy to control how Codex approves commands in general.`,
     );
     return null;
   }
@@ -2075,7 +2085,7 @@ function toCodexPrefixRuleTokens({
   if (hasCommandGlob(rest)) {
     warnWithFallback(
       logger,
-      `Skipping Codex CLI bash rule "${commandPattern}" (${action}): Codex prefix_rule patterns are literal tokens, so only a trailing standalone "*" can be translated. The rule is dropped entirely — even a deny — and Codex does NOT enforce it. Rewrite it as literal words, optionally followed by " *".`,
+      `Skipping Codex CLI bash rule ${quoteValueForWarning(commandPattern)} (${action}): Codex prefix_rule patterns are literal tokens, so only a trailing standalone "*" can be translated. The rule is dropped entirely — even a deny — and Codex does NOT enforce it. Rewrite it as literal words, optionally followed by " *".`,
     );
     return null;
   }
