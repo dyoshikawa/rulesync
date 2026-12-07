@@ -126,6 +126,49 @@ describe("TraeSubagent", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("no description"));
     });
 
+    it("should build the placeholder description from the trae-section name", () => {
+      const logger = createMockLogger();
+      const subagent = TraeSubagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        rulesyncSubagent: createRulesyncSubagent({
+          targets: ["*"],
+          name: "code-reviewer",
+          trae: { name: "trae-reviewer" },
+        }),
+        logger,
+      }) as TraeSubagent;
+
+      expect(subagent.getFrontmatter()).toMatchObject({
+        name: "trae-reviewer",
+        description: "trae-reviewer subagent",
+      });
+    });
+
+    it("should ignore a trae section that is not a mapping, with a warning", () => {
+      const logger = createMockLogger();
+      const subagent = TraeSubagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        rulesyncSubagent: createRulesyncSubagent({
+          targets: ["*"],
+          name: "code-reviewer",
+          description: "Reviews code",
+          // Not a valid section, as a hand-written file might hold.
+          trae: "fast" as never,
+        }),
+        logger,
+      }) as TraeSubagent;
+
+      expect(subagent.getFrontmatter()).toEqual({
+        name: "code-reviewer",
+        description: "Reviews code",
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('has a "trae" section that is not a mapping'),
+      );
+    });
+
     it("should not warn for a valid 50-character name", () => {
       const logger = createMockLogger();
       const name = `a${"b".repeat(49)}`;

@@ -909,6 +909,34 @@ async function collectHermesProjectPluginNames({
  * Generate configuration files for AI tools.
  * @throws Error if generation fails
  */
+/**
+ * A sweep can also rewrite shared config to follow the files it removed
+ * (Hermes Agent's commands plugin switch, Goose's `slash_commands`). Those
+ * writes belong to the feature that swept, so they are counted and listed
+ * with its other writes — and therefore reach the mutation plan. A path the
+ * step already wrote is not counted twice, and a feature with no step result
+ * is ignored. Updates `resultsById` in place.
+ */
+export function mergeSweepWrittenPaths({
+  resultsById,
+  sweepWrittenPathsByFeature,
+}: {
+  resultsById: Map<GenerationStepId, FeatureGenerateResult>;
+  sweepWrittenPathsByFeature: ReadonlyMap<string, readonly string[]>;
+}): void {
+  for (const [feature, sweptPaths] of sweepWrittenPathsByFeature) {
+    const result = resultsById.get(feature as GenerationStepId);
+    if (!result) continue;
+    const newPaths = [...new Set(sweptPaths)].filter((path) => !result.paths.includes(path));
+    resultsById.set(feature as GenerationStepId, {
+      ...result,
+      count: result.count + newPaths.length,
+      paths: [...result.paths, ...newPaths],
+      hasDiff: result.hasDiff || newPaths.length > 0,
+    });
+  }
+}
+
 export async function generate(params: {
   config: Config;
   logger: Logger;
@@ -1021,21 +1049,10 @@ async function generateInWriteLandingScope(params: {
   // leaves on disk.
   await warnCopilotcliMcpShadowing({ config, logger, mcpResult: resultsById.get("mcp") });
 
-  // A sweep can also rewrite shared config to follow the files it removed
-  // (Hermes Agent's commands plugin switch, Goose's `slash_commands`). Those
-  // writes belong to the feature that swept, so they are counted and listed
-  // with its other writes — and therefore reach the mutation plan.
-  for (const [feature, sweptPaths] of sweepPlan.getSweepWrittenPathsByFeature()) {
-    const result = resultsById.get(feature as GenerationStepId);
-    if (!result) continue;
-    const newPaths = sweptPaths.filter((path) => !result.paths.includes(path));
-    resultsById.set(feature as GenerationStepId, {
-      ...result,
-      count: result.count + newPaths.length,
-      paths: [...result.paths, ...newPaths],
-      hasDiff: result.hasDiff || newPaths.length > 0,
-    });
-  }
+  mergeSweepWrittenPaths({
+    resultsById,
+    sweepWrittenPathsByFeature: sweepPlan.getSweepWrittenPathsByFeature(),
+  });
 
   const activationResult = await activateHermesProjectPlugins({
     pluginNames: await collectHermesProjectPluginNames({ config, resultsById }),
@@ -1091,8 +1108,10 @@ async function generateInWriteLandingScope(params: {
     commandsPaths: get("commands").paths,
     subagentsCount: get("subagents").count,
     subagentsPaths: get("subagents").paths,
-    skillsCount: skillsResult.count,
-    skillsPaths: skillsResult.paths,
+    // From the merged step result, not `skillsResult`, so a sweep's config
+    // rewrite under the skills feature is counted and listed as well.
+    skillsCount: get("skills").count,
+    skillsPaths: get("skills").paths,
     hooksCount: get("hooks").count,
     hooksPaths: get("hooks").paths,
     permissionsCount: get("permissions").count,
