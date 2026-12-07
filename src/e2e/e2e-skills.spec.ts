@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import { openbitfunGlobalSkillsDir } from "../constants/openbitfun-paths.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
@@ -134,7 +135,7 @@ const skillsGenerateTargets = [
     outputPath: join(".agents", "skills", "test-skill", "SKILL.md"),
   },
   {
-    target: "grokcli",
+    target: "grokbuild",
     outputPath: join(".grok", "skills", "test-skill", "SKILL.md"),
   },
   {
@@ -265,6 +266,7 @@ const skillsGenerateTargets = [
     target: "vibe",
     outputPath: join(".vibe", "skills", "test-skill", "SKILL.md"),
   },
+  { target: "maki", outputPath: join(".maki", "skills", "test-skill", "SKILL.md") },
   {
     target: "mimocode",
     outputPath: join(".mimocode", "skills", "test-skill", "SKILL.md"),
@@ -498,6 +500,7 @@ This is the test skill body content.
     { target: "qoder", orphanPath: join(".qoder", "skills", "orphan-skill", "SKILL.md") },
     { target: "xum", orphanPath: join(".xum", "skills", "orphan-skill", "SKILL.md") },
     { target: "jcode", orphanPath: join(".jcode", "skills", "orphan-skill", "SKILL.md") },
+    { target: "maki", orphanPath: join(".maki", "skills", "orphan-skill", "SKILL.md") },
     { target: "openbitfun", orphanPath: join(".openbitfun", "skills", "orphan-skill", "SKILL.md") },
     { target: "bb", orphanPath: join(".bb", "skills", "orphan-skill", "SKILL.md") },
     {
@@ -632,6 +635,7 @@ describe("E2E: skills (import)", () => {
     // GitLab Duo also reads the project-root `skills/`, imported but never written.
     { target: "gitlabduo", sourcePath: join("skills", "test-skill", "SKILL.md") },
     { target: "copilot", sourcePath: join(".github", "skills", "test-skill", "SKILL.md") },
+    { target: "maki", sourcePath: join(".maki", "skills", "test-skill", "SKILL.md") },
     { target: "mimocode", sourcePath: join(".mimocode", "skill", "test-skill", "SKILL.md") },
     { target: "omp", sourcePath: join(".omp", "skills", "test-skill", "SKILL.md") },
     { target: "gajaecode", sourcePath: join(".gjc", "skills", "test-skill", "SKILL.md") },
@@ -1360,6 +1364,10 @@ const skillsGlobalTargets = [
     outputPath: join(".trae", "skills", "test-skill", "SKILL.md"),
   },
   {
+    target: "maki",
+    outputPath: join(makiGlobalConfigDir(), "skills", "test-skill", "SKILL.md"),
+  },
+  {
     target: "mimocode",
     outputPath: join(".config", "mimocode", "skills", "test-skill", "SKILL.md"),
   },
@@ -1410,7 +1418,7 @@ const skillsGlobalTargets = [
     outputPath: join(".copilot", "skills", "test-skill", "SKILL.md"),
   },
   {
-    target: "grokcli",
+    target: "grokbuild",
     outputPath: join(".grok", "skills", "test-skill", "SKILL.md"),
   },
   {

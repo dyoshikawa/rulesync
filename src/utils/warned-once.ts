@@ -11,10 +11,17 @@ import { AsyncLocalStorage } from "node:async_hooks";
 type RunWarningState = {
   messages: Set<string>;
   carriedFilesIncomplete: boolean;
+  /**
+   * Once-per-scope warnings that {@link resetRunWarningState} keeps: one CLI
+   * command (or one MCP request) resolves its configuration before `generate`
+   * resets the run's warnings, so a warning about the configuration and the
+   * sources alike (a deprecated target alias) would otherwise print twice.
+   */
+  scopeMessages: Set<string>;
 };
 
 function createRunWarningState(): RunWarningState {
-  return { messages: new Set(), carriedFilesIncomplete: false };
+  return { messages: new Set(), carriedFilesIncomplete: false, scopeMessages: new Set() };
 }
 
 /**
@@ -51,6 +58,19 @@ export function claimWarnOnce(message: string): boolean {
 }
 
 /**
+ * Whether `message` has not been emitted yet in this scope; records it when it
+ * has not. Unlike {@link claimWarnOnce}, a run's reset does not forget it.
+ */
+export function claimWarnOncePerScope(message: string): boolean {
+  const { scopeMessages } = currentState();
+  if (scopeMessages.has(message)) {
+    return false;
+  }
+  scopeMessages.add(message);
+  return true;
+}
+
+/**
  * Record that this run could not read everything a directory carries -- a file
  * it could not open, a walk that hit one of its bounds, a subtree it was denied.
  *
@@ -82,6 +102,14 @@ export function resetRunWarningState(): void {
   const state = currentState();
   state.messages.clear();
   state.carriedFilesIncomplete = false;
+}
+
+/**
+ * Also forget the once-per-scope warnings. Only the test setup calls this:
+ * there the process-wide scope outlives every test.
+ */
+export function resetScopeWarningState(): void {
+  currentState().scopeMessages.clear();
 }
 
 /**

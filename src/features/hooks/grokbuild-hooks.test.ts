@@ -6,10 +6,10 @@ import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
-import { GrokcliHooks } from "./grokcli-hooks.js";
+import { GrokbuildHooks } from "./grokbuild-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
-describe("GrokcliHooks", () => {
+describe("GrokbuildHooks", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -34,7 +34,7 @@ describe("GrokcliHooks", () => {
 
   describe("getSettablePaths", () => {
     it("should return .grok/hooks and rulesync.json for project mode", () => {
-      const paths = GrokcliHooks.getSettablePaths();
+      const paths = GrokbuildHooks.getSettablePaths();
       expect(paths).toEqual({
         relativeDirPath: join(".grok", "hooks"),
         relativeFilePath: "rulesync.json",
@@ -42,7 +42,7 @@ describe("GrokcliHooks", () => {
     });
 
     it("should use the same relative layout for global mode", () => {
-      const paths = GrokcliHooks.getSettablePaths({ global: true });
+      const paths = GrokbuildHooks.getSettablePaths({ global: true });
       expect(paths).toEqual({
         relativeDirPath: join(".grok", "hooks"),
         relativeFilePath: "rulesync.json",
@@ -64,7 +64,7 @@ describe("GrokcliHooks", () => {
       };
       const rulesyncHooks = makeRulesyncHooks(config);
 
-      const grokHooks = await GrokcliHooks.fromRulesyncHooks({
+      const grokHooks = await GrokbuildHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks,
         validate: false,
@@ -105,7 +105,7 @@ describe("GrokcliHooks", () => {
       };
       const rulesyncHooks = makeRulesyncHooks(config);
 
-      const grokHooks = await GrokcliHooks.fromRulesyncHooks({
+      const grokHooks = await GrokbuildHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks,
         validate: false,
@@ -135,7 +135,7 @@ describe("GrokcliHooks", () => {
         },
       };
 
-      const grokHooks = await GrokcliHooks.fromRulesyncHooks({
+      const grokHooks = await GrokbuildHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks: makeRulesyncHooks(config),
         validate: false,
@@ -165,7 +165,7 @@ describe("GrokcliHooks", () => {
         },
       };
 
-      const grokHooks = await GrokcliHooks.fromRulesyncHooks({
+      const grokHooks = await GrokbuildHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks: makeRulesyncHooks(config),
         validate: false,
@@ -197,7 +197,7 @@ describe("GrokcliHooks", () => {
       };
       const rulesyncHooks = makeRulesyncHooks(config);
 
-      const grokHooks = await GrokcliHooks.fromRulesyncHooks({
+      const grokHooks = await GrokbuildHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks,
         validate: false,
@@ -207,13 +207,13 @@ describe("GrokcliHooks", () => {
       expect(Object.keys(parsed.hooks)).toEqual(["PreToolUse"]);
     });
 
-    it("should merge config.grokcli.hooks on top of shared hooks", async () => {
+    it("should merge config.grokbuild.hooks on top of shared hooks", async () => {
       const config = {
         version: 1,
         hooks: {
           preToolUse: [{ command: "shared.sh" }],
         },
-        grokcli: {
+        grokbuild: {
           hooks: {
             preToolUse: [{ command: "override.sh" }],
             stop: [{ command: "override-stop.sh" }],
@@ -222,7 +222,7 @@ describe("GrokcliHooks", () => {
       };
       const rulesyncHooks = makeRulesyncHooks(config);
 
-      const grokHooks = await GrokcliHooks.fromRulesyncHooks({
+      const grokHooks = await GrokbuildHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks,
         validate: false,
@@ -251,13 +251,13 @@ describe("GrokcliHooks", () => {
         }),
       );
 
-      const grokHooks = await GrokcliHooks.fromFile({ outputRoot: testDir });
+      const grokHooks = await GrokbuildHooks.fromFile({ outputRoot: testDir });
       const parsed = JSON.parse(grokHooks.getFileContent());
       expect(parsed.hooks.PreToolUse).toBeDefined();
     });
 
     it("should fall back to an empty hooks object when the file is missing", async () => {
-      const grokHooks = await GrokcliHooks.fromFile({ outputRoot: testDir });
+      const grokHooks = await GrokbuildHooks.fromFile({ outputRoot: testDir });
       expect(JSON.parse(grokHooks.getFileContent())).toEqual({ hooks: {} });
     });
   });
@@ -270,7 +270,7 @@ describe("GrokcliHooks", () => {
           Stop: [{ hooks: [{ type: "command", command: "stop.sh" }] }],
         },
       });
-      const grokHooks = new GrokcliHooks({
+      const grokHooks = new GrokbuildHooks({
         outputRoot: testDir,
         relativeDirPath: join(".grok", "hooks"),
         relativeFilePath: "rulesync.json",
@@ -309,7 +309,7 @@ describe("GrokcliHooks", () => {
       };
       const rulesyncHooks = makeRulesyncHooks(config);
 
-      const grokHooks = await GrokcliHooks.fromRulesyncHooks({
+      const grokHooks = await GrokbuildHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks,
         validate: false,
@@ -320,7 +320,7 @@ describe("GrokcliHooks", () => {
     });
 
     it("should throw on invalid JSON content", () => {
-      const grokHooks = new GrokcliHooks({
+      const grokHooks = new GrokbuildHooks({
         outputRoot: testDir,
         relativeDirPath: join(".grok", "hooks"),
         relativeFilePath: "rulesync.json",
@@ -334,7 +334,7 @@ describe("GrokcliHooks", () => {
 
   describe("forDeletion", () => {
     it("should produce an empty hooks object", () => {
-      const grokHooks = GrokcliHooks.forDeletion({
+      const grokHooks = GrokbuildHooks.forDeletion({
         outputRoot: testDir,
         relativeDirPath: join(".grok", "hooks"),
         relativeFilePath: "rulesync.json",
@@ -344,7 +344,7 @@ describe("GrokcliHooks", () => {
   });
 });
 
-describe("GrokcliHooks handler types", () => {
+describe("GrokbuildHooks handler types", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -361,7 +361,7 @@ describe("GrokcliHooks handler types", () => {
   it("writes an http hook alongside a command one, and drops a type Grok has no handler for", async () => {
     // Grok's HookHandlerType is `command | http`; the adapter used to declare
     // only `command` on the stale premise that the converter could not do more.
-    const hooks = await GrokcliHooks.fromRulesyncHooks({
+    const hooks = await GrokbuildHooks.fromRulesyncHooks({
       outputRoot: testDir,
       rulesyncHooks: new RulesyncHooks({
         relativeDirPath: ".rulesync",
@@ -387,7 +387,7 @@ describe("GrokcliHooks handler types", () => {
   });
 });
 
-describe("GrokcliHooks per-handler env", () => {
+describe("GrokbuildHooks per-handler env", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -402,7 +402,7 @@ describe("GrokcliHooks per-handler env", () => {
   });
 
   const fromCanonical = (config: unknown) =>
-    GrokcliHooks.fromRulesyncHooks({
+    GrokbuildHooks.fromRulesyncHooks({
       outputRoot: testDir,
       rulesyncHooks: new RulesyncHooks({
         outputRoot: testDir,
@@ -414,7 +414,7 @@ describe("GrokcliHooks per-handler env", () => {
     });
 
   const fromToolFile = (config: unknown) =>
-    new GrokcliHooks({
+    new GrokbuildHooks({
       outputRoot: testDir,
       relativeDirPath: join(".grok", "hooks"),
       relativeFilePath: "rulesync.json",
@@ -445,7 +445,7 @@ describe("GrokcliHooks per-handler env", () => {
   });
 
   // The canonical schema already rejects most of these, so this guard is what
-  // protects the looser paths into a definition: the `grokcli.hooks` override
+  // protects the looser paths into a definition: the `grokbuild.hooks` override
   // block and a hook read out of an existing tool file.
   it("refuses an env entry that is not a clean string pair", async () => {
     const hooks = await fromCanonical({
@@ -548,7 +548,7 @@ describe("GrokcliHooks per-handler env", () => {
   });
 });
 
-describe("GrokcliHooks args and if (issue #2498)", () => {
+describe("GrokbuildHooks args and if (issue #2498)", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -563,7 +563,7 @@ describe("GrokcliHooks args and if (issue #2498)", () => {
   });
 
   const fromCanonical = (config: unknown, logger = createMockLogger()) =>
-    GrokcliHooks.fromRulesyncHooks({
+    GrokbuildHooks.fromRulesyncHooks({
       outputRoot: testDir,
       rulesyncHooks: new RulesyncHooks({
         outputRoot: testDir,
@@ -576,7 +576,7 @@ describe("GrokcliHooks args and if (issue #2498)", () => {
     });
 
   const fromToolFile = (config: unknown) =>
-    new GrokcliHooks({
+    new GrokbuildHooks({
       outputRoot: testDir,
       relativeDirPath: join(".grok", "hooks"),
       relativeFilePath: "rulesync.json",
@@ -679,7 +679,7 @@ describe("GrokcliHooks args and if (issue #2498)", () => {
   });
 });
 
-describe("GrokcliHooks failClosed (issue #2498)", () => {
+describe("GrokbuildHooks failClosed (issue #2498)", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -694,7 +694,7 @@ describe("GrokcliHooks failClosed (issue #2498)", () => {
   });
 
   const fromCanonical = (config: unknown, logger = createMockLogger()) =>
-    GrokcliHooks.fromRulesyncHooks({
+    GrokbuildHooks.fromRulesyncHooks({
       outputRoot: testDir,
       rulesyncHooks: new RulesyncHooks({
         outputRoot: testDir,
@@ -707,7 +707,7 @@ describe("GrokcliHooks failClosed (issue #2498)", () => {
     });
 
   const fromToolFile = (config: unknown) =>
-    new GrokcliHooks({
+    new GrokbuildHooks({
       outputRoot: testDir,
       relativeDirPath: join(".grok", "hooks"),
       relativeFilePath: "rulesync.json",

@@ -6,6 +6,7 @@ import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.j
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { fileExists, readFileContent, writeFileContent } from "../utils/file.js";
 import { getHermesagentGlobalDir } from "../utils/hermesagent.js";
+import { loadYaml } from "../utils/yaml.js";
 import {
   assertGenerateMatrixCoversTargets,
   runGenerate,
@@ -47,6 +48,16 @@ const checksGenerateTargets = [
     // Kilo Code Reviews reads one plain-Markdown guidance file at the root.
     target: "kilo",
     outputPath: "REVIEW.md",
+  },
+  {
+    // Kiro reviewer reads one YAML file of enforced rules at the root; both
+    // Kiro targets write it.
+    target: "kiro-cli",
+    outputPath: "REVIEW_RULES.yaml",
+  },
+  {
+    target: "kiro-ide",
+    outputPath: "REVIEW_RULES.yaml",
   },
   {
     // Qwen Code's `/review` reads one plain-Markdown project rules file.
@@ -132,6 +143,15 @@ Look for injection vulnerabilities.
         expect(generatedContent).toContain("name: security");
         expect(generatedContent).toContain("Look for injection vulnerabilities.");
         expect(generatedContent).not.toContain("severity");
+        return;
+      }
+      if (target === "kiro-cli" || target === "kiro-ide") {
+        // One custom rule per check; `severity: high` makes it blocking.
+        expect(loadYaml(generatedContent)).toEqual({
+          "custom-rules": [
+            { id: "security", rule: "Look for injection vulnerabilities.", blocking: true },
+          ],
+        });
         return;
       }
       if (target === "takt") {
@@ -226,6 +246,24 @@ Look for injection vulnerabilities.
     );
     expect(importedContent).toContain("name: Ruby Style Guide");
     expect(importedContent).toContain("Use Ruby style.");
+  });
+
+  it("should round-trip kiro-cli checks through import", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, "REVIEW_RULES.yaml"),
+      "custom-rules:\n  - id: no-sql-concat\n    rule: Build SQL with parameters.\n    blocking: true\n    file-patterns: ['src/**/*.ts']\n",
+    );
+
+    await runImport({ target: "kiro-cli", features: "checks" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "no-sql-concat.md"),
+    );
+    expect(importedContent).toContain("id: no-sql-concat");
+    expect(importedContent).toContain("blocking: true");
+    expect(importedContent).toContain("Build SQL with parameters.");
   });
 
   it("should round-trip factorydroid checks through import", async () => {

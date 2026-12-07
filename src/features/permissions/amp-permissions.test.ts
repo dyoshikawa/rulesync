@@ -6,6 +6,7 @@ import {
   RULESYNC_PERMISSIONS_FILE_NAME,
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { AmpPermissions } from "./amp-permissions.js";
@@ -412,6 +413,7 @@ describe("AmpPermissions", () => {
       const instance = await AmpPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions,
+        global: true,
       });
       const json = JSON.parse(instance.getFileContent());
 
@@ -428,6 +430,63 @@ describe("AmpPermissions", () => {
         { tool: "bash", action: "allow", matches: { cmd: "git *" } },
         { tool: "Bash", action: "delegate", to: "approve.sh", matches: { path: "/etc/**" } },
       ]);
+    });
+
+    it("does not write amp.dangerouslyAllowAll or amp.mcpPermissions in project mode and warns", async () => {
+      // Amp ignores both keys in workspace settings
+      // (https://ampcode.com/docs/cli/settings), so a project-level value
+      // would silently have no effect. A hand-written value is left untouched.
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.mcpPermissions": [{ matches: { url: "https://x" }, action: "reject" }],
+        }),
+      );
+      const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
+        permission: { bash: { "git *": "allow" } },
+        amp: {
+          dangerouslyAllowAll: true,
+          guardedFiles: { allowlist: ["docs/**"] },
+          mcpPermissions: [{ matches: { command: "playwright" }, action: "allow" }],
+        },
+      });
+      const logger = createMockLogger();
+
+      const instance = await AmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions,
+        logger,
+      });
+      const json = JSON.parse(instance.getFileContent());
+
+      expect(json["amp.dangerouslyAllowAll"]).toBeUndefined();
+      expect(json["amp.mcpPermissions"]).toEqual([
+        { matches: { url: "https://x" }, action: "reject" },
+      ]);
+      expect(json["amp.guardedFiles.allowlist"]).toEqual(["docs/**"]);
+      expect(json["amp.permissions"]).toEqual([
+        { tool: "bash", action: "allow", matches: { cmd: "git *" } },
+      ]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = logger.warn.mock.calls[0]?.[0];
+      expect(message).toContain('"amp.dangerouslyAllowAll" and "amp.mcpPermissions"');
+      expect(message).toContain("--global");
+    });
+
+    it("does not warn in project mode when neither user-only key is authored", async () => {
+      const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
+        permission: { bash: { "git *": "allow" } },
+        amp: { guardedFiles: { allowlist: ["docs/**"] } },
+      });
+      const logger = createMockLogger();
+
+      await AmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions,
+        logger,
+      });
+
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("orders an authored reject before a generated catch-all allow on the same tool (fail-closed)", async () => {

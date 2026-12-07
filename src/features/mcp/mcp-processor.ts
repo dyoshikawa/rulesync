@@ -41,13 +41,14 @@ import { FirebenderMcp } from "./firebender-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
 import { GooseMcp } from "./goose-mcp.js";
-import { GrokcliMcp } from "./grokcli-mcp.js";
+import { GrokbuildMcp } from "./grokbuild-mcp.js";
 import { HermesagentMcp } from "./hermesagent-mcp.js";
 import { JcodeMcp } from "./jcode-mcp.js";
 import { JunieMcp } from "./junie-mcp.js";
 import { KiloMcp } from "./kilo-mcp.js";
 import { KimiCodeMcp } from "./kimi-code-mcp.js";
 import { KiroMcp } from "./kiro-mcp.js";
+import { MakiMcp } from "./maki-mcp.js";
 import { MimocodeMcp } from "./mimocode-mcp.js";
 import { MusecodeMcp } from "./musecode-mcp.js";
 import { OmpMcp } from "./omp-mcp.js";
@@ -562,16 +563,16 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
       // Grok Build stores MCP servers in `.grok/config.toml` (project) and
       // `~/.grok/config.toml` (global) as `[mcp_servers.<name>]` tables.
       // `disabledTools` maps onto the user-config-only top-level
-      // `[disabled_mcp_tools]` table, so `GrokcliMcp` writes it in global
+      // `[disabled_mcp_tools]` table, so `GrokbuildMcp` writes it in global
       // mode and warns and drops it in project mode. There is no per-server
       // tool allowlist, so `enabledTools` stays unsupported.
       // https://docs.x.ai/build/overview
-      class: GrokcliMcp,
+      class: GrokbuildMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
@@ -706,6 +707,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     "junie",
     {
       class: JunieMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "maki",
+    {
+      // `[mcp.<name>]` tables of `.maki/mcp.toml` (project) and
+      // `~/.config/maki/mcp.toml` (user). There is no per-server tool allow or
+      // deny list in this file (tool rules live in permissions.toml).
+      // https://maki.sh/docs/mcp/
+      class: MakiMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
@@ -1282,6 +1299,7 @@ export class McpProcessor extends FeatureProcessor {
   }
   private readonly getFactory: GetFactory;
   private readonly featureOptions?: FeatureOptions;
+  private readonly preserveUnownedMcpServers: boolean;
 
   constructor({
     outputRoot = process.cwd(),
@@ -1292,6 +1310,7 @@ export class McpProcessor extends FeatureProcessor {
     dryRun = false,
     logger,
     featureOptions,
+    preserveUnownedMcpServers = false,
   }: {
     outputRoot?: string;
     inputRoots?: readonly [string, ...string[]] | readonly string[];
@@ -1301,6 +1320,7 @@ export class McpProcessor extends FeatureProcessor {
     dryRun?: boolean;
     logger: Logger;
     featureOptions?: FeatureOptions;
+    preserveUnownedMcpServers?: boolean;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
     const result = McpProcessorToolTargetSchema.safeParse(toolTarget);
@@ -1313,6 +1333,7 @@ export class McpProcessor extends FeatureProcessor {
     this.global = global;
     this.getFactory = getFactory;
     this.featureOptions = featureOptions;
+    this.preserveUnownedMcpServers = preserveUnownedMcpServers;
   }
 
   /**
@@ -1420,6 +1441,7 @@ export class McpProcessor extends FeatureProcessor {
       global: this.global,
       logger: this.logger,
       featureOptions: this.featureOptions,
+      preserveUnowned: this.preserveUnownedMcpServers,
     });
 
     // The unfiltered source: an auxiliary file reads the target's own override

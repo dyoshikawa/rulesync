@@ -444,6 +444,45 @@ describe("RulesProcessor", () => {
       expect(rootRule?.getFileContent()).not.toContain("Personal overrides");
     });
 
+    describe("getAppendedLocalRootBody", () => {
+      const rules = ({ withLocalRoot }: { withLocalRoot: boolean }) => [
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "root.md",
+          frontmatter: { targets: ["*"], root: true },
+          body: "Shared team instructions",
+        }),
+        ...(withLocalRoot
+          ? [
+              new RulesyncRule({
+                outputRoot: testDir,
+                relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+                relativeFilePath: "local.md",
+                frontmatter: { targets: ["*"], localRoot: true },
+                body: "Personal overrides",
+              }),
+            ]
+          : []),
+      ];
+
+      it("should return the localRoot body appended to the root file", async () => {
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "pi" });
+        await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: true }));
+        expect(processor.getAppendedLocalRootBody()).toBe("Personal overrides");
+
+        // Reset on the next conversion.
+        await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: false }));
+        expect(processor.getAppendedLocalRootBody()).toBeUndefined();
+      });
+
+      it("should return undefined when the localRoot body goes to its own local file", async () => {
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "crush" });
+        await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: true }));
+        expect(processor.getAppendedLocalRootBody()).toBeUndefined();
+      });
+    });
+
     it("should emit a localRoot rule to REASONIX.local.md for reasonix", async () => {
       const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "reasonix" });
 
@@ -2966,13 +3005,14 @@ Content that would fail parsing`;
         "jcode",
         "goose",
         "gitlabduo",
-        "grokcli",
+        "grokbuild",
         "junie",
         "kilo",
         "kimi-code",
         "kiro",
         "kiro-cli",
         "kiro-ide",
+        "maki",
         "mimocode",
         "gajaecode",
         "omp",
@@ -3045,7 +3085,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("kilo");
       expect(globalTargets).toContain("kimi-code");
       expect(globalTargets).toContain("goose");
-      expect(globalTargets).toContain("grokcli");
+      expect(globalTargets).toContain("grokbuild");
       expect(globalTargets).toContain("gitlabduo");
       expect(globalTargets).toContain("mimocode");
       expect(globalTargets).toContain("opencode");
@@ -3073,7 +3113,8 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("jcode");
       expect(globalTargets).toContain("gajaecode");
       expect(globalTargets).toContain("deepcode");
-      expect(globalTargets.length).toBe(57);
+      expect(globalTargets).toContain("maki");
+      expect(globalTargets.length).toBe(58);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
@@ -5711,6 +5752,41 @@ targets: ["opencode", "agentsmd"]
       expect(await loadNames({ include: [] })).toEqual([]);
     });
 
+    describe("didIncludeNarrowSelection", () => {
+      const narrows = async (featureOptions: Record<string, unknown> | undefined) => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "codexcli",
+          featureOptions,
+        });
+        await processor.loadRulesyncFiles();
+        return processor.didIncludeNarrowSelection();
+      };
+
+      beforeEach(async () => {
+        // A rule for another tool only, which codexcli never receives.
+        await writeRule("claude-only.md", { targets: ["claudecode"] });
+      });
+
+      it("should be false without include or for the wildcard", async () => {
+        expect(await narrows(undefined)).toBe(false);
+        expect(await narrows({ include: ["*"] })).toBe(false);
+      });
+
+      it("should ignore rules whose targets frontmatter excludes the tool", async () => {
+        expect(
+          await narrows({
+            include: ["overview", "git-safety", "ui", "frontend/react", "curated-voice"],
+          }),
+        ).toBe(false);
+      });
+
+      it("should be true when include leaves out a rule the tool would receive", async () => {
+        expect(await narrows({ include: ["overview"] })).toBe(true);
+      });
+    });
+
     it("should throw on a name that matches no rule", async () => {
       await expect(loadNames({ include: ["git-safety", "renamed-rule"] })).rejects.toThrow(
         /Unknown rule name in the `include` rules option of target 'claudecode': "renamed-rule"/,
@@ -6384,9 +6460,10 @@ targets: ["factorydroid"]
         "jcode",
         "goose",
         "gitlabduo",
-        // `grokcli` left this list when it gained `.grok/rules/`.
+        // `grokbuild` left this list when it gained `.grok/rules/`.
         "junie",
         "kimi-code",
+        "maki",
         "openclaw",
         "pi",
         "pool",
@@ -7445,6 +7522,50 @@ describe("RulesProcessor with preserveUnmanagedContent", () => {
     expect(await sweep(true)).toBe(0);
     expect(await sweep(false)).toBe(0);
     expect(await readFileContent(agentsMd)).toBe(rest);
+  });
+
+  it("keeps a leading frontmatter above the fence stable across generate and --delete runs", async () => {
+    // The generated AGENTS.md body has no frontmatter, so a block above the
+    // fence cannot be told apart from one written by hand and is kept.
+    const agentsMd = join(testDir, "AGENTS.md");
+    const frontmatter = "---\ndescription: old\n---\n";
+    await writeFileContent(
+      agentsMd,
+      `${frontmatter}<!-- Generated by Rulesync -->\n# Old\n<!-- End of Rulesync -->\n`,
+    );
+    const generate = async () => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+        preserveUnmanagedContent: true,
+      });
+      return processor.writeAiFiles(await processor.convertRulesyncFilesToToolFiles(rules()));
+    };
+    expect((await generate()).paths).toContain("AGENTS.md");
+    const generated = await readFileContent(agentsMd);
+    expect(generated.startsWith(`${frontmatter}<!-- Generated by Rulesync -->\n`)).toBe(true);
+    expect(generated).toContain("# Generated rules");
+    expect(generated).not.toContain("# Old");
+    expect((await generate()).count).toBe(0);
+    expect(await readFileContent(agentsMd)).toBe(generated);
+
+    const sweep = async () => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+        preserveUnmanagedContent: true,
+      });
+      const existing = (await processor.loadToolFiles({ forDeletion: true })).filter(
+        (file) => file.getFilePath() === agentsMd,
+      );
+      return processor.removeOrphanAiFiles(existing, []);
+    };
+    expect(await sweep()).toBe(1);
+    expect(await readFileContent(agentsMd)).toBe(frontmatter);
+    expect(await sweep()).toBe(0);
+    expect(await readFileContent(agentsMd)).toBe(frontmatter);
   });
 
   it("deletes a per-rule file that contains the markers as a whole", async () => {

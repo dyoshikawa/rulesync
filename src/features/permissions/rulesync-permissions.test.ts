@@ -1238,3 +1238,17 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     expect(twice).toEqual(once);
   });
 });
+
+describe("RulesyncPermissions deprecated target aliases", () => {
+  it("reads a grokcli override as the grokbuild override", () => {
+    const instance = makeInstance({
+      permission: { bash: { "git *": "allow" } },
+      grokcli: { permission: { bash: { "rm *": "deny" } } },
+    });
+
+    expect(instance.getJson()).toEqual({
+      permission: { bash: { "git *": "allow" } },
+      grokbuild: { permission: { bash: { "rm *": "deny" } } },
+    });
+  });
+});

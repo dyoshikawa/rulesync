@@ -128,6 +128,19 @@ describe("RulesyncSubagent", () => {
         body: "Test body content",
       });
 
+      // A deprecated `grokcli:` section is read as the `grokbuild:` section.
+      const aliasSubagent = new RulesyncSubagent({
+        outputRoot: ".",
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: "alias.md",
+        frontmatter: { ...frontmatter, grokcli: { permission_mode: "plan" } },
+        body: "Alias body",
+      });
+      expect(aliasSubagent.getFrontmatter()).toMatchObject({
+        grokbuild: { permission_mode: "plan" },
+      });
+      expect(aliasSubagent.getFrontmatter()).not.toHaveProperty("grokcli");
+
       expect(subagent).toBeInstanceOf(RulesyncSubagent);
       expect(subagent.getFrontmatter()).toEqual(frontmatter);
       expect(subagent.getBody()).toBe("Test body content");

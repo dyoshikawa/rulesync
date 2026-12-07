@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import * as smolToml from "smol-toml";
 
-import { GROKCLI_DIR, GROKCLI_MCP_FILE_NAME } from "../../constants/grokcli-paths.js";
+import { GROKBUILD_DIR, GROKBUILD_MCP_FILE_NAME } from "../../constants/grokbuild-paths.js";
 import { McpServers } from "../../types/mcp.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
@@ -163,11 +163,11 @@ function warnProjectDisabledTools(mcpServers: McpServers, logger: Logger | undef
   if (serverNames.length === 0) return;
   warnWithFallback(
     logger,
-    `grokcli reads per-server \`disabledTools\` only from the user ~/.grok/config.toml ([disabled_mcp_tools]); dropping it from ${serverNames.join(", ")} in project mode. Generate with --global to apply it.`,
+    `grokbuild reads per-server \`disabledTools\` only from the user ~/.grok/config.toml ([disabled_mcp_tools]); dropping it from ${serverNames.join(", ")} in project mode. Generate with --global to apply it.`,
   );
 }
 
-export class GrokcliMcp extends ToolMcp {
+export class GrokbuildMcp extends ToolMcp {
   private readonly toml: smolToml.TomlTable;
 
   constructor({ ...rest }: ToolMcpParams) {
@@ -195,8 +195,8 @@ export class GrokcliMcp extends ToolMcp {
     // same relative path; the difference is resolved by the outputRoot passed to
     // the processor.
     return {
-      relativeDirPath: GROKCLI_DIR,
-      relativeFilePath: GROKCLI_MCP_FILE_NAME,
+      relativeDirPath: GROKBUILD_DIR,
+      relativeFilePath: GROKBUILD_MCP_FILE_NAME,
     };
   }
 
@@ -211,14 +211,14 @@ export class GrokcliMcp extends ToolMcp {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
-  }: ToolMcpFromFileParams): Promise<GrokcliMcp> {
+  }: ToolMcpFromFileParams): Promise<GrokbuildMcp> {
     const paths = this.getSettablePaths({ global });
     const fileContent =
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? smolToml.stringify({});
 
-    return new GrokcliMcp({
+    return new GrokbuildMcp({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -234,7 +234,7 @@ export class GrokcliMcp extends ToolMcp {
     validate = true,
     global = false,
     logger,
-  }: ToolMcpFromRulesyncMcpParams): Promise<GrokcliMcp> {
+  }: ToolMcpFromRulesyncMcpParams): Promise<GrokbuildMcp> {
     const paths = this.getSettablePaths({ global });
 
     const configTomlFilePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
@@ -252,12 +252,12 @@ export class GrokcliMcp extends ToolMcp {
       if (!Object.hasOwn(filteredMcpServers, name)) {
         warnWithFallback(
           logger,
-          `MCP server "${name}" had no non-empty configuration and was dropped from the grok CLI config`,
+          `MCP server "${name}" had no non-empty configuration and was dropped from the Grok Build config`,
         );
       }
     }
 
-    return new GrokcliMcp({
+    return new GrokbuildMcp({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -351,8 +351,8 @@ export class GrokcliMcp extends ToolMcp {
     outputRoot = process.cwd(),
     relativeDirPath,
     relativeFilePath,
-  }: ToolMcpForDeletionParams): GrokcliMcp {
-    return new GrokcliMcp({
+  }: ToolMcpForDeletionParams): GrokbuildMcp {
+    return new GrokbuildMcp({
       outputRoot,
       relativeDirPath,
       relativeFilePath,

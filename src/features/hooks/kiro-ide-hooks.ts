@@ -66,6 +66,15 @@ type KiroIdeHookEntry = z.infer<typeof KiroIdeHookEntrySchema>;
 const KIRO_COMMAND_ONLY_TRIGGERS: ReadonlySet<string> = new Set(["PermissionRequest"]);
 
 /**
+ * Triggers only Kiro CLI V3 runs: the kiro.dev availability table marks
+ * `SessionEnd` and `SubagentStop` unsupported in the IDE. They stay in the
+ * shared file (see {@link KIRO_IDE_HOOK_EVENTS}), so the `kiro-ide` target
+ * warns instead of skipping them.
+ * @see https://kiro.dev/docs/hooks/types/
+ */
+const KIRO_CLI_ONLY_TRIGGERS: ReadonlySet<string> = new Set(["SessionEnd", "SubagentStop"]);
+
+/**
  * Whether an imported entry is an `agent` action on a command-only trigger
  * (Kiro also accepts the camelCase `permissionRequest` spelling). Kiro never
  * runs such a hook, so importing it would hand other targets an LLM
@@ -307,6 +316,14 @@ export class KiroIdeHooks extends ToolHooks {
     };
   }
 
+  /**
+   * Whether generating this target warns about {@link KIRO_CLI_ONLY_TRIGGERS}.
+   * The `kiro-cli` subclass turns it off, since the CLI runs them.
+   */
+  protected static warnsAboutCliOnlyTriggers(): boolean {
+    return true;
+  }
+
   protected static override getMissingFileContent(): string {
     return JSON.stringify({ version: "v1", hooks: [] }, null, 2);
   }
@@ -335,6 +352,22 @@ export class KiroIdeHooks extends ToolHooks {
     }
 
     const hooks = canonicalToKiroIdeHooks(config, logger);
+    if (this.warnsAboutCliOnlyTriggers()) {
+      const cliOnlyTriggers = [
+        ...new Set(
+          hooks
+            .map((entry) => entry.trigger)
+            .filter((trigger) => trigger !== undefined && KIRO_CLI_ONLY_TRIGGERS.has(trigger)),
+        ),
+      ];
+      if (cliOnlyTriggers.length > 0) {
+        logger?.warn(
+          `Kiro IDE does not run the CLI-only ${cliOnlyTriggers.map((trigger) => `"${trigger}"`).join(", ")} ` +
+            `trigger(s). They are still written to ${join(paths.relativeDirPath, paths.relativeFilePath)}, ` +
+            "which the kiro-cli target shares, and only Kiro CLI V3 runs them.",
+        );
+      }
+    }
     const fileContent = JSON.stringify({ version: "v1", hooks }, null, 2);
     return new this({
       outputRoot,

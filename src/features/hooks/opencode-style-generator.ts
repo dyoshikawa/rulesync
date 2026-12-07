@@ -136,7 +136,9 @@ export const BLOCKING_HOOKS: ReadonlySet<string> = new Set(
  * Shell echoed them; a `preToolUse` command's are read, 1 MiB each kept (more
  * stdout denies; on the Bun Shell fallback the whole output is buffered before
  * that check), and a `sessionStart` command's stdout is read the same way while
- * its stderr goes to the host's (after the command, on Bun Shell). Output
+ * its stderr goes to the host's (after the command, on Bun Shell); an OpenCode
+ * 2.x `postToolUse` command is the other way round, its stderr read and its
+ * stdout going to the host's. Output
  * pipes a background process keeps open are read for 1 s after the command
  * exits; what arrived by then is kept, and the reads are then cancelled, as
  * they are at a timeout. The OpenCode 1.x-style `event` hooks (`inProcess`)
@@ -286,28 +288,37 @@ function buildRunHelperLinesFor(cwdExpression: string): string[] {
     "  if (inProcess || !(await __rulesyncCanExec)) {",
     `    const run = Bun.$\`echo \${input} | \${{ raw: command }}\`.cwd(${cwdExpression}).nothrow();`,
     "    // A sessionStart command's stderr reaches the host when it ends, even after its timeout.",
-    "    const finished = echo === true ? run : run.quiet().then((done) => (echo && process.stderr.write(done.stderr), done));",
+    '    // A postToolUse command\'s (`echo: "stdout"`) stdout and stderr reach it when it ends, too.',
+    "    const finished = echo === true ? run : run.quiet().then((done) => {",
+    '      if (echo === "stdout") process.stdout.write(done.stdout);',
+    "      if (echo) process.stderr.write(done.stderr);",
+    "      return done;",
+    "    });",
     "    const result = await Promise.race([finished, timeout()]).finally(() => clearTimeout(timer));",
     "    if (!result || echo === true) return result && { exitCode: result.exitCode };",
     "    const { exitCode, stdout, stderr } = result;",
     "    return { exitCode, stdout: stdout.toString(), stderr: stderr.toString(), overflow: stdout.length > 1048576 };",
     "  }",
-    "  // An ordinary command writes to the host's stdout and stderr; a preToolUse one is read, and",
-    '  // a sessionStart one (`echo: "stderr"`) has its stdout read.',
-    `  const proc = ${spawn('"export BUN_BE_BUN=\\n" + command', 'new TextEncoder().encode(input + "\\n")', 'echo === true ? "inherit" : "pipe"', 'echo ? "inherit" : "pipe"')};`,
-    "  const stdout = echo === true ? undefined : __rulesyncRead(proc.stdout);",
-    "  const stderr = echo ? undefined : __rulesyncRead(proc.stderr);",
+    "  // An ordinary command writes to the host's stdout and stderr; a preToolUse one is read,",
+    '  // a sessionStart one (`echo: "stderr"`) has its stdout read, and a postToolUse one',
+    '  // (`echo: "stdout"`) its stderr.',
+    `  const proc = ${spawn('"export BUN_BE_BUN=\\n" + command', 'new TextEncoder().encode(input + "\\n")', 'echo === true || echo === "stdout" ? "inherit" : "pipe"', 'echo === true || echo === "stderr" ? "inherit" : "pipe"')};`,
+    '  const stdout = echo === true || echo === "stdout" ? undefined : __rulesyncRead(proc.stdout);',
+    '  const stderr = echo === true || echo === "stderr" ? undefined : __rulesyncRead(proc.stderr);',
     "  const exitCode = await Promise.race([proc.exited, timeout()]).finally(() => clearTimeout(timer));",
     "  if (exitCode === null) {",
     "    stdout?.stop(), stderr?.stop();",
+    "    // A postToolUse command's stderr is read, so what it wrote before the timeout reaches the host here.",
+    '    if (echo === "stdout") process.stderr.write(stderr.text());',
     '    if (process.platform === "win32") __rulesyncKillWindowsTree(proc);',
     "    else __rulesyncKillTree(proc);",
     "    return null;",
     "  }",
     "  if (echo === true) return { exitCode };",
-    "  await Promise.race([Promise.all([stdout.done, stderr?.done]), Bun.sleep(1000)]);",
-    "  stdout.stop(), stderr?.stop();",
-    '  return { exitCode, stdout: stdout.text(), stderr: stderr?.text() ?? "", overflow: stdout.overflow() };',
+    "  await Promise.race([Promise.all([stdout?.done, stderr?.done]), Bun.sleep(1000)]);",
+    "  stdout?.stop(), stderr?.stop();",
+    '  if (echo === "stdout") process.stderr.write(stderr.text());',
+    '  return { exitCode, stdout: stdout?.text() ?? "", stderr: stderr?.text() ?? "", overflow: stdout?.overflow() ?? false };',
     "};",
     "const __rulesyncRunHook = async ({ label, command, input, blocking, seconds, inProcess = false, context = false }) => {",
     "  let result;",

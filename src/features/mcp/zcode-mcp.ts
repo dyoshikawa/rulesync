@@ -62,6 +62,14 @@ const ZCODE_OAUTH_FLOWS: Readonly<
 const ZCODE_PROTOCOL_VERSIONS: ReadonlySet<unknown> = new Set(["auto", "legacy", "2026-07-28"]);
 
 /**
+ * The `isolation` values ZCode's server schema accepts (an enum on a strict
+ * object, so any other value makes ZCode skip the server). `session`, the
+ * default, gives each session its own server process; `workspace` lets every
+ * session of the same project share one.
+ */
+const ZCODE_ISOLATION_VALUES: ReadonlySet<unknown> = new Set(["session", "workspace"]);
+
+/**
  * The namespaced canonical key that carries ZCode's `oauth`. The canonical
  * `oauth` already holds Claude Code's `{ clientId }` object, and ZCode's shape
  * may carry a client secret, so it is kept apart (the `crushOauth*`
@@ -181,21 +189,30 @@ function resolveZcodeTimeoutMs({
 
 /**
  * The per-server keys ZCode reads on every transport: `timeoutMs`,
- * `protocolVersion`, `alwaysLoad` and the enable toggle (`enableKey`).
+ * `protocolVersion`, `alwaysLoad`, `isolation` and the enable toggle
+ * (`enableKey`).
  *
  * `alwaysLoad` (added in 3.16.2 alongside tool search) keeps a server's tools
  * loaded up front instead of deferring them behind tool search. ZCode's schema
  * types it as a boolean, so any other value is dropped with a warning.
+ *
+ * `isolation` (in the 3.19.0+ runtime schema, and what the 4.1.0 MCP settings
+ * toggle writes) is `session` or `workspace`; any other value is dropped with
+ * a warning. A plugin's `.mcp.json` loader reads it only for servers from
+ * ZCode's built-in marketplace, so with `emitIsolation: false` (the
+ * `zcode-plugin` target) it is dropped with a warning instead.
  */
 function toZcodeCommonKeys({
   serverName,
   config,
   enableKey,
+  emitIsolation,
   logger,
 }: {
   serverName: string;
   config: Record<string, unknown>;
   enableKey: string;
+  emitIsolation: boolean;
   logger?: Logger;
 }): Record<string, unknown> {
   const common: Record<string, unknown> = {};
@@ -219,6 +236,20 @@ function toZcodeCommonKeys({
       `ZCode MCP server "${serverName}": dropping alwaysLoad ${JSON.stringify(alwaysLoad)}, as it must be a boolean.`,
     );
   }
+  const { isolation } = config;
+  if (isolation !== undefined) {
+    if (!emitIsolation) {
+      logger?.warn(
+        `ZCode plugin MCP server "${serverName}": dropping isolation, as ZCode reads it only for servers from its built-in marketplace.`,
+      );
+    } else if (ZCODE_ISOLATION_VALUES.has(isolation)) {
+      common.isolation = isolation;
+    } else {
+      logger?.warn(
+        `ZCode MCP server "${serverName}": dropping isolation ${JSON.stringify(isolation)}, as ZCode accepts only ${[...ZCODE_ISOLATION_VALUES].map((v) => JSON.stringify(v)).join(", ")}.`,
+      );
+    }
+  }
   if (config.disabled === true) {
     common[enableKey] = false;
   }
@@ -234,11 +265,12 @@ function toZcodeCommonKeys({
  * absent.
  *
  * Every server also carries `timeoutMs` (from the canonical `timeout`, or an
- * explicit `timeoutMs`), an allow-listed `protocolVersion` and a boolean
- * `alwaysLoad`; stdio servers carry `cwd`, and remote servers an `oauth` built
+ * explicit `timeoutMs`), an allow-listed `protocolVersion`, a boolean
+ * `alwaysLoad` and an allow-listed `isolation` (unless `emitIsolation` is
+ * false); stdio servers carry `cwd`, and remote servers an `oauth` built
  * from the namespaced `zcodeOauth`. That key is stripped by `RulesyncMcp.getMcpServers()`, so it
  * is read from the authored server through `rawServerOf`. ZCode's docs do not
- * name these keys, so they follow the 3.14.3–3.16.2 runtime's per-server
+ * name these keys, so they follow the 3.14.3–4.1.2 runtime's per-server
  * schema, which is strict: an unknown key makes ZCode skip the server, which
  * is why the output stays a whitelist.
  *
@@ -248,11 +280,13 @@ export function convertToZcodeFormat({
   mcpServers,
   logger,
   enableKey = "enable",
+  emitIsolation = true,
   rawServerOf,
 }: {
   mcpServers: McpServers;
   logger?: Logger;
   enableKey?: string;
+  emitIsolation?: boolean;
   rawServerOf?: (name: string) => unknown;
 }): Record<string, unknown> {
   const result: Record<string, Record<string, unknown>> = {};
@@ -349,7 +383,7 @@ export function convertToZcodeFormat({
     }
     result[name] = {
       ...converted,
-      ...toZcodeCommonKeys({ serverName: name, config, enableKey, logger }),
+      ...toZcodeCommonKeys({ serverName: name, config, enableKey, emitIsolation, logger }),
     };
   }
 

@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import {
@@ -31,6 +32,7 @@ const commandsGenerateTargets = [
   { target: "augmentcode", outputPath: join(".augment", "commands", "review-pr.md") },
   { target: "bob", outputPath: join(".bob", "commands", "review-pr.md") },
   { target: "copilot", outputPath: join(".github", "prompts", "review-pr.prompt.md") },
+  { target: "maki", outputPath: join(".maki", "commands", "review-pr.md") },
   { target: "mimocode", outputPath: join(".mimocode", "commands", "review-pr.md") },
   { target: "omp", outputPath: join(".omp", "commands", "review-pr.md") },
   { target: "gajaecode", outputPath: join(".gjc", "commands", "review-pr.md") },
@@ -73,7 +75,7 @@ const commandsGenerateTargets = [
   { target: "firebender", outputPath: join(".firebender", "commands", "review-pr.mdc") },
   { target: "goose", outputPath: join(".goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".agents", "commands", "review-pr.md") },
-  { target: "grokcli", outputPath: join(".grok", "commands", "review-pr.md") },
+  { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
   { target: "qwencode", outputPath: join(".qwen", "commands", "review-pr.md") },
   { target: "lettacode", outputPath: join(".commands", "review-pr.md") },
   { target: "reasonix", outputPath: join(".reasonix", "commands", "review-pr.md") },
@@ -92,6 +94,7 @@ const commandsGlobalTargets = [
   { target: "qoder", outputPath: join(".qoder", "commands", "review-pr.md") },
   { target: "qodercn", outputPath: join(".qoder-cn", "commands", "review-pr.md") },
   { target: "trae", outputPath: join(".trae", "commands", "review-pr.md") },
+  { target: "maki", outputPath: join(makiGlobalConfigDir(), "commands", "review-pr.md") },
   { target: "mimocode", outputPath: join(".config", "mimocode", "commands", "review-pr.md") },
   { target: "omp", outputPath: join(".omp", "agent", "commands", "review-pr.md") },
   { target: "gajaecode", outputPath: join(".gjc", "agent", "commands", "review-pr.md") },
@@ -127,7 +130,7 @@ const commandsGlobalTargets = [
   { target: "firebender", outputPath: join(".firebender", "commands", "review-pr.mdc") },
   { target: "goose", outputPath: join(".config", "goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "commands", "review-pr.md") },
-  { target: "grokcli", outputPath: join(".grok", "commands", "review-pr.md") },
+  { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
   { target: "qwencode", outputPath: join(".qwen", "commands", "review-pr.md") },
   { target: "roo", outputPath: join(".roo", "commands", "review-pr.md") },
   { target: "zoocode", outputPath: join(".roo", "commands", "review-pr.md") },
@@ -236,6 +239,7 @@ Check the PR diff and provide feedback.
     { target: "qoder", orphanPath: join(".qoder", "commands", "orphan.md") },
     { target: "trae", orphanPath: join(".trae", "commands", "orphan.md") },
     { target: "copilot", orphanPath: join(".github", "prompts", "orphan.prompt.md") },
+    { target: "maki", orphanPath: join(".maki", "commands", "orphan.md") },
     { target: "mimocode", orphanPath: join(".mimocode", "commands", "orphan.md") },
     { target: "omp", orphanPath: join(".omp", "commands", "orphan.md") },
     { target: "gajaecode", orphanPath: join(".gjc", "commands", "orphan.md") },
@@ -255,7 +259,7 @@ Check the PR diff and provide feedback.
     { target: "firebender", orphanPath: join(".firebender", "commands", "orphan.mdc") },
     { target: "goose", orphanPath: join(".goose", "recipes", "orphan.yaml") },
     { target: "gitlabduo", orphanPath: join(".agents", "commands", "orphan.md") },
-    { target: "grokcli", orphanPath: join(".grok", "commands", "orphan.md") },
+    { target: "grokbuild", orphanPath: join(".grok", "commands", "orphan.md") },
     { target: "rovodev", orphanPath: join(".rovodev", "prompts", "orphan.md") },
   ])(
     "should fail in check mode when delete would remove an orphan $target command file",
@@ -512,6 +516,7 @@ describe("E2E: commands (import)", () => {
     { target: "qoder", sourcePath: join(".qoder", "commands", "review-pr.md") },
     { target: "trae", sourcePath: join(".trae", "commands", "review-pr.md") },
     { target: "copilot", sourcePath: join(".github", "prompts", "review-pr.prompt.md") },
+    { target: "maki", sourcePath: join(".maki", "commands", "review-pr.md") },
     { target: "mimocode", sourcePath: join(".mimocode", "commands", "review-pr.md") },
     { target: "omp", sourcePath: join(".omp", "commands", "review-pr.md") },
     { target: "gajaecode", sourcePath: join(".gjc", "commands", "review-pr.md") },
@@ -530,7 +535,7 @@ describe("E2E: commands (import)", () => {
     { target: "factorydroid", sourcePath: join(".factory", "commands", "review-pr.md") },
     { target: "firebender", sourcePath: join(".firebender", "commands", "review-pr.mdc") },
     { target: "gitlabduo", sourcePath: join(".agents", "commands", "review-pr.md") },
-    { target: "grokcli", sourcePath: join(".grok", "commands", "review-pr.md") },
+    { target: "grokbuild", sourcePath: join(".grok", "commands", "review-pr.md") },
     { target: "lettacode", sourcePath: join(".commands", "review-pr.md") },
     { target: "reasonix", sourcePath: join(".reasonix", "commands", "review-pr.md") },
     { target: "rovodev", sourcePath: join(".rovodev", "prompts", "review-pr.md") },

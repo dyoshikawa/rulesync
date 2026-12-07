@@ -27,7 +27,7 @@ function foldsIntoRoot({ toolTarget }: { toolTarget: ToolTarget }): boolean {
  * working directory when it lives under it (so `AGENTS.md`, or
  * `packages/app/AGENTS.md` for a second output root), absolute otherwise.
  */
-function displayPath({ filePath }: { filePath: string }): string {
+export function displayPath({ filePath }: { filePath: string }): string {
   const rel = relative(process.cwd(), filePath);
   // `relative` hands back an absolute path across Windows drives, and a
   // sibling literally named `..x` must not read as "outside".
@@ -63,7 +63,13 @@ function displayPath({ filePath }: { filePath: string }): string {
  */
 export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
   observe: (params: { toolTarget: ToolTarget; toolFiles: AiFile[] }) => void;
-  report: () => void;
+  /**
+   * Warns and returns the resolved paths it warned about. `skip` hands a
+   * file whose loss another warning explains better to that warning.
+   */
+  report: (params?: {
+    skip?: (params: { path: string; foldTarget: ToolTarget }) => boolean;
+  }) => Set<string>;
 } {
   const writesByPath = new Map<string, RootWrite[]>();
   return {
@@ -79,7 +85,8 @@ export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
         writesByPath.set(path, writes);
       }
     },
-    report: () => {
+    report: ({ skip } = {}) => {
+      const warnedPaths = new Set<string>();
       for (const [path, writes] of writesByPath) {
         const last = writes.at(-1);
         if (last === undefined || last.folds) {
@@ -89,17 +96,19 @@ export function createFoldRootOverwriteWatch({ logger }: { logger: Logger }): {
         // writer replaced it. Identical content means the fold had nothing to
         // add (a root rule with no non-root siblings), so nothing is lost.
         const fold = writes.findLast((write) => write.folds && write.content !== last.content);
-        if (fold === undefined) {
+        if (fold === undefined || skip?.({ path, foldTarget: fold.target })) {
           continue;
         }
+        warnedPaths.add(path);
         logger.warn(
           `Target '${last.target}' overwrites ${displayPath({ filePath: path })}, the file target ` +
-            `'${fold.target}' folds every non-root rule into, so '${fold.target}' is left with ` +
-            `the root rule only. The last target in config order wins a shared file: list ` +
+            `'${fold.target}' folds every non-root rule (and any appended localRoot body) into, so ` +
+            `'${fold.target}' is left with the root rule only. The last target in config order wins a shared file: list ` +
             `'${fold.target}' after '${last.target}' to keep the folded content (see "Target ` +
             `Order and File Conflicts" in the configuration guide).`,
         );
       }
+      return warnedPaths;
     },
   };
 }

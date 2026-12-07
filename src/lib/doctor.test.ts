@@ -144,6 +144,33 @@ describe("collectConfigFileDiagnostics", () => {
     ]);
   });
 
+  it("reports a deprecated target alias as a warning naming its replacement", () => {
+    const content = JSON.stringify({
+      $schema: RULESYNC_CONFIG_SCHEMA_URL,
+      targets: ["grokcli"],
+    });
+    const diagnostics = collectConfigFileDiagnostics({ file: FILE, content });
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        code: "config/deprecated-target",
+        severity: "warning",
+        hint: "Use 'grokbuild' instead.",
+      }),
+    ]);
+  });
+
+  it("reports a deprecated target alias used as an outputRoots key", () => {
+    const content = JSON.stringify({
+      $schema: RULESYNC_CONFIG_SCHEMA_URL,
+      targets: ["grokbuild"],
+      outputRoots: { grokcli: "." },
+    });
+    const diagnostics = collectConfigFileDiagnostics({ file: FILE, content });
+    expect(diagnostics).toEqual([
+      expect.objectContaining({ code: "config/deprecated-target", severity: "warning" }),
+    ]);
+  });
+
   it("accepts the wildcard target in array form", () => {
     const content = JSON.stringify({
       $schema: RULESYNC_CONFIG_SCHEMA_URL,

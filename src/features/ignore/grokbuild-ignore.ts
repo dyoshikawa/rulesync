@@ -1,10 +1,10 @@
 import { join } from "node:path";
 
 import {
-  GROKCLI_DIR,
-  GROKCLI_SANDBOX_FILE_NAME,
-  GROKCLI_SANDBOX_PROFILE_NAME,
-} from "../../constants/grokcli-paths.js";
+  GROKBUILD_DIR,
+  GROKBUILD_SANDBOX_FILE_NAME,
+  GROKBUILD_SANDBOX_PROFILE_NAME,
+} from "../../constants/grokbuild-paths.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { warnWithFallback } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -26,10 +26,10 @@ import {
   ToolIgnoreSettablePathsParams,
 } from "./tool-ignore.js";
 
-export type GrokcliIgnoreParams = ToolIgnoreParams;
+export type GrokbuildIgnoreParams = ToolIgnoreParams;
 
 /** The base built-in profile the rulesync profile extends (Grok's own default). */
-const GROKCLI_SANDBOX_BASE_PROFILE = "workspace";
+const GROKBUILD_SANDBOX_BASE_PROFILE = "workspace";
 
 const parseSandboxDocument = ({
   fileContent,
@@ -54,7 +54,7 @@ const assertProfilesTable = (document: SharedConfigDocument, filePath: string): 
 };
 
 const rulesyncProfileOf = (document: SharedConfigDocument): Record<string, unknown> | undefined => {
-  const profile = profilesTableOf(document)[GROKCLI_SANDBOX_PROFILE_NAME];
+  const profile = profilesTableOf(document)[GROKBUILD_SANDBOX_PROFILE_NAME];
   return isPlainObject(profile) ? profile : undefined;
 };
 
@@ -62,7 +62,7 @@ const toStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
 /** Grok treats an entry as a glob exactly when it contains `*`, `?` or `[`. */
-const isGrokcliGlob = (entry: string): boolean => /[*?[]/.test(entry);
+const isGrokbuildGlob = (entry: string): boolean => /[*?[]/.test(entry);
 
 /**
  * Why Grok would reject a character class in `glob`, or `undefined`. Only the
@@ -101,7 +101,7 @@ const unsupportedDenyReason = (entry: string): string | undefined => {
   if (segments.some((segment) => segment === "." || segment === "..")) {
     return "`.` and `..` path segments are not supported";
   }
-  if (!isGrokcliGlob(entry)) {
+  if (!isGrokbuildGlob(entry)) {
     return undefined;
   }
   if (/[{}]/.test(entry)) return "brace alternation is not supported";
@@ -133,7 +133,7 @@ const DESCENDANTS_SUFFIX = "/**";
  *   expands each glob to its matches at launch and refuses to start past a
  *   match limit, so a large directory is best denied by an anchored pattern.
  */
-export const toGrokcliDenyEntries = (
+export const toGrokbuildDenyEntries = (
   pattern: string,
 ): { entries: string[]; reason?: undefined } | { entries?: undefined; reason: string } => {
   if (pattern.startsWith("!")) {
@@ -151,15 +151,15 @@ export const toGrokcliDenyEntries = (
   if (reason !== undefined) {
     return { reason };
   }
-  if (!isGrokcliGlob(base) || base.endsWith(DESCENDANTS_SUFFIX)) {
+  if (!isGrokbuildGlob(base) || base.endsWith(DESCENDANTS_SUFFIX)) {
     return { entries: [base] };
   }
   const descendants = `${base}${DESCENDANTS_SUFFIX}`;
   return { entries: directoryOnly ? [descendants] : [base, descendants] };
 };
 
-/** Reverse the anchoring applied by {@link toGrokcliDenyEntries}. */
-const stripGrokcliDenyAnchor = (entry: string): string => {
+/** Reverse the anchoring applied by {@link toGrokbuildDenyEntries}. */
+const stripGrokbuildDenyAnchor = (entry: string): string => {
   if (entry.startsWith("**/")) {
     const rest = entry.slice("**/".length);
     if (rest.length > 0 && !rest.includes("/")) {
@@ -177,7 +177,7 @@ const stripGrokcliDenyAnchor = (entry: string): string => {
  * comment in an ignore file. A `<glob>/**` entry folds into its `<glob>`
  * partner, or becomes a directory-only `<pattern>/` when it has none.
  */
-const fromGrokcliDenyEntries = (entries: string[]): string[] => {
+const fromGrokbuildDenyEntries = (entries: string[]): string[] => {
   const trimmed = entries.map((entry) => entry.trim());
   const present = new Set(trimmed);
   const patterns: string[] = [];
@@ -187,14 +187,14 @@ const fromGrokcliDenyEntries = (entries: string[]): string[] => {
     }
     if (entry.endsWith(DESCENDANTS_SUFFIX)) {
       const base = entry.slice(0, -DESCENDANTS_SUFFIX.length);
-      if (isGrokcliGlob(base)) {
+      if (isGrokbuildGlob(base)) {
         if (!present.has(base)) {
-          patterns.push(`${stripGrokcliDenyAnchor(base)}/`);
+          patterns.push(`${stripGrokbuildDenyAnchor(base)}/`);
         }
         continue;
       }
     }
-    patterns.push(stripGrokcliDenyAnchor(entry));
+    patterns.push(stripGrokbuildDenyAnchor(entry));
   }
   return [...new Set(patterns)];
 };
@@ -213,8 +213,8 @@ const fromGrokcliDenyEntries = (entries: string[]): string[] => {
  * extra keys the user adds to the `rulesync` profile itself.
  * @see https://docs.x.ai/build/features/sandbox
  */
-export class GrokcliIgnore extends ToolIgnore {
-  constructor(params: GrokcliIgnoreParams) {
+export class GrokbuildIgnore extends ToolIgnore {
+  constructor(params: GrokbuildIgnoreParams) {
     super(params);
 
     const document = parseSandboxDocument({ fileContent: this.fileContent });
@@ -224,8 +224,8 @@ export class GrokcliIgnore extends ToolIgnore {
   static getSettablePaths(_params: ToolIgnoreSettablePathsParams = {}): ToolIgnoreSettablePaths {
     // Same relative layout in both scopes: `./.grok/` and `~/.grok/`.
     return {
-      relativeDirPath: GROKCLI_DIR,
-      relativeFilePath: GROKCLI_SANDBOX_FILE_NAME,
+      relativeDirPath: GROKBUILD_DIR,
+      relativeFilePath: GROKBUILD_SANDBOX_FILE_NAME,
     };
   }
 
@@ -235,7 +235,7 @@ export class GrokcliIgnore extends ToolIgnore {
   }
 
   toRulesyncIgnore(): RulesyncIgnore {
-    const rulesyncPatterns = fromGrokcliDenyEntries(this.patterns);
+    const rulesyncPatterns = fromGrokbuildDenyEntries(this.patterns);
 
     return this.toRulesyncIgnoreDefault({ fileContent: rulesyncPatterns.join("\n") });
   }
@@ -244,16 +244,16 @@ export class GrokcliIgnore extends ToolIgnore {
     outputRoot = process.cwd(),
     rulesyncIgnore,
     global = false,
-  }: ToolIgnoreFromRulesyncIgnoreParams): Promise<GrokcliIgnore> {
+  }: ToolIgnoreFromRulesyncIgnoreParams): Promise<GrokbuildIgnore> {
     const patterns = parseIgnorePatterns(rulesyncIgnore.getFileContent());
 
     const denyEntries: string[] = [];
     for (const pattern of patterns) {
-      const { entries, reason } = toGrokcliDenyEntries(pattern);
+      const { entries, reason } = toGrokbuildDenyEntries(pattern);
       if (entries === undefined) {
         warnWithFallback(
           undefined,
-          `Skipping ignore pattern ${quoteValueForWarning(pattern)} for Grok CLI: ${reason}.`,
+          `Skipping ignore pattern ${quoteValueForWarning(pattern)} for Grok Build: ${reason}.`,
         );
         continue;
       }
@@ -272,8 +272,8 @@ export class GrokcliIgnore extends ToolIgnore {
     // rather than removed: Grok refuses to start when the profile a user
     // selected (`--sandbox rulesync`, `GROK_SANDBOX`) is unknown.
     if (denyEntries.length > 0 || existingProfile !== undefined) {
-      profiles[GROKCLI_SANDBOX_PROFILE_NAME] = {
-        extends: GROKCLI_SANDBOX_BASE_PROFILE,
+      profiles[GROKBUILD_SANDBOX_PROFILE_NAME] = {
+        extends: GROKBUILD_SANDBOX_BASE_PROFILE,
         ...existingProfile,
         deny: [...new Set(denyEntries)],
       };
@@ -286,7 +286,7 @@ export class GrokcliIgnore extends ToolIgnore {
       delete nextDocument.profiles;
     }
 
-    return new GrokcliIgnore({
+    return new GrokbuildIgnore({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -300,12 +300,12 @@ export class GrokcliIgnore extends ToolIgnore {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
-  }: ToolIgnoreFromFileParams): Promise<GrokcliIgnore> {
+  }: ToolIgnoreFromFileParams): Promise<GrokbuildIgnore> {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? "";
 
-    return new GrokcliIgnore({
+    return new GrokbuildIgnore({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -320,8 +320,8 @@ export class GrokcliIgnore extends ToolIgnore {
     relativeDirPath,
     relativeFilePath,
     global = false,
-  }: ToolIgnoreForDeletionParams): GrokcliIgnore {
-    return new GrokcliIgnore({
+  }: ToolIgnoreForDeletionParams): GrokbuildIgnore {
+    return new GrokbuildIgnore({
       outputRoot,
       relativeDirPath,
       relativeFilePath,

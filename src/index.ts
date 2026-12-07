@@ -7,6 +7,11 @@ import {
 } from "./lib/generate.js";
 import { importFromTool as coreImportFromTool, type ImportResult } from "./lib/import.js";
 import type { Feature } from "./types/features.js";
+import {
+  type DeprecatedToolTargetAlias,
+  resolveToolTargetAlias,
+  resolveToolTargetAliasesInList,
+} from "./types/tool-target-aliases.js";
 import type { ToolTarget } from "./types/tool-targets.js";
 import { ConsoleLogger } from "./utils/logger.js";
 
@@ -18,6 +23,12 @@ export type { GenerateResult } from "./lib/generate.js";
 export type { ImportResult } from "./lib/import.js";
 export type { ConvertResult } from "./lib/convert.js";
 
+/**
+ * A tool target, or a deprecated alias of one (`grokcli`, now `grokbuild`)
+ * that is still accepted and resolved to its replacement with a warning.
+ */
+type ToolTargetInput = ToolTarget | DeprecatedToolTargetAlias;
+
 type BaseOptions = {
   configPath?: string;
   verbose?: boolean;
@@ -26,7 +37,7 @@ type BaseOptions = {
 };
 
 export type GenerateOptions = BaseOptions & {
-  targets?: ToolTarget[];
+  targets?: ToolTargetInput[];
   features?: Feature[];
   outputRoots?: string[];
   /**
@@ -59,23 +70,26 @@ export type GenerateOptions = BaseOptions & {
 };
 
 export type ImportOptions = BaseOptions & {
-  target: ToolTarget;
+  target: ToolTargetInput;
   features?: Feature[];
 };
 
 export type ConvertOptions = BaseOptions & {
-  from: ToolTarget;
-  to: ToolTarget[];
+  from: ToolTargetInput;
+  to: ToolTargetInput[];
   features?: Feature[];
   dryRun?: boolean;
 };
 
 export async function generate(options: GenerateOptions = {}): Promise<GenerateResult> {
-  const { silent = true, verbose = false, ...rest } = options;
+  const { silent = true, verbose = false, targets: rawTargets, ...rest } = options;
   const logger = new ConsoleLogger({ verbose, silent });
+  // Deprecated target aliases (`grokcli`) generate as their replacement.
+  const targets = rawTargets && resolveToolTargetAliasesInList({ names: rawTargets, logger });
 
   const config = await ConfigResolver.resolve({
     ...rest,
+    targets,
     verbose,
     silent,
   });
@@ -96,8 +110,10 @@ export async function generate(options: GenerateOptions = {}): Promise<GenerateR
 }
 
 export async function importFromTool(options: ImportOptions): Promise<ImportResult> {
-  const { target, features, silent = true, verbose = false, ...rest } = options;
+  const { target: rawTarget, features, silent = true, verbose = false, ...rest } = options;
   const logger = new ConsoleLogger({ verbose, silent });
+  // A deprecated target alias (`grokcli`) is imported as its replacement.
+  const target = resolveToolTargetAlias({ name: rawTarget, logger });
 
   const config = await ConfigResolver.resolve({
     ...rest,
@@ -111,7 +127,11 @@ export async function importFromTool(options: ImportOptions): Promise<ImportResu
 }
 
 export async function convertFromTool(options: ConvertOptions): Promise<ConvertResult> {
-  const { from, to, features, silent = true, verbose = false, ...rest } = options;
+  const { from: rawFrom, to: rawTo, features, silent = true, verbose = false, ...rest } = options;
+  const logger = new ConsoleLogger({ verbose, silent });
+  // Deprecated target aliases (`grokcli`) convert as their replacement.
+  const from = rawFrom && resolveToolTargetAlias({ name: rawFrom, logger });
+  const to = rawTo && resolveToolTargetAliasesInList({ names: rawTo, logger });
 
   if (!from) {
     throw new Error("from is required. Please specify a source tool to convert from.");
@@ -129,8 +149,6 @@ export async function convertFromTool(options: ConvertOptions): Promise<ConvertR
         `Converting a tool onto itself is likely a mistake and may cause lossy round-trips.`,
     );
   }
-
-  const logger = new ConsoleLogger({ verbose, silent });
 
   // NOTE: The CLI and MCP wrappers pass `[from, ...to]` as `targets` so that
   // per-target feature overrides in `rulesync.jsonc` apply to destinations too.

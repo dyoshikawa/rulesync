@@ -9,6 +9,7 @@ import {
   RulesyncFileFromFileParams,
   RulesyncFileParams,
 } from "../../types/rulesync-file.js";
+import { resolveToolTargetAliasesInBlocks } from "../../types/tool-target-aliases.js";
 import { RulesyncTargetsSchema, ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
@@ -132,7 +133,13 @@ export class RulesyncSubagent extends RulesyncFile {
   private readonly frontmatter: RulesyncSubagentFrontmatter;
   private readonly body: string;
 
-  constructor({ frontmatter, body, ...rest }: RulesyncSubagentParams) {
+  constructor({ frontmatter: rawFrontmatter, body, ...rest }: RulesyncSubagentParams) {
+    // A section under a deprecated target alias (`grokcli:`) is read as its
+    // replacement's section.
+    const frontmatter = resolveToolTargetAliasesInBlocks({
+      value: rawFrontmatter,
+      label: join(rest.relativeDirPath, rest.relativeFilePath),
+    }) as RulesyncSubagentParams["frontmatter"];
     // Parse frontmatter to apply defaults and validate
     const parseResult = RulesyncSubagentFrontmatterSchema.safeParse(frontmatter);
     if (!parseResult.success && rest.validate !== false) {

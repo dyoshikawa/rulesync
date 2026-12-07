@@ -2,6 +2,10 @@ import { z } from "zod/mini";
 
 import { PerTargetFeaturesValueSchema } from "./features.js";
 import type { PerTargetFeaturesValue } from "./features.js";
+import {
+  DEPRECATED_TOOL_TARGET_ALIAS_NAMES,
+  resolveToolTargetAliasesInList,
+} from "./tool-target-aliases.js";
 import { ALL_TOOL_TARGET_TUPLES } from "./tool-target-tuples.js";
 
 // A tool exists iff at least one feature supports it, so the master list is the
@@ -37,7 +41,16 @@ export type ToolTargets = z.infer<typeof ToolTargetsSchema>;
 // `RulesyncTargetsSchema` is the legacy array-form schema. Used widely by
 // frontmatter parsers for rules / commands / mcp / subagents / skills,
 // which only accept the array form.
-export const RulesyncTargetsSchema = z.array(z.enum(ALL_TOOL_TARGETS_WITH_WILDCARD));
+// Deprecated target aliases (`grokcli`) are accepted and rewritten to their
+// replacement in place, so every reader of a parsed `targets` list only ever
+// sees current target names. The cast keeps the parsed type free of aliases:
+// `z.overwrite` changes the value, not the inferred type.
+const CanonicalRulesyncTargetsSchema = z.array(z.enum(ALL_TOOL_TARGETS_WITH_WILDCARD));
+export const RulesyncTargetsSchema = z
+  .array(z.enum([...ALL_TOOL_TARGETS_WITH_WILDCARD, ...DEPRECATED_TOOL_TARGET_ALIAS_NAMES]))
+  .check(
+    z.overwrite((names) => resolveToolTargetAliasesInList({ names })),
+  ) as unknown as typeof CanonicalRulesyncTargetsSchema;
 
 export type RulesyncTargets = z.infer<typeof RulesyncTargetsSchema>;
 

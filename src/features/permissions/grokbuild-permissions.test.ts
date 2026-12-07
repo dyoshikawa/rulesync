@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
-import { GrokcliPermissions } from "./grokcli-permissions.js";
+import { GrokbuildPermissions } from "./grokbuild-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 
 const makeRulesyncPermissions = (permission: Record<string, Record<string, string>>) =>
@@ -27,7 +27,7 @@ const readPermission = (content: string): Record<string, unknown> => {
   return (parsed.permission as Record<string, unknown> | undefined) ?? {};
 };
 
-describe("GrokcliPermissions", () => {
+describe("GrokbuildPermissions", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
 
@@ -43,7 +43,7 @@ describe("GrokcliPermissions", () => {
 
   describe("getSettablePaths", () => {
     it("writes to .grok/config.toml", () => {
-      expect(GrokcliPermissions.getSettablePaths()).toEqual({
+      expect(GrokbuildPermissions.getSettablePaths()).toEqual({
         relativeDirPath: ".grok",
         relativeFilePath: "config.toml",
       });
@@ -60,7 +60,7 @@ describe("GrokcliPermissions", () => {
 
     it("collapses any deny/ask rule to permission_mode = ask", async () => {
       await seedMode("always-approve");
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           bash: { "*": "allow", "rm *": "deny" },
@@ -73,7 +73,7 @@ describe("GrokcliPermissions", () => {
 
     it("maps the all-tools catch-all allow to permission_mode = always-approve", async () => {
       await seedMode("ask");
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ "*": { "*": "allow" } }),
         global: true,
@@ -92,7 +92,7 @@ describe("GrokcliPermissions", () => {
       ];
       for (const permission of narrowAllows) {
         await seedMode("ask");
-        const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+        const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
           outputRoot: testDir,
           rulesyncPermissions: makeRulesyncPermissions(permission),
           global: true,
@@ -104,7 +104,7 @@ describe("GrokcliPermissions", () => {
 
     it("downgrades always-approve to ask when the config only has narrow allows", async () => {
       await seedMode("always-approve");
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ bash: { "git *": "allow" } }),
         global: true,
@@ -115,7 +115,7 @@ describe("GrokcliPermissions", () => {
 
     it("maps an empty config to permission_mode = ask", async () => {
       await seedMode("always-approve");
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({}),
         global: true,
@@ -127,7 +127,7 @@ describe("GrokcliPermissions", () => {
     it("does not add permission_mode when the config does not set it", async () => {
       // Since Grok 1.0.80 a TUI session with no `[ui] permission_mode` starts
       // in `auto`. Adding `ask` would silently move the user off that default.
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           bash: { "*": "allow", "rm *": "deny" },
@@ -154,7 +154,7 @@ describe("GrokcliPermissions", () => {
         ].join("\n"),
       );
 
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ "*": { "*": "allow" } }),
         global: true,
@@ -168,7 +168,7 @@ describe("GrokcliPermissions", () => {
 
     it("leaves an existing permission_mode = default alone", async () => {
       await seedMode("default");
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ bash: { "rm *": "deny" } }),
         global: true,
@@ -186,7 +186,7 @@ describe("GrokcliPermissions", () => {
         ["[ui]", 'permission_mode = "auto"', 'theme = "dark"'].join("\n"),
       );
 
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ bash: { "*": "allow" } }),
         global: true,
@@ -201,7 +201,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("emits fine-grained [permission] allow/deny/ask arrays as Claude-style entries", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           bash: { "*": "allow", "git *": "allow", "rm *": "deny" },
@@ -218,7 +218,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("collapses write onto Edit and maps mcp categories to MCPTool(...)", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           write: { "*": "allow" },
@@ -232,7 +232,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("maps the all-tools * category onto Grok's bare * rule", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           "*": { "*": "deny" },
@@ -249,7 +249,7 @@ describe("GrokcliPermissions", () => {
     it("skips a narrower all-tools * pattern with a warning", async () => {
       const logger = createMockLogger();
       const warnSpy = vi.spyOn(logger, "warn");
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ "*": { "src/**": "ask" } }),
         logger,
@@ -271,7 +271,7 @@ describe("GrokcliPermissions", () => {
         ["[permission]", 'deny = ["*"]', ""].join("\n"),
       );
 
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ bash: { "git *": "allow" } }),
         global: true,
@@ -290,7 +290,7 @@ describe("GrokcliPermissions", () => {
       const logger = createMockLogger();
       const warnSpy = vi.spyOn(logger, "warn");
 
-      await GrokcliPermissions.fromRulesyncPermissions({
+      await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ read: { "src/**": "allow" } }),
         logger,
@@ -313,7 +313,7 @@ describe("GrokcliPermissions", () => {
       const logger = createMockLogger();
       const warnSpy = vi.spyOn(logger, "warn");
 
-      await GrokcliPermissions.fromRulesyncPermissions({
+      await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ "*": { "*": "deny" } }),
         logger,
@@ -327,7 +327,7 @@ describe("GrokcliPermissions", () => {
       const logger = createMockLogger();
       const warnSpy = vi.spyOn(logger, "warn");
 
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           "*": { "*": "ask" },
@@ -350,7 +350,7 @@ describe("GrokcliPermissions", () => {
       const logger = createMockLogger();
       const warnSpy = vi.spyOn(logger, "warn");
 
-      await GrokcliPermissions.fromRulesyncPermissions({
+      await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           "*": { "*": "deny" },
@@ -367,7 +367,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("skips categories Grok cannot express", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           notebookedit: { "*": "deny" },
@@ -382,7 +382,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("maps the glob category onto Grok's Glob alias of the Grep filter", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           glob: { "*": "allow", "secrets/**": "deny" },
@@ -397,7 +397,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("rewrites Claude-style // absolute path patterns to Grok's single leading /", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           read: { "//etc/shadow": "deny", "~/.ssh/**": "deny", "src/**": "allow" },
@@ -416,7 +416,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("leaves // in non-path patterns such as Bash and WebFetch unchanged", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           bash: { "//usr/bin/env *": "deny" },
@@ -435,7 +435,7 @@ describe("GrokcliPermissions", () => {
         smolToml.stringify({ permission: { deny: ["Read(//etc/shadow)"] } }),
       );
 
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           read: { "//etc/shadow": "deny" },
@@ -448,7 +448,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("maps the agent category onto Grok's AgentMessage tool", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           agent: { "*": "ask", "sub-1": "deny" },
@@ -462,7 +462,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("maps the websearch category onto Grok's WebSearch tool", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           websearch: { "*": "allow" },
@@ -475,7 +475,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("emits a concrete websearch pattern as WebSearch(pattern)", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           websearch: { "docs.x.ai/**": "deny" },
@@ -488,7 +488,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("resolves edit/write collapse collisions to the stricter action (no contradiction)", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           edit: { "*": "allow" },
@@ -509,7 +509,7 @@ describe("GrokcliPermissions", () => {
         ["[permission]", 'allow = ["any", "Bash(stale)"]', ""].join("\n"),
       );
 
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ bash: { "git *": "allow" } }),
         global: true,
@@ -527,7 +527,7 @@ describe("GrokcliPermissions", () => {
         ["[permission]", 'deny = ["mcp__github", "mcp__notion(x)"]', ""].join("\n"),
       );
 
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ "mcp__linear__*": { "*": "deny" } }),
         global: true,
@@ -547,7 +547,7 @@ describe("GrokcliPermissions", () => {
         ),
       );
 
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ bash: { "git *": "allow" } }),
         global: true,
@@ -559,7 +559,7 @@ describe("GrokcliPermissions", () => {
     });
 
     it("generates the fine-grained [permission] arrays in project scope", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           bash: { "git *": "allow", "rm *": "deny" },
@@ -584,7 +584,7 @@ describe("GrokcliPermissions", () => {
         join(testDir, ".grok", "config.toml"),
         ["[permission]", 'deny = ["Read(/etc/shadow)"]', ""].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.read).toEqual({ "/etc/shadow": "deny" });
     });
@@ -600,7 +600,7 @@ describe("GrokcliPermissions", () => {
           "",
         ].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.bash["git *"]).toBe("allow");
       expect(json.permission.read["*"]).toBe("allow");
@@ -622,7 +622,7 @@ describe("GrokcliPermissions", () => {
           "",
         ].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission).toEqual({
         mcp: { "*": "allow" },
@@ -638,7 +638,7 @@ describe("GrokcliPermissions", () => {
           join(testDir, ".grok", "config.toml"),
           ["[permission]", `deny = ["${entry}"]`, ""].join("\n"),
         );
-        const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+        const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
         return JSON.parse(tool.toRulesyncPermissions().getFileContent()).permission;
       };
       expect(await importPermission("mcp__github")).toEqual(
@@ -651,7 +651,7 @@ describe("GrokcliPermissions", () => {
         join(testDir, ".grok", "config.toml"),
         ["[permission]", 'deny = ["*"]', 'allow = ["Read(src/**)"]', ""].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission["*"]).toEqual({ "*": "deny" });
       expect(json.permission.read).toEqual({ "src/**": "allow" });
@@ -662,19 +662,19 @@ describe("GrokcliPermissions", () => {
         join(testDir, ".grok", "config.toml"),
         ["[[permission.rules]]", 'action = "ask"', 'tool = "Any"', ""].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission).toEqual({ "*": { "*": "ask" } });
     });
 
     it("round-trips the all-tools * category through export and re-import", async () => {
-      const exported = await GrokcliPermissions.fromRulesyncPermissions({
+      const exported = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ "*": { "*": "ask" } }),
         global: false,
       });
       await writeFileContent(join(testDir, ".grok", "config.toml"), exported.getFileContent());
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: false });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: false });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission).toEqual({ "*": { "*": "ask" } });
     });
@@ -686,7 +686,7 @@ describe("GrokcliPermissions", () => {
           "\n",
         ),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.websearch["*"]).toBe("allow");
       expect(json.permission.websearch["docs.x.ai/**"]).toBe("deny");
@@ -702,7 +702,7 @@ describe("GrokcliPermissions", () => {
           "",
         ].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.grep).toEqual({ "src/**": "allow" });
       expect(json.permission.glob).toEqual({ "secrets/**": "deny", "*": "deny" });
@@ -724,7 +724,7 @@ describe("GrokcliPermissions", () => {
           "",
         ].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.agent).toEqual({
         "sub-1": "allow",
@@ -739,8 +739,8 @@ describe("GrokcliPermissions", () => {
         join(testDir, ".grok", "config.toml"),
         ["[permission]", 'deny = ["SendAgentMessage(sub-2)"]', ""].join("\n"),
       );
-      const imported = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
-      const regenerated = await GrokcliPermissions.fromRulesyncPermissions({
+      const imported = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
+      const regenerated = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: imported.toRulesyncPermissions(),
         global: true,
@@ -750,14 +750,14 @@ describe("GrokcliPermissions", () => {
     });
 
     it("round-trips the websearch category through export and re-import", async () => {
-      const exported = await GrokcliPermissions.fromRulesyncPermissions({
+      const exported = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           websearch: { "*": "allow", "example.com/**": "deny" },
         }),
         global: true,
       });
-      const reimported = new GrokcliPermissions({
+      const reimported = new GrokbuildPermissions({
         outputRoot: testDir,
         relativeDirPath: ".grok",
         relativeFilePath: "config.toml",
@@ -807,7 +807,7 @@ describe("GrokcliPermissions", () => {
           "",
         ].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       // The verbose form counts as fine-grained rules, so the coarse
       // `permission_mode` fallback is not taken despite `always-approve`.
@@ -839,7 +839,7 @@ describe("GrokcliPermissions", () => {
           "",
         ].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.bash["git *"]).toBe("deny");
       expect(json.permission.read["*"]).toBe("allow");
@@ -869,7 +869,7 @@ describe("GrokcliPermissions", () => {
           "",
         ].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.edit["src/**"]).toBe("allow");
       expect(json.permission.bash).toBeUndefined();
@@ -891,7 +891,7 @@ describe("GrokcliPermissions", () => {
           "",
         ].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission).toEqual({});
     });
@@ -901,13 +901,13 @@ describe("GrokcliPermissions", () => {
         join(testDir, ".grok", "config.toml"),
         ["[permission]", 'allow = ["Bash(x)"]', 'deny = ["Bash(x)"]', ""].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.bash.x).toBe("deny");
     });
 
     it("round-trips fine-grained rules through export and re-import", async () => {
-      const exported = await GrokcliPermissions.fromRulesyncPermissions({
+      const exported = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           bash: { "git *": "allow", "rm *": "deny" },
@@ -915,7 +915,7 @@ describe("GrokcliPermissions", () => {
         }),
         global: true,
       });
-      const reimported = new GrokcliPermissions({
+      const reimported = new GrokbuildPermissions({
         outputRoot: testDir,
         relativeDirPath: ".grok",
         relativeFilePath: "config.toml",
@@ -932,7 +932,7 @@ describe("GrokcliPermissions", () => {
         join(testDir, ".grok", "config.toml"),
         ["[ui]", 'permission_mode = "always-approve"'].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.bash["*"]).toBe("allow");
     });
@@ -951,7 +951,7 @@ describe("GrokcliPermissions", () => {
           "",
         ].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.bash["*"]).toBe("allow");
     });
@@ -961,7 +961,7 @@ describe("GrokcliPermissions", () => {
         join(testDir, ".grok", "config.toml"),
         ["[ui]", 'permission_mode = "ask"'].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.bash["*"]).toBe("ask");
     });
@@ -973,7 +973,7 @@ describe("GrokcliPermissions", () => {
         join(testDir, ".grok", "config.toml"),
         ["[permission]", 'allow = ["Bash(git *)"]', ""].join("\n"),
       );
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: false });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: false });
       const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
       expect(json.permission.bash["git *"]).toBe("allow");
     });
@@ -981,7 +981,7 @@ describe("GrokcliPermissions", () => {
 
   describe("tool names that match Object.prototype members", () => {
     it("skips a category named like a prototype member instead of writing an empty entry", async () => {
-      const permissions = await GrokcliPermissions.fromRulesyncPermissions({
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({
           bash: { ls: "allow" },
@@ -1004,7 +1004,7 @@ describe("GrokcliPermissions", () => {
         ["[permission]", 'allow = ["Bash(toString)"]', ""].join("\n"),
       );
 
-      const tool = await GrokcliPermissions.fromFile({ outputRoot: testDir, global: true });
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
       expect(tool.toRulesyncPermissions().getJson().permission.bash).toEqual({
         toString: "allow",
       });

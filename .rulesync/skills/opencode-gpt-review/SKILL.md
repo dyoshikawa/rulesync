@@ -25,9 +25,25 @@ only the valid ones, and present them to the user.
 
 PR_TARGET = the user's request
 
-If no PR URL or PR number is provided, use the PR associated with the current branch as the review target.
+If no PR URL or PR number is provided, use the PR associated with the current branch as the review target: resolve its number with `gh pr view --json number --jq .number` before step 1, because step 1 may require switching away from that branch.
 
 ## 1. Run review-full-pr via opencode
+
+### 1-1. Check that the opencode configuration is trusted
+
+opencode loads `opencode.json` / `opencode.jsonc` (which can start MCP servers) and `.opencode/` (agents, commands, skills, plugins — plugins are code that runs as soon as opencode starts) from the working directory. If they came from the PR under review, the PR author would control the reviewer and run code on this machine. Never start opencode inside a checkout of the PR branch. Run this from the repository root and stop if any command fails or the last two print anything:
+
+```bash
+git fetch -q origin main
+git diff --name-only origin/main -- opencode.json opencode.jsonc .opencode
+git status --porcelain --ignored --untracked-files=all -- opencode.json opencode.jsonc .opencode ':!.opencode/memories'
+```
+
+`--ignored` matters: generated `.opencode/agents`, `.opencode/skills`, `.opencode/commands` and the rulesync hooks plugin are git-ignored, so a stray agent or plugin left over from a PR branch would not show up otherwise.
+
+If it prints anything (for example because the PR branch is checked out), switch to a clean checkout of `main` (or a separate clean clone of it) and run the check again there before going on. Pass the PR as `PR_TARGET` (number or URL) rather than relying on the current branch.
+
+### 1-2. Run the reviewer
 
 Run the following command to have the github-copilot/gpt-5.4 model execute the review-full-pr skill via opencode.
 

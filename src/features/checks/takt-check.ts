@@ -24,6 +24,8 @@ import {
   type ToolCheckSettablePaths,
 } from "./tool-check.js";
 
+const TAKT_GATE_RUN_AT_BEFORE_REPORT = "before_report";
+
 /**
  * The `type: command` gate shape Takt accepts inside `quality_gates`. Mirrors
  * upstream's `CommandQualityGateInputSchema`, which is `.strict()` — an unknown
@@ -37,7 +39,31 @@ const TaktCommandGateSchema = z.object({
   name: z.optional(z.string().check(z.minLength(1))),
   cwd: z.optional(z.string().check(z.minLength(1))),
   timeout_ms: z.optional(z.number().check(z.positive(), z.int())),
+  /**
+   * Takt 0.78.0+: run the gate after the work phase and before report
+   * generation and rule judgment, so a failure buys the step another work
+   * attempt instead of a report. Omitted, the gate runs after rule resolution.
+   */
+  run_at: z.optional(z.literal(TAKT_GATE_RUN_AT_BEFORE_REPORT)),
+  /** Completion checks the agent may leave to the gate (`before_report` only). */
+  covers: z.optional(z.array(z.string().check(z.trim(), z.minLength(1)))),
+  /** Added to the gate's initial notice and failure diagnostic (`before_report` only). */
+  guidance: z.optional(z.string().check(z.trim(), z.minLength(1))),
 });
+
+type TaktCommandGate = z.infer<typeof TaktCommandGateSchema>;
+
+/**
+ * Takt refines `covers` and `guidance` to require `run_at: before_report`, and a
+ * failed refinement fails the whole config load — so a gate breaking that rule
+ * must never be written, nor imported into a check that would write it back.
+ */
+function hasBeforeReportOnlyFieldsWithoutRunAt(gate: Partial<TaktCommandGate>): boolean {
+  return (
+    gate.run_at !== TAKT_GATE_RUN_AT_BEFORE_REPORT &&
+    (gate.covers !== undefined || gate.guidance !== undefined)
+  );
+}
 
 /**
  * The `takt` block of a check's frontmatter. Everything here is optional: a
@@ -65,8 +91,24 @@ type TaktQualityGate = string | Record<string, unknown>;
  * fails the gate on a non-zero exit — otherwise the check body is the directive
  * text injected into the step prompt.
  */
-function toQualityGate(rulesyncCheck: RulesyncCheck, override: TaktCheckOverride): TaktQualityGate {
+function toQualityGate({
+  rulesyncCheck,
+  override,
+  logger,
+}: {
+  rulesyncCheck: RulesyncCheck;
+  override: TaktCheckOverride;
+  logger?: Logger;
+}): TaktQualityGate {
   if (override.command !== undefined) {
+    const dropBeforeReportOnlyFields = hasBeforeReportOnlyFieldsWithoutRunAt(override);
+    if (dropBeforeReportOnlyFields) {
+      logger?.warn(
+        `Takt checks: ${join(RULESYNC_CHECKS_RELATIVE_DIR_PATH, rulesyncCheck.getRelativeFilePath())} ` +
+          `sets \`covers\` or \`guidance\` without \`run_at: before_report\`. Takt accepts them only ` +
+          `on a before-report gate and would refuse to load config.yaml, so they are not written.`,
+      );
+    }
     return {
       type: "command",
       // Takt's own logs identify a gate by `name`, so fall back to the check's
@@ -75,6 +117,11 @@ function toQualityGate(rulesyncCheck: RulesyncCheck, override: TaktCheckOverride
       command: override.command,
       ...(override.cwd !== undefined && { cwd: override.cwd }),
       ...(override.timeout_ms !== undefined && { timeout_ms: override.timeout_ms }),
+      ...(override.run_at !== undefined && { run_at: override.run_at }),
+      ...(!dropBeforeReportOnlyFields &&
+        override.covers !== undefined && { covers: override.covers }),
+      ...(!dropBeforeReportOnlyFields &&
+        override.guidance !== undefined && { guidance: override.guidance }),
     };
   }
   const body = rulesyncCheck.getBody().trim();
@@ -196,8 +243,10 @@ function toRulesyncCheckFromGate({
   // A hand-edited gate can carry a field of the wrong type. Importing it would
   // write a check the next generate refuses to convert, taking the whole
   // generate down, so the gate stays in config.yaml instead.
+  // The same goes for `covers` / `guidance` without `run_at: before_report`,
+  // which Takt itself refuses to load.
   const commandResult = TaktCommandGateSchema.safeParse(rest);
-  if (!commandResult.success) {
+  if (!commandResult.success || hasBeforeReportOnlyFieldsWithoutRunAt(commandResult.data)) {
     return undefined;
   }
   const commandFields = commandResult.data;
@@ -255,7 +304,9 @@ function slugForGate({
  *     gate** (`{type: command, name, command, cwd, timeout_ms}`), which Takt
  *     runs after the step (since 0.62.0: after rule resolution and before the
  *     transition, unless the selected rule sets `command_gates: skip`) and
- *     fails on a non-zero exit code.
+ *     fails on a non-zero exit code. `run_at: before_report` (Takt 0.78.0+)
+ *     moves it to after the work phase and before report generation, and only
+ *     then may it carry `covers` and `guidance`.
  *
  * `steps` / `personas` in that block scope a gate to named workflow steps or
  * personas (`workflow_overrides.steps.<step>.quality_gates`); an unscoped gate
@@ -355,7 +406,7 @@ export class TaktCheck extends SingleFileToolCheck {
         schema: TaktCheckOverrideSchema,
         logger,
       });
-      return { gate: toQualityGate(rulesyncCheck, override), override };
+      return { gate: toQualityGate({ rulesyncCheck, override, logger }), override };
     });
 
     return [

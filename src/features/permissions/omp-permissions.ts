@@ -6,6 +6,7 @@ import {
   OMP_APPROVAL_MODES,
   type OmpApprovalMode,
   type OmpPermissionsOverride,
+  OmpToolInterceptorSchema,
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
@@ -59,6 +60,10 @@ const APPROVAL_MODE_KEY = "approvalMode";
 // The `tools` key holding oh-my-pi's restricted folders (v18.13.1+), authored
 // through the `omp.restrictedFolders` override.
 const RESTRICTED_FOLDERS_KEY = "restrictedFolders";
+
+// The top-level key holding oh-my-pi's tool interceptor (v19.4.1+), authored
+// through the `omp.toolInterceptor` override.
+const TOOL_INTERCEPTOR_KEY = "toolInterceptor";
 
 const ACTION_TO_OMP_APPROVAL: Record<PermissionAction, OmpApproval> = {
   allow: "allow",
@@ -135,11 +140,12 @@ const MANAGED_OMP_TOOLS: ReadonlySet<string> = new Set([
  * import a recognized value is read back into the override. Likewise the
  * `omp.restrictedFolders` override writes `tools.restrictedFolders` (folders
  * where every action prompts in every approval mode, `yolo` included), is left
- * alone when absent, and is read back on import.
+ * alone when absent, and is read back on import, and the `omp.toolInterceptor`
+ * override writes the top-level `toolInterceptor` block verbatim the same way.
  *
  * `config.yml` carries every other oh-my-pi setting, so only `tools.approval`
  * (the keys rulesync manages), `bash.patterns` and an authored
- * `tools.approvalMode` or `tools.restrictedFolders` are rewritten; sibling
+ * `tools.approvalMode`, `tools.restrictedFolders` or `toolInterceptor` are rewritten; sibling
  * keys such as `bash.enabled` and `bash.allowedEnvVars` are kept, and the file
  * is never deleted.
  *
@@ -208,6 +214,10 @@ export class OmpPermissions extends ToolPermissions {
     const { approval, patterns, floor } = convertRulesyncToOmp({ config, logger });
     const approvalMode = config.omp?.approvalMode;
     const restrictedFolders = config.omp?.restrictedFolders;
+    const toolInterceptor = config.omp?.toolInterceptor;
+    if (toolInterceptor?.rules !== undefined) {
+      warnMalformedInterceptorRules({ rules: toolInterceptor.rules, logger });
+    }
 
     const existingTools = toRecord(existing.tools);
     // A kept key is still raised to the all-tools floor, so a hand-written
@@ -254,6 +264,9 @@ export class OmpPermissions extends ToolPermissions {
         patch: {
           tools: Object.keys(nextTools).length > 0 ? nextTools : undefined,
           bash: Object.keys(nextBash).length > 0 ? nextBash : undefined,
+          // Left out of the patch when the override is absent, so a
+          // hand-written block is kept as it is.
+          ...(toolInterceptor !== undefined && { [TOOL_INTERCEPTOR_KEY]: toolInterceptor }),
         },
         filePath,
         logger,
@@ -852,16 +865,74 @@ function convertOmpToRulesync(config: Record<string, unknown>, logger?: Logger):
 
   const approvalMode = tools[APPROVAL_MODE_KEY];
   const restrictedFolders = importRestrictedFolders(tools[RESTRICTED_FOLDERS_KEY]);
+  // Carried only in a shape the override accepts, so a malformed block is not
+  // imported into an invalid permissions file.
+  const toolInterceptor = OmpToolInterceptorSchema.safeParse(config[TOOL_INTERCEPTOR_KEY]);
   const omp: OmpPermissionsOverride = {
     // oh-my-pi matches the mode exactly and falls back to `yolo` otherwise, so
     // only a value it honors is carried into the override.
     ...(isOmpApprovalMode(approvalMode) && { approvalMode }),
     ...(restrictedFolders !== undefined && { restrictedFolders }),
+    ...(toolInterceptor.success && { toolInterceptor: toolInterceptor.data }),
   };
   return {
     permission,
     ...(Object.keys(omp).length > 0 && { omp }),
   };
+}
+
+// Keys a path-scoped `toolInterceptor.rules` entry nests its rules under.
+const INTERCEPTOR_RULE_LIST_KEYS = ["rules", "values", "items"] as const;
+
+/**
+ * Whether a `toolInterceptor.rules` entry has a shape oh-my-pi accepts: a rule
+ * with a string `message` and a string `pattern` and/or `question`, or a
+ * path-scoped wrapper whose nested list holds such entries (a wrapper may also
+ * carry rule fields itself, which must then form a rule). Regex validity and
+ * `threshold` ranges are not checked.
+ */
+function isWellFormedInterceptorRule(entry: unknown): boolean {
+  if (!isRecord(entry)) {
+    return false;
+  }
+  const hasRuleFields = ["message", "pattern", "question"].some((key) => Object.hasOwn(entry, key));
+  const isRule =
+    typeof entry.message === "string" &&
+    (typeof entry.pattern === "string" || typeof entry.question === "string");
+  const isScoped = PATH_SCOPE_KEYS.some((key) => Object.hasOwn(entry, key));
+  const lists = INTERCEPTOR_RULE_LIST_KEYS.filter((key) => Object.hasOwn(entry, key)).map(
+    (key) => entry[key],
+  );
+  if (isScoped && lists.length > 0) {
+    return (
+      (!hasRuleFields || isRule) &&
+      lists.every((list) => Array.isArray(list) && list.every(isWellFormedInterceptorRule))
+    );
+  }
+  return isRule;
+}
+
+/**
+ * Warn about `omp.toolInterceptor.rules` entries oh-my-pi would reject. Its
+ * settings validation fails on a malformed rule, which may drop the whole
+ * config layer — `tools.approval` and `bash.patterns` denies included — so the
+ * rules are still written as authored, but the problem is reported.
+ */
+function warnMalformedInterceptorRules({
+  rules,
+  logger,
+}: {
+  rules: unknown[];
+  logger?: Logger;
+}): void {
+  const malformed = rules.flatMap((rule, index) =>
+    isWellFormedInterceptorRule(rule) ? [] : [String(index)],
+  );
+  if (malformed.length > 0) {
+    logger?.warn(
+      `omp.toolInterceptor.rules entries [${malformed.join(", ")}] need a string \`message\` and a string \`pattern\` and/or \`question\` (or a path-scoped wrapper with a \`rules\` list); oh-my-pi fails settings validation on a malformed rule, which may make it ignore this config.yml, permission denies included.`,
+    );
+  }
 }
 
 /**

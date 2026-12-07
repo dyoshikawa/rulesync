@@ -16,6 +16,7 @@ import {
   CLINE_HOOK_EVENTS,
   CODEBUDDY_HOOK_EVENTS,
   CODEBUDDY_MATCHER_HOOK_EVENTS,
+  CODEBUFF_HOOK_EVENTS,
   CODEWHALE_HOOK_EVENTS,
   CODEWHALE_MATCHER_HOOK_EVENTS,
   CODEXCLI_HOOK_EVENTS,
@@ -35,7 +36,7 @@ import {
   FIREBENDER_HOOK_EVENTS,
   GITLABDUO_HOOK_EVENTS,
   GOOSE_HOOK_EVENTS,
-  GROKCLI_HOOK_EVENTS,
+  GROKBUILD_HOOK_EVENTS,
   HERMESAGENT_HOOK_EVENTS,
   JCODE_HOOK_EVENTS,
   JCODE_NATIVE_ONLY_HOOK_EVENTS,
@@ -46,6 +47,7 @@ import {
   KIRO_IDE_HOOK_EVENTS,
   LETTACODE_HOOK_EVENTS,
   OMP_HOOK_EVENTS,
+  GAJAECODE_HOOK_EVENTS,
   OPENCODE_HOOK_EVENTS,
   OPENCODE_MATCHER_HOOK_EVENTS,
   OPENCODE_V2_HOOK_EVENTS,
@@ -69,6 +71,7 @@ import { CursorHooks } from "./cursor-hooks.js";
 import {
   HOOKS_OVERRIDE_KEY_ALIASES,
   HooksProcessor,
+  type HooksProcessorToolTarget,
   toolHooksFactories,
 } from "./hooks-processor.js";
 import { KiroIdeHooks } from "./kiro-ide-hooks.js";
@@ -800,6 +803,44 @@ describe("HooksProcessor", () => {
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"confirm" prompt'));
     });
 
+    it("should warn that a commandRegex filter is dropped outside factorydroid", async () => {
+      const config = {
+        version: 1,
+        hooks: {
+          preToolUse: [
+            { type: "command", command: "guard.sh", matcher: "Bash", commandRegex: "^git " },
+            { type: "command", command: "audit.sh", matcher: "Bash", commandRegex: "^rm " },
+          ],
+          postToolUse: [
+            { type: "command", command: "fmt.sh" },
+            { type: "command", command: "log.sh", matcher: "Bash", commandRegex: "^npm " },
+          ],
+        },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+
+      const claude = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+      await claude.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Emitting hook(s) without their "commandRegex" filter for claudecode (only the factorydroid hooks formats support it, so the hook runs on every command its matcher selects): preToolUse, postToolUse',
+      );
+      // Exactly one warning per target, however many hooks and events carry the filter.
+      expect(
+        logger.warn.mock.calls.filter(([message]) => String(message).includes('"commandRegex"')),
+      ).toHaveLength(1);
+
+      logger.warn.mockClear();
+      const droid = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "factorydroid" });
+      await droid.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"commandRegex"'));
+    });
+
     it("should warn that a disabled hook is emitted as active outside kiro-ide", async () => {
       const config = {
         version: 1,
@@ -1214,7 +1255,7 @@ describe("HooksProcessor", () => {
         "qodercn",
         "qwencode",
         "reasonix",
-        "grokcli",
+        "grokbuild",
         "crush",
         "zcode",
         "zcode-plugin",
@@ -1232,9 +1273,11 @@ describe("HooksProcessor", () => {
         "firebender",
         "claudecode",
         "codebuddy",
+        "codebuff",
         "codewhale",
         "codexcli",
         "openbitfun",
+        "openhands",
         "commandcode",
         "copilot",
         "copilotcli",
@@ -1244,6 +1287,7 @@ describe("HooksProcessor", () => {
         "opencodev1",
         "pi",
         "omp",
+        "gajaecode",
         "factorydroid",
         "cline",
         "goose",
@@ -1269,7 +1313,7 @@ describe("HooksProcessor", () => {
         "qodercn",
         "qwencode",
         "reasonix",
-        "grokcli",
+        "grokbuild",
         "crush",
         "zcode",
         "zero",
@@ -1332,7 +1376,7 @@ describe("HooksProcessor", () => {
         "qodercn",
         "qwencode",
         "reasonix",
-        "grokcli",
+        "grokbuild",
         "crush",
         "zcode",
         "zcode-plugin",
@@ -1349,9 +1393,11 @@ describe("HooksProcessor", () => {
         "firebender",
         "claudecode",
         "codebuddy",
+        "codebuff",
         "codewhale",
         "codexcli",
         "openbitfun",
+        "openhands",
         "commandcode",
         "copilot",
         "copilotcli",
@@ -1379,7 +1425,7 @@ describe("HooksProcessor", () => {
         "qodercn",
         "qwencode",
         "reasonix",
-        "grokcli",
+        "grokbuild",
         "crush",
         "zcode",
         "zero",
@@ -1579,6 +1625,95 @@ describe("HooksProcessor per-hook if condition", () => {
   });
 });
 
+describe("HooksProcessor matcher-entry when condition", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory({ home: true }));
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const conditionalDef = {
+    type: "command",
+    matcher: "Bash",
+    when: { provider: "jetbrains-ai" },
+    command: "./when-approve.sh",
+  };
+  const plainDef = { type: "command", matcher: "Bash", command: "./plain-hook.sh" };
+
+  const generateFor = async (target: HooksProcessorToolTarget, global: boolean) => {
+    const warnLogger = createMockLogger();
+    const rulesyncHooks = new RulesyncHooks({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        version: 1,
+        hooks: {
+          preToolUse: [conditionalDef, plainDef],
+          permissionRequest: [conditionalDef, plainDef],
+        },
+      }),
+      validate: true,
+    });
+    const processor = new HooksProcessor({
+      logger: warnLogger,
+      outputRoot: testDir,
+      toolTarget: target,
+      global,
+    });
+    const files = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+    return { content: files.map((file) => file.getFileContent()).join("\n"), warnLogger };
+  };
+
+  it.each([...toolHooksFactories.entries()])(
+    "never emits a hook without its when condition for %s",
+    async (target, factory) => {
+      const { content, warnLogger } = await generateFor(target, !factory.meta.supportsProject);
+
+      if (factory.supportsPerHookWhen) {
+        expect(content).toContain("when-approve.sh");
+        expect(content).toContain("jetbrains-ai");
+        return;
+      }
+      expect(content).not.toContain("when-approve.sh");
+      const emitsAnyEvent = ["preToolUse", "permissionRequest"].some((event) =>
+        (factory.supportedEvents as readonly string[]).includes(event),
+      );
+      if (emitsAnyEvent) {
+        expect(warnLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Skipped hook(s) with a "when" condition'),
+        );
+      }
+    },
+  );
+
+  it.each(["claudecode", "cursor", "copilot"] as const)(
+    "skips the when-scoped hook but keeps the plain one for %s",
+    async (target) => {
+      const { content, warnLogger } = await generateFor(target, false);
+      expect(content).not.toContain("when-approve.sh");
+      expect(content).toContain("plain-hook.sh");
+      expect(warnLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`Skipped hook(s) with a "when" condition for ${target}`),
+      );
+    },
+  );
+
+  it("only junie declares when support", () => {
+    const supporting = [...toolHooksFactories.entries()]
+      .filter(([, factory]) => factory.supportsPerHookWhen)
+      .map(([target]) => target);
+    expect(supporting).toEqual(["junie"]);
+  });
+});
+
 describe("toolHooksFactories capability table", () => {
   // Pins every capability the processor reads (events, hook types, matcher
   // support, override-block handling, scope/import support) so a refactor of
@@ -1674,6 +1809,16 @@ describe("toolHooksFactories capability table", () => {
       },
     ],
     [
+      "codebuff",
+      {
+        meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
+        supportedEvents: CODEBUFF_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+        dropsUnknownOverrideEvents: true,
+      },
+    ],
+    [
       "codewhale",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
@@ -1704,7 +1849,7 @@ describe("toolHooksFactories capability table", () => {
     [
       "openhands",
       {
-        meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
+        meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
         supportedEvents: OPENHANDS_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
@@ -1725,7 +1870,7 @@ describe("toolHooksFactories capability table", () => {
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
         supportedEvents: COPILOT_HOOK_EVENTS,
-        supportedHookTypes: ["command"],
+        supportedHookTypes: ["command", "http"],
         supportsMatcher: true,
         matcherEvents: COPILOT_MATCHER_HOOK_EVENTS,
       },
@@ -1804,11 +1949,22 @@ describe("toolHooksFactories capability table", () => {
       },
     ],
     [
+      "gajaecode",
+      {
+        meta: { supportsProject: false, supportsGlobal: true, supportsImport: false },
+        supportedEvents: GAJAECODE_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+        dropsUnknownOverrideEvents: true,
+      },
+    ],
+    [
       "factorydroid",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
         supportedEvents: FACTORYDROID_HOOK_EVENTS,
         supportedHookTypes: ["command"],
+        supportsCommandRegex: true,
         supportsMatcher: true,
       },
     ],
@@ -2027,7 +2183,8 @@ describe("toolHooksFactories capability table", () => {
       {
         meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
         supportedEvents: JUNIE_HOOK_EVENTS,
-        supportedHookTypes: ["command"],
+        supportedHookTypes: ["command", "model"],
+        supportsPerHookWhen: true,
         supportsMatcher: true,
       },
     ],
@@ -2116,6 +2273,8 @@ describe("toolHooksFactories capability table", () => {
           "permissionRequest",
           "permissionDenied",
           "setup",
+          "preModelSwitch",
+          "postModelSwitch",
         ],
       },
     ],
@@ -2147,6 +2306,8 @@ describe("toolHooksFactories capability table", () => {
           "permissionRequest",
           "permissionDenied",
           "setup",
+          "preModelSwitch",
+          "postModelSwitch",
         ],
       },
     ],
@@ -2170,10 +2331,10 @@ describe("toolHooksFactories capability table", () => {
       },
     ],
     [
-      "grokcli",
+      "grokbuild",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
-        supportedEvents: GROKCLI_HOOK_EVENTS,
+        supportedEvents: GROKBUILD_HOOK_EVENTS,
         supportedHookTypes: ["command", "http"],
         supportsMatcher: true,
       },

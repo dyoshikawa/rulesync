@@ -26,7 +26,7 @@ import { CrushIgnore } from "./crush-ignore.js";
 import { CursorIgnore } from "./cursor-ignore.js";
 import { DevinIgnore } from "./devin-ignore.js";
 import { FirebenderIgnore } from "./firebender-ignore.js";
-import { GrokcliIgnore } from "./grokcli-ignore.js";
+import { GrokbuildIgnore } from "./grokbuild-ignore.js";
 import { HermesagentIgnore } from "./hermesagent-ignore.js";
 import { JunieIgnore } from "./junie-ignore.js";
 import { KiloIgnore } from "./kilo-ignore.js";
@@ -89,8 +89,8 @@ export const toolIgnoreFactories = new Map<IgnoreProcessorToolTarget, ToolIgnore
   ["cursor", { class: CursorIgnore }],
   // Firebender keeps its ignore list in the `ignore` key of `firebender.json`.
   ["firebender", { class: FirebenderIgnore }],
-  // Grok CLI has no ignore file; the deny list goes into a sandbox profile.
-  ["grokcli", { class: GrokcliIgnore }],
+  // Grok Build has no ignore file; the deny list goes into a sandbox profile.
+  ["grokbuild", { class: GrokbuildIgnore }],
   ["hermesagent", { class: HermesagentIgnore }],
   ["junie", { class: JunieIgnore }],
   ["kilo", { class: KiloIgnore }],
@@ -121,7 +121,7 @@ const ignoreProcessorGlobalToolTargets: ToolTarget[] = [
   // Firebender appends the personal `~/.firebender/firebender.json` `ignore`
   // list to the project one. https://docs.firebender.com/api-reference/syntax
   "firebender",
-  "grokcli",
+  "grokbuild",
   // Kilo's global ignore file is the legacy `~/.kilocode/.kilocodeignore`.
   "kilo",
   "kiro",

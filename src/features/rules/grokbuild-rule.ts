@@ -1,10 +1,10 @@
 import { join } from "node:path";
 
 import {
-  GROKCLI_DIR,
-  GROKCLI_RULE_FILE_NAME,
-  GROKCLI_RULES_DIR_PATH,
-} from "../../constants/grokcli-paths.js";
+  GROKBUILD_DIR,
+  GROKBUILD_RULE_FILE_NAME,
+  GROKBUILD_RULES_DIR_PATH,
+} from "../../constants/grokbuild-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { readFileContent } from "../../utils/file.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -17,7 +17,7 @@ import {
 } from "./tool-rule.js";
 
 /**
- * Rule generator for xAI Grok Build CLI.
+ * Rule generator for xAI Grok Build.
  *
  * Grok Build reads the AGENTS.md family — the global `~/.grok/AGENTS.md`, then
  * the git-root/CWD `AGENTS.md`, plus nested per-directory `AGENTS.md` /
@@ -33,7 +33,7 @@ import {
  *
  * @see https://docs.x.ai/build/overview
  */
-export type GrokcliRuleSettablePaths = Pick<ToolRuleSettablePaths, "root"> & {
+export type GrokbuildRuleSettablePaths = Pick<ToolRuleSettablePaths, "root"> & {
   root: {
     relativeDirPath: string;
     relativeFilePath: string;
@@ -43,25 +43,25 @@ export type GrokcliRuleSettablePaths = Pick<ToolRuleSettablePaths, "root"> & {
   };
 };
 
-export class GrokcliRule extends ToolRule {
+export class GrokbuildRule extends ToolRule {
   static getSettablePaths({
     global = false,
   }: {
     global?: boolean;
-  } = {}): GrokcliRuleSettablePaths {
+  } = {}): GrokbuildRuleSettablePaths {
     // Project instructions live in the repository-root `AGENTS.md`; user-level
     // instructions live in `~/.grok/AGENTS.md` (the home directory is resolved
     // by the processor through outputRoot in global mode).
     return {
       root: {
-        relativeDirPath: global ? GROKCLI_DIR : ".",
-        relativeFilePath: GROKCLI_RULE_FILE_NAME,
+        relativeDirPath: global ? GROKBUILD_DIR : ".",
+        relativeFilePath: GROKBUILD_RULE_FILE_NAME,
       },
       // `.grok/rules/` in both scopes: upstream calls the home one "a plain
       // `rules/` directly under the vendor-qualified home-scope root", which is
       // the same path once the processor resolves `outputRoot` to the home
       // directory.
-      nonRoot: { relativeDirPath: GROKCLI_RULES_DIR_PATH },
+      nonRoot: { relativeDirPath: GROKBUILD_RULES_DIR_PATH },
     };
   }
 
@@ -71,7 +71,7 @@ export class GrokcliRule extends ToolRule {
     validate = true,
     global = false,
     relativeDirPath: overrideDirPath,
-  }: ToolRuleFromFileParams): Promise<GrokcliRule> {
+  }: ToolRuleFromFileParams): Promise<GrokbuildRule> {
     const { root, nonRoot } = this.getSettablePaths({ global });
     // The directory decides, not the name alone: `.grok/rules/AGENTS.md` is a
     // topic rule, and treating it as the root one would read a different file
@@ -84,7 +84,7 @@ export class GrokcliRule extends ToolRule {
       : nonRoot.relativeDirPath;
     const fileContent = await readFileContent(join(outputRoot, relativeDirPath, relativeFilePath));
 
-    return new GrokcliRule({
+    return new GrokbuildRule({
       outputRoot,
       relativeDirPath,
       relativeFilePath,
@@ -99,11 +99,11 @@ export class GrokcliRule extends ToolRule {
     rulesyncRule,
     validate = true,
     global = false,
-  }: ToolRuleFromRulesyncRuleParams): GrokcliRule {
+  }: ToolRuleFromRulesyncRuleParams): GrokbuildRule {
     const { root, nonRoot } = this.getSettablePaths({ global });
     const isRoot = rulesyncRule.getFrontmatter().root ?? false;
 
-    return new GrokcliRule({
+    return new GrokbuildRule({
       outputRoot,
       relativeDirPath: isRoot ? root.relativeDirPath : nonRoot.relativeDirPath,
       relativeFilePath: isRoot ? root.relativeFilePath : rulesyncRule.getRelativeFilePath(),
@@ -126,14 +126,14 @@ export class GrokcliRule extends ToolRule {
     outputRoot = process.cwd(),
     relativeDirPath,
     relativeFilePath,
-  }: ToolRuleForDeletionParams): GrokcliRule {
+  }: ToolRuleForDeletionParams): GrokbuildRule {
     // The Grok root file is always `AGENTS.md`, at the project root (`.`) or
     // under `.grok` (global `~/.grok/AGENTS.md`).
     const isRoot =
-      relativeFilePath === GROKCLI_RULE_FILE_NAME &&
-      (relativeDirPath === "." || relativeDirPath === GROKCLI_DIR);
+      relativeFilePath === GROKBUILD_RULE_FILE_NAME &&
+      (relativeDirPath === "." || relativeDirPath === GROKBUILD_DIR);
 
-    return new GrokcliRule({
+    return new GrokbuildRule({
       outputRoot,
       relativeDirPath,
       relativeFilePath,
@@ -143,5 +143,5 @@ export class GrokcliRule extends ToolRule {
     });
   }
 
-  protected static override readonly toolTarget = "grokcli";
+  protected static override readonly toolTarget = "grokbuild";
 }

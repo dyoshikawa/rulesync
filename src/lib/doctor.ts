@@ -25,6 +25,10 @@ import {
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ALL_FEATURES, DEPRECATED_FEATURE_REPLACEMENTS } from "../types/features.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
+import {
+  DEPRECATED_TOOL_TARGET_ALIASES,
+  isDeprecatedToolTargetAlias,
+} from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
@@ -157,6 +161,15 @@ function checkTargetName({
   context: string;
 }): DoctorDiagnostic | undefined {
   if ((ALL_TOOL_TARGETS as readonly string[]).includes(name)) return undefined;
+  if (isDeprecatedToolTargetAlias(name)) {
+    return {
+      severity: "warning",
+      code: "config/deprecated-target",
+      file,
+      message: `Tool target '${name}' in ${context} is deprecated.`,
+      hint: `Use '${DEPRECATED_TOOL_TARGET_ALIASES[name]}' instead.`,
+    };
+  }
   return {
     severity: "error",
     code: "config/unknown-target",
@@ -197,6 +210,21 @@ function checkFeatureName({
       didYouMean({ input: name, candidates: ALL_FEATURES }) ??
       `Valid features: ${ALL_FEATURES.join(", ")}.`,
   };
+}
+
+/** The object form of `outputRoots` is keyed by target, so its keys are target names. */
+function checkOutputRootsValue({
+  outputRoots,
+  file,
+}: {
+  outputRoots: unknown;
+  file: string;
+}): DoctorDiagnostic[] {
+  if (!isRecord(outputRoots)) return [];
+  return Object.keys(outputRoots).flatMap((key) => {
+    const diagnostic = checkTargetName({ name: key, file, context: "the 'outputRoots' object" });
+    return diagnostic ? [diagnostic] : [];
+  });
 }
 
 function checkTargetsValue({
@@ -245,7 +273,8 @@ function checkTargetsValue({
       });
       if (diagnostic) {
         diagnostics.push(diagnostic);
-        continue;
+        // A deprecated alias is still a valid target, so its features are checked.
+        if (diagnostic.severity === "error") continue;
       }
       diagnostics.push(...checkPerTargetFeaturesValue({ target: key, value, file }));
     }
@@ -587,6 +616,7 @@ export function collectConfigFileDiagnostics({
     ...checkUnknownTopLevelKeys({ config: parsed, file }),
     ...checkSchemaProperty({ config: parsed, file }),
     ...checkTargetsValue({ targets: parsed.targets, file }),
+    ...checkOutputRootsValue({ outputRoots: parsed.outputRoots, file }),
     ...checkFeaturesValue({ features: parsed.features, file }),
     ...checkTargetsFeaturesExclusivity({ config: parsed, file }),
     ...checkConflictingTargets({ targets: parsed.targets, file }),

@@ -73,7 +73,7 @@ import { FirebenderSkill } from "./firebender-skill.js";
 import { GajaecodeSkill } from "./gajaecode-skill.js";
 import { GitlabduoSkill } from "./gitlabduo-skill.js";
 import { GooseSkill } from "./goose-skill.js";
-import { GrokcliSkill } from "./grokcli-skill.js";
+import { GrokbuildSkill } from "./grokbuild-skill.js";
 import { HermesagentSkill } from "./hermesagent-skill.js";
 import { JcodeSkill } from "./jcode-skill.js";
 import { JunieSkill } from "./junie-skill.js";
@@ -84,6 +84,7 @@ import { KiroCliSkill } from "./kiro-cli-skill.js";
 import { KiroIdeSkill } from "./kiro-ide-skill.js";
 import { KiroSkill } from "./kiro-skill.js";
 import { LettacodeSkill } from "./lettacode-skill.js";
+import { MakiSkill } from "./maki-skill.js";
 import { MimocodeSkill } from "./mimocode-skill.js";
 import { MusecodeSkill } from "./musecode-skill.js";
 import { OmpSkill } from "./omp-skill.js";
@@ -574,12 +575,12 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
       // Grok Build discovers skills under .grok/skills/ (project) and
       // ~/.grok/skills/ (global), each a SKILL.md directory.
       // https://docs.x.ai/build/features/skills-plugins-marketplaces
-      class: GrokcliSkill,
+      class: GrokbuildSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],
@@ -654,6 +655,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     "kiro-ide",
     {
       class: KiroIdeSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "maki",
+    {
+      // `.maki/skills/<name>/SKILL.md` (project) and
+      // `~/.config/maki/skills/<name>/SKILL.md` (user).
+      // https://maki.sh/docs/skills/
+      class: MakiSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],

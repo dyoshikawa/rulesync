@@ -163,6 +163,135 @@ describe("AntigravityHooks", () => {
       });
     });
 
+    describe("relative command paths", () => {
+      const generate = async ({
+        command,
+        global = false,
+      }: {
+        command: string;
+        global?: boolean;
+      }) => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        await HooksClass.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({
+              fileContent: JSON.stringify({
+                version: 1,
+                hooks: {
+                  preToolUse: [{ type: "command", command }],
+                  stop: [{ type: "command", command }],
+                },
+              }),
+            }),
+          ),
+          validate: true,
+          global,
+          logger,
+        });
+        return warnSpy;
+      };
+
+      it.each([
+        "node scripts/block-secrets.mjs",
+        "./hooks/check.sh",
+        "../tools/check.sh --fast",
+        "python 'scripts/check.py'",
+        "node scripts\\check.mjs",
+      ])("should warn once that %s resolves against .agents/", async (command) => {
+        const warnSpy = await generate({ command });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('".agents"'));
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify(command)));
+      });
+
+      it.each([
+        "echo pre",
+        "npx some-tool --config=a/b",
+        "/usr/local/bin/check.sh 2>/dev/null",
+        "~/bin/check.sh",
+        "$HOME/bin/check.sh",
+        "C:/tools/check.exe",
+        "curl https://example.com/hook",
+        "npx @biomejs/biome check --write",
+        "deno run jsr:@std/fmt",
+        "HOOK_DIR=/opt/hooks /opt/hooks/run.sh",
+        '"C:\\Program Files\\nodejs\\node.exe" C:\\hooks\\check.js',
+        "'/Users/me/My Projects/repo/scripts/check.sh'",
+      ])("should not warn for %s", async (command) => {
+        const warnSpy = await generate({ command });
+
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+
+      it("should list every flagged command in one warning", async () => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        await HooksClass.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({
+              fileContent: JSON.stringify({
+                version: 1,
+                hooks: {
+                  preToolUse: [{ type: "command", command: "node scripts/a.mjs" }],
+                  stop: [{ type: "command", command: "./hooks/b.sh" }],
+                },
+              }),
+            }),
+          ),
+          validate: true,
+          logger,
+        });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"node scripts/a.mjs"'));
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"./hooks/b.sh"'));
+      });
+
+      it("should warn only about shared relative paths when an override defines another event", async () => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        await HooksClass.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({
+              fileContent: JSON.stringify({
+                version: 1,
+                hooks: { stop: [{ type: "command", command: "node scripts/check.mjs" }] },
+                "antigravity-ide": {
+                  hooks: {
+                    preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
+                  },
+                },
+                "antigravity-cli": {
+                  hooks: {
+                    preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
+                  },
+                },
+              }),
+            }),
+          ),
+          validate: true,
+          logger,
+        });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"node scripts/check.mjs"'));
+        expect(warnSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining('"node ../scripts/check.mjs"'),
+        );
+      });
+
+      it("should not warn in global mode", async () => {
+        const warnSpy = await generate({ command: "node scripts/block-secrets.mjs", global: true });
+
+        expect(warnSpy).not.toHaveBeenCalled();
+      });
+    });
+
     describe("matcher translation", () => {
       const generate = async (matcher: string) => {
         const logger = createMockLogger();

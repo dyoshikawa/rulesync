@@ -220,6 +220,36 @@ describe("toolHooksToCanonical", () => {
 });
 
 describe("canonicalToToolHooks", () => {
+  describe("when condition on a tool without when support", () => {
+    it("skips a hook carrying when with a warning instead of emitting it unconditionally", () => {
+      const { hook, logger } = emitHook({
+        definition: { command: "approve.sh", when: { provider: "x" } },
+        converterConfig: { ...BASE_CONFIG, supportedHookTypes: new Set(["command"]) },
+      });
+
+      expect(hook).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('this tool does not support its "when" condition'),
+      );
+    });
+
+    it("emits the hook with its when for a tool that declares it as a group field", () => {
+      const { hook, logger } = emitHook({
+        definition: { command: "approve.sh", when: { provider: "x" } },
+        converterConfig: {
+          ...BASE_CONFIG,
+          supportedHookTypes: new Set(["command"]),
+          groupPassthroughFields: [
+            { canonical: "when", tool: "when", valueType: "object", subdividesGroup: true },
+          ],
+        },
+      });
+
+      expect(hook?.command).toBe("approve.sh");
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+  });
+
   describe("string passthrough length warnings", () => {
     const converterConfig: ToolHooksConverterConfig = {
       ...BASE_CONFIG,

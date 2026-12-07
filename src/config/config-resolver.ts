@@ -31,6 +31,7 @@ import {
   expandWildcardTargets,
   PartialConfigParams,
   RequiredConfigParams,
+  resolveConfigTargetAliases,
 } from "./config.js";
 import type { OutputRoots } from "./config.js";
 
@@ -47,11 +48,17 @@ export type ConfigResolverResolveParams = Partial<
 // `inputRoot`/`inputRoots` are intentionally optional — omitting them means
 // "use CWD". All other fields are concrete defaults so callers (and the
 // resolver) can rely on `getDefaults().<field>` being populated.
-type ConfigDefaults = Omit<RequiredConfigParams, "inputRoot" | "inputRoots" | "language"> & {
+type ConfigDefaults = Omit<
+  RequiredConfigParams,
+  "inputRoot" | "inputRoots" | "language" | "preserveUnownedHooks"
+> & {
   inputRoot?: string;
   inputRoots?: string[];
   // `language` has no default on purpose: "unset" is the meaningful state.
   language?: RequiredConfigParams["language"];
+  // `preserveUnownedHooks` has no default either: unset lets each hooks target
+  // apply its own default (see `ToolHooks.preservesUnownedByDefault`).
+  preserveUnownedHooks?: boolean;
   configPath: string;
 };
 
@@ -67,9 +74,10 @@ const getDefaults = (): ConfigDefaults => ({
   simulateCommands: false,
   simulateSubagents: false,
   simulateSkills: false,
-  preserveUnownedHooks: false,
+  preserveUnownedHooks: undefined,
   preserveUnmanagedRuleContent: false,
   preserveUnownedSkills: false,
+  preserveUnownedMcpServers: false,
   deriveSubprojectPathFromGlobs: false,
   flattenedCommandNaming: "basename",
   gitignoreTargetsOnly: true,
@@ -120,8 +128,10 @@ const loadConfigFromFile = async (filePath: string): Promise<PartialConfigParams
   const jsonData = parseConfigFileContent({ content: fileContent, filePath });
   // Parse with ConfigFileSchema to allow $schema property, then extract config params
   const parsed: ConfigFile = ConfigFileSchema.parse(jsonData);
-  // Exclude $schema from config params
-  const { $schema: _schema, ...configParams } = parsed;
+  // Exclude $schema from config params, and rewrite deprecated target aliases
+  // used as object keys (array-form `targets` is rewritten by the schema).
+  const { $schema: _schema, ...parsedConfigParams } = parsed;
+  const configParams = resolveConfigTargetAliases(parsedConfigParams);
   // Enforce mutual-exclusivity between object-form `targets` and
   // `features` on the user-authored file (before defaults are merged).
   assertTargetsFeaturesExclusive({
@@ -455,11 +465,11 @@ function splitRetireFeatures({
 export class ConfigResolver {
   public static async resolve(
     {
-      targets,
+      targets: rawTargets,
       features,
       verbose,
       delete: isDelete,
-      outputRoots,
+      outputRoots: rawOutputRoots,
       configPath = getDefaults().configPath,
       global,
       silent,
@@ -470,7 +480,7 @@ export class ConfigResolver {
       gitignoreTargetsOnly,
       dryRun,
       check,
-      retireTargets,
+      retireTargets: rawRetireTargets,
       gitignoreDestination,
       inputRoot,
       inputRoots,
@@ -488,7 +498,11 @@ export class ConfigResolver {
     // `inputRoots` winning (see `resolveEffectiveInputRoots`).
     assertInputRootFieldsExclusive({ inputRoot, inputRoots });
     assertInputRootsNonEmpty({ inputRoots });
-    assertRetireTargetsExplicit({ retireTargets, targets, features });
+    assertRetireTargetsExplicit({
+      retireTargets: rawRetireTargets,
+      targets: rawTargets,
+      features,
+    });
 
     // Validate configPath to prevent path traversal attacks.
     //
@@ -568,6 +582,15 @@ export class ConfigResolver {
       logger.configure({ verbose: resolvedVerbose, silent: resolvedSilent });
       fallbackLogger.configure({ verbose: resolvedVerbose, silent: resolvedSilent });
     }
+
+    // Deprecated target aliases on the command line or in the programmatic
+    // call (`--targets grokcli`) become their replacement here; the files'
+    // aliases were rewritten when they were loaded.
+    const { targets, outputRoots, retireTargets } = resolveConfigTargetAliases({
+      targets: rawTargets,
+      outputRoots: rawOutputRoots,
+      retireTargets: rawRetireTargets,
+    });
 
     // Compute the effective input roots via CLI > file precedence, preferring
     // `inputRoots` over `inputRoot` when both survive the merge (this supports
@@ -660,6 +683,13 @@ export class ConfigResolver {
         cli: undefined,
         file: configByFile.preserveUnownedSkills,
         fallback: getDefaults().preserveUnownedSkills,
+      }),
+      // Config-file only, for the same reason: which MCP servers a host app
+      // owns in a shared config file is a property of that file, not of a run.
+      preserveUnownedMcpServers: pick({
+        cli: undefined,
+        file: configByFile.preserveUnownedMcpServers,
+        fallback: getDefaults().preserveUnownedMcpServers,
       }),
       deriveSubprojectPathFromGlobs: pick({
         cli: deriveSubprojectPathFromGlobs,

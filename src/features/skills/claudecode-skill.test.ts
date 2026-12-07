@@ -3,9 +3,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileBuffer, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
+import { ClaudecodePluginSkill } from "./claudecode-plugin-skill.js";
 import {
   ClaudecodeSkill,
   type ClaudecodeSkillFrontmatter,
@@ -751,6 +753,53 @@ describe("ClaudecodeSkill", () => {
   });
 
   describe("fromRulesyncSkill", () => {
+    it.each([
+      { dirName: "computer-use", name: "computer-use" },
+      { dirName: "my-dir", name: "computer-use" },
+    ])(
+      "warns that Claude Code reserves the name computer-use (dir $dirName, name $name)",
+      ({ dirName, name }) => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        const rulesyncSkill = new RulesyncSkill({
+          dirName,
+          frontmatter: { name, description: "d" },
+          body: "b",
+        });
+
+        const claudecodeSkill = ClaudecodeSkill.fromRulesyncSkill({ rulesyncSkill, logger });
+
+        expect(claudecodeSkill.getDirName()).toBe(dirName);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("Claude Code reserves this name on Macs with computer use"),
+        );
+      },
+    );
+
+    it("does not warn about computer-use for other names or for plugin skills", () => {
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      ClaudecodeSkill.fromRulesyncSkill({
+        rulesyncSkill: new RulesyncSkill({
+          dirName: "computer-user",
+          frontmatter: { name: "computer-user", description: "d" },
+          body: "b",
+        }),
+        logger,
+      });
+      ClaudecodePluginSkill.fromRulesyncSkill({
+        rulesyncSkill: new RulesyncSkill({
+          dirName: "computer-use",
+          frontmatter: { name: "computer-use", description: "d" },
+          body: "b",
+        }),
+        logger,
+      });
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
     it("should convert from RulesyncSkill without claudecode config", () => {
       const rulesyncFrontmatter: RulesyncSkillFrontmatterInput = {
         name: "test-skill",

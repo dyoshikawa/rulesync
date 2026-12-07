@@ -19,6 +19,13 @@ export type ToolMcpFromRulesyncMcpParams = Omit<
   logger?: Logger;
   /** The target's `mcp` feature options (`targets.<tool>.mcp`), if any. */
   featureOptions?: FeatureOptions;
+  /**
+   * `preserveUnownedMcpServers`: keep servers the destination already lists
+   * that the sources do not declare, instead of replacing the whole server
+   * list. Only adapters that share their file with a host app honor it
+   * (currently Codex CLI and global Codebuff); every other adapter ignores it.
+   */
+  preserveUnowned?: boolean;
 };
 
 export type ToolMcpFromFileParams = Pick<

@@ -35,7 +35,7 @@ import { DevinPermissions } from "./devin-permissions.js";
 import { FactorydroidPermissions } from "./factorydroid-permissions.js";
 import { GitlabduoPermissions } from "./gitlabduo-permissions.js";
 import { GoosePermissions } from "./goose-permissions.js";
-import { GrokcliPermissions } from "./grokcli-permissions.js";
+import { GrokbuildPermissions } from "./grokbuild-permissions.js";
 import { HermesagentPermissions } from "./hermesagent-permissions.js";
 import { JuniePermissions } from "./junie-permissions.js";
 import { KiloPermissions } from "./kilo-permissions.js";
@@ -43,6 +43,7 @@ import { KimiCodePermissions } from "./kimi-code-permissions.js";
 import { KiroScopedPermissions } from "./kiro-capability-permissions.js";
 import { KiroPermissions } from "./kiro-permissions.js";
 import { LettacodePermissions } from "./lettacode-permissions.js";
+import { MakiPermissions } from "./maki-permissions.js";
 import { MimocodePermissions } from "./mimocode-permissions.js";
 import { OmpPermissions } from "./omp-permissions.js";
 import { OpencodePermissions } from "./opencode-permissions.js";
@@ -371,9 +372,9 @@ export const toolPermissionsFactories = new Map<
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
-      class: GrokcliPermissions,
+      class: GrokbuildPermissions,
       meta: {
         // Grok's fine-grained `[permission]` rules live in `.grok/config.toml`
         // at both project (`./.grok/config.toml`) and user
@@ -468,6 +469,19 @@ export const toolPermissionsFactories = new Map<
     {
       class: LettacodePermissions,
       meta: {
+        supportsProject: true,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
+    "maki",
+    {
+      class: MakiPermissions,
+      meta: {
+        // `.maki/permissions.toml` (project) and
+        // `~/.config/maki/permissions.toml` (user).
+        // https://maki.sh/docs/permissions/
         supportsProject: true,
         supportsGlobal: true,
       },

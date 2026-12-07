@@ -65,6 +65,7 @@ import {
 } from "./orphan-sweep.js";
 import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
+import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
 
 export type GenerateResult = {
   rulesCount: number;
@@ -1329,6 +1330,7 @@ async function generateRulesCore(params: {
   warnUnsupportedTargets({ config, supportedTargets, featureName: "rules", logger });
 
   const foldRootOverwriteWatch = createFoldRootOverwriteWatch({ logger });
+  const sharedRootSelectionWatch = createSharedRootSelectionWatch({ logger });
 
   let fullRunSkills: Promise<RulesyncSkill[]> | undefined;
   const loadFullRunSkills = (): Promise<RulesyncSkill[]> => {
@@ -1423,6 +1425,13 @@ async function generateRulesCore(params: {
         skipFilePaths: skipFilePaths.size > 0 ? skipFilePaths : undefined,
         onToolFiles: (toolFiles) => {
           foldRootOverwriteWatch.observe({ toolTarget, toolFiles });
+          sharedRootSelectionWatch.observe({
+            toolTarget,
+            includeNarrowed: () => processor.didIncludeNarrowSelection(),
+            rulesyncFiles,
+            toolFiles,
+            appendedLocalRootBody: () => processor.getAppendedLocalRootBody(),
+          });
           skippedRootFileCheck.observe({
             toolTarget,
             outputRoot,
@@ -1470,7 +1479,17 @@ async function generateRulesCore(params: {
     if (skippedResult.sourceLoadFailed) sourceLoadFailed = true;
   }
 
-  foldRootOverwriteWatch.report();
+  // One warning per shared root file. A fold target that folded non-root
+  // rules into the file loses them because of the target order, so the fold
+  // warning's reorder advice is the fix and the selection warning skips that
+  // file. Only a fold target that folded nothing (its `include` left it the
+  // root rule alone, and any `localRoot` body it appended survives in the
+  // final file) is left to the selection warning.
+  const foldWarnedPaths = foldRootOverwriteWatch.report({
+    skip: ({ path, foldTarget }) =>
+      sharedRootSelectionWatch.foldedNothing({ path, target: foldTarget }),
+  });
+  sharedRootSelectionWatch.report({ skipPaths: foldWarnedPaths });
 
   return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed };
 }
@@ -1647,6 +1666,7 @@ function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResu
       new McpProcessor({
         ...options,
         featureOptions: config.getFeatureOptions(options.toolTarget, "mcp"),
+        preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
   });
 }

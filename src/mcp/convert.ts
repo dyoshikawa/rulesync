@@ -4,6 +4,7 @@ import { ConfigResolver } from "../config/config-resolver.js";
 import { Config } from "../config/config.js";
 import { convertFromTool, type ConvertResult } from "../lib/convert.js";
 import { type RulesyncFeatures } from "../types/features.js";
+import { resolveToolTargetAlias } from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS, type ToolTarget, ToolTargetSchema } from "../types/tool-targets.js";
 import { WarningCollectingLogger } from "../utils/logger.js";
 import { calculateTotalCount, pickFeatureCounts } from "../utils/result.js";
@@ -44,7 +45,7 @@ export type McpConvertResult = {
 } & McpWarnings;
 
 function parseToolTarget(value: string, label: string): ToolTarget {
-  const result = ToolTargetSchema.safeParse(value);
+  const result = ToolTargetSchema.safeParse(resolveToolTargetAlias({ name: value }));
   if (!result.success) {
     throw new Error(
       `Invalid ${label} tool '${value}'. Must be one of: ${ALL_TOOL_TARGETS.join(", ")}`,

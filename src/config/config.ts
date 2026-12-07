@@ -23,6 +23,10 @@ import {
 } from "../types/features.js";
 import { Language, LanguageSchema } from "../types/language.js";
 import {
+  resolveToolTargetAliasesInKeys,
+  resolveToolTargetAliasesInList,
+} from "../types/tool-target-aliases.js";
+import {
   ALL_TOOL_TARGETS,
   PACKAGING_TOOL_TARGETS,
   isRulesyncConfigTargetsObject,
@@ -144,7 +148,7 @@ const ConfigParamsSchema = z.object({
   simulateSkills: optional(z.boolean()),
   // Keep hook entries a third party wrote into a destination rulesync also
   // writes (`.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`,
-  // `.openbitfun/config/hooks.json`, `.openhands/hooks.json`, `.qwen/settings.json`) instead of replacing the list. Off by default: with it on, rulesync records
+  // `.openbitfun/config/hooks.json`, `.openhands/hooks.json` (project and user level), `.qwen/settings.json`) instead of replacing the list. Off by default: with it on, rulesync records
   // what it generated in a `.rulesync-hooks-lock.json` beside the destination so
   // it can still retract its own hooks, and everything else is left alone.
   preserveUnownedHooks: optional(z.boolean()),
@@ -160,6 +164,13 @@ const ConfigParamsSchema = z.object({
   // keeps no record of the skills it generated earlier, so with it on a skill
   // removed from `.rulesync/skills/` is left behind as well.
   preserveUnownedSkills: optional(z.boolean()),
+  // Keep MCP servers a host app wrote into the shared Codex CLI
+  // `config.toml` (`[mcp_servers.<name>]` tables the sources do not declare)
+  // instead of replacing the whole `mcp_servers` table. Declared servers still
+  // win on a name clash. Off by default: rulesync keeps no record of the
+  // servers it generated earlier, so with it on a server removed from
+  // `.rulesync/mcp.jsonc` is left behind as well.
+  preserveUnownedMcpServers: optional(z.boolean()),
   // Derive `agentsmd.subprojectPath` from each non-root rule's `globs`
   // (`["packages/api/**/*"]` → `packages/api`) so the rule is written as
   // `packages/api/AGENTS.md` by the targets that nest. Off by default: turning
@@ -224,6 +235,39 @@ const ConfigParamsSchema = z.object({
 // `Config` directly must respect these invariants.
 type InferredConfigParams = z.infer<typeof ConfigParamsSchema>;
 export type OutputRoots = string[] | Partial<Record<ToolTarget, string | string[]>>;
+/**
+ * Rewrite deprecated target aliases (`grokcli` → `grokbuild`) wherever a
+ * configuration names a target: the array and object forms of `targets`, the
+ * object form of `outputRoots`, and `retireTargets`. Array-form `targets` in a
+ * configuration file is already rewritten by its schema; the CLI flags and
+ * the programmatic API reach here unparsed.
+ */
+export function resolveConfigTargetAliases<
+  T extends {
+    targets?: RulesyncConfigTargets;
+    outputRoots?: OutputRoots;
+    retireTargets?: ToolTarget[];
+  },
+>(params: T): T {
+  const { targets, outputRoots, retireTargets } = params;
+  const resolved: T = { ...params };
+  if (targets !== undefined) {
+    resolved.targets = Array.isArray(targets)
+      ? resolveToolTargetAliasesInList({ names: targets })
+      : resolveToolTargetAliasesInKeys({ record: targets, label: "'targets'" });
+  }
+  if (outputRoots !== undefined && !Array.isArray(outputRoots)) {
+    resolved.outputRoots = resolveToolTargetAliasesInKeys({
+      record: outputRoots,
+      label: "'outputRoots'",
+    });
+  }
+  if (retireTargets !== undefined) {
+    resolved.retireTargets = resolveToolTargetAliasesInList({ names: retireTargets });
+  }
+  return resolved;
+}
+
 export type ConfigParams = Omit<InferredConfigParams, "targets" | "features"> & {
   outputRoots: OutputRoots;
   targets?: RulesyncConfigTargets;
@@ -513,9 +557,12 @@ export class Config {
   private readonly simulateCommands: boolean;
   private readonly simulateSubagents: boolean;
   private readonly simulateSkills: boolean;
-  private readonly preserveUnownedHooks: boolean;
+  // `undefined` when the config file does not set it, so a target whose
+  // hooks file is user-managed (Codebuff) can preserve by default.
+  private readonly preserveUnownedHooks: boolean | undefined;
   private readonly preserveUnmanagedRuleContent: boolean;
   private readonly preserveUnownedSkills: boolean;
+  private readonly preserveUnownedMcpServers: boolean;
   private readonly deriveSubprojectPathFromGlobs: boolean;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
   private readonly language: Language | undefined;
@@ -546,8 +593,6 @@ export class Config {
   private readonly sources: SourceEntry[];
 
   constructor({
-    outputRoots,
-    targets,
     features,
     verbose,
     delete: isDelete,
@@ -559,6 +604,7 @@ export class Config {
     preserveUnownedHooks,
     preserveUnmanagedRuleContent,
     preserveUnownedSkills,
+    preserveUnownedMcpServers,
     deriveSubprojectPathFromGlobs,
     flattenedCommandNaming,
     language,
@@ -566,7 +612,6 @@ export class Config {
     gitignoreDestination,
     dryRun,
     check,
-    retireTargets,
     retireFeatures,
     inputRoot,
     inputRoots,
@@ -574,7 +619,9 @@ export class Config {
     sources,
     configFileTargets,
     configFileSelection,
+    ...aliasedParams
   }: ConfigParams) {
+    const { targets, outputRoots, retireTargets } = resolveConfigTargetAliases(aliasedParams);
     // Defense-in-depth: enforce the same mutual-exclusivity rule that the
     // file loader applies, so programmatic `new Config(...)` callers can't
     // silently enter the double-defined state. `assertTargetsFeaturesExclusive`
@@ -626,12 +673,13 @@ export class Config {
     this.simulateCommands = simulateCommands ?? false;
     this.simulateSubagents = simulateSubagents ?? false;
     this.simulateSkills = simulateSkills ?? false;
-    this.preserveUnownedHooks = preserveUnownedHooks ?? false;
+    this.preserveUnownedHooks = preserveUnownedHooks;
     // `=== true` rather than `?? false` keeps the constructor under the complexity limit.
     this.preserveUnmanagedRuleContent = preserveUnmanagedRuleContent === true;
     // `=== true` rather than `?? false`: same result, and it keeps the
     // constructor under the lint complexity limit.
     this.preserveUnownedSkills = preserveUnownedSkills === true;
+    this.preserveUnownedMcpServers = preserveUnownedMcpServers === true;
     this.deriveSubprojectPathFromGlobs = deriveSubprojectPathFromGlobs ?? false;
     this.flattenedCommandNaming = flattenedCommandNaming ?? "basename";
     this.language = language;
@@ -1059,7 +1107,12 @@ export class Config {
     return this.simulateCommands;
   }
 
-  public getPreserveUnownedHooks(): boolean {
+  /**
+   * `preserveUnownedHooks` as the config file sets it, or `undefined` when it
+   * does not: the hooks processor then applies each target's default (off
+   * everywhere except Codebuff's user-managed `~/.agents/hooks.json`).
+   */
+  public getPreserveUnownedHooks(): boolean | undefined {
     return this.preserveUnownedHooks;
   }
 
@@ -1069,6 +1122,10 @@ export class Config {
 
   public getPreserveUnownedSkills(): boolean {
     return this.preserveUnownedSkills;
+  }
+
+  public getPreserveUnownedMcpServers(): boolean {
+    return this.preserveUnownedMcpServers;
   }
 
   public getFlattenedCommandNaming(): FlattenedCommandNaming {

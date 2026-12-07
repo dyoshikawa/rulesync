@@ -256,6 +256,9 @@ function buildMcpStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
         featureOptions: config.getFeatureOptions(toolTarget, "mcp"),
+        // Converting into an existing tool config keeps the servers it did
+        // not write when the option is on, as `generate` does.
+        preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
@@ -375,6 +378,7 @@ function buildHooksStrategy(ctx: ConvertContext) {
         global,
         dryRun,
         logger,
+        preserveUnownedHooks: config.getPreserveUnownedHooks(),
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),

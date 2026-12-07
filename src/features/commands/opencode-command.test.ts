@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { OpenCodeCommand, OpenCodeCommandFrontmatterSchema } from "./opencode-command.js";
@@ -222,6 +223,36 @@ describe("OpenCodeCommand", () => {
   });
 
   describe("loadAdditionalImportFiles", () => {
+    it("skips inline commands whose names would lead out of the commands directory", async () => {
+      await writeFileContent(
+        join(testDir, ".opencode", "opencode.jsonc"),
+        JSON.stringify({
+          command: {
+            "../../docs/guide": { template: "Escapes" },
+            "/abs/path": { template: "Absolute" },
+            "a/./b": { template: "Dot segment" },
+            "win\\evil": { template: "Backslash" },
+            "C:evil": { template: "Drive" },
+            "bad\u0007name": { template: "Control" },
+            "": { template: "Empty" },
+            "git/commit": { template: "Nested" },
+          },
+        }),
+      );
+      const logger = createMockLogger();
+
+      const commands = await OpenCodeCommand.loadAdditionalImportFiles({
+        outputRoot: testDir,
+        logger,
+      });
+
+      expect(commands.map((command) => command.getRelativeFilePath())).toEqual(["git/commit.md"]);
+      expect(logger.warn).toHaveBeenCalledTimes(7);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Skipped OpenCode command "../../docs/guide": its name is not a safe file name.',
+      );
+    });
+
     it("merges inline commands from .opencode/opencode.json(c) over the root config", async () => {
       await writeFileContent(
         join(testDir, "opencode.json"),

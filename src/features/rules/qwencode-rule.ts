@@ -16,6 +16,7 @@ import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import { warnWithFallback } from "../../utils/logger.js";
 import {
   buildOutputStyleFrontmatter,
   getOutputStyleRuleOptionWarnings,
@@ -87,6 +88,146 @@ type QwencodeRuleRootParams = ToolRuleParams & {
  */
 const OUTPUT_STYLE_FILE_GLOB = "*.md";
 
+const OUTPUT_STYLE_FRONTMATTER_KEYS = new Set(["name", "description", "keep-coding-instructions"]);
+const OUTPUT_STYLE_FRONTMATTER_FENCE = /^---[ \t]*\n([\s\S]*?)\n?---[ \t]*(?:\n|$)([\s\S]*)$/;
+
+/** A leading thematic break is prose unless the block has Qwen Code's style keys. */
+function isOutputStyleFrontmatter(block: string): boolean {
+  let sawKey = false;
+  for (const line of block.split("\n")) {
+    const trimmed = line.trimStart();
+    if (trimmed === "" || trimmed.startsWith("#")) {
+      continue;
+    }
+    if (/^\s/.test(line)) {
+      if (!sawKey) {
+        return false;
+      }
+      continue;
+    }
+    const key = /^([A-Za-z0-9_-]+):(?:\s|$)/.exec(line)?.[1];
+    if (key === undefined || !OUTPUT_STYLE_FRONTMATTER_KEYS.has(key)) {
+      return false;
+    }
+    sawKey = true;
+  }
+  return sawKey || block.trim() === "";
+}
+
+/**
+ * Qwen Code's fallback for frontmatter its YAML parser rejects
+ * (`parseSimple`): one `key: value` per line, with `true` / `false` / `null`,
+ * a double-quoted string or a number recognized as such and anything else
+ * kept as a string. A key with an empty value followed by `  `-indented lines
+ * holds a nested list or map; those lines are skipped and the key is kept as
+ * a non-scalar value (so `keep-coding-instructions` resolves to `false`, as
+ * upstream). Every other line, indented or not, is read as `key: value`.
+ * Only the keys an output style reads are kept. Not reproduced: upstream
+ * ends a `  - ` list at the first line that is not a list item and reads an
+ * indented line after it as `key: value`; here the whole indented run is
+ * skipped.
+ * @see https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/utils/yaml-parser.ts
+ */
+function parseOutputStyleFrontmatterLeniently(block: string): Record<string, unknown> {
+  const frontmatter: Record<string, unknown> = Object.create(null);
+  const lines = block
+    .split("\n")
+    .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
+  let inNested = false;
+  for (const [index, line] of lines.entries()) {
+    if (line.startsWith("  ") && inNested) {
+      continue;
+    }
+    inNested = false;
+    const separator = line.indexOf(":");
+    if (separator === -1) {
+      continue;
+    }
+    const key = line.slice(0, separator).trim();
+    const raw = line.slice(separator + 1).trim();
+    if (raw === "") {
+      if (lines[index + 1]?.startsWith("  ")) {
+        inNested = true;
+        if (OUTPUT_STYLE_FRONTMATTER_KEYS.has(key)) {
+          frontmatter[key] = {};
+        }
+      }
+      continue;
+    }
+    if (!OUTPUT_STYLE_FRONTMATTER_KEYS.has(key)) {
+      continue;
+    }
+    // A later `null` clears an earlier value, as upstream strips nulls last.
+    const value = parseLenientFrontmatterValue(raw);
+    if (value === null) {
+      delete frontmatter[key];
+    } else {
+      frontmatter[key] = value;
+    }
+  }
+  return frontmatter;
+}
+
+function parseLenientFrontmatterValue(raw: string): unknown {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  if (raw === "null") return null;
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    return raw.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+  }
+  const number = Number(raw);
+  return Number.isFinite(number) ? number : raw;
+}
+
+/**
+ * Split an output style into its frontmatter and body the way Qwen Code's
+ * loader does. `lenient` is true when the frontmatter is not valid YAML and
+ * was read line by line instead, as Qwen Code does.
+ */
+function parseOutputStyle({ fileContent, filePath }: { fileContent: string; filePath: string }): {
+  frontmatter: Record<string, unknown>;
+  body: string;
+  lenient: boolean;
+} {
+  const text = normalizeOutputStyleText(fileContent);
+  const [, block, body] = OUTPUT_STYLE_FRONTMATTER_FENCE.exec(text) ?? [];
+  if (block === undefined || body === undefined || !isOutputStyleFrontmatter(block)) {
+    return { frontmatter: {}, body: text, lenient: false };
+  }
+  try {
+    const { frontmatter } = parseFrontmatter(`---\n${block}\n---\n`, filePath);
+    return { frontmatter, body, lenient: false };
+  } catch {
+    return { frontmatter: parseOutputStyleFrontmatterLeniently(block), body, lenient: true };
+  }
+}
+
+/** Warn that an imported `keep-coding-instructions` value is read as `false`. */
+function warnInvalidKeepCodingInstructions({
+  filePath,
+  value,
+}: {
+  filePath: string;
+  value: unknown;
+}): void {
+  const shown = Array.from(stripControlCharacters(JSON.stringify(value) ?? String(value)));
+  const truncated = shown.length > 80 ? `${shown.slice(0, 80).join("")}…` : shown.join("");
+  warnWithFallback(
+    undefined,
+    `Qwen Code output style ${stripControlCharacters(filePath)}: keep-coding-instructions value ${truncated} is not true or false; importing it as false, as Qwen Code treats it.`,
+  );
+}
+
+function normalizeOutputStyleText(fileContent: string): string {
+  return fileContent.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+}
+
+/** Whether Qwen Code would read the start of `text` as output-style frontmatter. */
+function startsWithOutputStyleFrontmatter(text: string): boolean {
+  const block = OUTPUT_STYLE_FRONTMATTER_FENCE.exec(normalizeOutputStyleText(text))?.[1];
+  return block !== undefined && isOutputStyleFrontmatter(block);
+}
+
 /**
  * Whether `body` has non-whitespace text outside its HTML comments. Scans
  * left to right: each `<!--` is closed by the first `-->` after it, and an
@@ -115,21 +256,19 @@ function hasTextOutsideHtmlComments(body: string): boolean {
 }
 
 /**
- * Why Qwen Code would skip an output style with this name, body and file
- * content, or `undefined` when it would load it. Mirrors the upstream loader:
+ * Why Qwen Code would skip an output style based on its name or body. Mirrors
+ * the upstream loader:
  * the name must be non-empty, at most 64 characters, free of control and
  * format characters and not `default`; the body (with HTML comments
- * stripped) must not be empty; the file must be at most 25,000 bytes.
+ * stripped) must not be empty.
  * @see https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/core/output-style-files.ts
  */
 function findOutputStyleProblem({
   styleName,
   body,
-  fileContent,
 }: {
   styleName: string;
   body: string;
-  fileContent: string;
 }): string | undefined {
   const name = styleName.trim();
   if (name === "") {
@@ -147,6 +286,10 @@ function findOutputStyleProblem({
   if (!hasTextOutsideHtmlComments(body)) {
     return "the style has an empty body";
   }
+  return undefined;
+}
+
+function findOutputStyleSizeProblem(fileContent: string): string | undefined {
   if (Buffer.byteLength(fileContent, "utf8") > QWENCODE_MAX_OUTPUT_STYLE_FILE_BYTES) {
     return `the style file is larger than ${QWENCODE_MAX_OUTPUT_STYLE_FILE_BYTES} bytes`;
   }
@@ -532,11 +675,17 @@ export class QwencodeRule extends ToolRule {
         "keep-coding-instructions": keepCodingInstructions,
       }),
     };
+    // A bare body that itself starts with a block Qwen Code would read as
+    // frontmatter gets an empty frontmatter, so that block stays prose.
     const fileContent =
       Object.keys(styleFrontmatter).length > 0
         ? stringifyFrontmatter(body, styleFrontmatter)
-        : body;
-    const problem = findOutputStyleProblem({ styleName: name ?? stem, body, fileContent });
+        : startsWithOutputStyleFrontmatter(body)
+          ? `---\n---\n${body}`
+          : body;
+    const problem =
+      findOutputStyleProblem({ styleName: name ?? stem, body }) ??
+      findOutputStyleSizeProblem(fileContent);
     if (problem !== undefined) {
       throw new Error(
         `Rule '${sourcePath}' sets qwencode.channel: output-style, but ${problem}, so Qwen Code would skip it. Rename the rule file, set qwencode.name or fix the body.`,
@@ -563,16 +712,17 @@ export class QwencodeRule extends ToolRule {
     if (this.channel !== "output-style") {
       return undefined;
     }
-    let frontmatter: Record<string, unknown>;
-    let body: string;
-    try {
-      ({ frontmatter, body } = parseFrontmatter(
-        this.getFileContent(),
-        join(this.getRelativeDirPath(), this.getRelativeFilePath()),
-      ));
-    } catch (error) {
-      return `its frontmatter cannot be parsed (${formatError(error)})`;
+    const fileContent = this.getFileContent();
+    const sizeProblem = findOutputStyleSizeProblem(fileContent);
+    if (sizeProblem !== undefined) {
+      return `${sizeProblem}, so Qwen Code skips it.`;
     }
+    // Frontmatter that is not valid YAML is read leniently (see
+    // parseOutputStyle), as Qwen Code does, so parsing never skips a style.
+    const { frontmatter, body } = parseOutputStyle({
+      fileContent,
+      filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+    });
     const styleName =
       typeof frontmatter.name === "string"
         ? frontmatter.name
@@ -580,7 +730,6 @@ export class QwencodeRule extends ToolRule {
     const problem = findOutputStyleProblem({
       styleName,
       body,
-      fileContent: this.getFileContent(),
     });
     return problem === undefined ? undefined : `${problem}, so Qwen Code skips it.`;
   }
@@ -591,20 +740,31 @@ export class QwencodeRule extends ToolRule {
       // frontmatter maps back onto the rule's `qwencode.name` / `description`
       // / `qwencode.keep-coding-instructions`, and the file keeps its own
       // name, so generate writes it back to the same path.
-      const { frontmatter, body } = parseFrontmatter(
-        this.getFileContent(),
-        join(this.getRelativeDirPath(), this.getRelativeFilePath()),
-      );
+      const filePath = join(this.getRelativeDirPath(), this.getRelativeFilePath());
+      const { frontmatter, body, lenient } = parseOutputStyle({
+        fileContent: this.getFileContent(),
+        filePath,
+      });
+      if (lenient) {
+        warnWithFallback(
+          undefined,
+          `Qwen Code output style ${stripControlCharacters(filePath)}: its frontmatter is not valid YAML; read it line by line, as Qwen Code does.`,
+        );
+      }
       const name =
         typeof frontmatter.name === "string" && frontmatter.name.trim() !== ""
           ? frontmatter.name
           : undefined;
       const description =
         typeof frontmatter.description === "string" ? frontmatter.description : undefined;
-      const keepCodingInstructions =
-        typeof frontmatter["keep-coding-instructions"] === "boolean"
-          ? frontmatter["keep-coding-instructions"]
-          : undefined;
+      const rawKeep = frontmatter["keep-coding-instructions"];
+      const keep = typeof rawKeep === "string" ? rawKeep.trim().toLowerCase() : rawKeep;
+      const keepCodingInstructions = Object.hasOwn(frontmatter, "keep-coding-instructions")
+        ? keep === true || keep === "true"
+        : undefined;
+      if (keepCodingInstructions === false && keep !== false && keep !== "false") {
+        warnInvalidKeepCodingInstructions({ filePath, value: rawKeep });
+      }
       return new RulesyncRule({
         outputRoot: process.cwd(),
         relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,

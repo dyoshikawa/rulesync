@@ -306,6 +306,29 @@ describe("RulesyncSkill", () => {
   });
 
   describe("fromDir", () => {
+    it("should read a deprecated grokcli section as the grokbuild section", async () => {
+      const skillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "grok-skill");
+      await ensureDir(skillDir);
+      await writeFileContent(
+        join(skillDir, SKILL_FILE_NAME),
+        [
+          "---",
+          "name: grok-skill",
+          "description: Grok skill",
+          "grokcli:",
+          "  license: MIT",
+          "---",
+          "",
+          "Body",
+        ].join("\n"),
+      );
+
+      const skill = await RulesyncSkill.fromDir({ dirName: "grok-skill" });
+
+      expect(skill.getFrontmatter().grokbuild).toEqual({ license: "MIT" });
+      expect(skill.getFrontmatter()).not.toHaveProperty("grokcli");
+    });
+
     it("should load skill from directory with valid SKILL.md", async () => {
       const skillsDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH);
       const skillDir = join(skillsDir, "test-skill");

@@ -28,6 +28,8 @@ describe("convertCommand", () => {
     isPreviewMode: ReturnType<typeof vi.fn>;
     getLanguage: ReturnType<typeof vi.fn>;
     getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
+    getPreserveUnownedMcpServers: ReturnType<typeof vi.fn>;
+    getPreserveUnownedHooks: ReturnType<typeof vi.fn>;
   };
   let mockLogger: ReturnType<typeof createMockLogger>;
 
@@ -43,6 +45,8 @@ describe("convertCommand", () => {
       isPreviewMode: vi.fn().mockReturnValue(false),
       getLanguage: vi.fn().mockReturnValue(undefined),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
+      getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
+      getPreserveUnownedHooks: vi.fn().mockReturnValue(false),
     };
 
     vi.mocked(ConfigResolver.resolve).mockResolvedValue(mockConfig as never);

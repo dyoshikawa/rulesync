@@ -440,7 +440,7 @@ This is the body of the cursor skill.`;
 
       const rulesyncSkill = skill.toRulesyncSkill();
       // It lands in the `cursor:` section rather than at the root, matching
-      // grokcli-skill.ts — the root key is a shared default across targets.
+      // grokbuild-skill.ts — the root key is a shared default across targets.
       expect(rulesyncSkill.getFrontmatter().cursor).toEqual({ "user-invocable": false });
       expect(rulesyncSkill.getFrontmatter()["user-invocable"]).toBeUndefined();
       expect(

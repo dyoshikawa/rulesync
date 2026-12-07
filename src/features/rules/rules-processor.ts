@@ -328,6 +328,16 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly featureOptions?: FeatureOptions;
   private readonly deleteOrphans: boolean;
   private readonly preserveUnmanagedContent: boolean;
+  /**
+   * Whether the last `loadRulesyncFiles` call's `include` option left out a
+   * rule that targets this tool.
+   */
+  private includeNarrowedSelection = false;
+  /**
+   * The `localRoot` body the last `convertRulesyncFilesToToolFiles` call
+   * appended to the root file (`append-to-root`), if any.
+   */
+  private appendedLocalRootBody: string | undefined;
 
   constructor({
     outputRoot = process.cwd(),
@@ -411,6 +421,7 @@ export class RulesProcessor extends FeatureProcessor {
       (file): file is RulesyncRule => file instanceof RulesyncRule,
     );
 
+    this.appendedLocalRootBody = undefined;
     const alignedRules = this.alignRulesyncRules(rulesyncRules);
     const factory = this.getFactory(this.toolTarget);
     const { meta } = factory;
@@ -1100,6 +1111,7 @@ export class RulesProcessor extends FeatureProcessor {
     const rootRule = toolRules.find((rule) => rule.isRoot());
     if (rootRule) {
       rootRule.setFileContent(rootRule.getFileContent() + "\n\n" + localRootBody);
+      this.appendedLocalRootBody = localRootBody;
     }
   }
 
@@ -1462,6 +1474,22 @@ As this project's AI coding tool, you must follow the additional conventions bel
 
     const mergedRules = await this.loadMergedRulesyncRules();
     const rulesyncRules = this.selectIncludedRules({ rules: mergedRules, factory });
+    // Measured against the rules targeting this tool, so a rule whose `targets`
+    // frontmatter excludes it does not make the selection look narrowed.
+    const isTargeted = (rule: RulesyncRule): boolean =>
+      factory.class.isTargetedByRulesyncRule(rule);
+    this.includeNarrowedSelection =
+      rulesyncRules.filter(isTargeted).length < mergedRules.filter(isTargeted).length;
+
+    // The root rule (and a `localRoot` rule, which belongs beside it) reaches
+    // this tool through another target's file, so only non-root rules are
+    // converted and a missing root rule is not reported.
+    if (factory.meta.skipsRootRule) {
+      return rulesyncRules.filter(
+        (rule) =>
+          !rule.getFrontmatter().root && !rule.getFrontmatter().localRoot && isTargeted(rule),
+      );
+    }
 
     const rootRules = rulesyncRules.filter((rule) => rule.getFrontmatter().root);
 
@@ -1542,6 +1570,24 @@ As this project's AI coding tool, you must follow the additional conventions bel
       (rule) => !rule.getFrontmatter().root && factory.class.isTargetedByRulesyncRule(rule),
     );
     return [...targetedRootRules, ...nonRootRules];
+  }
+
+  /**
+   * Whether the target's `include` rules option left out at least one rule
+   * that targets this tool in the last `loadRulesyncFiles` call. `["*"]`, or a
+   * list naming every rule the tool would receive, narrows nothing.
+   */
+  didIncludeNarrowSelection(): boolean {
+    return this.includeNarrowedSelection;
+  }
+
+  /**
+   * The `localRoot` body the last `convertRulesyncFilesToToolFiles` call
+   * appended to the root file (`append-to-root`), or `undefined` when it
+   * appended none (no `localRoot` rule, or one written to its own local file).
+   */
+  getAppendedLocalRootBody(): string | undefined {
+    return this.appendedLocalRootBody;
   }
 
   /**
