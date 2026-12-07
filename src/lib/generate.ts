@@ -906,10 +906,6 @@ async function collectHermesProjectPluginNames({
 }
 
 /**
- * Generate configuration files for AI tools.
- * @throws Error if generation fails
- */
-/**
  * A sweep can also rewrite shared config to follow the files it removed
  * (Hermes Agent's commands plugin switch, Goose's `slash_commands`). Those
  * writes belong to the feature that swept, so they are counted and listed
@@ -937,6 +933,10 @@ export function mergeSweepWrittenPaths({
   }
 }
 
+/**
+ * Generate configuration files for AI tools.
+ * @throws Error if generation fails
+ */
 export async function generate(params: {
   config: Config;
   logger: Logger;

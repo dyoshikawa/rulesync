@@ -2397,7 +2397,7 @@ describe("mergeSweepWrittenPaths", () => {
   it("should count and list each sweep write under its feature once", () => {
     const map: Parameters<typeof mergeSweepWrittenPaths>[0]["resultsById"] = new Map([
       ["commands", result(["a.md"])],
-      ["skills", result(["s/SKILL.md"], true)],
+      ["skills", result(["s/SKILL.md"])],
       ["rules", result(["AGENTS.md"])],
     ]);
 
@@ -2417,7 +2417,7 @@ describe("mergeSweepWrittenPaths", () => {
       sourceLoadFailed: false,
     });
     // A path the step already wrote changes nothing.
-    expect(map.get("skills")).toEqual(result(["s/SKILL.md"], true));
+    expect(map.get("skills")).toEqual(result(["s/SKILL.md"]));
     expect(map.get("rules")).toEqual(result(["AGENTS.md"]));
     expect(map.has("unknown" as never)).toBe(false);
   });
