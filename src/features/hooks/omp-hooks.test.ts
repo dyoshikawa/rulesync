@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { tsImport } from "tsx/esm/api";
@@ -8,6 +9,7 @@ import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import { OmpHooks } from "./omp-hooks.js";
+import { OMP_EXTENSION_DIALECT } from "./pi-extension-generator.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
 function buildRulesyncHooks({
@@ -112,6 +114,7 @@ describe("OmpHooks", () => {
   afterEach(async () => {
     await cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   describe("getSettablePaths", () => {
@@ -390,6 +393,9 @@ describe("OmpHooks", () => {
     });
 
     it("should resolve file paths the way oh-my-pi does", async () => {
+      // Outside WSL, so a drive-letter-looking path is not mapped to `/mnt`.
+      vi.stubEnv("WSL_DISTRO_NAME", "");
+      vi.stubEnv("WSL_INTEROP", "");
       const payloadPath = join(testDir, "payload.json");
       const { handlerFor } = await loadOmpExtension({
         testDir,
@@ -417,6 +423,93 @@ describe("OmpHooks", () => {
       expect(await filePathFor("a://../.env")).toBe(join(testDir, ".env"));
       // A bare root is the workspace root.
       expect(await filePathFor("/")).toBe(testDir);
+      // `~` is expanded the way oh-my-pi's `expandTilde` does, `~name` included.
+      expect(await filePathFor("~")).toBe(homedir());
+      expect(await filePathFor("~/notes.md")).toBe(join(homedir(), "notes.md"));
+      expect(await filePathFor("~foo/x")).toBe(join(homedir(), "foo", "x"));
+    });
+
+    it.skipIf(process.platform !== "linux")(
+      "should map Windows drive paths to their WSL mount as oh-my-pi does under WSL",
+      async () => {
+        const payloadPath = join(testDir, "payload.json");
+        const { handlerFor } = await loadOmpExtension({
+          testDir,
+          config: {
+            version: 1,
+            hooks: {
+              preToolUse: [{ type: "command", command: `cat > ${JSON.stringify(payloadPath)}` }],
+            },
+          },
+        });
+        const ctx = { cwd: testDir, sessionManager: { getSessionId: () => "session-1" } };
+        const toolInputFor = async (path: string) => {
+          await handlerFor("tool_call")({ toolName: "read", input: { path } }, ctx);
+          return JSON.parse(await readFileContent(payloadPath)).tool_input;
+        };
+
+        // Outside WSL a drive path is just a relative name.
+        vi.stubEnv("WSL_DISTRO_NAME", "");
+        vi.stubEnv("WSL_INTEROP", "");
+        expect((await toolInputFor("C:\\repo\\a.ts")).file_path).toBe(
+          join(testDir, "C:\\repo\\a.ts"),
+        );
+
+        vi.stubEnv("WSL_DISTRO_NAME", "Ubuntu");
+        // The raw path is still passed through, so a guard can re-check it.
+        expect(await toolInputFor("C:\\repo\\a.ts")).toEqual({
+          path: "C:\\repo\\a.ts",
+          file_path: "/mnt/c/repo/a.ts",
+        });
+        expect((await toolInputFor("@D:/Work/../x.txt")).file_path).toBe("/mnt/d/x.txt");
+        expect((await toolInputFor("file:///etc/hosts")).file_path).toBe("/etc/hosts");
+      },
+    );
+
+    it("should strip Win32 extended-length prefixes and map drive aliases on Windows as oh-my-pi does", async () => {
+      // Load the generated resolver helpers on their own, so the Windows-only
+      // branches run without spawning a hook command through a Windows shell.
+      const modulePath = join(testDir, "omp-path-resolver.ts");
+      await writeFileContent(
+        modulePath,
+        [
+          'import { homedir } from "node:os";',
+          'import { join as joinPath, resolve as resolvePath, win32 as win32Path } from "node:path";',
+          'import { fileURLToPath } from "node:url";',
+          ...OMP_EXTENSION_DIALECT.pathResolverLines,
+          "export { absoluteToolPath, reconcileDriveAlias, stripExtendedLengthPrefix };",
+        ].join("\n"),
+      );
+      const resolver = await tsImport(pathToFileURL(modulePath).href, import.meta.url);
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+
+      for (const [input, expected] of [
+        ["\\\\?\\C:\\a\\b", "C:\\a\\b"],
+        ["\\\\??\\D:/x", "D:/x"],
+        ["\\\\?\\UNC\\srv\\share\\f", "\\\\srv\\share\\f"],
+        ["\\\\??\\unc\\srv\\share\\f", "\\\\srv\\share\\f"],
+        ["//?/C:/a", "C:/a"],
+        ["//?/UNC/srv/share/f", "//srv/share/f"],
+        ["C:\\plain", "C:\\plain"],
+      ]) {
+        expect(resolver.stripExtendedLengthPrefix(input)).toBe(expected);
+      }
+      for (const [input, expected] of [
+        ["/c/Users/x", "C:\\Users\\x"],
+        ["/mnt/d/a//b", "D:\\a\\b"],
+        ["/MNT/e/q", "E:\\q"],
+        ["/c", "C:\\"],
+        ["/mnt", "/mnt"],
+        ["//srv/share", "//srv/share"],
+        ["/usr/bin", "/usr/bin"],
+        ["rel", "rel"],
+      ]) {
+        expect(resolver.reconcileDriveAlias(input)).toBe(expected);
+      }
+      // `~\` is a home-relative path on Windows too.
+      expect(resolver.absoluteToolPath("~\\notes.md", testDir)).toBe(
+        resolvePath(testDir, `${homedir()}\\notes.md`),
+      );
     });
 
     it("should map oh-my-pi's glob tool to Glob but leave its find tool alone", async () => {
