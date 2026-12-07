@@ -6,6 +6,7 @@ import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
+import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { toolRuleFactories } from "../features/rules/tool-rule-factories.js";
@@ -77,6 +78,11 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
     kind: "file",
     supportedTargets: () => McpProcessor.getToolTargets(),
     create: (params) => new McpProcessor(params),
+  },
+  models: {
+    kind: "file",
+    supportedTargets: () => ModelsProcessor.getToolTargets(),
+    create: (params) => new ModelsProcessor(params),
   },
   commands: {
     kind: "file",

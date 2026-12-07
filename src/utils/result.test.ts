@@ -6,6 +6,7 @@ const emptyResult: CountableResult = {
   rulesCount: 0,
   ignoreCount: 0,
   mcpCount: 0,
+  modelsCount: 0,
   commandsCount: 0,
   subagentsCount: 0,
   skillsCount: 0,

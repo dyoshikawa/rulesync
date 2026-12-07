@@ -83,6 +83,7 @@ export function buildGenerateFeatureResults(
   return {
     ignore: { count: result.ignoreCount, paths: result.ignorePaths },
     mcp: { count: result.mcpCount, paths: result.mcpPaths },
+    models: { count: result.modelsCount, paths: result.modelsPaths },
     commands: { count: result.commandsCount, paths: result.commandsPaths },
     subagents: { count: result.subagentsCount, paths: result.subagentsPaths },
     skills: { count: result.skillsCount, paths: result.skillsPaths },

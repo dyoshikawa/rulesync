@@ -519,10 +519,13 @@ export const checksProcessorToolTargetTuple = [
   "takt",
 ] as const;
 
+export const modelsProcessorToolTargetTuple = ["opencode", "opencodev1"] as const;
+
 export const ALL_TOOL_TARGET_TUPLES = [
   rulesProcessorToolTargetTuple,
   ignoreProcessorToolTargetTuple,
   mcpProcessorToolTargetTuple,
+  modelsProcessorToolTargetTuple,
   commandsProcessorToolTargetTuple,
   subagentsProcessorToolTargetTuple,
   skillsProcessorToolTargetTuple,

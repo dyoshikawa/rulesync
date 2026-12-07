@@ -940,6 +940,9 @@ const OPENCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "jsonc",
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp", "tools"] },
+    // `provider` (OpenCode V1) and `providers` (OpenCode V2), plus the shared
+    // top-level default `model`.
+    models: { kind: "replace-owned-keys", ownedKeys: ["provider", "providers", "model"] },
     // `permission` (OpenCode V1) and `permissions` (OpenCode V2).
     permissions: { kind: "replace-owned-keys", ownedKeys: ["permission", "permissions"] },
     rules: { kind: "replace-owned-keys", ownedKeys: ["instructions"] },

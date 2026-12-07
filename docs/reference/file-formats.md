@@ -1962,6 +1962,57 @@ Vibe (mistral-vibe) MCP servers live in `[[mcp_servers]]` arrays of the shared `
 
 > **Maki MCP note:** Rulesync writes `[mcp.<name>]` tables to `.maki/mcp.toml` (project) / `~/.config/maki/mcp.toml` (global, via `--global`; `%APPDATA%\maki\mcp.toml` on Windows). A stdio server becomes one `command` array (the program followed by `args`) with `env` written as `environment`; a remote server becomes `url` with `headers`. Maki has no transport key and documents only stdio and HTTP, so SSE and WebSocket servers are skipped with a warning, as is a server name Maki rejects (it accepts only 1 to 64 letters, digits and dashes, and not the name of a built-in tool such as `bash` or `read`). A canonical `disabled: true` becomes `enabled = false`, and `cwd` is dropped with a warning. `${VAR}` references are written as they are: Maki expands them in `environment`, `headers` and `ca_file` only, so a reference in `command` or `url` is passed literally and reported with a warning. Rulesync owns the `mcp` table and keeps every other top-level key (such as `defer_tools`); on a same-named server it keeps keys it does not write (`timeout`, `startup_timeout`, `always_load`, and `oauth` / `ca_file` while the `url` is unchanged). Import reads the servers back without `oauth` or `ca_file`. A file that does not parse is refused, and the file is never deleted. **Folder trust:** Maki starts the servers of a project `.maki/mcp.toml` only after you trust the folder (`maki trust add`). See the [Maki MCP docs](https://maki.sh/docs/mcp/) and [folder trust docs](https://maki.sh/docs/folder-trust/).
 
+## `.rulesync/models.jsonc`
+
+`.rulesync/models.jsonc` declares model providers and their models once; Rulesync writes each supported tool's provider and model-list config from it. The feature does nothing unless the file exists. It accepts comments and trailing commas.
+
+The file reuses the field names of [models.dev](https://github.com/sst/models.dev) — the open, cross-tool catalog of providers and models that OpenCode itself reads — instead of inventing new ones:
+
+- **Provider** (keyed by provider ID): `name`, `api` (base URL), `env` (environment variable names that hold the credential), `npm` (runtime package), `doc`, and `models`.
+- **Model** (keyed by the model ID the tool shows): `id` (the ID sent to the provider), `name`, `family`, `limit.context`, `limit.input`, `limit.output`, `tool_call`, `reasoning`, `modalities.input`, `modalities.output`, `release_date`, and the other models.dev fields. A field a tool has no slot for is left out of that tool's output.
+- **`default`**: `{ "provider": "...", "model": "..." }`, written as the tool's default model. The provider may be a built-in one that the file does not declare.
+
+```jsonc
+{
+  "providers": {
+    "local": {
+      "name": "Local models",
+      "npm": "@ai-sdk/openai-compatible",
+      "api": "http://127.0.0.1:5678/v1",
+      "env": ["LOCAL_MODELS_KEY"],
+      "models": {
+        "qwen3-coder": {
+          "id": "ollama/qwen3-coder:30b",
+          "name": "Qwen3 Coder 30B",
+          "limit": { "context": 131072, "output": 16384 },
+          "tool_call": true,
+          "reasoning": false,
+        },
+      },
+    },
+  },
+  "default": { "provider": "local", "model": "qwen3-coder" },
+  // Tool-scoped override: a provider named here replaces the shared provider
+  // of the same ID wholesale, and `default` replaces the shared default.
+  "opencodev1": { "default": { "provider": "opencode-go", "model": "glm-5.3" } },
+}
+```
+
+**Credentials are never written.** The file has no slot for an API key: a provider names the environment variables that hold it in `env`, and each tool gets a reference to the variable, never its value. Import never copies a literal key out of a tool config either.
+
+**Tool-scoped blocks.** `opencode` and `opencodev1` blocks may carry their own `providers` and `default`, which apply to that target only.
+
+**Ownership.** When the file exists, Rulesync owns the tool's provider map and its default `model` key: providers that are not in the file are removed from that map, and the default `model` is removed when the file declares no `default`. Every other key in the tool config is kept.
+
+Supported targets (project and global scope):
+
+| Target                      | File                                                       | Output                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `opencode` (OpenCode 2.x)   | `opencode.json(c)` / `~/.config/opencode/opencode.json(c)` | The native V2 `providers` map: `env` as is, `npm` as `package` (AI SDK packages get the `aisdk:` prefix), `api` as `settings.baseURL`; each model's `id` as `modelID` (only when it differs from the key), `tool_call`/`modalities`/`reasoning` as `capabilities.tools`/`input`/`output`/`reasoning.supported`, `release_date` as `releaseDate`, and `limit` as is. The default becomes `model: "<provider>/<model>"`. See [Providers](https://opencode.ai/docs/providers/) and [Models](https://opencode.ai/docs/models/). |
+| `opencodev1` (OpenCode 1.x) | same files                                                 | The V1 `provider` map: `npm`, `name`, `options.baseURL` from `api`, `options.apiKey` as an `{env:VAR}` reference to the first `env` name, and models.dev-style model entries (`id` only when it differs from the key). See [Providers (V1)](https://opencode.ai/v1/docs/providers/).                                                                                                                                                                                                                                        |
+
+`rulesync import --targets opencode --features models` reads both the V2 `providers` map and the V1 `provider` map (a V2 entry wins over a V1 entry with the same ID) plus the default `model` back into `.rulesync/models.jsonc`. A `#variant` suffix on the default model is dropped, and a config with no providers and no default imports nothing.
+
 ## `.rulesync/.aiignore` or `.rulesyncignore` (deprecated)
 
 > **Deprecation notice:** The `ignore` feature is deprecated in favor of the more expressive [`permissions` feature](#rulesync-permissions-jsonc). Existing ignore configurations, generation, import, conversion, and explicit `rulesync add ignore` scaffolding remain supported throughout Rulesync 14.x. Removal, if any, will be decided separately and will not occur before a future major release. `rulesync init` no longer enables or scaffolds ignore for new projects.

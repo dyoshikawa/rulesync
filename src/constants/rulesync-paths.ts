@@ -73,6 +73,7 @@ export const RULESYNC_PERMISSIONS_LEGACY_RELATIVE_FILE_PATH = join(
   RULESYNC_RELATIVE_DIR_PATH,
   "permissions.json",
 );
+export const RULESYNC_MODELS_RELATIVE_FILE_PATH = join(RULESYNC_RELATIVE_DIR_PATH, "models.jsonc");
 export const RULESYNC_AIIGNORE_FILE_NAME = ".aiignore";
 export const RULESYNC_AIIGNORE_RELATIVE_FILE_PATH = join(RULESYNC_RELATIVE_DIR_PATH, ".aiignore");
 export const RULESYNC_IGNORE_RELATIVE_FILE_PATH = ".rulesyncignore";
@@ -92,6 +93,7 @@ export const RULESYNC_NPM_SOURCES_LOCK_RELATIVE_FILE_PATH = "rulesync-npm.lock.j
 export const RULESYNC_MCP_FILE_NAME = "mcp.jsonc";
 export const RULESYNC_HOOKS_FILE_NAME = "hooks.jsonc";
 export const RULESYNC_PERMISSIONS_FILE_NAME = "permissions.jsonc";
+export const RULESYNC_MODELS_FILE_NAME = "models.jsonc";
 export const RULESYNC_MCP_LEGACY_FILE_NAME = "mcp.json";
 export const RULESYNC_HOOKS_LEGACY_FILE_NAME = "hooks.json";
 export const RULESYNC_PERMISSIONS_LEGACY_FILE_NAME = "permissions.json";
@@ -111,6 +113,7 @@ export const FEATURE_SOURCE_TREE_ENTRIES: Record<Feature, readonly string[]> = {
     RULESYNC_MCP_LEGACY_FILE_NAME,
     RULESYNC_MCP_DEPRECATED_DOTFILE_NAME,
   ],
+  models: [RULESYNC_MODELS_FILE_NAME],
   hooks: [RULESYNC_HOOKS_FILE_NAME, RULESYNC_HOOKS_LEGACY_FILE_NAME],
   permissions: [RULESYNC_PERMISSIONS_FILE_NAME, RULESYNC_PERMISSIONS_LEGACY_FILE_NAME],
 };
