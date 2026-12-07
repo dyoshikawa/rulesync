@@ -297,6 +297,53 @@ describe("E2E: mcp", () => {
     expect(imported.mcpServers.github.tools).toBeUndefined();
   });
 
+  it("should warn when a project-root .mcp.json hides the copilotcli .github/mcp.json", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { fresh: { command: "fresh-mcp" } } }),
+    );
+    await writeFileContent(
+      join(testDir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { stale: { command: "stale-mcp" } } }),
+    );
+
+    // NODE_ENV=test silences the logger, so the child runs as "e2e" to print warnings.
+    const { stdout, stderr } = await runGenerate({
+      target: "copilotcli",
+      features: "mcp",
+      env: { NODE_ENV: "e2e" },
+    });
+
+    expect(`${stdout}\n${stderr}`).toContain(".mcp.json takes precedence over");
+    expect(`${stdout}\n${stderr}`).toContain('"fresh"');
+  });
+
+  it("should not warn about .mcp.json when claudecode rewrites it later in the same run", async () => {
+    const testDir = getTestDir();
+
+    // copilotcli runs before claudecode here, so the check has to wait until
+    // every target has written its MCP file to see the rewritten .mcp.json.
+    await writeFileContent(
+      join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { fresh: { command: "fresh-mcp" } } }),
+    );
+    await writeFileContent(
+      join(testDir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { stale: { command: "stale-mcp" } } }),
+    );
+
+    const { stdout, stderr } = await runGenerate({
+      target: "copilotcli,claudecode",
+      features: "mcp",
+      env: { NODE_ENV: "e2e" },
+    });
+
+    expect(`${stdout}\n${stderr}`).not.toContain(".mcp.json takes precedence over");
+    expect(`${stdout}\n${stderr}`).toContain("MCP file");
+  });
+
   it("should keep factorydroid enabledTools and disabledTools in both directions", async () => {
     const testDir = getTestDir();
 

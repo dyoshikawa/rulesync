@@ -14,6 +14,7 @@ import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
+import { warnIfCopilotcliMcpShadowed } from "../features/mcp/copilotcli-mcp.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
@@ -1656,9 +1657,9 @@ type FeatureCoreParams = {
   sweepPlan: OrphanSweepPlan;
 };
 
-function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
-  const { config } = params;
-  return generateFileFeatureCore({
+async function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
+  const { config, logger } = params;
+  const result = await generateFileFeatureCore({
     ...params,
     featureName: "mcp",
     supportedTargets: McpProcessor.getToolTargets({ global: config.getGlobal() }),
@@ -1669,6 +1670,39 @@ function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResu
         preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
   });
+  await warnCopilotcliMcpShadowing({ config, logger });
+  return result;
+}
+
+/**
+ * Copilot CLI ignores a project's `.github/mcp.json` when a `.mcp.json` sits
+ * next to it. Checked after every target's MCP files are written, so a
+ * `.mcp.json` another target of this run writes (such as `claudecode`) is
+ * compared in its final state whatever the target order. A preview writes
+ * nothing, so the files on disk would not reflect the run and it is skipped.
+ */
+async function warnCopilotcliMcpShadowing({
+  config,
+  logger,
+}: {
+  config: Config;
+  logger: Logger;
+}): Promise<void> {
+  if (config.getGlobal() || config.isPreviewMode()) {
+    return;
+  }
+  if (!config.getTargets().includes("copilotcli")) {
+    return;
+  }
+  if (!config.getFeatures("copilotcli").includes("mcp")) {
+    return;
+  }
+  for (const outputRoot of config.getOutputRoots("copilotcli")) {
+    await warnIfCopilotcliMcpShadowed({
+      outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget: "copilotcli", global: false }),
+      logger,
+    });
+  }
 }
 
 function generateCommandsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
