@@ -1,14 +1,17 @@
-import { posix } from "node:path";
+import { join, posix } from "node:path";
 
 import { ConfigResolver } from "../config/config-resolver.js";
 import type { Config } from "../config/config.js";
+import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { RulesyncSubagent } from "../features/subagents/rulesync-subagent.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
+import { toPosixPath } from "../utils/file.js";
 import { ConsoleLogger } from "../utils/logger.js";
+import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { isRecord } from "../utils/type-guards.js";
 import type { DoctorDiagnostic } from "./doctor.js";
 
@@ -35,7 +38,8 @@ export function parseSkillReferences(value: unknown): string[] {
  * - Claude Code style names (`api-standards`) are the name itself.
  * - Path forms (`skills/api-standards`, `.agents/skills/api-standards/SKILL.md`,
  *   as Antigravity takes them) resolve to the skill directory's name.
- * - Absolute and home-relative paths (`/opt/...`, `~/...`) and namespaced
+ * - Absolute and home-relative paths (`/opt/...`, `~/...`), paths that climb
+ *   out of the project (`../other/skills/x`) and namespaced
  *   references (`plugin:skill`, a plugin-provided skill in Claude Code) point
  *   outside the project and cannot be checked statically.
  */
@@ -50,6 +54,9 @@ export function resolveSkillReferenceName(reference: string): string | undefined
     return undefined;
   }
   let path = posix.normalize(normalized).replace(/\/+$/, "");
+  if (path === ".." || path.startsWith("../")) {
+    return undefined;
+  }
   if (posix.basename(path) === "SKILL.md") {
     path = posix.dirname(path);
   }
@@ -60,8 +67,17 @@ export function resolveSkillReferenceName(reference: string): string | undefined
   return name;
 }
 
-function skillsSupportedTargets(global: boolean): Set<ToolTarget> {
-  return new Set(SkillsProcessor.getToolTargets({ global, includeSimulated: !global }));
+/**
+ * The targets `generate` writes skills for, with the same simulated-target
+ * switch it uses.
+ */
+function skillsSupportedTargets(config: Config): Set<ToolTarget> {
+  return new Set(
+    SkillsProcessor.getToolTargets({
+      global: config.getGlobal(),
+      includeSimulated: config.getSimulateSkills(),
+    }),
+  );
 }
 
 async function loadToolSkillNames({
@@ -79,7 +95,7 @@ async function loadToolSkillNames({
   for (const outputRoot of config.getOutputRoots(toolTarget)) {
     try {
       const dirs = await new SkillsProcessor({
-        outputRoot,
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
         toolTarget,
         global,
         logger,
@@ -118,7 +134,7 @@ async function loadRulesyncSources({
 
     // Loading rulesync skills does not depend on the target; any target the
     // skills processor accepts will do.
-    const skillsTargets = skillsSupportedTargets(global);
+    const skillsTargets = skillsSupportedTargets(config);
     const [skillLoaderTarget] = [
       ...config.getTargets().filter((target) => skillsTargets.has(target)),
       ...skillsTargets,
@@ -158,6 +174,7 @@ type ReferenceContext = {
   subagentName: string;
   skillsByName: Map<string, RulesyncSkill>;
   skillsTargets: Set<ToolTarget>;
+  toDisplayPath: (absolutePath: string) => string;
   getToolSkillNames: (toolTarget: ToolTarget) => Promise<Set<string>>;
 };
 
@@ -174,8 +191,8 @@ function findGenerationGap({
   skill: RulesyncSkill;
   where: string;
 }): Omit<DoctorDiagnostic, "file" | "severity"> | undefined {
-  const { config, target, skillsTargets } = context;
-  const skillPath = `.rulesync/skills/${stripControlCharacters(skill.getDirName())}`;
+  const { config, target, skillsTargets, toDisplayPath } = context;
+  const skillPath = toPosixPath(toDisplayPath(skill.getDirPath()));
   const skillFactory = skillsTargets.has(target) ? SkillsProcessor.getFactory(target) : undefined;
   if (skillFactory === undefined) {
     const scope = config.getGlobal() ? " in global mode" : "";
@@ -222,19 +239,24 @@ async function diagnoseReference({
   }
 
   const skill = skillsByName.get(skillName);
-  const gap =
-    skill === undefined
-      ? {
-          code: "subagents/skill-not-found",
-          message: `${where}, but no skill named '${stripControlCharacters(skillName)}' exists in the rulesync skills or in the '${target}' skill directory.`,
-          hint: `Add '.rulesync/skills/${stripControlCharacters(skillName)}/SKILL.md', fix the reference, or remove it. A skill installed only outside the project (for example in your home directory) cannot be checked here.`,
-        }
-      : findGenerationGap({ context, skill, where });
-  if (gap === undefined) return undefined;
-  // A skill already present in the target's own skill directory resolves the
-  // reference whether or not rulesync generates it.
+  if (skill !== undefined) {
+    // A rulesync skill is judged by what `generate` writes for it, not by a
+    // copy an earlier run may have left in the tool directory: `generate
+    // --delete` would remove that copy.
+    const gap = findGenerationGap({ context, skill, where });
+    return gap === undefined ? undefined : { severity: "warning", file, ...gap };
+  }
+  // A skill that is not a rulesync skill may still be hand-written in the
+  // target's own skill directory.
   if ((await getToolSkillNames(target)).has(skillName)) return undefined;
-  return { severity: "warning", file, ...gap };
+  const newSkillPath = toPosixPath(join(RULESYNC_SKILLS_RELATIVE_DIR_PATH, skillName, "SKILL.md"));
+  return {
+    severity: "warning",
+    code: "subagents/skill-not-found",
+    file,
+    message: `${where}, but no skill named '${stripControlCharacters(skillName)}' exists in the rulesync skills or in the '${target}' skill directory.`,
+    hint: `Add '${stripControlCharacters(newSkillPath)}', fix the reference, or remove it. A skill installed only outside the project (for example in your home directory) cannot be checked here.`,
+  };
 }
 
 /**
@@ -243,15 +265,17 @@ async function diagnoseReference({
  * so a reference that will dangle in the generated subagent is reported before
  * the tool silently ignores it (#4105).
  *
- * Only tool sections whose target the config enables with the `subagents`
- * feature, and which the subagent itself targets, are checked. A reference is
- * reported when the skill exists nowhere in the project, or when it exists but
- * is not generated for that target (the target has no skills support, the
- * `skills` feature is off for it, or the skill's `targets` leave it out). A
- * skill already present in the target's own skill directory (hand-written, or
- * in the user's home directory in global mode) counts as resolved. References
- * that point outside the project (absolute paths, plugin namespaces) are
- * reported as `info` only, since they cannot be checked statically.
+ * Only tool sections of targets `generate` writes subagents for are checked:
+ * the config enables the target with the `subagents` feature, the target
+ * supports subagents in the current scope (simulated ones only with
+ * `simulateSubagents`), and the subagent itself targets it. A reference to a
+ * rulesync skill is reported when that skill is not generated for the target
+ * (the target has no skills support, the `skills` feature is off for it, or
+ * the skill's `targets` leave it out). Any other name is reported unless the
+ * target's own skill directory already holds it (hand-written, or in the
+ * user's home directory in global mode). References that point outside the
+ * project (absolute paths, `..` paths, plugin namespaces) are reported as
+ * `info` only, since they cannot be checked statically.
  *
  * This is a static audit of the source files: it says nothing about whether a
  * tool actually preloads the skill at runtime.
@@ -275,12 +299,19 @@ export async function checkSubagentSkillReferences({
   }
 
   const global = config.getGlobal();
+  // The targets `generate` writes subagents for, with the same scope and
+  // simulated-target rules.
+  const supportedSubagentTargets = new Set(
+    SubagentsProcessor.getToolTargets({
+      global,
+      includeSimulated: config.getSimulateSubagents(),
+    }),
+  );
   const subagentTargets = config
     .getTargets()
     .filter(
       (target) =>
-        config.getFeatures(target).includes("subagents") &&
-        SubagentsProcessor.getFactory(target) !== undefined,
+        supportedSubagentTargets.has(target) && config.getFeatures(target).includes("subagents"),
     );
   const [firstSubagentTarget] = subagentTargets;
   if (firstSubagentTarget === undefined) return [];
@@ -293,7 +324,7 @@ export async function checkSubagentSkillReferences({
   if (sources === undefined) return [];
 
   const skillsByName = indexSkillsByName(sources.skills);
-  const skillsTargets = skillsSupportedTargets(global);
+  const skillsTargets = skillsSupportedTargets(config);
   const toolSkillNamesCache = new Map<ToolTarget, Promise<Set<string>>>();
   const getToolSkillNames = (toolTarget: ToolTarget): Promise<Set<string>> => {
     let cached = toolSkillNamesCache.get(toolTarget);
@@ -322,6 +353,7 @@ export async function checkSubagentSkillReferences({
         subagentName: stripControlCharacters(frontmatter.name),
         skillsByName,
         skillsTargets,
+        toDisplayPath,
         getToolSkillNames,
       };
       for (const reference of parseSkillReferences(section.skills)) {

@@ -44,6 +44,8 @@ describe("resolveSkillReferenceName", () => {
     expect(resolveSkillReferenceName("C:/skills/api-standards")).toBeUndefined();
     expect(resolveSkillReferenceName("my-plugin:api-standards")).toBeUndefined();
     expect(resolveSkillReferenceName("..")).toBeUndefined();
+    expect(resolveSkillReferenceName("../other-repo/skills/x")).toBeUndefined();
+    expect(resolveSkillReferenceName("skills/../../x")).toBeUndefined();
   });
 });
 
@@ -99,6 +101,8 @@ describe("checkSubagentSkillReferences", () => {
         '  skills: ["api-standards"]',
         "antigravity-cli:",
         '  skills: ["skills/api-standards"]',
+        "codexcli:",
+        '  skills: "api-standards"',
       ].join("\n"),
     );
     await writeSkill({ name: "api-standards" });
@@ -149,6 +153,57 @@ describe("checkSubagentSkillReferences", () => {
     ]);
   });
 
+  it("still reports an excluded skill when an earlier generate left a copy behind", async () => {
+    await writeConfig({ targets: ["claudecode"], features: ["subagents", "skills"] });
+    await writeSubagent('claudecode:\n  skills: ["api-standards"]');
+    await writeSkill({ name: "api-standards", targets: ["cursor"] });
+    await writeFileContent(
+      join(testDir, ".claude", "skills", "api-standards", "SKILL.md"),
+      "---\nname: api-standards\ndescription: Stale copy\n---\n\nBody\n",
+    );
+
+    expect(await check()).toEqual([
+      expect.objectContaining({ code: "subagents/skill-excluded-from-target" }),
+    ]);
+  });
+
+  it("reports a skill for a target rulesync generates no skills for", async () => {
+    await writeConfig({ targets: ["openhands"], features: ["subagents", "skills"] });
+    await writeSubagent('openhands:\n  skills: ["api-standards"]');
+    await writeSkill({ name: "api-standards" });
+
+    expect(await check()).toEqual([
+      expect.objectContaining({
+        severity: "warning",
+        code: "subagents/skill-target-unsupported",
+        message: expect.stringContaining(
+          `'${join(".rulesync", "skills", "api-standards").replaceAll("\\", "/")}'`,
+        ),
+      }),
+    ]);
+  });
+
+  it("skips a target whose per-target features leave subagents out", async () => {
+    await writeConfig({ targets: { claudecode: ["skills"] } });
+    await writeSubagent('claudecode:\n  skills: ["missing"]');
+
+    expect(await check()).toEqual([]);
+  });
+
+  it("checks the simulated agentsmd target only when simulateSubagents is on", async () => {
+    await writeSubagent('agentsmd:\n  skills: ["missing"]');
+
+    await writeConfig({ targets: ["agentsmd"], features: ["subagents", "skills"] });
+    expect(await check()).toEqual([]);
+
+    await writeConfig({
+      targets: ["agentsmd"],
+      features: ["subagents", "skills"],
+      simulateSubagents: true,
+    });
+    expect(await check()).toEqual([expect.objectContaining({ code: "subagents/skill-not-found" })]);
+  });
+
   it("reports a skill that is not generated because the skills feature is off", async () => {
     await writeConfig({ targets: ["claudecode"], features: ["subagents"] });
     await writeSubagent('claudecode:\n  skills: ["api-standards"]');
@@ -183,6 +238,44 @@ describe("checkSubagentSkillReferences", () => {
     );
 
     expect(await check()).toEqual([]);
+  });
+
+  describe("global mode", () => {
+    let homeDir: string;
+    let cleanupHome: () => Promise<void>;
+
+    beforeEach(async () => {
+      ({ testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true }));
+      vi.stubEnv("HOME_DIR", homeDir);
+    });
+
+    afterEach(async () => {
+      vi.unstubAllEnvs();
+      await cleanupHome();
+    });
+
+    it("resolves a skill in the home directory's tool skill directory", async () => {
+      await writeConfig({ targets: ["claudecode"], features: ["subagents"], global: true });
+      await writeSubagent('claudecode:\n  skills: ["home-skill", "missing-skill"]');
+      await writeFileContent(
+        join(homeDir, ".claude", "skills", "home-skill", "SKILL.md"),
+        "---\nname: home-skill\ndescription: Home skill\n---\n\nBody\n",
+      );
+
+      expect(await check()).toEqual([
+        expect.objectContaining({
+          code: "subagents/skill-not-found",
+          message: expect.stringContaining("'missing-skill'"),
+        }),
+      ]);
+    });
+
+    it("skips a target that writes no subagents in global mode", async () => {
+      await writeConfig({ targets: ["kiro"], features: ["subagents", "skills"], global: true });
+      await writeSubagent('kiro:\n  skills: ["missing"]');
+
+      expect(await check()).toEqual([]);
+    });
   });
 
   it("makes doctor --strict fail on a dangling reference", async () => {
