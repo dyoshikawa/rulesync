@@ -315,6 +315,10 @@ describe("DevinHooks", () => {
           { matcher: [".*"], hooks: [{ type: "command", command: "all.sh" }] },
           { matcher: ["*"], hooks: [{ type: "command", command: "star.sh" }] },
           { matcher: ["(exec", "edit)"], hooks: [{ type: "command", command: "split.sh" }] },
+          {
+            matcher: ["(?<n>exec)", "\\k<m>"],
+            hooks: [{ type: "command", command: "backref.sh" }],
+          },
           { matcher: { tool_name: ["exec"] }, hooks: [{ type: "command", command: "obj.sh" }] },
           { matcher: "exec", hooks: [{ type: "command", command: "kept.sh" }] },
         ],
@@ -333,7 +337,11 @@ describe("DevinHooks", () => {
         { type: "command", command: "kept.sh", matcher: "exec" },
       ]);
       const warnings = logger.warn.mock.calls.map(([message]) => String(message));
-      expect(warnings.filter((m) => m.includes("would match every tool"))).toHaveLength(5);
+      expect(warnings.filter((m) => m.includes("is empty"))).toHaveLength(1);
+      expect(warnings.filter((m) => m.includes("would match every tool"))).toHaveLength(2);
+      expect(warnings.filter((m) => m.includes("does not join into a valid regex"))).toHaveLength(
+        3,
+      );
       expect(warnings.filter((m) => m.includes("its matcher is not a string"))).toHaveLength(1);
     });
 

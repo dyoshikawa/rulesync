@@ -2352,8 +2352,8 @@ function isVerbatimNativeEvent({
  *
  * Returns `undefined` (after warning) when the list cannot be joined safely:
  * an empty list, an item that is not a valid regex on its own (`"*"`, an
- * unbalanced `"("`), or a join that matches every tool name (an empty item,
- * `".*"`). Importing those would change or widen what the hook selects, so the
+ * unbalanced `"("`) or a join that does not compile, or a join that matches
+ * every tool name (an empty item, `".*"`). Importing those would change or widen what the hook selects, so the
  * group is skipped instead. Any other entry is returned unchanged.
  */
 function normalizeImportedListMatcher({
@@ -2371,9 +2371,17 @@ function normalizeImportedListMatcher({
   const { matcher } = entry;
   if (!isStringArray(matcher)) return entry;
   const joined = matcher.join("|");
-  if (matcher.length === 0 || !matcher.every(isValidRegex) || new RegExp(joined).test("")) {
+  const skipReason =
+    matcher.length === 0
+      ? "is empty"
+      : !matcher.every(isValidRegex) || !isValidRegex(joined)
+        ? "does not join into a valid regex"
+        : new RegExp(joined).test("")
+          ? "would match every tool"
+          : undefined;
+  if (skipReason !== undefined) {
     warn(
-      `Skipping an imported ${quoteValueForWarning(toolEventName)} hook group: its list matcher ${quoteValueForWarning(matcher)} is empty, holds an item that is not a valid regex, or would match every tool.`,
+      `Skipping an imported ${quoteValueForWarning(toolEventName)} hook group: its list matcher ${quoteValueForWarning(matcher)} ${skipReason}.`,
     );
     return undefined;
   }
