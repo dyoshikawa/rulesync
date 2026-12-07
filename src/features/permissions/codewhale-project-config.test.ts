@@ -10,7 +10,7 @@ import { writeFileContent } from "../../utils/file.js";
 import {
   createCodewhaleProjectConfigFile,
   deniesEveryShellCommand,
-  readCodewhaleProjectShellDisabled,
+  readCodewhaleConfigForImport,
 } from "./codewhale-project-config.js";
 
 describe("codewhale project config overlay (.codewhale/config.toml)", () => {
@@ -108,22 +108,142 @@ describe("codewhale project config overlay (.codewhale/config.toml)", () => {
     });
   });
 
-  describe("readCodewhaleProjectShellDisabled", () => {
-    it("is true only for allow_shell = false", async () => {
-      expect(await readCodewhaleProjectShellDisabled({ outputRoot: testDir })).toBe(false);
+  describe("codewhale.approval_policy / codewhale.sandbox_mode", () => {
+    const createWith = (
+      codewhale: Record<string, unknown>,
+      permission: PermissionsConfig["permission"] = {},
+      logger = createMockLogger(),
+    ) =>
+      createCodewhaleProjectConfigFile({
+        outputRoot: testDir,
+        config: { permission, codewhale },
+        logger,
+      });
 
-      await writeFileContent(configPath(), "allow_shell = true\n");
-      expect(await readCodewhaleProjectShellDisabled({ outputRoot: testDir })).toBe(false);
+    it("writes both keys into the overlay and keeps the other keys", async () => {
+      await writeFileContent(configPath(), 'model = "deepseek-v4-pro"\nmax_subagents = 2\n');
 
-      await writeFileContent(configPath(), 'model = "x"\nallow_shell = false\n');
-      expect(await readCodewhaleProjectShellDisabled({ outputRoot: testDir })).toBe(true);
+      const file = await createWith({ approval_policy: "never", sandbox_mode: "read-only" });
+
+      expect(smolToml.parse(file?.getFileContent() ?? "")).toEqual({
+        model: "deepseek-v4-pro",
+        max_subagents: 2,
+        approval_policy: "never",
+        sandbox_mode: "read-only",
+      });
     });
 
-    it("warns and reads false for a file that is not valid TOML", async () => {
+    it("writes them beside allow_shell = false", async () => {
+      const file = await createWith({ sandbox_mode: "read-only" }, { bash: { "*": "deny" } });
+
+      expect(smolToml.parse(file?.getFileContent() ?? "")).toEqual({
+        allow_shell: false,
+        sandbox_mode: "read-only",
+      });
+    });
+
+    it("replaces a different existing value", async () => {
+      await writeFileContent(configPath(), 'sandbox_mode = "workspace-write"\n');
+
+      const file = await createWith({ sandbox_mode: "read-only" });
+
+      expect(smolToml.parse(file?.getFileContent() ?? "")).toEqual({ sandbox_mode: "read-only" });
+    });
+
+    it("leaves the file alone when every key already holds its value", async () => {
+      await writeFileContent(
+        configPath(),
+        '# keep me\napproval_policy = "never"\nallow_shell = false\n',
+      );
+
+      expect(await createWith({ approval_policy: "never" }, { bash: { "*": "deny" } })).toBeNull();
+    });
+
+    it("leaves an existing key in place when the override is removed", async () => {
+      await writeFileContent(configPath(), 'approval_policy = "never"\n');
+
+      expect(await createWith({})).toBeNull();
+    });
+
+    it("skips a value Codewhale does not recognize, with a warning", async () => {
+      const logger = createMockLogger();
+
+      const file = await createWith(
+        { approval_policy: "sometimes", sandbox_mode: "read-only" },
+        {},
+        logger,
+      );
+
+      expect(smolToml.parse(file?.getFileContent() ?? "")).toEqual({ sandbox_mode: "read-only" });
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        expect.stringContaining('skipping codewhale.approval_policy = "sometimes"'),
+      );
+    });
+
+    it("accepts the aliases Codewhale accepts, written as authored", async () => {
+      const file = await createWith({ approval_policy: " On-Request " });
+
+      expect(smolToml.parse(file?.getFileContent() ?? "")).toEqual({
+        approval_policy: " On-Request ",
+      });
+    });
+
+    it("refuses an existing file that is not valid TOML when a key has to be written", async () => {
+      await writeFileContent(configPath(), "model = \n");
+
+      await expect(createWith({ sandbox_mode: "read-only" })).rejects.toThrow(/Failed to parse/);
+    });
+  });
+
+  describe("readCodewhaleConfigForImport", () => {
+    const read = (global = false, logger = createMockLogger()) =>
+      readCodewhaleConfigForImport({ outputRoot: testDir, global, logger });
+
+    it("reads shell as disabled only for allow_shell = false", async () => {
+      expect((await read()).shellDisabled).toBe(false);
+
+      await writeFileContent(configPath(), "allow_shell = true\n");
+      expect((await read()).shellDisabled).toBe(false);
+
+      await writeFileContent(configPath(), 'model = "x"\nallow_shell = false\n');
+      expect((await read()).shellDisabled).toBe(true);
+    });
+
+    it("reads the posture keys in project scope, but not [auto_review]", async () => {
+      await writeFileContent(
+        configPath(),
+        'approval_policy = "never"\nsandbox_mode = "read-only"\nmodel = "x"\n[auto_review]\nreviewer_model = "m"\n',
+      );
+
+      expect(await read()).toEqual({
+        shellDisabled: false,
+        overrides: { approval_policy: "never", sandbox_mode: "read-only" },
+      });
+    });
+
+    it("reads the posture keys and [auto_review] in global scope, but not allow_shell", async () => {
+      await writeFileContent(
+        configPath(),
+        'allow_shell = false\napproval_policy = "on-request"\n[auto_review]\nreviewer_model = "m"\n',
+      );
+
+      expect(await read(true)).toEqual({
+        shellDisabled: false,
+        overrides: { approval_policy: "on-request", auto_review: { reviewer_model: "m" } },
+      });
+    });
+
+    it("ignores posture keys that are not strings", async () => {
+      await writeFileContent(configPath(), "approval_policy = 1\nsandbox_mode = true\n");
+
+      expect((await read()).overrides).toEqual({});
+    });
+
+    it("warns and reads nothing for a file that is not valid TOML", async () => {
       await writeFileContent(configPath(), "allow_shell = \n");
       const logger = createMockLogger();
 
-      expect(await readCodewhaleProjectShellDisabled({ outputRoot: testDir, logger })).toBe(false);
+      expect(await read(false, logger)).toEqual({ shellDisabled: false, overrides: {} });
       expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringContaining("not reading"));
     });
   });

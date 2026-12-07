@@ -842,4 +842,87 @@ describe("CodewhalePermissions", () => {
       expect(smolToml.parse(files[0]!.getFileContent())).toEqual({ auto_review: autoReview });
     });
   });
+  describe("codewhale.approval_policy / codewhale.sandbox_mode", () => {
+    const configPath = (): string => join(testDir, ".codewhale", "config.toml");
+
+    const writeConfig = async (content: string): Promise<void> => {
+      await ensureDir(join(testDir, ".codewhale"));
+      await writeFileContent(configPath(), content);
+    };
+
+    const auxiliaryFiles = (json: Record<string, unknown>, global: boolean) =>
+      CodewhalePermissions.getAuxiliaryFiles({
+        outputRoot: testDir,
+        config: rulesyncPermissions(json).getJson(),
+        global,
+        logger: createMockLogger(),
+      });
+
+    const posture = { approval_policy: "never", sandbox_mode: "read-only" };
+
+    it("writes both keys into the project overlay", async () => {
+      const files = await auxiliaryFiles({ permission: {}, codewhale: posture }, false);
+
+      expect(files).toHaveLength(1);
+      expect(files[0]!.getRelativeFilePath()).toBe("config.toml");
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual(posture);
+    });
+
+    it("writes both keys into the user config beside [auto_review] and [hooks]", async () => {
+      await writeConfig("[hooks]\nenabled = true\n");
+
+      const files = await auxiliaryFiles(
+        {
+          permission: {},
+          codewhale: { ...posture, auto_review: { reviewer_model: "m" } },
+        },
+        true,
+      );
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({
+        hooks: { enabled: true },
+        ...posture,
+        auto_review: { reviewer_model: "m" },
+      });
+    });
+
+    it("rejects an override that is not a string", () => {
+      expect(
+        PermissionsConfigSchema.safeParse({ permission: {}, codewhale: { sandbox_mode: 1 } })
+          .success,
+      ).toBe(false);
+    });
+
+    it("imports the keys from the project overlay beside allow_shell = false", async () => {
+      await writeConfig(smolToml.stringify({ allow_shell: false, ...posture }));
+
+      const json = (await CodewhalePermissions.fromFile({ outputRoot: testDir, global: false }))
+        .toRulesyncPermissions()
+        .getJson();
+
+      expect(json.permission).toEqual({ bash: { "*": "deny" } });
+      expect(json.codewhale).toEqual(posture);
+    });
+
+    it("imports the keys from the user config beside the rules", async () => {
+      await writePermissions('[[rules]]\ntool = "web_search"\naction = "deny"\n');
+      await writeConfig(smolToml.stringify(posture));
+
+      const perms = await CodewhalePermissions.fromFile({ outputRoot: testDir, global: true });
+
+      expect(perms.toRulesyncPermissions().getJson().codewhale).toEqual({
+        rules: [{ tool: "web_search", action: "deny" }],
+        ...posture,
+      });
+    });
+
+    it("round-trips in project scope: an imported overlay needs no change", async () => {
+      await writeConfig(smolToml.stringify(posture));
+      const imported = (await CodewhalePermissions.fromFile({ outputRoot: testDir, global: false }))
+        .toRulesyncPermissions()
+        .getJson();
+
+      expect(await auxiliaryFiles(imported, false)).toEqual([]);
+    });
+  });
 });

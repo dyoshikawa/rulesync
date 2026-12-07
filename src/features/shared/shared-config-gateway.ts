@@ -1412,7 +1412,10 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // top-level `allow_shell` key of the per-project overlay, which they only
   // ever set to `false`, and global permissions own the `[auto_review]` table
   // of the user config, replaced only when the `codewhale.auto_review`
-  // override is set. An unparseable root is refused rather than replaced.
+  // override is set. In both scopes permissions also own the top-level
+  // `approval_policy` and `sandbox_mode` keys, set only when the matching
+  // `codewhale.*` override is. An unparseable root is refused rather than
+  // replaced.
   // jcode user config (`~/.jcode/config.toml`): hooks own the `[hooks]` table,
   // and the adapter re-spreads that table's settings and the command keys it
   // does not author. Every other jcode setting lives in the same file, so an
@@ -1443,7 +1446,10 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     invalidRootPolicy: "error",
     features: {
       hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["allow_shell", "auto_review"] },
+      permissions: {
+        kind: "replace-owned-keys",
+        ownedKeys: ["allow_shell", "approval_policy", "sandbox_mode", "auto_review"],
+      },
     },
   },
   // Cursor IDE (Agents Window) allowlists, the same relative path in both
