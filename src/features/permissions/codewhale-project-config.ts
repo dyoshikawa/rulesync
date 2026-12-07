@@ -54,10 +54,9 @@ const CODEWHALE_POSTURE_KEYS = {
 
 type CodewhalePostureKey = keyof typeof CODEWHALE_POSTURE_KEYS;
 
-const CODEWHALE_POSTURE_KEY_NAMES: readonly CodewhalePostureKey[] = [
-  "approval_policy",
-  "sandbox_mode",
-];
+const CODEWHALE_POSTURE_KEY_NAMES = Object.keys(
+  CODEWHALE_POSTURE_KEYS,
+) as readonly CodewhalePostureKey[];
 
 export const CODEWHALE_PROJECT_CONFIG_PATHS = {
   relativeDirPath: CODEWHALE_DIR,
@@ -142,6 +141,13 @@ function authoredPostureKeys({
 /** A posture value as Codewhale compares it: trimmed and lowercased. */
 function normalizePostureValue(value: string): string {
   return value.trim().toLowerCase();
+}
+
+/** Whether a file value already means the same posture as `value`. */
+function holdsPostureValue(current: unknown, value: string): boolean {
+  return (
+    typeof current === "string" && normalizePostureValue(current) === normalizePostureValue(value)
+  );
 }
 
 /**
@@ -274,7 +280,7 @@ export async function createCodewhaleProjectConfigFile({
     patch[CODEWHALE_ALLOW_SHELL_KEY] = false;
   }
   for (const [key, value] of Object.entries(posture)) {
-    if (existing[key] !== value) patch[key] = value;
+    if (!holdsPostureValue(existing[key], value)) patch[key] = value;
   }
   if (Object.keys(patch).length === 0) return null;
 
@@ -336,26 +342,35 @@ export async function createCodewhaleUserConfigFile({
   config: PermissionsConfig;
   logger?: Logger;
 }): Promise<CodewhaleConfigFile | null> {
-  const autoReview = authoredAutoReview(config);
+  let autoReview = authoredAutoReview(config);
   const posture = authoredPostureKeys({ config, logger });
+  if (autoReview === undefined && Object.keys(posture).length === 0) return null;
   const filePath = codewhaleConfigFilePath(outputRoot);
   // Read without initializing so a dry run or `--check` stays side-effect-free.
   const existingContent = (await readFileContentOrNull(filePath)) ?? "";
+  const existing = parseProjectConfig({ fileContent: existingContent, filePath });
+
+  // Codewhale refuses to load a config whose `[auto_review]` table has
+  // `disabled = true` beside `approval_policy = "auto"`, so neither override
+  // may produce that combination together with what the file already holds.
+  const effectiveAutoReview = autoReview ?? existing[CODEWHALE_AUTO_REVIEW_KEY];
   if (
     posture.approval_policy !== undefined &&
-    normalizePostureValue(posture.approval_policy) === "auto"
+    holdsPostureValue(posture.approval_policy, "auto") &&
+    isRecord(effectiveAutoReview) &&
+    effectiveAutoReview.disabled === true
   ) {
-    // Codewhale refuses to load a config whose `[auto_review]` table has
-    // `disabled = true` beside `approval_policy = "auto"`.
-    const effectiveAutoReview =
-      autoReview ??
-      parseProjectConfig({ fileContent: existingContent, filePath })[CODEWHALE_AUTO_REVIEW_KEY];
-    if (isRecord(effectiveAutoReview) && effectiveAutoReview.disabled === true) {
-      logger?.warn(
-        `Codewhale permissions: skipping codewhale.approval_policy = "auto" because [auto_review] in ${filePath} has disabled = true, and Codewhale refuses to load that combination.`,
-      );
-      delete posture.approval_policy;
-    }
+    logger?.warn(
+      `Codewhale permissions: skipping codewhale.approval_policy = "auto" because [auto_review] ${autoReview !== undefined ? "in codewhale.auto_review" : `in ${filePath}`} has disabled = true, and Codewhale refuses to load that combination.`,
+    );
+    delete posture.approval_policy;
+  }
+  const effectivePolicy = posture.approval_policy ?? existing.approval_policy;
+  if (autoReview?.disabled === true && holdsPostureValue(effectivePolicy, "auto")) {
+    logger?.warn(
+      `Codewhale permissions: skipping codewhale.auto_review because it sets disabled = true while ${filePath} keeps approval_policy = "auto", and Codewhale refuses to load that combination. Set codewhale.approval_policy to another value (or change it in the file) to write it.`,
+    );
+    autoReview = undefined;
   }
   const patch: Record<string, unknown> = {
     ...posture,

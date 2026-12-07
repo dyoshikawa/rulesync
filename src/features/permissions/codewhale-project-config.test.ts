@@ -159,6 +159,12 @@ describe("codewhale project config overlay (.codewhale/config.toml)", () => {
       expect(await createWith({ approval_policy: "never" }, { bash: { "*": "deny" } })).toBeNull();
     });
 
+    it("treats a value that differs only in case or spaces as already held", async () => {
+      await writeFileContent(configPath(), 'approval_policy = " Never "\n');
+
+      expect(await createWith({ approval_policy: "never" })).toBeNull();
+    });
+
     it("leaves an existing key in place when the override is removed", async () => {
       await writeFileContent(configPath(), 'approval_policy = "never"\n');
 

@@ -946,6 +946,49 @@ describe("CodewhalePermissions", () => {
       },
     );
 
+    it.each([
+      ["only auto_review is authored", { auto_review: { disabled: true } }],
+      [
+        "the authored auto is skipped",
+        { approval_policy: "auto", auto_review: { disabled: true } },
+      ],
+    ])(
+      "skips a disabled auto_review when the file keeps approval_policy = auto and %s",
+      async (_label, codewhale) => {
+        await writeConfig('approval_policy = "Auto"\n');
+        const logger = createMockLogger();
+
+        const files = await CodewhalePermissions.getAuxiliaryFiles({
+          outputRoot: testDir,
+          config: rulesyncPermissions({ permission: {}, codewhale }).getJson(),
+          global: true,
+          logger,
+        });
+
+        expect(files).toEqual([]);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("skipping codewhale.auto_review"),
+        );
+      },
+    );
+
+    it("writes a disabled auto_review when approval_policy moves away from auto", async () => {
+      await writeConfig('approval_policy = "auto"\n');
+
+      const files = await auxiliaryFiles(
+        {
+          permission: {},
+          codewhale: { approval_policy: "never", auto_review: { disabled: true } },
+        },
+        true,
+      );
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({
+        approval_policy: "never",
+        auto_review: { disabled: true },
+      });
+    });
+
     it("rejects an override that is not a string", () => {
       expect(
         PermissionsConfigSchema.safeParse({ permission: {}, codewhale: { sandbox_mode: 1 } })
