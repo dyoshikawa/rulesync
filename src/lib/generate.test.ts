@@ -1004,7 +1004,7 @@ describe("generate", () => {
       {
         feature: "subagents",
         processorClass: SubagentsProcessor,
-        extraOptions: () => ({ deleteOrphans: true }),
+        extraOptions: () => ({}),
       },
       {
         feature: "hooks",

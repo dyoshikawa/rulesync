@@ -1724,8 +1724,7 @@ function generateSubagentsCore(params: FeatureCoreParams): Promise<FeatureGenera
       includeSimulated: config.getSimulateSubagents(),
     }),
     simulatedTargets: SubagentsProcessor.getToolTargetsSimulated(),
-    createProcessor: (options) =>
-      new SubagentsProcessor({ ...options, deleteOrphans: config.getDelete() }),
+    createProcessor: (options) => new SubagentsProcessor(options),
   });
 }
 

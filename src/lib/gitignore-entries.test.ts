@@ -161,10 +161,6 @@ describe("registry derivation", () => {
       // (project scope writes `.mcp.json` instead), so project derivation never
       // yields it.
       "**/.qoder/settings.json",
-      // Firebender personal config: emitted in GLOBAL scope only (project
-      // scope writes the project-root `firebender.json` instead), so project
-      // derivation never yields it.
-      "**/.firebender/firebender.json",
       // Zero user config and hooks: emitted in GLOBAL scope only (project
       // scope writes `.zero/config.json` and `.zero/hooks.json` instead), so
       // project derivation never yields them.

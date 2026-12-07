@@ -87,7 +87,6 @@ const rulesRootTargets = [
   { target: "pool", outputPath: "AGENTS.md" },
   { target: "dsh", outputPath: "AGENTS.md" },
   { target: "deepcode", outputPath: "AGENTS.md" },
-  { target: "firebender", outputPath: join(".firebender", "AGENTS.md") },
   { target: "bb", outputPath: join(".bb", "AGENTS.md") },
 ] as const;
 
@@ -114,7 +113,6 @@ const rulesNonRootTargets = [
   { target: "takt", outputPath: join(".takt", "facets", "policies", "overview.md") },
   { target: "omp", outputPath: join(".omp", "rules", "overview.md") },
   { target: "gajaecode", outputPath: join(".gjc", "rules", "overview.md") },
-  { target: "firebender", outputPath: join(".firebender", "rules", "overview.mdc") },
   { target: "openhands", outputPath: join(".openhands", "skills", "rules", "overview.md") },
 ] as const;
 
@@ -2382,16 +2380,6 @@ describe("E2E: rules (import)", () => {
       importedFileName: "overview.md",
     },
     { target: "zed", sourcePath: ".rules", importedFileName: "overview.md" },
-    {
-      target: "firebender",
-      sourcePath: join(".firebender", "AGENTS.md"),
-      importedFileName: "overview.md",
-    },
-    {
-      target: "firebender",
-      sourcePath: join(".firebender", "rules", "overview.mdc"),
-      importedFileName: "overview.md",
-    },
   ])("should import $target rules", async ({ target, sourcePath, importedFileName }) => {
     const testDir = getTestDir();
 
@@ -2621,7 +2609,6 @@ const rulesGlobalTargets = [
   { target: "pool", outputPath: join(".config", "poolside", "AGENTS.md") },
   { target: "dsh", outputPath: join(".dsh", "AGENTS.md") },
   { target: "deepcode", outputPath: join(".deepcode", "AGENTS.md") },
-  { target: "firebender", outputPath: join(".firebender", "AGENTS.md") },
   { target: "bb", outputPath: join(".bb", "AGENTS.md") },
 ] as const;
 
