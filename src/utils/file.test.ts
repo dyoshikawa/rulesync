@@ -2666,10 +2666,20 @@ describe("writeFileContentAtomic", () => {
   afterEach(async () => await cleanup());
   const skipOnWindows = it.skipIf(process.platform === "win32");
 
-  it("should create parent dirs, replace atomically, leave no temp files, and clean up on rename failure", async () => {
+  it("should create parent dirs, replace atomically, leave no temp files, and clean up on rename or beforeRename failure", async () => {
     const targetPath = join(testDir, "nested", "settings.json");
     await writeFileContentAtomic(targetPath, '{"a":1}\n');
     await writeFileContentAtomic(targetPath, '{"a":2}\n');
+    expect(await readFileContent(targetPath)).toBe('{"a":2}\n');
+    expect(await listDirectoryEntryNames(join(testDir, "nested"))).toEqual(["settings.json"]);
+
+    await expect(
+      writeFileContentAtomic(targetPath, '{"a":99}\n', {
+        beforeRename: () => {
+          throw new Error("lock lost before rename");
+        },
+      }),
+    ).rejects.toThrow("lock lost before rename");
     expect(await readFileContent(targetPath)).toBe('{"a":2}\n');
     expect(await listDirectoryEntryNames(join(testDir, "nested"))).toEqual(["settings.json"]);
 
@@ -2679,7 +2689,7 @@ describe("writeFileContentAtomic", () => {
     expect(await listDirectoryEntryNames(testDir)).toEqual(["existing-dir", "nested"]);
   });
 
-  skipOnWindows("should preserve POSIX permissions and existing symlinks", async () => {
+  skipOnWindows("should preserve POSIX permissions and existing or dangling symlinks", async () => {
     const targetPath = join(testDir, "settings.json");
     await writeFileContent(targetPath, '{"a":1}\n');
     await chmod(targetPath, 0o600);
@@ -2691,5 +2701,15 @@ describe("writeFileContentAtomic", () => {
     await writeFileContentAtomic(linkPath, '{"a":3}\n');
     expect(await readFileContent(targetPath)).toBe('{"a":3}\n');
     expect(await realpath(linkPath)).toBe(await realpath(targetPath));
+
+    const danglingTarget = join(testDir, "dotfiles", "dangling-settings.json");
+    const danglingLink = join(testDir, "dangling-link.json");
+    await symlink(danglingTarget, danglingLink);
+    await writeFileContentAtomic(danglingLink, '{"a":4}\n');
+    expect(await readFileContent(danglingTarget)).toBe('{"a":4}\n');
+    expect(await realpath(danglingLink)).toBe(await realpath(danglingTarget));
+    expect(await listDirectoryEntryNames(join(testDir, "dotfiles"))).toEqual([
+      "dangling-settings.json",
+    ]);
   });
 });

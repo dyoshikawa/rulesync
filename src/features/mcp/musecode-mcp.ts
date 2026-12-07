@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import {
   MUSECODE_GLOBAL_CONFIG_DIR_PATH,
@@ -7,7 +7,12 @@ import {
   MUSECODE_SETTINGS_SCHEMA_VERSION,
 } from "../../constants/musecode-paths.js";
 import { McpServers } from "../../types/mcp.js";
-import { addTrailingNewline, readFileContentOrNull } from "../../utils/file.js";
+import {
+  addTrailingNewline,
+  firstLinkBelowRoot,
+  readFileContentOrNull,
+  writeLandingPath,
+} from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
@@ -412,11 +417,31 @@ export class MusecodeMcp extends ToolMcp {
     return false;
   }
 
-  override getAdvisoryLockPath(): string | undefined {
+  override async getAdvisoryLockPath(): Promise<string | undefined> {
     if (!this.global) {
       return undefined;
     }
-    return join(dirname(this.getFilePath()), MUSECODE_SETTINGS_LOCK_FILE_NAME);
+    const filePath = this.getFilePath();
+    const landing = await writeLandingPath(filePath);
+    if (landing === null) {
+      // Symlink cycle: let `refusesAnyWriteOutsideRoot` refuse the write cleanly.
+      return join(dirname(filePath), MUSECODE_SETTINGS_LOCK_FILE_NAME);
+    }
+    // Muse Code places its lock beside the resolved write destination as
+    // `.<resolved-basename>.lock` (verified on Linux with Muse Code 1.4.25 for
+    // both existing and dangling symlinks, matching its 1.4.24 auth/trust lock
+    // behavior). Keep the `outputRoot`-prefixed path when no symlink sits below
+    // `outputRoot` so in-root link warnings still see a symlinked lock file
+    // even when `outputRoot` itself lies under a symlinked prefix such as
+    // macOS `/tmp -> /private/tmp`.
+    const linkOnPath = await firstLinkBelowRoot({
+      rootPath: this.outputRoot,
+      targetPath: filePath,
+    });
+    if (linkOnPath === null) {
+      return join(dirname(filePath), MUSECODE_SETTINGS_LOCK_FILE_NAME);
+    }
+    return join(dirname(landing), `.${basename(landing)}.lock`);
   }
 
   override composeWrittenContent({
@@ -430,9 +455,13 @@ export class MusecodeMcp extends ToolMcp {
       return generatedContent;
     }
     const paths = MusecodeMcp.getSettablePaths({ global: this.global });
-    // Re-patch against the fresh on-disk content read inside `.settings.json.lock`,
+    // Re-patch against the fresh on-disk content read inside the advisory lock,
     // so updates committed by Muse Code between `fromRulesyncMcp` and write time
     // (or while waiting for the lock) are never overwritten with a stale snapshot.
+    // Note: `MusecodeMcp` currently replaces the entire `mcp_servers`/`mcpServers`
+    // map and does not honour `preserveUnownedMcpServers`. If Muse Code ever
+    // supports `preserveUnownedMcpServers`, merge `this.pendingMcpServers` over
+    // the freshly read on-disk server map here rather than replacing it wholesale.
     const patched = applyMusecodeMcpPatch({
       existingContent: existingContent ?? "",
       convertedServers: this.pendingMcpServers,

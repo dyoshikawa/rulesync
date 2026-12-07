@@ -17,7 +17,7 @@ import { warpcliConfigDir } from "../constants/warp-paths.js";
 import { getZedGlobalDir } from "../constants/zed-paths.js";
 import { zeroGlobalConfigDir } from "../constants/zero-paths.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
-import { withAdvisoryLock } from "../utils/advisory-lock.js";
+import { ALLOW_UNLOCKED_WRITES_ENV, withAdvisoryLock } from "../utils/advisory-lock.js";
 import {
   fileExists,
   readFileContent,
@@ -1758,7 +1758,13 @@ describe("E2E: mcp (global mode)", () => {
         target,
         features: "mcp",
         global: true,
-        env: { HOME_DIR: homeDir },
+        env: {
+          HOME_DIR: homeDir,
+          // Global musecode MCP fails closed on Windows without explicit opt-out.
+          ...(target === "musecode" && process.platform === "win32"
+            ? { [ALLOW_UNLOCKED_WRITES_ENV]: "1" }
+            : {}),
+        },
       });
 
       const generatedContent = await readFileContent(join(homeDir, outputPath));
@@ -1984,6 +1990,7 @@ describe("E2E: mcp (global mode)", () => {
       const homeDir = getHomeDir();
       const settingsPath = join(homeDir, ".config", "muse", "settings.json");
       const lockPath = join(homeDir, ".config", "muse", ".settings.json.lock");
+      const claudeReadyPath = join(homeDir, ".claude.json");
       await writeFileContent(
         settingsPath,
         JSON.stringify({ schema_version: 1, contributor_mode_enabled: false }),
@@ -2002,8 +2009,12 @@ describe("E2E: mcp (global mode)", () => {
         await withAdvisoryLock({
           lockPath,
           action: async () => {
+            // Pair `claudecode` with `musecode` in one run: once `~/.claude.json`
+            // lands we know CLI startup is finished and the same process is now
+            // executing MCP generation and waiting on `.settings.json.lock`,
+            // rather than relying on a fixed sleep guessing cold `tsx` startup.
             generatePromise = runGenerate({
-              target: "musecode",
+              target: "claudecode,musecode",
               features: "mcp",
               global: true,
               env: { HOME_DIR: homeDir },
@@ -2012,8 +2023,19 @@ describe("E2E: mcp (global mode)", () => {
               return result;
             });
             generatePromise.catch(() => {});
-            // Hold longer than cold `tsx` startup so the child reaches `.settings.json.lock`.
-            await setTimeout(1_500);
+
+            const deadline = Date.now() + 15_000;
+            while (!(await fileExists(claudeReadyPath))) {
+              if (generateFinished) {
+                throw new Error("rulesync exited before writing ~/.claude.json");
+              }
+              if (Date.now() >= deadline) {
+                throw new Error("Timed out waiting for rulesync to reach MCP generation");
+              }
+              await setTimeout(25);
+            }
+            // Give the in-process musecode target time to block on `.settings.json.lock`.
+            await setTimeout(300);
             expect(generateFinished).toBe(false);
             expect(JSON.parse(await readFileContent(settingsPath))).toEqual({
               schema_version: 1,
@@ -2035,6 +2057,32 @@ describe("E2E: mcp (global mode)", () => {
       } finally {
         await generatePromise?.catch(() => {});
       }
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "should fail closed for musecode global MCP on Windows unless RULESYNC_ALLOW_UNLOCKED_WRITES=1 is set",
+    async () => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
+      const settingsPath = join(homeDir, ".config", "muse", "settings.json");
+      await writeFileContent(
+        join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+        JSON.stringify({
+          root: true,
+          mcpServers: { example: { type: "stdio", command: "echo", args: ["hi"] } },
+        }),
+      );
+
+      await expect(
+        runGenerate({
+          target: "musecode",
+          features: "mcp",
+          global: true,
+          env: { HOME_DIR: homeDir, [ALLOW_UNLOCKED_WRITES_ENV]: "" },
+        }),
+      ).rejects.toThrow(new RegExp(`${ALLOW_UNLOCKED_WRITES_ENV}=1`));
+      expect(await fileExists(settingsPath)).toBe(false);
     },
   );
 });

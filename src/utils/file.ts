@@ -573,27 +573,40 @@ export async function writeFileContent(filepath: string, content: string): Promi
 }
 
 /**
- * Atomically replace `filepath` via a sibling temp file and `rename`, so
- * concurrent readers never see a truncated file. Existing symlinks atomically
- * replace their resolved target (falling back to a direct write only for
- * dangling links), and existing POSIX mode bits are preserved via `fh.chmod`.
+ * Atomically replace `filepath` via a sibling temp file, `fsync`, and `rename`,
+ * so concurrent readers never see a truncated file. Existing symlinks (including
+ * dangling ones) atomically write to their resolved destination while leaving
+ * the symlink intact, and existing POSIX mode bits are preserved via `fh.chmod`.
+ *
+ * When `options.beforeRename` is provided, it runs right after closing the
+ * flushed temp file and right before `rename` (for example to verify that an
+ * external advisory lock helper is still alive); if it throws, the temp file is
+ * removed and `filepath` is left untouched.
  */
-export async function writeFileContentAtomic(filepath: string, content: string): Promise<void> {
+export async function writeFileContentAtomic(
+  filepath: string,
+  content: string,
+  options?: { beforeRename?: () => void },
+): Promise<void> {
   let targetPath = filepath;
   let existingMode: number | undefined;
   try {
-    let existingStats = await lstat(filepath);
+    const existingStats = await lstat(filepath);
     if (existingStats.isSymbolicLink()) {
+      const landing = await writeLandingPath(filepath);
+      if (landing === null) {
+        throw new Error(`Refusing to write through a symbolic link cycle: ${filepath}.`);
+      }
+      targetPath = landing;
       try {
-        targetPath = await realpath(filepath);
-        existingStats = await lstat(targetPath);
+        const targetStats = await lstat(targetPath);
+        if (process.platform !== "win32") existingMode = targetStats.mode & 0o777;
       } catch (error) {
         if (!isFileNotFoundError(error)) throw error;
-        await writeFileContent(filepath, content);
-        return;
       }
+    } else if (process.platform !== "win32") {
+      existingMode = existingStats.mode & 0o777;
     }
-    if (process.platform !== "win32") existingMode = existingStats.mode & 0o777;
   } catch (error) {
     if (!isFileNotFoundError(error)) throw error;
   }
@@ -615,9 +628,11 @@ export async function writeFileContentAtomic(filepath: string, content: string):
     try {
       await fh.writeFile(content, "utf-8");
       if (existingMode !== undefined) await fh.chmod(existingMode);
+      await fh.sync();
     } finally {
       await fh.close();
     }
+    options?.beforeRename?.();
     await rename(tmpPath, targetPath);
   } catch (error) {
     if (created) await rm(tmpPath, { force: true }).catch(() => {});

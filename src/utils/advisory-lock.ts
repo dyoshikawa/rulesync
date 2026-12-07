@@ -12,6 +12,8 @@ const MAX_STDERR_BYTES = 4_096;
 const RELEASE_TERM_GRACE_MS = 1_000;
 const RELEASE_KILL_GRACE_MS = 3_000;
 
+export const ALLOW_UNLOCKED_WRITES_ENV = "RULESYNC_ALLOW_UNLOCKED_WRITES";
+
 const PERL_FLOCK_SCRIPT =
   'open(my $fh, "+>>", $ARGV[0]) or die $!; flock($fh, LOCK_EX) or die $!; ' +
   'select(STDOUT); $| = 1; print "locked\\n"; while (<STDIN>) {}';
@@ -26,6 +28,15 @@ export type AdvisoryLockHelperSpec = {
   readonly command: string;
   readonly args: (lockPath: string) => string[];
   readonly sendReadinessProbe: boolean;
+};
+
+export type AdvisoryLockHandle = {
+  /** Whether an OS advisory lock is actively held (`false` only under explicit unlocked opt-out). */
+  readonly locked: boolean;
+  /** Throws {@link AdvisoryLockLostError} if the lock helper exited before release began. */
+  readonly assertHeld: () => void;
+  /** PID of the lock-holding helper subprocess when {@link locked} is true. */
+  readonly helperPid?: number;
 };
 
 const perlArgs = (lockPath: string): string[] => [
@@ -65,14 +76,36 @@ export class AdvisoryLockTimeoutError extends Error {
 }
 
 export class AdvisoryLockUnavailableError extends Error {
-  constructor(params: { lockPath: string; helpers: readonly string[] }) {
-    super(
-      `Cannot acquire advisory lock ${quoteForLog(params.lockPath)}: none of the required ` +
-        `flock(2) helpers (${params.helpers.join(", ")}) were found on PATH. ` +
-        "Install one (for example util-linux `flock` or `perl`) so Rulesync can coordinate safely.",
-    );
+  constructor(params: {
+    lockPath: string;
+    helpers: readonly string[];
+    platform?: NodeJS.Platform;
+  }) {
+    const detail =
+      params.platform === "win32"
+        ? "POSIX flock(2) is not available on Windows and Windows advisory file-lock coordination is not yet supported. " +
+          `Close any running process that shares this file and set ${ALLOW_UNLOCKED_WRITES_ENV}=1 to write without locking.`
+        : `none of the required flock(2) helpers (${params.helpers.join(", ")}) were found on PATH. ` +
+          "Install one (for example util-linux `flock` or `perl`) so Rulesync can coordinate safely, " +
+          `or close any concurrent process and set ${ALLOW_UNLOCKED_WRITES_ENV}=1 to write without locking.`;
+    super(`Cannot acquire advisory lock ${quoteForLog(params.lockPath)}: ${detail}`);
     this.name = "AdvisoryLockUnavailableError";
   }
+}
+
+export class AdvisoryLockLostError extends Error {
+  constructor(params: { lockPath: string; helper: string; reason: string }) {
+    super(
+      `Advisory lock ${quoteForLog(params.lockPath)} held via ${params.helper} was lost ` +
+        `unexpectedly (${params.reason}) before the write completed.`,
+    );
+    this.name = "AdvisoryLockLostError";
+  }
+}
+
+export function isUnlockedWritesAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env[ALLOW_UNLOCKED_WRITES_ENV]?.trim().toLowerCase();
+  return value === "1" || value === "true";
 }
 
 function resolveLockHelpers(platform: NodeJS.Platform): readonly AdvisoryLockHelperSpec[] {
@@ -93,9 +126,24 @@ function resolveLockHelpers(platform: NodeJS.Platform): readonly AdvisoryLockHel
   return [ADVISORY_LOCK_HELPERS.flock, ADVISORY_LOCK_HELPERS.perl, ADVISORY_LOCK_HELPERS.python3];
 }
 
-function tryKill(params: { child: ChildProcess; signal: NodeJS.Signals }): void {
+function formatExitStatus(code: number | null, signal: NodeJS.Signals | null): string {
+  return signal !== null ? `signal ${signal}` : `exit code ${code ?? "unknown"}`;
+}
+
+function tryKill(params: { child: ChildProcess; signal: NodeJS.Signals; detached: boolean }): void {
+  const { child, signal, detached } = params;
+  if (detached && child.pid !== undefined && child.pid > 0) {
+    try {
+      // Negative PID targets the helper's own detached process group so forked
+      // grandchildren (such as `cat` under `flock`) receive the signal too.
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // Group already exited or unavailable; fall through to direct kill.
+    }
+  }
   try {
-    params.child.kill(params.signal);
+    child.kill(signal);
   } catch {
     // Process already exited.
   }
@@ -105,9 +153,10 @@ async function releaseChildProcess(params: {
   child: ChildProcess;
   isClosed: () => boolean;
   onProcessExit: () => void;
+  detached: boolean;
   immediateSignal?: NodeJS.Signals;
 }): Promise<void> {
-  const { child, isClosed, onProcessExit, immediateSignal } = params;
+  const { child, isClosed, onProcessExit, detached, immediateSignal } = params;
   // Always close stdin first so a forked grandchild (`cat`) sees EOF and drops
   // the inherited lock fd even if `flock` itself already exited.
   child.stdin?.end();
@@ -129,13 +178,13 @@ async function releaseChildProcess(params: {
     };
     child.once("close", done);
     child.once("error", done);
-    if (immediateSignal !== undefined) tryKill({ child, signal: immediateSignal });
+    if (immediateSignal !== undefined) tryKill({ child, signal: immediateSignal, detached });
     const termTimer = setTimeout(
-      () => tryKill({ child, signal: "SIGTERM" }),
+      () => tryKill({ child, signal: "SIGTERM", detached }),
       RELEASE_TERM_GRACE_MS,
     ).unref();
     const killTimer = setTimeout(() => {
-      tryKill({ child, signal: "SIGKILL" });
+      tryKill({ child, signal: "SIGKILL", detached });
       child.stdin?.destroy();
       child.stdout?.destroy();
       child.stderr?.destroy();
@@ -148,25 +197,46 @@ async function acquireWithHelper(params: {
   helper: AdvisoryLockHelperSpec;
   lockPath: string;
   timeoutMs: number;
-}): Promise<{ release: () => Promise<void> }> {
+}): Promise<{ handle: AdvisoryLockHandle; release: () => Promise<void> }> {
   const { helper, lockPath, timeoutMs } = params;
+  // Detaching puts the helper in its own process group so terminal signals such
+  // as Ctrl+C in `generate --watch` do not kill the lock holder while an
+  // in-flight write finishes; piped stdin EOF still ends it if Rulesync dies.
+  const detached = process.platform !== "win32";
   const child = spawn(helper.command, helper.args(lockPath), {
     cwd: dirname(lockPath),
     stdio: ["pipe", "pipe", "pipe"],
+    detached,
     windowsHide: true,
   });
   child.stdin?.on("error", () => {});
 
   let closed = false;
+  let releasing = false;
+  let lostError: AdvisoryLockLostError | undefined;
   const onProcessExit = (): void => {
+    releasing = true;
     child.stdin?.end();
-    tryKill({ child, signal: "SIGTERM" });
+    tryKill({ child, signal: "SIGTERM", detached });
   };
   child.once("close", () => {
     closed = true;
     process.off("exit", onProcessExit);
   });
   process.once("exit", onProcessExit);
+
+  const recordLoss = (reason: string): void => {
+    if (releasing || lostError !== undefined) return;
+    lostError = new AdvisoryLockLostError({ lockPath, helper: helper.name, reason });
+  };
+
+  const assertHeld = (): void => {
+    if (lostError !== undefined) throw lostError;
+    if (!releasing && (closed || child.exitCode !== null || child.signalCode !== null)) {
+      recordLoss(formatExitStatus(child.exitCode, child.signalCode));
+      if (lostError !== undefined) throw lostError;
+    }
+  };
 
   return await new Promise((resolveAcquire, rejectAcquire) => {
     let settled = false;
@@ -181,7 +251,6 @@ async function acquireWithHelper(params: {
       child.stderr?.off("data", onStderr);
       child.off("error", onError);
       child.off("close", onClose);
-      child.on("error", () => {});
       child.stdout?.resume();
       child.stderr?.resume();
       return true;
@@ -192,7 +261,18 @@ async function acquireWithHelper(params: {
         stdout += chunk.toString().slice(0, MAX_STDOUT_BYTES - stdout.length);
       }
       if (stdout.includes(LOCK_READY_LINE) && settle()) {
-        resolveAcquire({ release: () => releaseChildProcess({ child, isClosed, onProcessExit }) });
+        // Watch for unexpected helper death (OOM kill, external signal, crash)
+        // after acquisition so callers can abort before committing the write.
+        child.once("exit", (code, signal) => recordLoss(formatExitStatus(code, signal)));
+        child.once("close", (code, signal) => recordLoss(formatExitStatus(code, signal)));
+        child.on("error", (error) => recordLoss(error.message));
+        resolveAcquire({
+          handle: { locked: true, assertHeld, helperPid: child.pid },
+          release: () => {
+            releasing = true;
+            return releaseChildProcess({ child, isClosed, onProcessExit, detached });
+          },
+        });
       }
     };
     const onStderr = (chunk: Buffer | string): void => {
@@ -202,13 +282,15 @@ async function acquireWithHelper(params: {
     };
     const onError = (error: Error): void => {
       if (!settle()) return;
+      child.on("error", () => {});
       closed = true;
       process.off("exit", onProcessExit);
       rejectAcquire(error);
     };
     const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (!settle()) return;
-      const status = signal !== null ? `signal ${signal}` : `exit code ${code ?? "unknown"}`;
+      child.on("error", () => {});
+      const status = formatExitStatus(code, signal);
       const detail = stripControlCharacters(stderr.trim());
       rejectAcquire(
         new Error(
@@ -219,10 +301,13 @@ async function acquireWithHelper(params: {
     };
     const timeoutTimer = setTimeout(() => {
       if (!settle()) return;
+      child.on("error", () => {});
+      releasing = true;
       void releaseChildProcess({
         child,
         isClosed,
         onProcessExit,
+        detached,
         immediateSignal: "SIGTERM",
       }).finally(() => rejectAcquire(new AdvisoryLockTimeoutError({ lockPath, timeoutMs })));
     }, timeoutMs);
@@ -235,33 +320,63 @@ async function acquireWithHelper(params: {
   });
 }
 
+async function runUnlockedOrThrow<T>(params: {
+  lockPath: string;
+  helpers: readonly string[];
+  platform: NodeJS.Platform;
+  allowUnlocked: boolean;
+  logger?: Logger;
+  action: (lock: AdvisoryLockHandle) => Promise<T>;
+}): Promise<T> {
+  const { lockPath, helpers, platform, allowUnlocked, logger, action } = params;
+  if (!allowUnlocked) {
+    throw new AdvisoryLockUnavailableError({ lockPath, helpers, platform });
+  }
+  const reason =
+    platform === "win32"
+      ? "is unavailable on Windows"
+      : `found none of the required flock(2) helpers (${helpers.join(", ")}) on PATH`;
+  warnOnceWithFallback(
+    logger,
+    `Advisory locking on ${quoteForLog(lockPath)} ${reason}; continuing without the lock because ` +
+      `${ALLOW_UNLOCKED_WRITES_ENV}=1 is set. Avoid running Rulesync concurrently with processes that share this file.`,
+  );
+  return await action({ locked: false, assertHeld: () => {} });
+}
+
 /**
  * Hold an exclusive POSIX `flock(2)` advisory lock on `lockPath` across `action`
  * using a zero-dependency OS helper (`flock(1)` on Linux with `perl`/`python3`
  * fallbacks; `perl` on macOS). The lock file is left on disk after release so
  * racing waiters never lock different inodes at the same path.
  *
- * On Windows, `flock(2)` is unavailable, so this warns once and runs `action`
- * unlocked. On POSIX, missing helpers fail closed with
- * {@link AdvisoryLockUnavailableError}.
+ * Fails closed with {@link AdvisoryLockUnavailableError} on Windows (where
+ * `flock(2)` is unavailable) and on POSIX when no helper is on `PATH`, unless
+ * the operator explicitly sets {@link ALLOW_UNLOCKED_WRITES_ENV}`=1` (or passes
+ * `allowUnlocked: true`), in which case it logs a one-time warning and invokes
+ * `action` with `{ locked: false }`.
  */
 export async function withAdvisoryLock<T>(params: {
   lockPath: string;
-  action: () => Promise<T>;
+  action: (lock: AdvisoryLockHandle) => Promise<T>;
   timeoutMs?: number;
   logger?: Logger;
   platform?: NodeJS.Platform;
   helpers?: readonly AdvisoryLockHelperSpec[];
+  allowUnlocked?: boolean;
 }): Promise<T> {
   const { lockPath, action, timeoutMs = DEFAULT_TIMEOUT_MS, logger, helpers } = params;
   const platform = params.platform ?? process.platform;
+  const allowUnlocked = params.allowUnlocked ?? isUnlockedWritesAllowed();
   if (platform === "win32" && helpers === undefined) {
-    warnOnceWithFallback(
+    return await runUnlockedOrThrow({
+      lockPath,
+      helpers: [],
+      platform,
+      allowUnlocked,
       logger,
-      `Advisory flock(2) locking on ${quoteForLog(lockPath)} is not supported on Windows; ` +
-        "continuing without the lock. Avoid running Rulesync concurrently with processes that share this file.",
-    );
-    return await action();
+      action,
+    });
   }
 
   const resolvedLockPath = resolve(lockPath);
@@ -269,7 +384,7 @@ export async function withAdvisoryLock<T>(params: {
   const candidates = helpers ?? resolveLockHelpers(platform);
   const deadline = Date.now() + Math.max(1, timeoutMs);
 
-  let acquired: { release: () => Promise<void> } | undefined;
+  let acquired: { handle: AdvisoryLockHandle; release: () => Promise<void> } | undefined;
   for (const helper of candidates) {
     try {
       acquired = await acquireWithHelper({
@@ -284,13 +399,19 @@ export async function withAdvisoryLock<T>(params: {
     }
   }
   if (acquired === undefined) {
-    throw new AdvisoryLockUnavailableError({
+    return await runUnlockedOrThrow({
       lockPath: resolvedLockPath,
       helpers: candidates.map((h) => h.name),
+      platform,
+      allowUnlocked,
+      logger,
+      action,
     });
   }
   try {
-    return await action();
+    const result = await action(acquired.handle);
+    acquired.handle.assertHeld();
+    return result;
   } finally {
     await acquired.release();
   }

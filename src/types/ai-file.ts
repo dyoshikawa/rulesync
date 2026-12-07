@@ -194,7 +194,7 @@ export abstract class AiFile {
    * real writes (not `--dry-run` / `--check`); acquiring it ensures the lock
    * file and its parent directory exist.
    */
-  getAdvisoryLockPath(): string | undefined {
+  async getAdvisoryLockPath(): Promise<string | undefined> {
     return undefined;
   }
 
