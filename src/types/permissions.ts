@@ -119,12 +119,21 @@ export type CodewhalePermissionRule = z.infer<typeof CodewhalePermissionRuleSche
  * a project-scope `[auto_review]` table. Codewhale validates the table itself,
  * so only its shape (a table) is checked here.
  *
+ * `approval_policy` and `sandbox_mode` are the top-level keys of the same
+ * name in the `config.toml` of the active scope: the per-project
+ * `.codewhale/config.toml` overlay (where Codewhale applies only a value that
+ * tightens the user's posture) or the user `~/.codewhale/config.toml`. A value
+ * outside Codewhale's closed vocabulary is skipped with a warning on generate,
+ * so the schema only checks that each is a string.
+ *
  * @see https://github.com/codewhale-hq/Codewhale/blob/main/docs/CONFIGURATION.md
  */
 const CodewhalePermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
   rules: z.optional(z.array(CodewhalePermissionRuleSchema)),
   auto_review: z.optional(z.looseObject({})),
+  approval_policy: z.optional(z.string()),
+  sandbox_mode: z.optional(z.string()),
 });
 
 /**
