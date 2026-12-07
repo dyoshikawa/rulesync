@@ -112,6 +112,7 @@ describe("OmpHooks", () => {
   afterEach(async () => {
     await cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   describe("getSettablePaths", () => {
@@ -390,6 +391,9 @@ describe("OmpHooks", () => {
     });
 
     it("should resolve file paths the way oh-my-pi does", async () => {
+      // Outside WSL, so a drive-letter-looking path is not mapped to `/mnt`.
+      vi.stubEnv("WSL_DISTRO_NAME", "");
+      vi.stubEnv("WSL_INTEROP", "");
       const payloadPath = join(testDir, "payload.json");
       const { handlerFor } = await loadOmpExtension({
         testDir,
@@ -417,6 +421,59 @@ describe("OmpHooks", () => {
       expect(await filePathFor("a://../.env")).toBe(join(testDir, ".env"));
       // A bare root is the workspace root.
       expect(await filePathFor("/")).toBe(testDir);
+    });
+
+    it.skipIf(process.platform !== "linux")(
+      "should map Windows drive paths to their WSL mount as oh-my-pi does under WSL",
+      async () => {
+        const payloadPath = join(testDir, "payload.json");
+        const { handlerFor } = await loadOmpExtension({
+          testDir,
+          config: {
+            version: 1,
+            hooks: {
+              preToolUse: [{ type: "command", command: `cat > ${JSON.stringify(payloadPath)}` }],
+            },
+          },
+        });
+        const ctx = { cwd: testDir, sessionManager: { getSessionId: () => "session-1" } };
+        const toolInputFor = async (path: string) => {
+          await handlerFor("tool_call")({ toolName: "read", input: { path } }, ctx);
+          return JSON.parse(await readFileContent(payloadPath)).tool_input;
+        };
+
+        // Outside WSL a drive path is just a relative name.
+        vi.stubEnv("WSL_DISTRO_NAME", "");
+        vi.stubEnv("WSL_INTEROP", "");
+        expect((await toolInputFor("C:\\repo\\a.ts")).file_path).toBe(
+          join(testDir, "C:\\repo\\a.ts"),
+        );
+
+        vi.stubEnv("WSL_DISTRO_NAME", "Ubuntu");
+        // The raw path is still passed through, so a guard can re-check it.
+        expect(await toolInputFor("C:\\repo\\a.ts")).toEqual({
+          path: "C:\\repo\\a.ts",
+          file_path: "/mnt/c/repo/a.ts",
+        });
+        expect((await toolInputFor("@D:/Work/../x.txt")).file_path).toBe("/mnt/d/x.txt");
+        expect((await toolInputFor("file:///etc/hosts")).file_path).toBe("/etc/hosts");
+      },
+    );
+
+    it("should mirror oh-my-pi's Windows extended-length and drive-alias handling", () => {
+      const content = generate({
+        testDir,
+        config: {
+          version: 1,
+          hooks: { preToolUse: [{ type: "command", command: "true" }] },
+        },
+      });
+
+      // Executed only on Windows (and WSL), so check the generated helpers.
+      expect(content).toContain("function stripExtendedLengthPrefix(path: string): string {");
+      expect(content).toContain("function reconcileDriveAlias(path: string): string {");
+      expect(content).toContain("normalized = stripExtendedLengthPrefix(normalized);");
+      expect(content).toContain("normalized = reconcileDriveAlias(normalized);");
     });
 
     it("should map oh-my-pi's glob tool to Glob but leave its find tool alone", async () => {

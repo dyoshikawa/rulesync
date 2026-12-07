@@ -237,14 +237,55 @@ const OMP_INTERNAL_URL_SCHEMES = [
  * oh-my-pi's `resolveToCwd` (`tools/path-utils.ts`): `expandPath` strips a
  * stray leading `:` before a path shape, strips a leading `@` only before an
  * absolute path, `~` or an internal URL, turns Unicode spaces into plain
- * spaces, converts a `file://` URL and expands `~`; an internal URL is not a
- * filesystem path, a bare root (`/`) is the workspace root, and anything else
- * is resolved against cwd. Windows drive-alias handling is not mirrored.
+ * spaces, converts a `file://` URL, strips a Win32 extended-length prefix
+ * (`\\?\`, `\\??\`, `//?/`, with or without `UNC`) on Windows and expands `~`;
+ * `normalizeWindowsDriveAliasPath` then maps an MSYS / WSL mount path
+ * (`/c/...`, `/mnt/c/...`) to its drive path (`C:\...`) on Windows, and a
+ * Windows drive path to its `/mnt/<drive>` mount under WSL. An internal URL is
+ * not a filesystem path, a bare root (`/`) is the workspace root, and anything
+ * else is resolved against cwd.
  *
- * @see https://github.com/can1357/oh-my-pi/blob/76b7d843d59bc83cc40cd5decadc89dc808a14e6/packages/coding-agent/src/tools/path-utils.ts
+ * @see https://github.com/can1357/oh-my-pi/blob/21f977076f84f8d78626db2d7864a8fcdac7966c/packages/coding-agent/src/tools/path-utils.ts
+ * @see https://github.com/can1357/oh-my-pi/blob/21f977076f84f8d78626db2d7864a8fcdac7966c/packages/utils/src/path.ts
+ * @see https://github.com/can1357/oh-my-pi/blob/21f977076f84f8d78626db2d7864a8fcdac7966c/packages/utils/src/env.ts
  */
 const OMP_PATH_RESOLVER_LINES = [
   `const INTERNAL_URL_SCHEME = /^(?:${OMP_INTERNAL_URL_SCHEMES.join("|")}):\\/\\/?/i;`,
+  "",
+  "function stripExtendedLengthPrefix(path: string): string {",
+  '  if (process.platform !== "win32") return path;',
+  String.raw`  const unc = /^\\\\[?][?]?\\UNC[\\/]([^\\/]+)[\\/](.+)$/i.exec(path);`,
+  String.raw`  if (unc) return "\\\\" + unc[1] + "\\" + unc[2];`,
+  String.raw`  const drive = /^\\\\[?][?]?\\([A-Za-z]:[\\/].*)$/.exec(path);`,
+  "  if (drive) return drive[1] ?? path;",
+  String.raw`  const forwardUnc = /^\/\/[?]\/UNC\/([^/]+)\/(.+)$/i.exec(path);`,
+  '  if (forwardUnc) return "//" + forwardUnc[1] + "/" + forwardUnc[2];',
+  String.raw`  const forwardDrive = /^\/\/[?]\/([A-Za-z]:\/.*)$/.exec(path);`,
+  "  return forwardDrive?.[1] ?? path;",
+  "}",
+  "",
+  "function reconcileDriveAlias(path: string): string {",
+  '  if (process.platform === "win32") {',
+  '    if (!path.startsWith("/")) return path;',
+  '    const parts = path.split("/");',
+  "    let tailStart = 2;",
+  '    let drive = /^[A-Za-z]$/.test(parts[1] ?? "") ? parts[1] : undefined;',
+  '    if (!drive && parts[1]?.toLowerCase() === "mnt" && /^[A-Za-z]$/.test(parts[2] ?? "")) {',
+  "      drive = parts[2];",
+  "      tailStart = 3;",
+  "    }",
+  "    if (!drive) return path;",
+  String.raw`    return drive.toUpperCase() + ":\\" + parts.slice(tailStart).filter(Boolean).join("\\");`,
+  "  }",
+  '  if (process.platform === "linux" && (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)) {',
+  String.raw`    const match = /^([A-Za-z]):[\\/](.*)$/.exec(win32Path.normalize(path.trim()));`,
+  "    if (match) {",
+  String.raw`      const segments = (match[2] ?? "").split("\\").filter(Boolean);`,
+  '      return ["", "mnt", (match[1] ?? "").toLowerCase(), ...segments].join("/");',
+  "    }",
+  "  }",
+  "  return path;",
+  "}",
   "",
   "function absoluteToolPath(path: unknown, cwd: string): unknown {",
   '  if (typeof path !== "string") return path;',
@@ -263,8 +304,11 @@ const OMP_PATH_RESOLVER_LINES = [
   "      // oh-my-pi keeps an unconvertible `file://` text as written.",
   "    }",
   "  }",
+  "  normalized = stripExtendedLengthPrefix(normalized);",
   '  if (normalized === "~") normalized = homedir();',
-  '  else if (normalized.startsWith("~/")) normalized = joinPath(homedir(), normalized.slice(2));',
+  String.raw`  else if (normalized.startsWith("~/") || normalized.startsWith("~\\")) normalized = homedir() + normalized.slice(1);`,
+  '  else if (normalized.startsWith("~")) normalized = joinPath(homedir(), normalized.slice(1));',
+  "  normalized = reconcileDriveAlias(normalized);",
   "  if (INTERNAL_URL_SCHEME.test(normalized)) return normalized;",
   "  if (/^\\/+$/.test(normalized)) return resolvePath(cwd);",
   "  return resolvePath(cwd, normalized);",
