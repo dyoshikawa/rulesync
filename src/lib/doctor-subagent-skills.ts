@@ -167,6 +167,51 @@ function indexSkillsByName(skills: RulesyncSkill[]): Map<string, RulesyncSkill> 
   return skillsByName;
 }
 
+/**
+ * The `skills` value the subagent file `generate` writes for `target` carries,
+ * or `undefined` when there is none to check.
+ *
+ * The value is read from the converted tool subagent rather than from the
+ * `<target>:` section, because several targets read another section
+ * (`claudecode-plugin` reads `claudecode`, `qodercn` reads `qoder`) and the
+ * shared `.agents/agents/` file merges several sections with a precedence
+ * order. Formats that aggregate every subagent into one file, and tools whose
+ * output carries no frontmatter, are not checked.
+ */
+function generatedSkillsValue({
+  config,
+  target,
+  subagent,
+  logger,
+}: {
+  config: Config;
+  target: ToolTarget;
+  subagent: RulesyncSubagent;
+  logger: ConsoleLogger;
+}): unknown {
+  const factory = SubagentsProcessor.getFactory(target);
+  if (factory === undefined || factory.class.fromRulesyncSubagents !== undefined) return undefined;
+  if (!factory.class.isTargetedByRulesyncSubagent(subagent)) return undefined;
+  let toolSubagent: unknown;
+  try {
+    toolSubagent = factory.class.fromRulesyncSubagent({
+      outputRoot: config.getOutputRoots(target)[0] ?? process.cwd(),
+      relativeDirPath: RulesyncSubagent.getSettablePaths().relativeDirPath,
+      rulesyncSubagent: subagent,
+      global: config.getGlobal(),
+      logger,
+    });
+  } catch {
+    // A subagent that does not convert fails `generate` itself.
+    return undefined;
+  }
+  if (!isRecord(toolSubagent) || typeof toolSubagent.getFrontmatter !== "function") {
+    return undefined;
+  }
+  const frontmatter: unknown = toolSubagent.getFrontmatter();
+  return isRecord(frontmatter) ? frontmatter.skills : undefined;
+}
+
 type ReferenceContext = {
   config: Config;
   target: ToolTarget;
@@ -341,11 +386,8 @@ export async function checkSubagentSkillReferences({
   for (const subagent of sources.subagents) {
     const frontmatter = subagent.getFrontmatter();
     for (const target of subagentTargets) {
-      if (!SubagentsProcessor.getFactory(target)?.class.isTargetedByRulesyncSubagent(subagent)) {
-        continue;
-      }
-      const section: unknown = frontmatter[target];
-      if (!isRecord(section)) continue;
+      const skillsValue = generatedSkillsValue({ config, target, subagent, logger: quietLogger });
+      if (skillsValue === undefined) continue;
       const context: ReferenceContext = {
         config,
         target,
@@ -356,7 +398,7 @@ export async function checkSubagentSkillReferences({
         toDisplayPath,
         getToolSkillNames,
       };
-      for (const reference of parseSkillReferences(section.skills)) {
+      for (const reference of parseSkillReferences(skillsValue)) {
         const diagnostic = await diagnoseReference({ context, reference });
         if (diagnostic !== undefined) diagnostics.push(diagnostic);
       }

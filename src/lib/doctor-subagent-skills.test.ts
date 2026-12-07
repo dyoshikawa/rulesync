@@ -191,7 +191,9 @@ describe("checkSubagentSkillReferences", () => {
   });
 
   it("checks the simulated agentsmd target only when simulateSubagents is on", async () => {
-    await writeSubagent('agentsmd:\n  skills: ["missing"]');
+    // agentsmd writes the shared `.agents/agents/` file, whose frontmatter
+    // comes from the Antigravity sections.
+    await writeSubagent('antigravity-cli:\n  skills: ["missing"]');
 
     await writeConfig({ targets: ["agentsmd"], features: ["subagents", "skills"] });
     expect(await check()).toEqual([]);
@@ -202,6 +204,41 @@ describe("checkSubagentSkillReferences", () => {
       simulateSubagents: true,
     });
     expect(await check()).toEqual([expect.objectContaining({ code: "subagents/skill-not-found" })]);
+  });
+
+  it("checks the section a target actually reads", async () => {
+    // claudecode-plugin reads the `claudecode` section.
+    await writeConfig({ targets: ["claudecode-plugin"], features: ["subagents", "skills"] });
+    await writeSubagent('claudecode:\n  skills: ["missing"]');
+
+    expect(await check()).toEqual([
+      expect.objectContaining({
+        code: "subagents/skill-not-found",
+        message: expect.stringContaining("'claudecode-plugin.skills'"),
+      }),
+    ]);
+  });
+
+  it("checks the merged sections of the shared .agents/agents/ file", async () => {
+    await writeConfig({ targets: ["antigravity-cli"], features: ["subagents", "skills"] });
+    await writeSubagent('antigravity-ide:\n  skills: ["skills/missing"]');
+
+    expect(await check()).toEqual([expect.objectContaining({ code: "subagents/skill-not-found" })]);
+  });
+
+  it("checks only the winning section when several set skills", async () => {
+    await writeConfig({ targets: ["antigravity-cli"], features: ["subagents", "skills"] });
+    await writeSubagent(
+      [
+        "antigravity-ide:",
+        '  skills: ["skills/missing"]',
+        "antigravity-cli:",
+        '  skills: ["skills/api-standards"]',
+      ].join("\n"),
+    );
+    await writeSkill({ name: "api-standards" });
+
+    expect(await check()).toEqual([]);
   });
 
   it("reports a skill that is not generated because the skills feature is off", async () => {
