@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { CLAUDECODE_MCP_FILE_NAME } from "../../constants/claudecode-paths.js";
 import {
   COPILOT_DIR,
   COPILOTCLI_MCP_FILE_NAME,
@@ -12,8 +13,10 @@ import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { McpServerSchema, type McpServer, type McpServers } from "../../types/mcp.js";
 import { ToolFile } from "../../types/tool-file.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import {
@@ -258,6 +261,109 @@ function removeTypeField(config: CopilotcliMcpConfig): McpServers {
   }
 
   return result;
+}
+
+/**
+ * The per-checkout MCP file Copilot CLI reads next to `.github/mcp.json`. It is
+ * the same file `claudecode` writes, so the shared constant keeps the two in
+ * step.
+ *
+ * @see https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers
+ */
+const WORKSPACE_MCP_FILE_NAME = CLAUDECODE_MCP_FILE_NAME;
+
+/**
+ * The server names a workspace `.mcp.json` defines. Copilot CLI accepts both
+ * the `mcpServers` wrapper and the bare format where every top-level key is a
+ * server name. Returns `null` when the file cannot be parsed, holds no
+ * object, or has an `mcpServers` key that is not an object, so the caller can
+ * say so instead of guessing.
+ */
+function workspaceMcpServerNames(content: string): Set<string> | null {
+  let parsed: unknown;
+  try {
+    parsed = parseJsonc(content);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(parsed)) {
+    return null;
+  }
+  if (!Object.hasOwn(parsed, "mcpServers")) {
+    return new Set(Object.keys(parsed));
+  }
+  return isPlainObject(parsed.mcpServers) ? new Set(Object.keys(parsed.mcpServers)) : null;
+}
+
+/**
+ * Warn when a project-root `.mcp.json` hides servers rulesync wrote to
+ * `.github/mcp.json`. Copilot CLI ignores a directory's `.github/mcp.json`
+ * when the same directory has a `.mcp.json` (changelog: "copilot help mcp now
+ * says that a directory's .github/mcp.json is ignored when the same directory
+ * has a .mcp.json"), so a stale hand-written file shadows the generated one
+ * with no diff to notice.
+ *
+ * Called by `generate` once every target has written and every sweep has run
+ * (see `src/lib/copilotcli-mcp-shadowing.ts`), so the files compared are the
+ * ones the run leaves on disk. A `.mcp.json` another target (such as
+ * `claudecode`) generates from the same sources is seen after it is rewritten,
+ * whatever the target order, and stays quiet when it lists every server
+ * `.github/mcp.json` holds. A server scoped to `copilotcli` alone is still
+ * reported, since Copilot CLI really will not load it.
+ *
+ * The warning fires only when the `.mcp.json` lacks a server name in
+ * `.github/mcp.json`. The check only ever warns: a file it cannot read is
+ * reported, never thrown.
+ *
+ * @see https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers
+ * @see https://github.com/github/copilot-cli/blob/main/changelog.md
+ */
+export async function warnIfCopilotcliMcpShadowed({
+  outputRoot,
+  logger,
+}: {
+  outputRoot: string;
+  logger: Logger;
+}): Promise<void> {
+  const generatedPath = join(GITHUB_DIR, COPILOTCLI_PROJECT_MCP_FILE_NAME);
+  let generatedContent: string | null;
+  let workspaceContent: string | null;
+  try {
+    generatedContent = await readFileContentOrNull(join(outputRoot, generatedPath));
+    workspaceContent = await readFileContentOrNull(join(outputRoot, WORKSPACE_MCP_FILE_NAME));
+  } catch (error) {
+    logger.warn(
+      `[CopilotcliMcp] Could not read ${WORKSPACE_MCP_FILE_NAME} or ${generatedPath} to check whether ` +
+        `${WORKSPACE_MCP_FILE_NAME} hides the generated servers: ${formatError(error)}`,
+    );
+    return;
+  }
+  if (generatedContent === null || workspaceContent === null) {
+    return;
+  }
+  const generatedNames = workspaceMcpServerNames(generatedContent);
+  if (generatedNames === null || generatedNames.size === 0) {
+    return;
+  }
+  const workspaceNames = workspaceMcpServerNames(workspaceContent);
+  if (workspaceNames === null) {
+    logger.warn(
+      `[CopilotcliMcp] ${WORKSPACE_MCP_FILE_NAME} exists but cannot be read as an MCP config. ` +
+        `GitHub Copilot CLI ignores ${generatedPath} when ${WORKSPACE_MCP_FILE_NAME} is in the same directory, ` +
+        `so the servers there will not load. Fix or remove ${WORKSPACE_MCP_FILE_NAME}.`,
+    );
+    return;
+  }
+  const missing = [...generatedNames].filter((name) => !workspaceNames.has(name));
+  if (missing.length === 0) {
+    return;
+  }
+  logger.warn(
+    `[CopilotcliMcp] ${WORKSPACE_MCP_FILE_NAME} takes precedence over ${generatedPath} in GitHub Copilot CLI, ` +
+      `which then ignores ${generatedPath}. These servers in ${generatedPath} are missing from ${WORKSPACE_MCP_FILE_NAME} ` +
+      `and will not load: ${missing.map((name) => quoteForLog(name)).join(", ")}. ` +
+      `Add them to ${WORKSPACE_MCP_FILE_NAME}, remove it, or also target a tool that generates it (such as claudecode).`,
+  );
 }
 
 /**

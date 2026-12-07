@@ -56,6 +56,7 @@ import type { FeatureGenerateResult } from "../utils/result.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { resetRunWarningState } from "../utils/warned-once.js";
 import { withWriteLandingCache } from "../utils/write-landing-cache.js";
+import { warnCopilotcliMcpShadowing } from "./copilotcli-mcp-shadowing.js";
 import { createFoldRootOverwriteWatch } from "./fold-root-overwrite-watch.js";
 import {
   createOrphanSweepPlan,
@@ -1014,6 +1015,11 @@ async function generateInWriteLandingScope(params: {
   // throws therefore skips every sweep rather than leaving a half-swept tree,
   // which is the safer of the two failure modes for a destructive operation.
   const sweepHasDiff = await sweepPlan.run();
+
+  // Checked only now, after every target has written and every sweep has
+  // removed what it removes, so the MCP files compared are the ones this run
+  // leaves on disk.
+  await warnCopilotcliMcpShadowing({ config, logger, mcpResult: resultsById.get("mcp") });
 
   // A sweep can also rewrite shared config to follow the files it removed
   // (Hermes Agent's commands plugin switch, Goose's `slash_commands`). Those
