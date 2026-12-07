@@ -329,6 +329,14 @@ export type ToolHooksConverterConfig = {
    */
   noMatcherEvents?: ReadonlySet<string>;
   /**
+   * When true, an imported matcher group whose `matcher` is a list of strings
+   * is read as the regex alternation of its items (`["a", "b"]` → `"a|b"`),
+   * with a warning, instead of being skipped. Set it for a tool that accepts a
+   * list matcher meaning "any of these" next to its regex string form. Import
+   * only: generation always writes the string form.
+   */
+  importsListMatcher?: boolean;
+  /**
    * When true, the canonical catch-all matcher `"*"` is exported as *no*
    * matcher instead of verbatim. Set it for a tool that compiles `matcher` as a
    * regular expression (where `"*"` is a syntax error) and treats an absent
@@ -2338,6 +2346,79 @@ function isVerbatimNativeEvent({
 }
 
 /**
+ * Rewrite an imported group's list-form `matcher` (`["a", "b"]`) as the regex
+ * alternation `"a|b"` for a tool that sets
+ * {@link ToolHooksConverterConfig.importsListMatcher}, with a warning.
+ *
+ * Returns `undefined` (after warning) when the list cannot be joined safely:
+ * an empty list, an item that is not a valid regex on its own (`"*"`, an
+ * unbalanced `"("`) or a join that does not compile, or a join that matches
+ * every tool name (an empty item, `".*"`). Importing those would change or widen what the hook selects, so the
+ * group is skipped instead. Any other entry is returned unchanged.
+ */
+function normalizeImportedListMatcher({
+  entry,
+  toolEventName,
+  converterConfig,
+  warn,
+}: {
+  entry: unknown;
+  toolEventName: string;
+  converterConfig: ToolHooksConverterConfig;
+  warn: (message: string) => void;
+}): unknown {
+  if (!converterConfig.importsListMatcher || !isPlainObject(entry)) return entry;
+  const { matcher } = entry;
+  if (!isStringArray(matcher)) return entry;
+  const joined = matcher.join("|");
+  const skipReason =
+    matcher.length === 0
+      ? "is empty"
+      : !matcher.every(isValidRegex) || !isValidRegex(joined)
+        ? "does not join into a valid regex"
+        : new RegExp(joined).test("")
+          ? "would match every tool"
+          : undefined;
+  if (skipReason !== undefined) {
+    warn(
+      `Skipping an imported ${quoteValueForWarning(toolEventName)} hook group: its list matcher ${quoteValueForWarning(matcher)} ${skipReason}.`,
+    );
+    return undefined;
+  }
+  warn(
+    `Imported the list matcher ${quoteValueForWarning(matcher)} on a ${quoteValueForWarning(toolEventName)} hook group as the regex ${quoteValueForWarning(joined)}; check that it still selects the same tools.`,
+  );
+  return { ...entry, matcher: joined };
+}
+
+function isValidRegex(pattern: string): boolean {
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why an imported matcher group is skipped as malformed, for a warning, or
+ * `undefined` when there is nothing worth reporting (a well-formed group, or a
+ * value that is not a group at all).
+ */
+function describeMalformedMatcherEntry({
+  entry,
+  toolEventName,
+}: {
+  entry: unknown;
+  toolEventName: string;
+}): string | undefined {
+  if (!isPlainObject(entry) || !("matcher" in entry) || typeof entry.matcher === "string") {
+    return undefined;
+  }
+  return `Skipping an imported ${quoteValueForWarning(toolEventName)} hook group: its matcher is not a string, so Rulesync cannot tell which tools it covers.`;
+}
+
+/**
  * Convert tool-specific hooks back to canonical format (shared by Claude and Factory Droid).
  * Reverses event name mapping and strips the project directory variable from commands.
  *
@@ -2389,8 +2470,19 @@ export function toolHooksToCanonical({
     const eventName = mappedEventName ?? toolEventName;
     if (!Array.isArray(matcherEntries)) continue;
     const defs: HooksConfig["hooks"][string] = [];
-    for (const rawEntry of matcherEntries) {
-      if (!isToolMatcherEntry(rawEntry)) continue;
+    for (const entry of matcherEntries) {
+      const rawEntry = normalizeImportedListMatcher({
+        entry,
+        toolEventName,
+        converterConfig,
+        warn,
+      });
+      if (rawEntry === undefined) continue;
+      if (!isToolMatcherEntry(rawEntry)) {
+        const reason = describeMalformedMatcherEntry({ entry: rawEntry, toolEventName });
+        if (reason !== undefined) warn(reason);
+        continue;
+      }
       defs.push(...toolMatcherEntryToCanonical({ rawEntry, eventName, converterConfig, warn }));
     }
     if (defs.length > 0) {
