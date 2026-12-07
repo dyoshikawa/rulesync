@@ -247,6 +247,64 @@ describe("OpenCode V2 mapping", () => {
     expect(warnings.some((message) => message.includes('"model"'))).toBe(true);
   });
 
+  it("skips a partial cost and maps temperature to capabilities", () => {
+    const out = toOpencodeV2Providers({
+      p: {
+        models: {
+          m: { id: "m", temperature: false, cost: { cache_read: 0.1 }, limit: { context: 1000 } },
+        },
+      },
+    });
+    expect(out.p?.models?.m).toEqual({
+      capabilities: { temperature: false },
+      limit: { context: 1000 },
+    });
+  });
+
+  it("imports the untiered price of a tiered V2 cost and capabilities.temperature", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: {
+          p: {
+            models: {
+              m: {
+                capabilities: { temperature: true },
+                cost: [
+                  { input: 1, output: 2 },
+                  { tier: { type: "context", size: 200000 }, input: 3, output: 4 },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    );
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.providers.p?.models?.m).toEqual({
+      id: "m",
+      temperature: true,
+      cost: { input: 1, output: 2 },
+    });
+  });
+
+  it("warns when a .opencode overlay sets the retracted V1 provider map", async () => {
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ provider: { legacy: {} } }),
+    );
+    const logger = createMockLogger();
+    await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      logger,
+    });
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings.some((message) => message.includes('"provider"'))).toBe(true);
+  });
+
   it("reports no models content for an unrelated config", async () => {
     await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ theme: "dark" }));
     const toolModels = await OpencodeModels.fromFile({ outputRoot: testDir });

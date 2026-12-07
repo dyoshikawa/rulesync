@@ -87,6 +87,7 @@ const OpencodeV1ModelSchema = z.looseObject({
 });
 
 const OpencodeV1ProviderSchema = z.looseObject({
+  api: z.optional(z.string()),
   npm: z.optional(z.string()),
   name: z.optional(z.string()),
   env: z.optional(z.array(z.string())),
@@ -113,11 +114,13 @@ const OpencodeV2ModelSchema = z.looseObject({
       tools: z.optional(z.boolean()),
       input: z.optional(z.array(z.string())),
       output: z.optional(z.array(z.string())),
+      temperature: z.optional(z.boolean()),
       reasoning: z.optional(z.looseObject({ supported: z.optional(z.boolean()) })),
     }),
   ),
   limit: z.optional(LimitSchema),
-  cost: z.optional(OpencodeV2CostSchema),
+  // A single price, or tiered prices (`tier: { type: "context", size }`).
+  cost: z.optional(z.union([OpencodeV2CostSchema, z.array(OpencodeV2CostSchema)])),
 });
 
 const OpencodeV2ProviderSchema = z.looseObject({
@@ -248,15 +251,26 @@ function fromOpencodeDefault(model: unknown): ModelsDefault | undefined {
   return { provider: selection.slice(0, slash), model: selection.slice(slash + 1) };
 }
 
+/**
+ * OpenCode (V1 and V2) requires both `input` and `output` in a cost entry, as
+ * models.dev does, so a partial cost is not written rather than producing a
+ * config OpenCode rejects.
+ */
 function pickCost(cost: RulesyncModel["cost"]): z.infer<typeof CostSchema> | undefined {
-  if (!cost) return undefined;
+  if (!cost || cost.input === undefined || cost.output === undefined) return undefined;
   const picked = {
     ...(cost.input !== undefined && { input: cost.input }),
     ...(cost.output !== undefined && { output: cost.output }),
     ...(cost.cache_read !== undefined && { cache_read: cost.cache_read }),
     ...(cost.cache_write !== undefined && { cache_write: cost.cache_write }),
   };
-  return Object.keys(picked).length > 0 ? picked : undefined;
+  return picked;
+}
+
+/** OpenCode V1 requires both `context` and `output` in a model's `limit`. */
+function pickV1Limit(limit: RulesyncModel["limit"]): z.infer<typeof LimitSchema> | undefined {
+  const picked = pickLimit(limit);
+  return picked?.context !== undefined && picked.output !== undefined ? picked : undefined;
 }
 
 function toOpencodeV2Cost(
@@ -276,8 +290,11 @@ function toOpencodeV2Cost(
 }
 
 function fromOpencodeV2Cost(
-  cost: z.infer<typeof OpencodeV2CostSchema> | undefined,
+  value: z.infer<typeof OpencodeV2CostSchema> | z.infer<typeof OpencodeV2CostSchema>[] | undefined,
 ): RulesyncModel["cost"] {
+  // Tiered prices have no models.dev equivalent; the untiered entry (the base
+  // price) is imported when there is one.
+  const cost = Array.isArray(value) ? value.find((entry) => entry.tier === undefined) : value;
   if (!cost) return undefined;
   return pickCost({
     input: cost.input,
@@ -288,7 +305,7 @@ function fromOpencodeV2Cost(
 }
 
 function toOpencodeV1Model(modelKey: string, model: RulesyncModel): OpencodeV1Model {
-  const limit = pickLimit(model.limit);
+  const limit = pickV1Limit(model.limit);
   const modalities = pickModalities(model.modalities);
   const cost = pickCost(model.cost);
   return {
@@ -315,6 +332,7 @@ function toOpencodeV2Model(modelKey: string, model: RulesyncModel): OpencodeV2Mo
     ...(model.tool_call !== undefined && { tools: model.tool_call }),
     ...(model.modalities?.input !== undefined && { input: model.modalities.input }),
     ...(model.modalities?.output !== undefined && { output: model.modalities.output }),
+    ...(model.temperature !== undefined && { temperature: model.temperature }),
     ...(model.reasoning !== undefined && { reasoning: { supported: model.reasoning } }),
   };
   return {
@@ -413,6 +431,7 @@ function fromOpencodeV2Model(modelKey: string, model: OpencodeV2Model): Rulesync
     ...(model.releaseDate !== undefined && { release_date: model.releaseDate }),
     ...(limit !== undefined && { limit }),
     ...(capabilities?.tools !== undefined && { tool_call: capabilities.tools }),
+    ...(capabilities?.temperature !== undefined && { temperature: capabilities.temperature }),
     ...(capabilities?.reasoning?.supported !== undefined && {
       reasoning: capabilities.reasoning.supported,
     }),
@@ -438,7 +457,9 @@ function fromOpencodeV1Providers(
     const env = pickEnvNames(provider.env) ?? fromOpencodeV1ApiKey(provider.options?.apiKey);
     out[id] = {
       ...(provider.name !== undefined && { name: provider.name }),
-      ...(provider.options?.baseURL !== undefined && { api: provider.options.baseURL }),
+      ...((provider.options?.baseURL ?? provider.api) !== undefined && {
+        api: provider.options?.baseURL ?? provider.api,
+      }),
       ...(env !== undefined && { env }),
       ...(provider.npm !== undefined && { npm: provider.npm }),
       ...(Object.keys(models).length > 0 && { models }),
@@ -577,7 +598,14 @@ export class OpencodeModels extends ToolModels {
     const model = toOpencodeDefault(defaultValue);
 
     await this.warnDotDirOverrides({
-      generated: { ...patch, model },
+      // A retracted map that an overlay still sets is reported too (as a
+      // whole), since it brings back exactly what the retraction removes.
+      generated: {
+        ...Object.fromEntries(
+          Object.entries(patch).map(([key, value]) => [key, value === undefined ? null : value]),
+        ),
+        model,
+      },
       outputRoot,
       global,
       rootFileName: relativeFilePath,

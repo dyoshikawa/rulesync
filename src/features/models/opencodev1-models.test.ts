@@ -60,6 +60,37 @@ describe("OpenCode V1 mapping", () => {
     });
   });
 
+  it("writes a limit and cost only when OpenCode 1.x's required fields are present", () => {
+    const out = toOpencodeV1Providers({
+      p: {
+        models: {
+          partial: { id: "partial", limit: { context: 1000 }, cost: { input: 1 } },
+          full: {
+            id: "full",
+            limit: { context: 1000, output: 100 },
+            cost: { input: 1, output: 2 },
+          },
+        },
+      },
+    });
+    expect(out.p?.models?.partial).toEqual({});
+    expect(out.p?.models?.full).toEqual({
+      limit: { context: 1000, output: 100 },
+      cost: { input: 1, output: 2 },
+    });
+  });
+
+  it("imports a V1 provider-level api as the base URL", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({ provider: { acme: { api: "https://acme.example/v1" } } }),
+    );
+    const json = (await Opencodev1Models.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.providers.acme).toEqual({ api: "https://acme.example/v1" });
+  });
+
   it("never writes a V2-native package as a V1 npm", () => {
     expect(
       toOpencodeV1Providers({ p: { npm: "@opencode/ai/providers/openai" } }).p?.npm,
