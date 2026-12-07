@@ -13,6 +13,7 @@ import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { McpServerSchema, type McpServer, type McpServers } from "../../types/mcp.js";
 import { ToolFile } from "../../types/tool-file.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
@@ -302,11 +303,13 @@ function workspaceMcpServerNames(content: string): Set<string> | null {
  * has a .mcp.json"), so a stale hand-written file shadows the generated one
  * with no diff to notice.
  *
- * Called by `generate` once every target's MCP files are written, and only for
- * a run that writes them (not a preview), so the files compared are the ones
- * the run left on disk. That way a `.mcp.json` another target (such as
- * `claudecode`) generates from the same sources is compared after it is
- * rewritten, whatever the target order, and lists the same servers.
+ * Called by `generate` once every target has written and every sweep has run
+ * (see `src/lib/copilotcli-mcp-shadowing.ts`), so the files compared are the
+ * ones the run leaves on disk. A `.mcp.json` another target (such as
+ * `claudecode`) generates from the same sources is seen after it is rewritten,
+ * whatever the target order, and stays quiet when it lists every server
+ * `.github/mcp.json` holds. A server scoped to `copilotcli` alone is still
+ * reported, since Copilot CLI really will not load it.
  *
  * The warning fires only when the `.mcp.json` lacks a server name in
  * `.github/mcp.json`. The check only ever warns: a file it cannot read is
@@ -347,7 +350,7 @@ export async function warnIfCopilotcliMcpShadowed({
     logger.warn(
       `[CopilotcliMcp] ${WORKSPACE_MCP_FILE_NAME} exists but cannot be read as an MCP config. ` +
         `GitHub Copilot CLI ignores ${generatedPath} when ${WORKSPACE_MCP_FILE_NAME} is in the same directory, ` +
-        `so the servers rulesync writes there will not load. Fix or remove ${WORKSPACE_MCP_FILE_NAME}.`,
+        `so the servers there will not load. Fix or remove ${WORKSPACE_MCP_FILE_NAME}.`,
     );
     return;
   }
@@ -357,8 +360,8 @@ export async function warnIfCopilotcliMcpShadowed({
   }
   logger.warn(
     `[CopilotcliMcp] ${WORKSPACE_MCP_FILE_NAME} takes precedence over ${generatedPath} in GitHub Copilot CLI, ` +
-      `which then ignores ${generatedPath}. These servers rulesync writes are missing from ${WORKSPACE_MCP_FILE_NAME} ` +
-      `and will not load: ${missing.map((name) => JSON.stringify(name)).join(", ")}. ` +
+      `which then ignores ${generatedPath}. These servers in ${generatedPath} are missing from ${WORKSPACE_MCP_FILE_NAME} ` +
+      `and will not load: ${missing.map((name) => quoteForLog(name)).join(", ")}. ` +
       `Remove ${WORKSPACE_MCP_FILE_NAME}, or also target a tool that generates it (such as claudecode).`,
   );
 }

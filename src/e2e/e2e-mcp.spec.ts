@@ -341,7 +341,9 @@ describe("E2E: mcp", () => {
     });
 
     expect(`${stdout}\n${stderr}`).not.toContain(".mcp.json takes precedence over");
-    expect(`${stdout}\n${stderr}`).toContain("MCP file");
+    // claudecode really rewrote .mcp.json before the check compared it.
+    const workspace = JSON.parse(await readFileContent(join(testDir, ".mcp.json")));
+    expect(Object.keys(workspace.mcpServers)).toEqual(["fresh"]);
   });
 
   it("should keep factorydroid enabledTools and disabledTools in both directions", async () => {

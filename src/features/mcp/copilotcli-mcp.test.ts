@@ -1433,14 +1433,17 @@ describe("CopilotcliMcp", () => {
 
     it("should quote server names so control characters cannot forge log lines", async () => {
       const logger = newLogger();
-      await writeGenerated({ "evil\nINFO fake": { type: "stdio", command: "npx" } });
+      // A line feed, the 8-bit CSI introducer and a bidi override.
+      await writeGenerated({ "evil\nINFO\u009b\u202efake": { type: "stdio", command: "npx" } });
       await writeFileContent(join(testDir, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
 
       await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
 
       const message = logger.warn.mock.calls[0]?.[0] as string;
-      expect(message).toContain('"evil\\nINFO fake"');
+      expect(message).toContain("evil");
       expect(message).not.toContain("\n");
+      expect(message).not.toContain("\u009b");
+      expect(message).not.toContain("\u202e");
     });
 
     it("should stay quiet when .mcp.json lists every generated server", async () => {

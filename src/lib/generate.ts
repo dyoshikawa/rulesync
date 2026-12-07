@@ -14,7 +14,6 @@ import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
-import { warnIfCopilotcliMcpShadowed } from "../features/mcp/copilotcli-mcp.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
@@ -57,6 +56,7 @@ import type { FeatureGenerateResult } from "../utils/result.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { resetRunWarningState } from "../utils/warned-once.js";
 import { withWriteLandingCache } from "../utils/write-landing-cache.js";
+import { warnCopilotcliMcpShadowing } from "./copilotcli-mcp-shadowing.js";
 import { createFoldRootOverwriteWatch } from "./fold-root-overwrite-watch.js";
 import {
   createOrphanSweepPlan,
@@ -1016,6 +1016,11 @@ async function generateInWriteLandingScope(params: {
   // which is the safer of the two failure modes for a destructive operation.
   const sweepHasDiff = await sweepPlan.run();
 
+  // Checked only now, after every target has written and every sweep has
+  // removed what it removes, so the MCP files compared are the ones this run
+  // leaves on disk.
+  await warnCopilotcliMcpShadowing({ config, logger, mcpResult: resultsById.get("mcp") });
+
   // A sweep can also rewrite shared config to follow the files it removed
   // (Hermes Agent's commands plugin switch, Goose's `slash_commands`). Those
   // writes belong to the feature that swept, so they are counted and listed
@@ -1657,9 +1662,9 @@ type FeatureCoreParams = {
   sweepPlan: OrphanSweepPlan;
 };
 
-async function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
-  const { config, logger } = params;
-  const result = await generateFileFeatureCore({
+function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
+  const { config } = params;
+  return generateFileFeatureCore({
     ...params,
     featureName: "mcp",
     supportedTargets: McpProcessor.getToolTargets({ global: config.getGlobal() }),
@@ -1670,39 +1675,6 @@ async function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenera
         preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
   });
-  await warnCopilotcliMcpShadowing({ config, logger });
-  return result;
-}
-
-/**
- * Copilot CLI ignores a project's `.github/mcp.json` when a `.mcp.json` sits
- * next to it. Checked after every target's MCP files are written, so a
- * `.mcp.json` another target of this run writes (such as `claudecode`) is
- * compared in its final state whatever the target order. A preview writes
- * nothing, so the files on disk would not reflect the run and it is skipped.
- */
-async function warnCopilotcliMcpShadowing({
-  config,
-  logger,
-}: {
-  config: Config;
-  logger: Logger;
-}): Promise<void> {
-  if (config.getGlobal() || config.isPreviewMode()) {
-    return;
-  }
-  if (!config.getTargets().includes("copilotcli")) {
-    return;
-  }
-  if (!config.getFeatures("copilotcli").includes("mcp")) {
-    return;
-  }
-  for (const outputRoot of config.getOutputRoots("copilotcli")) {
-    await warnIfCopilotcliMcpShadowed({
-      outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget: "copilotcli", global: false }),
-      logger,
-    });
-  }
 }
 
 function generateCommandsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
