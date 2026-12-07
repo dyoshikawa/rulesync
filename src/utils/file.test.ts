@@ -55,6 +55,7 @@ import {
   validateOutputRoot,
   writeFileBuffer,
   writeFileContent,
+  writeFileContentAtomic,
 } from "./file.js";
 import { withWriteLandingCache } from "./write-landing-cache.js";
 
@@ -2655,5 +2656,60 @@ describe("assertLandingOutsideVcsMetadata", () => {
         targetPath: join(testDir, "linked", "SKILL.md"),
       }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("writeFileContentAtomic", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+  beforeEach(async () => ({ testDir, cleanup } = await setupTestDirectory()));
+  afterEach(async () => await cleanup());
+  const skipOnWindows = it.skipIf(process.platform === "win32");
+
+  it("should create parent dirs, replace atomically, leave no temp files, and clean up on rename or beforeRename failure", async () => {
+    const targetPath = join(testDir, "nested", "settings.json");
+    await writeFileContentAtomic(targetPath, '{"a":1}\n');
+    await writeFileContentAtomic(targetPath, '{"a":2}\n');
+    expect(await readFileContent(targetPath)).toBe('{"a":2}\n');
+    expect(await listDirectoryEntryNames(join(testDir, "nested"))).toEqual(["settings.json"]);
+
+    await expect(
+      writeFileContentAtomic(targetPath, '{"a":99}\n', {
+        beforeRename: () => {
+          throw new Error("lock lost before rename");
+        },
+      }),
+    ).rejects.toThrow("lock lost before rename");
+    expect(await readFileContent(targetPath)).toBe('{"a":2}\n');
+    expect(await listDirectoryEntryNames(join(testDir, "nested"))).toEqual(["settings.json"]);
+
+    const dirTarget = join(testDir, "existing-dir");
+    await ensureDir(dirTarget);
+    await expect(writeFileContentAtomic(dirTarget, '{"a":1}\n')).rejects.toThrow();
+    expect(await listDirectoryEntryNames(testDir)).toEqual(["existing-dir", "nested"]);
+  });
+
+  skipOnWindows("should preserve POSIX permissions and existing or dangling symlinks", async () => {
+    const targetPath = join(testDir, "settings.json");
+    await writeFileContent(targetPath, '{"a":1}\n');
+    await chmod(targetPath, 0o600);
+    await writeFileContentAtomic(targetPath, '{"a":2}\n');
+    expect((await stat(targetPath)).mode & 0o777).toBe(0o600);
+
+    const linkPath = join(testDir, "linked-settings.json");
+    await symlink(targetPath, linkPath);
+    await writeFileContentAtomic(linkPath, '{"a":3}\n');
+    expect(await readFileContent(targetPath)).toBe('{"a":3}\n');
+    expect(await realpath(linkPath)).toBe(await realpath(targetPath));
+
+    const danglingTarget = join(testDir, "dotfiles", "dangling-settings.json");
+    const danglingLink = join(testDir, "dangling-link.json");
+    await symlink(danglingTarget, danglingLink);
+    await writeFileContentAtomic(danglingLink, '{"a":4}\n');
+    expect(await readFileContent(danglingTarget)).toBe('{"a":4}\n');
+    expect(await realpath(danglingLink)).toBe(await realpath(danglingTarget));
+    expect(await listDirectoryEntryNames(join(testDir, "dotfiles"))).toEqual([
+      "dangling-settings.json",
+    ]);
   });
 });

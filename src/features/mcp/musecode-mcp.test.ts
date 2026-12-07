@@ -1,3 +1,4 @@
+import { lstat, mkdir, realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -5,8 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_MCP_SCHEMA_URL } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { readFileContent, writeFileContent } from "../../utils/file.js";
+import { withAdvisoryLock } from "../../utils/advisory-lock.js";
+import {
+  fileExists,
+  readFileContent,
+  writeFileContent,
+  writeFileContentAtomic,
+} from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
+import { McpProcessor } from "./mcp-processor.js";
 import { MusecodeMcp } from "./musecode-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import { ToolMcp } from "./tool-mcp.js";
@@ -629,5 +637,254 @@ describe("MusecodeMcp", () => {
       });
       expect(mcp).toBeInstanceOf(ToolMcp);
     });
+  });
+
+  describe("advisory lock transaction", () => {
+    const lockPath = () => join(testDir, ".config", "muse", ".settings.json.lock");
+    const skipOnWindows = it.skipIf(process.platform === "win32");
+    const prepareWrite = async (opts?: {
+      settings?: Record<string, unknown>;
+      outputRoot?: string;
+      dryRun?: boolean;
+      logger?: ReturnType<typeof createMockLogger>;
+    }) => {
+      if (opts?.settings !== undefined) {
+        await writeFileContent(settingsPath(), JSON.stringify(opts.settings));
+      }
+      const processor = new McpProcessor({
+        outputRoot: opts?.outputRoot ?? testDir,
+        toolTarget: "musecode",
+        global: true,
+        dryRun: opts?.dryRun ?? false,
+        logger: opts?.logger ?? createMockLogger(),
+      });
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles([
+        buildRulesyncMcp({ example: { command: "echo" } }),
+      ]);
+      return { processor, toolFiles };
+    };
+
+    it("should return sibling .settings.json.lock only in global mode", async () => {
+      const mk = (global: boolean) =>
+        new MusecodeMcp({
+          outputRoot: testDir,
+          relativeDirPath: join(".config", "muse"),
+          relativeFilePath: "settings.json",
+          fileContent: "{}",
+          global,
+        });
+      expect(await mk(true).getAdvisoryLockPath()).toBe(lockPath());
+      expect(await mk(false).getAdvisoryLockPath()).toBeUndefined();
+    });
+
+    skipOnWindows(
+      "should lock beside the resolved write destination for existing and dangling symlinked settings.json",
+      async () => {
+        const dotfiles = join(testDir, "dotfiles");
+        await mkdir(dotfiles, { recursive: true });
+        await mkdir(join(testDir, ".config", "muse"), { recursive: true });
+        const realTarget = join(dotfiles, "muse-custom.json");
+        await writeFileContent(
+          realTarget,
+          JSON.stringify({ schema_version: 1, contributor_mode_enabled: false }),
+        );
+        await symlink(realTarget, settingsPath());
+
+        const resolvedLock = join(await realpath(dotfiles), ".muse-custom.json.lock");
+        const { processor, toolFiles } = await prepareWrite();
+        expect(await toolFiles[0]?.getAdvisoryLockPath?.()).toBe(resolvedLock);
+
+        let writeFinished = false;
+        let writePromise: Promise<unknown> | undefined;
+        try {
+          await withAdvisoryLock({
+            lockPath: resolvedLock,
+            action: async () => {
+              writePromise = processor.writeAiFiles(toolFiles).then((res) => {
+                writeFinished = true;
+                return res;
+              });
+              writePromise.catch(() => {});
+              await new Promise((r) => setTimeout(r, 200));
+              expect(writeFinished).toBe(false);
+              await writeFileContentAtomic(
+                realTarget,
+                JSON.stringify({ schema_version: 1, contributor_mode_enabled: true }),
+              );
+            },
+          });
+          await writePromise;
+          expect(writeFinished).toBe(true);
+          expect((await lstat(settingsPath())).isSymbolicLink()).toBe(true);
+          expect(await fileExists(lockPath())).toBe(false);
+          expect(JSON.parse(await readFileContent(realTarget))).toEqual({
+            schema_version: 1,
+            contributor_mode_enabled: true,
+            mcp_servers: { example: { transport: "stdio", command: "echo", args: [] } },
+          });
+        } finally {
+          await writePromise?.catch(() => {});
+        }
+      },
+    );
+
+    skipOnWindows(
+      "should lock beside the resolved target and create it atomically for a dangling settings.json symlink",
+      async () => {
+        const dotfiles = join(testDir, "dotfiles");
+        await mkdir(join(testDir, ".config", "muse"), { recursive: true });
+        const danglingTarget = join(dotfiles, "muse-dangling.json");
+        await symlink(danglingTarget, settingsPath());
+
+        const { processor, toolFiles } = await prepareWrite();
+        expect((await processor.writeAiFiles(toolFiles)).count).toBe(1);
+        expect((await lstat(settingsPath())).isSymbolicLink()).toBe(true);
+        expect(await fileExists(join(dotfiles, ".muse-dangling.json.lock"))).toBe(true);
+        expect(await fileExists(lockPath())).toBe(false);
+        expect(JSON.parse(await readFileContent(danglingTarget))).toEqual({
+          schema_version: 1,
+          mcp_servers: { example: { transport: "stdio", command: "echo", args: [] } },
+        });
+      },
+    );
+
+    skipOnWindows(
+      "should wait for a cooperating .settings.json.lock holder and preserve its committed update",
+      async () => {
+        const { processor, toolFiles } = await prepareWrite({
+          settings: { schema_version: 1, contributor_mode_enabled: false },
+        });
+        let writeFinished = false;
+        let writePromise: Promise<unknown> | undefined;
+        try {
+          await withAdvisoryLock({
+            lockPath: lockPath(),
+            action: async () => {
+              writePromise = processor.writeAiFiles(toolFiles).then((res) => {
+                writeFinished = true;
+                return res;
+              });
+              writePromise.catch(() => {});
+              await new Promise((r) => setTimeout(r, 200));
+              expect(writeFinished).toBe(false);
+              expect(JSON.parse(await readFileContent(settingsPath()))).toEqual({
+                schema_version: 1,
+                contributor_mode_enabled: false,
+              });
+              await writeFileContentAtomic(
+                settingsPath(),
+                JSON.stringify({ schema_version: 1, contributor_mode_enabled: true }),
+              );
+            },
+          });
+          await writePromise;
+          expect(writeFinished).toBe(true);
+          expect(JSON.parse(await readFileContent(settingsPath()))).toEqual({
+            schema_version: 1,
+            contributor_mode_enabled: true,
+            mcp_servers: { example: { transport: "stdio", command: "echo", args: [] } },
+          });
+        } finally {
+          await writePromise?.catch(() => {});
+        }
+      },
+    );
+
+    skipOnWindows(
+      "should re-read and preserve concurrent updates made between fromRulesyncMcp and writeAiFiles",
+      async () => {
+        const { processor, toolFiles } = await prepareWrite({
+          settings: { schema_version: 1, contributor_mode_enabled: false },
+        });
+        await writeFileContentAtomic(
+          settingsPath(),
+          JSON.stringify({
+            schema_version: 2,
+            contributor_mode_enabled: true,
+            mcpServers: { old: { transport: "stdio", command: "old", args: [] } },
+          }),
+        );
+        await processor.writeAiFiles(toolFiles);
+        expect(JSON.parse(await readFileContent(settingsPath()))).toEqual({
+          schema_version: 2,
+          contributor_mode_enabled: true,
+          mcpServers: { example: { transport: "stdio", command: "echo", args: [] } },
+        });
+      },
+    );
+
+    skipOnWindows(
+      "should release .settings.json.lock if re-parsing fails inside the lock",
+      async () => {
+        const { processor, toolFiles } = await prepareWrite({ settings: { schema_version: 1 } });
+        await writeFileContent(settingsPath(), "{ not valid json");
+        await expect(processor.writeAiFiles(toolFiles)).rejects.toThrow(
+          /Failed to parse shared config/,
+        );
+        expect(
+          await withAdvisoryLock({
+            lockPath: lockPath(),
+            timeoutMs: 1_000,
+            action: async () => true,
+          }),
+        ).toBe(true);
+      },
+    );
+
+    skipOnWindows("should not acquire or create .settings.json.lock in dryRun mode", async () => {
+      const { processor, toolFiles } = await prepareWrite({
+        settings: { schema_version: 1 },
+        dryRun: true,
+      });
+      expect((await processor.writeAiFiles(toolFiles)).count).toBe(1);
+      expect(await fileExists(lockPath())).toBe(false);
+    });
+
+    skipOnWindows(
+      "should refuse to lock or write when .settings.json.lock symlinks outside outputRoot",
+      async () => {
+        const root = join(testDir, "home");
+        const outside = join(testDir, "outside");
+        await mkdir(join(root, ".config", "muse"), { recursive: true });
+        await mkdir(outside, { recursive: true });
+        const escapedLock = join(outside, "escaped.lock");
+        await symlink(escapedLock, join(root, ".config", "muse", ".settings.json.lock"));
+
+        const logger = createMockLogger();
+        const { processor, toolFiles } = await prepareWrite({ outputRoot: root, logger });
+        expect((await processor.writeAiFiles(toolFiles)).count).toBe(0);
+        expect(await fileExists(join(root, ".config", "muse", "settings.json"))).toBe(false);
+        expect(await fileExists(escapedLock)).toBe(false);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("through a symbolic link"),
+        );
+      },
+    );
+
+    skipOnWindows(
+      "should refuse to lock or write when the resolved sibling lock of a symlinked settings.json escapes outputRoot",
+      async () => {
+        const root = join(testDir, "home");
+        const dotfiles = join(root, "dotfiles");
+        const outside = join(testDir, "outside");
+        await mkdir(join(root, ".config", "muse"), { recursive: true });
+        await mkdir(dotfiles, { recursive: true });
+        await mkdir(outside, { recursive: true });
+        const realTarget = join(dotfiles, "muse-custom.json");
+        await writeFileContent(realTarget, JSON.stringify({ schema_version: 1 }));
+        await symlink(realTarget, join(root, ".config", "muse", "settings.json"));
+        const escapedLock = join(outside, "escaped.lock");
+        await symlink(escapedLock, join(dotfiles, ".muse-custom.json.lock"));
+
+        const logger = createMockLogger();
+        const { processor, toolFiles } = await prepareWrite({ outputRoot: root, logger });
+        expect((await processor.writeAiFiles(toolFiles)).count).toBe(0);
+        expect(await fileExists(escapedLock)).toBe(false);
+        expect(JSON.parse(await readFileContent(realTarget))).toEqual({ schema_version: 1 });
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("through a symbolic link"),
+        );
+      },
+    );
   });
 });

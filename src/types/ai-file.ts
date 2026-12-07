@@ -189,6 +189,16 @@ export abstract class AiFile {
   }
 
   /**
+   * Path to an external advisory lock file to hold across the read-compose-write
+   * transaction of this file, or `undefined` when no lock applies. Held only on
+   * real writes (not `--dry-run` / `--check`); acquiring it ensures the lock
+   * file and its parent directory exist.
+   */
+  async getAdvisoryLockPath(): Promise<string | undefined> {
+    return undefined;
+  }
+
+  /**
    * Returns whether this file can be deleted by rulesync.
    * Override in subclasses that should not be deleted (e.g., user-managed config files).
    */

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { constants, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import {
@@ -10,12 +11,23 @@ import {
   readdir,
   readlink,
   realpath,
+  rename,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
-import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  posix,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 
 import { kebabCase } from "es-toolkit";
 import { globbySync, isGitIgnoredSync } from "globby";
@@ -558,6 +570,74 @@ export function addTrailingNewline(content: string): string {
 export async function writeFileContent(filepath: string, content: string): Promise<void> {
   await ensureDir(dirname(filepath));
   await writeFile(filepath, content, "utf-8");
+}
+
+/**
+ * Atomically replace `filepath` via a sibling temp file, `fsync`, and `rename`,
+ * so concurrent readers never see a truncated file. Existing symlinks (including
+ * dangling ones) atomically write to their resolved destination while leaving
+ * the symlink intact, and existing POSIX mode bits are preserved via `fh.chmod`.
+ *
+ * When `options.beforeRename` is provided, it runs right after closing the
+ * flushed temp file and right before `rename` (for example to verify that an
+ * external advisory lock helper is still alive); if it throws, the temp file is
+ * removed and `filepath` is left untouched.
+ */
+export async function writeFileContentAtomic(
+  filepath: string,
+  content: string,
+  options?: { beforeRename?: () => void },
+): Promise<void> {
+  let targetPath = filepath;
+  let existingMode: number | undefined;
+  try {
+    const existingStats = await lstat(filepath);
+    if (existingStats.isSymbolicLink()) {
+      const landing = await writeLandingPath(filepath);
+      if (landing === null) {
+        throw new Error(`Refusing to write through a symbolic link cycle: ${filepath}.`);
+      }
+      targetPath = landing;
+      try {
+        const targetStats = await lstat(targetPath);
+        if (process.platform !== "win32") existingMode = targetStats.mode & 0o777;
+      } catch (error) {
+        if (!isFileNotFoundError(error)) throw error;
+      }
+    } else if (process.platform !== "win32") {
+      existingMode = existingStats.mode & 0o777;
+    }
+  } catch (error) {
+    if (!isFileNotFoundError(error)) throw error;
+  }
+
+  const dir = dirname(targetPath);
+  await ensureDir(dir);
+  const tmpPath = join(
+    dir,
+    `.${basename(targetPath)}.rulesync-${process.pid}-${randomBytes(6).toString("hex")}.tmp`,
+  );
+  let created = false;
+  try {
+    const fh = await open(
+      tmpPath,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+      existingMode ?? 0o666,
+    );
+    created = true;
+    try {
+      await fh.writeFile(content, "utf-8");
+      if (existingMode !== undefined) await fh.chmod(existingMode);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    options?.beforeRename?.();
+    await rename(tmpPath, targetPath);
+  } catch (error) {
+    if (created) await rm(tmpPath, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 /**

@@ -566,6 +566,7 @@
     "PROGRAMW",
     "PSMODULEPATH",
     "SYSTEMDRIVE",
-    "SYSTEMROOT"
+    "SYSTEMROOT",
+    "fcntl"
   ]
 }
