@@ -20,6 +20,7 @@ import {
 } from "../opencode-config.js";
 import {
   applySharedConfigPatch,
+  parseSharedConfigFile,
   sharedConfigFileKey,
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
@@ -265,15 +266,24 @@ export function toOpencodeDefault(defaultValue: ModelsDefault | undefined): stri
  * intact; a `#variant` suffix has no models.dev equivalent and is dropped.
  */
 function fromOpencodeDefault(model: unknown): ModelsDefault | undefined {
-  const selection = lowerOpencodeV2ModelSelection(model).model;
-  if (!selection) return undefined;
-  const slash = selection.indexOf("/");
-  if (slash <= 0 || slash === selection.length - 1) return undefined;
-  const candidate = { provider: selection.slice(0, slash), model: selection.slice(slash + 1) };
-  // The object form joins `providerID` and `model` without splitting off a
-  // `#`, so check the pair against the source schema rather than failing the
-  // whole import on it.
-  return ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
+  let candidate: ModelsDefault | undefined;
+  if (typeof model === "object" && model !== null && !Array.isArray(model)) {
+    // V2's object form already separates the provider from the model.
+    const { providerID, model: modelID } = model as Record<string, unknown>;
+    if (typeof providerID === "string" && typeof modelID === "string") {
+      candidate = { provider: providerID, model: modelID };
+    }
+  } else {
+    const selection = lowerOpencodeV2ModelSelection(model).model;
+    const slash = selection?.indexOf("/") ?? -1;
+    if (selection && slash > 0) {
+      candidate = { provider: selection.slice(0, slash), model: selection.slice(slash + 1) };
+    }
+  }
+  // Checked against the source schema so a pair it would reject (e.g. a `#`
+  // or `/` in the object form's `providerID`) is dropped rather than failing
+  // the whole import.
+  return candidate && ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
 }
 
 /**
@@ -525,19 +535,6 @@ function fromOpencodeV2Providers(
   return out;
 }
 
-/** The existing root config as a plain object, or `{}` when unreadable. */
-function parseExistingRoot(fileContent: string | null): Record<string, unknown> {
-  if (!fileContent) return {};
-  try {
-    const parsed = parseJsonc(fileContent);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
 /**
  * Models generator for **OpenCode 2.x**. It writes the native V2 `providers`
  * map plus the top-level default `model` into `opencode.json(c)`.
@@ -644,7 +641,11 @@ export class OpencodeModels extends ToolModels {
     // A key this run actually retracts from the root config (it was there and
     // is now removed) is reported as a whole when an overlay sets it again,
     // since the overlay brings back exactly what the retraction removed.
-    const existingRoot = parseExistingRoot(fileContent);
+    const existingRoot = parseSharedConfigFile({
+      fileKey: sharedConfigFileKey(basePaths),
+      fileContent: fileContent ?? "",
+      filePath: join(outputRoot, basePaths.relativeDirPath, relativeFilePath),
+    });
     const generated = Object.fromEntries(
       Object.entries({ ...patch, model }).map(([key, value]) => [
         key,

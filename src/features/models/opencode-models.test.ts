@@ -381,6 +381,31 @@ describe("OpenCode V2 mapping", () => {
     expect(json.providers.p?.models?.m).toEqual({ id: "m", limit: { output: 10 } });
   });
 
+  it("drops an object-form default whose providerID contains a slash", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({ providers: { p: {} }, model: { providerID: "a/b", model: "m" } }),
+    );
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.default).toBeUndefined();
+  });
+
+  it("does not warn about an overlay V1 provider map when the root had none", async () => {
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ provider: { legacy: {} } }),
+    );
+    const logger = createMockLogger();
+    await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      logger,
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("reports no models content for an unrelated config", async () => {
     await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ theme: "dark" }));
     const toolModels = await OpencodeModels.fromFile({ outputRoot: testDir });
