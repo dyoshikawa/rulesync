@@ -796,7 +796,7 @@ rulesync convert --from cursor --to copilot,claudecode --dry-run
 
 ## Doctor Command
 
-The `doctor` command runs read-only diagnostics against the configuration files (`rulesync.jsonc` and `rulesync.local.jsonc`), plus a size check of the Codex CLI `AGENTS.md` files on disk, and reports problems grouped by severity (`error` / `warning` / `info`). It never writes files, which makes it a safe first step when generation does not behave as expected, and a cheap CI guard.
+The `doctor` command runs read-only diagnostics against the configuration files (`rulesync.jsonc` and `rulesync.local.jsonc`), plus a size check of the Codex CLI `AGENTS.md` files on disk and a check of the skills subagents reference, and reports problems grouped by severity (`error` / `warning` / `info`). It never writes files, which makes it a safe first step when generation does not behave as expected, and a cheap CI guard.
 
 It is especially useful for catching **silently ignored configuration**: the config schema is non-strict, so a misspelled key such as `"target"` instead of `"targets"` is normally swallowed without any error. `doctor` reports every unknown key with a "did you mean" suggestion.
 
@@ -815,6 +815,15 @@ It is especially useful for catching **silently ignored configuration**: the con
 - `inputRoot` or an `inputRoots` entry set to an empty string, which makes `generate` fail with `outputRoot cannot be an empty string` before it resolves any source tree.
 - Duplicate entries in `inputRoots` (warning; duplicates are ignored at generate time).
 - Codex CLI `AGENTS.md` size (warning, `codexcli/agents-md-size`): when the config targets `codexcli` with the `rules` feature in project scope, the `AGENTS.md` files on disk in each output root are measured against `project_doc_max_bytes`, with the same budget and chain rules the `generate` warning uses (32,768 bytes, or the positive value set in the output root's `.codex/config.toml`). The files are found the way `import` finds them: the root `AGENTS.md` plus nested ones, hand-written files included, but not those inside hidden directories, `node_modules`, `__pycache__`, gitignored directories, top-level build or vendor directories (`dist`, `build`, `vendor` and the like), or reached through symlinks. A value of `0` in `.codex/config.toml` is reported as `codexcli/project-docs-disabled` instead. Doctor measures what is on disk rather than simulating generation, so run it after `generate`; it is skipped while the config itself has errors, and `~/.codex/config.toml` is not read.
+- Subagent skill references: for every subagent and every target `generate` writes it for (the config enables the target with the `subagents` feature, the target supports subagents in the current scope — the simulated `agentsmd` only with `simulateSubagents` — and the subagent's `targets` include it), each entry of the `skills` key the generated subagent file carries (set from the tool section the target reads, such as `claudecode.skills` — which `claudecode-plugin` reads too — or the merged Antigravity sections of the shared `.agents/agents/` file; a YAML list or a comma-separated string) is resolved to a skill name — a plain name as is, a path such as `skills/api-standards` by its last segment — and checked against the rulesync skills. These are warnings, so `doctor --strict` fails on them:
+  - `subagents/skill-not-found`: no rulesync skill has that name, and the target's own skill directory (in the output root, or in the home directory in global mode) does not hold a hand-written one either.
+  - `subagents/skill-excluded-from-target`: the skill exists but its `targets` leave the target out, so it is not generated there.
+  - `subagents/skill-feature-disabled`: the skill exists but the `skills` feature is not enabled for the target.
+  - `subagents/skill-target-unsupported`: the skill exists but rulesync does not generate skills for the target (in the current scope; the simulated `agentsmd` only with `simulateSkills`).
+
+  The last three are judged by what `generate` writes, so a copy an earlier run left in the tool directory does not silence them (`generate --delete` would remove it).
+
+  Targets whose subagent output aggregates every subagent into one file or carries no frontmatter are not checked. A reference rulesync cannot resolve statically — an absolute or home-relative path, a path that climbs out of the project with `..`, or a namespaced plugin skill such as `my-plugin:review` — is reported as `info` (`subagents/skill-reference-external`) and never fails `--strict`. A skill installed only outside the project (for example in `~/.claude/skills/` when running in project scope) cannot be seen and is reported as not found. This is a static audit of the source files: it does not tell whether a tool actually loads or preloads the skill at runtime, and it is skipped while the config itself has errors.
 
 ### Options
 
