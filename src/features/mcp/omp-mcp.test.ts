@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { OmpMcp } from "./omp-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
@@ -178,5 +179,12 @@ describe("OmpMcp with a relocated agent directory", () => {
       global: true,
     });
     expect(mcp.toRulesyncMcp().getOutputRoot()).toBe("/rulesync-home");
+  });
+
+  it("leaves the Gajae-Code descendant on its own layout", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(GajaecodeMcp.getSettablePaths({ global: true }).relativeDirPath).toBe(
+      join(".gjc", "agent"),
+    );
   });
 });

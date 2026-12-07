@@ -108,6 +108,14 @@ export function getOmpAgentDir(): string | undefined {
   }
 
   const resolved = resolve(agentDir);
+  // The agent directory owns everything beneath it (`AGENTS.md`, `rules/`,
+  // `skills/`, `extensions/`, `config.yml`), so the home directory itself
+  // would scatter those files — and the `--delete` sweep — across the home.
+  if (resolved === resolve(getHomeDirectory())) {
+    throw new Error(
+      `Invalid oh-my-pi agent directory from ${OMP_AGENT_DIR_ENV_VARS.join(" / ")}: it resolves to the home directory itself. Point PI_CODING_AGENT_DIR at a subdirectory such as "~/.omp/agent".`,
+    );
+  }
   return resolved === defaultAgentDir ? undefined : resolved;
 }
 

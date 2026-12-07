@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { GajaecodeRule } from "./gajaecode-rule.js";
 import { OmpRule } from "./omp-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
@@ -247,6 +248,23 @@ describe("OmpRule with a relocated agent directory", () => {
     const rule = new OmpRule({
       outputRoot: "/rulesync-home/.omp/profiles/work/agent",
       relativeDirPath: ".",
+      relativeFilePath: "AGENTS.md",
+      frontmatter: {},
+      body: "Root",
+      root: true,
+      global: true,
+    });
+    expect(rule.toRulesyncRule().getOutputRoot()).toBe("/rulesync-home");
+  });
+
+  it("leaves the Gajae-Code descendant on its own layout", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(GajaecodeRule.getSettablePaths({ global: true }).root.relativeDirPath).toBe(
+      join(".gjc", "agent"),
+    );
+    const rule = new GajaecodeRule({
+      outputRoot: "/rulesync-home",
+      relativeDirPath: join(".gjc", "agent"),
       relativeFilePath: "AGENTS.md",
       frontmatter: {},
       body: "Root",

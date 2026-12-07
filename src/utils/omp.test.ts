@@ -105,6 +105,11 @@ describe("oh-my-pi agent directory", () => {
       expect(getOmpAgentDir()).toBe(join(home, ".omp-dev", "profiles", "work", "agent"));
     });
 
+    it("rejects an agent directory that is the home directory itself", () => {
+      process.env.PI_CODING_AGENT_DIR = home;
+      expect(() => getOmpAgentDir()).toThrow("resolves to the home directory itself");
+    });
+
     it("rejects a profile name oh-my-pi would refuse", () => {
       for (const name of ["Work", "..", "a.", "con", "-x", "a/b"]) {
         process.env.OMP_PROFILE = name;
