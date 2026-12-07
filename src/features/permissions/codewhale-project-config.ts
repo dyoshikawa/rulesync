@@ -329,7 +329,7 @@ export function warnAboutProjectAutoReview({
  * The user `~/.codewhale/config.toml` with its `[auto_review]` table replaced
  * by the `codewhale.auto_review` override and its top-level `approval_policy`
  * / `sandbox_mode` set from the overrides of the same name, or `null` when
- * none of them is set. Every other table (`[hooks]`, `model`, `projects`, ...)
+ * none of them is set or the file already holds every posture value. Every other table (`[hooks]`, `model`, `projects`, ...)
  * is kept, and a file that is not valid TOML is an error. Removing an override
  * leaves its key in place.
  */
@@ -373,7 +373,9 @@ export async function createCodewhaleUserConfigFile({
     autoReview = undefined;
   }
   const patch: Record<string, unknown> = {
-    ...posture,
+    ...Object.fromEntries(
+      Object.entries(posture).filter(([key, value]) => !holdsPostureValue(existing[key], value)),
+    ),
     ...(autoReview !== undefined && { [CODEWHALE_AUTO_REVIEW_KEY]: autoReview }),
   };
   if (Object.keys(patch).length === 0) return null;

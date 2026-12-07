@@ -972,6 +972,29 @@ describe("CodewhalePermissions", () => {
       },
     );
 
+    it("writes auto when the authored auto_review re-enables a disabled table", async () => {
+      await writeConfig("[auto_review]\ndisabled = true\n");
+
+      const files = await auxiliaryFiles(
+        {
+          permission: {},
+          codewhale: { approval_policy: "auto", auto_review: { disabled: false } },
+        },
+        true,
+      );
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({
+        approval_policy: "auto",
+        auto_review: { disabled: false },
+      });
+    });
+
+    it("leaves the user config alone when it already holds the posture values", async () => {
+      await writeConfig('approval_policy = "Never"\nsandbox_mode = "read-only"\n');
+
+      expect(await auxiliaryFiles({ permission: {}, codewhale: posture }, true)).toEqual([]);
+    });
+
     it("writes a disabled auto_review when approval_policy moves away from auto", async () => {
       await writeConfig('approval_policy = "auto"\n');
 
