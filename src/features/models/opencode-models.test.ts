@@ -406,6 +406,41 @@ describe("OpenCode V2 mapping", () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      model: "openrouter/anthropic/claude",
+      expected: { provider: "openrouter", model: "anthropic/claude" },
+    },
+    { model: "p/", expected: undefined },
+    { model: "/m", expected: undefined },
+  ])("reads the string default $model", async ({ model, expected }) => {
+    await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ model }));
+    const toolModels = await OpencodeModels.fromFile({ outputRoot: testDir });
+    expect(toolModels.toRulesyncModels().getJson().default).toEqual(expected);
+  });
+
+  it("detects a retracted default in a root opencode.jsonc with comments", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.jsonc"),
+      '{\n  // the old default\n  "model": "old/m",\n}\n',
+    );
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ model: "other/m" }),
+    );
+    const logger = createMockLogger();
+    const toolModels = await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, { providers: {} }),
+      logger,
+    });
+    // Comments are kept, so the result is checked as text.
+    expect(toolModels.getFileContent()).toContain("// the old default");
+    expect(toolModels.getFileContent()).not.toContain("old/m");
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings.some((message) => message.includes('"model"'))).toBe(true);
+  });
+
   it("reports no models content for an unrelated config", async () => {
     await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ theme: "dark" }));
     const toolModels = await OpencodeModels.fromFile({ outputRoot: testDir });

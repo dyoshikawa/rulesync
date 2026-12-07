@@ -262,8 +262,9 @@ export function toOpencodeDefault(defaultValue: ModelsDefault | undefined): stri
 
 /**
  * OpenCode's default model selection back to a `provider` + `model` pair. The
- * string is split on the first `/` only, so model ids containing `/` stay
- * intact; a `#variant` suffix has no models.dev equivalent and is dropped.
+ * string form is split on the first `/` only, so model ids containing `/` stay
+ * intact; V2's object form `{ providerID, model }` is read as is. A variant
+ * (`#variant` or `variant`) has no models.dev equivalent and is dropped.
  */
 function fromOpencodeDefault(model: unknown): ModelsDefault | undefined {
   let candidate: ModelsDefault | undefined;
@@ -637,14 +638,18 @@ export class OpencodeModels extends ToolModels {
         ? { providers: undefinedWhenEmpty(toOpencodeV2Providers(providers)), provider: undefined }
         : { provider: undefinedWhenEmpty(toOpencodeV1Providers(providers)), providers: undefined };
     const model = toOpencodeDefault(defaultValue);
+    // Keyed by the base settable paths: a resolved `.jsonc` twin shares the
+    // `.json` ownership declaration.
+    const fileKey = sharedConfigFileKey(basePaths);
+    const filePath = join(outputRoot, basePaths.relativeDirPath, relativeFilePath);
 
     // A key this run actually retracts from the root config (it was there and
     // is now removed) is reported as a whole when an overlay sets it again,
     // since the overlay brings back exactly what the retraction removed.
     const existingRoot = parseSharedConfigFile({
-      fileKey: sharedConfigFileKey(basePaths),
+      fileKey,
       fileContent: fileContent ?? "",
-      filePath: join(outputRoot, basePaths.relativeDirPath, relativeFilePath),
+      filePath,
     });
     const generated = Object.fromEntries(
       Object.entries({ ...patch, model }).map(([key, value]) => [
@@ -665,15 +670,13 @@ export class OpencodeModels extends ToolModels {
       outputRoot,
       relativeDirPath: basePaths.relativeDirPath,
       relativeFilePath,
-      // Keyed by the base settable paths: a resolved `.jsonc` twin shares the
-      // `.json` ownership declaration. `model` is retracted when no default
-      // is declared.
+      // `model` is retracted when no default is declared.
       fileContent: applySharedConfigPatch({
-        fileKey: sharedConfigFileKey(basePaths),
+        fileKey,
         feature: "models",
         existingContent: fileContent ?? "",
         patch: { ...patch, model },
-        filePath: join(outputRoot, basePaths.relativeDirPath, relativeFilePath),
+        filePath,
         logger,
       }),
       validate,
