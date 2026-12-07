@@ -503,7 +503,7 @@ export const toolPermissionsFactories = new Map<
       class: OmpPermissions,
       meta: {
         // `tools.approval` and `bash.patterns` in `.omp/config.yml` (project)
-        // and `~/.omp/agent/config.yml` (global, default profile).
+        // and `<agent dir>/config.yml` (global; `~/.omp/agent` by default).
         supportsProject: true,
         supportsGlobal: true,
       },

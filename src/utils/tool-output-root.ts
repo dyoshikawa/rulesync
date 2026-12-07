@@ -4,17 +4,21 @@ import { formatError } from "./error.js";
 import { validateOutputRoot } from "./file.js";
 import { resolveHermesagentOutputRoot } from "./hermesagent.js";
 import { getKimiCodeHome } from "./kimi-code.js";
+import { getOmpAgentDir, OMP_AGENT_DIR_ENV_VARS } from "./omp.js";
 
 /** The environment variable each tool reads for its profile root. */
 const TOOL_HOME_ENV_VARS: Partial<Record<ToolTarget, string>> = {
   deepagents: "DEEPAGENTS_HOME",
   hermesagent: "HERMES_HOME",
   "kimi-code": "KIMI_CODE_HOME",
+  omp: OMP_AGENT_DIR_ENV_VARS.join(" / "),
 };
 
 /**
  * Substitute a tool's home override (`DEEPAGENTS_HOME`, `HERMES_HOME`,
- * `KIMI_CODE_HOME`) for the output root in global scope.
+ * `KIMI_CODE_HOME`, oh-my-pi's agent directory from `OMP_PROFILE` /
+ * `PI_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`) for the output root
+ * in global scope.
  *
  * The override wins over `--output-roots`: it names where the tool itself reads
  * its profile, so writing anywhere else would produce files the tool ignores.
@@ -41,7 +45,9 @@ export function resolveToolOutputRoot({
         ? (getKimiCodeHome() ?? outputRoot)
         : toolTarget === "deepagents"
           ? (getDeepagentsHome() ?? outputRoot)
-          : outputRoot;
+          : toolTarget === "omp"
+            ? (getOmpAgentDir() ?? outputRoot)
+            : outputRoot;
   if (resolved === outputRoot) return resolved;
 
   try {

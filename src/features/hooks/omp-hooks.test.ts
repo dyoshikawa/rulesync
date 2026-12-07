@@ -702,3 +702,30 @@ describe("OmpHooks", () => {
     });
   });
 });
+
+describe("OmpHooks with a relocated agent directory", () => {
+  const originalProfile = process.env.OMP_PROFILE;
+  const originalHomeDir = process.env.HOME_DIR;
+
+  beforeEach(() => {
+    process.env.HOME_DIR = "/rulesync-home";
+  });
+
+  afterEach(() => {
+    if (originalProfile === undefined) delete process.env.OMP_PROFILE;
+    else process.env.OMP_PROFILE = originalProfile;
+    if (originalHomeDir === undefined) delete process.env.HOME_DIR;
+    else process.env.HOME_DIR = originalHomeDir;
+  });
+
+  it("writes the extension under the relocated agent directory", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(OmpHooks.getSettablePaths({ global: true })).toEqual({
+      relativeDirPath: "extensions",
+      relativeFilePath: "rulesync-hooks.ts",
+    });
+    expect(OmpHooks.getSettablePaths({ global: false }).relativeDirPath).toBe(
+      join(".omp", "extensions"),
+    );
+  });
+});

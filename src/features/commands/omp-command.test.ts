@@ -85,3 +85,27 @@ describe("OmpCommand", () => {
     expect(command.getBody()).toBe("Review $1");
   });
 });
+
+describe("OmpCommand with a relocated agent directory", () => {
+  const originalProfile = process.env.OMP_PROFILE;
+  const originalHomeDir = process.env.HOME_DIR;
+
+  beforeEach(() => {
+    process.env.HOME_DIR = "/rulesync-home";
+  });
+
+  afterEach(() => {
+    if (originalProfile === undefined) delete process.env.OMP_PROFILE;
+    else process.env.OMP_PROFILE = originalProfile;
+    if (originalHomeDir === undefined) delete process.env.HOME_DIR;
+    else process.env.HOME_DIR = originalHomeDir;
+  });
+
+  it("writes commands under the relocated agent directory", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(OmpCommand.getSettablePaths({ global: true }).relativeDirPath).toBe("commands");
+    expect(OmpCommand.getSettablePaths({ global: false }).relativeDirPath).toBe(
+      join(".omp", "commands"),
+    );
+  });
+});

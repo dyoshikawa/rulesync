@@ -1091,3 +1091,37 @@ describe("OmpPermissions", () => {
     expect(imported.permission).toEqual(source);
   });
 });
+
+describe("OmpPermissions with a relocated agent directory", () => {
+  const originalProfile = process.env.OMP_PROFILE;
+  const originalHomeDir = process.env.HOME_DIR;
+
+  beforeEach(() => {
+    process.env.HOME_DIR = "/rulesync-home";
+  });
+
+  afterEach(() => {
+    if (originalProfile === undefined) delete process.env.OMP_PROFILE;
+    else process.env.OMP_PROFILE = originalProfile;
+    if (originalHomeDir === undefined) delete process.env.HOME_DIR;
+    else process.env.HOME_DIR = originalHomeDir;
+  });
+
+  it("writes config.yml at the agent directory root and imports into the rulesync home", () => {
+    process.env.OMP_PROFILE = "work";
+    expect(OmpPermissions.getSettablePaths({ global: true })).toEqual({
+      relativeDirPath: ".",
+      relativeFilePath: "config.yml",
+    });
+
+    const permissions = new OmpPermissions({
+      outputRoot: "/rulesync-home/.omp/profiles/work/agent",
+      relativeDirPath: ".",
+      relativeFilePath: "config.yml",
+      fileContent: "tools:\n  approval:\n    read: allow\n",
+      global: true,
+    });
+    expect(permissions.toRulesyncPermissions().getOutputRoot()).toBe("/rulesync-home");
+    expect(permissions.shouldSkipCreationWhenPayloadEmpty()).toBe(true);
+  });
+});
