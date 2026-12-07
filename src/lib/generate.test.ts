@@ -31,6 +31,7 @@ import {
   generate,
   GENERATION_STEP_GRAPH,
   inspectInputRoots,
+  mergeSweepWrittenPaths,
   resolveExecutionOrder,
 } from "./generate.js";
 
@@ -2382,5 +2383,42 @@ describe("GENERATION_STEP_GRAPH", () => {
       "permissions",
       "rules",
     ]);
+  });
+});
+
+describe("mergeSweepWrittenPaths", () => {
+  const result = (paths: string[], hasDiff = false) => ({
+    count: paths.length,
+    paths,
+    hasDiff,
+    sourceLoadFailed: false,
+  });
+
+  it("should count and list each sweep write under its feature once", () => {
+    const map: Parameters<typeof mergeSweepWrittenPaths>[0]["resultsById"] = new Map([
+      ["commands", result(["a.md"])],
+      ["skills", result(["s/SKILL.md"])],
+      ["rules", result(["AGENTS.md"])],
+    ]);
+
+    mergeSweepWrittenPaths({
+      resultsById: map,
+      sweepWrittenPathsByFeature: new Map([
+        ["commands", ["config.yaml", "a.md", "config.yaml"]],
+        ["skills", ["s/SKILL.md"]],
+        ["unknown", ["other.json"]],
+      ]),
+    });
+
+    expect(map.get("commands")).toEqual({
+      count: 2,
+      paths: ["a.md", "config.yaml"],
+      hasDiff: true,
+      sourceLoadFailed: false,
+    });
+    // A path the step already wrote changes nothing.
+    expect(map.get("skills")).toEqual(result(["s/SKILL.md"]));
+    expect(map.get("rules")).toEqual(result(["AGENTS.md"]));
+    expect(map.has("unknown" as never)).toBe(false);
   });
 });

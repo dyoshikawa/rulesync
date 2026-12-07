@@ -21,6 +21,7 @@ import {
   parseSharedConfig,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
+import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   ALL_TOOLS_PERMISSION_CATEGORY,
@@ -745,7 +746,17 @@ function importBashPatterns(value: unknown, logger?: Logger): Record<string, Per
     // and `git status` are one pattern.
     const match = normalizedMatch(rawMatch);
     const approval = toOmpApproval(rawApproval);
-    if (match === undefined || approval === undefined || isPrototypePollutionKey(match)) {
+    if (match === undefined || approval === undefined) {
+      return false;
+    }
+    if (
+      skipsReservedPermissionName({
+        toolLabel: "oh-my-pi",
+        category: SHELL_PERMISSION_CATEGORY,
+        pattern: match,
+        logger,
+      })
+    ) {
       return false;
     }
     const action = OMP_APPROVAL_TO_ACTION[approval];
@@ -844,6 +855,7 @@ function convertOmpToRulesync(config: Record<string, unknown>, logger?: Logger):
   if (isRecord(tools.approval)) {
     for (const [tool, value] of Object.entries(tools.approval)) {
       const approval = toOmpApproval(value);
+      // The YAML reader already drops reserved keys; kept as a second guard.
       if (approval === undefined || tool.trim() === "" || isPrototypePollutionKey(tool)) {
         continue;
       }

@@ -942,6 +942,33 @@ describe("OmpPermissions", () => {
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"~/d"'));
   });
 
+  it("should warn when it skips a reserved bash pattern on import", () => {
+    const logger = createLogger();
+    const json = new OmpPermissions({
+      outputRoot: testDir,
+      relativeDirPath: ".omp",
+      relativeFilePath: "config.yml",
+      fileContent: [
+        "bash:",
+        "  patterns:",
+        "    - match: __proto__",
+        "      approval: deny",
+        "    - match: git *",
+        "      approval: allow",
+        "",
+      ].join("\n"),
+    })
+      .toRulesyncPermissions({ logger: logger as never })
+      .getJson();
+
+    expect(json.permission).toEqual({ bash: { "git *": "allow" } });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Skipping imported oh-my-pi permission rule for "bash" pattern "__proto__"',
+      ),
+    );
+  });
+
   it("should keep a prompt bash policy so a critical command cannot skip an ask rule", async () => {
     const logger = createLogger();
     const source = { bash: { "*": "allow", "rm *": "ask" } };

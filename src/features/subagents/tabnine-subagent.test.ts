@@ -366,6 +366,60 @@ Body content`;
 
       expect(tabnineSubagent.getFrontmatter()).toEqual({ name: "", description: "subagent" });
     });
+    it("should build the placeholder from the tabnine-section name", () => {
+      const rulesyncSubagent = new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: "test-agent.md",
+        frontmatter: { targets: ["tabnine"], name: "shared", tabnine: { name: "tabnine-agent" } },
+        body: "Test content",
+        validate: true,
+      });
+
+      const tabnineSubagent = TabnineSubagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: agentsDir,
+        rulesyncSubagent,
+        logger: createMockLogger(),
+        validate: true,
+      }) as TabnineSubagent;
+
+      expect(tabnineSubagent.getFrontmatter()).toEqual({
+        name: "tabnine-agent",
+        description: "tabnine-agent subagent",
+      });
+    });
+
+    it("should ignore a tabnine section that is not a mapping, with a warning", () => {
+      const logger = createMockLogger();
+      const rulesyncSubagent = new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: "test-agent.md",
+        frontmatter: {
+          targets: ["tabnine"],
+          name: "test-agent",
+          description: "Test",
+          // Not a valid section, as a hand-written file might hold.
+          tabnine: ["read_file"] as never,
+        },
+        body: "Test content",
+        validate: true,
+      });
+
+      const tabnineSubagent = TabnineSubagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: agentsDir,
+        rulesyncSubagent,
+        logger,
+        validate: true,
+      }) as TabnineSubagent;
+
+      expect(tabnineSubagent.getFrontmatter()).toEqual({ name: "test-agent", description: "Test" });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('has a "tabnine" section that is not a mapping'),
+      );
+    });
   });
 
   describe("toRulesyncSubagent", () => {
