@@ -24,7 +24,9 @@
     "patches/**"
   ],
   "words": [
+    "aisdk",
     "bunx",
+    "ollama",
     "cimd",
     "codebuff",
     "Codebuff",

@@ -35,6 +35,7 @@ export type FeatureCounts = {
   rulesCount: number;
   ignoreCount: number;
   mcpCount: number;
+  modelsCount: number;
   commandsCount: number;
   subagentsCount: number;
   skillsCount: number;
@@ -59,6 +60,7 @@ export function calculateTotalCount(result: CountableResult): number {
     result.rulesCount +
     result.ignoreCount +
     result.mcpCount +
+    result.modelsCount +
     result.commandsCount +
     result.subagentsCount +
     result.skillsCount +
@@ -79,6 +81,7 @@ const FEATURE_COUNT_SPECS = [
   { key: "rulesCount", feature: "rules", label: "rules" },
   { key: "ignoreCount", feature: "ignore", label: "ignore files" },
   { key: "mcpCount", feature: "mcp", label: "MCP files" },
+  { key: "modelsCount", feature: "models", label: "models files" },
   { key: "commandsCount", feature: "commands", label: "commands" },
   { key: "subagentsCount", feature: "subagents", label: "subagents" },
   { key: "skillsCount", feature: "skills", label: "skills" },

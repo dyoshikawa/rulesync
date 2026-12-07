@@ -77,6 +77,7 @@ function logFeatureResult(
 const FEATURE_DEBUG_MESSAGES: Record<string, string> = {
   ignore: "Generating ignore files...",
   mcp: "Generating MCP files...",
+  models: "Generating models files...",
   commands: "Generating command files...",
   subagents: "Generating subagent files...",
   skills: "Generating skill files...",
@@ -90,6 +91,7 @@ const FEATURE_DEBUG_MESSAGES: Record<string, string> = {
 const FEATURE_DEBUG_ORDER = [
   "ignore",
   "mcp",
+  "models",
   "commands",
   "subagents",
   "skills",
@@ -160,6 +162,7 @@ async function generateOnce(
     rules: (count) => `${count === 1 ? "rule" : "rules"}`,
     ignore: (count) => `${count === 1 ? "ignore file" : "ignore files"}`,
     mcp: (count) => `${count === 1 ? "MCP file" : "MCP files"}`,
+    models: (count) => `${count === 1 ? "models file" : "models files"}`,
     commands: (count) => `${count === 1 ? "command" : "commands"}`,
     subagents: (count) => `${count === 1 ? "subagent" : "subagents"}`,
     skills: (count) => `${count === 1 ? "skill" : "skills"}`,

@@ -31,6 +31,10 @@ export const SHARED_WRITE_FEATURE_ORDER = [
   "commands",
   "subagents",
   "mcp",
+  // `models` owns OpenCode's provider map and default `model` outright — no
+  // other feature writes those keys — so its position is not a conflict
+  // decision either.
+  "models",
   "hooks",
   // `checks` only reaches a shared file for Takt, where it owns
   // `workflow_overrides` outright — no other feature writes that key — so its

@@ -15,6 +15,7 @@ import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
+import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
@@ -75,6 +76,8 @@ export type GenerateResult = {
   ignorePaths: string[];
   mcpCount: number;
   mcpPaths: string[];
+  modelsCount: number;
+  modelsPaths: string[];
   commandsCount: number;
   commandsPaths: string[];
   subagentsCount: number;
@@ -604,6 +607,7 @@ export async function inspectInputRoots(inputRoots: readonly string[]): Promise<
 type GenerationStepId =
   | "ignore"
   | "mcp"
+  | "models"
   | "commands"
   | "subagents"
   | "skills"
@@ -740,6 +744,7 @@ const sharedWriteMeta = (
 export const GENERATION_STEP_GRAPH: readonly GenerationStepMeta[] = [
   { id: "ignore", ...sharedWriteMeta("ignore") },
   { id: "mcp", ...sharedWriteMeta("mcp") },
+  { id: "models", ...sharedWriteMeta("models") },
   { id: "commands", ...sharedWriteMeta("commands") },
   { id: "subagents", ...sharedWriteMeta("subagents") },
   { id: "skills" },
@@ -991,6 +996,7 @@ async function generateInWriteLandingScope(params: {
   const runners: Record<GenerationStepId, () => Promise<FeatureGenerateResult>> = {
     ignore: () => generateIgnoreCore({ config, logger, sweepPlan: sweepPlan.forFeature("ignore") }),
     mcp: () => generateMcpCore({ config, logger, sweepPlan: sweepPlan.forFeature("mcp") }),
+    models: () => generateModelsCore({ config, logger, sweepPlan: sweepPlan.forFeature("models") }),
     commands: () =>
       generateCommandsCore({ config, logger, sweepPlan: sweepPlan.forFeature("commands") }),
     subagents: () =>
@@ -1104,6 +1110,8 @@ async function generateInWriteLandingScope(params: {
     ignorePaths: get("ignore").paths,
     mcpCount: get("mcp").count,
     mcpPaths: get("mcp").paths,
+    modelsCount: get("models").count,
+    modelsPaths: get("models").paths,
     commandsCount: get("commands").count,
     commandsPaths: get("commands").paths,
     subagentsCount: get("subagents").count,
@@ -1693,6 +1701,16 @@ function generateMcpCore(params: FeatureCoreParams): Promise<FeatureGenerateResu
         featureOptions: config.getFeatureOptions(options.toolTarget, "mcp"),
         preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
+  });
+}
+
+function generateModelsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
+  const { config } = params;
+  return generateFileFeatureCore({
+    ...params,
+    featureName: "models",
+    supportedTargets: ModelsProcessor.getToolTargets({ global: config.getGlobal() }),
+    createProcessor: (options) => new ModelsProcessor(options),
   });
 }
 

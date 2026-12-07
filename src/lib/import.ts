@@ -6,6 +6,7 @@ import { RulesyncHooks } from "../features/hooks/rulesync-hooks.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { RulesyncMcp } from "../features/mcp/rulesync-mcp.js";
+import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
@@ -129,6 +130,12 @@ export async function importFromTool(params: {
     strategy: IGNORE_IMPORT_STRATEGY,
   });
   const mcpCount = await runFeatureImport({ config, tool, logger, strategy: MCP_IMPORT_STRATEGY });
+  const modelsCount = await runFeatureImport({
+    config,
+    tool,
+    logger,
+    strategy: MODELS_IMPORT_STRATEGY,
+  });
   const commandsCount = await runFeatureImport({
     config,
     tool,
@@ -165,6 +172,7 @@ export async function importFromTool(params: {
     rulesCount,
     ignoreCount,
     mcpCount,
+    modelsCount,
     commandsCount,
     subagentsCount,
     skillsCount,
@@ -473,6 +481,20 @@ const MCP_IMPORT_STRATEGY: ImportStrategy = {
       sourceClass: RulesyncMcp,
     }),
   createdLabel: "MCP files",
+};
+
+const MODELS_IMPORT_STRATEGY: ImportStrategy = {
+  feature: "models",
+  getToolTargets: (global) => ModelsProcessor.getToolTargets({ global }),
+  createProcessor: ({ config, tool, global, logger }) =>
+    new ModelsProcessor({
+      outputRoot: getToolOutputRoot({ config, tool }),
+      toolTarget: tool,
+      global,
+      logger,
+    }),
+  missingLabel: "models files",
+  createdLabel: "models file(s)",
 };
 
 const COMMANDS_IMPORT_STRATEGY: ImportStrategy = {
