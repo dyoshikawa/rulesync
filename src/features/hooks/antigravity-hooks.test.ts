@@ -21,9 +21,20 @@ function createMockAiFileParams(
 
 // Both Antigravity subclasses share identical behavior except for which
 // per-target override key they read from the rulesync hooks config.
+// `otherOverrideKey` is the sibling subclass's key, which must be ignored.
 const subclasses = [
-  { name: "AntigravityIdeHooks", HooksClass: AntigravityIdeHooks, overrideKey: "antigravity-ide" },
-  { name: "AntigravityCliHooks", HooksClass: AntigravityCliHooks, overrideKey: "antigravity-cli" },
+  {
+    name: "AntigravityIdeHooks",
+    HooksClass: AntigravityIdeHooks,
+    overrideKey: "antigravity-ide",
+    otherOverrideKey: "antigravity-cli",
+  },
+  {
+    name: "AntigravityCliHooks",
+    HooksClass: AntigravityCliHooks,
+    overrideKey: "antigravity-cli",
+    otherOverrideKey: "antigravity-ide",
+  },
 ] as const;
 
 describe("AntigravityHooks", () => {
@@ -38,7 +49,7 @@ describe("AntigravityHooks", () => {
     await cleanup();
   });
 
-  describe.each(subclasses)("$name", ({ HooksClass, overrideKey }) => {
+  describe.each(subclasses)("$name", ({ HooksClass, overrideKey, otherOverrideKey }) => {
     describe("getSettablePaths", () => {
       it("should return the project hooks path by default", () => {
         const paths = HooksClass.getSettablePaths();
@@ -164,6 +175,27 @@ describe("AntigravityHooks", () => {
     });
 
     describe("relative command paths", () => {
+      const generateFromConfig = async ({
+        config,
+        global = false,
+      }: {
+        config: Record<string, unknown>;
+        global?: boolean;
+      }) => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        const hooks = await HooksClass.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({ fileContent: JSON.stringify(config) }),
+          ),
+          validate: true,
+          global,
+          logger,
+        });
+        return { warnSpy, fileContent: hooks.getFileContent() };
+      };
+
       const generate = async ({
         command,
         global = false,
@@ -171,24 +203,15 @@ describe("AntigravityHooks", () => {
         command: string;
         global?: boolean;
       }) => {
-        const logger = createMockLogger();
-        const warnSpy = vi.spyOn(logger, "warn");
-        await HooksClass.fromRulesyncHooks({
-          outputRoot: testDir,
-          rulesyncHooks: new RulesyncHooks(
-            createMockAiFileParams({
-              fileContent: JSON.stringify({
-                version: 1,
-                hooks: {
-                  preToolUse: [{ type: "command", command }],
-                  stop: [{ type: "command", command }],
-                },
-              }),
-            }),
-          ),
-          validate: true,
+        const { warnSpy } = await generateFromConfig({
+          config: {
+            version: 1,
+            hooks: {
+              preToolUse: [{ type: "command", command }],
+              stop: [{ type: "command", command }],
+            },
+          },
           global,
-          logger,
         });
         return warnSpy;
       };
@@ -239,23 +262,14 @@ describe("AntigravityHooks", () => {
       });
 
       it("should list every flagged command in one warning", async () => {
-        const logger = createMockLogger();
-        const warnSpy = vi.spyOn(logger, "warn");
-        await HooksClass.fromRulesyncHooks({
-          outputRoot: testDir,
-          rulesyncHooks: new RulesyncHooks(
-            createMockAiFileParams({
-              fileContent: JSON.stringify({
-                version: 1,
-                hooks: {
-                  preToolUse: [{ type: "command", command: "node scripts/a.mjs" }],
-                  stop: [{ type: "command", command: "./hooks/b.sh" }],
-                },
-              }),
-            }),
-          ),
-          validate: true,
-          logger,
+        const { warnSpy } = await generateFromConfig({
+          config: {
+            version: 1,
+            hooks: {
+              preToolUse: [{ type: "command", command: "node scripts/a.mjs" }],
+              stop: [{ type: "command", command: "./hooks/b.sh" }],
+            },
+          },
         });
 
         expect(warnSpy).toHaveBeenCalledTimes(1);
@@ -263,57 +277,56 @@ describe("AntigravityHooks", () => {
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"./hooks/b.sh"'));
       });
 
-      it("should warn only about shared relative paths when an override defines another event", async () => {
-        const logger = createMockLogger();
-        const warnSpy = vi.spyOn(logger, "warn");
-        await HooksClass.fromRulesyncHooks({
-          outputRoot: testDir,
-          rulesyncHooks: new RulesyncHooks(
-            createMockAiFileParams({
-              fileContent: JSON.stringify({
-                version: 1,
-                hooks: { stop: [{ type: "command", command: "node scripts/check.mjs" }] },
-                [overrideKey]: {
-                  hooks: {
-                    preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
-                  },
-                },
-              }),
-            }),
-          ),
-          validate: true,
-          logger,
+      it(`should warn only about shared relative paths when the ${overrideKey} override defines another event and ignore the ${otherOverrideKey} override`, async () => {
+        const { warnSpy, fileContent } = await generateFromConfig({
+          config: {
+            version: 1,
+            hooks: { stop: [{ type: "command", command: "node scripts/check.mjs" }] },
+            [overrideKey]: {
+              hooks: {
+                preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
+              },
+            },
+            // The sibling subclass's block must neither reach the output nor
+            // be warned about.
+            [otherOverrideKey]: {
+              hooks: {
+                postToolUse: [{ type: "command", command: "node ../scripts/other.mjs" }],
+              },
+            },
+          },
         });
+
+        // The override is read from this subclass's own key, so its command
+        // reaches the generated PreToolUse event.
+        const hookEntry = JSON.parse(fileContent).rulesync;
+        expect(hookEntry.PreToolUse[0].hooks[0].command).toBe("node ../scripts/check.mjs");
+        expect(hookEntry.PostToolUse).toBeUndefined();
+        expect(fileContent).not.toContain("other.mjs");
 
         expect(warnSpy).toHaveBeenCalledTimes(1);
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"node scripts/check.mjs"'));
         expect(warnSpy).not.toHaveBeenCalledWith(
           expect.stringContaining('"node ../scripts/check.mjs"'),
         );
+        expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("other.mjs"));
       });
 
       it("should not warn when an override replaces the shared event", async () => {
-        const logger = createMockLogger();
-        const warnSpy = vi.spyOn(logger, "warn");
-        await HooksClass.fromRulesyncHooks({
-          outputRoot: testDir,
-          rulesyncHooks: new RulesyncHooks(
-            createMockAiFileParams({
-              fileContent: JSON.stringify({
-                version: 1,
-                hooks: { preToolUse: [{ type: "command", command: "node scripts/shared.mjs" }] },
-                [overrideKey]: {
-                  hooks: {
-                    preToolUse: [{ type: "command", command: "node ../scripts/override.mjs" }],
-                  },
-                },
-              }),
-            }),
-          ),
-          validate: true,
-          logger,
+        const { warnSpy, fileContent } = await generateFromConfig({
+          config: {
+            version: 1,
+            hooks: { preToolUse: [{ type: "command", command: "node scripts/shared.mjs" }] },
+            [overrideKey]: {
+              hooks: {
+                preToolUse: [{ type: "command", command: "node ../scripts/override.mjs" }],
+              },
+            },
+          },
         });
 
+        const hookEntry = JSON.parse(fileContent).rulesync;
+        expect(hookEntry.PreToolUse[0].hooks[0].command).toBe("node ../scripts/override.mjs");
         expect(warnSpy).not.toHaveBeenCalled();
       });
 
