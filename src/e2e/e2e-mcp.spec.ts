@@ -1547,6 +1547,10 @@ describe("E2E: mcp (global mode)", () => {
           github: { command: "gh-mcp", env: { TOKEN: "${GH_TOKEN}" }, enabledTools: ["a"] },
           off: { command: "off", disabled: true },
         },
+        // A tool-scoped block applies to both targets at global scope, since
+        // they share the file; otherwise the last writer would win and
+        // `--check` would never pass.
+        copilot: { mcpServers: { vscodeOnly: { command: "vscode-mcp" } } },
       }),
     );
 
@@ -1566,6 +1570,7 @@ describe("E2E: mcp (global mode)", () => {
     expect(generated.mcpServers).toEqual({
       github: { type: "stdio", command: "gh-mcp", env: { TOKEN: "${GH_TOKEN}" }, tools: ["a"] },
       off: { type: "stdio", command: "off" },
+      vscodeOnly: { type: "stdio", command: "vscode-mcp" },
     });
     expect(JSON.parse(await readFileContent(join(homeDir, ".copilot", "settings.json")))).toEqual({
       disabledMcpServers: ["off"],
@@ -1594,6 +1599,7 @@ describe("E2E: mcp (global mode)", () => {
     expect(imported.mcpServers).toEqual({
       github: { command: "gh-mcp", env: { TOKEN: "${GH_TOKEN}" }, enabledTools: ["a"] },
       off: { command: "off", disabled: true },
+      vscodeOnly: { command: "vscode-mcp" },
     });
   });
 

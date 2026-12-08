@@ -977,6 +977,12 @@ type McpTargetResolution = {
  *   mode the five apply the `claudecode`, `codebuddy`, `commandcode` and
  *   `qoder` blocks in that fixed order (a later block wins per server on
  *   conflict); in global mode each reads its own block.
+ * - `copilot` and `copilotcli` share `~/.copilot/mcp-config.json` (and the
+ *   `disabledMcpServers` toggle in `~/.copilot/settings.json`) in GLOBAL mode
+ *   only (their project files differ: `.vscode/mcp.json` and
+ *   `.github/mcp.json`), so in global mode both apply the `copilot` and
+ *   `copilotcli` blocks in that fixed order (the CLI block wins per server on
+ *   conflict); in project mode each reads its own block.
  */
 function resolveMcpTarget({
   toolTarget,
@@ -1001,6 +1007,12 @@ function resolveMcpTarget({
         "qoder",
         "qodercn",
       ]),
+    };
+  }
+  if (global && (toolTarget === "copilot" || toolTarget === "copilotcli")) {
+    return {
+      blockKeys: ["copilot", "copilotcli"],
+      acceptedTargetNames: new Set(["copilot", "copilotcli"]),
     };
   }
   if (isQoder) {

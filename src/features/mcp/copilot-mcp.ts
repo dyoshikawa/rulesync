@@ -7,6 +7,7 @@ import { ToolFile } from "../../types/tool-file.js";
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
   sharedConfigFileKey,
@@ -81,6 +82,45 @@ function convertToCopilotFormat(mcpServers: McpServers): McpServers {
 }
 
 /**
+ * The global `~/.copilot/mcp-config.json` is replaced as a whole `mcpServers`
+ * map, the same way `copilotcli` writes it, so a server added by hand or with
+ * `copilot mcp add` that the canonical config does not declare is removed.
+ * Before this target had a global scope it never touched the file, so name
+ * those servers rather than drop them silently. A file that cannot be read as
+ * JSON is left to the writer, which reports it.
+ */
+async function warnAboutDroppedServers({
+  filePath,
+  generatedContent,
+  logger,
+}: {
+  filePath: string;
+  generatedContent: string;
+  logger?: Logger;
+}): Promise<void> {
+  if (!logger) return;
+  const existingContent = await readFileContentOrNull(filePath);
+  if (existingContent === null) return;
+  let existing: unknown;
+  try {
+    existing = JSON.parse(existingContent);
+  } catch {
+    return;
+  }
+  const existingServers = isPlainObject(existing) ? existing.mcpServers : undefined;
+  if (!isPlainObject(existingServers)) return;
+  const generated: unknown = JSON.parse(generatedContent);
+  const generatedServers = isPlainObject(generated) ? generated.mcpServers : undefined;
+  const kept = new Set(isPlainObject(generatedServers) ? Object.keys(generatedServers) : []);
+  const dropped = Object.keys(existingServers).filter((name) => !kept.has(name));
+  if (dropped.length === 0) return;
+  logger.warn(
+    `${filePath}: removing MCP server(s) not declared in .rulesync/mcp.jsonc: ${dropped.join(", ")}. ` +
+      `Add them to .rulesync/mcp.jsonc to keep them.`,
+  );
+}
+
+/**
  * - **Project scope**: `.vscode/mcp.json`, VS Code's editor-managed `servers`
  *   file.
  * - **Global scope**: `~/.copilot/mcp-config.json`, the portable user file the
@@ -138,6 +178,27 @@ export class CopilotMcp extends ToolMcp {
     return global ? [copilotCliSettingsPaths({ global: true })] : [];
   }
 
+  /** Wraps the `copilotcli` view of the shared global file as a `copilot` file. */
+  private static fromCopilotcliMcp({
+    outputRoot,
+    validate,
+    copilotcliMcp,
+  }: {
+    outputRoot: string;
+    validate: boolean;
+    copilotcliMcp: CopilotcliMcp;
+  }): CopilotMcp {
+    const paths = this.getSettablePaths({ global: true });
+    return new CopilotMcp({
+      outputRoot,
+      relativeDirPath: paths.relativeDirPath,
+      relativeFilePath: paths.relativeFilePath,
+      fileContent: copilotcliMcp.getFileContent(),
+      validate,
+      global: true,
+    });
+  }
+
   static async fromFile({
     outputRoot = process.cwd(),
     validate = true,
@@ -145,14 +206,10 @@ export class CopilotMcp extends ToolMcp {
   }: ToolMcpFromFileParams): Promise<CopilotMcp> {
     const paths = this.getSettablePaths({ global });
     if (global) {
-      const copilotcliMcp = await CopilotcliMcp.fromFile({ outputRoot, validate, global: true });
-      return new CopilotMcp({
+      return this.fromCopilotcliMcp({
         outputRoot,
-        relativeDirPath: paths.relativeDirPath,
-        relativeFilePath: paths.relativeFilePath,
-        fileContent: copilotcliMcp.getFileContent(),
         validate,
-        global: true,
+        copilotcliMcp: await CopilotcliMcp.fromFile({ outputRoot, validate, global: true }),
       });
     }
 
@@ -188,14 +245,12 @@ export class CopilotMcp extends ToolMcp {
         global: true,
         logger,
       });
-      return new CopilotMcp({
-        outputRoot,
-        relativeDirPath: paths.relativeDirPath,
-        relativeFilePath: paths.relativeFilePath,
-        fileContent: copilotcliMcp.getFileContent(),
-        validate,
-        global: true,
+      await warnAboutDroppedServers({
+        filePath: join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
+        generatedContent: copilotcliMcp.getFileContent(),
+        logger,
       });
+      return this.fromCopilotcliMcp({ outputRoot, validate, copilotcliMcp });
     }
 
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);

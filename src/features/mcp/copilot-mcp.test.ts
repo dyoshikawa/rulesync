@@ -740,6 +740,47 @@ describe("CopilotMcp", () => {
       });
     });
 
+    it("warns about servers in the existing file that the canonical config does not declare", async () => {
+      await ensureDir(join(testDir, ".copilot"));
+      await writeFileContent(
+        join(testDir, ".copilot", "mcp-config.json"),
+        JSON.stringify({
+          mcpServers: { handAdded: { command: "hand" }, kept: { command: "old" } },
+        }),
+      );
+      const logger = createMockLogger();
+
+      await CopilotMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcpOf({ kept: { command: "new" } }),
+        global: true,
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("not declared in .rulesync/mcp.jsonc: handAdded."),
+      );
+    });
+
+    it("does not warn when every existing server is still declared", async () => {
+      await ensureDir(join(testDir, ".copilot"));
+      await writeFileContent(
+        join(testDir, ".copilot", "mcp-config.json"),
+        JSON.stringify({ mcpServers: { kept: { command: "old" } } }),
+      );
+      const logger = createMockLogger();
+
+      await CopilotMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcpOf({ kept: { command: "new" } }),
+        global: true,
+        logger,
+      });
+
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("is never deletable at global scope", () => {
       const global = CopilotMcp.forDeletion({
         outputRoot: testDir,

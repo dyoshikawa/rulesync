@@ -1156,6 +1156,43 @@ describe("RulesyncMcp", () => {
       }
     });
 
+    it("should apply both copilot blocks at global scope only (shared ~/.copilot/mcp-config.json)", () => {
+      const instance = makeInstance({
+        mcpServers: {
+          shared: { command: "node" },
+          forCli: { command: "c", targets: ["copilotcli"] },
+        },
+        copilot: {
+          mcpServers: { vscodeExtra: { command: "uvx" }, both: { command: "vscode-wins" } },
+        },
+        copilotcli: { mcpServers: { both: { command: "cli-wins" } } },
+      });
+
+      // Both targets write the same global file, so both resolve to the same
+      // server set: copilot block first, copilotcli block second.
+      for (const toolTarget of ["copilot", "copilotcli"] as const) {
+        const servers = instance.forTarget({ toolTarget, global: true }).getMcpServers();
+        expect(Object.keys(servers).toSorted()).toEqual([
+          "both",
+          "forCli",
+          "shared",
+          "vscodeExtra",
+        ]);
+        expect(servers.both).toEqual({ command: "cli-wins" });
+      }
+
+      // Their project files differ, so each reads only its own block there.
+      expect(
+        Object.keys(instance.forTarget({ toolTarget: "copilot" }).getMcpServers()).toSorted(),
+      ).toEqual(["both", "shared", "vscodeExtra"]);
+      expect(instance.forTarget({ toolTarget: "copilot" }).getMcpServers().both).toEqual({
+        command: "vscode-wins",
+      });
+      expect(
+        Object.keys(instance.forTarget({ toolTarget: "copilotcli" }).getMcpServers()).toSorted(),
+      ).toEqual(["both", "forCli", "shared"]);
+    });
+
     it("should warn when a block is authored under an alias source name", () => {
       const logger = makeLogger();
       const instance = makeInstance({
