@@ -30,6 +30,9 @@ const AMP_MODEL_PATTERN = /^[^/\s]+\/\S+$/;
  */
 const RULESYNC_ONLY_KEYS = new Set(["toolName", "description", "extends"]);
 
+/** Keys never copied into the generated config, so a frontmatter key cannot touch prototypes. */
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 /** One delegated subagent of the generated plugin. */
 export type AmpPluginSubagent = {
   /** Name of the plugin tool the main agent calls to delegate work. */
@@ -37,7 +40,7 @@ export type AmpPluginSubagent = {
   /** Tool description shown to the main agent. */
   description: string;
   /** The `amp.createAgent` config. */
-  agent: Record<string, unknown> & { model: string; instructions: string };
+  agent: Record<string, unknown> & { model: string; instructions?: string };
 };
 
 type AmpSubagentParams = Omit<AiFileParams, "fileContent"> & { fileContent?: string };
@@ -52,9 +55,14 @@ function quote(value: string): string {
   return JSON.stringify(value);
 }
 
+type ToAmpPluginSubagentResult =
+  | { subagent: AmpPluginSubagent }
+  | { subagent: undefined; missingModel: boolean };
+
 /**
- * Map one rulesync subagent to a delegated Amp agent, or return `undefined`
- * (after a warning) when it cannot be expressed.
+ * Map one rulesync subagent to a delegated Amp agent. A subagent without a
+ * usable `amp.model` is reported back (`missingModel`) so the caller can
+ * warn once for all of them; other problems are warned about here.
  */
 function toAmpPluginSubagent({
   rulesyncSubagent,
@@ -62,17 +70,14 @@ function toAmpPluginSubagent({
 }: {
   rulesyncSubagent: RulesyncSubagent;
   logger?: Logger;
-}): AmpPluginSubagent | undefined {
+}): ToAmpPluginSubagentResult {
   const frontmatter = rulesyncSubagent.getFrontmatter();
   const section: Record<string, unknown> = { ...frontmatter.amp };
   const source = rulesyncSubagent.getRelativeFilePath();
 
   const model = section.model;
   if (typeof model !== "string" || !AMP_MODEL_PATTERN.test(model)) {
-    logger?.warn(
-      `Skipping subagent ${quote(source)} for amp: Amp agents require a model in provider/model form; set \`amp.model\` (for example "anthropic/claude-sonnet-4-6").`,
-    );
-    return undefined;
+    return { subagent: undefined, missingModel: true };
   }
 
   const toolName =
@@ -83,7 +88,7 @@ function toAmpPluginSubagent({
     logger?.warn(
       `Skipping subagent ${quote(source)} for amp: tool name ${quote(toolName)} must match ${AMP_TOOL_NAME_PATTERN.source}.`,
     );
-    return undefined;
+    return { subagent: undefined, missingModel: false };
   }
 
   if (section.extends !== undefined) {
@@ -94,11 +99,18 @@ function toAmpPluginSubagent({
 
   const agent: Record<string, unknown> = { name: frontmatter.name };
   for (const [key, value] of Object.entries(section)) {
-    if (!RULESYNC_ONLY_KEYS.has(key)) agent[key] = value;
+    if (!RULESYNC_ONLY_KEYS.has(key) && !UNSAFE_KEYS.has(key)) agent[key] = value;
   }
   agent.model = model;
-  agent.instructions =
+  // Amp runs the model with its own system prompt when `instructions` is
+  // omitted, which differs from an empty string, so an empty body omits it.
+  const instructions =
     typeof section.instructions === "string" ? section.instructions : rulesyncSubagent.getBody();
+  if (instructions.trim().length > 0) {
+    agent.instructions = instructions;
+  } else {
+    delete agent.instructions;
+  }
 
   const description =
     typeof section.description === "string"
@@ -106,9 +118,11 @@ function toAmpPluginSubagent({
       : (frontmatter.description ?? `Delegate a task to the ${frontmatter.name} subagent.`);
 
   return {
-    tool: toolName,
-    description,
-    agent: agent as AmpPluginSubagent["agent"],
+    subagent: {
+      tool: toolName,
+      description,
+      agent: agent as AmpPluginSubagent["agent"],
+    },
   };
 }
 
@@ -139,7 +153,7 @@ export function generateAmpSubagentsPluginCode(subagents: readonly AmpPluginSuba
     "      async execute(input, ctx) {",
     '        const request = typeof input.request === "string" ? input.request : "";',
     '        if (!request.trim()) return "Missing request.";',
-    "        const result = await agent.run(request, { parentThreadID: ctx.thread.id });",
+    "        const result = await agent.run(request, { parentThreadID: ctx.thread?.id });",
     "        return result.text;",
     "      },",
     "    });",
@@ -176,8 +190,10 @@ export class AmpSubagent extends ToolSubagent {
   /**
    * Aggregate every targeted rulesync subagent into the generated plugin.
    * Subagents Amp cannot run (no `provider/model`, an invalid tool name, or a
-   * tool name already taken) are skipped with a warning; when none is left no
-   * file is emitted, so orphan deletion removes a stale plugin.
+   * tool name already taken) are skipped with a warning; those without a model
+   * share one warning, since every subagent targeting all tools lacks one until
+   * it opts in. When none is left no file is emitted, so orphan deletion
+   * removes a stale plugin.
    */
   static fromRulesyncSubagents({
     outputRoot = process.cwd(),
@@ -193,9 +209,16 @@ export class AmpSubagent extends ToolSubagent {
     logger?: Logger;
   }): AmpSubagent[] {
     const byTool = new Map<string, AmpPluginSubagent>();
+    const withoutModel: string[] = [];
     for (const rulesyncSubagent of rulesyncSubagents) {
-      const subagent = toAmpPluginSubagent({ rulesyncSubagent, logger });
-      if (!subagent) continue;
+      const result = toAmpPluginSubagent({ rulesyncSubagent, logger });
+      const { subagent } = result;
+      if (!subagent) {
+        if ("missingModel" in result && result.missingModel) {
+          withoutModel.push(rulesyncSubagent.getRelativeFilePath());
+        }
+        continue;
+      }
       if (byTool.has(subagent.tool)) {
         logger?.warn(
           `Skipping subagent ${quote(rulesyncSubagent.getRelativeFilePath())} for amp: another subagent already uses the tool name ${quote(subagent.tool)}; set a distinct \`amp.toolName\`.`,
@@ -203,6 +226,11 @@ export class AmpSubagent extends ToolSubagent {
         continue;
       }
       byTool.set(subagent.tool, subagent);
+    }
+    if (withoutModel.length > 0) {
+      logger?.warn(
+        `Skipping ${withoutModel.length} subagent(s) for amp without \`amp.model\` (Amp agents require a provider/model such as "anthropic/claude-sonnet-4-6"): ${withoutModel.map(quote).join(", ")}.`,
+      );
     }
     if (byTool.size === 0) return [];
 

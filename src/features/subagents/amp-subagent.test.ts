@@ -111,7 +111,7 @@ describe("AmpSubagent", () => {
       expect(content).toContain('import type { PluginAPI } from "@ampcode/plugin";');
       expect(content).toContain("amp.createAgent(");
       expect(content).toContain("amp.registerTool({");
-      expect(content).toContain("parentThreadID: ctx.thread.id");
+      expect(content).toContain("parentThreadID: ctx.thread?.id");
       expect(parseSubagents(content)).toEqual([
         {
           tool: "planner_subagent",
@@ -176,8 +176,11 @@ describe("AmpSubagent", () => {
       });
 
       expect(subagents).toEqual([]);
-      expect(logger.warn).toHaveBeenCalledTimes(2);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("`amp.model`"));
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Skipping 2 subagent(s) for amp without `amp.model`"),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"reviewer.md"'));
     });
 
     it("skips an invalid tool name and a duplicate tool name with a warning", () => {
@@ -239,6 +242,21 @@ describe("AmpSubagent", () => {
 
       const [entry] = parseSubagents(subagent?.getFileContent() ?? "");
       expect(entry?.agent.instructions).toBe('"; process.exit(1); //\n`${x}`');
+    });
+
+    it("omits instructions for an empty body and ignores prototype keys", () => {
+      const [subagent] = AmpSubagent.fromRulesyncSubagents({
+        rulesyncSubagents: [
+          makeRulesyncSubagent({
+            testDir,
+            frontmatter: { name: "a", amp: { model: "openai/gpt-5.5", constructor: "x" } },
+            body: "  \n",
+          }),
+        ],
+      });
+
+      const [entry] = parseSubagents(subagent?.getFileContent() ?? "");
+      expect(entry?.agent).toEqual({ name: "a", model: "openai/gpt-5.5" });
     });
 
     it("writes to the global plugin directory in global mode", () => {

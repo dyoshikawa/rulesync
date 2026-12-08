@@ -2082,7 +2082,11 @@ const DIR_FEATURE_PATH_RESOLVERS: ReadonlyArray<{
   {
     feature: "subagents",
     resolve: (target) =>
-      SubagentsProcessor.getToolTargets({ global: false, includeSimulated: false }).includes(target)
+      SubagentsProcessor.getToolTargets({
+        global: false,
+        includeSimulated: false,
+        importOnly: true,
+      }).includes(target)
         ? SubagentsProcessor.getFactory(target)?.class.getSettablePaths({ global: false })
             .relativeDirPath
         : undefined,
