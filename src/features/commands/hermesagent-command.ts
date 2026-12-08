@@ -342,7 +342,10 @@ export class HermesagentCommand extends ToolCommand {
         global,
       }),
     ];
-    if (forDeletion) return pluginFiles;
+    // Project scope has no `config.yaml` of its own: the project plugin is
+    // enabled in the resolved Hermes profile by the shared project-plugin
+    // activation step, as the subagents and ignore plugins are.
+    if (forDeletion || !global) return pluginFiles;
     return [
       ...pluginFiles,
       new HermesagentCommandAuxiliaryFile({
@@ -390,6 +393,10 @@ export class HermesagentCommand extends ToolCommand {
     existingFiles,
     removedPaths,
   }: ToolCommandAfterOrphanSweepParams): Promise<ToolCommandAfterOrphanSweepResult> {
+    // The project plugin's switch lives in the shared profile config, which
+    // other projects may still rely on, so a project sweep leaves it alone
+    // (removing the plugin files is enough for Hermes to stop loading it).
+    if (!global) return { paths: [], keyOperations: [] };
     const ownershipPath = join(
       outputRoot,
       getHermesagentRelativeFilePath({
@@ -437,6 +444,14 @@ export class HermesagentCommand extends ToolCommand {
     });
     if (nextContent === currentContent) return unchanged;
 
+    // Project commands plugins are enabled under the same name in this file,
+    // so turning the switch off stops them too until a project generate
+    // re-enables it. Say so rather than letting project commands vanish.
+    logger.warn(
+      `Disabling the Hermes rulesync-commands plugin in ${relativeConfigPath}. Project ` +
+        "commands plugins share this switch and stop loading until you run " +
+        "`rulesync generate` in those projects again.",
+    );
     await warnIfWriteFollowsLink({ logger, rootPath: outputRoot, targetPath: configPath });
     if (dryRun) {
       logger.info(`[DRY RUN] Would write: ${configPath}`);

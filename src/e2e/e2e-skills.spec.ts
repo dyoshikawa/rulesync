@@ -139,6 +139,10 @@ const skillsGenerateTargets = [
     outputPath: join(".goose", "skills", "test-skill", "SKILL.md"),
   },
   {
+    target: "hermesagent",
+    outputPath: join(".hermes", "skills", "test-skill", "SKILL.md"),
+  },
+  {
     target: "qwencode",
     outputPath: join(".qwen", "skills", "test-skill", "SKILL.md"),
   },
@@ -620,6 +624,7 @@ describe("E2E: skills (import)", () => {
     { target: "codexcli", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
     { target: "lettacode", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
     { target: "gitlabduo", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
+    { target: "hermesagent", sourcePath: join(".hermes", "skills", "test-skill", "SKILL.md") },
     // GitLab Duo also reads the project-root `skills/`, imported but never written.
     { target: "gitlabduo", sourcePath: join("skills", "test-skill", "SKILL.md") },
     { target: "copilot", sourcePath: join(".github", "skills", "test-skill", "SKILL.md") },
@@ -1486,7 +1491,7 @@ const skillsGlobalTargets = [
     outputPath: join(".vibe", "skills", "test-skill", "SKILL.md"),
   },
   {
-    // Hermes Agent reads skills from ~/.hermes/skills/ (global only).
+    // Hermes Agent reads user skills from the profile's skills/ directory.
     target: "hermesagent",
     outputPath: join(getHermesagentGlobalDir(), "skills", "test-skill", "SKILL.md"),
   },

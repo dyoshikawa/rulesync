@@ -20,7 +20,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | GitHub Copilot CLI        | copilotcli         | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
 | Crush                     | crush              | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |          |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
 | Goose                     | goose              | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |   🌏   |
-| Hermes Agent              | hermesagent        |  ✅   |   ✅   |  🌏 🔧   |        |    🌏    |   ✅ 🌏   |   🌏   |  🌏   |     🌏      |   ✅   |
+| Hermes Agent              | hermesagent        |  ✅   |   ✅   |  🌏 🔧   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |     🌏      |   ✅   |
 | jcode                     | jcode              | ✅ 🌏 |        |  ✅ 🌏   |        |          |           | ✅ 🌏  |  🌏   |             |        |
 | Maki                      | maki               | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  |       |    ✅ 🌏    |        |
 | Grok Build                | grokbuild          | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
@@ -97,8 +97,8 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 
 The `hermesagent` target is validated against Hermes Agent v0.23.4 (release
 `v0.23.4`). The supported contract covers project rules, ignore patterns,
-subagents, and checks, plus global MCP servers, commands, subagents, skills,
-hooks, and permissions. Generation, `--check`, and import round-trips are
+commands, subagents, skills, and checks, plus global MCP servers, commands,
+subagents, skills, hooks, and permissions. Generation, `--check`, and import round-trips are
 covered for both advertised scopes.
 
 Rulesync honors Hermes profiles through `HERMES_HOME`. When it is set, its value
@@ -122,8 +122,28 @@ too, rather than to `%LOCALAPPDATA%\hermes`.
 Project plugins are registered by adding their names to
 `$HERMES_HOME/config.yaml`, but Rulesync does not persist Hermes's global
 project-plugin trust gate. Run Hermes from a trusted project root with
-`HERMES_ENABLE_PROJECT_PLUGINS=true` for an explicit, session-scoped opt-in. A
-future Hermes release that changes its loaders, schemas, or plugin API requires
+`HERMES_ENABLE_PROJECT_PLUGINS=true` for an explicit, session-scoped opt-in.
+Hermes resolves a plugin name collision in favor of the project copy, so in a
+project that has its own generated `rulesync-commands` or `rulesync-subagents`
+plugin, those project plugins replace the global ones of the same name.
+
+Project skills are written to `.hermes/skills/<name>/SKILL.md`, the
+Hermes-native project skill root (Hermes v0.20.3 and later). Hermes loads them
+only after you trust the repository with `hermes skills trust`, which records
+the decision in `skills.trusted_project_dirs` of your profile's `config.yaml`;
+Rulesync never writes that trust decision for you. Until then Hermes reports the
+skills as found but not loaded.
+
+Rules are written to the project-root `.hermes.md`. Hermes loads only one
+project context type per session, and `.hermes.md` has the highest priority, so
+it replaces any `AGENTS.override.md`, `AGENTS.md` (including the merged
+git-root-to-working-directory `AGENTS.md` chain), `CLAUDE.md`, or `.cursorrules`
+in the repository, for the main agent and for delegated subagents. Non-root
+Rulesync rules are folded into that single file. If you rely on an `AGENTS.md`
+chain for Hermes, leave `hermesagent` out of the `rules` feature (for example,
+generate rules with the `agentsmd` target instead).
+
+A future Hermes release that changes its loaders, schemas, or plugin API requires
 a new compatibility validation.
 
 ## AugmentCode (Auggie 1.x) compatibility

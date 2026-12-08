@@ -75,6 +75,9 @@ const commandsGenerateTargets = [
   { target: "goose", outputPath: join(".goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".agents", "commands", "review-pr.md") },
   { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
+  // Hermes project commands ride a project plugin that resolves its specs
+  // relative to its own installation, like the subagents plugin.
+  { target: "hermesagent", outputPath: join(".hermes", "rulesync", "commands", "review-pr.json") },
   { target: "qwencode", outputPath: join(".qwen", "commands", "review-pr.md") },
   { target: "lettacode", outputPath: join(".commands", "review-pr.md") },
   { target: "reasonix", outputPath: join(".reasonix", "commands", "review-pr.md") },
@@ -172,10 +175,24 @@ Check the PR diff and provide feedback.
         commandContent,
       );
 
-      await runGenerate({ target, features: "commands" });
+      // Project generation can still enable a project plugin in the user's
+      // tool profile (Hermes Agent), so keep the home directory in the sandbox.
+      const homeDir = join(testDir, "home");
+      await runGenerate({ target, features: "commands", env: { HOME_DIR: homeDir } });
 
       const generatedContent = await readFileContent(join(testDir, outputPath));
       expect(generatedContent).toContain("Check the PR diff and provide feedback.");
+
+      if (target === "hermesagent") {
+        expect(
+          await readFileContent(join(homeDir, getHermesagentGlobalDir(), "config.yaml")),
+        ).toContain("rulesync-commands");
+        expect(
+          await readFileContent(
+            join(testDir, ".hermes", "plugins", "rulesync-commands", "__init__.py"),
+          ),
+        ).toContain('Path(__file__).resolve().parents[2] / "rulesync" / "commands"');
+      }
     },
   );
 
@@ -505,6 +522,26 @@ Skill body.
 
 describe("E2E: commands (import)", () => {
   const { getTestDir } = useTestDirectory();
+
+  it("should import Hermes project command specs into the RuleSync source directory", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, ".hermes", "rulesync", "commands", "review-pr.json"),
+      JSON.stringify({
+        slug: "review-pr",
+        description: "Review a pull request",
+        prompt: "Check the PR diff and provide feedback.",
+      }),
+    );
+
+    await runImport({ target: "hermesagent", features: "commands" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+    );
+    expect(importedContent).toContain("Review a pull request");
+    expect(importedContent).toContain("Check the PR diff and provide feedback.");
+  });
 
   it.each([
     { target: "claudecode", sourcePath: join(".claude", "commands", "review-pr.md") },

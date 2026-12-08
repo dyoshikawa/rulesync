@@ -322,6 +322,7 @@ describe("registry derivation", () => {
       "copilotcli::hooks::**/.copilot/hooks/",
       "hermesagent::ignore::**/.hermes/plugins/rulesync-ignore/",
       "hermesagent::checks::**/.hermes/plugins/rulesync-checks/",
+      "hermesagent::commands::**/.hermes/plugins/rulesync-commands/",
     ]);
     const unjustified = HAND_MAINTAINED_GITIGNORE_ENTRIES.filter((tag) => {
       const targets = Array.isArray(tag.target) ? tag.target : [tag.target];
