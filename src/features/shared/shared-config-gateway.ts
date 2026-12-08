@@ -1669,8 +1669,8 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   },
   // Grok Build CLI config: mcp owns `mcp_servers` and the global-only
   // `disabled_mcp_tools`; permissions owns the
-  // fine-grained `permission` allow/ask/deny arrays and the coarse `ui`
-  // fallback. Both are recomputed from the existing file (unmanaged entries
+  // fine-grained `permission` allow/ask/deny arrays, the coarse `ui`
+  // fallback and the global-only `toolset` domain lists. They are recomputed from the existing file (unmanaged entries
   // preserved) before being applied.
   [GROKBUILD_CONFIG_SHARED_FILE_KEY]: {
     format: "toml",
@@ -1678,7 +1678,9 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       // `disabled_mcp_tools` is recomputed per server: entries for servers
       // Rulesync does not declare (e.g. written by Grok's `/mcps` UI) survive.
       mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp_servers", "disabled_mcp_tools"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["permission", "ui"] },
+      // `ui` and `toolset` are recomputed from the existing file, so only
+      // `[ui] permission_mode` and the `[toolset]` domain lists change.
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["permission", "ui", "toolset"] },
     },
   },
   // Mistral Vibe config: mcp
