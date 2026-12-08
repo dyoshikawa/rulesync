@@ -72,6 +72,7 @@ const permissionsGenerateTargets = [
   "rovodev",
   "roo",
   "zoocode",
+  "zcode",
   "deepcode",
   "maki",
 ] as const;
@@ -103,6 +104,7 @@ const permissionsGlobalTargets = [
   "warpcli",
   "deepagents",
   "gitlabduo",
+  "zcode",
   "zed",
   "amp",
   "vibe",
@@ -1438,6 +1440,38 @@ web_search_request = true
     expect(content.permissions.allowed_tools).toEqual(["bash", "view"]);
     expect(content.options.disabled_tools).toEqual(["fetch"]);
     expect(content.options.debug).toBe(true);
+  });
+
+  it("should generate zcode permissions into .zcode/config.json tool lists", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          permission: {
+            read: { "*": "allow" },
+            webfetch: { "*": "deny" },
+          },
+          zcode: { mode: "edit" },
+        },
+        null,
+        2,
+      ),
+    );
+    // The MCP servers in the shared config file must survive.
+    await writeFileContent(
+      join(testDir, ".zcode", "config.json"),
+      JSON.stringify({ mcp: { servers: { a: { type: "stdio", command: "x" } } } }, null, 2),
+    );
+
+    await runGenerate({ target: "zcode", features: "permissions" });
+
+    const content = JSON.parse(await readFileContent(join(testDir, ".zcode", "config.json")));
+    expect(content).toEqual({
+      mcp: { servers: { a: { type: "stdio", command: "x" } } },
+      permission: { mode: "edit", allowedTools: ["Read"], disallowedTools: ["WebFetch"] },
+    });
   });
 
   it("should generate crush bash pattern rules into crush.json command lists", async () => {
@@ -4019,6 +4053,28 @@ describe("E2E: permissions (global mode)", () => {
     );
     expect(generated.permissions.allowed_tools).toEqual(["view"]);
     expect(generated.options.disabled_tools).toEqual(["fetch"]);
+  });
+
+  it("should generate zcode permissions in home directory with --global", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ permission: { bash: { "*": "deny" } } }, null, 2),
+    );
+
+    await runGenerate({
+      target: "zcode",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const generated = JSON.parse(
+      await readFileContent(join(homeDir, ".zcode", "cli", "config.json")),
+    );
+    expect(generated).toEqual({ permission: { disallowedTools: ["Bash", "js"] } });
   });
 
   it("should generate pool permissions in home directory with --global", async () => {

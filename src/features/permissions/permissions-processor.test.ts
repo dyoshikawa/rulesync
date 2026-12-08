@@ -116,6 +116,7 @@ describe("PermissionsProcessor", () => {
         "tabnine",
         "takt",
         "vibe",
+        "zcode",
         "zoocode",
         "deepcode",
       ]);
@@ -167,6 +168,7 @@ describe("PermissionsProcessor", () => {
         "vibe",
         "warp",
         "warpcli",
+        "zcode",
         "zed",
         "trae",
         "deepcode",
@@ -214,6 +216,7 @@ describe("PermissionsProcessor", () => {
         "tabnine",
         "takt",
         "vibe",
+        "zcode",
         "zoocode",
         "deepcode",
       ]);

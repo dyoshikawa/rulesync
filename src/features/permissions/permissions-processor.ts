@@ -70,6 +70,7 @@ import { TraePermissions } from "./trae-permissions.js";
 import { VibePermissions } from "./vibe-permissions.js";
 import { WarpPermissions } from "./warp-permissions.js";
 import { WarpcliPermissions } from "./warpcli-permissions.js";
+import { ZcodePermissions } from "./zcode-permissions.js";
 import { ZedPermissions } from "./zed-permissions.js";
 import { ZoocodePermissions } from "./zoocode-permissions.js";
 
@@ -701,6 +702,21 @@ export const toolPermissionsFactories = new Map<
         // resolved in WarpcliPermissions.getSettablePaths.
         // https://docs.warp.dev/agents/cli/permissions-and-profiles/
         supportsProject: false,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
+    "zcode",
+    {
+      class: ZcodePermissions,
+      meta: {
+        // ZCode reads a `permission` block (`allowedTools`, `disallowedTools`,
+        // `mode`, ...) from `<project>/.zcode/config.json` and
+        // `~/.zcode/cli/config.json`, merged key by key with no trust step.
+        // Undocumented; taken from the shipped runtime's config schema and
+        // PermissionService (v3.14.3 through v4.2.0).
+        supportsProject: true,
         supportsGlobal: true,
       },
     },

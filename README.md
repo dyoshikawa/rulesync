@@ -159,7 +159,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | oh-my-pi                  |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |
 | Gajae-Code                |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
 | Zed                       |  ✅   |   ✅   | ✅  |        |    ✅    |           |   ✅   |       |     ✅      |        |
-| ZCode (Z.ai)              |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
+| ZCode (Z.ai)              |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |
 | ZCode plugin              |       |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
 | Zero                      |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |
 | Pool (Poolside)           |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |

@@ -289,10 +289,12 @@ describe("shared-file write derivation", () => {
         ".zcode/cli/config.json": [
           "hooks",
           "mcp",
+          "permissions",
         ],
         ".zcode/config.json": [
           "hooks",
           "mcp",
+          "permissions",
         ],
         ".zed/settings.json": [
           "ignore",
