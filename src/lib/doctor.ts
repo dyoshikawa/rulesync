@@ -35,6 +35,7 @@ import { stripControlCharacters } from "../utils/control-characters.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
+import { checkEnforcementConversionWarnings } from "./doctor-conversion-warnings.js";
 import { checkSubagentSkillReferences } from "./doctor-subagent-skills.js";
 import {
   ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
@@ -990,8 +991,9 @@ function reportDiagnostics({
 
 /**
  * `rulesync doctor` — read-only diagnostics for the configuration files (and,
- * for Codex CLI, the size of the `AGENTS.md` files on disk, and the skills
- * subagents reference).
+ * for Codex CLI, the size of the `AGENTS.md` files on disk, the skills
+ * subagents reference, and the hooks and permissions a target's conversion
+ * drops or weakens).
  * Never writes; exits non-zero when errors (or, with --strict, warnings) are
  * found.
  */
@@ -1062,6 +1064,7 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
   if (config !== undefined) {
     diagnostics.push(...(await checkCodexcliInstructionBudget({ config, toDisplayPath })));
     diagnostics.push(...(await checkSubagentSkillReferences({ config, toDisplayPath })));
+    diagnostics.push(...(await checkEnforcementConversionWarnings({ config, toDisplayPath })));
   }
 
   diagnostics.sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
