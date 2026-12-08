@@ -189,6 +189,52 @@ describe("E2E: generate --json mutation plan", () => {
     expect(settled.data?.plan).toEqual({ version: 2, operations: [] });
   });
 
+  it("should delete a shared config file once Rulesync took its last content out of it", async () => {
+    const testDir = getTestDir();
+    const configPath = join(testDir, ".codex", "config.toml");
+    const mcpSourcePath = join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH);
+    const run = (extraArgs: string[]) =>
+      runGenerateJson(extraArgs, { target: "codexcli", feature: "mcp" });
+
+    await writeFileContent(
+      mcpSourcePath,
+      JSON.stringify({ mcpServers: { foo: { type: "stdio", command: "foo" } } }),
+    );
+    expect((await run([])).success).toBe(true);
+    expect(await fileExists(configPath)).toBe(true);
+
+    await writeFileContent(mcpSourcePath, JSON.stringify({ mcpServers: {} }));
+    const expectedPlan = {
+      version: 2,
+      operations: [
+        {
+          action: "delete",
+          kind: "key",
+          feature: "mcp",
+          path: ".codex/config.toml",
+          key: "mcp_servers",
+        },
+        { action: "delete", kind: "file", feature: "mcp", path: ".codex/config.toml" },
+      ],
+    };
+
+    const preview = await run(["--dry-run"]);
+    expect(preview.data?.plan).toEqual(expectedPlan);
+    expect((await run(["--dry-run"])).data?.plan).toEqual(expectedPlan);
+    expect((await run(["--check"])).error?.details?.plan).toEqual(expectedPlan);
+    expect(await fileExists(configPath)).toBe(true);
+
+    const apply = await run([]);
+    expect(apply.success).toBe(true);
+    expect(apply.data?.plan).toEqual(expectedPlan);
+    // Nothing but the retracted key was in it, so the file goes too.
+    expect(await fileExists(configPath)).toBe(false);
+
+    const settled = await run(["--check"]);
+    expect(settled.success).toBe(true);
+    expect(settled.data?.plan).toEqual({ version: 2, operations: [] });
+  });
+
   it("should report retracting the Qwen Code mcpServers key as a key deletion", async () => {
     const testDir = getTestDir();
     const settingsPath = join(testDir, ".qwen", "settings.json");

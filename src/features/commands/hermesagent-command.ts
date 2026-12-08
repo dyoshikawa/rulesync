@@ -31,6 +31,7 @@ import {
   getHermesagentRulesyncOutputRoot,
   getHermesagentSharedConfigWritePaths,
 } from "../../utils/hermesagent.js";
+import { getPreviewWrite, recordPreviewWrite } from "../../utils/preview-write-overlay.js";
 import {
   getHermesPluginDisabledConfigContent,
   getHermesPluginEnabledConfigContent,
@@ -424,7 +425,11 @@ export class HermesagentCommand extends ToolCommand {
     ) {
       return unchanged;
     }
-    const currentContent = await readFileContentOrNull(configPath);
+    // A preview starts from what the run's writes would have left — the
+    // subagents plugin enabled in the same file, say — as the real sweep does.
+    const previewed = dryRun ? getPreviewWrite(configPath) : undefined;
+    const currentContent =
+      previewed !== undefined ? previewed : await readFileContentOrNull(configPath);
     if (currentContent === null) return unchanged;
     const nextContent = getDisabledHermesCommandsPluginConfigContent({
       currentContent,
@@ -435,6 +440,7 @@ export class HermesagentCommand extends ToolCommand {
     await warnIfWriteFollowsLink({ logger, rootPath: outputRoot, targetPath: configPath });
     if (dryRun) {
       logger.info(`[DRY RUN] Would write: ${configPath}`);
+      recordPreviewWrite({ filePath: configPath, content: nextContent });
     } else {
       await writeFileContent(configPath, nextContent);
     }

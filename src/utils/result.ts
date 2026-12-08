@@ -1,4 +1,4 @@
-import type { KeyOperation } from "../lib/orphan-sweep.js";
+import type { DeletedPath, KeyOperation } from "../lib/orphan-sweep.js";
 
 /**
  * Result of writing AI files, including both count and file paths
@@ -11,6 +11,14 @@ export type WriteResult = {
    * remove; absent when no write touched such a key.
    */
   keyOperations?: KeyOperation[];
+  /**
+   * Files removed instead of written (or, under `--dry-run`/`--check`, that
+   * would be): a file whose presence alone changes the tool's behavior left
+   * with an empty payload, or a shared config file Rulesync took its last
+   * content out of. Not counted in `count` or listed in `paths`, which are
+   * writes; absent when nothing was removed.
+   */
+  deletedPaths?: DeletedPath[];
 };
 
 /**

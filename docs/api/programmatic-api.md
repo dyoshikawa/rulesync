@@ -67,8 +67,12 @@ Generates configuration files for the specified targets and features.
 With `delete: true`, the result's `deletedPathsByFeature` lists what the orphan
 sweep deleted — or, with `dryRun` or `check`, would delete — per feature, as
 `{ path, kind }` entries (`kind` is `"file"` or `"directory"`, `path` is
-relative to the output root and sorted). A feature that deleted nothing is
-absent. `keyOperationsByFeature` lists, the same way but regardless of
+relative to the output root and sorted). It also lists, with or without
+`delete`, the files a write removed instead of writing them: a shared
+configuration file Rulesync took its last content out of, and a file whose
+presence alone changes the tool's behavior left with an empty payload. Those
+removals are not counted in the `*Count`/`*Paths` fields, which list writes.
+A feature that deleted nothing is absent. `keyOperationsByFeature` lists, the same way but regardless of
 `delete`, the top-level keys
 Rulesync owns outright in a shared configuration file (`.codex/config.toml`,
 `.claude/settings.json`, …) that a write added or changed (`action: "write"`)
