@@ -66,7 +66,7 @@ export function describeAfterOrphanSweepWrite({
       fileKey: path,
       existingContent,
       newContent,
-    }).map(({ action, key }) => ({ action, path, key })),
+    }).map(({ action, key, keyPath }) => ({ action, path, key, keyPath })),
   };
 }
 

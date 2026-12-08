@@ -395,7 +395,9 @@ describe("HermesagentCommand", () => {
     // with the `plugins` key it changes — identically in a dry run.
     const expectedSweepWrites = {
       paths: ["config.yaml"],
-      keyOperations: [{ action: "write", path: "config.yaml", key: "plugins" }],
+      keyOperations: [
+        { action: "write", path: "config.yaml", key: "plugins", keyPath: ["plugins"] },
+      ],
     };
 
     it("disables the commands plugin once its ownership marker is swept", async () => {

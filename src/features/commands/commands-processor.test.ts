@@ -2048,7 +2048,12 @@ describe("CommandsProcessor Goose slash-command retraction", () => {
     expect(processor.getSweepWrites()).toEqual({
       paths: [".config/goose/config.yaml"],
       keyOperations: [
-        { action: "write", path: ".config/goose/config.yaml", key: "slash_commands" },
+        {
+          action: "write",
+          path: ".config/goose/config.yaml",
+          key: "slash_commands",
+          keyPath: ["slash_commands"],
+        },
       ],
     });
   });
@@ -2070,7 +2075,12 @@ describe("CommandsProcessor Goose slash-command retraction", () => {
     expect(processor.getSweepWrites()).toEqual({
       paths: [".config/goose/config.yaml"],
       keyOperations: [
-        { action: "write", path: ".config/goose/config.yaml", key: "slash_commands" },
+        {
+          action: "write",
+          path: ".config/goose/config.yaml",
+          key: "slash_commands",
+          keyPath: ["slash_commands"],
+        },
       ],
     });
   });

@@ -8,11 +8,18 @@ import type { Logger } from "../utils/logger.js";
 export type DeletedPath = { path: string; kind: "file" | "directory" };
 
 /**
- * A top-level key a write of a shared config file adds, changes or removes,
- * among the keys Rulesync owns outright there; `path` is relative to the
- * output root like {@link DeletedPath.path}.
+ * A key a write of a shared config file adds, changes or removes: a top-level
+ * key Rulesync owns outright there, or a key below the top level of one it
+ * merges into. `keyPath` names it as segments from the document root, and
+ * `key` is its first segment; `path` is relative to the output root like
+ * {@link DeletedPath.path}.
  */
-export type KeyOperation = { action: "write" | "delete"; path: string; key: string };
+export type KeyOperation = {
+  action: "write" | "delete";
+  path: string;
+  key: string;
+  keyPath: readonly string[];
+};
 
 /**
  * What a deferred sweep wrote rather than deleted (or would, under
@@ -151,7 +158,7 @@ export type OrphanSweepPlan = {
   recordDeletedPaths(deleted: readonly DeletedPath[]): void;
   /**
    * The recorded key operations, keyed by feature and sorted within each by
-   * path and then key, so two previews of the same tree list them identically.
+   * path and then key path, so two previews of the same tree list them identically.
    */
   getKeyOperationsByFeature(): ReadonlyMap<string, readonly KeyOperation[]>;
 };
@@ -331,8 +338,11 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
     getKeyOperationsByFeature() {
       return new Map(
         [...keyOperationsByFeature].map(([feature, operations]) => {
-          // Keyed path-first so the sort below orders by path, then key.
-          const unique = new Map(operations.map((op) => [`${op.path}\0${op.key}`, op] as const));
+          // Keyed path-first so the sort below orders by path, then key path
+          // segment by segment (a key sorts before the keys below it).
+          const unique = new Map(
+            operations.map((op) => [[op.path, ...op.keyPath].join("\0"), op] as const),
+          );
           return [feature, [...unique.keys()].toSorted().map((key) => unique.get(key)!)];
         }),
       );

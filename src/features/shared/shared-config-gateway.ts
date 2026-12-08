@@ -2015,17 +2015,24 @@ export function applySharedConfigPatch({
 
 type SharedConfigKeyOperation = {
   action: "write" | "delete";
+  /** The top-level key the operation falls under: `keyPath[0]`. */
   key: string;
+  /**
+   * The key the operation adds, changes or removes, as segments from the
+   * document root: `[key]` for a whole top-level key, longer for a key Rulesync
+   * merges into below the top level.
+   */
+  keyPath: string[];
 };
 
 /**
  * The top-level keys a feature owns outright in a declared shared file: every
  * `replace-owned-keys` key and every `deep-merge` `replaceKeys` entry. A
  * `deep-merge` or `custom` policy otherwise shares its keys with the user at
- * entry depth, so those keys are not listed.
+ * entry depth, so those keys are compared below the top level instead.
  */
-function whollyOwnedKeys(declaration: SharedConfigFileDeclaration): string[] {
-  return uniq(
+function whollyOwnedKeys(declaration: SharedConfigFileDeclaration): Set<string> {
+  return new Set(
     Object.values(declaration.features).flatMap((policy) => {
       if (policy.kind === "replace-owned-keys") return policy.ownedKeys;
       if (policy.kind === "deep-merge") return policy.replaceKeys ?? [];
@@ -2035,12 +2042,79 @@ function whollyOwnedKeys(declaration: SharedConfigFileDeclaration): string[] {
 }
 
 /**
- * What a write of a gateway-managed shared file does to the top-level keys
- * Rulesync owns outright there (see {@link whollyOwnedKeys}), sorted by key:
- * `write` for a key the new content adds or changes, `delete` for one it
- * removes. Returns an empty list for an undeclared file, and for content
- * either side of which cannot be read as a document — the file-level write
- * still describes that case.
+ * Compare one value of the document before and after a write. Two plain
+ * objects are compared key by key, sorted, so the change is reported at the
+ * deepest key it touches; anything else (arrays, scalars, or a value that
+ * changed type) is compared whole.
+ */
+function diffSharedConfigValue({
+  keyPath,
+  before,
+  after,
+  operations,
+  whole = false,
+}: {
+  keyPath: string[];
+  before: { present: boolean; value: unknown };
+  after: { present: boolean; value: unknown };
+  operations: SharedConfigKeyOperation[];
+  /** Compare the value whole even when both sides are objects. */
+  whole?: boolean;
+}): void {
+  const key = keyPath[0] ?? "";
+  if (!after.present) {
+    if (before.present) operations.push({ action: "delete", key, keyPath });
+    return;
+  }
+  if (!before.present) {
+    operations.push({ action: "write", key, keyPath });
+    return;
+  }
+  if (!whole && isPlainObject(before.value) && isPlainObject(after.value)) {
+    diffSharedConfigObject({ keyPath, before: before.value, after: after.value, operations });
+    return;
+  }
+  if (!isDeepStrictEqual(before.value, after.value)) {
+    operations.push({ action: "write", key, keyPath });
+  }
+}
+
+function diffSharedConfigObject({
+  keyPath,
+  before,
+  after,
+  operations,
+  wholeKeys,
+}: {
+  keyPath: string[];
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  operations: SharedConfigKeyOperation[];
+  /** Keys of this object compared whole even when both sides are objects. */
+  wholeKeys?: ReadonlySet<string>;
+}): void {
+  for (const key of uniq([...Object.keys(before), ...Object.keys(after)]).toSorted()) {
+    diffSharedConfigValue({
+      keyPath: [...keyPath, key],
+      before: { present: Object.hasOwn(before, key), value: before[key] },
+      after: { present: Object.hasOwn(after, key), value: after[key] },
+      operations,
+      whole: wholeKeys?.has(key) ?? false,
+    });
+  }
+}
+
+/**
+ * What a write of a gateway-managed shared file does to its keys, sorted by
+ * key path: `write` for a key the new content adds or changes, `delete` for
+ * one it removes. A top-level key Rulesync owns outright there (see
+ * {@link whollyOwnedKeys}) is reported whole. Every other key is one the
+ * write merges into, leaving the user's entries as they are, so whatever
+ * differs there is Rulesync's change, and it is reported at the deepest key it
+ * touches: a removed `permissions.deny` of `.claude/settings.json` is a
+ * `delete` of `["permissions", "deny"]`. Returns an empty list for an
+ * undeclared file, and for content either side of which cannot be read as a
+ * document — the file-level write still describes that case.
  */
 export function diffSharedConfigOwnedKeys({
   fileKey,
@@ -2066,15 +2140,13 @@ export function diffSharedConfigOwnedKeys({
   }
 
   const operations: SharedConfigKeyOperation[] = [];
-  for (const key of whollyOwnedKeys(declaration).toSorted()) {
-    const inBefore = Object.hasOwn(before, key);
-    const inAfter = Object.hasOwn(after, key);
-    if (inAfter && (!inBefore || !isDeepStrictEqual(before[key], after[key]))) {
-      operations.push({ action: "write", key });
-    } else if (inBefore && !inAfter) {
-      operations.push({ action: "delete", key });
-    }
-  }
+  diffSharedConfigObject({
+    keyPath: [],
+    before,
+    after,
+    operations,
+    wholeKeys: whollyOwnedKeys(declaration),
+  });
   return operations;
 }
 

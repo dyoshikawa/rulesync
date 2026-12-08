@@ -113,12 +113,12 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     }): void => {
       // Computed from the same two contents in a dry run and a real one, so a
       // preview reports exactly the key operations the run it previews makes.
-      for (const { action, key } of diffSharedConfigOwnedKeys({
+      for (const { action, key, keyPath } of diffSharedConfigOwnedKeys({
         fileKey: relativePath,
         existingContent,
         newContent,
       })) {
-        keyOperations.push({ action, path: relativePath, key });
+        keyOperations.push({ action, path: relativePath, key, keyPath });
       }
     };
     for (const aiFile of aiFiles) {
