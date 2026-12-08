@@ -3029,6 +3029,7 @@ Content that would fail parsing`;
         "zoocode",
         "tabnine",
         "takt",
+        "trae",
         "vibe",
         "warp",
         "xum",
@@ -3113,12 +3114,12 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("gajaecode");
       expect(globalTargets).toContain("deepcode");
       expect(globalTargets).toContain("maki");
-      expect(globalTargets.length).toBe(57);
+      expect(globalTargets).toContain("trae");
+      expect(globalTargets.length).toBe(58);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
       expect(globalTargets).not.toContain("hermesagent");
-      expect(globalTargets).not.toContain("trae");
     });
   });
 

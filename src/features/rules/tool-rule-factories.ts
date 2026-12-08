@@ -1342,13 +1342,14 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
       // directory-scoped rules (`agentsmd.subprojectPath`), which go to
       // `<dir>/.trae/rules/` (imported back via `getNestedFilePatterns`). Commands,
       // subagents and skills need no simulation: Trae has native commands,
-      // subagents and skills. Global rules (`~/.trae/user_rules`)
-      // are not written because their on-disk format is undocumented.
+      // subagents and skills. Global rules go to `~/.trae/user_rules/*.md`,
+      // a directory Trae's rule loader reads recursively with the same
+      // frontmatter; the docs give only the path.
       // https://docs.trae.ai/ide/rules?_lang=en
       class: TraeRule,
       meta: {
         extension: "md",
-        supportsGlobal: false,
+        supportsGlobal: true,
         ruleDiscoveryMode: "auto",
       },
     },

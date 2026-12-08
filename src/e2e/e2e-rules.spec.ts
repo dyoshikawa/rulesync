@@ -2597,6 +2597,8 @@ const rulesGlobalTargets = [
   { target: "junie", outputPath: join(".junie", "AGENTS.md") },
   { target: "qwencode", outputPath: join(".qwen", "QWEN.md") },
   { target: "kiro", outputPath: join(".kiro", "steering", "product.md") },
+  // Trae has no root rule file; every global rule is its own file in ~/.trae/user_rules/.
+  { target: "trae", outputPath: join(".trae", "user_rules", "overview.md") },
   { target: "kiro-cli", outputPath: join(".kiro", "steering", "product.md") },
   { target: "kiro-ide", outputPath: join(".kiro", "steering", "product.md") },
   { target: "reasonix", outputPath: join(".reasonix", "REASONIX.md") },
@@ -3032,6 +3034,69 @@ globs: ["**/*"]
       expect(nonRootContent).toContain("Global Non-Root Rule");
     },
   );
+
+  // Trae's rule loader reads every `*.md` under ~/.trae/user_rules/ (the docs give
+  // only the path), and its settings UI writes `rule-<timestamp>.md` files there.
+  // https://docs.trae.ai/ide/rules?_lang=en
+  it("should generate trae non-root rules into ~/.trae/user_rules in global mode", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+description: "Root rule"
+globs: ["**/*"]
+---
+
+# Root Rule Content
+`,
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "coding-guidelines.md"),
+      `---
+targets: ["*"]
+description: "TypeScript guidelines"
+globs: ["**/*.ts"]
+---
+
+# Global Non-Root Rule
+`,
+    );
+
+    // A global rule created from Trae's settings UI in the same directory.
+    const userRulePath = join(homeDir, ".trae", "user_rules", "rule-1700000000000.md");
+    await writeFileContent(userRulePath, "---\nalwaysApply: true\n---\n# User Rule\n");
+
+    await runGenerate({
+      target: "trae",
+      features: "rules",
+      global: true,
+      deleteFiles: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    // The directory is never swept, so the UI-created rule survives.
+    expect(await readFileContent(userRulePath)).toContain("User Rule");
+
+    const rootContent = await readFileContent(
+      join(homeDir, ".trae", "user_rules", RULESYNC_OVERVIEW_FILE_NAME),
+    );
+    expect(rootContent).toContain("alwaysApply: true");
+    expect(rootContent).toContain("Root Rule Content");
+
+    const nonRootContent = await readFileContent(
+      join(homeDir, ".trae", "user_rules", "coding-guidelines.md"),
+    );
+    expect(nonRootContent).toContain("alwaysApply: false");
+    expect(nonRootContent).toContain("globs: **/*.ts");
+    expect(nonRootContent).toContain("Global Non-Root Rule");
+
+    // Nothing lands in the project-scope rules directory under the home directory.
+    expect(await fileExists(join(homeDir, ".trae", "rules"))).toBe(false);
+  });
 
   it("should generate devin non-root rules into ~/.devin/rules in global mode", async () => {
     const projectDir = getProjectDir();
