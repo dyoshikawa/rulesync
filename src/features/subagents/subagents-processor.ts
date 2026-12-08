@@ -2,6 +2,7 @@ import { basename, dirname, join, relative } from "node:path";
 
 import { z } from "zod/mini";
 
+import { AMP_SUBAGENTS_FILE_NAME } from "../../constants/amp-paths.js";
 import { POOL_SETTINGS_FILE_NAME } from "../../constants/pool-paths.js";
 import {
   CURATED_SUBAGENTS_FEATURE_SUBDIR,
@@ -37,6 +38,7 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { AgentsmdSubagent } from "./agentsmd-subagent.js";
+import { AmpSubagent } from "./amp-subagent.js";
 import { AntigravityCliSubagent } from "./antigravity-cli-subagent.js";
 import { AntigravityIdeSubagent } from "./antigravity-ide-subagent.js";
 import { AntigravityPluginSubagent } from "./antigravity-plugin-subagent.js";
@@ -166,6 +168,12 @@ type ToolSubagentFactory = {
     supportsSimulated: boolean;
     /** Whether the tool supports global (user-level) subagents */
     supportsGlobal: boolean;
+    /**
+     * Whether the tool's subagent files can be imported back. Defaults to
+     * true; generated code that cannot be parsed (Amp's TypeScript plugin)
+     * sets it to false so import and convert skip the target.
+     */
+    supportsImport?: boolean;
     /**
      * Whether `fromRulesyncSubagents` is invoked even when no rulesync subagent
      * targets the tool. Set by aggregating tools whose file is a shared config
@@ -304,6 +312,26 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsSimulated: true,
         supportsGlobal: false,
         filePattern: "*.md",
+      },
+    },
+  ],
+  [
+    "amp",
+    {
+      // Amp has no declarative subagent file: custom agents are created with
+      // `amp.createAgent` in a TypeScript plugin and exposed to the main agent
+      // through `amp.registerTool`. rulesync aggregates every targeted subagent
+      // into a rulesync-owned `rulesync-subagents.ts` plugin in `.amp/plugins/`
+      // (project) or `~/.config/amp/plugins/` (global), which cannot be
+      // imported back.
+      // https://ampcode.com/docs/plugin-api
+      class: AmpSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: true,
+        supportsImport: false,
+        filePattern: AMP_SUBAGENTS_FILE_NAME,
       },
     },
   ],
@@ -1990,10 +2018,28 @@ export class SubagentsProcessor extends FeatureProcessor {
   static getToolTargets({
     global = false,
     includeSimulated = false,
+    importOnly = false,
   }: {
     global?: boolean;
     includeSimulated?: boolean;
+    /** Keep only targets whose subagent files can be imported back. */
+    importOnly?: boolean;
   } = {}): ToolTarget[] {
+    const targets = SubagentsProcessor.getGenerationToolTargets({ global, includeSimulated });
+    return importOnly
+      ? targets.filter(
+          (target) => SubagentsProcessor.getFactory(target)?.meta.supportsImport !== false,
+        )
+      : targets;
+  }
+
+  private static getGenerationToolTargets({
+    global,
+    includeSimulated,
+  }: {
+    global: boolean;
+    includeSimulated: boolean;
+  }): ToolTarget[] {
     if (global) {
       return [...subagentsProcessorToolTargetsGlobal];
     }

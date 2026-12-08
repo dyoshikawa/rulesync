@@ -440,6 +440,7 @@ rulesync.local.jsonc
 **/.dsh/skills/
 **/.bb/skills/
 **/.agents/agents/
+**/.amp/plugins/rulesync-subagents.ts
 **/.augment/agents/
 **/.bob/custom_modes.yaml
 **/.claude/agents/
