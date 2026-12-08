@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -100,5 +100,49 @@ describe("resolveToolOutputRoot", () => {
     expect(() =>
       resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "deepagents", global: true }),
     ).toThrow("the home directory itself cannot be a profile");
+  });
+
+  describe("oh-my-pi agent directory", () => {
+    const keys = ["OMP_PROFILE", "PI_PROFILE", "PI_CODING_AGENT_DIR", "PI_CONFIG_DIR"] as const;
+    const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+
+    beforeEach(() => {
+      for (const key of keys) delete process.env[key];
+    });
+
+    afterEach(() => {
+      for (const key of keys) {
+        const value = original[key];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+
+    it("substitutes the relocated agent directory in global scope only", () => {
+      expect(resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "omp", global: true })).toBe(
+        "/home",
+      );
+
+      process.env.OMP_PROFILE = "work";
+      expect(resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "omp", global: true })).toBe(
+        join("/rulesync-home", ".omp", "profiles", "work", "agent"),
+      );
+      expect(
+        resolveToolOutputRoot({ outputRoot: "/project", toolTarget: "omp", global: false }),
+      ).toBe("/project");
+
+      delete process.env.OMP_PROFILE;
+      process.env.PI_CODING_AGENT_DIR = resolve("/custom-agent");
+      expect(resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "omp", global: true })).toBe(
+        resolve("/custom-agent"),
+      );
+    });
+
+    it("rejects an agent directory at the filesystem root, naming the variables", () => {
+      process.env.PI_CODING_AGENT_DIR = "/";
+      expect(() =>
+        resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "omp", global: true }),
+      ).toThrow("PI_CODING_AGENT_DIR / PI_CONFIG_DIR is not a usable output root");
+    });
   });
 });

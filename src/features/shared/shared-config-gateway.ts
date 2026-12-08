@@ -1088,6 +1088,9 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   "AppData/Roaming/Zed/settings.json": ZED_SETTINGS_DECLARATION,
   ".omp/config.yml": OMP_CONFIG_DECLARATION,
   ".omp/agent/config.yml": OMP_CONFIG_DECLARATION,
+  // The global file at the root of an agent directory relocated by
+  // `OMP_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`.
+  "config.yml": OMP_CONFIG_DECLARATION,
   ".pi/settings.json": PI_SETTINGS_DECLARATION,
   ".pi/agent/settings.json": PI_SETTINGS_DECLARATION,
   ".theia/settings.json": THEIA_SETTINGS_DECLARATION,
