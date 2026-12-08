@@ -41,8 +41,16 @@ const RULESYNC_TO_CODEX_FIELD_MAP: Record<string, string> = {
   envVars: "env_vars",
 };
 
+/**
+ * Canonical per-server string keys Codex spells differently. Codex selects the
+ * environment a server runs in (or connects through) with `environment_id`
+ * (`local` by default, or a registered executor id such as `remote`); it
+ * replaced the earlier `experimental_environment` key, which current Codex
+ * ignores (openai/codex#23583, rust-v0.135.0).
+ * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/mcp_types.rs
+ */
 const RULESYNC_TO_CODEX_SCALAR_FIELD_MAP: Record<string, string> = {
-  experimentalEnvironment: "experimental_environment",
+  experimentalEnvironment: "environment_id",
 };
 
 const CODEX_TO_RULESYNC_SCALAR_FIELD_MAP: Record<string, string> = Object.fromEntries(
@@ -51,6 +59,12 @@ const CODEX_TO_RULESYNC_SCALAR_FIELD_MAP: Record<string, string> = Object.fromEn
     canonical,
   ]),
 );
+
+/** The pre-rust-v0.135.0 spelling of `environment_id`, read on import only. */
+const CODEX_LEGACY_ENVIRONMENT_KEY = "experimental_environment";
+
+/** The environment Codex uses when a server sets no `environment_id`. */
+const CODEX_LOCAL_ENVIRONMENT_ID = "local";
 
 const MAX_REMOVE_EMPTY_ENTRIES_DEPTH = 32;
 
@@ -247,6 +261,7 @@ function mapOauthToCodex({
   }
   dropUnusableClientSecret(result, serverName);
   dropUnusableTokenEndpointAuthMethod({ oauth: result, serverName, serverAuth });
+  dropUnusableAuthorizationServerIssuer({ oauth: result, serverName, serverAuth });
   return result;
 }
 
@@ -303,6 +318,28 @@ function dropUnusableTokenEndpointAuthMethod({
   warnWithFallback(
     undefined,
     `[CodexCliMcp] Dropping 'oauth.token_endpoint_auth_method' from MCP server "${serverName}": ${reason}.`,
+  );
+}
+
+/**
+ * Codex rejects `oauth.authorization_server_issuer` unless the server sets
+ * `auth = "ema_auth"`, and the error fails the whole `config.toml`.
+ * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/mcp_types.rs
+ */
+function dropUnusableAuthorizationServerIssuer({
+  oauth,
+  serverName,
+  serverAuth,
+}: {
+  oauth: Record<string, unknown>;
+  serverName: string;
+  serverAuth: unknown;
+}): void {
+  if (!Object.hasOwn(oauth, "authorization_server_issuer") || serverAuth === "ema_auth") return;
+  delete oauth["authorization_server_issuer"];
+  warnWithFallback(
+    undefined,
+    `[CodexCliMcp] Dropping 'oauth.authorization_server_issuer' from MCP server "${serverName}": Codex requires auth = "ema_auth" on the server.`,
   );
 }
 
@@ -475,6 +512,24 @@ function translateCodexOnlyKey({
     );
     return {};
   }
+  if (key === CODEX_LEGACY_ENVIRONMENT_KEY) {
+    // Codex renamed this key to `environment_id` and ignores it now. It is
+    // still lifted into the canonical field (unless `environment_id` is also
+    // set, which wins), so the next generate writes the current key.
+    if ("environment_id" in config) return {};
+    if (typeof value === "string") {
+      warnWithFallback(
+        undefined,
+        `MCP server ${serverName} sets ${key}, which Codex renamed to environment_id and no longer reads. It was imported as experimentalEnvironment, so the next generate writes environment_id = ${JSON.stringify(value)} and Codex starts using that environment.`,
+      );
+      return { entry: ["experimentalEnvironment", value] };
+    }
+    warnWithFallback(
+      undefined,
+      `Ignored malformed value for ${key} in MCP server ${serverName}: expected a string`,
+    );
+    return {};
+  }
   const mappedKey = CODEX_TO_RULESYNC_TIMEOUT_FIELD_MAP[key];
   if (mappedKey) {
     if (isTimeoutValue(value)) return { entry: [mappedKey, value * MILLISECONDS_PER_SECOND] };
@@ -508,14 +563,30 @@ function translateCodexOnlyKey({
 function translateCanonicalKeyToCodex({
   key,
   value,
+  config,
   isStdio,
   serverName,
 }: {
   key: string;
   value: unknown;
+  config: Record<string, unknown>;
   isStdio: boolean;
   serverName: string;
 }): TranslatedKey | undefined {
+  const scalarKey = Object.hasOwn(RULESYNC_TO_CODEX_SCALAR_FIELD_MAP, key)
+    ? RULESYNC_TO_CODEX_SCALAR_FIELD_MAP[key]
+    : undefined;
+  if (scalarKey !== undefined) {
+    // An explicit Codex-native key (e.g. `environment_id` written straight
+    // into the source) wins over its canonical spelling, as in `oauth`.
+    if (scalarKey in config) return {};
+    if (typeof value === "string") return { entry: [scalarKey, value] };
+    warnWithFallback(
+      undefined,
+      `[CodexCliMcp] Skipping invalid value type for mapped key '${key}': expected string, got ${typeof value}`,
+    );
+    return {};
+  }
   if (key === "tools") {
     // Codex declares `tools` as a table of per-tool approval settings
     // (`tools.<tool>.approval_mode`), while the canonical `tools` is a string
@@ -784,6 +855,50 @@ function dropTransportRejectedKeys({
   }
 }
 
+/**
+ * Drop the keys whose value Codex refuses even on the right transport. Like
+ * the `throw_if_set` keys, each of these errors fails the whole `config.toml`
+ * rather than one server: an `environment_id` that is not a string, a blank
+ * `http_headers_helper`, and an `http_headers_helper` on a server that runs in
+ * a non-local environment (the helper is a local command).
+ * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/mcp_types.rs
+ */
+function dropValueRejectedKeys({
+  converted,
+  serverName,
+}: {
+  converted: Record<string, unknown>;
+  serverName: string;
+}): void {
+  const drop = (key: string, reason: string): void => {
+    delete converted[key];
+    warnWithFallback(
+      undefined,
+      `[CodexCliMcp] Dropping '${key}' from MCP server "${serverName}": ${reason}, and Codex would fail to load the whole config.toml.`,
+    );
+  };
+  const environmentId = converted["environment_id"];
+  if (environmentId !== undefined && typeof environmentId !== "string") {
+    drop("environment_id", `expected a string, got ${typeof environmentId}`);
+  }
+  const helper = converted["http_headers_helper"];
+  if (helper === undefined) return;
+  if (isBlankString(helper)) {
+    drop("http_headers_helper", "it is not a non-empty command string");
+    return;
+  }
+  const effectiveEnvironment = converted["environment_id"];
+  if (
+    typeof effectiveEnvironment === "string" &&
+    effectiveEnvironment !== CODEX_LOCAL_ENVIRONMENT_ID
+  ) {
+    drop(
+      "http_headers_helper",
+      `Codex runs the helper only for servers in the "${CODEX_LOCAL_ENVIRONMENT_ID}" environment, and this one sets environment_id = ${JSON.stringify(effectiveEnvironment)}`,
+    );
+  }
+}
+
 function convertToCodexFormat(mcpServers: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, Record<string, unknown>> = {};
   const originalNames = new Map<string, string>();
@@ -803,7 +918,13 @@ function convertToCodexFormat(mcpServers: Record<string, unknown>): Record<strin
     const isStdio = isCodexStdioServer(normalized);
     for (const [key, value] of Object.entries(normalized)) {
       if (PROTOTYPE_POLLUTION_KEYS.has(key)) continue;
-      const translated = translateCanonicalKeyToCodex({ key, value, isStdio, serverName: name });
+      const translated = translateCanonicalKeyToCodex({
+        key,
+        value,
+        config: normalized,
+        isStdio,
+        serverName: name,
+      });
       if (translated) {
         if (translated.entry) converted[translated.entry[0]] = translated.entry[1];
       } else if (key === "disabled") {
@@ -828,18 +949,6 @@ function convertToCodexFormat(mcpServers: Record<string, unknown>): Record<strin
             );
           }
         }
-      } else if (Object.hasOwn(RULESYNC_TO_CODEX_SCALAR_FIELD_MAP, key)) {
-        const mappedKey = RULESYNC_TO_CODEX_SCALAR_FIELD_MAP[key];
-        if (mappedKey) {
-          if (typeof value === "string") {
-            converted[mappedKey] = value;
-          } else {
-            warnWithFallback(
-              undefined,
-              `[CodexCliMcp] Skipping invalid value type for mapped key '${key}': expected string, got ${typeof value}`,
-            );
-          }
-        }
       } else {
         converted[key] = value;
       }
@@ -847,6 +956,7 @@ function convertToCodexFormat(mcpServers: Record<string, unknown>): Record<strin
 
     convertEnvVarRefsForCodex({ converted, serverName: name });
     dropTransportRejectedKeys({ converted, isStdio, serverName: name });
+    dropValueRejectedKeys({ converted, serverName: name });
 
     const previousName = originalNames.get(codexName);
     if (previousName !== undefined) {
@@ -970,8 +1080,9 @@ export class CodexcliMcp extends ToolMcp {
               ? { envVars: rawServer.envVars }
               : {}),
             // Both spellings are accepted, so a server config copied straight
-            // out of a codex `config.toml` keeps working; the canonical
-            // camelCase form wins when someone wrote both.
+            // out of an older codex `config.toml` keeps working (it is written
+            // as the current `environment_id`); the canonical camelCase form
+            // wins when someone wrote both.
             ...(isRecord(rawServer) && typeof rawServer.experimental_environment === "string"
               ? { experimentalEnvironment: rawServer.experimental_environment }
               : {}),

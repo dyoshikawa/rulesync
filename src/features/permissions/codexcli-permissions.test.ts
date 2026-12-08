@@ -5,10 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ensureDir, getHomeDirectory, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
 import { CodexcliPermissions, createCodexcliBashRulesFile } from "./codexcli-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
+
+vi.mock("../../utils/file.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/file.js")>()),
+  getHomeDirectory: vi.fn(),
+}));
 
 type ParsedToml = Record<string, any>;
 
@@ -24,6 +29,8 @@ describe("CodexcliPermissions", () => {
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory());
     vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    // The network-proxy check reads the user config under a project one.
+    vi.mocked(getHomeDirectory).mockReturnValue(join(testDir, "home"));
     // Pin a non-Windows platform so the Windows-only deny warning does not
     // leak into the other tests' warning assertions on a Windows machine.
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
@@ -1707,6 +1714,95 @@ enabled = true
     expect(fileContent).toContain("enabled = true");
     expect(fileContent).toContain('extends = ":workspace"');
     expect(fileContent).toContain('"api.example.com" = "allow"');
+  });
+
+  describe("network proxy warning", () => {
+    const generate = async ({
+      webfetch,
+      projectConfig,
+      userConfig,
+      global = false,
+    }: {
+      webfetch: Record<string, string>;
+      projectConfig?: string;
+      userConfig?: string;
+      global?: boolean;
+    }) => {
+      const outputRoot = global ? join(testDir, "home") : testDir;
+      if (projectConfig !== undefined) {
+        await ensureDir(join(outputRoot, ".codex"));
+        await writeFileContent(join(outputRoot, ".codex", "config.toml"), projectConfig);
+      }
+      if (userConfig !== undefined) {
+        await ensureDir(join(testDir, "home", ".codex"));
+        await writeFileContent(join(testDir, "home", ".codex", "config.toml"), userConfig);
+      }
+      const logger = createMockLogger();
+      await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission: { webfetch } }),
+        }),
+        global,
+        logger,
+      });
+      return logger.warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes("network_proxy"));
+    };
+
+    it("warns when domain rules are emitted with network.enabled but no network proxy", async () => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow", "evil.example.com": "deny" },
+      });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('Set "features.network_proxy = true" in .codex/config.toml');
+    });
+
+    it("names the user config itself in global mode", async () => {
+      const warnings = await generate({ webfetch: { "api.example.com": "allow" }, global: true });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("in ~/.codex/config.toml, or have an administrator");
+    });
+
+    it.each([
+      ["a boolean", "[features]\nnetwork_proxy = true\n"],
+      ["a table with enabled = true", "[features.network_proxy]\nenabled = true\n"],
+    ])("does not warn when the project config enables the proxy as %s", async (_label, config) => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow" },
+        projectConfig: config,
+      });
+      expect(warnings).toEqual([]);
+    });
+
+    it("does not warn when only the user config enables the proxy", async () => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow" },
+        userConfig: "[features]\nnetwork_proxy = true\n",
+      });
+      expect(warnings).toEqual([]);
+    });
+
+    it("warns when the project config turns off a proxy the user config enables", async () => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow" },
+        projectConfig: "[features]\nnetwork_proxy = false\n",
+        userConfig: "[features]\nnetwork_proxy = true\n",
+      });
+      expect(warnings).toHaveLength(1);
+    });
+
+    it.each([
+      ["deny-only domains, which leave the network off", { "evil.example.com": "deny" }],
+      ["only the wildcard allow, which restricts nothing", { "*": "allow" }],
+    ])("does not warn for %s", async (_label, webfetch) => {
+      const warnings = await generate({ webfetch });
+      expect(warnings).toEqual([]);
+    });
   });
 
   it("should emit extends = ':workspace' by default when base_permission_profile is unspecified", async () => {
