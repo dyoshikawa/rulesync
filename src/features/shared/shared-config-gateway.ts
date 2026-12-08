@@ -813,8 +813,8 @@ const KILO_MCP_POLICY: SharedConfigConflictPolicy = {
  * rulesync does not own. Both copies (`<project>/.zcode/config.json` and
  * `~/.zcode/cli/config.json`) are the user's primary ZCode config, so every
  * writer refuses to read-modify-write a file it could not parse rather than
- * replacing it with generated output. `mcp` and `hooks` are owned as whole
- * keys because their writers recompute each from the existing file (non-owned
+ * replacing it with generated output. `mcp`, `hooks` and `permission` are owned
+ * as whole keys because their writers recompute each from the existing file (non-owned
  * siblings carried over) before applying the patch.
  */
 const ZCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
@@ -823,6 +823,9 @@ const ZCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp"] },
     hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    // The permissions writer recomputes the whole `permission` block, carrying
+    // over the keys it does not set (`mode`, `autoApproveHighRisk`, ...).
+    permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
   },
 };
 

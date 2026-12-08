@@ -507,6 +507,7 @@ export const permissionsProcessorToolTargetTuple = [
   "vibe",
   "warp",
   "warpcli",
+  "zcode",
   "zed",
   "zoocode",
   "deepcode",

@@ -2045,6 +2045,36 @@ const DevinPermissionsOverrideSchema = z.looseObject({
 });
 
 /**
+ * The values ZCode's `permission.mode` setting accepts (the default mode of a
+ * new session; a per-session mode switch overrides it). `guarded` arrived in
+ * ZCode 3.15.1. The runtime also accepts `auto`, but its `PermissionService`
+ * denies every tool call in that mode ("reserved but not implemented yet"),
+ * so it is not offered here.
+ */
+export const ZCODE_PERMISSION_MODES = ["plan", "build", "edit", "yolo", "guarded"] as const;
+export type ZcodePermissionMode = (typeof ZCODE_PERMISSION_MODES)[number];
+
+/**
+ * Tool-scoped override block for ZCode: the canonical tool-scoped
+ * `permission` block plus the scalar keys of the native `permission` block in
+ * `.zcode/config.json` / `~/.zcode/cli/config.json` that have no canonical
+ * category — `mode` (the default session mode, one of
+ * {@link ZCODE_PERMISSION_MODES}), `autoApproveHighRisk` and
+ * `allowMediumRiskInAuto`. A `mode` outside that list is skipped with a
+ * warning on generate, so the schema only checks that it is a string.
+ *
+ * @example
+ * { "mode": "edit", "autoApproveHighRisk": false }
+ */
+const ZcodePermissionsOverrideSchema = z.looseObject({
+  permission: z.optional(ToolScopedPermissionSchema),
+  mode: z.optional(z.string()),
+  autoApproveHighRisk: z.optional(z.boolean()),
+  allowMediumRiskInAuto: z.optional(z.boolean()),
+});
+export type ZcodePermissionsOverride = z.infer<typeof ZcodePermissionsOverrideSchema>;
+
+/**
  * Permissions configuration.
  * Keys are tool category names (e.g., "bash", "edit", "read", "webfetch").
  * Values are pattern-to-action mappings for that tool category.
@@ -2125,6 +2155,7 @@ export const PermissionsConfigSchema = z.looseObject({
   zoocode: z.optional(CanonicalPermissionsOverrideSchema),
   deepcode: z.optional(CanonicalPermissionsOverrideSchema),
   maki: z.optional(CanonicalPermissionsOverrideSchema),
+  zcode: z.optional(ZcodePermissionsOverrideSchema),
 });
 export type PermissionsConfig = z.infer<typeof PermissionsConfigSchema>;
 
