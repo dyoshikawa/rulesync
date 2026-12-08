@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { AntigravityCliSubagent } from "./antigravity-cli-subagent.js";
@@ -188,6 +189,59 @@ describe("Antigravity custom agents", () => {
 
         expect(subagent.getFrontmatter().model).toBe("pro");
         expect(subagent.getFrontmatter().tools).toEqual(["view_file"]);
+      });
+
+      it("warns when a key in the shared project file comes from the gitlabduo block", () => {
+        const logger = createMockLogger();
+        const subagent = SubagentClass.fromRulesyncSubagent({
+          relativeDirPath: PROJECT_DIR,
+          rulesyncSubagent: buildRulesyncSubagent({
+            description: "Plans tasks",
+            sectionKey: "gitlabduo",
+            section: { tools: ["read_file"] },
+          }),
+          logger,
+        }) as AntigravitySharedSubagent;
+
+        expect(subagent.getFrontmatter().tools).toEqual(["read_file"]);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `${key} subagent planner.md: 'tools' in the shared .agents/agents/ file comes from the gitlabduo block`,
+          ),
+        );
+      });
+
+      it("stays quiet when its own block overrides the gitlabduo value, or in global scope", () => {
+        const logger = createMockLogger();
+        SubagentClass.fromRulesyncSubagent({
+          relativeDirPath: PROJECT_DIR,
+          rulesyncSubagent: new RulesyncSubagent({
+            relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+            relativeFilePath: "planner.md",
+            frontmatter: {
+              targets: ["*"],
+              name: "planner",
+              description: "Plans tasks",
+              gitlabduo: { tools: ["read_file"] },
+              [key]: { tools: ["view_file"] },
+            },
+            body: "Plan.",
+          }),
+          logger,
+        });
+        SubagentClass.fromRulesyncSubagent({
+          relativeDirPath: GLOBAL_DIR,
+          rulesyncSubagent: buildRulesyncSubagent({
+            description: "Plans tasks",
+            sectionKey: "gitlabduo",
+            section: { tools: ["read_file"] },
+          }),
+          global: true,
+          logger,
+        });
+
+        expect(logger.warn).not.toHaveBeenCalled();
       });
 
       it("writes to the shared global dir when global is set", () => {

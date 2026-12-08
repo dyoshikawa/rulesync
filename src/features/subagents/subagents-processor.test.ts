@@ -572,6 +572,40 @@ describe("SubagentsProcessor", () => {
     );
   });
 
+  it("applies the subagent limit to a tool that aggregates every subagent into one file", async () => {
+    const logger = createMockLogger();
+    const rooFactory = toolSubagentFactories.get("roo");
+    if (rooFactory === undefined) {
+      throw new Error("roo factory is missing");
+    }
+    const roo = new SubagentsProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "roo",
+      getFactory: () => ({ ...rooFactory, meta: { ...rooFactory.meta, maxSubagents: 1 } }),
+    });
+    const makeSubagent = (index: number) =>
+      new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: `agent-${index}.md`,
+        frontmatter: { name: `agent-${index}`, description: "Agent", targets: ["*"] },
+        body: "Work.",
+      });
+
+    expect(await roo.convertRulesyncFilesToToolFiles([makeSubagent(0)])).toHaveLength(1);
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    expect(
+      await roo.convertRulesyncFilesToToolFiles([makeSubagent(0), makeSubagent(1)]),
+    ).toHaveLength(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "2 subagents target roo, which refuses to start a session with more than 1",
+      ),
+    );
+  });
+
   it("warns but still writes both OpenCode V2 agents that resolve to the same agent ID", async () => {
     const makeSubagent = (relativeFilePath: string, name: string) =>
       new RulesyncSubagent({
