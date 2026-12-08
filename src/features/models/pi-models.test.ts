@@ -1,0 +1,252 @@
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { createMockLogger } from "../../test-utils/mock-logger.js";
+import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import { readFileContent, writeFileContent } from "../../utils/file.js";
+import { ModelsProcessor } from "./models-processor.js";
+import { PiModels, PiModelsSettings, toPiDefault, toPiProviders } from "./pi-models.js";
+
+describe("Pi models mapping", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("maps providers to Pi's shape with a ${VAR} reference, never a key", () => {
+    expect(toPiProviders({ providers: MODELS_SOURCE.providers })).toEqual({
+      local: {
+        name: "Local models",
+        baseUrl: "http://127.0.0.1:5678/v1",
+        api: "openai-completions",
+        apiKey: "${LOCAL_MODELS_KEY}",
+        models: [
+          {
+            id: "ollama/qwen3-coder:30b",
+            name: "Qwen3 Coder 30B",
+            reasoning: false,
+            input: ["text"],
+            contextWindow: 131072,
+            maxTokens: 16384,
+          },
+        ],
+      },
+    });
+  });
+
+  it("writes cost only with all four prices and keeps only text and image input", () => {
+    const out = toPiProviders({
+      providers: {
+        p: {
+          models: {
+            full: {
+              id: "full",
+              cost: { input: 1, output: 2, cache_read: 0.1, cache_write: 1.5 },
+              modalities: { input: ["text", "image", "pdf"] },
+            },
+            partial: { id: "partial", cost: { input: 1, output: 2 } },
+          },
+        },
+      },
+    });
+    expect(out.p?.models).toEqual([
+      {
+        id: "full",
+        input: ["text", "image"],
+        cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.5 },
+      },
+      { id: "partial" },
+    ]);
+  });
+
+  it("warns and writes no api for a package without a Pi equivalent", () => {
+    const logger = createMockLogger();
+    const out = toPiProviders({
+      providers: { b: { npm: "@ai-sdk/amazon-bedrock", api: "https://example.com" } },
+      logger,
+    });
+    expect(out.b).toEqual({ baseUrl: "https://example.com" });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("@ai-sdk/amazon-bedrock"));
+  });
+
+  it("resolves a declared model key to its id for defaultModel", () => {
+    expect(
+      toPiDefault({
+        defaultValue: { provider: "local", model: "qwen3-coder" },
+        providers: MODELS_SOURCE.providers,
+      }),
+    ).toEqual({ defaultProvider: "local", defaultModel: "ollama/qwen3-coder:30b" });
+    expect(
+      toPiDefault({
+        defaultValue: { provider: "anthropic", model: "claude-sonnet-5" },
+        providers: MODELS_SOURCE.providers,
+      }),
+    ).toEqual({ defaultProvider: "anthropic", defaultModel: "claude-sonnet-5" });
+  });
+
+  it("generates models.json keeping other keys, and the default in settings.json", async () => {
+    await writeFileContent(
+      join(testDir, ".pi", "agent", "models.json"),
+      JSON.stringify({ $schema: "pinned", providers: { stale: { baseUrl: "x" } } }),
+    );
+    await writeFileContent(
+      join(testDir, ".pi", "agent", "settings.json"),
+      JSON.stringify({ theme: "dark", defaultTools: ["read"] }),
+    );
+    const processor = new ModelsProcessor({
+      outputRoot: testDir,
+      toolTarget: "pi",
+      global: true,
+      logger: createMockLogger(),
+    });
+    const files = await processor.convertRulesyncFilesToToolFiles([rulesyncModelsFixture(testDir)]);
+    expect(files).toHaveLength(2);
+    const [models, settings] = files;
+    expect(models).toBeInstanceOf(PiModels);
+    expect(settings).toBeInstanceOf(PiModelsSettings);
+
+    const modelsJson = JSON.parse(models!.getFileContent());
+    expect(modelsJson.$schema).toBe("pinned");
+    expect(Object.keys(modelsJson.providers)).toEqual(["local"]);
+
+    expect(JSON.parse(settings!.getFileContent())).toEqual({
+      theme: "dark",
+      defaultTools: ["read"],
+      defaultProvider: "local",
+      defaultModel: "ollama/qwen3-coder:30b",
+    });
+  });
+
+  it("writes an empty providers map with Pi's $schema and leaves settings alone without a default", async () => {
+    const processor = new ModelsProcessor({
+      outputRoot: testDir,
+      toolTarget: "pi",
+      global: true,
+      logger: createMockLogger(),
+    });
+    const files = await processor.convertRulesyncFilesToToolFiles([
+      rulesyncModelsFixture(testDir, { providers: {} }),
+    ]);
+    expect(files).toHaveLength(1);
+    expect(JSON.parse(files[0]!.getFileContent())).toEqual({
+      $schema: "https://pi.dev/schemas/models.schema.json",
+      providers: {},
+    });
+  });
+
+  it("uses the pi override block", async () => {
+    const processor = new ModelsProcessor({
+      outputRoot: testDir,
+      toolTarget: "pi",
+      global: true,
+      logger: createMockLogger(),
+    });
+    const files = await processor.convertRulesyncFilesToToolFiles([
+      rulesyncModelsFixture(testDir, {
+        ...MODELS_SOURCE,
+        pi: { default: { provider: "openai", model: "gpt-6" } },
+      }),
+    ]);
+    const settings = JSON.parse(files[1]!.getFileContent());
+    expect(settings).toEqual({ defaultProvider: "openai", defaultModel: "gpt-6" });
+  });
+
+  it("imports models.json and the settings default, never a literal key", async () => {
+    await writeFileContent(
+      join(testDir, ".pi", "agent", "models.json"),
+      // Pi strips comments from models.json.
+      `// local endpoints
+{
+  "providers": {
+    "ollama": {
+      "baseUrl": "http://localhost:11434/v1",
+      "api": "openai-completions",
+      "apiKey": "$OLLAMA_KEY",
+      "models": [{ "id": "qwen2.5-coder:7b", "contextWindow": 32768, "input": ["text", "image"],
+        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 } }]
+    },
+    "proxy": { "baseUrl": "https://proxy.example.com/v1", "apiKey": "sk-literal" },
+    "cmd": { "apiKey": "!pass show key", "api": "custom-api" }
+  }
+}`,
+    );
+    await writeFileContent(
+      join(testDir, ".pi", "agent", "settings.json"),
+      JSON.stringify({ defaultProvider: "ollama", defaultModel: "qwen2.5-coder:7b" }),
+    );
+    const toolModels = await PiModels.fromFile({ outputRoot: testDir, global: true });
+    expect(toolModels.hasModelsContent()).toBe(true);
+    expect(toolModels.toRulesyncModels().getJson()).toEqual({
+      providers: {
+        ollama: {
+          api: "http://localhost:11434/v1",
+          env: ["OLLAMA_KEY"],
+          npm: "@ai-sdk/openai-compatible",
+          models: {
+            "qwen2.5-coder:7b": {
+              id: "qwen2.5-coder:7b",
+              modalities: { input: ["text", "image"] },
+              limit: { context: 32768 },
+              cost: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+            },
+          },
+        },
+        proxy: { api: "https://proxy.example.com/v1" },
+        cmd: {},
+      },
+      default: { provider: "ollama", model: "qwen2.5-coder:7b" },
+    });
+  });
+
+  it("reads ${VAR} references and reports no content for an empty config", async () => {
+    await writeFileContent(
+      join(testDir, ".pi", "agent", "models.json"),
+      JSON.stringify({ providers: { p: { apiKey: "${P_KEY}" } } }),
+    );
+    const toolModels = await PiModels.fromFile({ outputRoot: testDir, global: true });
+    expect(toolModels.toRulesyncModels().getJson().providers.p?.env).toEqual(["P_KEY"]);
+
+    const empty = await PiModels.fromFile({ outputRoot: join(testDir, "none"), global: true });
+    expect(empty.hasModelsContent()).toBe(false);
+  });
+
+  it("is global-only", () => {
+    expect(ModelsProcessor.getToolTargets()).not.toContain("pi");
+    expect(ModelsProcessor.getToolTargets({ global: true })).toContain("pi");
+  });
+
+  it("round-trips through generate output", async () => {
+    const processor = new ModelsProcessor({
+      outputRoot: testDir,
+      toolTarget: "pi",
+      global: true,
+      logger: createMockLogger(),
+    });
+    const files = await processor.convertRulesyncFilesToToolFiles([rulesyncModelsFixture(testDir)]);
+    for (const file of files) {
+      await writeFileContent(file.getFilePath(), file.getFileContent());
+    }
+    expect(
+      JSON.parse(await readFileContent(join(testDir, ".pi", "agent", "models.json"))).providers
+        .local.apiKey,
+    ).toBe("${LOCAL_MODELS_KEY}");
+    const imported = (await PiModels.fromFile({ outputRoot: testDir, global: true }))
+      .toRulesyncModels()
+      .getJson();
+    expect(imported.default).toEqual({ provider: "local", model: "ollama/qwen3-coder:30b" });
+    expect(imported.providers.local?.models?.["ollama/qwen3-coder:30b"]?.limit).toEqual({
+      context: 131072,
+      output: 16384,
+    });
+  });
+});

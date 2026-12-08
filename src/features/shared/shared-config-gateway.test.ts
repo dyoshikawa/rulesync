@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { CLAUDECODE_SETTINGS_SCHEMA_URL } from "../../constants/claudecode-paths.js";
+import { PI_MODELS_SCHEMA_URL } from "../../constants/pi-paths.js";
 import { deriveSharedFileWriters } from "../../lib/shared-file-derive.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
@@ -1427,17 +1428,20 @@ describe("SHARED_CONFIG_OWNERSHIP", () => {
 });
 
 describe("ensured keys", () => {
-  it("only the two Claude Code settings files ensure a key, and it is $schema", () => {
+  it("only the Claude Code settings files and Pi's models.json ensure a key, and it is $schema", () => {
+    const expected: Record<string, string> = {
+      [CLAUDE_SETTINGS_SHARED_FILE_KEY]: CLAUDECODE_SETTINGS_SCHEMA_URL,
+      [CLAUDE_SETTINGS_LOCAL_SHARED_FILE_KEY]: CLAUDECODE_SETTINGS_SCHEMA_URL,
+      ".pi/agent/models.json": PI_MODELS_SCHEMA_URL,
+    };
     const ensuring = Object.entries(SHARED_CONFIG_OWNERSHIP)
       .filter(([, declaration]) => declaration.ensuredKeys !== undefined)
       .map(([fileKey]) => fileKey)
       .toSorted();
-    expect(ensuring).toEqual(
-      [CLAUDE_SETTINGS_SHARED_FILE_KEY, CLAUDE_SETTINGS_LOCAL_SHARED_FILE_KEY].toSorted(),
-    );
+    expect(ensuring).toEqual(Object.keys(expected).toSorted());
     for (const fileKey of ensuring) {
       expect(SHARED_CONFIG_OWNERSHIP[fileKey]?.ensuredKeys).toEqual({
-        $schema: CLAUDECODE_SETTINGS_SCHEMA_URL,
+        $schema: expected[fileKey],
       });
     }
   });

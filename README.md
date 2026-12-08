@@ -156,7 +156,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Warp Agent CLI            |       |        | ✅  |        |          |           |        |       |     ✅      |        |
 | Xum                       |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |       |             |        |
 | Replit                    |  ✅   |        |     |        |          |           |   ✅   |       |             |        |
-| Pi Coding Agent           |  ✅   |        | ✅  |        |    ✅    |           |   ✅   |  ✅   |     ✅      |        |
+| Pi Coding Agent           |  ✅   |        | ✅  |   ✅   |    ✅    |           |   ✅   |  ✅   |     ✅      |        |
 | oh-my-pi                  |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |
 | Gajae-Code                |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
 | Zed                       |  ✅   |   ✅   | ✅  |        |    ✅    |           |   ✅   |       |     ✅      |        |

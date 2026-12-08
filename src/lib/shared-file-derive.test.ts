@@ -242,6 +242,10 @@ describe("shared-file write derivation", () => {
           "permissions",
           "rules",
         ],
+        ".pi/agent/settings.json": [
+          "models",
+          "permissions",
+        ],
         ".poolside/settings.yaml": [
           "hooks",
           "mcp",

@@ -95,7 +95,7 @@ const ModelsToolOverrideSchema = z.looseObject({
 });
 
 /** Tool targets that read a tool-scoped override block from the models file. */
-export const MODELS_OVERRIDE_TOOL_TARGETS = ["opencode", "opencodev1"] as const;
+export const MODELS_OVERRIDE_TOOL_TARGETS = ["opencode", "opencodev1", "pi"] as const;
 export type ModelsOverrideToolTarget = (typeof MODELS_OVERRIDE_TOOL_TARGETS)[number];
 
 export const RulesyncModelsFileSchema = z.looseObject({
@@ -104,6 +104,7 @@ export const RulesyncModelsFileSchema = z.looseObject({
   default: z.optional(ModelsDefaultSchema),
   opencode: z.optional(ModelsToolOverrideSchema),
   opencodev1: z.optional(ModelsToolOverrideSchema),
+  pi: z.optional(ModelsToolOverrideSchema),
 });
 
 export type RulesyncModel = z.infer<typeof RulesyncModelSchema>;
