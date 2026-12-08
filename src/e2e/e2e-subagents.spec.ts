@@ -70,6 +70,10 @@ const subagentsGenerateTargets = [
     outputPath: join("ai.mistral.vibe", "agents", "planner.toml"),
   },
   {
+    target: "copilotcli-plugin",
+    outputPath: join("com.github.copilot", "agents", "planner.agent.md"),
+  },
+  {
     target: "devin-plugin",
     outputPath: join("agents", "planner", "AGENT.md"),
   },

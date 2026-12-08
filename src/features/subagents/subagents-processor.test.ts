@@ -2558,6 +2558,7 @@ Second global content`;
           "commandcode",
           "copilot",
           "copilotcli",
+          "copilotcli-plugin",
           "cortexcode",
           "cursor",
           "deepagents",

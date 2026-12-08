@@ -53,6 +53,7 @@ import { CodewhaleSubagent } from "./codewhale-subagent.js";
 import { CodexCliSubagent } from "./codexcli-subagent.js";
 import { CommandcodeSubagent } from "./commandcode-subagent.js";
 import { CopilotSubagent } from "./copilot-subagent.js";
+import { CopilotcliPluginSubagent } from "./copilotcli-plugin-subagent.js";
 import { CopilotcliSubagent } from "./copilotcli-subagent.js";
 import { CortexcodeSubagent } from "./cortexcode-subagent.js";
 import { CursorSubagent } from "./cursor-subagent.js";
@@ -560,6 +561,21 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
+        filePattern: "*.agent.md",
+      },
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // `<plugin>/com.github.copilot/agents/*.agent.md`, the Agent Plugins 1.0
+      // location for Copilot CLI custom agents.
+      // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: false,
         filePattern: "*.agent.md",
       },
     },

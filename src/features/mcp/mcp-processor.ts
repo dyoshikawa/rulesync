@@ -28,6 +28,7 @@ import { CommandcodeMcp } from "./commandcode-mcp.js";
 import { ContinueMcp } from "./continue-mcp.js";
 import { CopilotMcp } from "./copilot-mcp.js";
 import { CopilotcliMcp } from "./copilotcli-mcp.js";
+import { CopilotcliPluginMcp } from "./copilotcli-plugin-mcp.js";
 import { CortexcodeMcp } from "./cortexcode-mcp.js";
 import { CrushMcp } from "./crush-mcp.js";
 import { CursorMcp } from "./cursor-mcp.js";
@@ -420,6 +421,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // Emitted as the documented per-server `tools` allowlist. There is no
         // `disabledTools` counterpart upstream.
         supportsEnabledTools: true,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // A Copilot CLI Agent Plugins bundle declares its servers in `mcp.json`
+      // at the plugin root, which has no tool filters.
+      // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: false,
         supportsDisabledTools: false,
       },
     },

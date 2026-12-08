@@ -107,6 +107,10 @@ const skillsGenerateTargets = [
     outputPath: join("skills", "test-skill", "SKILL.md"),
   },
   {
+    target: "copilotcli-plugin",
+    outputPath: join("skills", "test-skill", "SKILL.md"),
+  },
+  {
     target: "devin-plugin",
     outputPath: join("skills", "test-skill", "SKILL.md"),
   },

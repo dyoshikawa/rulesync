@@ -1222,6 +1222,7 @@ describe("HooksProcessor", () => {
         "commandcode",
         "copilot",
         "copilotcli",
+        "copilotcli-plugin",
         "kilo",
         "mimocode",
         "opencode",
@@ -1349,6 +1350,7 @@ describe("HooksProcessor", () => {
         "commandcode",
         "copilot",
         "copilotcli",
+        "copilotcli-plugin",
         "factorydroid",
         "goose",
         "kimi-code-plugin",
@@ -1867,6 +1869,15 @@ describe("toolHooksFactories capability table", () => {
       "copilotcli",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
+        supportedEvents: COPILOTCLI_HOOK_EVENTS,
+        supportedHookTypes: ["command", "prompt", "http"],
+        supportsMatcher: true,
+      },
+    ],
+    [
+      "copilotcli-plugin",
+      {
+        meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
         supportedEvents: COPILOTCLI_HOOK_EVENTS,
         supportedHookTypes: ["command", "prompt", "http"],
         supportsMatcher: true,

@@ -82,6 +82,7 @@ import { COMMANDCODE_CONVERTER_CONFIG, CommandcodeHooks } from "./commandcode-ho
 import { ContinueHooks } from "./continue-hooks.js";
 import { CopilotHooks } from "./copilot-hooks.js";
 import { CopilotcliHooks } from "./copilotcli-hooks.js";
+import { CopilotcliPluginHooks } from "./copilotcli-plugin-hooks.js";
 import { CortexcodeHooks } from "./cortexcode-hooks.js";
 import { CrushHooks } from "./crush-hooks.js";
 import { CursorHooks } from "./cursor-hooks.js";
@@ -338,6 +339,9 @@ export const HOOKS_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>> = {
   // Qoder CN writes Qoder's hook shape (and the same project settings file),
   // so it reads the `qoder` block.
   qodercn: "qoder",
+  // A Copilot CLI plugin's hooks are Copilot CLI hooks, so it reads the
+  // `copilotcli` block.
+  "copilotcli-plugin": "copilotcli",
   // A ZCode plugin's hooks are ZCode hooks, so it reads the `zcode` block.
   "zcode-plugin": "zcode",
   // A Vibe plugin's hooks are Vibe hooks, so it reads the `vibe` block.
@@ -809,6 +813,19 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // warning) on the other events, keeping the hook. No `matcherEvents` here,
       // so the processor does not also report those hooks as skipped.
       // https://docs.github.com/en/copilot/reference/hooks-reference
+      supportsMatcher: true,
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // `<plugin>/com.github.copilot/hooks/hooks.json`, the same format as
+      // `.github/hooks/*.json`.
+      // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginHooks,
+      meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
+      supportedEvents: COPILOTCLI_HOOK_EVENTS,
+      supportedHookTypes: ["command", "prompt", "http"],
       supportsMatcher: true,
     },
   ],

@@ -64,6 +64,7 @@ import { CodexCliSkill } from "./codexcli-skill.js";
 import { CommandcodeSkill } from "./commandcode-skill.js";
 import { ContinueSkill } from "./continue-skill.js";
 import { CopilotSkill } from "./copilot-skill.js";
+import { CopilotcliPluginSkill } from "./copilotcli-plugin-skill.js";
 import { CopilotcliSkill } from "./copilotcli-skill.js";
 import { CortexcodeSkill } from "./cortexcode-skill.js";
 import { CrushSkill } from "./crush-skill.js";
@@ -489,6 +490,15 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // skills from `~/.copilot/skills/`, so it supports both project and global.
       class: CopilotcliSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // `<plugin>/skills/<name>/SKILL.md`, the fixed Agent Plugins 1.0 location.
+      // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: false },
     },
   ],
   [

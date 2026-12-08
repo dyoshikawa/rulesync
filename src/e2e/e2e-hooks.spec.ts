@@ -214,6 +214,10 @@ const hooksGenerateTargets = [
   },
   { target: "copilot", outputPath: join(".github", "hooks", "copilot-hooks.json") },
   { target: "copilotcli", outputPath: join(".github", "hooks", "copilotcli-hooks.json") },
+  {
+    target: "copilotcli-plugin",
+    outputPath: join("com.github.copilot", "hooks", "hooks.json"),
+  },
   { target: "factorydroid", outputPath: join(".factory", "hooks.json") },
   { target: "deepagents", outputPath: join(".deepagents", "hooks.json") },
   { target: "kiro", outputPath: join(".kiro", "agents", "default.json") },
