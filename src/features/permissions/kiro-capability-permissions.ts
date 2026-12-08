@@ -13,7 +13,7 @@ import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, isStringArray } from "../../utils/type-guards.js";
 import { loadYaml } from "../../utils/yaml.js";
-import { KiroPermissions } from "./kiro-permissions.js";
+import { type KiroAgent, KiroPermissions } from "./kiro-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsRestrictions } from "./shadowed-allows.js";
 import { CATCH_ALL_PATTERN } from "./shell-command-categories.js";
@@ -51,7 +51,7 @@ type KiroCapability = "shell" | "fs_read" | "fs_write" | "web_fetch" | "web_sear
 
 const MANAGED_CAPABILITIES = new Set<string>(Object.keys(KIRO_CAPABILITY_TO_CANONICAL));
 
-type KiroCapabilityRule = {
+export type KiroCapabilityRule = {
   capability: KiroCapability;
   match?: string[];
   effect: PermissionAction;
@@ -208,8 +208,8 @@ const LOCATION_INDEPENDENT_FS_PATTERN = /^(?:\/|~|\*\*|[A-Za-z]:[\\/])/;
  * Permissions adapter for Kiro's capability-based `permissions.yaml` (Kiro IDE
  * 1.0, and the same engine in Kiro CLI V3). Used for the `kiro-cli` and
  * `kiro-ide` targets in **global** scope, where it writes the user-level
- * `~/.kiro/settings/permissions.yaml`. Project scope keeps writing the agent
- * config `.kiro/agents/default.json` through {@link KiroPermissions}: the
+ * `~/.kiro/settings/permissions.yaml`. Project scope writes the agent config
+ * `.kiro/agents/default.json` through {@link KiroUniversalPermissions}: the
  * workspace-level `permissions.yaml` lives under a hash-derived directory in the
  * home directory, not in the repository, so it cannot be generated.
  *
@@ -334,28 +334,7 @@ export class KiroCapabilityPermissions extends ToolPermissions {
 
     const rules = isRecord(parsed) && Array.isArray(parsed.rules) ? parsed.rules : [];
     const permission: PermissionsConfig["permission"] = {};
-    for (const rule of rules) {
-      if (!isImportableRule(rule) || !isRecord(rule) || !isPermissionAction(rule.effect)) continue;
-      const category = KIRO_CAPABILITY_TO_CANONICAL[rule.capability as KiroCapability];
-      const patterns =
-        rule.match === undefined
-          ? [CATCH_ALL_PATTERN]
-          : isStringArray(rule.match)
-            ? rule.match
-            : [];
-      const categoryRules = getOrCreateOwn({
-        record: permission,
-        key: category,
-        create: () => ({}),
-      });
-      for (const pattern of patterns) {
-        const previous = lookupOwn({ record: categoryRules, key: pattern });
-        // Kiro resolves overlapping rules deny > ask > allow; keep the stricter.
-        if (isStricterAction({ action: rule.effect, existing: previous })) {
-          categoryRules[pattern] = rule.effect;
-        }
-      }
-    }
+    foldKiroCapabilityRules({ rules, permission });
 
     return this.toRulesyncPermissionsDefault({
       fileContent: JSON.stringify({ permission }, null, 2),
@@ -364,16 +343,55 @@ export class KiroCapabilityPermissions extends ToolPermissions {
 }
 
 /**
+ * Fold Kiro capability rules into a canonical `permission` block, keeping the
+ * stricter action when a pattern is already present (Kiro resolves overlapping
+ * rules deny > ask > allow). Rules rulesync cannot read back (unmapped
+ * capabilities, `exclude` lists, effects such as `evaluate`) are skipped.
+ */
+export function foldKiroCapabilityRules({
+  rules,
+  permission,
+}: {
+  rules: readonly unknown[];
+  permission: PermissionsConfig["permission"];
+}): void {
+  for (const rule of rules) {
+    if (!isImportableRule(rule) || !isRecord(rule) || !isPermissionAction(rule.effect)) continue;
+    const category = KIRO_CAPABILITY_TO_CANONICAL[rule.capability as KiroCapability];
+    const patterns =
+      rule.match === undefined ? [CATCH_ALL_PATTERN] : isStringArray(rule.match) ? rule.match : [];
+    const categoryRules = getOrCreateOwn({
+      record: permission,
+      key: category,
+      create: () => ({}),
+    });
+    for (const pattern of patterns) {
+      const previous = lookupOwn({ record: categoryRules, key: pattern });
+      if (isStricterAction({ action: rule.effect, existing: previous })) {
+        categoryRules[pattern] = rule.effect;
+      }
+    }
+  }
+}
+
+/**
  * Convert the canonical `permission` block into Kiro capability rules: one rule
  * per (capability, effect) carrying every non-catch-all pattern as `match`, plus
  * a match-less rule when the catch-all `*` is set.
+ *
+ * `destination` selects the warnings: `permissions-yaml` is the user-level file
+ * that applies to every workspace (relative filesystem patterns are flagged);
+ * `agent-config` is the `permissions` block of the project agent config, written
+ * next to the V2 fields, whose writer already reports unsupported categories.
  */
-function buildKiroCapabilityRules({
+export function buildKiroCapabilityRules({
   config,
   logger,
+  destination = "permissions-yaml",
 }: {
   config: PermissionsConfig;
   logger?: Logger;
+  destination?: "permissions-yaml" | "agent-config";
 }): KiroCapabilityRule[] {
   const buckets = new Map<
     string,
@@ -384,11 +402,21 @@ function buildKiroCapabilityRules({
   )) {
     const capability = lookupOwn({ record: CANONICAL_TO_KIRO_CAPABILITY, key: category });
     if (capability === undefined) {
-      logger?.warn(`Kiro permissions.yaml has no capability for category: ${category}. Skipping.`);
+      if (destination === "permissions-yaml") {
+        logger?.warn(
+          `Kiro permissions.yaml has no capability for category: ${category}. Skipping.`,
+        );
+      } else if (category === "grep" || category === "glob") {
+        logger?.warn(
+          `Kiro permissions: the ${category} rules are written only to toolsSettings.${category} (CLI 2.x); Kiro's capability-based permission engine has no search-only capability, so they are left out of permissions.rules.`,
+        );
+      }
       continue;
     }
     for (const [pattern, effect] of Object.entries(rules)) {
-      warnOnWorkspaceRelativeFsPattern({ capability, category, pattern, logger });
+      if (destination === "permissions-yaml") {
+        warnOnWorkspaceRelativeFsPattern({ capability, category, pattern, logger });
+      }
       const key = `${capability}\u0000${effect}`;
       const bucket = buckets.get(key) ?? { capability, effect, patterns: new Set<string>() };
       bucket.patterns.add(pattern);
@@ -451,28 +479,97 @@ function warnOnWorkspaceRelativeFsPattern({
 }
 
 /**
+ * Project-scope permissions for the `kiro-cli` / `kiro-ide` targets, written in
+ * Kiro's universal (V2 + V3) agent-config format: the CLI 2.x `allowedTools` /
+ * `toolsSettings` fields written by {@link KiroPermissions}, plus the
+ * capability-based `permissions.rules` block that Kiro IDE 1.0 and CLI V3 read
+ * (the same rule schema as `permissions.yaml`, scoped to the agent).
+ *
+ * Kiro's agent configuration reference says a CLI 2.x JSON profile that holds
+ * `allowedTools` or `toolsSettings` without a `permissions` block "is skipped by
+ * V3 until /upgrade-agent converts it", and since CLI 2.37 a V3 launch upgrades
+ * such files in place (with a `.json.bak` backup). Writing both shapes makes the
+ * file valid in both engines, so Kiro leaves it alone; the block is therefore
+ * written even when it holds no rule.
+ *
+ * The rule mapping is the one {@link KiroCapabilityPermissions} uses, so `ask`
+ * is written natively here (the V2 fields still withhold the allows it
+ * overlaps). Rulesync owns the rules for the capabilities it maps (`shell`,
+ * `fs_read`, `fs_write`, `web_fetch`, `web_search`) the same way it owns the
+ * matching `toolsSettings` tables: they are replaced on every run. Rules for
+ * other capabilities, rules with an `exclude` list, and every other key of the
+ * `permissions` block are kept.
+ *
+ * @see https://kiro.dev/docs/custom-agents/configuration-reference/
+ * @see https://kiro.dev/docs/cli/v3/upgrade-agent/
+ */
+export class KiroUniversalPermissions extends KiroPermissions {
+  protected static override writesAskRules(): boolean {
+    return true;
+  }
+
+  protected static override buildAdditionalPatch({
+    config,
+    existing,
+    logger,
+  }: {
+    config: PermissionsConfig;
+    existing: KiroAgent;
+    logger?: Logger;
+  }): Record<string, unknown> {
+    const existingBlock = existing.permissions;
+    if (existingBlock !== undefined && !isRecord(existingBlock)) {
+      throw new Error(
+        "Failed to merge Kiro agent config permissions: the existing 'permissions' field is not an object.",
+      );
+    }
+    const existingRules = existingBlock?.rules;
+    if (existingRules !== undefined && !Array.isArray(existingRules)) {
+      throw new Error(
+        "Failed to merge Kiro agent config permissions: the existing 'permissions.rules' field is not a list.",
+      );
+    }
+    const kept = (existingRules ?? []).filter((rule) => !isImportableRule(rule));
+    const generated = buildKiroCapabilityRules({ config, logger, destination: "agent-config" });
+    return { permissions: { ...existingBlock, rules: [...kept, ...generated] } };
+  }
+
+  protected override amendImportedPermission({
+    parsed,
+    permission,
+  }: {
+    parsed: KiroAgent;
+    permission: PermissionsConfig["permission"];
+  }): void {
+    const block = parsed.permissions;
+    if (!isRecord(block) || !Array.isArray(block.rules)) return;
+    foldKiroCapabilityRules({ rules: block.rules, permission });
+  }
+}
+
+/**
  * Permissions factory for the `kiro-cli` / `kiro-ide` targets: project scope
- * writes the agent config `.kiro/agents/default.json` ({@link KiroPermissions}),
- * global scope writes `~/.kiro/settings/permissions.yaml`
- * ({@link KiroCapabilityPermissions}). The deprecated `kiro` alias stays on
- * {@link KiroPermissions} only.
+ * writes the universal agent config `.kiro/agents/default.json`
+ * ({@link KiroUniversalPermissions}), global scope writes
+ * `~/.kiro/settings/permissions.yaml` ({@link KiroCapabilityPermissions}). The
+ * deprecated `kiro` alias stays on the V2-only {@link KiroPermissions}.
  */
 export const KiroScopedPermissions = {
   getSettablePaths(options: { global?: boolean } = {}): ToolPermissionsSettablePaths {
     return options.global
       ? KiroCapabilityPermissions.getSettablePaths(options)
-      : KiroPermissions.getSettablePaths(options);
+      : KiroUniversalPermissions.getSettablePaths(options);
   },
   fromFile(params: ToolPermissionsFromFileParams): Promise<ToolPermissions> {
     return params.global
       ? KiroCapabilityPermissions.fromFile(params)
-      : KiroPermissions.fromFile(params);
+      : KiroUniversalPermissions.fromFile(params);
   },
   fromRulesyncPermissions(
     params: ToolPermissionsFromRulesyncPermissionsParams,
   ): Promise<ToolPermissions> {
     return params.global
       ? KiroCapabilityPermissions.fromRulesyncPermissions(params)
-      : KiroPermissions.fromRulesyncPermissions(params);
+      : KiroUniversalPermissions.fromRulesyncPermissions(params);
   },
 };

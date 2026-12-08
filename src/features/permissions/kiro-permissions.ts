@@ -25,9 +25,12 @@ import {
 const KiroAgentSchema = z.looseObject({
   allowedTools: z.optional(z.array(z.string())),
   toolsSettings: z.optional(z.record(z.string(), z.unknown())),
+  // The IDE 1.0 / CLI V3 capability rules (`{ rules: [...] }`); validated by
+  // the writer that owns it.
+  permissions: z.optional(z.unknown()),
 });
 
-type KiroAgent = z.infer<typeof KiroAgentSchema>;
+export type KiroAgent = z.infer<typeof KiroAgentSchema>;
 const UnknownRecordSchema = z.record(z.string(), z.unknown());
 
 // Shell settings driven by the canonical `bash` category (allow/deny command
@@ -59,7 +62,7 @@ export class KiroPermissions extends ToolPermissions {
     const paths = this.getSettablePaths();
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
-    return new KiroPermissions({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -86,9 +89,14 @@ export class KiroPermissions extends ToolPermissions {
     }
 
     const config = rulesyncPermissions.getJson();
-    const next = buildKiroPermissionsFromRulesync({ config, logger, existing: parsedResult.data });
+    const next = buildKiroPermissionsFromRulesync({
+      config,
+      logger,
+      existing: parsedResult.data,
+      asksWrittenElsewhere: this.writesAskRules(),
+    });
 
-    return new KiroPermissions({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -96,11 +104,37 @@ export class KiroPermissions extends ToolPermissions {
         fileKey: sharedConfigFileKey(paths),
         feature: "permissions",
         existingContent,
-        patch: { allowedTools: next.allowedTools, toolsSettings: next.toolsSettings },
+        patch: {
+          allowedTools: next.allowedTools,
+          toolsSettings: next.toolsSettings,
+          ...this.buildAdditionalPatch({ config, existing: parsedResult.data, logger }),
+        },
         filePath,
       }),
       validate,
     });
+  }
+
+  /**
+   * Whether this writer also stores canonical `ask` rules natively (in a block
+   * other than the V2 `allowedTools` / `toolsSettings`), which only changes the
+   * wording of the warning about the V2 fields' missing ask tier.
+   */
+  protected static writesAskRules(): boolean {
+    return false;
+  }
+
+  /**
+   * Extra top-level keys a subclass writes into the agent config next to the V2
+   * `allowedTools` / `toolsSettings`. Every key returned here must be declared in
+   * the `.kiro/agents/default.json` ownership in `shared-config-gateway.ts`.
+   */
+  protected static buildAdditionalPatch(_params: {
+    config: PermissionsConfig;
+    existing: KiroAgent;
+    logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+  }): Record<string, unknown> {
+    return {};
   }
 
   toRulesyncPermissions(): RulesyncPermissions {
@@ -148,6 +182,8 @@ export class KiroPermissions extends ToolPermissions {
     // trust arrays) into the `kiro` override so they round-trip and are authorable.
     const kiroOverride = extractKiroOverride(toolsSettings);
 
+    this.amendImportedPermission({ parsed, permission });
+
     const result: Record<string, unknown> = { permission };
     if (kiroOverride !== undefined) {
       result.kiro = kiroOverride;
@@ -157,16 +193,27 @@ export class KiroPermissions extends ToolPermissions {
       fileContent: JSON.stringify(result, null, 2),
     });
   }
+
+  /**
+   * Hook for a subclass to fold more of the parsed agent config into the
+   * canonical `permission` block read from the V2 fields.
+   */
+  protected amendImportedPermission(_params: {
+    parsed: KiroAgent;
+    permission: PermissionsConfig["permission"];
+  }): void {}
 }
 
 function buildKiroPermissionsFromRulesync({
   config,
   logger,
   existing,
+  asksWrittenElsewhere,
 }: {
   config: PermissionsConfig;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
   existing: KiroAgent;
+  asksWrittenElsewhere: boolean;
 }): KiroAgent {
   const nextAllowedTools = new Set(existing.allowedTools ?? []);
   const nextToolsSettings = { ...asRecord(existing.toolsSettings) };
@@ -216,9 +263,10 @@ function buildKiroPermissionsFromRulesync({
     surface: "toolsSettings.shell.allowedCommands",
     allows: shell.allowedCommands,
     asks: shellAsks,
+    asksWrittenElsewhere,
     logger,
   });
-  withholdPathAllowsCoveredByRestrictions({ pathBuckets, config, logger });
+  withholdPathAllowsCoveredByRestrictions({ pathBuckets, config, asksWrittenElsewhere, logger });
   untrustToolsWithRestrictions({ nextAllowedTools, shellAsks, pathBuckets, config, logger });
 
   // `shell`/`read`/`write` are always emitted (even empty) to match the prior
@@ -392,10 +440,12 @@ function untrustToolsWithRestrictions({
 function withholdPathAllowsCoveredByRestrictions({
   pathBuckets,
   config,
+  asksWrittenElsewhere,
   logger,
 }: {
   pathBuckets: Record<string, { allow: string[]; deny: string[]; ask: string[] }>;
   config: PermissionsConfig;
+  asksWrittenElsewhere: boolean;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
 }): void {
   // The all-tools catch-all is included: a `"*": "deny"` or `"ask"` there
@@ -409,6 +459,7 @@ function withholdPathAllowsCoveredByRestrictions({
       allows: bucket.allow,
       asks: bucket.ask,
       allToolsRestrictions,
+      asksWrittenElsewhere,
       logger,
     });
   }
@@ -426,12 +477,14 @@ function withholdAllowsCoveredByAsks({
   allows,
   asks,
   allToolsRestrictions = [],
+  asksWrittenElsewhere,
   logger,
 }: {
   surface: string;
   allows: string[];
   asks: string[];
   allToolsRestrictions?: string[];
+  asksWrittenElsewhere: boolean;
   logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
 }): string[] {
   if (asks.length === 0 && allToolsRestrictions.length === 0) {
@@ -446,7 +499,9 @@ function withholdAllowsCoveredByAsks({
   for (const allow of allows) {
     (shadowingRestrictions(allow).length > 0 ? withheld : kept).push(allow);
   }
-  if (asks.length > 0) {
+  // When the ask rules are also written natively (the V3 `permissions.rules`
+  // block), withholding the V2 allows needs no warning: both engines prompt.
+  if (asks.length > 0 && !asksWrittenElsewhere) {
     logger?.warn(
       `Kiro permissions do not support "ask", so ${asks.join(", ")} ${asks.length === 1 ? "is" : "are"} ` +
         `not written to ${surface}; Kiro prompts for anything its allow list does not cover.`,
