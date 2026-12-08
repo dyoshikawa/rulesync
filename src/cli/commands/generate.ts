@@ -224,7 +224,21 @@ async function generateOnce(
     return;
   }
 
+  // A write that removed a file instead (a shared config file emptied of
+  // Rulesync's last content) writes nothing, but the tree did change.
+  const writeRemovedCount = plan.operations.filter(
+    (operation) => operation.action === "delete" && operation.kind === "file",
+  ).length;
+
   if (totalGenerated === 0) {
+    if (writeRemovedCount > 0 && result.hasDiff) {
+      logger.info(
+        isPreview
+          ? `${modePrefix} Would delete ${writeRemovedCount} file(s) and write none`
+          : `✓ Deleted ${writeRemovedCount} file(s); nothing else needed writing`,
+      );
+      return;
+    }
     const enabledFeatures = features.join(", ");
     logger.info(`✓ All files are up to date (${enabledFeatures})`);
     return;

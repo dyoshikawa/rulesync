@@ -31,6 +31,7 @@ vi.mock("../utils/file.js", async () => {
   const actual = await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js");
   return {
     ...actual,
+    getHomeDirectory: vi.fn().mockReturnValue("/home/test-user"),
     readFileContentOrNull: vi.fn().mockResolvedValue(null),
     removeFile: vi.fn(),
     removeFileWithoutFollowingSymlinks: vi.fn(),
@@ -1091,6 +1092,59 @@ describe("FeatureProcessor", () => {
       });
       expect(removeFileWithoutFollowingSymlinks).not.toHaveBeenCalled();
     });
+
+    it("should not remove an emptied shared config file in a global-scope run or under the home directory", async () => {
+      vi.mocked(readFileContentOrNull).mockResolvedValue('[mcp_servers.foo]\ncommand = "foo"\n');
+      const globalProcessor = new (class extends TestProcessor {
+        protected override isGlobalScope(): boolean {
+          return true;
+        }
+      })({ logger: createMockLogger(), outputRoot: testDir });
+      const homeProcessor = new TestProcessor({ logger: createMockLogger(), outputRoot: testDir });
+      const homeFile = createMockFile(join("/home/test-user", ".codex", "config.toml"), {
+        fileContent: "",
+        outputRoot: "/home/test-user",
+      });
+      homeFile.getRelativePathFromCwd = () => ".codex/config.toml";
+      // Sanity: everything but the output root would let it go.
+      expect(homeFile.shouldRemoveWhenLeftEmpty()).toBe(true);
+
+      const globalResult = await globalProcessor.writeAiFiles([
+        createMockFile(".codex/config.toml", { fileContent: "" }),
+      ]);
+      const homeResult = await homeProcessor.writeAiFiles([homeFile]);
+
+      for (const result of [globalResult, homeResult]) {
+        expect(result.count).toBe(1);
+        expect(result.deletedPaths).toBeUndefined();
+      }
+      expect(removeFileWithoutFollowingSymlinks).not.toHaveBeenCalled();
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "should rewrite, not remove, an emptied shared config file that is a symbolic link",
+      async () => {
+        const root = join(testDir, "root");
+        await mkdir(join(root, ".codex"), { recursive: true });
+        await writeFile(join(root, "codex.toml"), '[mcp_servers.foo]\ncommand = "foo"\n');
+        await symlink(join(root, "codex.toml"), join(root, ".codex", "config.toml"));
+        vi.mocked(readFileContentOrNull).mockResolvedValue('[mcp_servers.foo]\ncommand = "foo"\n');
+        const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: root });
+
+        const linkedFile = createMockFile(join(root, ".codex", "config.toml"), {
+          fileContent: "",
+          outputRoot: root,
+        });
+        linkedFile.getRelativePathFromCwd = () => ".codex/config.toml";
+        expect(linkedFile.shouldRemoveWhenLeftEmpty()).toBe(true);
+
+        const result = await processor.writeAiFiles([linkedFile]);
+
+        expect(result.deletedPaths).toBeUndefined();
+        expect(removeFileWithoutFollowingSymlinks).not.toHaveBeenCalled();
+        expect(writeFileContent).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it("should not remove a shared config file that was already empty", async () => {
       vi.mocked(readFileContentOrNull).mockResolvedValue("{}\n");

@@ -1274,6 +1274,10 @@ export class SubagentsProcessor extends FeatureProcessor {
   private readonly toolTarget: SubagentsProcessorToolTarget;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }

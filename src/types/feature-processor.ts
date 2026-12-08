@@ -15,6 +15,8 @@ import {
   applyFileMode,
   fileExistsStrict,
   firstLinkBelowRoot,
+  getHomeDirectory,
+  isSymlink,
   landingEntersVcsMetadata,
   pathEscapesRoot,
   restoreMissingExecutableBit,
@@ -50,6 +52,16 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   /** See {@link FeatureProcessor.sweepWrites}. */
   getSweepWrites(): { paths: readonly string[]; keyOperations: readonly KeyOperation[] } {
     return this.sweepWrites;
+  }
+
+  /**
+   * Whether this processor writes the global (user) scope. A write never
+   * removes a file it leaves empty there (see {@link isSharedFileLeftEmpty}),
+   * whatever the file itself says. Every concrete processor answers from its
+   * own `global` option.
+   */
+  protected isGlobalScope(): boolean {
+    return false;
   }
 
   abstract loadRulesyncFiles(): Promise<RulesyncFile[]>;
@@ -242,8 +254,12 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
    * `content`, is a file that opts into {@link AiFile.shouldRemoveWhenLeftEmpty}
    * and this write takes the last content out of: it held a document with
    * something in it, and is left with nothing at all — not even a comment.
+   * Never in global scope, nor for an output root that is the home directory
+   * (a project run from `~` writes the user's own settings), nor for a file
+   * that is itself a symbolic link: the write goes through the link, and
+   * removing it would drop the user's link and leave the target untouched.
    */
-  private isSharedFileLeftEmpty({
+  private async isSharedFileLeftEmpty({
     aiFile,
     content,
     existingContent,
@@ -251,14 +267,19 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     aiFile: AiFile;
     content: string;
     existingContent: string | null;
-  }): boolean {
+  }): Promise<boolean> {
     const filePath = aiFile.getFilePath();
-    return (
-      existingContent !== null &&
-      fileContentIsBlankDocument(content) &&
-      aiFile.shouldRemoveWhenLeftEmpty() &&
-      fileContentIsNonEmptyDocument({ filePath, content: existingContent })
-    );
+    if (
+      existingContent === null ||
+      this.isGlobalScope() ||
+      !fileContentIsBlankDocument(content) ||
+      !aiFile.shouldRemoveWhenLeftEmpty() ||
+      !fileContentIsNonEmptyDocument({ filePath, content: existingContent }) ||
+      resolve(aiFile.getOutputRoot()) === resolve(getHomeDirectory())
+    ) {
+      return false;
+    }
+    return !(await isSymlink(filePath));
   }
 
   /**
@@ -283,7 +304,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     const filePath = aiFile.getFilePath();
     const optedIn =
       aiFile.shouldRemoveWhenPayloadEmpty() && fileContentIsEmptyPayload({ filePath, content });
-    if (!optedIn && !this.isSharedFileLeftEmpty({ aiFile, content, existingContent })) {
+    if (!optedIn && !(await this.isSharedFileLeftEmpty({ aiFile, content, existingContent }))) {
       return "kept";
     }
     if (existingContent === null) {

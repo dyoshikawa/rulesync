@@ -10,8 +10,12 @@ import type { DeletedPath, KeyOperation } from "./orphan-sweep.js";
  *
  * - 1: `file`/`directory` writes and deletes.
  * - 2: adds `kind: "key"`, a top-level key of a shared config file.
+ * - 3: a `file` deletion is no longer only an orphan the `--delete` sweep
+ *   removes; a write can delete a file too (a shared config file it emptied),
+ *   with or without `--delete`, where version 2 reported such a removal as a
+ *   `write`.
  */
-const GENERATE_PLAN_VERSION = 2;
+const GENERATE_PLAN_VERSION = 3;
 
 type GeneratePlanOperationBase = {
   action: "write" | "delete";
