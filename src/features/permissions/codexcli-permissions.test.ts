@@ -3267,6 +3267,7 @@ command = "node"
       );
       expect(await generate("http://127.0.0.1:5555/callback")).not.toContain("loopback");
       expect(await generate("http://localhost/callback")).not.toContain("loopback");
+      expect(await generate("http://127.0.1.1/callback")).not.toContain("loopback");
     });
 
     it("drops the other thread-limit spelling from an existing [agents] table", async () => {

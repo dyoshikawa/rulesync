@@ -32,6 +32,7 @@ describe("RulesyncPermissionsFileSchema tool-scoped override enums", () => {
             agents: {
               enabled: true,
               max_threads: 4,
+              job_max_runtime_seconds: 3600,
               default_subagent_reasoning_effort: "high",
               researcher: { description: "Research role." },
             },

@@ -1586,7 +1586,9 @@ function withoutShadowedThreadLimit({
   return result;
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+function isLoopbackHost(host: string): boolean {
+  return host === "localhost" || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host);
+}
 
 // An `mcp_oauth_callback_url` is where MCP OAuth login sends authorization
 // codes. A remote host is a valid setup (a devcontainer ingress, say), but in a
@@ -1605,7 +1607,7 @@ function warnAboutNonLoopbackOauthCallbackUrl({
   } catch {
     host = "";
   }
-  if (LOOPBACK_HOSTS.has(host)) return;
+  if (isLoopbackHost(host)) return;
   logger?.warn(
     `Codex CLI permission override "mcp_oauth_callback_url" points to ${quoteValueForWarning(value)}, which is not a loopback address: MCP OAuth login sends authorization codes there. Make sure you control that host.`,
   );

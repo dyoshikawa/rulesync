@@ -1950,6 +1950,8 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
           default_subagent_model: z.optional(z.string()),
           default_subagent_reasoning_effort: z.optional(z.string()),
           interrupt_message: z.optional(z.boolean()),
+          // A removed setting Codex still accepts as a no-op, so older configs import.
+          job_max_runtime_seconds: z.optional(z.int().check(z.nonnegative())),
         }),
         // Codex reads every other key as a custom role table (`AgentRoleToml`).
         z.looseObject({
