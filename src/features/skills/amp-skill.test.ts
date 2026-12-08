@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { AmpSkill } from "./amp-skill.js";
@@ -38,7 +39,84 @@ describe("AmpSkill", () => {
     });
   });
 
+  describe("resolveSettablePaths", () => {
+    const settingsPath = (fileName: string) => join(testDir, ".config", "amp", fileName);
+
+    it("uses .config/amp/skills in global mode when the user settings disable the agent roots", async () => {
+      await writeFileContent(
+        settingsPath("settings.json"),
+        '{ "amp.skills.disableGlobalAgentsSkills": true }',
+      );
+      const logger = createMockLogger();
+      expect(
+        await AmpSkill.resolveSettablePaths({ outputRoot: testDir, global: true, logger }),
+      ).toEqual({ relativeDirPath: join(".config", "amp", "skills") });
+      expect(logger.info).toHaveBeenCalledTimes(1);
+      expect(logger.info.mock.calls[0]?.[0]).toContain("settings.json");
+    });
+
+    it("reads settings.jsonc ahead of settings.json", async () => {
+      await writeFileContent(
+        settingsPath("settings.json"),
+        '{ "amp.skills.disableGlobalAgentsSkills": true }',
+      );
+      await writeFileContent(
+        settingsPath("settings.jsonc"),
+        '{ "amp.skills.disableGlobalAgentsSkills": false }',
+      );
+      expect(
+        await AmpSkill.resolveSettablePaths({
+          outputRoot: testDir,
+          global: true,
+          logger: createMockLogger(),
+        }),
+      ).toEqual(AmpSkill.getSettablePaths({ global: true }));
+    });
+
+    it("falls back to the static paths when the settings path cannot be read", async () => {
+      await ensureDir(settingsPath("settings.jsonc"));
+      expect(
+        await AmpSkill.resolveSettablePaths({
+          outputRoot: testDir,
+          global: true,
+          logger: createMockLogger(),
+        }),
+      ).toEqual(AmpSkill.getSettablePaths({ global: true }));
+    });
+
+    it("ignores the setting in project mode", async () => {
+      await writeFileContent(
+        settingsPath("settings.json"),
+        '{ "amp.skills.disableGlobalAgentsSkills": true }',
+      );
+      expect(
+        await AmpSkill.resolveSettablePaths({
+          outputRoot: testDir,
+          global: false,
+          logger: createMockLogger(),
+        }),
+      ).toEqual(AmpSkill.getSettablePaths({ global: false }));
+    });
+  });
+
   describe("fromRulesyncSkill", () => {
+    it("honours a resolved relativeDirPath", () => {
+      const rulesyncSkill = new RulesyncSkill({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SKILLS_RELATIVE_DIR_PATH,
+        dirName: "my-skill",
+        frontmatter: { name: "my-skill", description: "Does a thing" },
+        body: "Skill body",
+        validate: true,
+      });
+      const ampSkill = AmpSkill.fromRulesyncSkill({
+        rulesyncSkill,
+        global: true,
+        relativeDirPath: join(".config", "amp", "skills"),
+      });
+      expect(ampSkill.getRelativeDirPath()).toBe(join(".config", "amp", "skills"));
+    });
+
     it("emits a SKILL.md with name/description frontmatter under .agents/skills", () => {
       const rulesyncSkill = new RulesyncSkill({
         outputRoot: testDir,

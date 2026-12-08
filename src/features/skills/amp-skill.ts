@@ -123,10 +123,15 @@ export class AmpSkill extends ToolSkill {
     global: boolean;
     logger: Logger;
   }): Promise<ToolSkillSettablePaths> {
-    if (global && (await AmpSkill.readDisableGlobalAgentsSkills({ outputRoot, logger })) !== null) {
-      logger.debug(
-        `'${AMP_DISABLE_GLOBAL_AGENTS_SKILLS_KEY}' is true in the Amp user settings: ` +
-          `using ~/${AMP_SKILLS_NATIVE_GLOBAL_DIR}/ for global Amp skills.`,
+    const settingsFilePath = global
+      ? await AmpSkill.readDisableGlobalAgentsSkills({ outputRoot, logger })
+      : null;
+    if (settingsFilePath !== null) {
+      // Said once per run (the processor caches the resolution) and at info
+      // level, because the root `--delete` sweeps moves with it.
+      logger.info(
+        `Using ~/${AMP_SKILLS_NATIVE_GLOBAL_DIR}/ for global Amp skills: ` +
+          `'${AMP_DISABLE_GLOBAL_AGENTS_SKILLS_KEY}' is true in ~/${join(AMP_GLOBAL_DIR, settingsFilePath)}.`,
       );
       return { relativeDirPath: AMP_SKILLS_NATIVE_GLOBAL_DIR };
     }
@@ -136,7 +141,8 @@ export class AmpSkill extends ToolSkill {
   /**
    * The user settings file's path (relative to the Amp global directory) when
    * it sets `amp.skills.disableGlobalAgentsSkills` to `true`, otherwise
-   * `null`. An unreadable or malformed file counts as not setting it.
+   * `null`. A file that cannot be read or parsed counts as not setting it,
+   * so a broken settings file never blocks generate, import or `--delete`.
    */
   private static async readDisableGlobalAgentsSkills({
     outputRoot,
@@ -145,9 +151,14 @@ export class AmpSkill extends ToolSkill {
     outputRoot: string;
     logger: Logger;
   }): Promise<string | null> {
-    const { fileContent, relativeFilePath } = await resolveAmpSettingsFile(
-      join(outputRoot, AMP_GLOBAL_DIR),
-    );
+    let resolved: Awaited<ReturnType<typeof resolveAmpSettingsFile>>;
+    try {
+      resolved = await resolveAmpSettingsFile(join(outputRoot, AMP_GLOBAL_DIR));
+    } catch (error) {
+      logger.debug(`Skipping the Amp skills settings check: ${formatError(error)}`);
+      return null;
+    }
+    const { fileContent, relativeFilePath } = resolved;
     if (fileContent === null) {
       return null;
     }
