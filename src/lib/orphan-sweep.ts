@@ -170,6 +170,22 @@ type DeferredSweep = {
   feature?: string;
 };
 
+/**
+ * Order key operations by path, then key path segment by segment, a key
+ * before the keys below it, so two previews of the same tree list them
+ * identically.
+ */
+function compareKeyOperations(a: KeyOperation, b: KeyOperation): number {
+  const left = [a.path, ...a.keyPath];
+  const right = [b.path, ...b.keyPath];
+  for (let index = 0; index < Math.min(left.length, right.length); index++) {
+    const l = left[index]!;
+    const r = right[index]!;
+    if (l !== r) return l < r ? -1 : 1;
+  }
+  return left.length - right.length;
+}
+
 export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): OrphanSweepPlan {
   const generatedPaths = new Set<string>();
   const generatedTrees = new Set<string>();
@@ -338,12 +354,11 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
     getKeyOperationsByFeature() {
       return new Map(
         [...keyOperationsByFeature].map(([feature, operations]) => {
-          // Keyed path-first so the sort below orders by path, then key path
-          // segment by segment (a key sorts before the keys below it).
+          // JSON-encoded so no key name can make two key paths collide.
           const unique = new Map(
-            operations.map((op) => [[op.path, ...op.keyPath].join("\0"), op] as const),
+            operations.map((op) => [JSON.stringify([op.path, ...op.keyPath]), op] as const),
           );
-          return [feature, [...unique.keys()].toSorted().map((key) => unique.get(key)!)];
+          return [feature, [...unique.values()].toSorted(compareKeyOperations)];
         }),
       );
     },

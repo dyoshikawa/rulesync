@@ -7,8 +7,8 @@ export type WriteResult = {
   count: number;
   paths: string[];
   /**
-   * The owned top-level keys the writes of shared config files add, change or
-   * remove; absent when no write touched such a key.
+   * The keys the writes of shared config files add, change or remove (see
+   * `KeyOperation`); absent when no write touched a key.
    */
   keyOperations?: KeyOperation[];
   /**

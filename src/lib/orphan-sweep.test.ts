@@ -243,6 +243,23 @@ describe("createOrphanSweepPlan", () => {
       ]);
     });
 
+    it("should keep key paths apart whatever characters their key names hold", () => {
+      const plan = createOrphanSweepPlan();
+      const op = (keyPath: string[]) => ({
+        action: "write" as const,
+        path: "x.json",
+        key: keyPath[0]!,
+        keyPath,
+      });
+
+      plan.forFeature("mcp").recordKeyOperations([op(["a\u0000b"]), op(["a", "b"])]);
+
+      expect(plan.getKeyOperationsByFeature().get("mcp")).toEqual([
+        op(["a", "b"]),
+        op(["a\u0000b"]),
+      ]);
+    });
+
     it("should report a write's removals beside the sweeps' deletions, once each", async () => {
       const plan = createOrphanSweepPlan();
 

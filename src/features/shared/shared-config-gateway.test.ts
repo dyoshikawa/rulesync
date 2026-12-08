@@ -2010,6 +2010,44 @@ describe("diffSharedConfigOwnedKeys", () => {
     ]);
   });
 
+  it("should report a deep-merge replace key whole and a merged YAML key beside it at depth", () => {
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: HERMES_CONFIG_SHARED_FILE_KEY,
+        existingContent: [
+          "approvals:",
+          "  mode: manual",
+          "  deny: [rm]",
+          "permissions:",
+          "  allow: [ls]",
+          "",
+        ].join("\n"),
+        newContent: [
+          "approvals:",
+          "  mode: manual",
+          "  deny: [rm, curl]",
+          "permissions:",
+          "  allow: [ls]",
+          "  deny: [rm]",
+          "",
+        ].join("\n"),
+      }),
+    ).toEqual([
+      { action: "write", key: "approvals", keyPath: ["approvals", "deny"] },
+      { action: "write", key: "permissions", keyPath: ["permissions"] },
+    ]);
+  });
+
+  it("should report a merged value that changes type as a write at its own level", () => {
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: CLAUDE_SETTINGS_SHARED_FILE_KEY,
+        existingContent: JSON.stringify({ a: { b: { c: 1 } } }),
+        newContent: JSON.stringify({ a: { b: [1] } }),
+      }).filter(({ key }) => key === "a"),
+    ).toEqual([{ action: "write", key: "a", keyPath: ["a", "b"] }]);
+  });
+
   it("should list key paths segment by segment, so a dotted key name stays one segment", () => {
     expect(
       diffSharedConfigOwnedKeys({

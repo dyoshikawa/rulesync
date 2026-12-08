@@ -37,7 +37,7 @@ export type ToolCommandAfterOrphanSweepParams = {
  * What a {@link ToolCommand.afterOrphanSweep} hook wrote (or would write under
  * `--dry-run`/`--check`), so the run's mutation plan lists it like any other
  * write: `paths` relative to the output root with `/` separators, and the
- * owned top-level keys those writes add, change or remove.
+ * keys those writes add, change or remove.
  */
 export type ToolCommandAfterOrphanSweepResult = {
   paths: string[];
