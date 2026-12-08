@@ -58,11 +58,10 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
    * Whether this processor writes the global (user) scope. A write never
    * removes a file it leaves empty there (see {@link isSharedFileLeftEmpty}),
    * whatever the file itself says. Every concrete processor answers from its
-   * own `global` option.
+   * own `global` option; abstract so a new processor cannot default to the
+   * unsafe answer.
    */
-  protected isGlobalScope(): boolean {
-    return false;
-  }
+  protected abstract isGlobalScope(): boolean;
 
   abstract loadRulesyncFiles(): Promise<RulesyncFile[]>;
 

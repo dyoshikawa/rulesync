@@ -83,6 +83,10 @@ function createMockFile(
 }
 
 class TestProcessor extends FeatureProcessor {
+  protected isGlobalScope(): boolean {
+    return false;
+  }
+
   loadRulesyncFiles(): Promise<RulesyncFile[]> {
     return Promise.resolve([]);
   }

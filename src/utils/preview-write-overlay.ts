@@ -13,6 +13,11 @@ import { resolve } from "node:path";
  * it previews: report a write the real run skips as unchanged, or remove a file
  * the real run keeps because an earlier step had just added to it.
  *
+ * Only text reads (`readFileContent`, `readFileContentOrNull`) and `fileExists`
+ * consult it. Directory listings, globs, strict stats, buffer reads and link
+ * checks still see the disk: a file a preview would create is not listed, and
+ * one it would remove is still listed.
+ *
  * This lives in its own module, importing nothing of rulesync's, so tests that
  * mock `file.js` wholesale still run their operation inside the scope.
  */
