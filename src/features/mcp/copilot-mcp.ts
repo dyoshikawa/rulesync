@@ -7,6 +7,7 @@ import { ToolFile } from "../../types/tool-file.js";
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
@@ -84,18 +85,19 @@ function convertToCopilotFormat(mcpServers: McpServers): McpServers {
 /**
  * The global `~/.copilot/mcp-config.json` is replaced as a whole `mcpServers`
  * map, the same way `copilotcli` writes it, so a server added by hand or with
- * `copilot mcp add` that the canonical config does not declare is removed.
- * Before this target had a global scope it never touched the file, so name
- * those servers rather than drop them silently. A file that cannot be read as
- * JSON is left to the writer, which reports it.
+ * `copilot mcp add` that the sources do not declare is removed unless
+ * `preserveUnownedMcpServers` is on. Before this target had a global scope it
+ * never touched the file, so name those servers rather than drop them
+ * silently. A file that cannot be read as JSON is left to the writer, which
+ * reports it.
  */
 async function warnAboutDroppedServers({
   filePath,
-  generatedContent,
+  declaredNames,
   logger,
 }: {
   filePath: string;
-  generatedContent: string;
+  declaredNames: string[];
   logger?: Logger;
 }): Promise<void> {
   if (!logger) return;
@@ -109,14 +111,12 @@ async function warnAboutDroppedServers({
   }
   const existingServers = isPlainObject(existing) ? existing.mcpServers : undefined;
   if (!isPlainObject(existingServers)) return;
-  const generated: unknown = JSON.parse(generatedContent);
-  const generatedServers = isPlainObject(generated) ? generated.mcpServers : undefined;
-  const kept = new Set(isPlainObject(generatedServers) ? Object.keys(generatedServers) : []);
-  const dropped = Object.keys(existingServers).filter((name) => !kept.has(name));
+  const declared = new Set(declaredNames);
+  const dropped = Object.keys(existingServers).filter((name) => !declared.has(name));
   if (dropped.length === 0) return;
   logger.warn(
-    `${filePath}: removing MCP server(s) not declared in .rulesync/mcp.jsonc: ${dropped.join(", ")}. ` +
-      `Add them to .rulesync/mcp.jsonc to keep them.`,
+    `${filePath}: removing MCP server(s) the sources do not declare: ${dropped.map(quoteValueForWarning).join(", ")}. ` +
+      `Add them to .rulesync/mcp.jsonc, or set "preserveUnownedMcpServers": true in rulesync.jsonc, to keep them.`,
   );
 }
 
@@ -232,6 +232,7 @@ export class CopilotMcp extends ToolMcp {
     validate = true,
     global = false,
     logger,
+    preserveUnowned = false,
   }: ToolMcpFromRulesyncMcpParams): Promise<CopilotMcp> {
     const paths = this.getSettablePaths({ global });
     if (global) {
@@ -244,12 +245,15 @@ export class CopilotMcp extends ToolMcp {
         validate,
         global: true,
         logger,
+        preserveUnowned,
       });
-      await warnAboutDroppedServers({
-        filePath: join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
-        generatedContent: copilotcliMcp.getFileContent(),
-        logger,
-      });
+      if (!preserveUnowned) {
+        await warnAboutDroppedServers({
+          filePath: join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
+          declaredNames: Object.keys(rulesyncMcp.getMcpServers()),
+          logger,
+        });
+      }
       return this.fromCopilotcliMcp({ outputRoot, validate, copilotcliMcp });
     }
 

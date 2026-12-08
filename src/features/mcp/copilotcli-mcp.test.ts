@@ -232,6 +232,63 @@ describe("CopilotcliMcp", () => {
   });
 
   describe("fromRulesyncMcp", () => {
+    describe("preserveUnownedMcpServers", () => {
+      const seed = async (dir: string, file: string) => {
+        await ensureDir(join(testDir, dir));
+        await writeFileContent(
+          join(testDir, dir, file),
+          JSON.stringify({ mcpServers: { handAdded: { type: "stdio", command: "hand" } } }),
+        );
+      };
+      const rulesyncMcp = () =>
+        new RulesyncMcp({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "mcp.json",
+          fileContent: JSON.stringify({ mcpServers: { managed: { command: "m" } } }),
+        });
+
+      it("keeps undeclared servers of the global mcp-config.json", async () => {
+        await seed(".copilot", "mcp-config.json");
+
+        const mcp = await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: rulesyncMcp(),
+          global: true,
+          preserveUnowned: true,
+        });
+
+        expect(Object.keys(JSON.parse(mcp.getFileContent()).mcpServers)).toEqual([
+          "handAdded",
+          "managed",
+        ]);
+      });
+
+      it("still replaces the whole map without the option", async () => {
+        await seed(".copilot", "mcp-config.json");
+
+        const mcp = await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: rulesyncMcp(),
+          global: true,
+        });
+
+        expect(Object.keys(JSON.parse(mcp.getFileContent()).mcpServers)).toEqual(["managed"]);
+      });
+
+      it("does not apply to the rulesync-managed project .github/mcp.json", async () => {
+        await seed(".github", "mcp.json");
+
+        const mcp = await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: rulesyncMcp(),
+          preserveUnowned: true,
+        });
+
+        expect(Object.keys(JSON.parse(mcp.getFileContent()).mcpServers)).toEqual(["managed"]);
+      });
+    });
+
     it("should convert mcpServers key and add type field", async () => {
       const inputMcpServers = {
         "test-server": {

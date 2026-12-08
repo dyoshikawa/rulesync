@@ -472,6 +472,27 @@ async function overlayDisabledServers({
 }
 
 /**
+ * The servers of the global `~/.copilot/mcp-config.json` that the sources do
+ * not declare, kept under `preserveUnownedMcpServers`: the file is shared with
+ * `copilot mcp add` and hand edits. A declared server is never taken from the
+ * file, even one this run skips (a disabled server whose off switch cannot be
+ * written, for example), so the option cannot keep a runnable copy of it.
+ */
+function unownedServers({
+  existing,
+  declaredNames,
+}: {
+  existing: unknown;
+  declaredNames: string[];
+}): Record<string, unknown> {
+  if (!isPlainObject(existing)) {
+    return {};
+  }
+  const declared = new Set(declaredNames);
+  return Object.fromEntries(Object.entries(existing).filter(([name]) => !declared.has(name)));
+}
+
+/**
  * Auxiliary writer for `disabledMcpServers` in the Copilot CLI settings file.
  * Only that key is owned (through the shared-config gateway), so `deniedUrls`,
  * `disableAllHooks`, `model` and every other setting are preserved. It is a
@@ -660,6 +681,7 @@ export class CopilotcliMcp extends ToolMcp {
     validate = true,
     global = false,
     logger,
+    preserveUnowned = false,
   }: ToolMcpFromRulesyncMcpParams): Promise<CopilotcliMcp> {
     const paths = this.getSettablePaths({ global });
 
@@ -698,7 +720,19 @@ export class CopilotcliMcp extends ToolMcp {
 
     // Convert rulesync format to Copilot CLI format (add "type": "stdio")
     const copilotCliMcpServers = addTypeField(mcpServers, logger);
-    const mcpJson = { ...json, mcpServers: copilotCliMcpServers };
+    const mcpJson = {
+      ...json,
+      mcpServers:
+        global && preserveUnowned
+          ? {
+              ...unownedServers({
+                existing: json.mcpServers,
+                declaredNames: Object.keys(rulesyncMcp.getMcpServers()),
+              }),
+              ...copilotCliMcpServers,
+            }
+          : copilotCliMcpServers,
+    };
 
     return new CopilotcliMcp({
       outputRoot,

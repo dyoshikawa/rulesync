@@ -23,7 +23,9 @@ export type ToolMcpFromRulesyncMcpParams = Omit<
    * `preserveUnownedMcpServers`: keep servers the destination already lists
    * that the sources do not declare, instead of replacing the whole server
    * list. Only adapters that share their file with a host app honor it
-   * (currently Codex CLI and global Codebuff); every other adapter ignores it.
+   * (currently Codex CLI, global Codebuff and the global
+   * `~/.copilot/mcp-config.json` of Copilot CLI / GitHub Copilot); every other
+   * adapter ignores it.
    */
   preserveUnowned?: boolean;
 };

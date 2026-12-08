@@ -150,9 +150,12 @@ Example:
   // them alone too. For Codebuff the same holds for `~/.agents/mcp.json`
   // (`mcpServers`), which is never deleted either; without the option each
   // server Freebuff's `/import` added that is about to be dropped is named in a
-  // warning. It applies to Codex CLI and global Codebuff only; other targets
-  // (and Codebuff's project `.agents/mcp.json`) keep replacing their server
-  // list. Trade-off: Rulesync keeps no record of the servers it
+  // warning. The same holds for `~/.copilot/mcp-config.json` with `--global`,
+  // which the `copilotcli` and `copilot` targets share (`copilot mcp add` adds
+  // servers there); without the option the `copilot` target names each server
+  // it is about to drop in a warning. It applies to Codex CLI, global Codebuff
+  // and that global Copilot file only; other targets (and the project files
+  // of Codebuff and Copilot) keep replacing their server list. Trade-off: Rulesync keeps no record of the servers it
   // generated earlier, so a server you remove from `.rulesync/mcp.jsonc`, or
   // stop targeting at Codex CLI (a per-server `targets` list, or a
   // `codexcli.mcpServers` override), is indistinguishable from one the app

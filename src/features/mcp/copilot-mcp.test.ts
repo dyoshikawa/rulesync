@@ -759,8 +759,55 @@ describe("CopilotMcp", () => {
 
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("not declared in .rulesync/mcp.jsonc: handAdded."),
+        expect.stringContaining('the sources do not declare: "handAdded".'),
       );
+    });
+
+    it("keeps undeclared servers, without a warning, under preserveUnownedMcpServers", async () => {
+      await ensureDir(join(testDir, ".copilot"));
+      await writeFileContent(
+        join(testDir, ".copilot", "mcp-config.json"),
+        JSON.stringify({
+          mcpServers: { handAdded: { command: "hand" }, kept: { command: "old" } },
+        }),
+      );
+      const logger = createMockLogger();
+
+      const copilotMcp = await CopilotMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcpOf({ kept: { command: "new" } }),
+        global: true,
+        logger,
+        preserveUnowned: true,
+      });
+
+      // The declared server wins over the file's copy; the undeclared one stays.
+      expect(JSON.parse(copilotMcp.getFileContent()).mcpServers).toEqual({
+        handAdded: { command: "hand" },
+        kept: { type: "stdio", command: "new" },
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("never keeps the file's copy of a declared server it skips under preserveUnownedMcpServers", async () => {
+      await ensureDir(join(testDir, ".copilot"));
+      await writeFileContent(
+        join(testDir, ".copilot", "mcp-config.json"),
+        JSON.stringify({ mcpServers: { off: { type: "stdio", command: "off" } } }),
+      );
+      // An unparsable settings file blocks the off switch, so the disabled
+      // server is skipped; its runnable copy on disk must not survive.
+      await writeFileContent(join(testDir, ".copilot", "settings.json"), "{ not json");
+
+      const copilotMcp = await CopilotMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcpOf({ off: { command: "off", disabled: true } }),
+        global: true,
+        logger: createMockLogger(),
+        preserveUnowned: true,
+      });
+
+      expect(JSON.parse(copilotMcp.getFileContent()).mcpServers).toEqual({});
     });
 
     it("does not warn when every existing server is still declared", async () => {

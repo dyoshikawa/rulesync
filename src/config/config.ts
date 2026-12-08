@@ -166,7 +166,9 @@ const ConfigParamsSchema = z.object({
   preserveUnownedSkills: optional(z.boolean()),
   // Keep MCP servers a host app wrote into the shared Codex CLI
   // `config.toml` (`[mcp_servers.<name>]` tables the sources do not declare)
-  // instead of replacing the whole `mcp_servers` table. Declared servers still
+  // instead of replacing the whole `mcp_servers` table; likewise for the
+  // global Codebuff `~/.agents/mcp.json` and the global Copilot
+  // `~/.copilot/mcp-config.json`. Declared servers still
   // win on a name clash. Off by default: rulesync keeps no record of the
   // servers it generated earlier, so with it on a server removed from
   // `.rulesync/mcp.jsonc` is left behind as well.
