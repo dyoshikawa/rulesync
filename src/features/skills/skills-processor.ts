@@ -1539,6 +1539,49 @@ export class SkillsProcessor extends DirFeatureProcessor {
   }
 
   /**
+   * The names of the skills in the tool's own skill directory
+   * (`getSettablePaths({ global }).relativeDirPath` under the output root),
+   * without loading them: directory names, plus flat-file stems for tools that
+   * read flat-file skills. Unlike {@link loadToolDirs}, import-only discovery
+   * roots and the extra roots a tool's own config points at are not read, and
+   * names nothing can address and directories another feature owns are left
+   * out silently. Used by `rulesync doctor` to tell whether a referenced skill
+   * is present where the tool loads it from.
+   */
+  async listToolSkillNames(): Promise<string[]> {
+    const factory = this.getFactory(this.toolTarget);
+    const { relativeDirPath } = factory.class.getSettablePaths({ global: this.global });
+    const skillsDirPath = join(this.outputRoot, relativeDirPath);
+    if (!(await directoryExists(skillsDirPath))) {
+      return [];
+    }
+    const names: string[] = [];
+    for (const dirName of await listSubdirectoryNames(skillsDirPath)) {
+      if (!isAddressableSkillName(dirName)) continue;
+      if (
+        await this.isOwnedSkillDir({
+          factory,
+          outputRoot: this.outputRoot,
+          relativeDirPath,
+          dirName,
+        })
+      ) {
+        names.push(dirName);
+      }
+    }
+    if (factory.class.fromFlatFile) {
+      const fileNames = await listFileNames(skillsDirPath, {
+        nameFilter: (name) => name.endsWith(".md"),
+      });
+      for (const fileName of fileNames) {
+        const stem = basename(fileName, ".md");
+        if (isAddressableSkillName(stem)) names.push(stem);
+      }
+    }
+    return names;
+  }
+
+  /**
    * Drop the names nothing here can address, reporting each one. A flat-file
    * skill is named by its file name minus the extension, and that name reaches
    * `AiDir` exactly as a directory name does. See {@link isAddressableName} for

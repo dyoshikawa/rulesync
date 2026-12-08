@@ -2,11 +2,13 @@ import { join, relative } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { ConfigResolver } from "../config/config-resolver.js";
 import { RULESYNC_CONFIG_SCHEMA_URL } from "../constants/rulesync-paths.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { CLIError } from "../types/json-output.js";
 import { writeFileContent } from "../utils/file.js";
+import { ConsoleLogger } from "../utils/logger.js";
 import {
   checkSubagentSkillReferences,
   parseSkillReferences,
@@ -71,23 +73,38 @@ describe("checkSubagentSkillReferences", () => {
     );
   };
 
-  const writeSubagent = async (frontmatter: string) => {
+  const writeSubagent = async (frontmatter: string, relativeFilePath = "api-implementer.md") => {
     await writeFileContent(
-      join(testDir, ".rulesync", "subagents", "api-implementer.md"),
+      join(testDir, ".rulesync", "subagents", relativeFilePath),
       `---\nname: api-implementer\ndescription: Implements approved API changes.\n${frontmatter}\n---\n\nBody\n`,
     );
   };
 
-  const writeSkill = async ({ name, targets }: { name: string; targets?: string[] }) => {
+  const writeSkill = async ({
+    name,
+    targets,
+    extra = "",
+  }: {
+    name: string;
+    targets?: string[];
+    extra?: string;
+  }) => {
     await writeFileContent(
       join(testDir, ".rulesync", "skills", name, "SKILL.md"),
       `---\nname: ${name}\ndescription: ${name} skill\n${
         targets === undefined ? "" : `targets: ${JSON.stringify(targets)}\n`
-      }---\n\nBody\n`,
+      }${extra}---\n\nBody\n`,
     );
   };
 
-  const check = () => checkSubagentSkillReferences({ configPath: undefined, toDisplayPath });
+  const check = async () =>
+    checkSubagentSkillReferences({
+      config: await ConfigResolver.resolve(
+        { silent: true },
+        { logger: new ConsoleLogger({ silent: true }) },
+      ),
+      toDisplayPath,
+    });
 
   it("reports nothing for a valid multi-target config", async () => {
     await writeConfig({
@@ -251,6 +268,73 @@ describe("checkSubagentSkillReferences", () => {
     ]);
   });
 
+  it("accepts a hand-written copy of a skill when the skills feature is off", async () => {
+    // With the feature off, `generate` never sweeps the target's skill
+    // directory, so the hand-placed copy stays and the tool loads it.
+    await writeConfig({ targets: ["claudecode"], features: ["subagents"] });
+    await writeSubagent('claudecode:\n  skills: ["api-standards"]');
+    await writeSkill({ name: "api-standards" });
+    await writeFileContent(
+      join(testDir, ".claude", "skills", "api-standards", "SKILL.md"),
+      "---\nname: api-standards\ndescription: Hand-placed copy\n---\n\nBody\n",
+    );
+
+    expect(await check()).toEqual([]);
+  });
+
+  it("reports a reference to a Claude Code scheduled-task skill", async () => {
+    await writeConfig({ targets: ["claudecode"], features: ["subagents", "skills"] });
+    await writeSubagent('claudecode:\n  skills: ["nightly-report"]');
+    await writeSkill({ name: "nightly-report", extra: "claudecode:\n  scheduled-task: true\n" });
+
+    expect(await check()).toEqual([
+      expect.objectContaining({ severity: "warning", code: "subagents/skill-scheduled-task" }),
+    ]);
+  });
+
+  it("looks for hand-written skills only in the tool's own skill directory", async () => {
+    // `.claude/scheduled-tasks/` is a Claude Code import root, but not where
+    // Claude Code loads skills from.
+    await writeConfig({ targets: ["claudecode"], features: ["subagents", "skills"] });
+    await writeSubagent('claudecode:\n  skills: ["task-only"]');
+    await writeFileContent(
+      join(testDir, ".claude", "scheduled-tasks", "task-only", "SKILL.md"),
+      "---\nname: task-only\ndescription: Scheduled task\n---\n\nBody\n",
+    );
+
+    expect(await check()).toEqual([expect.objectContaining({ code: "subagents/skill-not-found" })]);
+  });
+
+  it("matches skill names case-sensitively", async () => {
+    await writeConfig({ targets: ["claudecode"], features: ["subagents", "skills"] });
+    await writeSubagent('claudecode:\n  skills: ["API-Standards"]');
+    await writeSkill({ name: "api-standards" });
+
+    expect(await check()).toEqual([
+      expect.objectContaining({
+        code: "subagents/skill-not-found",
+        message: expect.stringContaining("'API-Standards'"),
+      }),
+    ]);
+  });
+
+  it("skips a nested subagent the target does not generate", async () => {
+    // codexcli reads a flat agents directory, so `generate` skips the nested
+    // source; claudecode reads nested paths and is still checked.
+    await writeConfig({ targets: ["codexcli", "claudecode"], features: ["subagents", "skills"] });
+    await writeSubagent(
+      ['codexcli:\n  skills: ["missing"]', 'claudecode:\n  skills: ["missing"]'].join("\n"),
+      join("review", "api-implementer.md"),
+    );
+
+    expect(await check()).toEqual([
+      expect.objectContaining({
+        code: "subagents/skill-not-found",
+        message: expect.stringContaining("'claudecode.skills'"),
+      }),
+    ]);
+  });
+
   it("reports references outside the project as info only", async () => {
     await writeConfig({ targets: ["claudecode"], features: ["subagents", "skills"] });
     await writeSubagent('claudecode:\n  skills: ["my-plugin:review", "~/skills/x"]');
@@ -323,5 +407,13 @@ describe("checkSubagentSkillReferences", () => {
     await doctorCommand(logger, {});
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("subagents/skill-not-found"));
     await expect(doctorCommand(logger, { strict: true })).rejects.toThrow(CLIError);
+  });
+
+  it("resolves the config once for every generated-output check", async () => {
+    await writeConfig({ targets: ["claudecode", "codexcli"], features: ["subagents", "rules"] });
+    const resolveSpy = vi.spyOn(ConfigResolver, "resolve");
+
+    await doctorCommand(createMockLogger(), {});
+    expect(resolveSpy).toHaveBeenCalledTimes(1);
   });
 });

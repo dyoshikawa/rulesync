@@ -1365,25 +1365,13 @@ export class SubagentsProcessor extends FeatureProcessor {
       if (!factory.class.isTargetedByRulesyncSubagent(rulesyncSubagent)) {
         return false;
       }
-      const path = rulesyncSubagent.getRelativeFilePath();
-      if (factory.meta.supportsNestedPaths !== true && /[/\\]/u.test(path)) {
-        this.logger.warn(
-          `Skipping nested subagent "${path}" for ${this.toolTarget}, which only supports flat subagent paths.`,
-        );
-        return false;
-      }
-      const { maxNestingDepth, excludedSubdirectories } = factory.meta;
-      if (maxNestingDepth !== undefined && subdirectoryDepthOf(path) > maxNestingDepth) {
-        this.logger.warn(
-          `Skipping nested subagent "${path}" for ${this.toolTarget}, which only reads subagents up to ${maxNestingDepth} subdirectory level(s) deep.`,
-        );
-        return false;
-      }
-      const topLevelDir = topLevelDirOf(path);
-      if (topLevelDir !== undefined && excludedSubdirectories?.includes(topLevelDir)) {
-        this.logger.warn(
-          `Skipping subagent "${path}" for ${this.toolTarget}, which does not read subagents from a "${topLevelDir}/" directory.`,
-        );
+      const skipWarning = SubagentsProcessor.getPathSkipWarning({
+        toolTarget: this.toolTarget,
+        meta: factory.meta,
+        relativeFilePath: rulesyncSubagent.getRelativeFilePath(),
+      });
+      if (skipWarning !== undefined) {
+        this.logger.warn(skipWarning);
         return false;
       }
       return true;
@@ -2067,6 +2055,40 @@ Simulated subagents are specialized AI assistants that can be invoked to handle 
 When users call a simulated subagent, it will look for the corresponding markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\` (or, for a subagent installed from a declared source, \`${join(RULESYNC_CURATED_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\`), and execute its contents as the block of operations.
 
 For example, if the user instructs \`Call planner subagent to plan the refactoring\`, you have to look for the markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md")}\`, and execute its contents as the block of operations.`;
+  }
+
+  /**
+   * Why `generate` does not write the rulesync subagent at `relativeFilePath`
+   * (relative to the subagents directory) for a tool, as the warning it logs,
+   * or `undefined` when the path is written. Nested paths are skipped for
+   * tools that read only a flat directory, sources deeper than the tool's
+   * `maxNestingDepth`, and sources under its `excludedSubdirectories`.
+   *
+   * Shared by generation and by `rulesync doctor`, so doctor checks exactly
+   * the subagents `generate` writes.
+   */
+  static getPathSkipWarning({
+    toolTarget,
+    meta,
+    relativeFilePath,
+  }: {
+    toolTarget: ToolTarget;
+    meta: ToolSubagentFactory["meta"];
+    relativeFilePath: string;
+  }): string | undefined {
+    const path = relativeFilePath;
+    if (meta.supportsNestedPaths !== true && /[/\\]/u.test(path)) {
+      return `Skipping nested subagent "${path}" for ${toolTarget}, which only supports flat subagent paths.`;
+    }
+    const { maxNestingDepth, excludedSubdirectories } = meta;
+    if (maxNestingDepth !== undefined && subdirectoryDepthOf(path) > maxNestingDepth) {
+      return `Skipping nested subagent "${path}" for ${toolTarget}, which only reads subagents up to ${maxNestingDepth} subdirectory level(s) deep.`;
+    }
+    const topLevelDir = topLevelDirOf(path);
+    if (topLevelDir !== undefined && excludedSubdirectories?.includes(topLevelDir)) {
+      return `Skipping subagent "${path}" for ${toolTarget}, which does not read subagents from a "${topLevelDir}/" directory.`;
+    }
+    return undefined;
   }
 
   /**
