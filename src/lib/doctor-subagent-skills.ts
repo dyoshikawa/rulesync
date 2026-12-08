@@ -179,8 +179,9 @@ function indexSkillsByName(skills: RulesyncSkill[]): Map<string, RulesyncSkill> 
 }
 
 /**
- * The `skills` value the subagent file `generate` writes for `target` carries,
- * or `undefined` when there is none to check.
+ * The `skills` value the subagent file `generate` writes for `target` carries
+ * (`{ value: undefined }` when the file has no `skills` key), or `undefined`
+ * when the file cannot be checked.
  *
  * The value is read from the converted tool subagent rather than from the
  * `<target>:` section, because several targets read another section
@@ -199,7 +200,7 @@ function generatedSkillsValue({
   target: ToolTarget;
   subagent: RulesyncSubagent;
   logger: ConsoleLogger;
-}): unknown {
+}): { value: unknown } | undefined {
   const factory = SubagentsProcessor.getFactory(target);
   if (factory === undefined || factory.class.fromRulesyncSubagents !== undefined) return undefined;
   if (!factory.class.isTargetedByRulesyncSubagent(subagent)) return undefined;
@@ -230,7 +231,7 @@ function generatedSkillsValue({
     return undefined;
   }
   const frontmatter: unknown = toolSubagent.getFrontmatter();
-  return isRecord(frontmatter) ? frontmatter.skills : undefined;
+  return isRecord(frontmatter) ? { value: frontmatter.skills } : undefined;
 }
 
 type ReferenceContext = {
@@ -403,6 +404,11 @@ async function diagnoseReference({
  * project (absolute paths, `..` paths, plugin namespaces) are reported as
  * `info` only, since they cannot be checked statically.
  *
+ * When a subagent lists skills for some targets, every other target whose
+ * generated subagent carries no skills list gets an `info` diagnostic: there
+ * the skills are at most discoverable, not attached to the subagent, so the
+ * targets do not share the same semantics.
+ *
  * This is a static audit of the source files: it says nothing about whether a
  * tool actually preloads the skill at runtime.
  */
@@ -457,23 +463,44 @@ export async function checkSubagentSkillReferences({
   const diagnostics: DoctorDiagnostic[] = [];
   for (const subagent of sources.subagents) {
     const frontmatter = subagent.getFrontmatter();
+    const file = toDisplayPath(subagent.getFilePath());
+    const subagentName = stripControlCharacters(frontmatter.name);
+    const targetsListingSkills: ToolTarget[] = [];
+    const targetsWithoutSkills: ToolTarget[] = [];
     for (const target of subagentTargets) {
       const skillsValue = generatedSkillsValue({ config, target, subagent, logger: quietLogger });
       if (skillsValue === undefined) continue;
+      const references = parseSkillReferences(skillsValue.value);
+      if (references.length === 0) {
+        targetsWithoutSkills.push(target);
+        continue;
+      }
+      targetsListingSkills.push(target);
       const context: ReferenceContext = {
         config,
         target,
-        file: toDisplayPath(subagent.getFilePath()),
-        subagentName: stripControlCharacters(frontmatter.name),
+        file,
+        subagentName,
         skillsByName,
         skillsTargets,
         toDisplayPath,
         getToolSkillNames,
       };
-      for (const reference of parseSkillReferences(skillsValue)) {
+      for (const reference of references) {
         const diagnostic = await diagnoseReference({ context, reference });
         if (diagnostic !== undefined) diagnostics.push(diagnostic);
       }
+    }
+    if (targetsListingSkills.length === 0) continue;
+    const listedIn = targetsListingSkills.map((target) => `'${target}.skills'`).join(", ");
+    for (const target of targetsWithoutSkills) {
+      diagnostics.push({
+        severity: "info",
+        code: "subagents/skills-not-attached",
+        file,
+        message: `Subagent '${subagentName}' lists skills in ${listedIn}, but the subagent rulesync generates for '${target}' carries no skills list, so on '${target}' those skills are not attached to this subagent: at most they are discoverable like any other skill, never preloaded.`,
+        hint: `If '${target}' takes a per-subagent skills list, set '${target}.skills' in the subagent; otherwise name the skills in the subagent body. Nothing needs to change if the skills are optional on '${target}'.`,
+      });
     }
   }
   return diagnostics;

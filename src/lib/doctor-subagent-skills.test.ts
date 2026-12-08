@@ -129,6 +129,31 @@ describe("checkSubagentSkillReferences", () => {
     expect(await check()).toEqual([]);
   });
 
+  it("reports, as info only, a target whose subagent carries no skills list", async () => {
+    await writeConfig({ targets: ["claudecode", "cursor"], features: ["subagents", "skills"] });
+    await writeSubagent('claudecode:\n  skills: ["api-standards"]');
+    await writeSkill({ name: "api-standards" });
+
+    expect(await check()).toEqual([
+      expect.objectContaining({
+        severity: "info",
+        code: "subagents/skills-not-attached",
+        file: join(".rulesync", "subagents", "api-implementer.md"),
+        message: expect.stringContaining(
+          "lists skills in 'claudecode.skills', but the subagent rulesync generates for 'cursor' carries no skills list",
+        ),
+      }),
+    ]);
+  });
+
+  it("reports no attachment gap when no target lists skills", async () => {
+    await writeConfig({ targets: ["claudecode", "cursor"], features: ["subagents", "skills"] });
+    await writeSubagent('targets: ["*"]');
+    await writeSkill({ name: "api-standards" });
+
+    expect(await check()).toEqual([]);
+  });
+
   it("reports a reference to a skill that does not exist", async () => {
     await writeConfig({ targets: ["claudecode"], features: ["subagents", "skills"] });
     await writeSubagent('claudecode:\n  skills: "api-standards, missing-skill"');
