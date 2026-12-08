@@ -3621,6 +3621,12 @@ describe("E2E: permissions (global mode)", () => {
     });
     expect(generated.approval_policy).toBe("on-request");
     expect(generated.auto_review).toEqual({ review_all_shell: true });
+    // Shell rules go to the separate permissions.toml, not config.toml.
+    expect(
+      smolToml.parse(await readFileContent(join(homeDir, ".codewhale", "permissions.toml"))),
+    ).toEqual({
+      rules: [{ tool: "exec_shell", command: "git status", command_exact: true, action: "allow" }],
+    });
 
     // A second run is stable: neither feature drops what the other wrote.
     await runGenerate({

@@ -244,6 +244,7 @@ describe.each([
       "**/packages/api/src/*.ts,!**/packages/api/src/gen/**",
     ],
     ["./packages/api/src/**", "**/packages/api/src/**"],
+    ["/packages/api/src/**", "**/packages/api/src/**"],
     ["**/packages/api/src/**", "**/packages/api/src/**"],
     ["**/packages/api/**, !./packages/api/gen/**", "**/packages/api/**,!**/packages/api/gen/**"],
     ["**/*.ts", "**/packages/api/**/*.ts"],
