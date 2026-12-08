@@ -665,11 +665,16 @@ function describeKimiCodeRulesLeftOut({
     (Array.isArray(generated) ? generated : [])
       .filter(isRecord)
       .filter((rule) => !ignoredScopes.has(String(rule.scope ?? "")))
-      .map((rule) => `${String(rule.decision)} ${String(rule.pattern)}`),
+      // Read the pattern the way Kimi does, so a stray `tool` key is folded in.
+      .map((rule) => `${String(rule.decision)} ${String(readKimiCodeRulePattern(rule))}`),
   );
-  return existing
-    .map((rule) => `${rule.decision} ${rule.pattern}`)
-    .filter((rule) => !kept.has(rule));
+  return (
+    existing
+      // A rule Kimi ignores in this file enforces nothing, so it needs no cover.
+      .filter((rule) => !ignoredScopes.has(rule.scope ?? ""))
+      .map((rule) => `${rule.decision} ${rule.pattern}`)
+      .filter((rule) => !kept.has(rule))
+  );
 }
 
 /**

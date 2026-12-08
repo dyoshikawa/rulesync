@@ -529,6 +529,29 @@ describe("KimiCodePermissions legacy [permission] array form", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("deny Bash(rm *)"));
   });
 
+  it("should remove an array whose only rule has a scope Kimi ignores", () => {
+    const config = generate({
+      json: { permission: {} },
+      existingContent: '[[permission.deny]]\npattern = "Bash(rm *)"\nscope = "session-runtime"\n',
+    });
+
+    expect(config.permission).toEqual({ rules: [] });
+  });
+
+  it("should read a generated rule's pattern the way Kimi does when deciding coverage", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    const config = generate({
+      json: {
+        permission: {},
+        "kimi-code": { rules: [{ decision: "deny", pattern: "rm *", tool: "Bash" }] },
+      },
+      existingContent: '[[permission.deny]]\ntool = "Bash"\nmatch = "rm *"\n',
+    });
+
+    expect(config.permission).not.toHaveProperty("deny");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("should round-trip array-form rules through import and generate", () => {
     const permissions = new KimiCodePermissions({
       outputRoot: ".",
