@@ -96,7 +96,7 @@ describe("ZcodePermissions", () => {
       });
       expect(permissions.getRelativeDirPath()).toBe(join(".zcode", "cli"));
       expect(JSON.parse(permissions.getFileContent())).toEqual({
-        permission: { disallowedTools: ["Bash"] },
+        permission: { disallowedTools: ["Bash", "js"] },
       });
     });
 
@@ -184,11 +184,11 @@ describe("ZcodePermissions", () => {
           mode: "yolo",
           autoApproveHighRisk: true,
           allowedTools: [],
-          disallowedTools: ["Bash"],
+          disallowedTools: ["Bash", "js"],
         },
       });
       expect(warnings(yoloLogger)).toContain("skips permission.disallowedTools");
-      expect(warnings(yoloLogger)).toContain("Bash will not be blocked");
+      expect(warnings(yoloLogger)).toContain("Bash, js will not be blocked");
       expect(warnings(yoloLogger)).toContain("autoApproveHighRisk");
     });
     it("warns about an auto-approving mode kept from the existing file", async () => {
@@ -199,10 +199,10 @@ describe("ZcodePermissions", () => {
       const logger = createMockLogger();
       const json = await generate({ config: { permission: { bash: { "*": "deny" } } }, logger });
       expect(json).toEqual({
-        permission: { mode: "yolo", allowedTools: [], disallowedTools: ["Bash"] },
+        permission: { mode: "yolo", allowedTools: [], disallowedTools: ["Bash", "js"] },
       });
       expect(warnings(logger)).toContain('mode "yolo" kept in');
-      expect(warnings(logger)).toContain("Bash will not be blocked");
+      expect(warnings(logger)).toContain("Bash, js will not be blocked");
     });
 
     it("writes an empty project allowedTools when a rule restricts anything", async () => {
@@ -291,6 +291,22 @@ describe("ZcodePermissions", () => {
           config: { permission: { edit: { "*": "allow" }, write: { "*": "deny" } } },
         }),
       ).toEqual({ allowed: ["Edit"], disallowed: ["Write", "ApplyPatch"] });
+    });
+
+    it("denies Task with agent and js with bash, but allows neither extra", () => {
+      expect(
+        convertRulesyncToZcodeLists({
+          config: { permission: { agent: { "*": "deny" }, bash: { "*": "deny" } } },
+        }),
+      ).toEqual({ allowed: [], disallowed: ["Agent", "Task", "Bash", "js"] });
+      expect(
+        convertRulesyncToZcodeLists({
+          config: { permission: { agent: { "*": "allow" }, bash: { "*": "allow" } } },
+        }),
+      ).toEqual({ allowed: ["Agent", "Task", "Bash"], disallowed: [] });
+      expect(convertZcodeListsToRulesync({ allowed: [], disallowed: ["Task"] })).toEqual({
+        permission: { agent: { "*": "deny" } },
+      });
     });
 
     it("imports ApplyPatch verbatim and MCP tool names as categories", () => {

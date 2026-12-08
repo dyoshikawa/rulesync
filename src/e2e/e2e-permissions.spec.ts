@@ -4074,7 +4074,7 @@ describe("E2E: permissions (global mode)", () => {
     const generated = JSON.parse(
       await readFileContent(join(homeDir, ".zcode", "cli", "config.json")),
     );
-    expect(generated).toEqual({ permission: { disallowedTools: ["Bash"] } });
+    expect(generated).toEqual({ permission: { disallowedTools: ["Bash", "js"] } });
   });
 
   it("should generate pool permissions in home directory with --global", async () => {

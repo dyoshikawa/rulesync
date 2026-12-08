@@ -64,8 +64,19 @@ const CANONICAL_TO_ZCODE_TOOL_NAMES: Readonly<Record<string, readonly string[]>>
   grep: ["Grep"],
   webfetch: ["WebFetch"],
   websearch: ["WebSearch"],
-  agent: ["Agent"],
+  // `Task` is ZCode's Claude Code-compatible alias of the `Agent` tool,
+  // registered as a tool of its own, so it is matched by its own name.
+  agent: ["Agent", "Task"],
   skill: ["Skill"],
+};
+
+/**
+ * Tools a canonical deny also blocks, but an allow does not approve: the `js`
+ * tool runs JavaScript in a Node REPL, which can spawn shell commands, so a
+ * `bash` deny also denies it.
+ */
+const CANONICAL_TO_DENY_ONLY_ZCODE_TOOL_NAMES: Readonly<Record<string, readonly string[]>> = {
+  bash: ["js"],
 };
 
 // `ApplyPatch` belongs to two categories, so it is imported verbatim as a
@@ -462,7 +473,10 @@ export function convertRulesyncToZcodeLists({
   const withheldApplyPatch: string[] = [];
   for (const [category, action] of actionByCategory) {
     if (action === "deny") {
-      disallowed.push(...toZcodeToolNames(category));
+      disallowed.push(
+        ...toZcodeToolNames(category),
+        ...(lookupOwn({ record: CANONICAL_TO_DENY_ONLY_ZCODE_TOOL_NAMES, key: category }) ?? []),
+      );
       continue;
     }
     if (action !== "allow") continue;
@@ -480,7 +494,7 @@ export function convertRulesyncToZcodeLists({
       allowed.push(name);
     }
   }
-  if (withheldApplyPatch.length > 0) {
+  if (withheldApplyPatch.length > 0 && !allowed.includes(APPLY_PATCH_TOOL_NAME)) {
     warnWithFallback(
       logger,
       `${TOOL_LABEL}'s ${APPLY_PATCH_TOOL_NAME} tool both edits and creates files, so the ` +
