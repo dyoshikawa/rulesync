@@ -113,18 +113,18 @@ function dropPromptHooksOnCommandOnlyTrigger(
  * matcher on these triggers or never fires the hook, so the matcher is dropped.
  * @see https://kiro.dev/docs/hooks/types/
  */
-const KIRO_MATCHERLESS_TRIGGERS: ReadonlySet<string> = new Set(["PreCompact", "PostCompact"]);
+const KIRO_TRIGGERS_WITHOUT_MATCHER: ReadonlySet<string> = new Set(["PreCompact", "PostCompact"]);
 
 /**
- * Drop the `matcher` of definitions on a {@link KIRO_MATCHERLESS_TRIGGERS}
+ * Drop the `matcher` of definitions on a {@link KIRO_TRIGGERS_WITHOUT_MATCHER}
  * trigger with a warning.
  */
-function dropMatchersOnMatcherlessTrigger(
+function dropMatchersOnTriggerWithoutMatcher(
   trigger: string,
   definitions: HooksConfig["hooks"][string],
   logger?: Logger,
 ): HooksConfig["hooks"][string] {
-  if (!KIRO_MATCHERLESS_TRIGGERS.has(trigger)) return definitions;
+  if (!KIRO_TRIGGERS_WITHOUT_MATCHER.has(trigger)) return definitions;
   return definitions.map((def) => {
     if (def.matcher === undefined || def.matcher === null || def.matcher === "") return def;
     logger?.warn(
@@ -234,7 +234,7 @@ function canonicalToKiroIdeHooks(config: HooksConfig, logger?: Logger): KiroIdeH
     entries.push(
       ...buildKiroIdeEntriesForEvent(
         trigger,
-        dropMatchersOnMatcherlessTrigger(
+        dropMatchersOnTriggerWithoutMatcher(
           trigger,
           dropPromptHooksOnCommandOnlyTrigger(trigger, definitions, logger),
           logger,
