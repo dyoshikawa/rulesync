@@ -1160,6 +1160,37 @@ describe("McpProcessor", () => {
       expect(rulesyncMcp.stripMcpServerFields).toHaveBeenCalledWith([]);
     });
 
+    it.each([
+      [false, ["enabledTools", "disabledTools"]],
+      [true, ["disabledTools"]],
+    ] as const)(
+      "should resolve copilot's per-scope enabledTools support (global: %s)",
+      async (global, expectedStripped) => {
+        // `.vscode/mcp.json` has no per-server tool filter, while the global
+        // `~/.copilot/mcp-config.json` reads it as the `tools` allowlist.
+        const rulesyncMcp = new RulesyncMcp({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: ".mcp.json",
+          fileContent: JSON.stringify({ mcpServers: {} }),
+        });
+
+        vi.spyOn(CopilotMcp, "fromRulesyncMcp").mockResolvedValue({} as CopilotMcp);
+        vi.spyOn(CopilotMcp, "getAuxiliaryFiles").mockResolvedValue([]);
+
+        const processor = new McpProcessor({
+          logger: createMockLogger(),
+          outputRoot: testDir,
+          toolTarget: "copilot",
+          global,
+        });
+
+        await processor.convertRulesyncFilesToToolFiles([rulesyncMcp]);
+
+        expect(rulesyncMcp.stripMcpServerFields).toHaveBeenCalledWith(expectedStripped);
+      },
+    );
+
     it("should preserve disabledTools but strip enabledTools for Kiro targets", async () => {
       const rulesyncMcp = new RulesyncMcp({
         outputRoot: testDir,

@@ -126,8 +126,11 @@ type ToolMcpFactory = {
     supportsProject: boolean;
     /** Whether the tool supports global (user-level) MCP configuration */
     supportsGlobal: boolean;
-    /** Whether the tool supports enabledTools per MCP server */
-    supportsEnabledTools: boolean;
+    /**
+     * Whether the tool supports enabledTools per MCP server. A per-scope object
+     * covers a target whose project and global files differ in format.
+     */
+    supportsEnabledTools: boolean | { project: boolean; global: boolean };
     /** Whether the tool supports disabledTools per MCP server */
     supportsDisabledTools: boolean;
   };
@@ -397,8 +400,12 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       class: CopilotMcp,
       meta: {
         supportsProject: true,
-        supportsGlobal: false,
-        supportsEnabledTools: false,
+        // `~/.copilot/mcp-config.json`, shared with `copilotcli`.
+        supportsGlobal: true,
+        // The global portable file reads it as the `tools` allowlist (the same
+        // writer as `copilotcli`); the project `.vscode/mcp.json` documents no
+        // per-server tool filter.
+        supportsEnabledTools: { project: false, global: true },
         supportsDisabledTools: false,
       },
     },
@@ -1429,7 +1436,14 @@ export class McpProcessor extends FeatureProcessor {
     });
     // Strip MCP server fields unsupported by the target tool
     const fieldsToStrip: string[] = [];
-    if (!factory.meta.supportsEnabledTools) fieldsToStrip.push("enabledTools");
+    const { supportsEnabledTools } = factory.meta;
+    const enabledToolsSupported =
+      typeof supportsEnabledTools === "boolean"
+        ? supportsEnabledTools
+        : this.global
+          ? supportsEnabledTools.global
+          : supportsEnabledTools.project;
+    if (!enabledToolsSupported) fieldsToStrip.push("enabledTools");
     if (!factory.meta.supportsDisabledTools) fieldsToStrip.push("disabledTools");
     warnStrippedMcpServerFields({
       mcpServers: targetedRulesyncMcp.getJson().mcpServers,
