@@ -127,7 +127,7 @@ export class AmpSkill extends ToolSkill {
       ? await AmpSkill.readDisableGlobalAgentsSkills({ outputRoot, logger })
       : null;
     if (settingsFilePath !== null) {
-      // Said once per run (the processor caches the resolution) and at info
+      // Said once per processor (it caches the resolution) and at info
       // level, because the root `--delete` sweeps moves with it.
       logger.info(
         `Using ~/${AMP_SKILLS_NATIVE_GLOBAL_DIR}/ for global Amp skills: ` +

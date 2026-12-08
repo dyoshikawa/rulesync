@@ -1595,7 +1595,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
 
   /**
    * The names of the skills in the tool's own skill directory
-   * (`getSettablePaths({ global }).relativeDirPath` under the output root),
+   * (the resolved `relativeDirPath`, see `getToolSettablePaths`, under the output root),
    * without loading them: directory names, plus flat-file stems for tools that
    * read flat-file skills. Unlike {@link loadToolDirs}, import-only discovery
    * roots and the extra roots a tool's own config points at are not read, and

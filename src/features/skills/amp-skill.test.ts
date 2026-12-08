@@ -75,6 +75,10 @@ describe("AmpSkill", () => {
 
     it("falls back to the static paths when the settings path cannot be read", async () => {
       await ensureDir(settingsPath("settings.jsonc"));
+      await writeFileContent(
+        settingsPath("settings.json"),
+        '{ "amp.skills.disableGlobalAgentsSkills": true }',
+      );
       expect(
         await AmpSkill.resolveSettablePaths({
           outputRoot: testDir,
