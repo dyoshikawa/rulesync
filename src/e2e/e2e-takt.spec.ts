@@ -137,4 +137,28 @@ Review output contract body.
       ),
     ).toContain("Review output contract body.");
   });
+
+  it("writes a workflow-wide rule file via takt.facet: workflow-rules", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "findings-handling.md"),
+      `---
+targets: ["*"]
+takt:
+  facet: workflow-rules
+---
+Workflow-wide rule body.
+`,
+    );
+
+    await runGenerate({
+      target: "takt",
+      features: "rules",
+    });
+
+    expect(
+      await readFileContent(join(testDir, ".takt", "workflows", "rules", "findings-handling.md")),
+    ).toContain("Workflow-wide rule body.");
+  });
 });

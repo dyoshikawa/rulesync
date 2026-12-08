@@ -86,7 +86,7 @@ kiro: # kiro specific parameters (steering inclusion)
 takt: # takt specific parameters (optional; emitted under .takt/facets/policies/ — frontmatter is dropped on emit)
   name: "renamed-stem" # (optional) override the emitted filename stem (no path separators or "..")
   extends: "base" # (optional) emit a leading `{extends:<parent>}` facet-inheritance directive (Takt 0.39.0+)
-  facet: "output-contracts" # (optional) "policies" (default) or "output-contracts": redirect this rule to Takt's output-structure/report-template facet
+  facet: "output-contracts" # (optional) "policies" (default), "output-contracts" (Takt's output-structure/report-template facet) or "workflow-rules" (a workflow-wide rule file under .takt/workflows/rules/, applied by a workflow's all_steps.rules)
 factorydroid: # factorydroid specific parameters
   # Route this non-root rule's body to one of Factory Droid's fixed files instead
   # of folding it into AGENTS.md / .factory/rules/*.md: "design" → the

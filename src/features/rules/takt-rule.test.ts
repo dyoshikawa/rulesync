@@ -8,6 +8,7 @@ import {
 } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { fallbackLogger } from "../../utils/logger.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import { DEFAULT_TAKT_RULE_DIR, TaktRule } from "./takt-rule.js";
 
@@ -177,6 +178,89 @@ describe("TaktRule", () => {
       expect(rule.getRelativeDirPath()).toBe(join(".takt", "facets", "output-contracts"));
       expect(rule.getRelativeFilePath()).toBe("report.md");
       expect(rule.getFileContent()).toBe("{extends:base}\n\n# Report contract");
+    });
+  });
+
+  describe("fromRulesyncRule with takt.facet: workflow-rules", () => {
+    const makeRule = ({
+      body,
+      takt,
+      relativeFilePath = "findings-handling.md",
+    }: {
+      body: string;
+      takt: Record<string, unknown>;
+      relativeFilePath?: string;
+    }) =>
+      new RulesyncRule({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath,
+        frontmatter: { targets: ["*"], takt: { facet: "workflow-rules", ...takt } },
+        body,
+      });
+
+    it("writes the rule to .takt/workflows/rules/", () => {
+      const rule = TaktRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRule({ body: "# Findings\n\nFix every finding.", takt: {} }),
+      });
+      expect(rule.getRelativeDirPath()).toBe(join(".takt", "workflows", "rules"));
+      expect(rule.getRelativeFilePath()).toBe("findings-handling.md");
+      expect(rule.getFileContent()).toBe("# Findings\n\nFix every finding.");
+    });
+
+    it("uses takt.name as the rule reference", () => {
+      const rule = TaktRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRule({ body: "x", takt: { name: "careful-findings" } }),
+      });
+      expect(rule.getRelativeFilePath()).toBe("careful-findings.md");
+    });
+
+    it("drops takt.extends with a warning, since Takt reads the file verbatim", () => {
+      const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const rule = TaktRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRule({ body: "Rule body", takt: { extends: "base" } }),
+      });
+      expect(rule.getFileContent()).toBe("Rule body");
+      expect(rule.getFileContent()).not.toContain("{extends:");
+      expect(warn.mock.calls.flat().join("\n")).toMatch(/Ignoring takt\.extends "base"/u);
+    });
+
+    it.each([
+      ["a Required Output heading", "## Required Output\n\n- summary"],
+      ["a Required Outputs heading with decoration", "### **Required Outputs:**"],
+      ["a Japanese required-output heading", "## 必須出力\n\n- 要約"],
+      ["the inline required-output marker", "Required Output (include headings)"],
+      ["a {report:...} reference", "Read {report:plan.md} first."],
+      ["a {report_history:...} reference", "See {report_history:review.md}."],
+    ])("rejects a body with %s", (_label, body) => {
+      expect(() =>
+        TaktRule.fromRulesyncRule({
+          outputRoot: testDir,
+          rulesyncRule: makeRule({ body, takt: {} }),
+        }),
+      ).toThrow(/Invalid takt workflow rule in findings-handling\.md/u);
+    });
+
+    it("accepts the same content in a policy facet", () => {
+      const rulesyncRule = new RulesyncRule({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath: "report.md",
+        frontmatter: { targets: ["*"] },
+        body: "## Required Output\n\nRead {report:plan.md}.",
+      });
+      expect(() => TaktRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule })).not.toThrow();
+    });
+
+    it("keeps a heading that only mentions output", () => {
+      const rule = TaktRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRule({ body: "## Output style\n\nBe brief.", takt: {} }),
+      });
+      expect(rule.getFileContent()).toBe("## Output style\n\nBe brief.");
     });
   });
 
