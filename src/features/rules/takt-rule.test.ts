@@ -236,6 +236,8 @@ describe("TaktRule", () => {
       ["a {report:...} reference", "Read {report:plan.md} first."],
       ["a {report:...} reference after an unclosed one", "{report:a then {report:b}"],
       ["a heading whose title follows a line separator", "## \u2028Required Output"],
+      ["a {report:...} after a closed {report_history:...}", "{report_history:a} then {report:b}"],
+      ["a required-output heading wrapped in tags", "## <b>Required</b> Output<br>"],
       ["a heading whose title follows a lone carriage return", "## \rRequired Output"],
     ])("rejects a body with %s", (_label, body) => {
       expect(() =>
@@ -264,6 +266,7 @@ describe("TaktRule", () => {
       ["an empty heading", "#\n\nBody"],
       ["a {report:...} inside a {report_history:...} reference", "{report_history:a{report:b}"],
       ["a heading followed by a line separator only", "##  \u2028"],
+      ["a heading with an unclosed tag before the title", "## <Required Output"],
       ["a title that matches only under Unicode case folding", "## Required Output\u017F"],
     ])("accepts a body with %s, as Takt does", (_label, body) => {
       expect(() =>

@@ -110,15 +110,37 @@ function getTaktHeadingTitle(line: string): string | undefined {
   return title === "" || TAKT_LINE_TERMINATOR.test(title) ? undefined : title;
 }
 
+/**
+ * Same result as Takt's `.replace(/<[^>]*>/g, "")` when it undecorates a heading
+ * title, in linear time. Only used to compare the title, never written out.
+ */
+function removeTaktAngleBracketSpans(text: string): string {
+  let result = "";
+  let index = 0;
+  for (;;) {
+    const open = text.indexOf("<", index);
+    if (open === -1) {
+      return result + text.slice(index);
+    }
+    const close = text.indexOf(">", open + 1);
+    // Without a later `>`, no `<` from here on can be closed either.
+    if (close === -1) {
+      return result + text.slice(index);
+    }
+    result += text.slice(index, open);
+    index = close + 1;
+  }
+}
+
 function containsTaktRequiredOutputSection(content: string): boolean {
   return content.split(/\r?\n/u).some((line) => {
     const title = getTaktHeadingTitle(line);
     if (title === undefined) {
       return false;
     }
-    const undecoratedTitle = title
-      .replace(/\[([^\]]+)\](?:\([^)]*\)|\[[^\]]*\])?/gu, "$1")
-      .replace(/<[^>]*>/gu, "")
+    const undecoratedTitle = removeTaktAngleBracketSpans(
+      title.replace(/\[([^\]]+)\](?:\([^)]*\)|\[[^\]]*\])?/gu, "$1"),
+    )
       .replace(/[*_~`]/gu, "")
       .trim();
     return TAKT_REQUIRED_OUTPUT_SECTION_TITLE.test(undecoratedTitle);
