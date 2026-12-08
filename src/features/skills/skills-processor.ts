@@ -152,6 +152,19 @@ type ToolSkillFactory = {
     forDeletion(params: ToolSkillForDeletionParams): ToolSkill;
     getSettablePaths(options?: { global?: boolean }): ToolSkillSettablePaths;
     /**
+     * Optional hook for a tool whose skill directories depend on its own
+     * settings file (e.g. Amp writes global skills to `~/.config/amp/skills/`
+     * when `amp.skills.disableGlobalAgentsSkills` is set). Resolved once per
+     * processor and used in place of {@link getSettablePaths} for generation,
+     * import, orphan deletion and `listToolSkillNames`; the resolved
+     * `relativeDirPath` is handed to `fromRulesyncSkill`.
+     */
+    resolveSettablePaths?(params: {
+      outputRoot: string;
+      global: boolean;
+      logger: Logger;
+    }): Promise<ToolSkillSettablePaths>;
+    /**
      * Optional import-only hook for roots that cannot be known statically
      * because they are configured in the tool's own config file (e.g.
      * OpenCode's `skills.paths`). Appended after the declared import roots, so
@@ -1057,6 +1070,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
   private readonly toolTarget: SkillsProcessorToolTarget;
   private readonly global: boolean;
   private readonly getFactory: GetFactory;
+  private settablePathsPromise: Promise<ToolSkillSettablePaths> | undefined;
 
   constructor({
     outputRoot = process.cwd(),
@@ -1093,6 +1107,25 @@ export class SkillsProcessor extends DirFeatureProcessor {
     this.toolTarget = result.data;
     this.global = global;
     this.getFactory = getFactory;
+  }
+
+  /**
+   * The tool's skill directories for this run: the static
+   * `getSettablePaths({ global })`, or what the tool's optional
+   * `resolveSettablePaths` hook reads off its own settings, resolved once.
+   */
+  private getToolSettablePaths(): Promise<ToolSkillSettablePaths> {
+    if (this.settablePathsPromise === undefined) {
+      const factory = this.getFactory(this.toolTarget);
+      this.settablePathsPromise = factory.class.resolveSettablePaths
+        ? factory.class.resolveSettablePaths({
+            outputRoot: this.outputRoot,
+            global: this.global,
+            logger: this.logger,
+          })
+        : Promise.resolve(factory.class.getSettablePaths({ global: this.global }));
+    }
+    return this.settablePathsPromise;
   }
 
   async convertRulesyncDirsToToolDirs(rulesyncDirs: AiDir[]): Promise<AiDir[]> {
@@ -1139,8 +1172,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
           }
           const dirWriteBlockReason = await factory.class.getDirWriteBlockReason?.({
             outputRoot: this.outputRoot,
-            relativeDirPath: factory.class.getSettablePaths({ global: this.global })
-              .relativeDirPath,
+            relativeDirPath: (await this.getToolSettablePaths()).relativeDirPath,
             dirName,
             inputRoots: this.inputRoots,
             global: this.global,
@@ -1161,6 +1193,9 @@ export class SkillsProcessor extends DirFeatureProcessor {
             rulesyncSkill: rulesyncSkill,
             global: this.global,
             logger: this.logger,
+            ...(factory.class.resolveSettablePaths && {
+              relativeDirPath: (await this.getToolSettablePaths()).relativeDirPath,
+            }),
           });
         }),
       )
@@ -1379,7 +1414,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
    */
   async loadToolDirs(): Promise<AiDir[]> {
     const factory = this.getFactory(this.toolTarget);
-    const paths = factory.class.getSettablePaths({ global: this.global });
+    const paths = await this.getToolSettablePaths();
     const configuredRoots = factory.class.getConfiguredImportRoots
       ? await factory.class.getConfiguredImportRoots({
           outputRoot: this.outputRoot,
@@ -1560,7 +1595,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
 
   /**
    * The names of the skills in the tool's own skill directory
-   * (`getSettablePaths({ global }).relativeDirPath` under the output root),
+   * (the resolved `relativeDirPath`, see `getToolSettablePaths`, under the output root),
    * without loading them: directory names, plus flat-file stems for tools that
    * read flat-file skills. Unlike {@link loadToolDirs}, import-only discovery
    * roots and the extra roots a tool's own config points at are not read, and
@@ -1570,7 +1605,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
    */
   async listToolSkillNames(): Promise<string[]> {
     const factory = this.getFactory(this.toolTarget);
-    const { relativeDirPath } = factory.class.getSettablePaths({ global: this.global });
+    const { relativeDirPath } = await this.getToolSettablePaths();
     const skillsDirPath = join(this.outputRoot, relativeDirPath);
     if (!(await directoryExists(skillsDirPath))) {
       return [];
@@ -1770,7 +1805,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
 
   async loadToolDirsToDelete(): Promise<AiDir[]> {
     const factory = this.getFactory(this.toolTarget);
-    const paths = factory.class.getSettablePaths({ global: this.global });
+    const paths = await this.getToolSettablePaths();
     const roots = toolSkillSearchRoots(paths);
 
     const toolSkills: AiDir[] = [];
@@ -1838,7 +1873,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
     if (canSweepFlatFileName === undefined) {
       return [];
     }
-    const paths = factory.class.getSettablePaths({ global: this.global });
+    const paths = await this.getToolSettablePaths();
     const roots = toolSkillSearchRoots(paths);
 
     const toolSkills: AiDir[] = [];
