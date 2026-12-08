@@ -41,8 +41,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
    * Files the `--delete` sweep rewrote rather than deleted (or would rewrite
    * under `--dry-run`/`--check`) — shared config that has to follow the
    * removed files — relative to the output root like the paths
-   * `writeAiFiles` reports, with the owned top-level keys those rewrites
-   * touched. Recorded so the run's mutation plan lists every write.
+   * `writeAiFiles` reports, with the keys those rewrites touched. Recorded so the run's mutation plan lists every write.
    */
   protected readonly sweepWrites: { paths: string[]; keyOperations: KeyOperation[] } = {
     paths: [],
@@ -113,12 +112,12 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     }): void => {
       // Computed from the same two contents in a dry run and a real one, so a
       // preview reports exactly the key operations the run it previews makes.
-      for (const { action, key } of diffSharedConfigOwnedKeys({
+      for (const { action, key, keyPath } of diffSharedConfigOwnedKeys({
         fileKey: relativePath,
         existingContent,
         newContent,
       })) {
-        keyOperations.push({ action, path: relativePath, key });
+        keyOperations.push({ action, path: relativePath, key, keyPath });
       }
     };
     for (const aiFile of aiFiles) {

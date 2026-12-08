@@ -73,11 +73,14 @@ configuration file Rulesync took its last content out of, and a file whose
 presence alone changes the tool's behavior left with an empty payload. Those
 removals are not counted in the `*Count`/`*Paths` fields, which list writes.
 A feature that deleted nothing is absent. `keyOperationsByFeature` lists, the same way but regardless of
-`delete`, the top-level keys
-Rulesync owns outright in a shared configuration file (`.codex/config.toml`,
+`delete`, the keys of a shared configuration file (`.codex/config.toml`,
 `.claude/settings.json`, …) that a write added or changed (`action: "write"`)
-or removed (`action: "delete"`), as `{ action, path, key }` entries sorted by
-path and then key. The CLI's `--json` output turns these and the written paths
+or removed (`action: "delete"`), as `{ action, path, key, keyPath }` entries
+sorted by path and then key path. `keyPath` names the key as segments from the
+document root and `key` is its first segment: a top-level key Rulesync owns
+outright is listed whole (`[key]`), and a key it merges into with the user's
+entries (the `permissions` block of `.claude/settings.json`) at the deepest key
+the write touches (`["permissions", "deny"]`). The CLI's `--json` output turns these and the written paths
 into a versioned `plan`; see [CLI Commands](../reference/cli-commands.md).
 
 ## `importFromTool(options)`

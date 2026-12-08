@@ -1025,7 +1025,14 @@ describe("FeatureProcessor", () => {
         count: 0,
         paths: [],
         deletedPaths: [{ path: ".codex/config.toml", kind: "file" }],
-        keyOperations: [{ action: "delete", path: ".codex/config.toml", key: "mcp_servers" }],
+        keyOperations: [
+          {
+            action: "delete",
+            path: ".codex/config.toml",
+            key: "mcp_servers",
+            keyPath: ["mcp_servers"],
+          },
+        ],
       });
       expect(removeFileWithoutFollowingSymlinks).toHaveBeenCalledExactlyOnceWith({
         rootPath: "/",
@@ -1051,7 +1058,14 @@ describe("FeatureProcessor", () => {
         count: 0,
         paths: [],
         deletedPaths: [{ path: ".codex/config.toml", kind: "file" }],
-        keyOperations: [{ action: "delete", path: ".codex/config.toml", key: "mcp_servers" }],
+        keyOperations: [
+          {
+            action: "delete",
+            path: ".codex/config.toml",
+            key: "mcp_servers",
+            keyPath: ["mcp_servers"],
+          },
+        ],
       });
       expect(removeFileWithoutFollowingSymlinks).not.toHaveBeenCalled();
       expect(writeFileContent).not.toHaveBeenCalled();
@@ -1071,7 +1085,14 @@ describe("FeatureProcessor", () => {
       expect(result).toEqual({
         count: 1,
         paths: [".codex/config.toml"],
-        keyOperations: [{ action: "delete", path: ".codex/config.toml", key: "mcp_servers" }],
+        keyOperations: [
+          {
+            action: "delete",
+            path: ".codex/config.toml",
+            key: "mcp_servers",
+            keyPath: ["mcp_servers"],
+          },
+        ],
       });
       expect(removeFileWithoutFollowingSymlinks).not.toHaveBeenCalled();
       expect(writeFileContent).toHaveBeenCalledTimes(1);
@@ -1203,7 +1224,14 @@ describe("FeatureProcessor", () => {
       expect(result).toEqual({
         count: 1,
         paths: [".codex/config.toml"],
-        keyOperations: [{ action: "delete", path: ".codex/config.toml", key: "mcp_servers" }],
+        keyOperations: [
+          {
+            action: "delete",
+            path: ".codex/config.toml",
+            key: "mcp_servers",
+            keyPath: ["mcp_servers"],
+          },
+        ],
       });
       expect(writeFileContent).not.toHaveBeenCalled();
     });

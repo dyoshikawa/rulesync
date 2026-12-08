@@ -145,7 +145,9 @@ describe("createOrphanSweepPlan", () => {
         sweep: async () => true,
         reportWritten: () => ({
           paths: [".hermes/config.yaml"],
-          keyOperations: [{ action: "write", path: ".hermes/config.yaml", key: "plugins" }],
+          keyOperations: [
+            { action: "write", path: ".hermes/config.yaml", key: "plugins", keyPath: ["plugins"] },
+          ],
         }),
       });
       plan.forFeature("commands").defer({
@@ -162,7 +164,7 @@ describe("createOrphanSweepPlan", () => {
         sweep: async () => true,
         reportWritten: () => ({
           paths: ["x.yaml"],
-          keyOperations: [{ action: "write", path: "x.yaml", key: "y" }],
+          keyOperations: [{ action: "write", path: "x.yaml", key: "y", keyPath: ["y"] }],
         }),
       });
 
@@ -172,7 +174,9 @@ describe("createOrphanSweepPlan", () => {
         commands: [".hermes/config.yaml"],
       });
       expect(Object.fromEntries(plan.getKeyOperationsByFeature())).toEqual({
-        commands: [{ action: "write", path: ".hermes/config.yaml", key: "plugins" }],
+        commands: [
+          { action: "write", path: ".hermes/config.yaml", key: "plugins", keyPath: ["plugins"] },
+        ],
       });
     });
 
@@ -180,22 +184,80 @@ describe("createOrphanSweepPlan", () => {
       const plan = createOrphanSweepPlan();
 
       plan.forFeature("mcp").recordKeyOperations([
-        { action: "write", path: ".codex/config.toml", key: "mcp_servers" },
-        { action: "delete", path: ".claude/settings.json", key: "hooks" },
+        {
+          action: "write",
+          path: ".codex/config.toml",
+          key: "mcp_servers",
+          keyPath: ["mcp_servers"],
+        },
+        { action: "delete", path: ".claude/settings.json", key: "hooks", keyPath: ["hooks"] },
       ]);
       // A second output root reporting the same operation.
-      plan
-        .forFeature("mcp")
-        .recordKeyOperations([{ action: "write", path: ".codex/config.toml", key: "mcp_servers" }]);
+      plan.forFeature("mcp").recordKeyOperations([
+        {
+          action: "write",
+          path: ".codex/config.toml",
+          key: "mcp_servers",
+          keyPath: ["mcp_servers"],
+        },
+      ]);
       // Recorded on the plan itself: attributed to no feature.
-      plan.recordKeyOperations([{ action: "write", path: "x.toml", key: "y" }]);
+      plan.recordKeyOperations([{ action: "write", path: "x.toml", key: "y", keyPath: ["y"] }]);
 
       expect(Object.fromEntries(plan.getKeyOperationsByFeature())).toEqual({
         mcp: [
-          { action: "delete", path: ".claude/settings.json", key: "hooks" },
-          { action: "write", path: ".codex/config.toml", key: "mcp_servers" },
+          { action: "delete", path: ".claude/settings.json", key: "hooks", keyPath: ["hooks"] },
+          {
+            action: "write",
+            path: ".codex/config.toml",
+            key: "mcp_servers",
+            keyPath: ["mcp_servers"],
+          },
         ],
       });
+    });
+
+    it("should sort key paths segment by segment, a key before the keys below it", () => {
+      const plan = createOrphanSweepPlan();
+      const op = (keyPath: string[]) => ({
+        action: "write" as const,
+        path: ".claude/settings.json",
+        key: keyPath[0]!,
+        keyPath,
+      });
+
+      plan
+        .forFeature("permissions")
+        .recordKeyOperations([
+          op(["permissionsX"]),
+          op(["permissions", "deny"]),
+          op(["permissions"]),
+          op(["permissions", "allow"]),
+        ]);
+
+      expect(plan.getKeyOperationsByFeature().get("permissions")).toEqual([
+        op(["permissions"]),
+        op(["permissions", "allow"]),
+        op(["permissions", "deny"]),
+        op(["permissionsX"]),
+      ]);
+    });
+
+    it("should keep key paths apart whatever characters their key names hold", () => {
+      const plan = createOrphanSweepPlan();
+      const op = (keyPath: string[]) => ({
+        action: "write" as const,
+        path: "x.json",
+        key: keyPath[0]!,
+        keyPath,
+      });
+
+      plan.forFeature("mcp").recordKeyOperations([op(["a\u0000b"]), op(["a", "b"])]);
+
+      expect(plan.getKeyOperationsByFeature().get("mcp")).toEqual([
+        op(["a", "b"]),
+        op(["a\u0000b"]),
+      ]);
     });
 
     it("should report a write's removals beside the sweeps' deletions, once each", async () => {

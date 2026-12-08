@@ -125,10 +125,11 @@ export type GenerateResult = {
    */
   deletedPathsByFeature: Partial<Record<GenerationStepId, readonly DeletedPath[]>>;
   /**
-   * The top-level keys Rulesync owns outright in a shared config file (see
-   * `diffSharedConfigOwnedKeys`) that this run's writes added, changed or
-   * removed — or, under `--dry-run` and `--check`, would — per feature, sorted
-   * by path and then key. A feature that touched no such key is absent.
+   * The keys of shared config files (see `diffSharedConfigOwnedKeys`) that
+   * this run's writes added, changed or removed — or, under `--dry-run` and
+   * `--check`, would — per feature, sorted by path and then key path: a key
+   * Rulesync owns outright as `[key]`, a key it merges into at the deepest key
+   * the write touched. A feature that touched no key is absent.
    */
   keyOperationsByFeature: Partial<Record<GenerationStepId, readonly KeyOperation[]>>;
 };
