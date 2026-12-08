@@ -23,6 +23,11 @@ export const PI_AGENT_DIR_PATH = PI_AGENT_DIR;
 // project is trusted) and `~/.pi/agent/mcp.json` (global).
 // https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md
 export const PI_MCP_FILE_NAME = "mcp.json";
+// Pi's custom providers and models: `~/.pi/agent/models.json`. Pi reads it
+// from the agent directory only; there is no project-level models file.
+// https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md
+export const PI_MODELS_FILE_NAME = "models.json";
+export const PI_MODELS_SCHEMA_URL = "https://pi.dev/schemas/models.schema.json";
 
 /**
  * Directory layout shared by Pi and its forks (oh-my-pi reads the same

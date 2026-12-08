@@ -76,7 +76,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Warp Agent CLI            | warpcli            |       |        |    🌏    |        |          |           |        |       |     🌏      |        |
 | Xum                       | xum                | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  |       |             |        |
 | Replit                    | replit             |  ✅   |        |          |        |          |           | ✅ 🌏  |       |             |        |
-| Pi Coding Agent           | pi                 | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
+| Pi Coding Agent           | pi                 | ✅ 🌏 |        |  ✅ 🌏   |   🌏   |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
 | oh-my-pi                  | omp                | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
 | Gajae-Code                | gajaecode          | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |             |        |
 | Zed                       | zed                | ✅ 🌏 | ✅ 🌏  |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  |       |     🌏      |        |

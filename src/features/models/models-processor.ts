@@ -12,22 +12,56 @@ import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
 import { OpencodeModels } from "./opencode-models.js";
 import { Opencodev1Models } from "./opencodev1-models.js";
+import { PiModels } from "./pi-models.js";
 import { RulesyncModels } from "./rulesync-models.js";
-import { ToolModels } from "./tool-models.js";
+import {
+  ToolModels,
+  type ToolModelsForDeletionParams,
+  type ToolModelsFromFileParams,
+  type ToolModelsFromRulesyncModelsParams,
+  type ToolModelsSettablePaths,
+} from "./tool-models.js";
 
 export type ModelsProcessorToolTarget = (typeof modelsProcessorToolTargetTuple)[number];
 
 export const ModelsProcessorToolTargetSchema = z.enum(modelsProcessorToolTargetTuple);
 
 type ToolModelsFactory = {
-  class: typeof OpencodeModels;
+  class: {
+    getSettablePaths(options?: { global?: boolean }): ToolModelsSettablePaths;
+    fromFile(params: ToolModelsFromFileParams): Promise<ToolModels>;
+    forDeletion(params: ToolModelsForDeletionParams): ToolModels;
+    fromRulesyncModels(
+      params: ToolModelsFromRulesyncModelsParams,
+    ): ToolModels | Promise<ToolModels>;
+    /**
+     * Extra files this tool's models config lives in beyond its own settable
+     * path, e.g. Pi's default model, which belongs to its settings file
+     * rather than to `models.json`.
+     */
+    getAuxiliaryFiles?(params: {
+      outputRoot?: string;
+      global?: boolean;
+      rulesyncModels: RulesyncModels;
+      logger?: Logger;
+    }): ToolFile[] | Promise<ToolFile[]>;
+  };
+  meta: {
+    supportsProject: boolean;
+    supportsGlobal: boolean;
+  };
 };
 
-// Both OpenCode generations read their provider config at project
-// (`opencode.json(c)`) and global (`~/.config/opencode/opencode.json(c)`) scope.
 export const toolModelsFactories = new Map<ModelsProcessorToolTarget, ToolModelsFactory>([
-  ["opencode", { class: OpencodeModels }],
-  ["opencodev1", { class: Opencodev1Models }],
+  // Both OpenCode generations read their provider config at project
+  // (`opencode.json(c)`) and global (`~/.config/opencode/opencode.json(c)`) scope.
+  ["opencode", { class: OpencodeModels, meta: { supportsProject: true, supportsGlobal: true } }],
+  [
+    "opencodev1",
+    { class: Opencodev1Models, meta: { supportsProject: true, supportsGlobal: true } },
+  ],
+  // Pi reads custom providers from `~/.pi/agent/models.json` only.
+  ["pi", { class: PiModels, meta: { supportsProject: false, supportsGlobal: true } }],
 ]);
 
 export class ModelsProcessor extends FeatureProcessor {
@@ -109,7 +143,7 @@ export class ModelsProcessor extends FeatureProcessor {
     const paths = factory.class.getSettablePaths({ global: this.global });
 
     if (forDeletion) {
-      // The OpenCode config is shared with other settings and never deleted.
+      // Every models file is shared with other settings and never deleted.
       const toolModels = factory.class.forDeletion({
         outputRoot: this.outputRoot,
         relativeDirPath: paths.relativeDirPath,
@@ -143,14 +177,20 @@ export class ModelsProcessor extends FeatureProcessor {
       throw new Error(`No ${RULESYNC_MODELS_RELATIVE_FILE_PATH} found.`);
     }
 
-    return [
-      await this.getFactory().class.fromRulesyncModels({
-        outputRoot: this.outputRoot,
-        rulesyncModels,
-        global: this.global,
-        logger: this.logger,
-      }),
-    ];
+    const factory = this.getFactory();
+    const toolModels = await factory.class.fromRulesyncModels({
+      outputRoot: this.outputRoot,
+      rulesyncModels,
+      global: this.global,
+      logger: this.logger,
+    });
+    const auxiliaryFiles = await factory.class.getAuxiliaryFiles?.({
+      outputRoot: this.outputRoot,
+      global: this.global,
+      rulesyncModels,
+      logger: this.logger,
+    });
+    return [toolModels, ...(auxiliaryFiles ?? [])];
   }
 
   async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
@@ -160,8 +200,13 @@ export class ModelsProcessor extends FeatureProcessor {
       .map((toolModels) => toolModels.toRulesyncModels());
   }
 
-  static getToolTargets(_params: { global?: boolean; importOnly?: boolean } = {}): ToolTarget[] {
-    return [...modelsProcessorToolTargetTuple];
+  static getToolTargets({
+    global = false,
+  }: { global?: boolean; importOnly?: boolean } = {}): ToolTarget[] {
+    return modelsProcessorToolTargetTuple.filter((target) => {
+      const meta = toolModelsFactories.get(target)?.meta;
+      return global ? meta?.supportsGlobal : meta?.supportsProject;
+    });
   }
 
   static getFactory(target: ToolTarget): ToolModelsFactory | undefined {

@@ -13,6 +13,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { CLAUDECODE_SETTINGS_SCHEMA_URL } from "../../constants/claudecode-paths.js";
 import { CODEXCLI_OVERRIDE_KEYS } from "../../constants/codexcli-paths.js";
+import { PI_MODELS_SCHEMA_URL } from "../../constants/pi-paths.js";
 import {
   TAKT_WORKFLOW_MCP_SERVERS_KEY,
   TAKT_WORKFLOW_OVERRIDES_KEY,
@@ -916,6 +917,37 @@ const PI_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
+ * Pi's global settings (`~/.pi/agent/settings.json`): the project declaration
+ * plus the `models` feature, which owns the startup default
+ * (`defaultProvider` / `defaultModel`). Models is global-only for Pi, because
+ * Pi reads custom providers from the agent directory's `models.json` only.
+ */
+const PI_AGENT_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
+  ...PI_SETTINGS_DECLARATION,
+  features: {
+    ...PI_SETTINGS_DECLARATION.features,
+    models: { kind: "replace-owned-keys", ownedKeys: ["defaultProvider", "defaultModel"] },
+  },
+};
+
+/**
+ * Pi's custom providers and models (`~/.pi/agent/models.json`). Pi strips
+ * comments before parsing it, so it is edited as JSONC and kept in place; an
+ * unparseable file is refused rather than replaced. Models owns `providers`
+ * outright (Pi requires the key, so it is written even when empty), and a
+ * file without a `$schema` pointer gets Pi's.
+ */
+const PI_MODELS_DECLARATION: SharedConfigFileDeclaration = {
+  format: "jsonc",
+  invalidRootPolicy: "error",
+  jsoncParseErrors: "error",
+  ensuredKeys: { $schema: PI_MODELS_SCHEMA_URL },
+  features: {
+    models: { kind: "replace-owned-keys", ownedKeys: ["providers"] },
+  },
+};
+
+/**
  * Theia workspace preferences (`.theia/settings.json`): every Theia workspace
  * setting lives here, so an unparseable file fails closed rather than being
  * replaced. Theia reads it as JSONC, so comments are kept by editing in place.
@@ -1125,7 +1157,8 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // `OMP_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`.
   "config.yml": OMP_CONFIG_DECLARATION,
   ".pi/settings.json": PI_SETTINGS_DECLARATION,
-  ".pi/agent/settings.json": PI_SETTINGS_DECLARATION,
+  ".pi/agent/settings.json": PI_AGENT_SETTINGS_DECLARATION,
+  ".pi/agent/models.json": PI_MODELS_DECLARATION,
   ".theia/settings.json": THEIA_SETTINGS_DECLARATION,
   // Copilot CLI repository settings (`.github/copilot/settings.json`, CLI
   // v1.0.60+): a committed, hand-edited file that also carries `model`,

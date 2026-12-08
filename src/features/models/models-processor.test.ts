@@ -103,8 +103,12 @@ describe("ModelsProcessor", () => {
     expect(await fileExists(join(testDir, ".rulesync", "models.jsonc"))).toBe(false);
   });
 
-  it("supports both OpenCode generations and rejects other targets", () => {
-    expect(ModelsProcessor.getToolTargets({ global: true })).toEqual(["opencode", "opencodev1"]);
+  it("supports both OpenCode generations, Pi globally, and rejects other targets", () => {
+    expect(ModelsProcessor.getToolTargets({ global: true })).toEqual([
+      "opencode",
+      "opencodev1",
+      "pi",
+    ]);
     expect(ModelsProcessor.getToolTargets()).toEqual(["opencode", "opencodev1"]);
     expect(() => new ModelsProcessor({ toolTarget: "cursor", logger: createMockLogger() })).toThrow(
       /Invalid tool target for ModelsProcessor/,
