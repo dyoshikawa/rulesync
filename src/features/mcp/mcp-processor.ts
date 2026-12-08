@@ -40,6 +40,7 @@ import { DshMcp } from "./dsh-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
+import { GitlabduoPluginMcp } from "./gitlabduo-plugin-mcp.js";
 import { GooseMcp } from "./goose-mcp.js";
 import { GrokbuildMcp } from "./grokbuild-mcp.js";
 import { HermesagentMcp } from "./hermesagent-mcp.js";
@@ -564,6 +565,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       meta: {
         supportsProject: true,
         supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "gitlabduo-plugin",
+    {
+      // A GitLab Duo CLI plugin declares its servers in an Agent Plugins
+      // `mcp.json` at the plugin root, which has no tool filters.
+      // https://docs.gitlab.com/user/gitlab_duo_cli/customize/#create-a-plugin
+      class: GitlabduoPluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
       },

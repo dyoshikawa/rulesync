@@ -95,3 +95,12 @@ export const COPILOTCLI_PLUGIN_AGENTS_DIR_NAME = "agents";
 export const COPILOTCLI_PLUGIN_COMMANDS_DIR_NAME = "commands";
 export const COPILOTCLI_PLUGIN_HOOKS_DIR_NAME = "hooks";
 export const COPILOTCLI_PLUGIN_HOOKS_FILE_NAME = "hooks.json";
+
+// GitLab Duo CLI plugin components live directly under the plugin root: skills
+// in `skills/<name>/SKILL.md`, custom slash commands in `commands/*.md` and MCP
+// servers in an Agent Plugins `mcp.json`. The `plugin.json` manifest is
+// optional (`name` is its only required field).
+// @see https://docs.gitlab.com/user/gitlab_duo_cli/customize/#create-a-plugin
+export const GITLABDUO_PLUGIN_SKILLS_DIR = "skills";
+export const GITLABDUO_PLUGIN_COMMANDS_DIR = "commands";
+export const GITLABDUO_PLUGIN_MCP_FILE_NAME = "mcp.json";

@@ -30,6 +30,7 @@ export const PACKAGING_TOOL_TARGETS = [
   "claudecode-plugin",
   "copilotcli-plugin",
   "devin-plugin",
+  "gitlabduo-plugin",
   "kimi-code-plugin",
   "vibe-plugin",
   "zcode-plugin",

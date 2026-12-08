@@ -55,6 +55,7 @@ import { DevinCommand } from "./devin-command.js";
 import { FactorydroidCommand } from "./factorydroid-command.js";
 import { GajaecodeCommand } from "./gajaecode-command.js";
 import { GitlabduoCommand } from "./gitlabduo-command.js";
+import { GitlabduoPluginCommand } from "./gitlabduo-plugin-command.js";
 import { GooseCommand } from "./goose-command.js";
 import { GrokbuildCommand } from "./grokbuild-command.js";
 import { HermesagentCommand } from "./hermesagent-command.js";
@@ -551,6 +552,21 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         extension: "md",
         supportsProject: true,
         supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "gitlabduo-plugin",
+    {
+      // `<plugin>/commands/*.md` in a GitLab Duo CLI plugin, scanned flat.
+      // https://docs.gitlab.com/user/gitlab_duo_cli/customize/#create-a-plugin
+      class: GitlabduoPluginCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: false,
         isSimulated: false,
         supportsSubdirectory: false,
       },

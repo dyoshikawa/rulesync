@@ -76,6 +76,7 @@ import { DevinSkill } from "./devin-skill.js";
 import { DshSkill } from "./dsh-skill.js";
 import { FactorydroidSkill } from "./factorydroid-skill.js";
 import { GajaecodeSkill } from "./gajaecode-skill.js";
+import { GitlabduoPluginSkill } from "./gitlabduo-plugin-skill.js";
 import { GitlabduoSkill } from "./gitlabduo-skill.js";
 import { GooseSkill } from "./goose-skill.js";
 import { GrokbuildSkill } from "./grokbuild-skill.js";
@@ -585,6 +586,15 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
         // the run.
         lenientImport: true,
       },
+    },
+  ],
+  [
+    "gitlabduo-plugin",
+    {
+      // `<plugin>/skills/<name>/SKILL.md` in a GitLab Duo CLI plugin.
+      // https://docs.gitlab.com/user/gitlab_duo_cli/customize/#create-a-plugin
+      class: GitlabduoPluginSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: false },
     },
   ],
   [
