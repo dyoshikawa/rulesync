@@ -1081,6 +1081,116 @@ describe("GrokbuildPermissions", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("at most 5"));
     });
 
+    it("removes a list the override sets to an empty array", async () => {
+      await writeFileContent(
+        join(testDir, ".grok", "config.toml"),
+        [
+          "[toolset.web_fetch]",
+          'proxy_endpoint = "https://proxy.example.com"',
+          'allowed_domains = ["old.example.com"]',
+          "",
+          "[toolset.web_search]",
+          'excluded_domains = ["pinterest.com"]',
+          "",
+        ].join("\n"),
+      );
+
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeWithToolset({
+          web_fetch: { allowed_domains: [] },
+          web_search: { excluded_domains: [] },
+        }),
+        global: true,
+      });
+
+      const parsed = smolToml.parse(permissions.getFileContent());
+      expect(parsed.toolset).toEqual({
+        web_fetch: { proxy_endpoint: "https://proxy.example.com" },
+        web_search: {},
+      });
+    });
+
+    it("warns when the override's allowlist meets a blocklist kept from the file", async () => {
+      await writeFileContent(
+        join(testDir, ".grok", "config.toml"),
+        ["[toolset.web_search]", 'excluded_domains = ["reddit.com"]', ""].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeWithToolset({
+          web_search: { allowed_domains: ["docs.x.ai"] },
+        }),
+        global: true,
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("mutually exclusive"));
+    });
+
+    it("warns about toolset keys it does not write", async () => {
+      const logger = createMockLogger();
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeWithToolset({
+          web_fetch: { allowed_domains: ["docs.rs"], excluded_domains: ["evil.example.com"] },
+          bash: { timeout_secs: 10 },
+        }),
+        global: true,
+        logger,
+      });
+
+      const parsed = smolToml.parse(permissions.getFileContent());
+      expect(parsed.toolset).toEqual({ web_fetch: { allowed_domains: ["docs.rs"] } });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("ignored: web_fetch.excluded_domains, bash"),
+      );
+    });
+
+    it("keeps grokbuild.toolset next to a tool-scoped grokbuild.permission block", async () => {
+      const rulesyncPermissions = new RulesyncPermissions({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({
+          permission: { bash: { "git *": "allow" } },
+          grokbuild: {
+            permission: { bash: { "rm *": "deny" } },
+            toolset: { web_search: { excluded_domains: ["reddit.com"] } },
+          },
+        }),
+      }).forTarget({ toolTarget: "grokbuild" });
+
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions,
+        global: true,
+      });
+
+      const parsed = smolToml.parse(permissions.getFileContent());
+      expect(parsed.toolset).toEqual({ web_search: { excluded_domains: ["reddit.com"] } });
+      expect(readPermission(permissions.getFileContent()).deny).toEqual(["Bash(rm *)"]);
+    });
+
+    it("leaves empty lists out on import", async () => {
+      await writeFileContent(
+        join(testDir, ".grok", "config.toml"),
+        [
+          "[toolset.web_search]",
+          "allowed_domains = []",
+          'excluded_domains = ["reddit.com"]',
+          "",
+        ].join("\n"),
+      );
+
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
+      const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
+      expect(json.grokbuild).toEqual({
+        toolset: { web_search: { excluded_domains: ["reddit.com"] } },
+      });
+    });
+
     it("imports the domain lists from the user config into grokbuild.toolset", async () => {
       await writeFileContent(
         join(testDir, ".grok", "config.toml"),

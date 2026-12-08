@@ -582,9 +582,11 @@ export class GrokbuildPermissions extends ToolPermissions {
  * domain lists the override states are written; every other `[toolset]` key
  * (e.g. `[toolset.bash]`, `web_fetch.proxy_endpoint`) and every list the
  * override leaves out are kept as they are, so a hand-authored list is never
- * removed by a generate that does not mention it. Grok reads `[toolset]` only
- * from the user config, so in project mode the override is skipped with a
- * warning.
+ * removed by a generate that does not mention it. An empty list in the
+ * override removes that key from the file instead (an empty `web_fetch`
+ * allowlist would otherwise replace Grok's built-in one with nothing). Grok
+ * reads `[toolset]` only from the user config, so in project mode the override
+ * is skipped with a warning.
  */
 function buildGrokToolsetPatch({
   toolset,
@@ -598,7 +600,8 @@ function buildGrokToolsetPatch({
   logger?: Logger;
 }): Record<string, unknown> {
   if (toolset === undefined) return {};
-  const authored = collectGrokToolsetDomains(toolset);
+  warnUnsupportedToolsetKeys(toolset, logger);
+  const authored = collectGrokToolsetDomains(toolset, { keepEmpty: true });
   if (authored === null) return {};
   if (!global) {
     logger?.warn(
@@ -609,37 +612,75 @@ function buildGrokToolsetPatch({
     return {};
   }
 
-  const webSearch = authored.web_search;
-  const allowedCount = webSearch?.allowed_domains?.length ?? 0;
-  if (allowedCount > 0 && (webSearch?.excluded_domains?.length ?? 0) > 0) {
-    logger?.warn(
-      `Grok Build permissions: 'grokbuild.toolset.web_search' sets both 'allowed_domains' and ` +
-        `'excluded_domains'; Grok treats them as mutually exclusive, keeps the allowlist and drops ` +
-        `the blocklist.`,
-    );
-  }
-  if (allowedCount > GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX) {
-    logger?.warn(
-      `Grok Build permissions: 'grokbuild.toolset.web_search.allowed_domains' lists ` +
-        `${allowedCount} domains, but Grok accepts at most ` +
-        `${GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX}.`,
-    );
-  }
-
   const result: Record<string, unknown> = { ...toRecord(existingToolset) };
   for (const [table, lists] of Object.entries(authored)) {
-    result[table] = { ...toRecord(result[table]), ...toRecord(lists) };
+    const merged: Record<string, unknown> = { ...toRecord(result[table]) };
+    for (const [key, value] of Object.entries(toRecord(lists))) {
+      if (isStringArray(value) && value.length === 0) delete merged[key];
+      else merged[key] = value;
+    }
+    result[table] = merged;
+  }
+
+  // Check what is actually written, so a list kept from the existing file
+  // counts too.
+  const webSearch = toRecord(result.web_search);
+  const allowed = isStringArray(webSearch.allowed_domains) ? webSearch.allowed_domains : [];
+  const excluded = isStringArray(webSearch.excluded_domains) ? webSearch.excluded_domains : [];
+  if (allowed.length > 0 && excluded.length > 0) {
+    logger?.warn(
+      `Grok Build permissions: [toolset.web_search] in ~/.grok/config.toml would set both ` +
+        `'allowed_domains' and 'excluded_domains'; Grok treats them as mutually exclusive, keeps ` +
+        `the allowlist and drops the blocklist. Set the unwanted list to [] in ` +
+        `'grokbuild.toolset.web_search' to remove it.`,
+    );
+  }
+  if (allowed.length > GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX) {
+    logger?.warn(
+      `Grok Build permissions: [toolset.web_search] 'allowed_domains' lists ` +
+        `${allowed.length} domains, but Grok accepts at most ` +
+        `${GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX}.`,
+    );
   }
   return { [GROKBUILD_TOOLSET_KEY]: result };
 }
 
 /**
+ * Warn about keys under `grokbuild.toolset` that Rulesync does not write (the
+ * schema is loose, so a misspelled list would otherwise be dropped silently).
+ */
+function warnUnsupportedToolsetKeys(toolset: GrokbuildToolsetOverride, logger?: Logger): void {
+  if (!logger) return;
+  const supported: Record<string, readonly string[]> = GROKBUILD_TOOLSET_DOMAIN_KEYS;
+  const ignored: string[] = [];
+  for (const [table, value] of Object.entries(toolset)) {
+    const keys = Object.hasOwn(supported, table) ? supported[table] : undefined;
+    if (keys === undefined) {
+      ignored.push(table);
+      continue;
+    }
+    for (const key of Object.keys(toRecord(value))) {
+      if (!keys.includes(key)) ignored.push(`${table}.${key}`);
+    }
+  }
+  if (ignored.length === 0) return;
+  logger.warn(
+    `Grok Build permissions: 'grokbuild.toolset' only writes web_search.allowed_domains, ` +
+      `web_search.excluded_domains and web_fetch.allowed_domains; ignored: ${ignored.join(", ")}.`,
+  );
+}
+
+/**
  * Pick the domain lists Rulesync manages out of a `[toolset]` table (or the
  * `grokbuild.toolset` override, which has the same shape). Returns `null` when
- * none is set, so callers can leave the key out entirely. Used on import too,
- * to read a user config's lists back into the override.
+ * none is set, so callers can leave the key out entirely. Empty lists are kept
+ * only with `keepEmpty` (generate reads them as "remove this list"); import
+ * leaves them out, since Grok reads an empty list as unset.
  */
-function collectGrokToolsetDomains(toolset: unknown): GrokbuildToolsetOverride | null {
+function collectGrokToolsetDomains(
+  toolset: unknown,
+  { keepEmpty = false }: { keepEmpty?: boolean } = {},
+): GrokbuildToolsetOverride | null {
   const source = toRecord(toolset);
   const result: Record<string, Record<string, string[]>> = {};
   for (const [table, keys] of Object.entries(GROKBUILD_TOOLSET_DOMAIN_KEYS)) {
@@ -647,7 +688,7 @@ function collectGrokToolsetDomains(toolset: unknown): GrokbuildToolsetOverride |
     const lists: Record<string, string[]> = {};
     for (const key of keys) {
       const value = tableValue[key];
-      if (isStringArray(value)) lists[key] = value;
+      if (isStringArray(value) && (keepEmpty || value.length > 0)) lists[key] = value;
     }
     if (Object.keys(lists).length > 0) result[table] = lists;
   }

@@ -88,6 +88,9 @@ const CanonicalPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
 });
 
+/** The most domains Grok accepts in `[toolset.web_search] allowed_domains`. */
+export const GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX = 5;
+
 /**
  * The `[toolset.web_search]` / `[toolset.web_fetch]` domain lists of the Grok
  * Build user config (`~/.grok/config.toml`). Grok reads `[toolset]` from the
@@ -99,9 +102,10 @@ const CanonicalPermissionsOverrideSchema = z.looseObject({
  * authoritative over the model's own per-call allowlist.
  * `web_fetch.allowed_domains` replaces Grok's built-in `web_fetch` allowlist.
  *
+ * An empty list removes that key from the user config on generate.
+ *
  * @see https://docs.x.ai/build/settings/reference
  */
-export const GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX = 5;
 const GrokbuildToolsetOverrideSchema = z.looseObject({
   web_search: z.optional(
     z.looseObject({

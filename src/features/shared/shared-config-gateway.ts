@@ -1669,8 +1669,8 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   },
   // Grok Build CLI config: mcp owns `mcp_servers` and the global-only
   // `disabled_mcp_tools`; permissions owns the
-  // fine-grained `permission` allow/ask/deny arrays and the coarse `ui`
-  // fallback. Both are recomputed from the existing file (unmanaged entries
+  // fine-grained `permission` allow/ask/deny arrays, the coarse `ui`
+  // fallback and the global-only `toolset` domain lists. They are recomputed from the existing file (unmanaged entries
   // preserved) before being applied.
   [GROKBUILD_CONFIG_SHARED_FILE_KEY]: {
     format: "toml",
