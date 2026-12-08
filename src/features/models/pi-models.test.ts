@@ -184,7 +184,8 @@ describe("Pi models mapping", () => {
       join(testDir, ".pi", "agent", "settings.json"),
       JSON.stringify({ defaultProvider: "ollama", defaultModel: "qwen2.5-coder:7b" }),
     );
-    const toolModels = await PiModels.fromFile({ outputRoot: testDir, global: true });
+    const logger = createMockLogger();
+    const toolModels = await PiModels.fromFile({ outputRoot: testDir, global: true, logger });
     expect(toolModels.hasModelsContent()).toBe(true);
     expect(toolModels.toRulesyncModels().getJson()).toEqual({
       providers: {
@@ -202,7 +203,6 @@ describe("Pi models mapping", () => {
           },
         },
         proxy: { api: "https://proxy.example.com/v1" },
-        cmd: {},
       },
       default: { provider: "ollama", model: "qwen2.5-coder:7b" },
     });
@@ -248,5 +248,77 @@ describe("Pi models mapping", () => {
       context: 131072,
       output: 16384,
     });
+  });
+  it("warns about dropped keys and skips an entry with nothing to import", async () => {
+    await writeFileContent(
+      join(testDir, ".pi", "agent", "models.json"),
+      JSON.stringify({
+        providers: {
+          literal: { baseUrl: "https://example.com", apiKey: "sk-literal" },
+          cmd: { apiKey: "!pass show key", api: "custom-api" },
+        },
+      }),
+    );
+    const logger = createMockLogger();
+    const toolModels = await PiModels.fromFile({ outputRoot: testDir, global: true, logger });
+    expect(toolModels.toRulesyncModels().getJson().providers).toEqual({
+      literal: { api: "https://example.com" },
+    });
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings.some((m) => m.includes('"literal"') && m.includes("apiKey"))).toBe(true);
+    expect(warnings.some((m) => m.includes('"custom-api"'))).toBe(true);
+    expect(warnings.some((m) => m.includes('"cmd"') && m.includes("skipped"))).toBe(true);
+  });
+
+  it("skips providers and models Pi would reject, and empty strings", () => {
+    const logger = createMockLogger();
+    const out = toPiProviders({
+      providers: {
+        empty: { name: "Empty" },
+        blank: {
+          name: "",
+          api: "",
+          env: ["K"],
+          models: { m: { id: "" }, n: { id: "n", name: "" } },
+        },
+      },
+      logger,
+    });
+    expect(out).toEqual({ blank: { apiKey: "${K}", models: [{ id: "n" }] } });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('provider "empty"'));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('model "m"'));
+  });
+
+  it("warns when generate removes or replaces hand-written providers", async () => {
+    await writeFileContent(
+      join(testDir, ".pi", "agent", "models.json"),
+      JSON.stringify({
+        providers: {
+          mine: { baseUrl: "https://mine.example.com" },
+          local: { baseUrl: "http://127.0.0.1:5678/v1", headers: { "X-Key": "v" } },
+        },
+      }),
+    );
+    const logger = createMockLogger();
+    await PiModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      global: true,
+      logger,
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("removing provider(s)"));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("replacing provider(s)"));
+  });
+
+  it("refuses to overwrite an unparseable models.json", async () => {
+    await writeFileContent(join(testDir, ".pi", "agent", "models.json"), "{ providers: [");
+    await expect(
+      PiModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir),
+        global: true,
+        logger: createMockLogger(),
+      }),
+    ).rejects.toThrow();
   });
 });

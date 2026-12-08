@@ -9,6 +9,7 @@
 // @see https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models-configuration.md
 // @see https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod/mini";
 
@@ -170,7 +171,7 @@ function toPiModel(model: RulesyncModel): PiModel {
   const cost = toPiCost(model.cost);
   return {
     id: model.id,
-    ...(model.name !== undefined && { name: model.name }),
+    ...(model.name !== undefined && model.name !== "" && { name: model.name }),
     ...(model.reasoning !== undefined && { reasoning: model.reasoning }),
     ...(input !== undefined && input.length > 0 && { input }),
     ...(isPositiveInteger(model.limit?.context) && { contextWindow: model.limit.context }),
@@ -196,6 +197,83 @@ function fromPiModel(model: PiModel & { id: string }): RulesyncModel {
   };
 }
 
+function toPiModels({
+  providerId,
+  models,
+  logger,
+}: {
+  providerId: string;
+  models: RulesyncModelProvider["models"];
+  logger?: Logger;
+}): PiModel[] {
+  const out: PiModel[] = [];
+  for (const [modelKey, model] of Object.entries(models ?? {})) {
+    if (isPrototypePollutionKey(modelKey)) continue;
+    // Pi rejects the whole models.json over one empty string (`minLength: 1`).
+    if (model.id === "") {
+      logger?.warn(
+        `Pi models: skipping model "${modelKey}" of provider "${providerId}": its id is empty.`,
+      );
+      continue;
+    }
+    out.push(toPiModel(model));
+  }
+  return out;
+}
+
+function toPiApi({
+  providerId,
+  npm,
+  logger,
+}: {
+  providerId: string;
+  npm: string | undefined;
+  logger?: Logger;
+}): string | undefined {
+  if (npm === undefined) return undefined;
+  const api = PI_API_BY_NPM[npm];
+  if (api === undefined) {
+    logger?.warn(
+      `Pi models: provider "${providerId}" uses the package "${npm}", which has no Pi \`api\` equivalent, so no \`api\` is written for it. Pi needs one for a provider it does not ship.`,
+    );
+  }
+  return api;
+}
+
+function toPiProvider({
+  id,
+  provider,
+  logger,
+}: {
+  id: string;
+  provider: RulesyncModelProvider;
+  logger?: Logger;
+}): PiProvider | undefined {
+  const models = toPiModels({ providerId: id, models: provider.models, logger });
+  const api = toPiApi({ providerId: id, npm: provider.npm, logger });
+  const baseUrl = provider.api === "" ? undefined : provider.api;
+  const apiKey = toPiApiKey(provider.env);
+  // Pi rejects a provider entry that sets none of these.
+  if (baseUrl === undefined && apiKey === undefined && models.length === 0) {
+    logger?.warn(
+      `Pi models: skipping provider "${id}": it has no base URL (\`api\`), no \`env\` and no models, so Pi would reject it.`,
+    );
+    return undefined;
+  }
+  if (models.length > 0 && (baseUrl === undefined || api === undefined)) {
+    logger?.warn(
+      `Pi models: provider "${id}" declares models without ${baseUrl === undefined ? "a base URL (`api`)" : "an `npm` package Pi maps to an `api`"}; Pi accepts that only for a provider it ships.`,
+    );
+  }
+  return {
+    ...(provider.name !== undefined && provider.name !== "" && { name: provider.name }),
+    ...(baseUrl !== undefined && { baseUrl }),
+    ...(api !== undefined && { api }),
+    ...(apiKey !== undefined && { apiKey }),
+    ...(models.length > 0 && { models }),
+  };
+}
+
 export function toPiProviders({
   providers,
   logger,
@@ -206,55 +284,119 @@ export function toPiProviders({
   const out: Record<string, PiProvider> = {};
   for (const [id, provider] of Object.entries(providers)) {
     if (isPrototypePollutionKey(id)) continue;
-    const models: PiModel[] = [];
-    for (const [modelKey, model] of Object.entries(provider.models ?? {})) {
-      if (isPrototypePollutionKey(modelKey)) continue;
-      models.push(toPiModel(model));
-    }
-    const api = provider.npm === undefined ? undefined : PI_API_BY_NPM[provider.npm];
-    if (provider.npm !== undefined && api === undefined) {
-      logger?.warn(
-        `Pi models: provider "${id}" uses the package "${provider.npm}", which has no Pi \`api\` equivalent, so no \`api\` is written for it. Pi needs one for a provider it does not ship.`,
-      );
-    }
-    const apiKey = toPiApiKey(provider.env);
-    out[id] = {
-      ...(provider.name !== undefined && { name: provider.name }),
-      ...(provider.api !== undefined && { baseUrl: provider.api }),
-      ...(api !== undefined && { api }),
-      ...(apiKey !== undefined && { apiKey }),
-      ...(models.length > 0 && { models }),
-    };
+    const entry = toPiProvider({ id, provider, logger });
+    if (entry) out[id] = entry;
   }
   return out;
 }
 
-function fromPiProviders(
-  providers: Record<string, PiProvider>,
-): Record<string, RulesyncModelProvider> {
+function fromPiModels(models: PiModel[] | undefined): Record<string, RulesyncModel> {
+  const out: Record<string, RulesyncModel> = {};
+  for (const model of models ?? []) {
+    if (model.id === undefined || model.id === "" || isPrototypePollutionKey(model.id)) continue;
+    out[model.id] = fromPiModel({ ...model, id: model.id });
+  }
+  return out;
+}
+
+function fromPiProvider({
+  id,
+  provider,
+  logger,
+}: {
+  id: string;
+  provider: PiProvider;
+  logger?: Logger;
+}): RulesyncModelProvider | undefined {
+  const models = fromPiModels(provider.models);
+  // A literal `apiKey` or a `!command` is never imported; only a `$VAR` or
+  // `${VAR}` reference is.
+  const env = fromPiApiKey(provider.apiKey);
+  if (provider.apiKey !== undefined && env === undefined) {
+    logger?.warn(
+      `Pi models: the \`apiKey\` of provider "${id}" is not a \`$VAR\` or \`\${VAR}\` reference, so it is not imported. Set it as an \`env\` name in .rulesync/models.jsonc.`,
+    );
+  }
+  const npm = provider.api === undefined ? undefined : NPM_BY_PI_API[provider.api];
+  if (provider.api !== undefined && npm === undefined) {
+    logger?.warn(
+      `Pi models: the \`api\` "${provider.api}" of provider "${id}" has no models.dev \`npm\` equivalent, so it is not imported.`,
+    );
+  }
+  const hasModels = Object.keys(models).length > 0;
+  // An entry left with nothing Pi accepts would be rejected when generated
+  // back, so it is not imported.
+  if (provider.baseUrl === undefined && env === undefined && !hasModels) {
+    logger?.warn(
+      `Pi models: provider "${id}" has nothing Rulesync can import (no base URL, env reference or models), so it is skipped.`,
+    );
+    return undefined;
+  }
+  return {
+    ...(provider.name !== undefined && { name: provider.name }),
+    ...(provider.baseUrl !== undefined && { api: provider.baseUrl }),
+    ...(env !== undefined && { env }),
+    ...(npm !== undefined && { npm }),
+    ...(hasModels && { models }),
+  };
+}
+
+function fromPiProviders({
+  providers,
+  logger,
+}: {
+  providers: Record<string, PiProvider>;
+  logger?: Logger;
+}): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
   for (const [id, provider] of Object.entries(providers)) {
     // Tool files are untrusted input: `out[id] = ...` on `__proto__` would
     // set the prototype instead of an entry.
     if (isPrototypePollutionKey(id)) continue;
-    const models: Record<string, RulesyncModel> = {};
-    for (const model of provider.models ?? []) {
-      if (model.id === undefined || model.id === "" || isPrototypePollutionKey(model.id)) continue;
-      models[model.id] = fromPiModel({ ...model, id: model.id });
-    }
-    // A literal `apiKey` or a `!command` is never imported; only a `$VAR` or
-    // `${VAR}` reference is.
-    const env = fromPiApiKey(provider.apiKey);
-    const npm = provider.api === undefined ? undefined : NPM_BY_PI_API[provider.api];
-    out[id] = {
-      ...(provider.name !== undefined && { name: provider.name }),
-      ...(provider.baseUrl !== undefined && { api: provider.baseUrl }),
-      ...(env !== undefined && { env }),
-      ...(npm !== undefined && { npm }),
-      ...(Object.keys(models).length > 0 && { models }),
-    };
+    const entry = fromPiProvider({ id, provider, logger });
+    if (entry) out[id] = entry;
   }
   return out;
+}
+
+/**
+ * Warns about the providers a write removes or changes in an existing
+ * models.json: Rulesync owns `providers` outright, so hand-written entries
+ * (or fields it has no slot for, such as `headers` or `modelOverrides`) do not
+ * survive.
+ */
+function warnReplacedPiProviders({
+  existingContent,
+  generated,
+  logger,
+}: {
+  existingContent: string;
+  generated: Record<string, PiProvider>;
+  logger?: Logger;
+}): void {
+  if (!logger || existingContent.trim() === "") return;
+  let existing: Record<string, unknown>;
+  try {
+    const parsed = PiModelsConfigSchema.safeParse(parseJsonc(existingContent));
+    existing = parsed.success ? (parsed.data.providers ?? {}) : {};
+  } catch {
+    // The gateway reports an unparseable file itself.
+    return;
+  }
+  const removed = Object.keys(existing).filter((id) => !Object.hasOwn(generated, id));
+  const changed = Object.keys(existing).filter(
+    (id) => Object.hasOwn(generated, id) && !isDeepStrictEqual(existing[id], generated[id]),
+  );
+  if (removed.length > 0) {
+    logger.warn(
+      `Pi models: removing provider(s) not in .rulesync/models.jsonc from ~/.pi/agent/models.json: ${removed.join(", ")}.`,
+    );
+  }
+  if (changed.length > 0) {
+    logger.warn(
+      `Pi models: replacing provider(s) in ~/.pi/agent/models.json with the generated entries (fields Rulesync has no slot for are dropped): ${changed.join(", ")}.`,
+    );
+  }
 }
 
 /**
@@ -314,9 +456,13 @@ export class PiModelsSettings extends ToolFile {
 export class PiModels extends ToolModels {
   private readonly json: PiModelsConfig;
   private readonly defaultValue: ModelsDefault | undefined;
+  private readonly logger: Logger | undefined;
 
   constructor(
-    params: ConstructorParameters<typeof ToolModels>[0] & { defaultValue?: ModelsDefault },
+    params: ConstructorParameters<typeof ToolModels>[0] & {
+      defaultValue?: ModelsDefault;
+      logger?: Logger;
+    },
   ) {
     super(params);
     if (params.validate) {
@@ -328,6 +474,7 @@ export class PiModels extends ToolModels {
     const parsed = PiModelsConfigSchema.safeParse(parseJsonc(this.fileContent || "{}"));
     this.json = parsed.success ? parsed.data : {};
     this.defaultValue = params.defaultValue;
+    this.logger = params.logger;
   }
 
   /** models.json may carry providers and overrides Pi users add by hand. */
@@ -362,6 +509,7 @@ export class PiModels extends ToolModels {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolModelsFromFileParams): Promise<PiModels> {
     const paths = this.getSettablePaths();
     const fileContent = await readFileContentOrNull(
@@ -375,6 +523,7 @@ export class PiModels extends ToolModels {
       validate,
       global,
       defaultValue: await this.readDefault(outputRoot),
+      logger,
     });
   }
 
@@ -392,6 +541,8 @@ export class PiModels extends ToolModels {
       config: rulesyncModels.getJson(),
       toolTarget: "pi",
     });
+    const generated = toPiProviders({ providers, logger });
+    warnReplacedPiProviders({ existingContent, generated, logger });
     return new PiModels({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
@@ -402,7 +553,7 @@ export class PiModels extends ToolModels {
         fileKey: sharedConfigFileKey(paths),
         feature: "models",
         existingContent,
-        patch: { providers: toPiProviders({ providers, logger }) },
+        patch: { providers: generated },
         filePath,
         logger,
       }),
@@ -416,7 +567,7 @@ export class PiModels extends ToolModels {
    * source declares one: Pi itself saves a default there (`Ctrl+S` in
    * `/model`), so a file without a `default` leaves it alone.
    */
-  static async getAuxiliaryFiles({
+  static override async getAuxiliaryFiles({
     outputRoot = process.cwd(),
     rulesyncModels,
     logger,
@@ -457,7 +608,7 @@ export class PiModels extends ToolModels {
   toRulesyncModels(): RulesyncModels {
     return this.toRulesyncModelsDefault({
       json: {
-        providers: fromPiProviders(this.json.providers ?? {}),
+        providers: fromPiProviders({ providers: this.json.providers ?? {}, logger: this.logger }),
         ...(this.defaultValue !== undefined && { default: this.defaultValue }),
       },
     });

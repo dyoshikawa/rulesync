@@ -68,6 +68,19 @@ export abstract class ToolModels extends ToolFile {
     throw new Error("Please implement this method in the subclass.");
   }
 
+  /**
+   * Extra files this tool's models config lives in beyond its own settable
+   * path (e.g. Pi's default model in its settings file). None by default.
+   */
+  static getAuxiliaryFiles(_params: {
+    outputRoot?: string;
+    global?: boolean;
+    rulesyncModels: RulesyncModels;
+    logger?: Logger;
+  }): ToolFile[] | Promise<ToolFile[]> {
+    return [];
+  }
+
   static fromRulesyncModels(
     _params: ToolModelsFromRulesyncModelsParams,
   ): ToolModels | Promise<ToolModels> {
