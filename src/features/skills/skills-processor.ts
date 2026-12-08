@@ -551,7 +551,7 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // own `hermes skills trust` decision, and user skills from the profile's
       // `skills/`. rulesync writes the Hermes-native root in both scopes so it
       // never contends with the `agentsskills` target for `.agents/skills/`.
-      // https://github.com/NousResearch/hermes-agent/blob/v0.23.6/website/docs/user-guide/features/skills.md#project-local-skills
+      // https://github.com/NousResearch/hermes-agent/blob/v0.23.4/website/docs/user-guide/features/skills.md#project-local-skills
       class: HermesagentSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },

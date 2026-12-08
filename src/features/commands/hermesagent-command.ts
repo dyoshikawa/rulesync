@@ -444,6 +444,14 @@ export class HermesagentCommand extends ToolCommand {
     });
     if (nextContent === currentContent) return unchanged;
 
+    // Project commands plugins are enabled under the same name in this file,
+    // so turning the switch off stops them too until a project generate
+    // re-enables it. Say so rather than letting project commands vanish.
+    logger.warn(
+      `Disabling the Hermes rulesync-commands plugin in ${relativeConfigPath}. Project ` +
+        "commands plugins share this switch and stop loading until you run " +
+        "`rulesync generate` in those projects again.",
+    );
     await warnIfWriteFollowsLink({ logger, rootPath: outputRoot, targetPath: configPath });
     if (dryRun) {
       logger.info(`[DRY RUN] Would write: ${configPath}`);

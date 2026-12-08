@@ -135,9 +135,6 @@ const commandsGlobalTargets = [
   { target: "goose", outputPath: join(".config", "goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "commands", "review-pr.md") },
   { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
-  // Hermes project commands ride a project plugin that resolves its specs
-  // relative to its own installation, like the subagents plugin.
-  { target: "hermesagent", outputPath: join(".hermes", "rulesync", "commands", "review-pr.json") },
   { target: "qwencode", outputPath: join(".qwen", "commands", "review-pr.md") },
   { target: "roo", outputPath: join(".roo", "commands", "review-pr.md") },
   { target: "zoocode", outputPath: join(".roo", "commands", "review-pr.md") },
@@ -525,6 +522,26 @@ Skill body.
 
 describe("E2E: commands (import)", () => {
   const { getTestDir } = useTestDirectory();
+
+  it("should import Hermes project command specs into the RuleSync source directory", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, ".hermes", "rulesync", "commands", "review-pr.json"),
+      JSON.stringify({
+        slug: "review-pr",
+        description: "Review a pull request",
+        prompt: "Check the PR diff and provide feedback.",
+      }),
+    );
+
+    await runImport({ target: "hermesagent", features: "commands" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+    );
+    expect(importedContent).toContain("Review a pull request");
+    expect(importedContent).toContain("Check the PR diff and provide feedback.");
+  });
 
   it.each([
     { target: "claudecode", sourcePath: join(".claude", "commands", "review-pr.md") },
