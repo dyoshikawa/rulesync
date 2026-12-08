@@ -34,6 +34,14 @@ export const CLAUDECODE_AGENTS_DIR_PATH = join(CLAUDECODE_DIR, "agents");
 export const CLAUDECODE_SKILLS_DIR_PATH = join(CLAUDECODE_DIR, "skills");
 export const CLAUDECODE_SCHEDULED_TASKS_DIR_PATH = join(CLAUDECODE_DIR, "scheduled-tasks");
 
+/**
+ * Review-only instructions at the repository root, read by the Code Review
+ * service and by the local `/code-review` (v2.1.333+). The same file Kilo Code
+ * Reviews reads; the checks adapters use it as `ROOT_REVIEW_MD_FILE_NAME`.
+ * @see https://code.claude.com/docs/en/code-review-customize
+ */
+export const CLAUDECODE_REVIEW_FILE_NAME = "REVIEW.md";
+
 // Settings files under `.claude/`, shared by the hooks, permissions and
 // ignore (permissions deny list) features.
 export const CLAUDECODE_SETTINGS_FILE_NAME = "settings.json";

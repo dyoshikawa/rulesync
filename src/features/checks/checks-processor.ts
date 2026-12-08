@@ -6,7 +6,6 @@ import { AUGMENTCODE_CODE_REVIEW_GUIDELINES_FILE_NAME } from "../../constants/au
 import { CURSOR_BUGBOT_FILE_NAME } from "../../constants/cursor-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { GITLABDUO_MR_REVIEW_INSTRUCTIONS_FILE_NAME } from "../../constants/gitlabduo-paths.js";
-import { KILO_REVIEW_FILE_NAME } from "../../constants/kilo-paths.js";
 import { KIRO_REVIEW_RULES_FILE_NAME } from "../../constants/kiro-paths.js";
 import { QWENCODE_REVIEW_RULES_FILE_NAME } from "../../constants/qwencode-paths.js";
 import { ROVODEV_REVIEW_AGENT_FILE_NAME } from "../../constants/rovodev-paths.js";
@@ -27,6 +26,7 @@ import {
 import type { Logger } from "../../utils/logger.js";
 import { AmpCheck } from "./amp-check.js";
 import { AugmentcodeCheck } from "./augmentcode-check.js";
+import { ClaudecodeCheck } from "./claudecode-check.js";
 import { CursorCheck } from "./cursor-check.js";
 import { FactorydroidCheck } from "./factorydroid-check.js";
 import { GitlabduoCheck } from "./gitlabduo-check.js";
@@ -35,6 +35,7 @@ import { HermesagentCheck } from "./hermesagent-check.js";
 import { KiloCheck } from "./kilo-check.js";
 import { KiroCheck } from "./kiro-check.js";
 import { QwencodeCheck } from "./qwencode-check.js";
+import { ROOT_REVIEW_MD_FILE_NAME } from "./root-review-md-check.js";
 import { RovodevCheck } from "./rovodev-check.js";
 import { RulesyncCheck } from "./rulesync-check.js";
 import { TaktCheck } from "./takt-check.js";
@@ -134,6 +135,23 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
     },
   ],
   [
+    "claudecode",
+    {
+      // Claude Code's Code Review service and its local `/code-review` read
+      // review-only instructions from the repository-root `REVIEW.md` — the
+      // same file the `kilo` target writes, so the two share one adapter base.
+      // https://code.claude.com/docs/en/code-review-customize
+      class: ClaudecodeCheck,
+      // `committedOutput`: the reviewer reads REVIEW.md from the default
+      // branch, so the derived .gitignore must not ignore it.
+      meta: {
+        supportsGlobal: false,
+        filePattern: ROOT_REVIEW_MD_FILE_NAME,
+        committedOutput: true,
+      },
+    },
+  ],
+  [
     "cursor",
     {
       // Bugbot reads one aggregated instruction file per directory, so every
@@ -200,12 +218,13 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
     "kilo",
     {
       // Kilo Code Reviews reads one plain-Markdown guidance file, so every
-      // check targeting Kilo collapses into the repository-root `REVIEW.md`.
+      // check targeting Kilo collapses into the repository-root `REVIEW.md`
+      // (shared with the `claudecode` target).
       // https://kilo.ai/docs/automate/code-reviews
       class: KiloCheck,
       // `committedOutput`: the reviewer reads REVIEW.md from the PR/MR base
       // branch, so the derived .gitignore must not ignore it.
-      meta: { supportsGlobal: false, filePattern: KILO_REVIEW_FILE_NAME, committedOutput: true },
+      meta: { supportsGlobal: false, filePattern: ROOT_REVIEW_MD_FILE_NAME, committedOutput: true },
     },
   ],
   [

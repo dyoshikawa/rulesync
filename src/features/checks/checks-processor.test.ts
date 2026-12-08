@@ -22,6 +22,7 @@ describe("ChecksProcessor.getToolTargets", () => {
     expect(ChecksProcessor.getToolTargets()).toEqual([
       "amp",
       "augmentcode",
+      "claudecode",
       "cursor",
       "factorydroid",
       "gitlabduo",
@@ -50,13 +51,14 @@ describe("ChecksProcessor.getToolTargets", () => {
   it("should expose the amp factory", () => {
     expect(ChecksProcessor.getFactory("amp")).toBeDefined();
     expect(ChecksProcessor.getFactory("cursor")).toBeDefined();
-    expect(ChecksProcessor.getFactory("claudecode")).toBeUndefined();
+    expect(ChecksProcessor.getFactory("claudecode")).toBeDefined();
+    expect(ChecksProcessor.getFactory("copilot")).toBeUndefined();
   });
 });
 
 describe("ChecksProcessor constructor", () => {
   it("should throw for an unsupported tool target", () => {
-    expect(() => new ChecksProcessor({ toolTarget: "claudecode", logger })).toThrow(
+    expect(() => new ChecksProcessor({ toolTarget: "copilot", logger })).toThrow(
       /Invalid tool target for ChecksProcessor/,
     );
   });
