@@ -375,6 +375,182 @@ describe("GooseMcp", () => {
       expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("non-MCP extension"));
     });
 
+    it("keeps unmodeled keys of a regenerated extension and rewrites the keys it owns", async () => {
+      const dir = join(testDir, GOOSE_DIR);
+      await ensureDir(dir);
+      await writeFileContent(
+        join(dir, GOOSE_FILE),
+        [
+          "extensions:",
+          "  remote:",
+          "    name: remote",
+          "    type: streamable_http",
+          "    uri: https://old.example.com/mcp",
+          "    headers: { X-Old: stale }",
+          "    socket: /run/mcp.sock",
+          "    client_id: registered-client",
+          "    client_secret_key: REMOTE_OAUTH_SECRET",
+          "    scopes: [example.readonly]",
+          "    env_keys: [REMOTE_OAUTH_SECRET]",
+          "    available_tools: [search]",
+          "    description: Remote server",
+          "    enabled: false",
+          "    timeout: 300",
+          "  fs:",
+          "    name: fs",
+          "    type: stdio",
+          "    cmd: old-cmd",
+          "    args: [old]",
+          "    env: { OLD: x }",
+          "    env_keys: [FS_TOKEN]",
+          "    available_tools: [read_file]",
+          "    bundled: false",
+          "",
+        ].join("\n"),
+      );
+
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: {
+            remote: { type: "http", url: "https://example.com/mcp" },
+            fs: { command: "npx", args: ["fs-server"], env: { NEW: "y" } },
+          },
+        }),
+      });
+
+      const mcp = await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+      const extensions = getExtensions(mcp.getFileContent());
+
+      expect(extensions.remote).toEqual({
+        name: "remote",
+        type: "streamable_http",
+        uri: "https://example.com/mcp",
+        enabled: true,
+        socket: "/run/mcp.sock",
+        client_id: "registered-client",
+        client_secret_key: "REMOTE_OAUTH_SECRET",
+        scopes: ["example.readonly"],
+        env_keys: ["REMOTE_OAUTH_SECRET"],
+        available_tools: ["search"],
+        description: "Remote server",
+      });
+      expect(extensions.fs).toEqual({
+        name: "fs",
+        type: "stdio",
+        cmd: "npx",
+        args: ["fs-server"],
+        envs: { NEW: "y" },
+        enabled: true,
+        env_keys: ["FS_TOKEN"],
+        available_tools: ["read_file"],
+        bundled: false,
+      });
+    });
+
+    it("keeps unmodeled keys when a stale sse extension becomes streamable_http", async () => {
+      const dir = join(testDir, GOOSE_DIR);
+      await ensureDir(dir);
+      await writeFileContent(
+        join(dir, GOOSE_FILE),
+        [
+          "extensions:",
+          "  legacy:",
+          "    name: legacy",
+          "    type: sse",
+          "    uri: https://example.com/sse",
+          "    available_tools: [lookup]",
+          "",
+        ].join("\n"),
+      );
+
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: { legacy: { type: "sse", url: "https://example.com/sse" } },
+        }),
+      });
+
+      const mcp = await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+        logger: { warn: vi.fn() } as never,
+      });
+      const ext = getExtensions(mcp.getFileContent()).legacy;
+
+      expect(ext?.type).toBe("streamable_http");
+      expect(ext?.available_tools).toEqual(["lookup"]);
+    });
+
+    it("drops the old keys when a server switches between stdio and a remote transport", async () => {
+      const dir = join(testDir, GOOSE_DIR);
+      await ensureDir(dir);
+      await writeFileContent(
+        join(dir, GOOSE_FILE),
+        [
+          "extensions:",
+          "  moved:",
+          "    name: moved",
+          "    type: streamable_http",
+          "    uri: https://example.com/mcp",
+          "    socket: /run/mcp.sock",
+          "    client_id: registered-client",
+          "",
+        ].join("\n"),
+      );
+
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: { moved: { command: "node", args: ["server.js"] } },
+        }),
+      });
+
+      const mcp = await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      expect(getExtensions(mcp.getFileContent()).moved).toEqual({
+        name: "moved",
+        type: "stdio",
+        cmd: "node",
+        args: ["server.js"],
+        enabled: true,
+      });
+    });
+
+    it("always writes args on a stdio extension, which Goose requires", async () => {
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({ mcpServers: { bare: { command: "my-server" } } }),
+      });
+
+      const mcp = await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      expect(getExtensions(mcp.getFileContent()).bare).toEqual({
+        name: "bare",
+        type: "stdio",
+        cmd: "my-server",
+        args: [],
+        enabled: true,
+      });
+    });
+
     it("maps disabled to enabled: false", async () => {
       const rulesyncMcp = new RulesyncMcp({
         relativeDirPath: ".rulesync",
