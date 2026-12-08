@@ -935,7 +935,7 @@ const PI_AGENT_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
  * comments before parsing it, so it is edited as JSONC and kept in place; an
  * unparseable file is refused rather than replaced. Models owns `providers`
  * outright (Pi requires the key, so it is written even when empty), and a
- * generated file gets Pi's `$schema` pointer.
+ * file without a `$schema` pointer gets Pi's.
  */
 const PI_MODELS_DECLARATION: SharedConfigFileDeclaration = {
   format: "jsonc",

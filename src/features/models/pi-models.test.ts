@@ -321,4 +321,22 @@ describe("Pi models mapping", () => {
       }),
     ).rejects.toThrow();
   });
+
+  it("does not warn about replaced providers on an unchanged second generate", async () => {
+    const first = await PiModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      global: true,
+      logger: createMockLogger(),
+    });
+    await writeFileContent(first.getFilePath(), first.getFileContent());
+    const logger = createMockLogger();
+    await PiModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      global: true,
+      logger,
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
 });

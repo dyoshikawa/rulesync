@@ -377,7 +377,11 @@ function warnReplacedPiProviders({
   if (!logger || existingContent.trim() === "") return;
   let existing: Record<string, unknown>;
   try {
-    const parsed = PiModelsConfigSchema.safeParse(parseJsonc(existingContent));
+    // Loose on purpose: an entry that fails the mapping schema is replaced
+    // too, so it must still be reported.
+    const parsed = z
+      .looseObject({ providers: z.optional(z.record(z.string(), z.unknown())) })
+      .safeParse(parseJsonc(existingContent));
     existing = parsed.success ? (parsed.data.providers ?? {}) : {};
   } catch {
     // The gateway reports an unparseable file itself.
@@ -418,7 +422,7 @@ export function toPiDefault({
     declared && Object.hasOwn(declared, defaultValue.model)
       ? declared[defaultValue.model]
       : undefined;
-  return { defaultProvider: defaultValue.provider, defaultModel: model?.id ?? defaultValue.model };
+  return { defaultProvider: defaultValue.provider, defaultModel: model?.id || defaultValue.model };
 }
 
 function fromPiDefault(settings: z.infer<typeof PiSettingsSchema>): ModelsDefault | undefined {
