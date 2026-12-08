@@ -2637,6 +2637,43 @@ Global skill content`;
     });
   });
 
+  describe("Zed commands in the shared .agents/skills tree", () => {
+    it.each([false, true])(
+      "should neither import nor delete a directory a zed command owns (global: %s)",
+      async (global) => {
+        const inputRoot = join(testDir, ".rulesync");
+        await writeFileContent(
+          join(inputRoot, "commands", "deploy.md"),
+          "---\ntargets: ['zed']\n---\nDeploy.\n",
+        );
+        await writeFileContent(
+          join(inputRoot, "commands", "other.md"),
+          "---\ntargets: ['claudecode']\n---\nOther.\n",
+        );
+        for (const name of ["deploy", "other", "real"]) {
+          await writeFileContent(
+            join(testDir, ".agents", "skills", name, "SKILL.md"),
+            `---\nname: ${name}\ndescription: d\n---\nbody\n`,
+          );
+        }
+
+        for (const toolTarget of ["zed", "agentsskills"] as const) {
+          const processor = new SkillsProcessor({
+            logger: createMockLogger(),
+            outputRoot: testDir,
+            inputRoots: [inputRoot],
+            toolTarget,
+            global,
+          });
+          const names = (dirs: { getDirName(): string }[]) =>
+            dirs.map((dir) => dir.getDirName()).toSorted();
+          expect(names(await processor.loadToolDirs())).toEqual(["other", "real"]);
+          expect(names(await processor.loadToolDirsToDelete())).toEqual(["other", "real"]);
+        }
+      },
+    );
+  });
+
   describe("loadToolDirsToDelete", () => {
     it("should return the same dirs as loadToolDirs", async () => {
       const processor = new SkillsProcessor({

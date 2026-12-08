@@ -239,6 +239,7 @@ export const commandsProcessorToolTargetTuple = [
   "warp",
   "zcode",
   "zcode-plugin",
+  "zed",
 ] as const;
 
 export const subagentsProcessorToolTargetTuple = [

@@ -34,10 +34,21 @@ export type ZedSkillFrontmatter = z.infer<typeof ZedSkillFrontmatterSchema>;
 // the skill "fail to load and surface an error in the UI"; a `description`
 // past the limit still loads, "but with a warning". Both are reported at
 // generate time so the author hears about them before opening Zed. The 50KB
-// cap on the catalog as a whole spans every installed skill, which a single
-// skill cannot judge, so it is not checked here.
+// cap on the catalog as a whole is checked once per run over the generated
+// skills (see `ZedSkill.getGenerationWarnings`).
 // https://zed.dev/docs/ai/skills
 const ZED = "Zed";
+
+/**
+ * Zed's catalog budget: the UTF-8 byte length of `name` plus `description`,
+ * summed over every skill the agent can invoke on its own (a skill with
+ * `disable-model-invocation: true` is not in the catalog). Skills past the
+ * budget are dropped from the catalog. `MAX_SKILL_DESCRIPTIONS_SIZE` and
+ * `select_catalog_skills` in zed-industries/zed (`crates/agent_skills`,
+ * `crates/agent/src/agent.rs`).
+ * @see https://zed.dev/docs/ai/skills#limitations
+ */
+export const ZED_SKILL_CATALOG_BUDGET_BYTES = 50 * 1024;
 const ZED_LOAD_FAILURE = "does not load the skill otherwise";
 
 /**
@@ -226,6 +237,41 @@ export class ZedSkill extends ToolSkill {
       violations: collectZedSkillViolations(frontmatter),
       logger,
     });
+  }
+
+  /**
+   * Warn when the skills generated for Zed in this run already exceed Zed's
+   * catalog budget on their own. Skills installed elsewhere count against the
+   * same budget, so staying under it here does not guarantee they all fit.
+   */
+  static async getGenerationWarnings({
+    toolSkills,
+  }: {
+    outputRoot: string;
+    global: boolean;
+    logger: Logger;
+    toolSkills: readonly ToolSkill[];
+  }): Promise<string[]> {
+    let catalogBytes = 0;
+    for (const toolSkill of toolSkills) {
+      if (!(toolSkill instanceof ZedSkill)) {
+        continue;
+      }
+      const frontmatter = toolSkill.getFrontmatter();
+      if (frontmatter["disable-model-invocation"] === true) {
+        continue;
+      }
+      catalogBytes +=
+        Buffer.byteLength(frontmatter.name, "utf8") +
+        Buffer.byteLength(frontmatter.description, "utf8");
+    }
+    if (catalogBytes <= ZED_SKILL_CATALOG_BUDGET_BYTES) {
+      return [];
+    }
+    const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)}KB`;
+    return [
+      `The names and descriptions of the skills generated for Zed total ${kb(catalogBytes)}, past Zed's ${kb(ZED_SKILL_CATALOG_BUDGET_BYTES)} catalog budget: Zed drops the skills that do not fit from the agent's catalog. Shorten descriptions, or set \`disable-model-invocation: true\` on skills that only need to run as slash commands. See https://zed.dev/docs/ai/skills#limitations`,
+    ];
   }
 
   protected static override readonly toolTarget = "zed";

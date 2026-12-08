@@ -157,7 +157,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Pi Coding Agent           |  ✅   |        | ✅  |        |    ✅    |           |   ✅   |  ✅   |     ✅      |        |
 | oh-my-pi                  |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |
 | Gajae-Code                |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
-| Zed                       |  ✅   |   ✅   | ✅  |        |          |           |   ✅   |       |     ✅      |        |
+| Zed                       |  ✅   |   ✅   | ✅  |        |    ✅    |           |   ✅   |       |     ✅      |        |
 | ZCode (Z.ai)              |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
 | ZCode plugin              |       |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
 | Zero                      |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |

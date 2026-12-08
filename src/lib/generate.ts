@@ -1727,20 +1727,53 @@ function generateModelsCore(params: FeatureCoreParams): Promise<FeatureGenerateR
 
 function generateCommandsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
   const { config } = params;
+  const supportedTargets = CommandsProcessor.getToolTargets({
+    global: config.getGlobal(),
+    includeSimulated: config.getSimulateCommands(),
+  });
   return generateFileFeatureCore({
     ...params,
     featureName: "commands",
-    supportedTargets: CommandsProcessor.getToolTargets({
-      global: config.getGlobal(),
-      includeSimulated: config.getSimulateCommands(),
-    }),
+    supportedTargets,
     simulatedTargets: CommandsProcessor.getToolTargetsSimulated(),
     createProcessor: (options) =>
       new CommandsProcessor({
         ...options,
         flattenedCommandNaming: config.getFlattenedCommandNaming(),
+        runToolTargets: getCommandsRunToolTargets({
+          config,
+          supportedTargets,
+          outputRoot: options.outputRoot,
+        }),
       }),
   });
+}
+
+/**
+ * The targets that generate commands into `outputRoot` in this run, so a
+ * target whose output collides with another's (Zed and Antigravity both emit
+ * commands into `.agents/skills/`) can defer to it regardless of target order.
+ */
+function getCommandsRunToolTargets({
+  config,
+  supportedTargets,
+  outputRoot,
+}: {
+  config: Config;
+  supportedTargets: ToolTarget[];
+  outputRoot: string;
+}): ToolTarget[] {
+  return intersection(config.getTargets(), supportedTargets).filter(
+    (toolTarget) =>
+      config.getFeatures(toolTarget).includes("commands") &&
+      config
+        .getOutputRoots(toolTarget)
+        .some(
+          (root) =>
+            resolveToolOutputRoot({ outputRoot: root, toolTarget, global: config.getGlobal() }) ===
+            outputRoot,
+        ),
+  );
 }
 
 function generateSubagentsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {

@@ -80,6 +80,8 @@ const commandsGenerateTargets = [
   { target: "reasonix", outputPath: join(".reasonix", "commands", "review-pr.md") },
   { target: "rovodev", outputPath: join(".rovodev", "prompts", "review-pr.md") },
   { target: "zcode", outputPath: join(".zcode", "commands", "review-pr.md") },
+  // Zed exposes every skill as a slash command; commands go to `.agents/skills/`.
+  { target: "zed", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
 ] as const;
 
 const commandsGlobalTargets = [
@@ -125,6 +127,7 @@ const commandsGlobalTargets = [
   },
   { target: "warp", outputPath: join(".warp", "skills", "review-pr", "SKILL.md") },
   { target: "kimi-code", outputPath: join(".kimi-code", "skills", "review-pr", "SKILL.md") },
+  { target: "zed", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
   { target: "factorydroid", outputPath: join(".factory", "commands", "review-pr.md") },
   { target: "goose", outputPath: join(".config", "goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "commands", "review-pr.md") },

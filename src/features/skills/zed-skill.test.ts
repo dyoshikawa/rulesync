@@ -9,7 +9,7 @@ import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
-import { ZedSkill } from "./zed-skill.js";
+import { ZED_SKILL_CATALOG_BUDGET_BYTES, ZedSkill } from "./zed-skill.js";
 
 describe("ZedSkill", () => {
   let testDir: string;
@@ -421,6 +421,75 @@ This is the body of the zed skill.`;
       expect(skill.getRelativeDirPath()).toBe(join(".agents", "skills"));
       expect(skill.getFrontmatter()).toEqual({ name: "", description: "" });
       expect(skill.getBody()).toBe("");
+    });
+  });
+
+  describe("getGenerationWarnings", () => {
+    const makeSkill = ({
+      name,
+      description,
+      disableModelInvocation,
+    }: {
+      name: string;
+      description: string;
+      disableModelInvocation?: boolean;
+    }) =>
+      new ZedSkill({
+        outputRoot: testDir,
+        dirName: name,
+        frontmatter: {
+          name,
+          description,
+          ...(disableModelInvocation !== undefined && {
+            "disable-model-invocation": disableModelInvocation,
+          }),
+        },
+        body: "body",
+        validate: false,
+      });
+
+    const warningsFor = (toolSkills: ZedSkill[]) =>
+      ZedSkill.getGenerationWarnings({
+        outputRoot: testDir,
+        global: false,
+        logger: createMockLogger(),
+        toolSkills,
+      });
+
+    // 26 skills of 2,000 bytes each (name + description) is 52,000 bytes.
+    const descriptionBytes = 2000 - "skill-xx".length;
+    const manySkills = (disableModelInvocation?: boolean) =>
+      Array.from({ length: 26 }, (_, i) =>
+        makeSkill({
+          name: `skill-${String(i).padStart(2, "0")}`,
+          description: "d".repeat(descriptionBytes),
+          disableModelInvocation,
+        }),
+      );
+
+    it("should stay quiet within the catalog budget", async () => {
+      expect(await warningsFor(manySkills().slice(0, 25))).toEqual([]);
+    });
+
+    it("should warn when the generated skills exceed the catalog budget", async () => {
+      const warnings = await warningsFor(manySkills());
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("50.8KB");
+      expect(warnings[0]).toContain(`${(ZED_SKILL_CATALOG_BUDGET_BYTES / 1024).toFixed(1)}KB`);
+      expect(warnings[0]).toContain("disable-model-invocation: true");
+    });
+
+    it("should leave skills hidden from the catalog out of the budget", async () => {
+      expect(await warningsFor(manySkills(true))).toEqual([]);
+    });
+
+    it("should count UTF-8 bytes, not characters", async () => {
+      // 6,000 three-byte characters per skill: 18,000 characters but over
+      // 54,000 bytes across three skills.
+      const skills = Array.from({ length: 3 }, (_, i) =>
+        makeSkill({ name: `s${i}`, description: "あ".repeat(6000) }),
+      );
+      expect(await warningsFor(skills)).toHaveLength(1);
     });
   });
 });
