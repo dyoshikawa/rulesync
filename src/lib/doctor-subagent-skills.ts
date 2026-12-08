@@ -492,13 +492,15 @@ export async function checkSubagentSkillReferences({
       }
     }
     if (targetsListingSkills.length === 0) continue;
-    const listedIn = targetsListingSkills.map((target) => `'${target}.skills'`).join(", ");
+    // Target names rather than section keys: a target may read another
+    // target's section (`claudecode-plugin` reads `claudecode`).
+    const listedFor = targetsListingSkills.map((target) => `'${target}'`).join(", ");
     for (const target of targetsWithoutSkills) {
       diagnostics.push({
         severity: "info",
         code: "subagents/skills-not-attached",
         file,
-        message: `Subagent '${subagentName}' lists skills in ${listedIn}, but the subagent rulesync generates for '${target}' carries no skills list, so on '${target}' those skills are not attached to this subagent: at most they are discoverable like any other skill, never preloaded.`,
+        message: `Subagent '${subagentName}' lists skills for ${listedFor}, but the subagent rulesync generates for '${target}' carries no skills list, so on '${target}' those skills are not attached to this subagent: at most they are discoverable like any other skill, never preloaded.`,
         hint: `If '${target}' takes a per-subagent skills list, set '${target}.skills' in the subagent; otherwise name the skills in the subagent body. Nothing needs to change if the skills are optional on '${target}'.`,
       });
     }

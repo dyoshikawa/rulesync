@@ -7,7 +7,7 @@ import { RULESYNC_CONFIG_SCHEMA_URL } from "../constants/rulesync-paths.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { CLIError } from "../types/json-output.js";
-import { fileExists, writeFileContent } from "../utils/file.js";
+import { directoryExists, fileExists, readFileContent, writeFileContent } from "../utils/file.js";
 import { ConsoleLogger } from "../utils/logger.js";
 import { checkEnforcementConversionWarnings } from "./doctor-conversion-warnings.js";
 import { doctorCommand } from "./doctor.js";
@@ -94,9 +94,52 @@ describe("checkEnforcementConversionWarnings", () => {
         severity: "warning",
         code: "hooks/conversion-warning",
         file: join(".rulesync", "hooks.json"),
-        message: expect.stringContaining("Converting hooks for 'amp': Skipped prompt-type hook(s)"),
+        message: expect.stringContaining(
+          "Converting hooks for 'amp': Skipped prompt-type hook(s) for amp",
+        ),
       }),
     );
+  });
+
+  it("ignores tool files already on disk", async () => {
+    await writeConfig({
+      targets: ["claudecode"],
+      features: ["hooks"],
+      preserveUnownedHooks: true,
+    });
+    await writeHooks({ sessionStart: [{ type: "command", command: "echo start" }] });
+    // A hand-written hook that generate would preserve with a warning, and a
+    // settings file doctor must not read or rewrite.
+    const settings = JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "./mine.sh" }] }] },
+    });
+    await writeFileContent(join(testDir, ".claude", "settings.json"), settings);
+
+    expect(await check()).toEqual([]);
+    expect(await readFileContent(join(testDir, ".claude", "settings.json"))).toBe(settings);
+  });
+
+  it("does not report source-tree warnings as a target's conversion loss", async () => {
+    await writeConfig({
+      targets: ["claudecode"],
+      features: ["hooks"],
+      inputRoots: [".rulesync", ".rulesync.local"],
+    });
+    await writeHooks({ sessionStart: [{ type: "command", command: "echo start" }] });
+    await writeFileContent(
+      join(testDir, ".rulesync.local", "hooks.json"),
+      JSON.stringify({ version: 1, hooks: {} }),
+    );
+
+    expect(await check()).toEqual([]);
+  });
+
+  it("does not write the converted hooks", async () => {
+    await writeConfig({ targets: ["amp"], features: ["hooks"] });
+    await writeHooks({ preToolUse: [{ type: "prompt", prompt: "Refuse." }] });
+
+    expect((await check()).length).toBeGreaterThan(0);
+    expect(await directoryExists(join(testDir, ".amp"))).toBe(false);
   });
 
   it("reports nothing for a config every target converts as written", async () => {

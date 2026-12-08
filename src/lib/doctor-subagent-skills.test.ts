@@ -140,7 +140,7 @@ describe("checkSubagentSkillReferences", () => {
         code: "subagents/skills-not-attached",
         file: join(".rulesync", "subagents", "api-implementer.md"),
         message: expect.stringContaining(
-          "lists skills in 'claudecode.skills', but the subagent rulesync generates for 'cursor' carries no skills list",
+          "lists skills for 'claudecode', but the subagent rulesync generates for 'cursor' carries no skills list",
         ),
       }),
     ]);

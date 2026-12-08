@@ -1,10 +1,13 @@
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import type { Config } from "../config/config.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import type { FeatureProcessor } from "../types/feature-processor.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { withFallbackLoggerTarget, WarningCollectingLogger } from "../utils/logger.js";
-import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import type { DoctorDiagnostic } from "./doctor.js";
 
 /**
@@ -70,21 +73,46 @@ const REMEDIES: Record<EnforcementFeature, string> = {
 };
 
 /**
- * Run the conversion `generate` performs for one target and output root, in
- * memory, and return the warnings it raised together with the source file it
- * read. Nothing is written: only the converter runs, never the writer.
+ * Run the conversion `generate` performs for one target, in memory, and return
+ * the warnings it raised together with the source file it read. Nothing is
+ * written: only the converter runs, never the writer.
+ *
+ * The source is loaded through its own discarded logger, so a warning about
+ * the source tree itself (such as a hooks file shadowed across input roots,
+ * which `generate` reports already) is not passed off as a loss on one target.
+ *
+ * The conversion runs against an output root that does not exist, as on a
+ * first `generate`, so the warnings describe what the target can carry of the
+ * source, not the state of tool files already on disk (hooks preserved by
+ * `preserveUnownedHooks`, a malformed existing settings file and the like),
+ * which no change to the source would silence. It also keeps the check from
+ * reading any tool file, wherever the configured output roots point.
  */
 async function collectConversionWarnings({
   config,
   feature,
   toolTarget,
-  outputRoot,
 }: {
   config: Config;
   feature: EnforcementFeature;
   toolTarget: ToolTarget;
-  outputRoot: string;
 }): Promise<{ sourceFilePath: string; warnings: string[] } | undefined> {
+  const loadLogger = new ConversionWarningLogger({ verbose: false, silent: true });
+  const rulesyncFiles = await withFallbackLoggerTarget({
+    logger: loadLogger,
+    operation: async () => {
+      try {
+        return await FEATURE_PROCESSORS[feature]
+          .create({ config, outputRoot: process.cwd(), toolTarget, logger: loadLogger })
+          .loadRulesyncFiles();
+      } catch {
+        return [];
+      }
+    },
+  });
+  const [source] = rulesyncFiles;
+  if (source === undefined) return undefined;
+
   const logger = new ConversionWarningLogger({ verbose: false, silent: true });
   // Converters that have no logger threaded through warn via `fallbackLogger`;
   // pointing it here keeps those warnings in the report too, with a warn-once
@@ -93,28 +121,31 @@ async function collectConversionWarnings({
     logger,
     operation: async () => {
       try {
-        const processor = FEATURE_PROCESSORS[feature].create({
-          config,
-          outputRoot: resolveToolOutputRoot({
-            outputRoot,
+        await FEATURE_PROCESSORS[feature]
+          .create({
+            config,
+            outputRoot: join(tmpdir(), `rulesync-doctor-${randomUUID()}`),
             toolTarget,
-            global: config.getGlobal(),
-          }),
-          toolTarget,
-          logger,
-        });
-        const rulesyncFiles = await processor.loadRulesyncFiles();
-        const [source] = rulesyncFiles;
-        if (source === undefined) return undefined;
-        await processor.convertRulesyncFilesToToolFiles(rulesyncFiles);
+            logger,
+          })
+          .convertRulesyncFilesToToolFiles(rulesyncFiles);
         return { sourceFilePath: source.getFilePath(), warnings: logger.getWarnings() };
       } catch {
-        // A source or tool file that fails to convert fails `generate` itself,
-        // which reports why.
+        // A source that fails to convert fails `generate` itself, which
+        // reports why.
         return undefined;
       }
     },
   });
+}
+
+/**
+ * `withToolTargetPrefix` starts converter warnings with "For <target>: ";
+ * the diagnostic names the target already.
+ */
+function withoutTargetPrefix({ warning, toolTarget }: { warning: string; toolTarget: string }) {
+  const prefix = `For ${toolTarget}: `;
+  return warning.startsWith(prefix) ? warning.slice(prefix.length) : warning;
 }
 
 /**
@@ -128,8 +159,10 @@ async function collectConversionWarnings({
  *
  * Only targets `generate` writes the feature for are checked (the config
  * enables the target with the feature on, and the target supports it in the
- * current scope). A warning repeated across output roots, or raised for the
- * source file rather than for one target, is reported once.
+ * current scope). Each target is converted once, as on a first `generate`
+ * into an empty output root, so warnings about tool files already on disk or
+ * about the source tree itself are left out; a source that does not load or
+ * convert is left to `generate`, which fails on it.
  *
  * This is a static audit of what the conversion keeps: a hook or rule that
  * converts without a warning is not thereby proven to run or be enforced by
@@ -147,30 +180,22 @@ export async function checkEnforcementConversionWarnings({
     const supported = new Set(
       FEATURE_PROCESSORS[feature].getToolTargets({ global: config.getGlobal() }),
     );
-    const seen = new Set<string>();
     for (const toolTarget of config.getTargets()) {
       if (!supported.has(toolTarget) || !config.getFeatures(toolTarget).includes(feature)) {
         continue;
       }
-      for (const outputRoot of config.getOutputRoots(toolTarget)) {
-        const result = await collectConversionWarnings({
-          config,
-          feature,
-          toolTarget,
-          outputRoot,
+      // The conversion does not read the output root, so every root of the
+      // target yields the same warnings: convert once per target.
+      const result = await collectConversionWarnings({ config, feature, toolTarget });
+      if (result === undefined) continue;
+      for (const warning of result.warnings) {
+        diagnostics.push({
+          severity: "warning",
+          code: `${feature}/conversion-warning`,
+          file: toDisplayPath(result.sourceFilePath),
+          message: `Converting ${feature} for '${toolTarget}': ${withoutTargetPrefix({ warning, toolTarget })}`,
+          hint: REMEDIES[feature],
         });
-        if (result === undefined) continue;
-        for (const warning of result.warnings) {
-          if (seen.has(warning)) continue;
-          seen.add(warning);
-          diagnostics.push({
-            severity: "warning",
-            code: `${feature}/conversion-warning`,
-            file: toDisplayPath(result.sourceFilePath),
-            message: `Converting ${feature} for '${toolTarget}': ${warning}`,
-            hint: REMEDIES[feature],
-          });
-        }
       }
     }
   }
