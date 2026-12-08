@@ -126,19 +126,31 @@ function mergeKimiCodePermissionSection({
   patch: Record<string, unknown>;
 }): Record<string, unknown> {
   const siblings = readKimiCodePermissionSiblings(existingContent);
-  // Kimi folds the legacy `allow` / `deny` / `ask` arrays into the same rule
-  // list as `rules`, and drops them itself whenever it rewrites the file
-  // (`permissionToToml`), so they are rule declarations Rulesync owns along
-  // with `rules`. Import lifts them into `kimi-code.rules`.
-  const dropped = KIMI_CODE_PERMISSION_ARRAY_KEYS.filter((key) => key in siblings);
-  for (const key of dropped) {
-    delete siblings[key];
-  }
-  if (dropped.length > 0) {
-    warnWithFallback(
-      undefined,
-      `Kimi Code permissions: removed the \`[permission] ${dropped.join(" / ")}\` array form from ${KIMI_CODE_CONFIG_SHARED_FILE_KEY}. Rulesync writes every rule as \`[[permission.rules]]\`, as Kimi does when it rewrites the file; run \`rulesync import\` first to keep those rules in \`kimi-code.rules\`.`,
-    );
+  // Kimi folds the legacy `deny` / `allow` / `ask` arrays into the same rule
+  // list as `rules` and drops them itself whenever it rewrites the file
+  // (`permissionToToml`). Import lifts them into `kimi-code.rules`, so once
+  // every one of their rules is in the generated list they are removed, the
+  // way Kimi would. Until then they are kept: removing a hand-written `deny`
+  // nobody imported would silently weaken the config.
+  const arrayKeys = KIMI_CODE_PERMISSION_ARRAY_KEYS.filter((key) => key in siblings);
+  if (arrayKeys.length > 0) {
+    const leftOut = describeKimiCodeRulesLeftOut({
+      existing: readKimiCodeNativeRules({
+        permissionConfig: Object.fromEntries(arrayKeys.map((key) => [key, siblings[key]])),
+        includeArrayForm: true,
+      }),
+      generated: toRecord(patch.permission).rules,
+    });
+    if (leftOut.length === 0) {
+      for (const key of arrayKeys) {
+        delete siblings[key];
+      }
+    } else {
+      warnWithFallback(
+        undefined,
+        `Kimi Code permissions: kept the \`[permission] ${arrayKeys.join(" / ")}\` array form in ${KIMI_CODE_CONFIG_SHARED_FILE_KEY}, because these of its rules are not in the generated rules: ${leftOut.join(", ")}. Run \`rulesync import --targets kimi-code --features permissions --global\` to lift them into \`kimi-code.rules\`; the arrays are removed once every rule in them is generated.`,
+      );
+    }
   }
   return {
     ...siblings,
@@ -151,14 +163,16 @@ function mergeKimiCodePermissionSection({
  * when the file has none (or cannot be parsed, which the gateway reports).
  */
 function readKimiCodePermissionSiblings(existingContent: string): Record<string, unknown> {
-  let existing: unknown;
-  try {
-    existing = parseSharedConfig({ format: "toml", fileContent: existingContent }).permission;
-  } catch {
-    existing = undefined;
-  }
-  const { rules: _existingRules, ...siblings } = toRecord(existing);
+  const { rules: _existingRules, ...siblings } = readKimiCodePermissionTable(existingContent);
   return siblings;
+}
+
+function readKimiCodePermissionTable(existingContent: string): Record<string, unknown> {
+  try {
+    return toRecord(parseSharedConfig({ format: "toml", fileContent: existingContent }).permission);
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -183,6 +197,21 @@ function mergeKimiCodeLocalPermissionSection({
   patch: Record<string, unknown>;
 }): Record<string, unknown> | undefined {
   const rules = toRecord(patch.permission).rules;
+  // Rulesync owns this list, but Kimi also appends to it (rules approved for
+  // the project in a session), so say which rules a regeneration drops.
+  const leftOut = describeKimiCodeRulesLeftOut({
+    existing: readKimiCodeNativeRules({
+      permissionConfig: readKimiCodePermissionTable(existingContent),
+      includeArrayForm: false,
+    }),
+    generated: rules,
+  });
+  if (leftOut.length > 0) {
+    warnWithFallback(
+      undefined,
+      `Kimi Code permissions: replacing rules in ${KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY} that are not in the Rulesync source: ${leftOut.join(", ")}. Run \`rulesync import --targets kimi-code --features permissions\` first to keep them.`,
+    );
+  }
   const merged = {
     ...readKimiCodePermissionSiblings(existingContent),
     ...(Array.isArray(rules) && rules.length > 0 && { rules }),
@@ -365,14 +394,21 @@ function dropKimiCodeRulesInvalidInProject({
   rules: KimiCodePermissionRule[];
   logger?: Logger;
 }): KimiCodePermissionRule[] {
-  return rules.filter((rule) => {
+  return rules.flatMap((rule) => {
     if (rule.scope === undefined || KIMI_CODE_PROJECT_RULE_SCOPES.has(rule.scope)) {
-      return true;
+      return [rule];
+    }
+    // A deny is kept as a project rule instead, so the restriction holds.
+    if (rule.decision === "deny") {
+      logger?.warn(
+        `Kimi Code permissions: writing the deny rule for "${rule.pattern}" with scope "project" in ${KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY}: its scope "${rule.scope}" is not accepted there, and Kimi refuses to start a session on an invalid project rule.`,
+      );
+      return [{ ...rule, scope: "project" }];
     }
     logger?.warn(
       `Kimi Code permissions: skipping the ${rule.decision} rule for "${rule.pattern}" in ${KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY}: its scope "${rule.scope}" is not accepted there, and Kimi refuses to start a session on an invalid project rule. Use "project" or "user".`,
     );
-    return false;
+    return [];
   });
 }
 
@@ -547,8 +583,9 @@ function collectKimiCodeRuleEntries({
       entries.push({ raw, ...(decision && { decision }) });
     }
   };
-  // `rules` must be a list; a lone table there is not a rule list Kimi reads.
-  if (Array.isArray(permissionConfig.rules)) {
+  // The user `config.toml` also takes a single table under `rules`, which Kimi
+  // wraps into a list; the project `local.toml` requires a list.
+  if (includeArrayForm || Array.isArray(permissionConfig.rules)) {
     append(permissionConfig.rules);
   }
   if (includeArrayForm) {
@@ -569,9 +606,21 @@ function preserveKimiCodeRules({
   permission: PermissionsConfig["permission"];
   nativeRules: KimiCodePermissionRule[];
 } {
-  const permission: PermissionsConfig["permission"] = {};
-  const nativeRules: KimiCodePermissionRule[] = [];
+  return {
+    permission: {},
+    nativeRules: readKimiCodeNativeRules({ permissionConfig, includeArrayForm }),
+  };
+}
 
+/** The well-formed rules of a `[permission]` table, in the order Kimi reads them. */
+function readKimiCodeNativeRules({
+  permissionConfig,
+  includeArrayForm,
+}: {
+  permissionConfig: Record<string, unknown>;
+  includeArrayForm: boolean;
+}): KimiCodePermissionRule[] {
+  const nativeRules: KimiCodePermissionRule[] = [];
   for (const { raw, decision: forcedDecision } of collectKimiCodeRuleEntries({
     permissionConfig,
     includeArrayForm,
@@ -594,8 +643,28 @@ function preserveKimiCodeRules({
       ...(typeof raw.reason === "string" && { reason: raw.reason }),
     });
   }
+  return nativeRules;
+}
 
-  return { permission, nativeRules };
+/**
+ * The existing rules a regenerated rule list leaves out, compared by decision
+ * and pattern, formatted for a warning (`deny Bash(rm *)`).
+ */
+function describeKimiCodeRulesLeftOut({
+  existing,
+  generated,
+}: {
+  existing: KimiCodePermissionRule[];
+  generated: unknown;
+}): string[] {
+  const kept = new Set(
+    (Array.isArray(generated) ? generated : [])
+      .filter(isRecord)
+      .map((rule) => `${String(rule.decision)} ${String(rule.pattern)}`),
+  );
+  return existing
+    .map((rule) => `${rule.decision} ${rule.pattern}`)
+    .filter((rule) => !kept.has(rule));
 }
 
 /**

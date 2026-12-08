@@ -1,7 +1,8 @@
 import * as smolToml from "smol-toml";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
+import { fallbackLogger } from "../../utils/logger.js";
 import { KimiCodePermissions } from "./kimi-code-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 
@@ -431,6 +432,10 @@ describe("KimiCodePermissions rule precedence warnings", () => {
 });
 
 describe("KimiCodePermissions legacy [permission] array form", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   function importRules(fileContent: string): unknown {
     const permissions = new KimiCodePermissions({ outputRoot: ".", fileContent, global: true });
     return JSON.parse(permissions.toRulesyncPermissions().getFileContent())["kimi-code"]?.rules;
@@ -471,7 +476,8 @@ describe("KimiCodePermissions legacy [permission] array form", () => {
     expect(rules).toEqual([{ decision: "deny", pattern: "Bash(rm *)" }]);
   });
 
-  it("should remove the arrays on generate, since their rules are written as rules", () => {
+  it("should remove the arrays on generate once all their rules are generated", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
     const config = generate({
       json: { permission: { bash: { "rm *": "deny" } } },
       existingContent:
@@ -482,6 +488,29 @@ describe("KimiCodePermissions legacy [permission] array form", () => {
       dangerous_command_guard: false,
       rules: [{ decision: "deny", pattern: "Bash(rm *)", scope: "user" }],
     });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("should read a single table under rules, which Kimi wraps into a list", () => {
+    const rules = importRules('[permission.rules]\ndecision = "deny"\npattern = "Bash(rm *)"\n');
+
+    expect(rules).toEqual([{ decision: "deny", pattern: "Bash(rm *)" }]);
+  });
+
+  it("should keep the arrays with a warning while some of their rules are not generated", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    const config = generate({
+      json: { permission: { read: { "*": "allow" } } },
+      existingContent: '[[permission.deny]]\ntool = "Bash"\nmatch = "rm *"\n',
+    });
+
+    expect(config.permission).toEqual({
+      deny: [{ tool: "Bash", match: "rm *" }],
+      rules: [{ decision: "allow", pattern: "Read", scope: "user" }],
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("deny Bash(rm *)");
+    expect(String(warn.mock.calls[0]?.[0])).toContain("--global");
   });
 
   it("should round-trip array-form rules through import and generate", () => {
@@ -502,6 +531,10 @@ describe("KimiCodePermissions legacy [permission] array form", () => {
 });
 
 describe("KimiCodePermissions project scope (.kimi-code/local.toml)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   function generateProject({
     json,
     existingContent = "",
@@ -546,7 +579,7 @@ describe("KimiCodePermissions project scope (.kimi-code/local.toml)", () => {
     });
   });
 
-  it("should skip override rules with a scope the project file rejects", () => {
+  it("should skip allow and ask override rules with a scope the project file rejects", () => {
     const logger = createMockLogger();
     const { config } = generateProject({
       json: {
@@ -555,7 +588,8 @@ describe("KimiCodePermissions project scope (.kimi-code/local.toml)", () => {
           rules: [
             { decision: "allow", pattern: "Read" },
             { decision: "allow", pattern: "Grep", scope: "user" },
-            { decision: "deny", pattern: "Bash", scope: "session-runtime" },
+            { decision: "allow", pattern: "Bash", scope: "session-runtime" },
+            { decision: "ask", pattern: "Write", scope: "turn-override" },
           ],
         },
       },
@@ -570,6 +604,62 @@ describe("KimiCodePermissions project scope (.kimi-code/local.toml)", () => {
     });
     const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
     expect(warnings.some((warning) => warning.includes('scope "session-runtime"'))).toBe(true);
+    expect(warnings.some((warning) => warning.includes('scope "turn-override"'))).toBe(true);
+  });
+
+  it("should keep a deny override rule with a rejected scope as a project rule", () => {
+    const logger = createMockLogger();
+    const { config } = generateProject({
+      json: {
+        permission: {},
+        "kimi-code": {
+          rules: [{ decision: "deny", pattern: "Bash(rm *)", scope: "session-runtime" }],
+        },
+      },
+      logger,
+    });
+
+    expect(config.permission).toEqual({
+      rules: [{ decision: "deny", pattern: "Bash(rm *)", scope: "project" }],
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('with scope "project"'));
+  });
+
+  it("should warn about existing rules a regeneration drops from local.toml", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    generateProject({
+      json: { permission: { read: { "*": "allow" } } },
+      existingContent: [
+        "[[permission.rules]]",
+        'decision = "allow"',
+        'pattern = "Read"',
+        'scope = "project"',
+        "",
+        "[[permission.rules]]",
+        'decision = "allow"',
+        'pattern = "Bash(npm test)"',
+        'scope = "project"',
+        "",
+      ].join("\n"),
+    });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("allow Bash(npm test)");
+    expect(String(warn.mock.calls[0]?.[0])).not.toContain("allow Read");
+  });
+
+  it("should keep other [permission] keys of local.toml without a warning", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    const { config } = generateProject({
+      json: { permission: { read: { "*": "allow" } } },
+      existingContent: '[[permission.deny]]\ntool = "Bash"\n',
+    });
+
+    expect(config.permission).toEqual({
+      deny: [{ tool: "Bash" }],
+      rules: [{ decision: "allow", pattern: "Read", scope: "project" }],
+    });
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("should skip the user-config overrides with a warning", () => {
