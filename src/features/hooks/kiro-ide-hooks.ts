@@ -107,6 +107,35 @@ function dropPromptHooksOnCommandOnlyTrigger(
 }
 
 /**
+ * Triggers Kiro documents as taking no matcher that rulesync maps from a
+ * canonical event other tools filter with one (Claude Code's `PreCompact`
+ * matches `manual` / `auto`). Kiro's docs do not say whether it ignores a
+ * matcher on these triggers or never fires the hook, so the matcher is dropped.
+ * @see https://kiro.dev/docs/hooks/types/
+ */
+const KIRO_MATCHERLESS_TRIGGERS: ReadonlySet<string> = new Set(["PreCompact", "PostCompact"]);
+
+/**
+ * Drop the `matcher` of definitions on a {@link KIRO_MATCHERLESS_TRIGGERS}
+ * trigger with a warning.
+ */
+function dropMatchersOnMatcherlessTrigger(
+  trigger: string,
+  definitions: HooksConfig["hooks"][string],
+  logger?: Logger,
+): HooksConfig["hooks"][string] {
+  if (!KIRO_MATCHERLESS_TRIGGERS.has(trigger)) return definitions;
+  return definitions.map((def) => {
+    if (def.matcher === undefined || def.matcher === null || def.matcher === "") return def;
+    logger?.warn(
+      `Dropped the matcher ${JSON.stringify(def.matcher)} of a hook on Kiro's "${trigger}" trigger: Kiro's "${trigger}" takes no matcher.`,
+    );
+    const { matcher: _matcher, ...rest } = def;
+    return rest;
+  });
+}
+
+/**
  * Build the Kiro IDE hook entries for a single canonical event's definitions.
  *
  * `command`-type definitions become `{ type: "command", command }` actions and
@@ -205,7 +234,11 @@ function canonicalToKiroIdeHooks(config: HooksConfig, logger?: Logger): KiroIdeH
     entries.push(
       ...buildKiroIdeEntriesForEvent(
         trigger,
-        dropPromptHooksOnCommandOnlyTrigger(trigger, definitions, logger),
+        dropMatchersOnMatcherlessTrigger(
+          trigger,
+          dropPromptHooksOnCommandOnlyTrigger(trigger, definitions, logger),
+          logger,
+        ),
       ),
     );
   }

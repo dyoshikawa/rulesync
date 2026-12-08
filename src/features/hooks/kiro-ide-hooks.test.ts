@@ -162,6 +162,33 @@ describe("KiroIdeHooks", () => {
     });
   });
 
+  it("drops a matcher on PreCompact with a warning, since Kiro's compaction triggers take none", async () => {
+    const logger = createMockLogger();
+    const rulesyncHooks = new RulesyncHooks({
+      outputRoot: "/mock",
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        hooks: { preCompact: [{ command: "./snapshot.sh", matcher: "auto" }] },
+      }),
+    });
+
+    const hooks = await KiroIdeHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: true,
+      logger,
+    });
+
+    const parsed = JSON.parse(hooks.getFileContent());
+    expect(parsed.hooks).toHaveLength(1);
+    expect(parsed.hooks[0].trigger).toBe("PreCompact");
+    expect(parsed.hooks[0]).not.toHaveProperty("matcher");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"PreCompact" takes no matcher'),
+    );
+  });
+
   it("skips a prompt hook on PermissionRequest with a warning", async () => {
     const rulesyncHooks = new RulesyncHooks({
       outputRoot: "/mock",
