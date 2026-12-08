@@ -429,3 +429,230 @@ describe("KimiCodePermissions rule precedence warnings", () => {
     expect(warnings[1]).toContain('scope "turn-override"');
   });
 });
+
+describe("KimiCodePermissions legacy [permission] array form", () => {
+  function importRules(fileContent: string): unknown {
+    const permissions = new KimiCodePermissions({ outputRoot: ".", fileContent, global: true });
+    return JSON.parse(permissions.toRulesyncPermissions().getFileContent())["kimi-code"]?.rules;
+  }
+
+  it("should lift the deny / allow / ask arrays after rules, in the order Kimi reads them", () => {
+    const rules = importRules(
+      [
+        "[[permission.ask]]",
+        'tool = "Bash"',
+        "",
+        "[[permission.rules]]",
+        'decision = "allow"',
+        'pattern = "Read"',
+        "",
+        "[[permission.allow]]",
+        'tool = "Grep"',
+        'reason = "search"',
+        "",
+        "[[permission.deny]]",
+        'tool = "Bash"',
+        'match = "rm -rf*"',
+        "",
+      ].join("\n"),
+    );
+
+    expect(rules).toEqual([
+      { decision: "allow", pattern: "Read" },
+      { decision: "deny", pattern: "Bash(rm -rf*)" },
+      { decision: "allow", pattern: "Grep", reason: "search" },
+      { decision: "ask", pattern: "Bash" },
+    ]);
+  });
+
+  it("should take the decision from the key rather than from the entry", () => {
+    const rules = importRules('[permission.deny]\ndecision = "allow"\npattern = "Bash(rm *)"\n');
+
+    expect(rules).toEqual([{ decision: "deny", pattern: "Bash(rm *)" }]);
+  });
+
+  it("should remove the arrays on generate, since their rules are written as rules", () => {
+    const config = generate({
+      json: { permission: { bash: { "rm *": "deny" } } },
+      existingContent:
+        '[permission]\ndangerous_command_guard = false\n\n[[permission.deny]]\ntool = "Bash"\nmatch = "rm *"\n',
+    });
+
+    expect(config.permission).toEqual({
+      dangerous_command_guard: false,
+      rules: [{ decision: "deny", pattern: "Bash(rm *)", scope: "user" }],
+    });
+  });
+
+  it("should round-trip array-form rules through import and generate", () => {
+    const permissions = new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent: '[[permission.deny]]\ntool = "Bash"\nmatch = "rm *"\n',
+      global: true,
+    });
+    const json = JSON.parse(permissions.toRulesyncPermissions().getFileContent());
+
+    expect(
+      generate({
+        json,
+        existingContent: '[[permission.deny]]\ntool = "Bash"\nmatch = "rm *"\n',
+      }).permission,
+    ).toEqual({ rules: [{ decision: "deny", pattern: "Bash(rm *)" }] });
+  });
+});
+
+describe("KimiCodePermissions project scope (.kimi-code/local.toml)", () => {
+  function generateProject({
+    json,
+    existingContent = "",
+    logger,
+  }: {
+    json: Record<string, unknown>;
+    existingContent?: string;
+    logger?: ReturnType<typeof createMockLogger>;
+  }): { permissions: KimiCodePermissions; config: Record<string, unknown> } {
+    const permissions = KimiCodePermissions.fromRulesyncPermissions({
+      outputRoot: ".",
+      rulesyncPermissions: rulesyncPermissions(json),
+      logger,
+      global: false,
+    });
+    permissions.setFileContent(existingContent);
+    return {
+      permissions,
+      config: smolToml.parse(permissions.getFileContent()) as Record<string, unknown>,
+    };
+  }
+
+  it("should target .kimi-code/local.toml", () => {
+    expect(KimiCodePermissions.getSettablePaths({ global: false })).toEqual({
+      relativeDirPath: ".kimi-code",
+      relativeFilePath: "local.toml",
+    });
+  });
+
+  it("should write canonical rules with the project scope", () => {
+    const { config } = generateProject({
+      json: { permission: { bash: { "git status": "allow", "rm *": "deny" } } },
+    });
+
+    expect(config).toEqual({
+      permission: {
+        rules: [
+          { decision: "deny", pattern: "Bash(rm *)", scope: "project" },
+          { decision: "allow", pattern: "Bash(git status)", scope: "project" },
+        ],
+      },
+    });
+  });
+
+  it("should skip override rules with a scope the project file rejects", () => {
+    const logger = createMockLogger();
+    const { config } = generateProject({
+      json: {
+        permission: {},
+        "kimi-code": {
+          rules: [
+            { decision: "allow", pattern: "Read" },
+            { decision: "allow", pattern: "Grep", scope: "user" },
+            { decision: "deny", pattern: "Bash", scope: "session-runtime" },
+          ],
+        },
+      },
+      logger,
+    });
+
+    expect(config.permission).toEqual({
+      rules: [
+        { decision: "allow", pattern: "Read" },
+        { decision: "allow", pattern: "Grep", scope: "user" },
+      ],
+    });
+    const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+    expect(warnings.some((warning) => warning.includes('scope "session-runtime"'))).toBe(true);
+  });
+
+  it("should skip the user-config overrides with a warning", () => {
+    const logger = createMockLogger();
+    const { config } = generateProject({
+      json: {
+        permission: { read: { "*": "allow" } },
+        "kimi-code": {
+          defaultPermissionMode: "yolo",
+          dangerousCommandGuard: false,
+          tools: { disabled: ["Bash"] },
+        },
+      },
+      logger,
+    });
+
+    expect(config).toEqual({
+      permission: { rules: [{ decision: "allow", pattern: "Read", scope: "project" }] },
+    });
+    const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+    expect(
+      warnings.some((warning) =>
+        warning.includes(
+          "kimi-code.defaultPermissionMode, kimi-code.dangerousCommandGuard, kimi-code.tools",
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("should keep the rest of local.toml and replace only the rules", () => {
+    const { config } = generateProject({
+      json: { permission: { read: { "*": "allow" } } },
+      existingContent:
+        '[workspace]\nadditional_dir = ["/tmp/shared"]\n\n[[permission.rules]]\ndecision = "allow"\npattern = "Bash"\n',
+    });
+
+    expect(config).toEqual({
+      workspace: { additional_dir: ["/tmp/shared"] },
+      permission: { rules: [{ decision: "allow", pattern: "Read", scope: "project" }] },
+    });
+  });
+
+  it("should remove the permission table when no rules are left", () => {
+    const { config } = generateProject({
+      json: { permission: {} },
+      existingContent:
+        '[workspace]\nadditional_dir = ["/tmp/shared"]\n\n[[permission.rules]]\ndecision = "allow"\npattern = "Bash"\n',
+    });
+
+    expect(config).toEqual({ workspace: { additional_dir: ["/tmp/shared"] } });
+  });
+
+  it("should not create local.toml for an empty source", () => {
+    const { permissions } = generateProject({ json: { permission: {} } });
+
+    expect(permissions.getFileContent().trim()).toBe("");
+    expect(permissions.shouldSkipCreationWhenPayloadEmpty()).toBe(true);
+  });
+
+  it("should import only the rules from local.toml", () => {
+    const permissions = new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent: [
+        'default_permission_mode = "yolo"',
+        "",
+        "[permission]",
+        "dangerous_command_guard = false",
+        "",
+        "[[permission.rules]]",
+        'decision = "allow"',
+        'pattern = "Read"',
+        'scope = "project"',
+        "",
+        "[[permission.deny]]",
+        'tool = "Bash"',
+        "",
+      ].join("\n"),
+      global: false,
+    });
+
+    expect(JSON.parse(permissions.toRulesyncPermissions().getFileContent())).toEqual({
+      permission: {},
+      "kimi-code": { rules: [{ decision: "allow", pattern: "Read", scope: "project" }] },
+    });
+  });
+});

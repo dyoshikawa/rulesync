@@ -1,6 +1,10 @@
 import { join } from "node:path";
 
-import { KIMI_CODE_CONFIG_FILE_NAME } from "../../constants/kimi-code-paths.js";
+import {
+  KIMI_CODE_CONFIG_FILE_NAME,
+  KIMI_CODE_DIR,
+  KIMI_CODE_LOCAL_CONFIG_FILE_NAME,
+} from "../../constants/kimi-code-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
@@ -18,6 +22,7 @@ import { isRecord, isStringArray, toRecord } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
   KIMI_CODE_CONFIG_SHARED_FILE_KEY,
+  KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY,
   parseSharedConfig,
   stringifySharedConfig,
 } from "../shared/shared-config-gateway.js";
@@ -120,6 +125,32 @@ function mergeKimiCodePermissionSection({
   existingContent: string;
   patch: Record<string, unknown>;
 }): Record<string, unknown> {
+  const siblings = readKimiCodePermissionSiblings(existingContent);
+  // Kimi folds the legacy `allow` / `deny` / `ask` arrays into the same rule
+  // list as `rules`, and drops them itself whenever it rewrites the file
+  // (`permissionToToml`), so they are rule declarations Rulesync owns along
+  // with `rules`. Import lifts them into `kimi-code.rules`.
+  const dropped = KIMI_CODE_PERMISSION_ARRAY_KEYS.filter((key) => key in siblings);
+  for (const key of dropped) {
+    delete siblings[key];
+  }
+  if (dropped.length > 0) {
+    warnWithFallback(
+      undefined,
+      `Kimi Code permissions: removed the \`[permission] ${dropped.join(" / ")}\` array form from ${KIMI_CODE_CONFIG_SHARED_FILE_KEY}. Rulesync writes every rule as \`[[permission.rules]]\`, as Kimi does when it rewrites the file; run \`rulesync import\` first to keep those rules in \`kimi-code.rules\`.`,
+    );
+  }
+  return {
+    ...siblings,
+    ...toRecord(patch.permission),
+  };
+}
+
+/**
+ * The existing `[permission]` table without its `rules`, or an empty record
+ * when the file has none (or cannot be parsed, which the gateway reports).
+ */
+function readKimiCodePermissionSiblings(existingContent: string): Record<string, unknown> {
   let existing: unknown;
   try {
     existing = parseSharedConfig({ format: "toml", fileContent: existingContent }).permission;
@@ -127,10 +158,36 @@ function mergeKimiCodePermissionSection({
     existing = undefined;
   }
   const { rules: _existingRules, ...siblings } = toRecord(existing);
-  return {
-    ...siblings,
-    ...toRecord(patch.permission),
+  return siblings;
+}
+
+/**
+ * The legacy per-decision rule arrays Kimi reads in the user `config.toml`, in
+ * the order Kimi appends them after `rules`.
+ *
+ * @see https://github.com/MoonshotAI/kimi-code/blob/%40moonshot-ai/kimi-code%402.9.1/packages/agent-core-v2/src/agent/permissionRules/configSection.ts
+ */
+const KIMI_CODE_PERMISSION_ARRAY_KEYS = ["deny", "allow", "ask"] as const;
+
+/**
+ * Merge the `[permission]` table of the project `.kimi-code/local.toml`. Kimi
+ * reads only `rules` there, so the other keys are kept as written, and the
+ * table is retracted when nothing is left in it, so an empty source does not
+ * leave a bare `[permission]` behind.
+ */
+function mergeKimiCodeLocalPermissionSection({
+  existingContent,
+  patch,
+}: {
+  existingContent: string;
+  patch: Record<string, unknown>;
+}): Record<string, unknown> | undefined {
+  const rules = toRecord(patch.permission).rules;
+  const merged = {
+    ...readKimiCodePermissionSiblings(existingContent),
+    ...(Array.isArray(rules) && rules.length > 0 && { rules }),
   };
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 /**
@@ -180,15 +237,35 @@ function warnAboutMistypedToolLists(section: Record<string, unknown>): void {
   }
 }
 
-function canonicalToKimiCodeRules({
+/**
+ * The `kimi-code.rules` entries for the file being written: all of them for the
+ * user `config.toml`, and only those the project `local.toml` accepts there.
+ */
+function selectKimiCodeOverrideRules({
   config,
   logger,
+  global,
 }: {
   config: PermissionsConfig;
   logger?: Logger;
+  global: boolean;
+}): KimiCodePermissionRule[] {
+  const rules = config["kimi-code"]?.rules ?? [];
+  return global ? rules : dropKimiCodeRulesInvalidInProject({ rules, logger });
+}
+
+function canonicalToKimiCodeRules({
+  config,
+  logger,
+  global,
+}: {
+  config: PermissionsConfig;
+  logger?: Logger;
+  global: boolean;
 }): KimiCodePermissionRule[] {
   const canonicalRules: KimiCodePermissionRule[] = [];
-  const overrideRules = config["kimi-code"]?.rules ?? [];
+  const scope = global ? "user" : "project";
+  const overrideRules = selectKimiCodeOverrideRules({ config, logger, global });
 
   // `*` restrictions reach `bash` and withhold the allows they cover in the
   // other categories, since Kimi Code has no rule spanning every tool.
@@ -217,7 +294,7 @@ function canonicalToKimiCodeRules({
           canonicalRules.push({
             decision,
             pattern: category,
-            scope: "user",
+            scope,
           });
         } else {
           logger?.warn(
@@ -233,12 +310,14 @@ function canonicalToKimiCodeRules({
       canonicalRules.push({
         decision,
         pattern: kimiCodePattern,
-        scope: "user",
+        scope,
       });
     }
   }
   const rules = [...overrideRules, ...sortKimiCodeRulesFailClosed(canonicalRules)];
-  warnAboutIgnoredKimiCodeRuleScopes({ rules: overrideRules, logger });
+  if (global) {
+    warnAboutIgnoredKimiCodeRuleScopes({ rules: overrideRules, logger });
+  }
   warnAboutShadowedKimiCodeRules({ rules, logger });
   return rules;
 }
@@ -264,6 +343,37 @@ function warnAboutIgnoredKimiCodeRuleScopes({
       );
     }
   }
+}
+
+/**
+ * Scopes Kimi accepts on a rule in the project `.kimi-code/local.toml`.
+ *
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#permission
+ */
+const KIMI_CODE_PROJECT_RULE_SCOPES = new Set(["project", "user"]);
+
+/**
+ * Kimi validates every project rule and refuses to start a session when one is
+ * invalid, so a `kimi-code.rules` entry whose scope the project file does not
+ * accept (`turn-override`, `session-runtime`) is left out of
+ * `.kimi-code/local.toml` with a warning instead of being written.
+ */
+function dropKimiCodeRulesInvalidInProject({
+  rules,
+  logger,
+}: {
+  rules: KimiCodePermissionRule[];
+  logger?: Logger;
+}): KimiCodePermissionRule[] {
+  return rules.filter((rule) => {
+    if (rule.scope === undefined || KIMI_CODE_PROJECT_RULE_SCOPES.has(rule.scope)) {
+      return true;
+    }
+    logger?.warn(
+      `Kimi Code permissions: skipping the ${rule.decision} rule for "${rule.pattern}" in ${KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY}: its scope "${rule.scope}" is not accepted there, and Kimi refuses to start a session on an invalid project rule. Use "project" or "user".`,
+    );
+    return false;
+  });
 }
 
 /** Split a Kimi rule pattern (`Tool` or `Tool(arg)`) into its tool and argument. */
@@ -414,21 +524,62 @@ function readKimiCodeRulePattern(raw: Record<string, unknown>): string | undefin
   return typeof argument === "string" ? `${tool}(${argument})` : tool;
 }
 
-function preserveKimiCodeRules(rules: unknown): {
+/**
+ * Read the rule declarations of a `[permission]` table in the order Kimi reads
+ * them. The user `config.toml` also accepts the legacy per-decision form
+ * (`[[permission.deny]]`, `[[permission.allow]]`, `[[permission.ask]]`, or a
+ * single table under one of those keys), which Kimi appends after `rules` with
+ * the decision taken from the key; the project `local.toml` reads only `rules`.
+ *
+ * @see https://github.com/MoonshotAI/kimi-code/blob/%40moonshot-ai/kimi-code%402.9.1/packages/agent-core-v2/src/agent/permissionRules/configSection.ts
+ */
+function collectKimiCodeRuleEntries({
+  permissionConfig,
+  includeArrayForm,
+}: {
+  permissionConfig: Record<string, unknown>;
+  includeArrayForm: boolean;
+}): Array<{ raw: unknown; decision?: PermissionAction }> {
+  const entries: Array<{ raw: unknown; decision?: PermissionAction }> = [];
+  const append = (value: unknown, decision?: PermissionAction): void => {
+    if (value === undefined) return;
+    for (const raw of Array.isArray(value) ? value : [value]) {
+      entries.push({ raw, ...(decision && { decision }) });
+    }
+  };
+  // `rules` must be a list; a lone table there is not a rule list Kimi reads.
+  if (Array.isArray(permissionConfig.rules)) {
+    append(permissionConfig.rules);
+  }
+  if (includeArrayForm) {
+    for (const key of KIMI_CODE_PERMISSION_ARRAY_KEYS) {
+      append(permissionConfig[key], key);
+    }
+  }
+  return entries;
+}
+
+function preserveKimiCodeRules({
+  permissionConfig,
+  includeArrayForm,
+}: {
+  permissionConfig: Record<string, unknown>;
+  includeArrayForm: boolean;
+}): {
   permission: PermissionsConfig["permission"];
   nativeRules: KimiCodePermissionRule[];
 } {
   const permission: PermissionsConfig["permission"] = {};
   const nativeRules: KimiCodePermissionRule[] = [];
-  if (!Array.isArray(rules)) {
-    return { permission, nativeRules };
-  }
 
-  for (const raw of rules) {
+  for (const { raw, decision: forcedDecision } of collectKimiCodeRuleEntries({
+    permissionConfig,
+    includeArrayForm,
+  })) {
     if (!isRecord(raw)) {
       continue;
     }
-    const decision = raw.decision;
+    const decision = forcedDecision ?? raw.decision;
     const pattern = readKimiCodeRulePattern(raw);
     if (
       (decision !== "allow" && decision !== "ask" && decision !== "deny") ||
@@ -448,9 +599,11 @@ function preserveKimiCodeRules(rules: unknown): {
 }
 
 /**
- * Kimi Code permission rules in the shared user `config.toml`.
+ * Kimi Code permission rules: in the shared user `config.toml` (global), or in
+ * the project-local `.kimi-code/local.toml` (project, Kimi Code 2.6.0+), which
+ * Kimi reads only in the local environment once the workspace is trusted.
  *
- * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#permission
  */
 export class KimiCodePermissions extends ToolPermissions {
   constructor(params: KimiCodePermissionsParams) {
@@ -463,6 +616,12 @@ export class KimiCodePermissions extends ToolPermissions {
   static getSettablePaths({
     global = true,
   }: { global?: boolean } = {}): ToolPermissionsSettablePaths {
+    if (!global) {
+      return {
+        relativeDirPath: KIMI_CODE_DIR,
+        relativeFilePath: KIMI_CODE_LOCAL_CONFIG_FILE_NAME,
+      };
+    }
     return {
       relativeDirPath: getKimiCodeRelativeDirPath({ global }),
       relativeFilePath: KIMI_CODE_CONFIG_FILE_NAME,
@@ -481,9 +640,29 @@ export class KimiCodePermissions extends ToolPermissions {
     return true;
   }
 
+  /**
+   * `.kimi-code/local.toml` is a machine-local file Kimi never needs, so a
+   * source with no rules for it does not bring one into existence.
+   */
+  override shouldSkipCreationWhenPayloadEmpty(): boolean {
+    return !this.global || super.shouldSkipCreationWhenPayloadEmpty();
+  }
+
   setFileContent(fileContent: string): void {
     const paths = KimiCodePermissions.getSettablePaths({ global: this.global });
     const patch = parseSharedConfig({ format: "toml", fileContent: this.fileContent });
+    if (!this.global) {
+      this.fileContent = applySharedConfigPatch({
+        fileKey: KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY,
+        feature: "permissions",
+        existingContent: fileContent,
+        patch: {
+          permission: mergeKimiCodeLocalPermissionSection({ existingContent: fileContent, patch }),
+        },
+        filePath: join(paths.relativeDirPath, paths.relativeFilePath),
+      });
+      return;
+    }
     // The gateway replaces an owned key wholesale, and `tools` is a table, so
     // it is recomputed from the existing file: authoring only `enabled` must
     // not delete a hand-written `disabled` list.
@@ -526,8 +705,12 @@ export class KimiCodePermissions extends ToolPermissions {
     outputRoot,
     rulesyncPermissions,
     logger,
+    global = true,
   }: ToolPermissionsFromRulesyncPermissionsParams): KimiCodePermissions {
     const config = rulesyncPermissions.getJson();
+    if (!global) {
+      return KimiCodePermissions.projectFromRulesyncPermissions({ outputRoot, config, logger });
+    }
     const defaultPermissionMode = config["kimi-code"]?.defaultPermissionMode;
     const dangerousCommandGuard = config["kimi-code"]?.dangerousCommandGuard;
     const tools = buildKimiCodeToolsSection(config["kimi-code"]?.tools);
@@ -540,7 +723,7 @@ export class KimiCodePermissions extends ToolPermissions {
         ...(typeof dangerousCommandGuard === "boolean" && {
           dangerous_command_guard: dangerousCommandGuard,
         }),
-        rules: canonicalToKimiCodeRules({ config, logger }),
+        rules: canonicalToKimiCodeRules({ config, logger, global: true }),
       },
     };
 
@@ -564,16 +747,60 @@ export class KimiCodePermissions extends ToolPermissions {
     });
   }
 
+  /**
+   * Project scope writes only `[[permission.rules]]` to `.kimi-code/local.toml`:
+   * Kimi reads nothing else from that file, so the user-config overrides
+   * (`defaultPermissionMode`, `dangerousCommandGuard`, `tools`) are skipped
+   * with a warning. Canonical rules carry `scope = "project"`, the scope Kimi
+   * gives a project rule that omits it.
+   */
+  private static projectFromRulesyncPermissions({
+    outputRoot,
+    config,
+    logger,
+  }: {
+    outputRoot?: string;
+    config: PermissionsConfig;
+    logger?: Logger;
+  }): KimiCodePermissions {
+    const override = config["kimi-code"];
+    const globalOnlyKeys = (["defaultPermissionMode", "dangerousCommandGuard", "tools"] as const)
+      .filter((key) => override?.[key] !== undefined)
+      .map((key) => `kimi-code.${key}`);
+    if (globalOnlyKeys.length > 0) {
+      logger?.warn(
+        `Kimi Code permissions: ${globalOnlyKeys.join(", ")} only take effect in the user config.toml, so they are skipped for ${KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY}. Generate with --global to write them.`,
+      );
+    }
+    const rules = canonicalToKimiCodeRules({ config, logger, global: false });
+    return new KimiCodePermissions({
+      outputRoot,
+      fileContent:
+        rules.length > 0
+          ? stringifySharedConfig({ format: "toml", document: { permission: { rules } } })
+          : "",
+      global: false,
+    });
+  }
+
   toRulesyncPermissions(): RulesyncPermissions {
     const config = parseSharedConfig({
       format: "toml",
       fileContent: this.getFileContent(),
     });
     const permissionConfig = toRecord(config.permission);
-    const { permission, nativeRules } = preserveKimiCodeRules(permissionConfig.rules);
-    const defaultPermissionMode = config.default_permission_mode;
-    const dangerousCommandGuard = permissionConfig.dangerous_command_guard;
-    const tools = buildKimiCodeToolsSection(config.tools);
+    const { permission, nativeRules } = preserveKimiCodeRules({
+      permissionConfig,
+      includeArrayForm: this.global,
+    });
+    // Kimi reads only `[[permission.rules]]` from the project `local.toml`, so
+    // the user-config keys are lifted from `config.toml` alone.
+    const userConfig = this.global ? config : {};
+    const defaultPermissionMode = userConfig.default_permission_mode;
+    const dangerousCommandGuard = this.global
+      ? permissionConfig.dangerous_command_guard
+      : undefined;
+    const tools = buildKimiCodeToolsSection(userConfig.tools);
     const toolOverride = {
       ...(defaultPermissionMode === "manual" ||
       defaultPermissionMode === "yolo" ||
