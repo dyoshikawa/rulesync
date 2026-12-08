@@ -1,11 +1,9 @@
-import { isDeepStrictEqual } from "node:util";
-
 import { GITLABDUO_SUBAGENTS_DIR } from "../../constants/gitlabduo-paths.js";
 import { ToolTarget } from "../../types/tool-targets.js";
-import { isPlainObject } from "../../utils/type-guards.js";
 import {
-  AGENTS_DIR_SHARED_SUBAGENT_SECTION_KEYS,
   AntigravitySharedSubagent,
+  findWinningSharedSubagentSection,
+  warnAboutOverriddenSharedSubagentKeys,
 } from "./antigravity-shared-subagent.js";
 import type {
   ToolSubagent,
@@ -106,7 +104,7 @@ export class GitlabduoSubagent extends AntigravitySharedSubagent {
       );
     }
 
-    const toolsSection = findWinningSection({ rulesyncFrontmatter, key: "tools" });
+    const toolsSection = findWinningSharedSubagentSection({ rulesyncFrontmatter, key: "tools" });
     if (frontmatter.tools === undefined) {
       logger?.warn(
         `GitLab Duo subagent ${relativeFilePath}: no 'tools' list is set, so GitLab Duo ` +
@@ -120,28 +118,13 @@ export class GitlabduoSubagent extends AntigravitySharedSubagent {
       );
     }
 
-    const gitlabduoSection = rulesyncFrontmatter.gitlabduo;
-    if (!isPlainObject(gitlabduoSection)) {
-      return;
-    }
-    for (const key of Object.keys(gitlabduoSection)) {
-      if (key === "name" || key === "description") {
-        continue;
-      }
-      const overridingSection = findWinningSection({ rulesyncFrontmatter, key });
-      if (overridingSection === undefined || overridingSection === "gitlabduo") {
-        continue;
-      }
-      const overridingValue = (rulesyncFrontmatter[overridingSection] as Record<string, unknown>)[
-        key
-      ];
-      if (!isDeepStrictEqual(overridingValue, gitlabduoSection[key])) {
-        logger?.warn(
-          `GitLab Duo subagent ${relativeFilePath}: '${key}' from the gitlabduo block is ` +
-            `overridden by the ${overridingSection} block in the shared .agents/agents/ file.`,
-        );
-      }
-    }
+    warnAboutOverriddenSharedSubagentKeys({
+      rulesyncFrontmatter,
+      toolTarget: "gitlabduo",
+      toolLabel: "GitLab Duo",
+      relativeFilePath,
+      logger,
+    });
   }
 
   /** Warn about the field and file limits a GitLab Duo session enforces. */
@@ -176,21 +159,4 @@ export class GitlabduoSubagent extends AntigravitySharedSubagent {
       );
     }
   }
-}
-
-/**
- * The section of the shared `.agents/agents/` merge whose value for `key` ends
- * up in the file: the highest-precedence section that sets it.
- */
-function findWinningSection({
-  rulesyncFrontmatter,
-  key,
-}: {
-  rulesyncFrontmatter: Record<string, unknown>;
-  key: string;
-}): ToolTarget | undefined {
-  return AGENTS_DIR_SHARED_SUBAGENT_SECTION_KEYS.toReversed().find((sectionKey) => {
-    const section = rulesyncFrontmatter[sectionKey];
-    return isPlainObject(section) && section[key] !== undefined;
-  });
 }

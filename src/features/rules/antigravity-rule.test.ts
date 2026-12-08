@@ -243,12 +243,17 @@ describe.each([
       "packages/api/src/*.ts, !packages/api/src/gen/**",
       "**/packages/api/src/*.ts,!**/packages/api/src/gen/**",
     ],
+    ["./packages/api/src/**", "**/packages/api/src/**"],
+    ["/packages/api/src/**", "**/packages/api/src/**"],
+    ["**/packages/api/src/**", "**/packages/api/src/**"],
+    ["**/packages/api/**, !./packages/api/gen/**", "**/packages/api/**,!**/packages/api/gen/**"],
+    ["**/*.ts", "**/packages/api/**/*.ts"],
   ])(
     "moves a legacy nested rule with globs %s without prefixing the subproject twice",
     async (globs, expected) => {
       await writeFileContent(
         join(testDir, "packages", "api", ".agents", "rules", "api.md"),
-        `---\ntrigger: glob\nglobs: ${globs}\n---\nBody\n`,
+        `---\ntrigger: glob\nglobs: '${globs}'\n---\nBody\n`,
       );
       const imported = await RuleClass.fromFile({
         outputRoot: testDir,

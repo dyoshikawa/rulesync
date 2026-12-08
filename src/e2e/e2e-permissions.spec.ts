@@ -3577,6 +3577,67 @@ describe("E2E: permissions (global mode)", () => {
     });
   });
 
+  it("should merge Codewhale hooks and permissions into the user config.toml without clobbering each other", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const configPath = join(homeDir, ".codewhale", "config.toml");
+
+    await writeFileContent(
+      configPath,
+      ['model = "deepseek-v4"', "", "[hooks]", "default_timeout_secs = 20", ""].join("\n"),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: { stop: [{ command: ".rulesync/hooks/audit.sh" }] },
+      }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: { bash: { "git status": "allow" } },
+        codewhale: {
+          approval_policy: "on-request",
+          auto_review: { review_all_shell: true },
+        },
+      }),
+    );
+
+    await runGenerate({
+      target: "codewhale",
+      features: "hooks,permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const generated = smolToml.parse(await readFileContent(configPath));
+    // Each feature writes only the keys it owns, so the hooks table, the
+    // permissions keys and the unrelated user setting all survive one run.
+    expect(generated.model).toBe("deepseek-v4");
+    expect(generated.hooks).toEqual({
+      default_timeout_secs: 20,
+      hooks: [{ event: "turn_end", command: ".rulesync/hooks/audit.sh" }],
+    });
+    expect(generated.approval_policy).toBe("on-request");
+    expect(generated.auto_review).toEqual({ review_all_shell: true });
+    // Shell rules go to the separate permissions.toml, not config.toml.
+    expect(
+      smolToml.parse(await readFileContent(join(homeDir, ".codewhale", "permissions.toml"))),
+    ).toEqual({
+      rules: [{ tool: "exec_shell", command: "git status", command_exact: true, action: "allow" }],
+    });
+
+    // A second run is stable: neither feature drops what the other wrote.
+    await runGenerate({
+      target: "codewhale",
+      features: "hooks,permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    expect(smolToml.parse(await readFileContent(configPath))).toEqual(generated);
+  });
+
   it("should generate claudecode permissions in home directory with --global", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();

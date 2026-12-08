@@ -1411,7 +1411,12 @@ export class SubagentsProcessor extends FeatureProcessor {
         logger: this.logger,
       });
 
-      return Array.isArray(toolSubagents) ? toolSubagents : [toolSubagents];
+      const aggregated = Array.isArray(toolSubagents) ? toolSubagents : [toolSubagents];
+      this.warnAboutMaxSubagents({
+        count: targeted.length,
+        maxSubagents: factory.meta.maxSubagents,
+      });
+      return aggregated;
     }
 
     const toolSubagents = targeted.map((rulesyncSubagent) =>
@@ -1427,13 +1432,30 @@ export class SubagentsProcessor extends FeatureProcessor {
       this.warnAboutDuplicateNames(toolSubagents);
     }
     this.warnAboutDuplicateGeneratedAgentIds(toolSubagents);
-    const { maxSubagents } = factory.meta;
-    if (maxSubagents !== undefined && toolSubagents.length > maxSubagents) {
+    this.warnAboutMaxSubagents({
+      count: toolSubagents.length,
+      maxSubagents: factory.meta.maxSubagents,
+    });
+    return toolSubagents;
+  }
+
+  /**
+   * Warn when more subagents target the tool than it accepts in one session.
+   * The count is the number of targeted rulesync subagents, so a tool that
+   * aggregates them into one file is checked the same way as a one-to-one one.
+   */
+  private warnAboutMaxSubagents({
+    count,
+    maxSubagents,
+  }: {
+    count: number;
+    maxSubagents: number | undefined;
+  }): void {
+    if (maxSubagents !== undefined && count > maxSubagents) {
       this.logger.warn(
-        `${toolSubagents.length} subagents target ${this.toolTarget}, which refuses to start a session with more than ${maxSubagents}; narrow their \`targets\` to stay within the limit.`,
+        `${count} subagents target ${this.toolTarget}, which refuses to start a session with more than ${maxSubagents}; narrow their \`targets\` to stay within the limit.`,
       );
     }
-    return toolSubagents;
   }
 
   /**
