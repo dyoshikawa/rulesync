@@ -36,6 +36,7 @@ rulesync generate --targets vibe-plugin --features mcp,subagents,skills,hooks --
 rulesync generate --targets devin-plugin --features rules,mcp,subagents,skills,hooks --output-roots ./plugins/review-tools
 rulesync generate --targets kimi-code-plugin --features rules,mcp,commands,subagents,skills,hooks --output-roots ./plugins/review-tools
 rulesync generate --targets copilotcli-plugin --features mcp,commands,subagents,skills,hooks --output-roots ./plugins/review-tools
+rulesync generate --targets gitlabduo-plugin --features mcp,commands,skills --output-roots ./plugins/review-tools
 
 # Generate only rules (no MCP, permissions, commands, or subagents)
 rulesync generate --targets "*" --features rules

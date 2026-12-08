@@ -44,6 +44,7 @@ export const TOOL_DISPLAY: ReadonlyArray<ToolDisplayEntry> = [
   { key: "openhands", label: "OpenHands", group: "ai" },
   { key: "mimocode", label: "MiMo Code", group: "ai" },
   { key: "gitlabduo", label: "GitLab Duo CLI", group: "ai" },
+  { key: "gitlabduo-plugin", label: "GitLab Duo CLI plugin", group: "ai" },
   { key: "bb", label: "bb", group: "ai" },
   { key: "cline", label: "Cline", group: "ai" },
   { key: "kilo", label: "Kilo Code", group: "ai" },

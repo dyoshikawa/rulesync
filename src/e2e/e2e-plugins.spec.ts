@@ -610,6 +610,86 @@ Run the linter.
     ]);
   });
 
+  it("generates and imports a GitLab Duo CLI plugin from an explicit plugin root", async () => {
+    const testDir = getTestDir();
+    const pluginRoot = join(testDir, "packages", "review-plugin");
+    const rulesyncCommandPath = join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md");
+    const rulesyncSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "lint");
+    const rulesyncMcpPath = join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH);
+
+    await writeFileContent(
+      rulesyncCommandPath,
+      `---
+targets: ["gitlabduo-plugin"]
+description: Review a change
+---
+Review the current change.
+`,
+    );
+    await writeFileContent(
+      join(rulesyncSkillDir, "SKILL.md"),
+      `---
+name: lint
+description: Lint the code
+targets: ["gitlabduo-plugin"]
+---
+Run the linter.
+`,
+    );
+    await writeFileContent(
+      rulesyncMcpPath,
+      JSON.stringify({
+        mcpServers: {
+          docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+          events: { type: "sse", url: "https://example.com/sse" },
+        },
+      }),
+    );
+
+    // The plugin root must exist; `plugin.json` is optional for Duo and is not created.
+    await ensureDir(pluginRoot);
+    await runGenerate({
+      target: "gitlabduo-plugin",
+      features: "commands,skills,mcp",
+      outputRoots: pluginRoot,
+    });
+
+    expect(await readFileContent(join(pluginRoot, "commands", "review.md"))).toContain(
+      "description: Review a change",
+    );
+    expect(await readFileContent(join(pluginRoot, "skills", "lint", "SKILL.md"))).toContain(
+      "Run the linter.",
+    );
+    expect(JSON.parse(await readFileContent(join(pluginRoot, "mcp.json")))).toEqual({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+      mcpServers: {
+        docs: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+        events: { type: "sse", url: "https://example.com/sse" },
+      },
+    });
+    expect(await fileExists(join(pluginRoot, "plugin.json"))).toBe(false);
+    expect(await fileExists(join(testDir, ".gitlab", "duo", "mcp.json"))).toBe(false);
+    expect(await fileExists(join(testDir, ".agents", "commands", "review.md"))).toBe(false);
+
+    await removeDirectory(join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH));
+    await ensureDir(join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH));
+    await removeDirectory(rulesyncSkillDir);
+    await removeFile(rulesyncMcpPath);
+
+    await runImport({
+      target: "gitlabduo-plugin",
+      features: "commands,skills,mcp",
+      outputRoot: pluginRoot,
+    });
+
+    expect(await readFileContent(rulesyncCommandPath)).toContain("Review the current change.");
+    expect(await readFileContent(join(rulesyncSkillDir, "SKILL.md"))).toContain("Run the linter.");
+    expect(JSON.parse(await readFileContent(rulesyncMcpPath)).mcpServers).toEqual({
+      docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+      events: { type: "sse", url: "https://example.com/sse" },
+    });
+  });
+
   it("generates and imports a Devin plugin from an explicit plugin root", async () => {
     const testDir = getTestDir();
     const pluginRoot = join(testDir, "packages", "review-plugin");

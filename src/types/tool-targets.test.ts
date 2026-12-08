@@ -93,6 +93,7 @@ describe("tool targets", () => {
         "lettacode",
         "claudecode-plugin",
         "copilotcli-plugin",
+        "gitlabduo-plugin",
         "vibe-plugin",
         "warpcli",
         "zcode-plugin",
