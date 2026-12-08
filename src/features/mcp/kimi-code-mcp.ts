@@ -205,7 +205,7 @@ function toKimiCodeServer({
   return converted;
 }
 
-function toKimiCodeServers({
+export function toKimiCodeServers({
   servers,
   logger,
 }: {
@@ -222,7 +222,7 @@ function toKimiCodeServers({
   return result;
 }
 
-function fromKimiCodeServers({
+export function fromKimiCodeServers({
   servers,
   logger,
 }: {

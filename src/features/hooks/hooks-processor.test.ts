@@ -1231,6 +1231,7 @@ describe("HooksProcessor", () => {
         "factorydroid",
         "cline",
         "goose",
+        "kimi-code-plugin",
         "deepagents",
         "kiro",
         "kiro-cli",
@@ -1350,6 +1351,7 @@ describe("HooksProcessor", () => {
         "copilotcli",
         "factorydroid",
         "goose",
+        "kimi-code-plugin",
         "deepagents",
         "kiro",
         "kiro-cli",
@@ -1997,6 +1999,15 @@ describe("toolHooksFactories capability table", () => {
       "kimi-code",
       {
         meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
+        supportedEvents: KIMI_CODE_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+      },
+    ],
+    [
+      "kimi-code-plugin",
+      {
+        meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
         supportedEvents: KIMI_CODE_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,

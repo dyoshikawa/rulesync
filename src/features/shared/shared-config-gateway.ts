@@ -721,6 +721,21 @@ const KIMI_CODE_LOCAL_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
+ * A Kimi Code plugin manifest (`kimi.plugin.json`, or `.kimi-plugin/plugin.json`)
+ * written by the `kimi-code-plugin` target: mcp owns the inline `mcpServers`
+ * map and hooks owns the inline `hooks` list. Every other manifest key
+ * (`name`, `skills`, `systemPromptPath`, ...) is the plugin author's.
+ */
+const KIMI_CODE_PLUGIN_MANIFEST_DECLARATION: SharedConfigFileDeclaration = {
+  format: "json",
+  invalidRootPolicy: "error",
+  features: {
+    mcp: { kind: "replace-owned-keys", ownedKeys: ["mcpServers"] },
+    hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+  },
+};
+
+/**
  * Qoder settings: the project file (`.qoder/settings.json`) and the user file
  * (`~/.qoder/settings.json`) share one layout and carry every other Qoder
  * setting (model, theme, trust, ...), so both are edited in place and an
@@ -1689,6 +1704,8 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   [KIMI_CODE_CONFIG_SHARED_FILE_KEY]: KIMI_CODE_CONFIG_DECLARATION,
   [KIMI_CODE_HOME_CONFIG_SHARED_FILE_KEY]: KIMI_CODE_CONFIG_DECLARATION,
   [KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY]: KIMI_CODE_LOCAL_CONFIG_DECLARATION,
+  "kimi.plugin.json": KIMI_CODE_PLUGIN_MANIFEST_DECLARATION,
+  ".kimi-plugin/plugin.json": KIMI_CODE_PLUGIN_MANIFEST_DECLARATION,
   [REASONIX_PROJECT_CONFIG_SHARED_FILE_KEY]: REASONIX_CONFIG_DECLARATION,
   [REASONIX_GLOBAL_CONFIG_SHARED_FILE_KEY]: REASONIX_CONFIG_DECLARATION,
   [DEEPCODE_PROJECT_CONFIG_SHARED_FILE_KEY]: DEEPCODE_CONFIG_DECLARATION,

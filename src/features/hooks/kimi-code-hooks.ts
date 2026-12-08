@@ -134,7 +134,7 @@ function buildEffectiveHooks(
   return { ...shared, ...toolOverrideHooks };
 }
 
-function canonicalToKimiCodeHooks({
+export function canonicalToKimiCodeHooks({
   config,
   toolOverrideHooks,
   trustedDirectory,
@@ -183,7 +183,7 @@ function canonicalToKimiCodeHooks({
   return result;
 }
 
-function kimiCodeHooksToCanonical(hooks: unknown): HooksConfig["hooks"] {
+export function kimiCodeHooksToCanonical(hooks: unknown): HooksConfig["hooks"] {
   const result: HooksConfig["hooks"] = {};
   if (!Array.isArray(hooks)) {
     return result;

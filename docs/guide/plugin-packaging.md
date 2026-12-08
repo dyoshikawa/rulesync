@@ -49,7 +49,7 @@ rulesync generate \
 
 rulesync generate \
   --targets kimi-code-plugin \
-  --features rules,commands,subagents,skills \
+  --features rules,mcp,commands,subagents,skills,hooks \
   --output-roots ./plugins/review-tools
 ```
 
@@ -73,12 +73,12 @@ The same configuration can be persisted in `rulesync.jsonc`:
     "zcode-plugin": ["mcp", "commands", "subagents", "skills", "hooks"],
     "vibe-plugin": ["mcp", "subagents", "skills", "hooks"],
     "devin-plugin": ["rules", "mcp", "subagents", "skills", "hooks"],
-    "kimi-code-plugin": ["rules", "commands", "subagents", "skills"],
+    "kimi-code-plugin": ["rules", "mcp", "commands", "subagents", "skills", "hooks"],
   },
 }
 ```
 
-Rulesync manages the selected component files but does not create or modify plugin metadata, marketplace catalogs, scripts, or other package assets. The one exception is Antigravity, covered below. Keep the required upstream manifest in the plugin directory:
+Rulesync manages the selected component files but does not create or modify plugin metadata, marketplace catalogs, scripts, or other package assets. The exceptions are Antigravity and Kimi Code, both covered below. Keep the required upstream manifest in the plugin directory:
 
 - Claude Code: `.claude-plugin/plugin.json` when the plugin uses a manifest
 - Antigravity: `plugin.json`, which `generate` creates when it is missing (see below)
@@ -131,7 +131,7 @@ rulesync import \
 
 rulesync import \
   --targets kimi-code-plugin \
-  --features rules,commands,subagents,skills \
+  --features rules,mcp,commands,subagents,skills,hooks \
   --output-root ./plugins/review-tools
 ```
 
@@ -139,15 +139,15 @@ The `convert` command does not accept packaging targets because it has no separa
 
 ## Component paths
 
-| Target               | Rules                     | MCP               | Commands           | Subagents                       | Skills              | Hooks                        |
-| -------------------- | ------------------------- | ----------------- | ------------------ | ------------------------------- | ------------------- | ---------------------------- |
-| `claudecode-plugin`  | —                         | `.mcp.json`       | `commands/*.md`    | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks/hooks.json`           |
-| `antigravity-plugin` | `rules/*.md`              | `mcp_config.json` | —                  | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks.json`                 |
-| `augmentcode-plugin` | `rules/*.md`              | `.mcp.json`       | `commands/*.md`    | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks/hooks.json`           |
-| `zcode-plugin`       | —                         | `.mcp.json`       | `commands/*.md`    | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks/hooks.json`           |
-| `vibe-plugin`        | —                         | `mcp.json`        | —                  | `ai.mistral.vibe/agents/*.toml` | `skills/*/SKILL.md` | `ai.mistral.vibe/hooks.toml` |
-| `devin-plugin`       | `AGENTS.md`, `rules/*.md` | `.mcp.json`       | —                  | `agents/*/AGENT.md`             | `skills/*/SKILL.md` | `hooks.json`                 |
-| `kimi-code-plugin`   | `SYSTEM.md`               | —                 | `commands/**/*.md` | `agents/*.md`                   | `skills/*/SKILL.md` | —                            |
+| Target               | Rules                     | MCP                | Commands           | Subagents                       | Skills              | Hooks                        |
+| -------------------- | ------------------------- | ------------------ | ------------------ | ------------------------------- | ------------------- | ---------------------------- |
+| `claudecode-plugin`  | —                         | `.mcp.json`        | `commands/*.md`    | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks/hooks.json`           |
+| `antigravity-plugin` | `rules/*.md`              | `mcp_config.json`  | —                  | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks.json`                 |
+| `augmentcode-plugin` | `rules/*.md`              | `.mcp.json`        | `commands/*.md`    | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks/hooks.json`           |
+| `zcode-plugin`       | —                         | `.mcp.json`        | `commands/*.md`    | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks/hooks.json`           |
+| `vibe-plugin`        | —                         | `mcp.json`         | —                  | `ai.mistral.vibe/agents/*.toml` | `skills/*/SKILL.md` | `ai.mistral.vibe/hooks.toml` |
+| `devin-plugin`       | `AGENTS.md`, `rules/*.md` | `.mcp.json`        | —                  | `agents/*/AGENT.md`             | `skills/*/SKILL.md` | `hooks.json`                 |
+| `kimi-code-plugin`   | `SYSTEM.md`               | `kimi.plugin.json` | `commands/**/*.md` | `agents/*.md`                   | `skills/*/SKILL.md` | `kimi.plugin.json`           |
 
 Claude-specific frontmatter and hook overrides continue to use the `claudecode` sections in Rulesync source files. Antigravity plugin output uses the `antigravity-ide` conversion model and override sections because its plugin components follow the Antigravity IDE format. The one difference is the root rule: it is written to `rules/AGENTS.md` with `trigger: always_on` frontmatter, because Antigravity requires a valid `trigger` on every `.md` file in a `rules/` directory and `agy plugin validate` reports a rule without one as an error (CLI [1.4.1](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.4.1)). Import accepts `rules/AGENTS.md` with or without that frontmatter and keeps only its body.
 
@@ -226,7 +226,14 @@ A minimal manifest for a bundle generated with every `kimi-code-plugin` feature 
 }
 ```
 
-Kimi declares plugin MCP servers and hooks only inline in the manifest (`mcpServers` and `hooks`), and Rulesync never writes the manifest, so `kimi-code-plugin` does not support the `mcp` or `hooks` features.
+Rulesync adds `mcpServers` and `hooks` to it when those features are selected.
+
+Kimi declares plugin MCP servers and hooks only inline in the manifest, so for the `mcp` and `hooks` features Rulesync writes those two keys of it and nothing else:
+
+- **MCP servers** go under `mcpServers`, in the same server format as `.kimi-code/mcp.json` (`enabledTools` / `disabledTools` included). Kimi ignores a stdio server whose `cwd` is not a `./` path inside the plugin root, so Rulesync warns about one.
+- **Hooks** go into the `hooks` list, with the same entries as the `kimi-code` hooks in `config.toml` (`event`, `command`, `matcher`, `timeout`), read from the shared hooks and the `kimi-code.hooks` override. Kimi runs a plugin hook with the plugin root as its working directory, so commands are written as authored: a `./` path names a script shipped in the plugin. Unlike the `kimi-code` target, they are not wrapped to run from the source project.
+
+Rulesync writes into the manifest Kimi reads: `kimi.plugin.json`, or `.kimi-plugin/plugin.json` when only that one exists, so a new root file never shadows it. Every other key (`name`, `skills`, `systemPromptPath`, ...) is kept as written, a key Rulesync has nothing for is removed, and the manifest is never deleted, including under `--delete`. When the plugin has no manifest yet and there are servers or hooks to write, Rulesync creates `kimi.plugin.json` with a `name` taken from the plugin directory, provided it is a valid Kimi plugin id (`[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*(@[A-Za-z0-9_-]+)?`); otherwise it warns and leaves the required `name` for you to add. Import reads `mcpServers` and `hooks` from the same manifest.
 
 ## Claude Code plugin constraints
 

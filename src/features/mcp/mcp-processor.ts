@@ -46,6 +46,7 @@ import { JcodeMcp } from "./jcode-mcp.js";
 import { JunieMcp } from "./junie-mcp.js";
 import { KiloMcp } from "./kilo-mcp.js";
 import { KimiCodeMcp } from "./kimi-code-mcp.js";
+import { KimiCodePluginMcp } from "./kimi-code-plugin-mcp.js";
 import { KiroMcp } from "./kiro-mcp.js";
 import { MakiMcp } from "./maki-mcp.js";
 import { MimocodeMcp } from "./mimocode-mcp.js";
@@ -1129,6 +1130,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         supportsProject: true,
         supportsGlobal: false,
         supportsEnabledTools: false,
+        supportsDisabledTools: true,
+      },
+    },
+  ],
+  [
+    "kimi-code-plugin",
+    {
+      // A Kimi Code plugin declares its servers inline under `mcpServers` in
+      // its manifest (`kimi.plugin.json`), with the same server schema as
+      // `.kimi-code/mcp.json`.
+      // https://moonshotai.github.io/kimi-code/en/customization/plugins.html#mcp-servers-in-plugins
+      class: KimiCodePluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: true,
         supportsDisabledTools: true,
       },
     },
