@@ -1,6 +1,5 @@
 import { join, posix } from "node:path";
 
-import { ConfigResolver } from "../config/config-resolver.js";
 import type { Config } from "../config/config.js";
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
@@ -94,14 +93,17 @@ async function loadToolSkillNames({
   const names = new Set<string>();
   for (const outputRoot of config.getOutputRoots(toolTarget)) {
     try {
-      const dirs = await new SkillsProcessor({
+      // Only the tool's own skill directory, by name: a skill found only in an
+      // import-only or configured extra root may not be one the tool loads.
+      const dirNames = await new SkillsProcessor({
         outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        inputRoots: config.getInputRoots(),
         toolTarget,
         global,
         logger,
-      }).loadToolDirs();
-      for (const dir of dirs) {
-        names.add(dir.getDirName());
+      }).listToolSkillNames();
+      for (const name of dirNames) {
+        names.add(name);
       }
     } catch {
       // A tool tree that cannot be read is not evidence either way; the
@@ -155,6 +157,15 @@ async function loadRulesyncSources({
   }
 }
 
+/**
+ * Index the rulesync skills by the names a reference may use: the directory
+ * name (what `generate` names the tool's skill directory after) and the
+ * frontmatter `name`, the directory name winning a clash. Matching is exact and
+ * case-sensitive, like the tools' own lookups (Agent Skills names are
+ * lowercase), even though `loadRulesyncDirs` folds case to merge one skill
+ * across input roots: a reference spelled in another case is reported, since
+ * the tool would not resolve it either.
+ */
 function indexSkillsByName(skills: RulesyncSkill[]): Map<string, RulesyncSkill> {
   const skillsByName = new Map<string, RulesyncSkill>();
   for (const skill of skills) {
@@ -192,6 +203,16 @@ function generatedSkillsValue({
   const factory = SubagentsProcessor.getFactory(target);
   if (factory === undefined || factory.class.fromRulesyncSubagents !== undefined) return undefined;
   if (!factory.class.isTargetedByRulesyncSubagent(subagent)) return undefined;
+  // A nested subagent the target does not read is not generated for it.
+  if (
+    SubagentsProcessor.getPathSkipWarning({
+      toolTarget: target,
+      meta: factory.meta,
+      relativeFilePath: subagent.getRelativeFilePath(),
+    }) !== undefined
+  ) {
+    return undefined;
+  }
   let toolSubagent: unknown;
   try {
     toolSubagent = factory.class.fromRulesyncSubagent({
@@ -224,19 +245,55 @@ type ReferenceContext = {
 };
 
 /**
+ * Whether another configured target with the `skills` feature on shares
+ * `target`'s skill directory (`.agents/skills/`, `.claude/skills/` and the
+ * like are shared by several targets) without generating `skill` there. Such a
+ * target's orphan sweep (`generate --delete`) removes a copy of the skill
+ * placed there by hand, so that copy is no evidence the skill stays.
+ */
+function isSweptBySharingTarget({
+  config,
+  target,
+  skill,
+  isScheduledTask,
+  skillsTargets,
+}: {
+  config: Config;
+  target: ToolTarget;
+  skill: RulesyncSkill;
+  isScheduledTask: boolean;
+  skillsTargets: Set<ToolTarget>;
+}): boolean {
+  const global = config.getGlobal();
+  const skillDirOf = (toolTarget: ToolTarget): string | undefined =>
+    SkillsProcessor.getFactory(toolTarget)?.class.getSettablePaths({ global }).relativeDirPath;
+  const targetSkillDir = skillDirOf(target);
+  if (targetSkillDir === undefined) return false;
+  return config.getTargets().some((other) => {
+    if (other === target || !skillsTargets.has(other)) return false;
+    if (!config.getFeatures(other).includes("skills")) return false;
+    const otherFactory = SkillsProcessor.getFactory(other);
+    if (otherFactory === undefined || skillDirOf(other) !== targetSkillDir) return false;
+    return isScheduledTask || !otherFactory.class.isTargetedByRulesyncSkill(skill);
+  });
+}
+
+/**
  * Why a skill that exists in the rulesync sources is not generated for the
  * target, or `undefined` when it is.
  */
-function findGenerationGap({
+async function findGenerationGap({
   context,
   skill,
+  skillName,
   where,
 }: {
   context: ReferenceContext;
   skill: RulesyncSkill;
+  skillName: string;
   where: string;
-}): Omit<DoctorDiagnostic, "file" | "severity"> | undefined {
-  const { config, target, skillsTargets, toDisplayPath } = context;
+}): Promise<Omit<DoctorDiagnostic, "file" | "severity"> | undefined> {
+  const { config, target, skillsTargets, toDisplayPath, getToolSkillNames } = context;
   const skillPath = toPosixPath(toDisplayPath(skill.getDirPath()));
   const skillFactory = skillsTargets.has(target) ? SkillsProcessor.getFactory(target) : undefined;
   if (skillFactory === undefined) {
@@ -247,7 +304,28 @@ function findGenerationGap({
       hint: `Remove the reference from '${target}.skills', or install the skill for '${target}' by other means.`,
     };
   }
-  if (!config.getFeatures(target).includes("skills")) {
+  const isScheduledTask = skill.getFrontmatter().claudecode?.["scheduled-task"] === true;
+  const featureDisabled = !config.getFeatures(target).includes("skills");
+  if (
+    featureDisabled &&
+    (await getToolSkillNames(target)).has(skillName) &&
+    !isSweptBySharingTarget({ config, target, skill, isScheduledTask, skillsTargets })
+  ) {
+    // With the feature off, `generate` neither writes nor sweeps the target's
+    // skill directory, so a copy placed there by hand stays and is loaded.
+    return undefined;
+  }
+  if (isScheduledTask) {
+    // A scheduled task is written to Claude Code's scheduled-tasks directory
+    // (global scope only), never to a skill directory, so no subagent can
+    // preload it as a skill.
+    return {
+      code: "subagents/skill-scheduled-task",
+      message: `${where}, but '${skillPath}' is a Claude Code scheduled task ('claudecode.scheduled-task: true'), which rulesync does not write to the '${target}' skill directory.`,
+      hint: `Reference a regular skill instead, or remove the reference.`,
+    };
+  }
+  if (featureDisabled) {
     return {
       code: "subagents/skill-feature-disabled",
       message: `${where}, but the 'skills' feature is not enabled for '${target}', so '${skillPath}' is not generated for it.`,
@@ -287,8 +365,9 @@ async function diagnoseReference({
   if (skill !== undefined) {
     // A rulesync skill is judged by what `generate` writes for it, not by a
     // copy an earlier run may have left in the tool directory: `generate
-    // --delete` would remove that copy.
-    const gap = findGenerationGap({ context, skill, where });
+    // --delete` would remove that copy. The one exception is a target with the
+    // `skills` feature off, which `generate` never sweeps.
+    const gap = await findGenerationGap({ context, skill, skillName, where });
     return gap === undefined ? undefined : { severity: "warning", file, ...gap };
   }
   // A skill that is not a rulesync skill may still be hand-written in the
@@ -313,10 +392,12 @@ async function diagnoseReference({
  * Only tool sections of targets `generate` writes subagents for are checked:
  * the config enables the target with the `subagents` feature, the target
  * supports subagents in the current scope (simulated ones only with
- * `simulateSubagents`), and the subagent itself targets it. A reference to a
- * rulesync skill is reported when that skill is not generated for the target
- * (the target has no skills support, the `skills` feature is off for it, or
- * the skill's `targets` leave it out). Any other name is reported unless the
+ * `simulateSubagents`), the subagent itself targets it, and the target reads
+ * the subagent's (possibly nested) path. A reference to a rulesync skill is
+ * reported when that skill is not generated for the target (the target has no
+ * skills support, the `skills` feature is off for it and no copy sits in its
+ * skill directory, the skill is a Claude Code scheduled task, or the skill's
+ * `targets` leave it out). Any other name is reported unless the
  * target's own skill directory already holds it (hand-written, or in the
  * user's home directory in global mode). References that point outside the
  * project (absolute paths, `..` paths, plugin namespaces) are reported as
@@ -326,22 +407,13 @@ async function diagnoseReference({
  * tool actually preloads the skill at runtime.
  */
 export async function checkSubagentSkillReferences({
-  configPath,
+  config,
   toDisplayPath,
 }: {
-  configPath: string | undefined;
+  config: Config;
   toDisplayPath: (absolutePath: string) => string;
 }): Promise<DoctorDiagnostic[]> {
   const quietLogger = new ConsoleLogger({ silent: true });
-  let config: Config;
-  try {
-    config = await ConfigResolver.resolve(
-      { ...(configPath === undefined ? {} : { configPath }), silent: true },
-      { logger: quietLogger },
-    );
-  } catch {
-    return [];
-  }
 
   const global = config.getGlobal();
   // The targets `generate` writes subagents for, with the same scope and
