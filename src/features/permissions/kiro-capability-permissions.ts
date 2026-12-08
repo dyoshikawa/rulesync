@@ -400,20 +400,29 @@ export function buildKiroCapabilityRules({
   for (const [category, rules] of Object.entries(
     honorAllToolsRestrictions({ permission: config.permission, toolLabel: "Kiro", logger }),
   )) {
-    const capability = lookupOwn({ record: CANONICAL_TO_KIRO_CAPABILITY, key: category });
+    const searchCategory = category === "grep" || category === "glob";
+    const capability =
+      destination === "agent-config" && searchCategory
+        ? "fs_read"
+        : lookupOwn({ record: CANONICAL_TO_KIRO_CAPABILITY, key: category });
     if (capability === undefined) {
       if (destination === "permissions-yaml") {
         logger?.warn(
           `Kiro permissions.yaml has no capability for category: ${category}. Skipping.`,
         );
-      } else if (category === "grep" || category === "glob") {
-        logger?.warn(
-          `Kiro permissions: the ${category} rules are written only to toolsSettings.${category} (CLI 2.x); Kiro's capability-based permission engine has no search-only capability, so they are left out of permissions.rules.`,
-        );
       }
       continue;
     }
     for (const [pattern, effect] of Object.entries(rules)) {
+      // Kiro has no search-only capability. A search restriction becomes an
+      // `fs_read` restriction (narrower, so safe); a search allow would widen
+      // into a general read allow, so it stays in `toolsSettings` only.
+      if (searchCategory && destination === "agent-config" && effect === "allow") {
+        logger?.warn(
+          `Kiro permissions: the ${category} allow rule for "${pattern}" is written only to toolsSettings.${category} (CLI 2.x); Kiro's capability-based permission engine has no search-only capability, and an fs_read allow would allow every read.`,
+        );
+        continue;
+      }
       if (destination === "permissions-yaml") {
         warnOnWorkspaceRelativeFsPattern({ capability, category, pattern, logger });
       }
@@ -529,8 +538,9 @@ export class KiroUniversalPermissions extends KiroPermissions {
         "Failed to merge Kiro agent config permissions: the existing 'permissions.rules' field is not a list.",
       );
     }
-    const kept = (existingRules ?? []).filter((rule) => !isImportableRule(rule));
+    warnOnV2OnlyOverrides({ config, logger });
     const generated = buildKiroCapabilityRules({ config, logger, destination: "agent-config" });
+    const kept = keepExistingAgentRules({ existingRules: existingRules ?? [], generated, logger });
     return { permissions: { ...existingBlock, rules: [...kept, ...generated] } };
   }
 
@@ -543,8 +553,129 @@ export class KiroUniversalPermissions extends KiroPermissions {
   }): void {
     const block = parsed.permissions;
     if (!isRecord(block) || !Array.isArray(block.rules)) return;
-    foldKiroCapabilityRules({ rules: block.rules, permission });
+    // A `grep` / `glob` restriction is also written as an `fs_read` rule (see
+    // `buildKiroCapabilityRules`); skip that copy so it does not come back as a
+    // new `read` rule.
+    const searchOnly = searchOnlyReadRestrictions(permission);
+    const rules = block.rules.flatMap((rule) => {
+      if (!isRecord(rule) || rule.capability !== "fs_read" || !isStringArray(rule.match)) {
+        return [rule];
+      }
+      const match = rule.match.filter(
+        (pattern) => !searchOnly.has(rulePatternKey(String(rule.effect), pattern)),
+      );
+      if (match.length === 0) return [];
+      return [match.length === rule.match.length ? rule : { ...rule, match }];
+    });
+    foldKiroCapabilityRules({ rules, permission });
   }
+}
+
+/**
+ * The (effect, pattern) pairs of `grep` / `glob` deny and ask rules that have
+ * no matching `read` rule, keyed like {@link rulePatternKey}.
+ */
+function searchOnlyReadRestrictions(permission: PermissionsConfig["permission"]): Set<string> {
+  const result = new Set<string>();
+  const readRules = lookupOwn({ record: permission, key: "read" }) ?? {};
+  for (const category of ["grep", "glob"]) {
+    const rules = lookupOwn({ record: permission, key: category }) ?? {};
+    for (const [pattern, action] of Object.entries(rules)) {
+      if (action === "allow" || lookupOwn({ record: readRules, key: pattern }) === action) continue;
+      result.add(rulePatternKey(action, pattern));
+    }
+  }
+  return result;
+}
+
+// `kiro.toolsSettings` knobs that only Kiro CLI 2.x reads. CLI V3 and IDE 1.0
+// ignore `toolsSettings`, and Kiro's own upgrade (which translates some of them)
+// no longer runs once the file is universal.
+const V2_ONLY_OVERRIDE_FIELDS: ReadonlyArray<readonly [string, string]> = [
+  ["shell", "denyByDefault"],
+  ["shell", "autoAllowReadonly"],
+  ["web_fetch", "trusted"],
+  ["web_fetch", "blocked"],
+  ["aws", "allowedServices"],
+  ["aws", "deniedServices"],
+  ["aws", "autoAllowReadonly"],
+];
+
+/**
+ * Warn about `kiro.toolsSettings` override fields that the V3 engine does not
+ * read. They have no faithful capability rule (`denyByDefault` denies only the
+ * commands an allow list leaves out, which deny-overrides cannot express; the
+ * `web_fetch` lists are host regexes; V3 has no AWS tool), so they are not
+ * translated.
+ */
+function warnOnV2OnlyOverrides({
+  config,
+  logger,
+}: {
+  config: PermissionsConfig;
+  logger?: Logger;
+}): void {
+  const toolsSettings = config.kiro?.toolsSettings;
+  if (!isRecord(toolsSettings)) return;
+  const found = V2_ONLY_OVERRIDE_FIELDS.filter(([tool, field]) => {
+    const settings = lookupOwn({ record: toolsSettings, key: tool });
+    return isRecord(settings) && lookupOwn({ record: settings, key: field }) !== undefined;
+  }).map(([tool, field]) => `${tool}.${field}`);
+  if (found.length === 0) return;
+  logger?.warn(
+    `Kiro permissions: kiro.toolsSettings ${found.join(", ")} ${found.length === 1 ? "is" : "are"} read only by Kiro CLI 2.x; Kiro IDE 1.0 and CLI V3 read permissions.rules instead, where ${found.length === 1 ? "it has" : "they have"} no equivalent. Express the restriction as canonical rules in .rulesync/permissions.json (for example a webfetch or bash deny) so both engines enforce it.`,
+  );
+}
+
+/**
+ * The existing agent-config rules to keep next to the generated ones. Rules
+ * rulesync does not map (other capabilities, `exclude` lists, malformed
+ * entries) are kept verbatim. For the mapped capabilities, rulesync owns the
+ * rules like it owns the matching `toolsSettings` tables, with one exception
+ * so a run never loosens the agent: a `deny` / `ask` entry it does not generate
+ * again (a rule added by hand or by Kiro) is kept, with a warning. Every other
+ * entry (an allow, or an exact repeat of a generated rule) is dropped.
+ */
+function keepExistingAgentRules({
+  existingRules,
+  generated,
+  logger,
+}: {
+  existingRules: readonly unknown[];
+  generated: readonly KiroCapabilityRule[];
+  logger?: Logger;
+}): unknown[] {
+  const emitted = new Set<string>();
+  for (const rule of generated) {
+    for (const pattern of rule.match ?? [CATCH_ALL_PATTERN]) {
+      emitted.add(`${rule.effect}\u0000${rulePatternKey(rule.capability, pattern)}`);
+    }
+  }
+  const kept: unknown[] = [];
+  const keptEntries: string[] = [];
+  for (const rule of existingRules) {
+    if (!isImportableRule(rule) || !isRecord(rule)) {
+      kept.push(rule);
+      continue;
+    }
+    if (rule.effect !== "deny" && rule.effect !== "ask") continue;
+    const capability = String(rule.capability);
+    const patterns = isStringArray(rule.match) ? rule.match : [CATCH_ALL_PATTERN];
+    const remaining = patterns.filter(
+      (pattern) => !emitted.has(`${rule.effect}\u0000${rulePatternKey(capability, pattern)}`),
+    );
+    if (remaining.length === 0) continue;
+    kept.push(rule.match === undefined ? rule : { ...rule, match: remaining });
+    keptEntries.push(
+      ...remaining.map((pattern) => `${capability} ${pattern} (${String(rule.effect)})`),
+    );
+  }
+  if (keptEntries.length > 0) {
+    logger?.warn(
+      `Kiro agent config .kiro/agents/default.json keeps existing permissions.rules entries that .rulesync/permissions.json does not generate, so they are not loosened: ${keptEntries.join(", ")}. Delete them by hand if they are stale.`,
+    );
+  }
+  return kept;
 }
 
 /**

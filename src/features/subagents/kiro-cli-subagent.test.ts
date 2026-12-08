@@ -93,4 +93,17 @@ describe("KiroCliSubagent", () => {
       rules: [{ capability: "fs_read", effect: "allow" }],
     });
   });
+
+  it("warns when the kiro permissions block has no rules next to CLI 2.x fields", () => {
+    const logger = createMockLogger();
+    KiroCliSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: ".kiro/agents",
+      rulesyncSubagent: buildRulesyncSubagent({ toolsSettings: {}, permissions: { rules: [] } }),
+      logger,
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("its 'kiro.permissions' block has no rules"),
+    );
+  });
 });

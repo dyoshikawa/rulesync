@@ -1,8 +1,13 @@
+import { isRecord } from "../../utils/type-guards.js";
 import { KiroSubagent } from "./kiro-subagent.js";
 import type { ToolSubagent, ToolSubagentFromRulesyncSubagentParams } from "./tool-subagent.js";
 
 // CLI 2.x permission fields that Kiro IDE 1.0 / CLI V3 do not read.
 const KIRO_V2_PERMISSION_FIELDS = ["allowedTools", "toolsSettings"] as const;
+
+function hasRules(permissions: unknown): boolean {
+  return isRecord(permissions) && Array.isArray(permissions.rules) && permissions.rules.length > 0;
+}
 
 /**
  * Subagent generator for the **Kiro CLI**.
@@ -36,11 +41,18 @@ export class KiroCliSubagent extends KiroSubagent {
     const kiroSection: Record<string, unknown> =
       params.rulesyncSubagent.getFrontmatter().kiro ?? {};
     const v2Fields = KIRO_V2_PERMISSION_FIELDS.filter((field) => kiroSection[field] !== undefined);
-    if (v2Fields.length > 0 && kiroSection.permissions === undefined) {
+    const permissions = kiroSection.permissions;
+    if (v2Fields.length > 0 && permissions === undefined) {
       params.logger?.warn(
         `Kiro CLI subagent '${params.rulesyncSubagent.getRelativeFilePath()}' sets ${v2Fields.join(" and ")} ` +
           `without a 'permissions' block. Kiro IDE 1.0 and CLI V3 skip such an agent (CLI 2.37+ rewrites it on ` +
           `launch with a .json.bak backup); add the matching rules under 'kiro.permissions.rules' to make it valid in both.`,
+      );
+    } else if (v2Fields.length > 0 && !hasRules(permissions)) {
+      params.logger?.warn(
+        `Kiro CLI subagent '${params.rulesyncSubagent.getRelativeFilePath()}' sets ${v2Fields.join(" and ")} ` +
+          `but its 'kiro.permissions' block has no rules, so Kiro IDE 1.0 and CLI V3 enforce none of them; ` +
+          `add the matching rules under 'kiro.permissions.rules'.`,
       );
     }
     return super.fromRulesyncSubagent(params);

@@ -471,7 +471,7 @@ describe("KiroUniversalPermissions", () => {
     expect(json.toolsSettings).toBeDefined();
   });
 
-  it("replaces managed rules and keeps unmanaged rules, excludes and other keys", async () => {
+  it("replaces managed allows and keeps unmanaged rules, excludes, other keys and restrictions", async () => {
     await writeFileContent(
       agentPath(),
       JSON.stringify({
@@ -483,14 +483,19 @@ describe("KiroUniversalPermissions", () => {
           rules: [
             { capability: "mcp", match: ["github/*"], effect: "allow" },
             { capability: "shell", match: ["old *"], effect: "allow" },
+            { capability: "shell", match: ["rm *", "npm publish *"], effect: "deny" },
             { capability: "fs_write", match: ["**"], exclude: ["dist/**"], effect: "allow" },
           ],
         },
       }),
     );
+    const logger = createMockLogger();
     const perms = await KiroUniversalPermissions.fromRulesyncPermissions({
       outputRoot: testDir,
-      rulesyncPermissions: rulesyncPermissions({ permission: { bash: { "npm *": "allow" } } }),
+      logger,
+      rulesyncPermissions: rulesyncPermissions({
+        permission: { bash: { "npm *": "allow", "npm publish *": "deny" } },
+      }),
     });
     const json = JSON.parse(perms.getFileContent());
 
@@ -500,21 +505,102 @@ describe("KiroUniversalPermissions", () => {
       policies: ["approve-for-me"],
       rules: [
         { capability: "mcp", match: ["github/*"], effect: "allow" },
+        { capability: "shell", match: ["rm *"], effect: "deny" },
         { capability: "fs_write", match: ["**"], exclude: ["dist/**"], effect: "allow" },
         { capability: "shell", match: ["npm *"], effect: "allow" },
+        { capability: "shell", match: ["npm publish *"], effect: "deny" },
       ],
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("shell rm * (deny)"));
+  });
+
+  it("is idempotent across runs", async () => {
+    const config = rulesyncPermissions({
+      permission: { bash: { "git *": "allow", "git push *": "ask" }, grep: { ".env": "deny" } },
+    });
+    const first = await KiroUniversalPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: config,
+    });
+    await writeFileContent(agentPath(), first.getFileContent());
+    const second = await KiroUniversalPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: config,
+    });
+    expect(second.getFileContent()).toBe(first.getFileContent());
+  });
+
+  it("writes grep / glob restrictions as fs_read rules and keeps search allows in V2 only", async () => {
+    const logger = createMockLogger();
+    const perms = await KiroUniversalPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      logger,
+      rulesyncPermissions: rulesyncPermissions({
+        permission: { grep: { "src/**": "allow", ".env": "deny" }, glob: { "secrets/**": "ask" } },
+      }),
+    });
+    const json = JSON.parse(perms.getFileContent());
+    expect(json.permissions.rules).toEqual([
+      { capability: "fs_read", match: [".env"], effect: "deny" },
+      { capability: "fs_read", match: ["secrets/**"], effect: "ask" },
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('grep allow rule for "src/**" is written only to toolsSettings.grep'),
+    );
+
+    // Import does not turn the fs_read copy of a restriction the V2 fields
+    // also hold into a new read rule. The V2 fields have no ask tier, so the
+    // glob ask comes back as the read ask V3 enforces.
+    await writeFileContent(agentPath(), perms.getFileContent());
+    const imported = await KiroUniversalPermissions.fromFile({ outputRoot: testDir });
+    expect(imported.toRulesyncPermissions().getJson().permission).toEqual({
+      grep: { "src/**": "allow", ".env": "deny" },
+      read: { "secrets/**": "ask" },
     });
   });
 
-  it("warns that grep and glob rules stay in toolsSettings only", async () => {
+  it("holds back V3 allows that an all-tools '*' restriction overlaps", async () => {
+    const perms = await KiroUniversalPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissions({
+        permission: { "*": { "git push *": "deny" }, bash: { "git *": "allow" } },
+      }),
+    });
+    const rules = JSON.parse(perms.getFileContent()).permissions.rules;
+    expect(rules).toContainEqual({ capability: "shell", match: ["git push *"], effect: "deny" });
+  });
+
+  it("warns about kiro.toolsSettings fields that only CLI 2.x reads", async () => {
     const logger = createMockLogger();
     await KiroUniversalPermissions.fromRulesyncPermissions({
       outputRoot: testDir,
       logger,
-      rulesyncPermissions: rulesyncPermissions({ permission: { grep: { "src/**": "allow" } } }),
+      rulesyncPermissions: rulesyncPermissions({
+        permission: {},
+        kiro: {
+          toolsSettings: { shell: { denyByDefault: true }, web_fetch: { blocked: [".*evil.*"] } },
+        },
+      }),
     });
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining("grep rules are written only to toolsSettings.grep"),
+      expect.stringContaining(
+        "shell.denyByDefault, web_fetch.blocked are read only by Kiro CLI 2.x",
+      ),
+    );
+  });
+
+  it("keeps the permissions block when the deprecated kiro alias writes the same file", async () => {
+    const universal = await KiroUniversalPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissions({ permission: { bash: { "npm *": "allow" } } }),
+    });
+    await writeFileContent(agentPath(), universal.getFileContent());
+    const alias = await KiroPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissions({ permission: { bash: { "npm *": "allow" } } }),
+    });
+    expect(JSON.parse(alias.getFileContent()).permissions).toEqual(
+      JSON.parse(universal.getFileContent()).permissions,
     );
   });
 
