@@ -67,25 +67,53 @@ const TAKT_RULE_FACET_DIR_PATHS: Record<TaktRuleFacet, string> = {
 // a required-output heading or a `{report:...}` reference makes every workflow
 // that lists the file fail to load. `{report_history:...}` is allowed there.
 // The heading line and report reference are matched in linear time rather
-// than with upstream's backtracking patterns, with the same result.
+// than with upstream's backtracking patterns, with the same result. The two
+// case-insensitive patterns leave out the `u` flag on purpose: with it, `i`
+// applies Unicode case folding (`ſ` would match `s`), which upstream does not.
 const TAKT_REQUIRED_OUTPUT_HEADING =
-  /(?:必須出力（見出しを含める）|Required Output \(include (?:the )?headings\))/iu;
-const TAKT_MARKDOWN_HEADING_LINE = /^\s*#{1,6}(.*)$/u;
-const TAKT_REQUIRED_OUTPUT_SECTION_TITLE = /^(?:必須出力|Required Outputs?)(?:\s|$|[（(：:])/iu;
-const TAKT_REPORT_REFERENCE_START = /\{report:[^}]/u;
+  /(?:必須出力（見出しを含める）|Required Output \(include (?:the )?headings\))/i;
+const TAKT_MARKDOWN_HEADING_PREFIX = /^\s*#{1,6}/u;
+const TAKT_LINE_TERMINATOR = /[\n\r\u2028\u2029]/u;
+const TAKT_REQUIRED_OUTPUT_SECTION_TITLE = /^(?:必須出力|Required Outputs?)(?:\s|$|[（(：:])/i;
+const TAKT_REPORT_REFERENCE_OPEN = /\{(report|report_history):(?=[^}])/gu;
 
-/** Same result as Takt's `/\{report:([^}]+)\}/`, without its quadratic backtracking. */
+/**
+ * Whether Takt's `extractReportReferences` finds a `{report:...}` reference:
+ * it scans `/\{(report|report_history):([^}]+)\}/g`, so a `{report_history:...}`
+ * match swallows any `{report:` inside it.
+ */
 function containsTaktReportReference(content: string): boolean {
-  const start = content.search(TAKT_REPORT_REFERENCE_START);
-  // The first `}` after the first `{report:X` closes that reference; without
-  // one, no later `{report:` can be closed either.
-  return start !== -1 && content.includes("}", start + "{report:".length);
+  const pattern = new RegExp(TAKT_REPORT_REFERENCE_OPEN);
+  for (let match = pattern.exec(content); match !== null; match = pattern.exec(content)) {
+    const close = content.indexOf("}", pattern.lastIndex);
+    // Without a later `}`, no reference from here on can be closed either.
+    if (close === -1) {
+      return false;
+    }
+    if (match[1] === "report") {
+      return true;
+    }
+    pattern.lastIndex = close + 1;
+  }
+  return false;
+}
+
+/** The title of a Markdown heading line, as Takt's `/^\s*#{1,6}\s*(.+)$/` reads it. */
+function getTaktHeadingTitle(line: string): string | undefined {
+  const prefix = TAKT_MARKDOWN_HEADING_PREFIX.exec(line);
+  if (prefix === null) {
+    return undefined;
+  }
+  // `trimStart` removes exactly the `\s` set; `.+$` then needs a non-empty
+  // rest with no line terminator.
+  const title = line.slice(prefix[0].length).trimStart();
+  return title === "" || TAKT_LINE_TERMINATOR.test(title) ? undefined : title;
 }
 
 function containsTaktRequiredOutputSection(content: string): boolean {
   return content.split(/\r?\n/u).some((line) => {
-    const title = TAKT_MARKDOWN_HEADING_LINE.exec(line)?.[1]?.trim();
-    if (title === undefined || title === "") {
+    const title = getTaktHeadingTitle(line);
+    if (title === undefined) {
       return false;
     }
     const undecoratedTitle = title

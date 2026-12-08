@@ -62,7 +62,7 @@ The block is owned by the checks feature: it is rewritten from `.rulesync/checks
 
 ## Scope
 
-Both project mode (`.takt/facets/...`, `.takt/workflows/rules/`, `.takt/config.yaml`) and global mode (`~/.takt/facets/...`, `~/.takt/workflows/rules/`, `~/.takt/config.yaml`) are supported. In global mode the rules feature writes only the root rule (as `~/.takt/facets/policies/overview.md`) and `takt.facet: workflow-rules` rules; other non-root rules are skipped with a warning.
+Both project mode (`.takt/facets/...`, `.takt/workflows/rules/`, `.takt/config.yaml`) and global mode (`~/.takt/facets/...`, `~/.takt/workflows/rules/`, `~/.takt/config.yaml`) are supported. In global mode the rules feature writes only the root rule (to `~/.takt/facets/policies/`) and `takt.facet: workflow-rules` rules; other non-root rules are skipped with a warning.
 
 ## `--delete` and `.takt/facets/knowledge/`
 
