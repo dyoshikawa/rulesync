@@ -1042,7 +1042,11 @@ function readCodexNetworkProxySetting(config: UnknownTable): boolean | undefined
   if (!isRecord(features)) return undefined;
   const networkProxy = features.network_proxy;
   if (typeof networkProxy === "boolean") return networkProxy;
-  if (isRecord(networkProxy)) return networkProxy.enabled === true;
+  // A table without `enabled` leaves the decision to a lower layer, as Codex
+  // merges config tables key by key.
+  if (isRecord(networkProxy) && typeof networkProxy.enabled === "boolean") {
+    return networkProxy.enabled;
+  }
   return undefined;
 }
 

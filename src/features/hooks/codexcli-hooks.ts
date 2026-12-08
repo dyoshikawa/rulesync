@@ -499,7 +499,8 @@ export class CodexcliHooks extends ToolHooks {
       // Left for toRulesyncHooks to report with the file name.
       return toolHooks;
     }
-    if (!isPlainObject(parsed)) {
+    if (!isPlainObject(parsed) || (parsed.hooks !== undefined && !isPlainObject(parsed.hooks))) {
+      // Left for toRulesyncHooks to handle as it does without inline hooks.
       return toolHooks;
     }
     const fileHooks = isPlainObject(parsed.hooks) ? parsed.hooks : {};

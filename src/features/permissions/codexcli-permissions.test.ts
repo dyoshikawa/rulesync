@@ -1787,6 +1787,15 @@ enabled = true
       expect(warnings).toEqual([]);
     });
 
+    it("lets the user config decide when the project table does not set enabled", async () => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow" },
+        projectConfig: '[features.network_proxy]\nproxy_url = "http://127.0.0.1:3128"\n',
+        userConfig: "[features.network_proxy]\nenabled = true\n",
+      });
+      expect(warnings).toEqual([]);
+    });
+
     it("warns when the project config turns off a proxy the user config enables", async () => {
       const warnings = await generate({
         webfetch: { "api.example.com": "allow" },

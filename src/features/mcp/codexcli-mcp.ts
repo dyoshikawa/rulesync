@@ -516,7 +516,7 @@ function translateCodexOnlyKey({
     // Codex renamed this key to `environment_id` and ignores it now. It is
     // still lifted into the canonical field (unless `environment_id` is also
     // set, which wins), so the next generate writes the current key.
-    if ("environment_id" in config) return {};
+    if (typeof config["environment_id"] === "string") return {};
     if (typeof value === "string") {
       warnWithFallback(
         undefined,
@@ -579,7 +579,7 @@ function translateCanonicalKeyToCodex({
   if (scalarKey !== undefined) {
     // An explicit Codex-native key (e.g. `environment_id` written straight
     // into the source) wins over its canonical spelling, as in `oauth`.
-    if (scalarKey in config) return {};
+    if (typeof config[scalarKey] === "string") return {};
     if (typeof value === "string") return { entry: [scalarKey, value] };
     warnWithFallback(
       undefined,

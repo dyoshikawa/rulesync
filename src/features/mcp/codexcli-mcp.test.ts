@@ -1346,6 +1346,27 @@ args = ["server.js"]
       expect((codexcliMcp.getToml().mcp_servers as any).pal.environment_id).toBe("executor-a");
     });
 
+    it("should fall back to experimentalEnvironment when environment_id is not a string", async () => {
+      vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: {
+            pal: { command: "uvx", experimentalEnvironment: "remote", environment_id: 1 },
+          },
+        }),
+      });
+
+      const codexcliMcp = await CodexcliMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      expect((codexcliMcp.getToml().mcp_servers as any).pal.environment_id).toBe("remote");
+    });
+
     it("should drop a non-string environment_id that would fail the whole config.toml", async () => {
       const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
       const jsonData = {
