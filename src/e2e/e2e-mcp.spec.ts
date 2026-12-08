@@ -1358,6 +1358,7 @@ const mcpGlobalTargets = [
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "mcp.json") },
   { target: "grokbuild", outputPath: join(".grok", "config.toml") },
   { target: "copilotcli", outputPath: join(".copilot", "mcp-config.json") },
+  { target: "copilot", outputPath: join(".copilot", "mcp-config.json") },
   { target: "factorydroid", outputPath: join(".factory", "mcp.json") },
   { target: "rovodev", outputPath: join(".rovodev", "mcp.json") },
   {
@@ -1533,6 +1534,67 @@ describe("E2E: mcp (global mode)", () => {
     await run({ deleteFiles: true });
     await run({ deleteFiles: true });
     expect(await readFileContent(mcpJsonPath)).toBe(first);
+  });
+
+  it("should write the same ~/.copilot/mcp-config.json for copilot and copilotcli (global)", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        mcpServers: {
+          github: { command: "gh-mcp", env: { TOKEN: "${GH_TOKEN}" }, enabledTools: ["a"] },
+          off: { command: "off", disabled: true },
+        },
+      }),
+    );
+
+    // Both targets write the one portable user file the VS Code Copilot
+    // harness and Copilot CLI share, so generating them together must leave
+    // it in a state a follow-up `--check` agrees with.
+    await runGenerate({
+      target: "copilot,copilotcli",
+      features: "mcp",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const generated = JSON.parse(
+      await readFileContent(join(homeDir, ".copilot", "mcp-config.json")),
+    );
+    expect(generated.mcpServers).toEqual({
+      github: { type: "stdio", command: "gh-mcp", env: { TOKEN: "${GH_TOKEN}" }, tools: ["a"] },
+      off: { type: "stdio", command: "off" },
+    });
+    expect(JSON.parse(await readFileContent(join(homeDir, ".copilot", "settings.json")))).toEqual({
+      disabledMcpServers: ["off"],
+    });
+
+    await expect(
+      runGenerate({
+        target: "copilot,copilotcli",
+        features: "mcp",
+        global: true,
+        check: true,
+        env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+      }),
+    ).resolves.toMatchObject({ stdout: expect.stringContaining("All files are up to date") });
+
+    await runImport({
+      target: "copilot",
+      features: "mcp",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_MCP_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.mcpServers).toEqual({
+      github: { command: "gh-mcp", env: { TOKEN: "${GH_TOKEN}" }, enabledTools: ["a"] },
+      off: { command: "off", disabled: true },
+    });
   });
 
   it("should generate and import the Kimi Code global MCP [mcp] defaults", async () => {

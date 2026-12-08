@@ -55,11 +55,21 @@ for (const { feature, processor } of PROCESSOR_REGISTRY) {
 
 const mcpFactory = getProcessorRegistryEntry("mcp").factory as ReadonlyMap<
   ToolTarget,
-  { meta: { supportsEnabledTools: boolean; supportsDisabledTools: boolean } }
+  {
+    meta: {
+      supportsEnabledTools: boolean | { project: boolean; global: boolean };
+      supportsDisabledTools: boolean;
+    };
+  }
 >;
+// A per-scope flag counts when either scope supports the filter.
+const supportsInAnyScope = (flag: boolean | { project: boolean; global: boolean }): boolean =>
+  typeof flag === "boolean" ? flag : flag.project || flag.global;
 const mcpToolConfig = setOf(
   [...mcpFactory.entries()]
-    .filter(([, f]) => f.meta.supportsEnabledTools || f.meta.supportsDisabledTools)
+    .filter(
+      ([, f]) => supportsInAnyScope(f.meta.supportsEnabledTools) || f.meta.supportsDisabledTools,
+    )
     .map(([target]) => target),
 );
 

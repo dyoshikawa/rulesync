@@ -11,6 +11,7 @@ import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import { CopilotMcp } from "./copilot-mcp.js";
+import { CopilotcliMcp } from "./copilotcli-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
 describe("CopilotMcp", () => {
@@ -652,6 +653,163 @@ describe("CopilotMcp", () => {
       });
       expect(json.mcpServers.remote?.headers).toEqual({
         Authorization: "Bearer ${SERVICE_API_KEY}",
+      });
+    });
+  });
+
+  describe("global scope (~/.copilot/mcp-config.json)", () => {
+    const rulesyncMcpOf = (mcpServers: Record<string, unknown>) =>
+      new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      });
+
+    it("uses the portable user file shared with copilotcli", () => {
+      expect(CopilotMcp.getSettablePaths({ global: true })).toEqual({
+        relativeDirPath: ".copilot",
+        relativeFilePath: "mcp-config.json",
+      });
+      expect(CopilotMcp.getSettablePaths({ global: true })).toEqual(
+        CopilotcliMcp.getSettablePaths({ global: true }),
+      );
+      expect(CopilotMcp.getSettablePaths()).toEqual({
+        relativeDirPath: ".vscode",
+        relativeFilePath: "mcp.json",
+      });
+    });
+
+    it("writes the same mcpServers content as copilotcli, keeping ${VAR} and enabledTools", async () => {
+      const mcpServers = {
+        github: {
+          command: "gh-mcp",
+          env: { TOKEN: "${GH_TOKEN}", MODE: "${MODE:-ro}" },
+          enabledTools: ["create_issue"],
+        },
+        remote: { url: "https://mcp.example.com/mcp" },
+      };
+      const logger = createMockLogger();
+
+      const copilotMcp = await CopilotMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcpOf(mcpServers),
+        global: true,
+        logger,
+      });
+      const copilotcliMcp = await CopilotcliMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcpOf(mcpServers),
+        global: true,
+      });
+
+      expect(copilotMcp.getFileContent()).toBe(copilotcliMcp.getFileContent());
+      expect(JSON.parse(copilotMcp.getFileContent())).toEqual({
+        mcpServers: {
+          github: {
+            type: "stdio",
+            command: "gh-mcp",
+            env: { TOKEN: "${GH_TOKEN}", MODE: "${MODE:-ro}" },
+            tools: ["create_issue"],
+          },
+          remote: { type: "http", url: "https://mcp.example.com/mcp" },
+        },
+      });
+      expect(copilotMcp.getRelativeDirPath()).toBe(".copilot");
+      expect(copilotMcp.getRelativeFilePath()).toBe("mcp-config.json");
+      // The portable file supports `${VAR:-default}`, so nothing to warn about.
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("keeps the other top-level keys of an existing mcp-config.json", async () => {
+      await ensureDir(join(testDir, ".copilot"));
+      await writeFileContent(
+        join(testDir, ".copilot", "mcp-config.json"),
+        JSON.stringify({ mcpServers: { old: { command: "old" } }, custom: { keep: true } }),
+      );
+
+      const copilotMcp = await CopilotMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcpOf({ fresh: { command: "fresh" } }),
+        global: true,
+      });
+
+      expect(JSON.parse(copilotMcp.getFileContent())).toEqual({
+        mcpServers: { fresh: { type: "stdio", command: "fresh" } },
+        custom: { keep: true },
+      });
+    });
+
+    it("is never deletable at global scope", () => {
+      const global = CopilotMcp.forDeletion({
+        outputRoot: testDir,
+        relativeDirPath: ".copilot",
+        relativeFilePath: "mcp-config.json",
+        global: true,
+      });
+      const project = CopilotMcp.forDeletion({
+        outputRoot: testDir,
+        relativeDirPath: ".vscode",
+        relativeFilePath: "mcp.json",
+      });
+
+      expect(global.isDeletable()).toBe(false);
+      expect(project.isDeletable()).toBe(true);
+    });
+
+    it("switches a disabled server off through ~/.copilot/settings.json", async () => {
+      const files = await CopilotMcp.getAuxiliaryFiles({
+        outputRoot: testDir,
+        global: true,
+        rulesyncMcp: rulesyncMcpOf({ off: { command: "off", disabled: true } }),
+      });
+
+      expect(files).toHaveLength(1);
+      expect(files[0]?.getRelativeDirPath()).toBe(".copilot");
+      expect(files[0]?.getRelativeFilePath()).toBe("settings.json");
+      expect(JSON.parse(files[0]!.getFileContent())).toEqual({ disabledMcpServers: ["off"] });
+      expect(files[0]?.isDeletable()).toBe(false);
+    });
+
+    it("writes no auxiliary file at project scope", async () => {
+      const files = await CopilotMcp.getAuxiliaryFiles({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcpOf({ off: { command: "off", disabled: true } }),
+      });
+
+      expect(files).toEqual([]);
+    });
+
+    it("declares the settings file as an extra shared write path at global scope only", () => {
+      expect(CopilotMcp.getExtraSharedWritePaths({ global: true })).toEqual([
+        { relativeDirPath: ".copilot", relativeFilePath: "settings.json" },
+      ]);
+      expect(CopilotMcp.getExtraSharedWritePaths()).toEqual([]);
+    });
+
+    it("imports the file, overlaying the disabled toggle and mapping tools back", async () => {
+      await ensureDir(join(testDir, ".copilot"));
+      await writeFileContent(
+        join(testDir, ".copilot", "mcp-config.json"),
+        JSON.stringify({
+          mcpServers: {
+            github: { type: "stdio", command: "gh-mcp", tools: ["create_issue"] },
+            off: { type: "stdio", command: "off" },
+          },
+        }),
+      );
+      await writeFileContent(
+        join(testDir, ".copilot", "settings.json"),
+        JSON.stringify({ disabledMcpServers: ["off"] }),
+      );
+
+      const copilotMcp = await CopilotMcp.fromFile({ outputRoot: testDir, global: true });
+      const imported = JSON.parse(copilotMcp.toRulesyncMcp().getFileContent());
+
+      expect(copilotMcp.getRelativeDirPath()).toBe(".copilot");
+      expect(imported.mcpServers).toEqual({
+        github: { command: "gh-mcp", enabledTools: ["create_issue"] },
+        off: { command: "off", disabled: true },
       });
     });
   });

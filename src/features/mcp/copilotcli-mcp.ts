@@ -376,7 +376,7 @@ export async function warnIfCopilotcliMcpShadowed({
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
  */
-function copilotCliSettingsPaths({ global }: { global: boolean }): SharedWritePath {
+export function copilotCliSettingsPaths({ global }: { global: boolean }): SharedWritePath {
   return global
     ? { relativeDirPath: COPILOT_DIR, relativeFilePath: COPILOTCLI_SETTINGS_FILE_NAME }
     : {
@@ -485,6 +485,100 @@ export class CopilotcliMcpSettings extends ToolFile {
   override isDeletable(): boolean {
     return false;
   }
+}
+
+/**
+ * Builds the `disabledMcpServers` update for the Copilot settings file that
+ * sits next to `mcp-config.json`. Shared by `copilotcli` and by the global
+ * scope of `copilot`, which writes the same `~/.copilot/mcp-config.json`: each
+ * resolves its own tool-scoped server block through `toolTarget`, so the two
+ * targets produce the same file when their server lists agree.
+ */
+export async function buildCopilotcliMcpSettingsFiles({
+  outputRoot,
+  global,
+  rulesyncMcp,
+  logger,
+  toolTarget,
+}: {
+  outputRoot: string;
+  global: boolean;
+  rulesyncMcp: RulesyncMcp;
+  logger?: Logger;
+  toolTarget: "copilotcli" | "copilot";
+}): Promise<ToolFile[]> {
+  const servers = rulesyncMcp.forTarget({ toolTarget, global }).getMcpServers();
+  const managedNames = managedServerNames(servers);
+  const disabledNames = managedNames.filter((name) => servers[name]?.disabled === true);
+
+  const settings = await readCopilotCliSettings({ outputRoot, global });
+  if (settings.document === null) {
+    // Skip only this file: the servers themselves must still be written.
+    // `fromRulesyncMcp` already left the disabled ones out.
+    logger?.warn(
+      `Skipping the Copilot CLI disabledMcpServers update: ${formatError(settings.error)}`,
+    );
+    return [];
+  }
+
+  const existing = settings.document.disabledMcpServers;
+  if (existing !== undefined && !isStringArray(existing)) {
+    // Rewriting it would silently drop whatever the user put there, so the
+    // value is left as it is and the toggle is not updated this run.
+    logger?.warn(
+      `Skipping the Copilot CLI disabledMcpServers update: the existing value is not an array ` +
+        `of server names. Fix it in ${join(settings.paths.relativeDirPath, settings.paths.relativeFilePath)} ` +
+        `so rulesync can manage the toggle.`,
+    );
+    return [];
+  }
+  const existingDisabled = existing ?? [];
+  const managedNameSet = new Set(managedNames);
+  // Removal flips an off-switch, so a managed name that is disabled on disk
+  // but enabled canonically is called out rather than silently re-enabled.
+  const reEnabled = existingDisabled.filter(
+    (name) => managedNameSet.has(name) && !disabledNames.includes(name),
+  );
+  if (reEnabled.length > 0) {
+    logger?.warn(
+      `Copilot CLI MCP: re-enabling ${reEnabled.join(", ")} — the canonical config does not mark ` +
+        `${reEnabled.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
+        `.rulesync/mcp.jsonc to keep a managed server off.`,
+    );
+  }
+  const mergedDisabled = [
+    ...existingDisabled.filter((name) => !managedNameSet.has(name)),
+    ...disabledNames,
+  ].toSorted();
+
+  if (mergedDisabled.length === 0 && existing === undefined) {
+    return [];
+  }
+  if (
+    isStringArray(existing) &&
+    existing.length === mergedDisabled.length &&
+    existing.toSorted().every((name, index) => name === mergedDisabled[index])
+  ) {
+    return [];
+  }
+
+  const { paths } = settings;
+  const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
+  return [
+    new CopilotcliMcpSettings({
+      outputRoot,
+      relativeDirPath: paths.relativeDirPath,
+      relativeFilePath: paths.relativeFilePath,
+      fileContent: applySharedConfigPatch({
+        fileKey: sharedConfigFileKey(paths),
+        feature: "mcp",
+        existingContent: settings.existingContent,
+        patch: { disabledMcpServers: mergedDisabled.length > 0 ? mergedDisabled : undefined },
+        filePath,
+      }),
+      global,
+    }),
+  ];
 }
 
 export class CopilotcliMcp extends ToolMcp {
@@ -647,78 +741,13 @@ export class CopilotcliMcp extends ToolMcp {
     rulesyncMcp: RulesyncMcp;
     logger?: Logger;
   }): Promise<ToolFile[]> {
-    const servers = rulesyncMcp.forTarget({ toolTarget: "copilotcli", global }).getMcpServers();
-    const managedNames = managedServerNames(servers);
-    const disabledNames = managedNames.filter((name) => servers[name]?.disabled === true);
-
-    const settings = await readCopilotCliSettings({ outputRoot, global });
-    if (settings.document === null) {
-      // Skip only this file: the servers themselves must still be written.
-      // `fromRulesyncMcp` already left the disabled ones out.
-      logger?.warn(
-        `Skipping the Copilot CLI disabledMcpServers update: ${formatError(settings.error)}`,
-      );
-      return [];
-    }
-
-    const existing = settings.document.disabledMcpServers;
-    if (existing !== undefined && !isStringArray(existing)) {
-      // Rewriting it would silently drop whatever the user put there, so the
-      // value is left as it is and the toggle is not updated this run.
-      logger?.warn(
-        `Skipping the Copilot CLI disabledMcpServers update: the existing value is not an array ` +
-          `of server names. Fix it in ${join(settings.paths.relativeDirPath, settings.paths.relativeFilePath)} ` +
-          `so rulesync can manage the toggle.`,
-      );
-      return [];
-    }
-    const existingDisabled = existing ?? [];
-    const managedNameSet = new Set(managedNames);
-    // Removal flips an off-switch, so a managed name that is disabled on disk
-    // but enabled canonically is called out rather than silently re-enabled.
-    const reEnabled = existingDisabled.filter(
-      (name) => managedNameSet.has(name) && !disabledNames.includes(name),
-    );
-    if (reEnabled.length > 0) {
-      logger?.warn(
-        `Copilot CLI MCP: re-enabling ${reEnabled.join(", ")} — the canonical config does not mark ` +
-          `${reEnabled.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
-          `.rulesync/mcp.jsonc to keep a managed server off.`,
-      );
-    }
-    const mergedDisabled = [
-      ...existingDisabled.filter((name) => !managedNameSet.has(name)),
-      ...disabledNames,
-    ].toSorted();
-
-    if (mergedDisabled.length === 0 && existing === undefined) {
-      return [];
-    }
-    if (
-      isStringArray(existing) &&
-      existing.length === mergedDisabled.length &&
-      existing.toSorted().every((name, index) => name === mergedDisabled[index])
-    ) {
-      return [];
-    }
-
-    const { paths } = settings;
-    const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
-    return [
-      new CopilotcliMcpSettings({
-        outputRoot,
-        relativeDirPath: paths.relativeDirPath,
-        relativeFilePath: paths.relativeFilePath,
-        fileContent: applySharedConfigPatch({
-          fileKey: sharedConfigFileKey(paths),
-          feature: "mcp",
-          existingContent: settings.existingContent,
-          patch: { disabledMcpServers: mergedDisabled.length > 0 ? mergedDisabled : undefined },
-          filePath,
-        }),
-        global,
-      }),
-    ];
+    return buildCopilotcliMcpSettingsFiles({
+      outputRoot,
+      global,
+      rulesyncMcp,
+      logger,
+      toolTarget: "copilotcli",
+    });
   }
 
   toRulesyncMcp(): RulesyncMcp {
