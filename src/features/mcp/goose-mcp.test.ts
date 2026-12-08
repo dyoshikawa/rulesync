@@ -529,6 +529,70 @@ describe("GooseMcp", () => {
       });
     });
 
+    it("writes env as envs on a streamable_http extension", async () => {
+      const dir = join(testDir, GOOSE_DIR);
+      await ensureDir(dir);
+      await writeFileContent(
+        join(dir, GOOSE_FILE),
+        [
+          "extensions:",
+          "  remote:",
+          "    type: streamable_http",
+          "    uri: https://example.com/mcp",
+          "    envs: { OLD: x }",
+          "",
+        ].join("\n"),
+      );
+
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: {
+            remote: { type: "http", url: "https://example.com/mcp", env: { TOKEN: "y" } },
+          },
+        }),
+      });
+
+      const mcp = await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      expect(getExtensions(mcp.getFileContent()).remote?.envs).toEqual({ TOKEN: "y" });
+    });
+
+    it("keeps unmodeled keys of an existing entry that has no type key", async () => {
+      const dir = join(testDir, GOOSE_DIR);
+      await ensureDir(dir);
+      await writeFileContent(
+        join(dir, GOOSE_FILE),
+        ["extensions:", "  fs:", "    cmd: npx", "    available_tools: [read_file]", ""].join("\n"),
+      );
+
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({ mcpServers: { fs: { command: "npx" } } }),
+      });
+
+      const mcp = await GooseMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      expect(getExtensions(mcp.getFileContent()).fs).toEqual({
+        name: "fs",
+        type: "stdio",
+        cmd: "npx",
+        args: [],
+        enabled: true,
+        available_tools: ["read_file"],
+      });
+    });
+
     it("always writes args on a stdio extension, which Goose requires", async () => {
       const rulesyncMcp = new RulesyncMcp({
         relativeDirPath: ".rulesync",
@@ -853,6 +917,28 @@ describe("GooseMcp", () => {
         url: "https://example.com/mcp",
         disabled: true,
       });
+    });
+
+    it("imports a stdio extension's env alias as the server env", async () => {
+      const dir = join(testDir, GOOSE_DIR);
+      await ensureDir(dir);
+      await writeFileContent(
+        join(dir, GOOSE_FILE),
+        [
+          "extensions:",
+          "  fs:",
+          "    type: stdio",
+          "    cmd: npx",
+          "    args: []",
+          "    env: { TOKEN: x }",
+          "",
+        ].join("\n"),
+      );
+
+      const mcp = await GooseMcp.fromFile({ outputRoot: testDir, global: true });
+      const servers = JSON.parse(mcp.toRulesyncMcp().getFileContent()).mcpServers;
+
+      expect(servers.fs.env).toEqual({ TOKEN: "x" });
     });
 
     it("imports a stale sse extension as a canonical sse server", async () => {

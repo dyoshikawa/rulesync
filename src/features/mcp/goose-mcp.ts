@@ -137,7 +137,7 @@ function applyGooseStdioFields(
     if (typeof command[0] === "string") ext.cmd = command[0];
     const rest = command.slice(1).filter((c): c is string => typeof c === "string");
     const args = isStringArray(config.args) ? config.args : [];
-    if (rest.length > 0 || args.length > 0) ext.args = [...rest, ...args];
+    ext.args = [...rest, ...args];
   } else if (typeof command === "string") {
     ext.cmd = command;
     if (isStringArray(config.args)) ext.args = config.args;
@@ -186,6 +186,9 @@ function convertServerToGooseExtension(
     }
     if (url !== undefined) ext.uri = url;
     if (isPlainObject(config.headers)) ext.headers = omitPrototypePollutionKeys(config.headers);
+    // Goose's `StreamableHttp` variant reads `envs` too (for `$VAR`
+    // substitution in headers and the OAuth client secret).
+    if (isPlainObject(config.env)) ext.envs = omitPrototypePollutionKeys(config.env);
   }
 
   ext.enabled = config.disabled !== true;
@@ -306,6 +309,7 @@ function convertToGooseFormat({
       if (regenerated === undefined) {
         retracted.push(name);
       } else if (isRecord(ext)) {
+        // Always true once a type was resolved; the check narrows `ext`.
         generated[name] = mergeGooseExtension({
           generated: regenerated,
           existing: ext,
@@ -384,7 +388,9 @@ function convertFromGooseFormat(extensions: Record<string, unknown>): McpServers
 
     if (typeof ext.cmd === "string") server.command = ext.cmd;
     if (isStringArray(ext.args)) server.args = ext.args;
-    if (isPlainObject(ext.envs)) server.env = omitPrototypePollutionKeys(ext.envs);
+    // `env` is Goose's serde alias for `envs` on stdio extensions.
+    const envs = isPlainObject(ext.envs) ? ext.envs : isPlainObject(ext.env) ? ext.env : undefined;
+    if (envs !== undefined) server.env = omitPrototypePollutionKeys(envs);
     if (typeof ext.cwd === "string") server.cwd = ext.cwd;
     if (typeof ext.uri === "string") server.url = ext.uri;
     if (isPlainObject(ext.headers)) server.headers = omitPrototypePollutionKeys(ext.headers);
