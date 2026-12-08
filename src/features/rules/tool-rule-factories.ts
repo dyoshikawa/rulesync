@@ -290,7 +290,8 @@ export type ToolRuleFactory = {
      * The global non-root directory is shared with files rulesync did not
      * write and is read only at its top level by the tool (e.g. Antigravity's
      * `~/.gemini/config/rules/`). Global import then scans only top-level
-     * files and skips an unreadable one with a warning instead of failing.
+     * files (unless `nonRootImportGlob` says otherwise) and skips an unreadable
+     * one with a warning instead of failing.
      */
     sharedGlobalNonRootDir?: boolean;
     /**
@@ -1351,6 +1352,13 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         extension: "md",
         supportsGlobal: true,
         ruleDiscoveryMode: "auto",
+        // `~/.trae/user_rules/` also holds rules from Trae's settings UI, so a
+        // global import skips an unreadable file with a warning instead of
+        // failing. Trae's loader reads `.trae/rules/` and `~/.trae/user_rules/`
+        // down to three subfolder levels, which the import glob mirrors (it
+        // also overrides the top-level-only scan of a shared directory).
+        sharedGlobalNonRootDir: true,
+        nonRootImportGlob: "{*,*/*,*/*/*,*/*/*/*}.md",
       },
     },
   ],

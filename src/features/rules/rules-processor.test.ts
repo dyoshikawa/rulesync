@@ -1320,6 +1320,37 @@ describe("RulesProcessor", () => {
       },
     );
 
+    it("should import trae global rules down to three subfolder levels and skip unreadable ones", async () => {
+      const rulesDir = join(testDir, ".trae", "user_rules");
+      await writeFileContent(join(rulesDir, "rule-1.md"), "---\nalwaysApply: true\n---\n\n# One");
+      await writeFileContent(
+        join(rulesDir, "a", "b", "c", "deep.md"),
+        "---\nalwaysApply: true\n---\n\n# Deep",
+      );
+      await writeFileContent(
+        join(rulesDir, "a", "b", "c", "d", "too-deep.md"),
+        "---\nalwaysApply: true\n---\n\n# Too deep",
+      );
+      await writeFileContent(
+        join(rulesDir, "broken.md"),
+        "---\nalwaysApply: yes please\n---\n\n# Broken",
+      );
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "trae",
+        global: true,
+      });
+
+      const paths = (await processor.loadToolFiles()).map((file) => file.getRelativeFilePath());
+      expect(paths.toSorted()).toEqual([join("a", "b", "c", "deep.md"), "rule-1.md"]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("broken.md"));
+
+      // The directory also holds rules created in Trae's settings UI, so none is swept.
+      expect(await processor.loadToolFiles({ forDeletion: true })).toEqual([]);
+    });
+
     it.each(["antigravity-cli", "antigravity-ide"] as const)(
       "should omit the rule reference section from the %s global root",
       async (toolTarget) => {
