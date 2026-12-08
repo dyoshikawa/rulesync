@@ -488,6 +488,16 @@ describe("filterGitignoreEntries", () => {
       expect(wildcardAndClaudePlugin).toContain("**/commands/");
       expect(wildcardAndClaudePlugin).not.toContain("**/rules/");
     });
+
+    it("should not ignore the plugin-root workflows directory, which would hide .github/workflows/", () => {
+      const claudePlugin = filterGitignoreEntries({
+        logger,
+        targets: ["claudecode", "claudecode-plugin"],
+      });
+
+      expect(claudePlugin).toContain("**/.claude/workflows/");
+      expect(claudePlugin).not.toContain("**/workflows/");
+    });
   });
 
   describe("feature filtering", () => {

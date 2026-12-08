@@ -45,6 +45,12 @@ type ToolWorkflowFactory = {
   meta: {
     supportsProject: boolean;
     supportsGlobal: boolean;
+    /**
+     * Leave the output directory out of the derived `.gitignore`. Set for the
+     * plugin-root `workflows/`, whose `**\/workflows/` glob would also hide
+     * `.github/workflows/` and `.rulesync/workflows/`.
+     */
+    skipGitignore?: boolean;
   };
 };
 
@@ -59,7 +65,10 @@ export const toolWorkflowFactories = new Map<WorkflowsProcessorToolTarget, ToolW
   // https://code.claude.com/docs/en/workflows#distribute-a-workflow-in-a-plugin
   [
     "claudecode-plugin",
-    { class: ClaudecodePluginWorkflow, meta: { supportsProject: true, supportsGlobal: false } },
+    {
+      class: ClaudecodePluginWorkflow,
+      meta: { supportsProject: true, supportsGlobal: false, skipGitignore: true },
+    },
   ],
 ]);
 
