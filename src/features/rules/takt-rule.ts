@@ -111,7 +111,7 @@ function getTaktHeadingTitle(line: string): string | undefined {
 }
 
 /**
- * Same result as Takt's `.replace(/<[^>]*>/g, "")` when it undecorates a heading
+ * Same result as Takt's `.replace(/<[^>]*>/g, "")` when it strips decoration from a heading
  * title, in linear time. Only used to compare the title, never written out.
  */
 function removeTaktAngleBracketSpans(text: string): string {
