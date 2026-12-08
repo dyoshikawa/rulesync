@@ -72,6 +72,12 @@ const RESTRICTED_FOLDERS_KEY = "restrictedFolders";
 // through the `omp.toolInterceptor` override.
 const TOOL_INTERCEPTOR_KEY = "toolInterceptor";
 
+// File categories whose folder-shaped `ask` rules map onto
+// `tools.restrictedFolders`: oh-my-pi matches these tools by their target
+// path, so a restricted folder prompts exactly for targets inside it.
+// https://github.com/can1357/oh-my-pi/blob/v19.4.8/docs/approval-mode.md
+const RESTRICTED_FOLDER_CATEGORIES: ReadonlySet<string> = new Set(["read", "edit", "write"]);
+
 const ACTION_TO_OMP_APPROVAL: Record<PermissionAction, OmpApproval> = {
   allow: "allow",
   ask: "prompt",
@@ -128,7 +134,11 @@ const MANAGED_OMP_TOOLS: ReadonlySet<string> = new Set([
  *   in every approval mode. A category's catch-all `*` rule maps here
  *   (`ask` → `prompt`). `tools.approval` has no per-path matcher, so a non-bash
  *   category with pattern-specific rules collapses to one action (deny > ask >
- *   allow, with an implicit `ask` when there is no catch-all) and a warning.
+ *   allow, with an implicit `ask` when there is no catch-all) and a warning —
+ *   except `read` / `edit` / `write` rules whose only restrictions are
+ *   folder-shaped `ask` rules beneath a catch-all `allow`, which keep `allow`
+ *   and add the folders to `tools.restrictedFolders` (see
+ *   `restrictedFoldersOf`).
  * - `bash.patterns: [{ match, approval }]` is an ordered, first-match-wins list
  *   of command globs (only `*` is a wildcard). Every `bash` rule except a
  *   catch-all `allow` is written there, ordered deny → prompt → allow so that
@@ -240,7 +250,12 @@ export class OmpPermissions extends ToolPermissions {
     const existing = parseSharedConfig({ format: "yaml", fileContent: existingContent, filePath });
 
     const config = rulesyncPermissions.getJson();
-    const { approval, patterns, floor } = convertRulesyncToOmp({ config, logger });
+    const {
+      approval,
+      patterns,
+      floor,
+      restrictedFolders: derivedRestrictedFolders,
+    } = convertRulesyncToOmp({ config, logger });
     const approvalMode = config.omp?.approvalMode;
     const restrictedFolders = config.omp?.restrictedFolders;
     const toolInterceptor = config.omp?.toolInterceptor;
@@ -263,7 +278,17 @@ export class OmpPermissions extends ToolPermissions {
     if (approvalMode !== undefined) {
       toolsSiblings[APPROVAL_MODE_KEY] = approvalMode;
     }
-    if (restrictedFolders !== undefined) {
+    if (derivedRestrictedFolders.length > 0) {
+      // Folder-shaped `ask` rules join the authored override, or the list
+      // already in the file when there is none, so hand-written entries are
+      // never dropped.
+      const base =
+        restrictedFolders ?? importRestrictedFolders(existingTools[RESTRICTED_FOLDERS_KEY]) ?? [];
+      toolsSiblings[RESTRICTED_FOLDERS_KEY] = [
+        ...base,
+        ...derivedRestrictedFolders.filter((folder) => !base.includes(folder)),
+      ];
+    } else if (restrictedFolders !== undefined) {
       toolsSiblings[RESTRICTED_FOLDERS_KEY] = restrictedFolders;
     }
     const nextTools =
@@ -457,13 +482,83 @@ function applyAllToolsFloor({
   }
 }
 
+/**
+ * The folder a canonical path pattern names when it covers exactly that folder
+ * and everything beneath it (`dir/**` or `dir/`), or `undefined` for any other
+ * shape. The folder part must hold no glob characters, since oh-my-pi reads a
+ * `tools.restrictedFolders` entry as a literal path.
+ */
+function folderOfPattern(pattern: string): string | undefined {
+  const match = /^(.*?)(?:\/\*\*|\/)$/u.exec(pattern);
+  const folder = match?.[1]?.replace(/^(?:\.\/)+/u, "");
+  if (!folder || folder === "." || /[*?[\]{}!]/u.test(folder)) return undefined;
+  return folder;
+}
+
+/**
+ * The folders of a file category whose only restrictions are folder-shaped
+ * `ask` rules beneath a catch-all `allow`, or `undefined` when the rules do not
+ * have that shape. Such rules map onto `tools.restrictedFolders` while the tool
+ * keeps its `allow` policy, instead of collapsing to one `prompt` policy that
+ * prompts for every target.
+ */
+function restrictedFoldersOf(rules: Record<string, PermissionAction>): string[] | undefined {
+  if (rules["*"] !== "allow") return undefined;
+  const folders: string[] = [];
+  for (const [pattern, action] of Object.entries(rules)) {
+    if (pattern === "*" || action === "allow") continue;
+    const folder = action === "ask" ? folderOfPattern(pattern) : undefined;
+    if (folder === undefined) return undefined;
+    folders.push(folder);
+  }
+  return folders.length > 0 ? folders : undefined;
+}
+
+/**
+ * Map a file category whose only restrictions are folder-shaped `ask` rules
+ * onto `tools.restrictedFolders` (see {@link restrictedFoldersOf}): the folders
+ * join `restrictedFolders` and the tool keeps `allow`. Returns whether the
+ * category was handled, so the caller skips the single-policy collapse.
+ */
+function mapRestrictedFolders({
+  category,
+  rules,
+  actions,
+  restrictedFolders,
+  logger,
+}: {
+  category: string;
+  rules: Record<string, PermissionAction>;
+  actions: Record<string, PermissionAction>;
+  restrictedFolders: string[];
+  logger?: Logger;
+}): boolean {
+  const folders = RESTRICTED_FOLDER_CATEGORIES.has(category)
+    ? restrictedFoldersOf(rules)
+    : undefined;
+  if (folders === undefined) return false;
+  logger?.warn(
+    `oh-my-pi sets one approval policy per tool, so the folder-scoped "${category}" ask rules ` +
+      `were written as tools.restrictedFolders (${folders.join(", ")}). A restricted folder is ` +
+      "stricter: every tool and every command run inside it prompts, in every approval mode, " +
+      "and the answer is never remembered.",
+  );
+  for (const folder of folders) {
+    if (!restrictedFolders.includes(folder)) restrictedFolders.push(folder);
+  }
+  actions[category] = stricter(actions[category], "allow");
+  return true;
+}
+
 function convertRulesyncToOmp({ config, logger }: { config: PermissionsConfig; logger?: Logger }): {
   approval: Record<string, OmpApproval>;
   patterns: OmpBashPattern[];
   floor: PermissionAction | undefined;
+  restrictedFolders: string[];
 } {
   const actions: Record<string, PermissionAction> = {};
   const patterns: OmpBashPattern[] = [];
+  const restrictedFolders: string[] = [];
   const permission = config.permission;
   const allTools = allToolsFloor(permission[ALL_TOOLS_PERMISSION_CATEGORY]);
   // All-tools restrictions cover shell commands even when there is no `bash`
@@ -503,6 +598,10 @@ function convertRulesyncToOmp({ config, logger }: { config: PermissionsConfig; l
       continue;
     }
 
+    if (mapRestrictedFolders({ category, rules, actions, restrictedFolders, logger })) {
+      continue;
+    }
+
     const action = collapseRulesToSingleAction({ rules });
     if (action === undefined) {
       continue;
@@ -535,7 +634,7 @@ function convertRulesyncToOmp({ config, logger }: { config: PermissionsConfig; l
   const approval: Record<string, OmpApproval> = Object.fromEntries(
     Object.entries(actions).map(([tool, action]) => [tool, ACTION_TO_OMP_APPROVAL[action]]),
   );
-  return { approval, patterns, floor: allTools.floor };
+  return { approval, patterns, floor: allTools.floor, restrictedFolders };
 }
 
 /** An existing `tools.approval` value raised to the all-tools floor, if any. */

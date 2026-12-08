@@ -339,6 +339,89 @@ describe("OmpPermissions", () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"write" rules'));
   });
 
+  it("should map folder-shaped file ask rules to tools.restrictedFolders with a warning", async () => {
+    const logger = createLogger();
+    const permissions = await OmpPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: {
+          read: { "*": "allow", "secrets/**": "ask", "./vault/": "ask", "src/**": "allow" },
+          edit: { "*": "allow", "secrets/**": "ask" },
+        },
+      }),
+      logger: logger as never,
+    });
+
+    expect(loadYaml(permissions.getFileContent())).toEqual({
+      tools: {
+        restrictedFolders: ["secrets", "vault"],
+        approval: { read: "allow", edit: "allow" },
+      },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'folder-scoped "read" ask rules were written as tools.restrictedFolders',
+      ),
+    );
+  });
+
+  it("should keep collapsing file rules that are not folder-shaped asks under a catch-all allow", async () => {
+    const permissions = await OmpPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: {
+          // A glob in the folder part, a file pattern and a deny path rule have
+          // no restricted-folder form; neither has a folder ask without a
+          // catch-all allow, nor a category oh-my-pi does not match by path.
+          read: { "*": "allow", "**/secrets/**": "ask" },
+          edit: { "*": "allow", ".env": "ask" },
+          write: { "*": "allow", "secrets/**": "ask", "dist/**": "deny" },
+          grep: { "*": "allow", "secrets/**": "ask" },
+          glob: { "secrets/**": "ask" },
+        },
+      }),
+    });
+
+    expect(loadYaml(permissions.getFileContent())).toEqual({
+      tools: {
+        approval: {
+          read: "prompt",
+          edit: "prompt",
+          write: "deny",
+          grep: "prompt",
+          glob: "prompt",
+        },
+      },
+    });
+  });
+
+  it("should add derived restricted folders to the override or the existing list", async () => {
+    await writeFileContent(
+      join(testDir, ".omp", "config.yml"),
+      ["tools:", "  restrictedFolders:", "    - ~/private", "    - secrets", ""].join("\n"),
+    );
+    const read = { "*": "allow", "secrets/**": "ask", "vault/**": "ask" } as const;
+
+    const kept = await OmpPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissionsFrom({ permission: { read } }),
+    });
+    expect(loadYaml(kept.getFileContent())).toEqual({
+      tools: { restrictedFolders: ["~/private", "secrets", "vault"], approval: { read: "allow" } },
+    });
+
+    const authored = await OmpPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissionsFrom({
+        permission: { read },
+        omp: { restrictedFolders: ["~/work"] },
+      }).forTarget({ toolTarget: "omp" }),
+    });
+    expect(loadYaml(authored.getFileContent())).toEqual({
+      tools: { restrictedFolders: ["~/work", "secrets", "vault"], approval: { read: "allow" } },
+    });
+  });
+
   it("should skip categories oh-my-pi has no tool for and honor all-tools restrictions on bash", async () => {
     const logger = createLogger();
     const permissions = await OmpPermissions.fromRulesyncPermissions({
