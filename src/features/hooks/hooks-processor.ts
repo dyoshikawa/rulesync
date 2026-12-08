@@ -98,6 +98,7 @@ import { JcodeHooks } from "./jcode-hooks.js";
 import { JUNIE_CONVERTER_CONFIG, JunieHooks } from "./junie-hooks.js";
 import { KiloHooks } from "./kilo-hooks.js";
 import { KimiCodeHooks } from "./kimi-code-hooks.js";
+import { KimiCodePluginHooks } from "./kimi-code-plugin-hooks.js";
 import { KiroCliHooks } from "./kiro-cli-hooks.js";
 import { KiroHooks } from "./kiro-hooks.js";
 import { KIRO_HOOKS_OVERRIDE_KEY, KiroIdeHooks } from "./kiro-ide-hooks.js";
@@ -343,6 +344,9 @@ export const HOOKS_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>> = {
   "vibe-plugin": "vibe",
   // A Devin plugin's hooks are Devin hooks, so it reads the `devin` block.
   "devin-plugin": "devin",
+  // A Kimi Code plugin's hooks are Kimi Code hooks, so it reads the
+  // `kimi-code` block.
+  "kimi-code-plugin": "kimi-code",
 };
 
 /**
@@ -1046,6 +1050,19 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
     {
       class: KimiCodeHooks,
       meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
+      supportedEvents: KIMI_CODE_HOOK_EVENTS,
+      supportedHookTypes: ["command"],
+      supportsMatcher: true,
+    },
+  ],
+  [
+    "kimi-code-plugin",
+    {
+      // Inline `hooks` list of the plugin manifest (`kimi.plugin.json`), the
+      // same entries as the `[[hooks]]` rules of Kimi's `config.toml`.
+      // https://moonshotai.github.io/kimi-code/en/customization/plugins.html#hooks-in-plugins
+      class: KimiCodePluginHooks,
+      meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
       supportedEvents: KIMI_CODE_HOOK_EVENTS,
       supportedHookTypes: ["command"],
       supportsMatcher: true,

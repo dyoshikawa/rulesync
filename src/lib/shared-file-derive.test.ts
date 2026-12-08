@@ -225,6 +225,10 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
+        ".kimi-plugin/plugin.json": [
+          "hooks",
+          "mcp",
+        ],
         ".kiro/agents/default.json": [
           "hooks",
           "permissions",
@@ -331,6 +335,10 @@ describe("shared-file write derivation", () => {
         "kilo.json": [
           "mcp",
           "rules",
+        ],
+        "kimi.plugin.json": [
+          "hooks",
+          "mcp",
         ],
         "opencode.json": [
           "mcp",

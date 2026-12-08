@@ -246,6 +246,7 @@ const hooksProjectStandaloneTargets = [
   "vibe",
   "vibe-plugin",
   "devin-plugin",
+  "kimi-code-plugin",
   "codewhale",
   "devin",
   "reasonix",
@@ -687,6 +688,43 @@ describe("E2E: hooks", () => {
     expect(importedContent).toContain("preToolUse");
     expect(importedContent).toContain("./scripts/audit.sh");
     expect(importedContent).not.toContain("DEVIN_PLUGIN_ROOT");
+  });
+
+  it("should generate kimi-code-plugin hooks into the kimi.plugin.json manifest", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: { preToolUse: [{ command: "./scripts/audit.sh", matcher: "Bash" }] },
+      }),
+    );
+    await writeFileContent(
+      join(testDir, "kimi.plugin.json"),
+      JSON.stringify({ name: "review-tools", skills: "./skills/" }),
+    );
+
+    await runGenerate({ target: "kimi-code-plugin", features: "hooks" });
+
+    // Kimi runs plugin hooks from the plugin root, so the command stays as is,
+    // and the rest of the hand-written manifest is kept.
+    expect(JSON.parse(await readFileContent(join(testDir, "kimi.plugin.json")))).toEqual({
+      name: "review-tools",
+      skills: "./skills/",
+      hooks: [{ event: "PreToolUse", command: "./scripts/audit.sh", matcher: "Bash" }],
+    });
+    expect(await fileExists(join(testDir, ".kimi-code"))).toBe(false);
+
+    await removeFile(join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH));
+    await runImport({ target: "kimi-code-plugin", features: "hooks" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.hooks).toEqual({
+      preToolUse: [{ type: "command", command: "./scripts/audit.sh", matcher: "Bash" }],
+    });
   });
 
   it("should generate codewhale hooks into .codewhale/hooks.toml", async () => {

@@ -66,7 +66,7 @@ export const DEVIN_PLUGIN_MCP_FILE_NAME = ".mcp.json";
 // Kimi Code plugin components live directly under the plugin root. Only
 // `agents/` is auto-discovered; `skills`, `commands` and `systemPromptPath` must
 // be declared in the `kimi.plugin.json` manifest, which also carries the inline
-// `mcpServers` and `hooks` that rulesync does not write.
+// `mcpServers` and `hooks` (the only keys of it rulesync writes).
 // @see https://github.com/MoonshotAI/kimi-code/blob/%40moonshot-ai/kimi-code%402.1.1/docs/en/customization/plugins.md
 export const KIMI_CODE_PLUGIN_SYSTEM_PROMPT_FILE_NAME = "SYSTEM.md";
 // Kimi ignores a `systemPromptPath` file larger than this (in UTF-8 bytes) and
@@ -76,3 +76,8 @@ export const KIMI_CODE_PLUGIN_SYSTEM_PROMPT_MAX_BYTES = 32 * 1024;
 export const KIMI_CODE_PLUGIN_COMMANDS_DIR = "commands";
 export const KIMI_CODE_PLUGIN_AGENTS_DIR = "agents";
 export const KIMI_CODE_PLUGIN_SKILLS_DIR = "skills";
+// The manifest, at either location Kimi reads; `kimi.plugin.json` wins when
+// both exist.
+export const KIMI_CODE_PLUGIN_MANIFEST_FILE_NAME = "kimi.plugin.json";
+export const KIMI_CODE_PLUGIN_ALT_MANIFEST_DIR = ".kimi-plugin";
+export const KIMI_CODE_PLUGIN_ALT_MANIFEST_FILE_NAME = "plugin.json";
