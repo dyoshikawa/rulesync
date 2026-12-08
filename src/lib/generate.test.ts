@@ -999,7 +999,11 @@ describe("generate", () => {
       {
         feature: "commands",
         processorClass: CommandsProcessor,
-        extraOptions: () => ({ flattenedCommandNaming: "basename" }),
+        extraOptions: () => ({
+          flattenedCommandNaming: "basename",
+          // Both targets generate commands into both output roots.
+          runToolTargets: ["claudecode", "cursor"],
+        }),
       },
       {
         feature: "subagents",

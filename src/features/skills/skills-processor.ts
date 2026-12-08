@@ -9,6 +9,7 @@ import {
   CURATED_SKILLS_FEATURE_SUBDIR,
   SKILLS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
+import { ZED_SKILLS_DIR_PATH } from "../../constants/zed-paths.js";
 import { AiDir } from "../../types/ai-dir.js";
 import { DirFeatureProcessor } from "../../types/dir-feature-processor.js";
 import {
@@ -38,6 +39,10 @@ import {
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
+import {
+  isZedCommandSkillFile,
+  zedCommandSkillNameExists,
+} from "../commands/zed-command-skill-name.js";
 import { AgentsmdSkill } from "./agentsmd-skill.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { AiassistantSkill } from "./aiassistant-skill.js";
@@ -222,7 +227,8 @@ type ToolSkillFactory = {
     /**
      * Optional generate-time hook for a tool whose own settings can make it
      * ignore the directory rulesync writes to (e.g. Amp's
-     * `amp.skills.disableGlobalAgentsSkills`). Called once per run, only when
+     * `amp.skills.disableGlobalAgentsSkills`), or that limits the generated
+     * skills as a whole (Zed's catalog budget). Called once per run, only when
      * at least one skill is generated for the tool; every returned message is
      * logged as a warning.
      */
@@ -230,6 +236,8 @@ type ToolSkillFactory = {
       outputRoot: string;
       global: boolean;
       logger: Logger;
+      /** The skills generated for the tool in this run. */
+      toolSkills: readonly ToolSkill[];
     }): Promise<string[]>;
   };
   meta: {
@@ -1137,6 +1145,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
         outputRoot: this.outputRoot,
         global: this.global,
         logger: this.logger,
+        toolSkills,
       });
       for (const warning of warnings) {
         this.logger.warn(warning);
@@ -1596,6 +1605,24 @@ export class SkillsProcessor extends DirFeatureProcessor {
         toolTargets: ["antigravity-ide", "antigravity-cli"],
         skillsRelativeDirPath: relativeDirPath,
         global: false,
+      }))
+    ) {
+      return false;
+    }
+    // Zed commands are emitted into the shared `.agents/skills/` tree in both
+    // scopes (project and home directory), so the same applies there — but
+    // only to a directory holding what a Zed command writes, so a same-named
+    // skill of someone who does not use Zed stays a skill.
+    if (
+      relativeDirPath === ZED_SKILLS_DIR_PATH &&
+      (await zedCommandSkillNameExists({
+        inputRoots: this.inputRoots,
+        dirName,
+        skillsRelativeDirPath: relativeDirPath,
+        global: this.global,
+      })) &&
+      (await isZedCommandSkillFile({
+        skillDirPath: join(outputRoot, relativeDirPath, dirName),
       }))
     ) {
       return false;

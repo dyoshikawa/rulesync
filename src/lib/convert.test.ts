@@ -369,6 +369,35 @@ describe("convertFromTool", () => {
         expect.objectContaining({ flattenedCommandNaming: "path" }),
       );
     });
+
+    it("should pass the destination targets that generate commands as runToolTargets", async () => {
+      // Zed defers to an Antigravity target writing the same `.agents/skills/`
+      // file, so each destination processor must know the others.
+      mockConfig.getFeatures.mockReturnValue(["commands"]);
+      vi.mocked(CommandsProcessor.getToolTargets).mockReturnValue([
+        "cursor",
+        "zed",
+        "antigravity-ide",
+      ]);
+
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "cursor",
+        // `codexcli` is not a commands target in this mock, so it is left out.
+        toTools: ["zed", "antigravity-ide", "codexcli"],
+      });
+
+      expect(CommandsProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "zed", runToolTargets: ["zed", "antigravity-ide"] }),
+      );
+      expect(CommandsProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toolTarget: "antigravity-ide",
+          runToolTargets: ["zed", "antigravity-ide"],
+        }),
+      );
+    });
   });
 
   describe("skills feature", () => {

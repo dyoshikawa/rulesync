@@ -94,6 +94,7 @@ import { TraeCommand } from "./trae-command.js";
 import { WarpCommand } from "./warp-command.js";
 import { ZcodeCommand } from "./zcode-command.js";
 import { ZcodePluginCommand } from "./zcode-plugin-command.js";
+import { ZedCommand } from "./zed-command.js";
 import { ZoocodeCommand } from "./zoocode-command.js";
 
 /**
@@ -165,6 +166,12 @@ type ToolCommandFactory = {
       rulesyncCommand: RulesyncCommand;
       global: boolean;
       inputRoots: readonly string[];
+      /**
+       * Every target that generates commands into the same output root in
+       * this run, for a tool whose output can collide with another target's
+       * (Zed and Antigravity both emit commands into `.agents/skills/`).
+       */
+      runToolTargets: readonly ToolTarget[];
     }): Promise<string | null> | string | null;
   };
   meta: {
@@ -1049,6 +1056,27 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
       },
     },
   ],
+  [
+    "zed",
+    {
+      class: ZedCommand,
+      meta: {
+        // Zed has no command file format: every skill is a `/name` slash
+        // command, and `disable-model-invocation: true` keeps it user-invoked.
+        // Commands are emitted as `.agents/skills/<name>/SKILL.md` (project)
+        // and `~/.agents/skills/<name>/SKILL.md` (global). The skills feature
+        // owns that tree, so import and generate-delete never scan it —
+        // mirrors the Devin, Warp and Kimi Code commands targets.
+        // https://zed.dev/docs/ai/skills
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
+        skipToolFileScan: true,
+      },
+    },
+  ],
 ]);
 
 /**
@@ -1110,6 +1138,7 @@ export class CommandsProcessor extends FeatureProcessor {
   }
   private readonly getFactory: GetFactory;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
+  private readonly runToolTargets: readonly ToolTarget[];
 
   constructor({
     outputRoot = process.cwd(),
@@ -1119,6 +1148,7 @@ export class CommandsProcessor extends FeatureProcessor {
     getFactory = defaultGetFactory,
     dryRun = false,
     flattenedCommandNaming = "basename",
+    runToolTargets = [],
     logger,
   }: {
     outputRoot?: string;
@@ -1128,6 +1158,8 @@ export class CommandsProcessor extends FeatureProcessor {
     getFactory?: GetFactory;
     dryRun?: boolean;
     flattenedCommandNaming?: FlattenedCommandNaming;
+    /** See `getWriteBlockReason`'s `runToolTargets`. */
+    runToolTargets?: readonly ToolTarget[];
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
@@ -1141,6 +1173,7 @@ export class CommandsProcessor extends FeatureProcessor {
     this.global = global;
     this.getFactory = getFactory;
     this.flattenedCommandNaming = flattenedCommandNaming;
+    this.runToolTargets = runToolTargets;
   }
 
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
@@ -1182,6 +1215,7 @@ export class CommandsProcessor extends FeatureProcessor {
         rulesyncCommand: commandToConvert,
         global: this.global,
         inputRoots: this.inputRoots,
+        runToolTargets: this.runToolTargets,
       });
       if (writeBlockReason !== undefined && writeBlockReason !== null) {
         // Checked before the collision bookkeeping so a name the tool refuses

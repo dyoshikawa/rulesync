@@ -1437,6 +1437,7 @@ describe("CommandsProcessor", () => {
           "kimi-code",
           "zcode",
           "zcode-plugin",
+          "zed",
         ]),
       );
     });
@@ -1495,6 +1496,7 @@ describe("CommandsProcessor", () => {
           "kimi-code",
           "zcode",
           "zcode-plugin",
+          "zed",
         ]),
       );
     });
@@ -1548,6 +1550,7 @@ describe("CommandsProcessor", () => {
           "warp",
           "kimi-code",
           "zcode",
+          "zed",
         ]),
       );
     });

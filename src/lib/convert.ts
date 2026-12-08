@@ -305,10 +305,12 @@ function buildModelsStrategy(ctx: ConvertContext) {
 }
 
 function buildCommandsStrategy(ctx: ConvertContext) {
-  const { config, logger } = ctx;
+  const { config, logger, toTools } = ctx;
   const global = config.getGlobal();
   const outputRoot = getOutputRoot(config);
   const allTargets = CommandsProcessor.getToolTargets({ global, includeSimulated: false });
+  const resolvedRoot = (toolTarget: ToolTarget) =>
+    resolveToolOutputRoot({ outputRoot, toolTarget, global });
 
   return {
     feature: "commands" as const,
@@ -316,12 +318,19 @@ function buildCommandsStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new CommandsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolvedRoot(toolTarget),
         toolTarget,
         global,
         dryRun,
         logger,
         flattenedCommandNaming: config.getFlattenedCommandNaming(),
+        // The destination targets writing into the same root, so a target
+        // whose output collides with another's defers to it (mirrors
+        // `getCommandsRunToolTargets` in generate.ts).
+        runToolTargets: toTools.filter(
+          (target) =>
+            allTargets.includes(target) && resolvedRoot(target) === resolvedRoot(toolTarget),
+        ),
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
