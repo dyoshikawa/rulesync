@@ -282,6 +282,47 @@ describe("checkSubagentSkillReferences", () => {
     expect(await check()).toEqual([]);
   });
 
+  it("ignores a hand-written copy in a skill directory another target sweeps", async () => {
+    // `.agents/skills/` is shared: codexcli, with the skills feature on, does
+    // not generate the skill there, so `generate --delete` removes the copy.
+    await writeConfig({ targets: { "antigravity-cli": ["subagents"], codexcli: ["skills"] } });
+    await writeSubagent('antigravity-cli:\n  skills: ["skills/api-standards"]');
+    await writeSkill({ name: "api-standards", targets: ["antigravity-cli"] });
+    await writeFileContent(
+      join(testDir, ".agents", "skills", "api-standards", "SKILL.md"),
+      "---\nname: api-standards\ndescription: Hand-placed copy\n---\n\nBody\n",
+    );
+
+    expect(await check()).toEqual([
+      expect.objectContaining({ code: "subagents/skill-feature-disabled" }),
+    ]);
+
+    // Once codexcli generates the skill into the shared directory, it stays.
+    await writeSkill({ name: "api-standards", targets: ["antigravity-cli", "codexcli"] });
+    expect(await check()).toEqual([]);
+  });
+
+  it("reports a scheduled-task skill rather than the disabled skills feature", async () => {
+    await writeConfig({ targets: ["claudecode"], features: ["subagents"] });
+    await writeSubagent('claudecode:\n  skills: ["nightly-report"]');
+    await writeSkill({ name: "nightly-report", extra: "claudecode:\n  scheduled-task: true\n" });
+
+    expect(await check()).toEqual([
+      expect.objectContaining({ code: "subagents/skill-scheduled-task" }),
+    ]);
+  });
+
+  it("checks only the subagents junie reads at its nesting limits", async () => {
+    // Junie reads one subdirectory level and never `skills/`.
+    await writeConfig({ targets: ["junie"], features: ["subagents", "skills"] });
+    await writeSubagent('junie:\n  skills: ["missing"]', join("review", "deep", "a.md"));
+    await writeSubagent('junie:\n  skills: ["missing"]', join("skills", "b.md"));
+    expect(await check()).toEqual([]);
+
+    await writeSubagent('junie:\n  skills: ["missing"]', join("review", "c.md"));
+    expect(await check()).toEqual([expect.objectContaining({ code: "subagents/skill-not-found" })]);
+  });
+
   it("reports a reference to a Claude Code scheduled-task skill", async () => {
     await writeConfig({ targets: ["claudecode"], features: ["subagents", "skills"] });
     await writeSubagent('claudecode:\n  skills: ["nightly-report"]');
@@ -388,6 +429,24 @@ describe("checkSubagentSkillReferences", () => {
           code: "subagents/skill-not-found",
           message: expect.stringContaining("'missing-skill'"),
         }),
+      ]);
+    });
+
+    it("reports a scheduled-task skill in global mode too", async () => {
+      // Global scope writes it to ~/.claude/scheduled-tasks/, not a skill directory.
+      await writeConfig({
+        targets: ["claudecode"],
+        features: ["subagents", "skills"],
+        global: true,
+      });
+      await writeSubagent('claudecode:\n  skills: ["nightly-report"]');
+      await writeSkill({
+        name: "nightly-report",
+        extra: "claudecode:\n  scheduled-task: true\n",
+      });
+
+      expect(await check()).toEqual([
+        expect.objectContaining({ code: "subagents/skill-scheduled-task" }),
       ]);
     });
 

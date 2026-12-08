@@ -97,6 +97,7 @@ async function loadToolSkillNames({
       // import-only or configured extra root may not be one the tool loads.
       const dirNames = await new SkillsProcessor({
         outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        inputRoots: config.getInputRoots(),
         toolTarget,
         global,
         logger,
@@ -247,6 +248,40 @@ type ReferenceContext = {
  * Why a skill that exists in the rulesync sources is not generated for the
  * target, or `undefined` when it is.
  */
+/**
+ * Whether another configured target with the `skills` feature on shares
+ * `target`'s skill directory (`.agents/skills/`, `.claude/skills/` and the
+ * like are shared by several targets) without generating `skill` there. Such a
+ * target's orphan sweep (`generate --delete`) removes a copy of the skill
+ * placed there by hand, so that copy is no evidence the skill stays.
+ */
+function isSweptBySharingTarget({
+  config,
+  target,
+  skill,
+  isScheduledTask,
+  skillsTargets,
+}: {
+  config: Config;
+  target: ToolTarget;
+  skill: RulesyncSkill;
+  isScheduledTask: boolean;
+  skillsTargets: Set<ToolTarget>;
+}): boolean {
+  const global = config.getGlobal();
+  const skillDirOf = (toolTarget: ToolTarget): string | undefined =>
+    SkillsProcessor.getFactory(toolTarget)?.class.getSettablePaths({ global }).relativeDirPath;
+  const targetSkillDir = skillDirOf(target);
+  if (targetSkillDir === undefined) return false;
+  return config.getTargets().some((other) => {
+    if (other === target || !skillsTargets.has(other)) return false;
+    if (!config.getFeatures(other).includes("skills")) return false;
+    const otherFactory = SkillsProcessor.getFactory(other);
+    if (otherFactory === undefined || skillDirOf(other) !== targetSkillDir) return false;
+    return isScheduledTask || !otherFactory.class.isTargetedByRulesyncSkill(skill);
+  });
+}
+
 async function findGenerationGap({
   context,
   skill,
@@ -269,17 +304,18 @@ async function findGenerationGap({
       hint: `Remove the reference from '${target}.skills', or install the skill for '${target}' by other means.`,
     };
   }
-  if (!config.getFeatures(target).includes("skills")) {
+  const isScheduledTask = skill.getFrontmatter().claudecode?.["scheduled-task"] === true;
+  const featureDisabled = !config.getFeatures(target).includes("skills");
+  if (
+    featureDisabled &&
+    (await getToolSkillNames(target)).has(skillName) &&
+    !isSweptBySharingTarget({ config, target, skill, isScheduledTask, skillsTargets })
+  ) {
     // With the feature off, `generate` neither writes nor sweeps the target's
     // skill directory, so a copy placed there by hand stays and is loaded.
-    if ((await getToolSkillNames(target)).has(skillName)) return undefined;
-    return {
-      code: "subagents/skill-feature-disabled",
-      message: `${where}, but the 'skills' feature is not enabled for '${target}', so '${skillPath}' is not generated for it.`,
-      hint: `Enable the 'skills' feature for '${target}' in rulesync.jsonc, or remove the reference.`,
-    };
+    return undefined;
   }
-  if (skill.getFrontmatter().claudecode?.["scheduled-task"] === true) {
+  if (isScheduledTask) {
     // A scheduled task is written to Claude Code's scheduled-tasks directory
     // (global scope only), never to a skill directory, so no subagent can
     // preload it as a skill.
@@ -287,6 +323,13 @@ async function findGenerationGap({
       code: "subagents/skill-scheduled-task",
       message: `${where}, but '${skillPath}' is a Claude Code scheduled task ('claudecode.scheduled-task: true'), which rulesync does not write to the '${target}' skill directory.`,
       hint: `Reference a regular skill instead, or remove the reference.`,
+    };
+  }
+  if (featureDisabled) {
+    return {
+      code: "subagents/skill-feature-disabled",
+      message: `${where}, but the 'skills' feature is not enabled for '${target}', so '${skillPath}' is not generated for it.`,
+      hint: `Enable the 'skills' feature for '${target}' in rulesync.jsonc, or remove the reference.`,
     };
   }
   if (!skillFactory.class.isTargetedByRulesyncSkill(skill)) {
