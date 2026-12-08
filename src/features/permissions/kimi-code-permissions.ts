@@ -140,6 +140,7 @@ function mergeKimiCodePermissionSection({
         includeArrayForm: true,
       }),
       generated: toRecord(patch.permission).rules,
+      ignoredScopes: KIMI_CODE_IGNORED_USER_RULE_SCOPES,
     });
     if (leftOut.length === 0) {
       for (const key of arrayKeys) {
@@ -148,7 +149,7 @@ function mergeKimiCodePermissionSection({
     } else {
       warnWithFallback(
         undefined,
-        `Kimi Code permissions: kept the \`[permission] ${arrayKeys.join(" / ")}\` array form in ${KIMI_CODE_CONFIG_SHARED_FILE_KEY}, because these of its rules are not in the generated rules: ${leftOut.join(", ")}. Run \`rulesync import --targets kimi-code --features permissions --global\` to lift them into \`kimi-code.rules\`; the arrays are removed once every rule in them is generated.`,
+        `Kimi Code permissions: kept the \`[permission] ${arrayKeys.join(" / ")}\` array form in ${getKimiCodeConfigSharedFileKey({ global: true })}, because these of its rules are not in the generated rules: ${leftOut.join(", ")}. Run \`rulesync import --targets kimi-code --features permissions --global\` to lift them into \`kimi-code.rules\`; the arrays are removed once every rule in them is generated.`,
       );
     }
   }
@@ -653,13 +654,17 @@ function readKimiCodeNativeRules({
 function describeKimiCodeRulesLeftOut({
   existing,
   generated,
+  ignoredScopes = new Set<string>(),
 }: {
   existing: KimiCodePermissionRule[];
   generated: unknown;
+  /** Scopes Kimi drops in the file being written; such a rule covers nothing. */
+  ignoredScopes?: ReadonlySet<string>;
 }): string[] {
   const kept = new Set(
     (Array.isArray(generated) ? generated : [])
       .filter(isRecord)
+      .filter((rule) => !ignoredScopes.has(String(rule.scope ?? "")))
       .map((rule) => `${String(rule.decision)} ${String(rule.pattern)}`),
   );
   return existing
