@@ -114,6 +114,9 @@ describe("registry derivation", () => {
       // Runtime twin of `crush.json`: written instead of it when the project
       // already keeps a `.crush.json`, so getSettablePaths never declares it.
       "**/.crush.json",
+      // Kimi Code's alternative plugin manifest: written only when it is the
+      // manifest already on disk, so getSettablePaths never declares it.
+      "**/.kimi-plugin/plugin.json",
       // Crush user config: emitted in GLOBAL scope only (project scope writes
       // `crush.json` instead), so project derivation never yields it.
       "**/.config/crush/crush.json",
@@ -386,6 +389,13 @@ describe("filterGitignoreEntries", () => {
       expect(result).toContain("**/CLAUDE.md");
       expect(result).toContain("**/.github/instructions/");
       expect(result).not.toContain("**/.cursor/");
+    });
+
+    it("should never gitignore the hand-written Kimi Code plugin manifest", () => {
+      const result = filterGitignoreEntries({ logger, targets: ["kimi-code-plugin"] });
+
+      expect(result).not.toContain("**/kimi.plugin.json");
+      expect(result).not.toContain("**/.kimi-plugin/plugin.json");
     });
 
     it("should include shared copilot rule entries for copilotcli target", () => {

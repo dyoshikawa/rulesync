@@ -137,6 +137,11 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   ".mimocode/mimocode.jsonc",
   "opencode.json",
   "opencode.jsonc",
+  // Kimi Code plugin manifest (either location): the plugin author's `name`,
+  // `skills`, `systemPromptPath` and other keys sit beside the `mcpServers` and
+  // `hooks` keys rulesync writes, and it ships with the plugin.
+  "kimi.plugin.json",
+  ".kimi-plugin/plugin.json",
 ];
 
 /**

@@ -94,3 +94,38 @@ describe("KimiCodePluginHooks", () => {
     });
   });
 });
+
+describe("KimiCodePluginHooks edge cases", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+  });
+
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  it("fails to load, so import skips, when the plugin has no manifest", async () => {
+    await expect(KimiCodePluginHooks.fromFile({ outputRoot: testDir })).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("produces an empty payload, creating no manifest, when there are no hooks", async () => {
+    const hooks = await KimiCodePluginHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks: new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({ version: 1, hooks: {} }),
+      }),
+    });
+
+    expect(JSON.parse(hooks.getFileContent())).toEqual({});
+    expect(hooks.shouldSkipCreationWhenPayloadEmpty()).toBe(true);
+    expect(hooks.shouldRemoveWhenLeftEmpty()).toBe(false);
+  });
+});

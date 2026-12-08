@@ -1,14 +1,15 @@
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import { isMcpServers, type McpServers } from "../../types/mcp.js";
-import { readFileContentOrNull } from "../../utils/file.js";
+import { readFileContent } from "../../utils/file.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
 import {
   buildKimiCodePluginManifestContent,
   KIMI_CODE_PLUGIN_MANIFEST_PATHS,
+  KIMI_CODE_PLUGIN_PRIMARY_MANIFEST_PATH,
   mergeKimiCodePluginManifestKey,
   resolveKimiCodePluginManifestPath,
 } from "../shared/kimi-code-plugin-manifest.js";
@@ -39,10 +40,13 @@ function warnAboutPluginCwd({
   logger?: Logger;
 }): void {
   for (const [name, server] of Object.entries(servers)) {
-    if (typeof server.cwd === "string" && !server.cwd.startsWith("./")) {
+    if (
+      typeof server.cwd === "string" &&
+      (!server.cwd.startsWith("./") || posix.normalize(server.cwd).startsWith(".."))
+    ) {
       warnWithFallback(
         logger,
-        `Kimi Code plugin MCP: Kimi ignores "${name}" because its cwd "${server.cwd}" does not start with "./" (a path inside the plugin root).`,
+        `Kimi Code plugin MCP: Kimi ignores "${name}" because its cwd "${server.cwd}" is not a "./" path inside the plugin root.`,
       );
     }
   }
@@ -59,11 +63,7 @@ function warnAboutPluginCwd({
  */
 export class KimiCodePluginMcp extends ToolMcp {
   static override getSettablePaths(): ToolMcpSettablePaths {
-    const [primary] = KIMI_CODE_PLUGIN_MANIFEST_PATHS;
-    if (!primary) {
-      throw new Error("Kimi Code plugin manifest paths are not declared.");
-    }
-    return { ...primary };
+    return { ...KIMI_CODE_PLUGIN_PRIMARY_MANIFEST_PATH };
   }
 
   /** The manifest under both names Kimi reads it from. */
@@ -79,8 +79,21 @@ export class KimiCodePluginMcp extends ToolMcp {
     return true;
   }
 
+  /**
+   * Never create a manifest only to hold nothing. Matched here rather than via
+   * the shared-path list, which compares paths from the working directory and
+   * so misses a manifest under an `--output-roots` plugin directory.
+   */
   override shouldSkipCreationWhenPayloadEmpty(): boolean {
     return true;
+  }
+
+  /**
+   * The manifest is the plugin author's: even when Rulesync takes its last key
+   * out of it, the file is left in place.
+   */
+  override shouldRemoveWhenLeftEmpty(): boolean {
+    return false;
   }
 
   override setFileContent(fileContent: string): void {
@@ -104,7 +117,9 @@ export class KimiCodePluginMcp extends ToolMcp {
   }: ToolMcpFromFileParams): Promise<KimiCodePluginMcp> {
     const manifestPath = await resolveKimiCodePluginManifestPath(outputRoot);
     const filePath = join(outputRoot, manifestPath.relativeDirPath, manifestPath.relativeFilePath);
-    const fileContent = (await readFileContentOrNull(filePath)) ?? "{}";
+    // A plugin without a manifest has nothing to import; reading the missing
+    // file fails with ENOENT, which the processor treats as "no file".
+    const fileContent = await readFileContent(filePath);
     const json = parseMcpJsonOrThrow({
       fileContent,
       relativePath: filePath,

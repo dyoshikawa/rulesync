@@ -1,11 +1,12 @@
 import { join } from "node:path";
 
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
-import { readFileContentOrNull } from "../../utils/file.js";
+import { readFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import {
   buildKimiCodePluginManifestContent,
   KIMI_CODE_PLUGIN_MANIFEST_PATHS,
+  KIMI_CODE_PLUGIN_PRIMARY_MANIFEST_PATH,
   mergeKimiCodePluginManifestKey,
   resolveKimiCodePluginManifestPath,
 } from "../shared/kimi-code-plugin-manifest.js";
@@ -38,11 +39,7 @@ import {
  */
 export class KimiCodePluginHooks extends ToolHooks {
   static override getSettablePaths(): ToolHooksSettablePaths {
-    const [primary] = KIMI_CODE_PLUGIN_MANIFEST_PATHS;
-    if (!primary) {
-      throw new Error("Kimi Code plugin manifest paths are not declared.");
-    }
-    return { ...primary };
+    return { ...KIMI_CODE_PLUGIN_PRIMARY_MANIFEST_PATH };
   }
 
   /** The manifest under both names Kimi reads it from. */
@@ -58,8 +55,21 @@ export class KimiCodePluginHooks extends ToolHooks {
     return true;
   }
 
+  /**
+   * Never create a manifest only to hold nothing. Matched here rather than via
+   * the shared-path list, which compares paths from the working directory and
+   * so misses a manifest under an `--output-roots` plugin directory.
+   */
   override shouldSkipCreationWhenPayloadEmpty(): boolean {
     return true;
+  }
+
+  /**
+   * The manifest is the plugin author's: even when Rulesync takes its last key
+   * out of it, the file is left in place.
+   */
+  override shouldRemoveWhenLeftEmpty(): boolean {
+    return false;
   }
 
   override setFileContent(fileContent: string): void {
@@ -78,10 +88,11 @@ export class KimiCodePluginHooks extends ToolHooks {
     validate = true,
   }: ToolHooksFromFileParams): Promise<KimiCodePluginHooks> {
     const manifestPath = await resolveKimiCodePluginManifestPath(outputRoot);
-    const fileContent =
-      (await readFileContentOrNull(
-        join(outputRoot, manifestPath.relativeDirPath, manifestPath.relativeFilePath),
-      )) ?? "{}";
+    // A plugin without a manifest has nothing to import; reading the missing
+    // file fails with ENOENT, which the processor treats as "no file".
+    const fileContent = await readFileContent(
+      join(outputRoot, manifestPath.relativeDirPath, manifestPath.relativeFilePath),
+    );
     return new KimiCodePluginHooks({
       outputRoot,
       relativeDirPath: manifestPath.relativeDirPath,

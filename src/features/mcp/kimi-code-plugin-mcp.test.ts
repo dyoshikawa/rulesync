@@ -154,3 +154,73 @@ describe("KimiCodePluginMcp", () => {
     });
   });
 });
+
+describe("KimiCodePluginMcp edge cases", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+  });
+
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  it("fails to load, so import skips, when the plugin has no manifest", async () => {
+    await expect(KimiCodePluginMcp.fromFile({ outputRoot: testDir })).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("prefers kimi.plugin.json when both manifests exist", async () => {
+    await writeFileContent(join(testDir, "kimi.plugin.json"), JSON.stringify({ name: "a" }));
+    await writeFileContent(
+      join(testDir, ".kimi-plugin", "plugin.json"),
+      JSON.stringify({ name: "b" }),
+    );
+
+    const mcp = await KimiCodePluginMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers: { docs: { url: "https://example.com" } } }),
+      }),
+    });
+
+    expect(mcp.getRelativeDirPath()).toBe(".");
+    expect(mcp.getRelativeFilePath()).toBe("kimi.plugin.json");
+  });
+
+  it("warns about a ./ cwd that leaves the plugin root", async () => {
+    const logger = createMockLogger();
+
+    await KimiCodePluginMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: { escape: { command: "server", cwd: "./../shared" } },
+        }),
+      }),
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"escape"'));
+  });
+
+  it("keeps the manifest when its last key is removed", () => {
+    expect(
+      new KimiCodePluginMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".",
+        relativeFilePath: "kimi.plugin.json",
+        fileContent: "{}",
+      }).shouldRemoveWhenLeftEmpty(),
+    ).toBe(false);
+  });
+});

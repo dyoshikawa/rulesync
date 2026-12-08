@@ -22,8 +22,13 @@ import {
  *
  * @see https://moonshotai.github.io/kimi-code/en/customization/plugins.html#plugin-manifest
  */
+export const KIMI_CODE_PLUGIN_PRIMARY_MANIFEST_PATH: SharedWritePath = {
+  relativeDirPath: ".",
+  relativeFilePath: KIMI_CODE_PLUGIN_MANIFEST_FILE_NAME,
+};
+
 export const KIMI_CODE_PLUGIN_MANIFEST_PATHS: readonly SharedWritePath[] = [
-  { relativeDirPath: ".", relativeFilePath: KIMI_CODE_PLUGIN_MANIFEST_FILE_NAME },
+  KIMI_CODE_PLUGIN_PRIMARY_MANIFEST_PATH,
   {
     relativeDirPath: KIMI_CODE_PLUGIN_ALT_MANIFEST_DIR,
     relativeFilePath: KIMI_CODE_PLUGIN_ALT_MANIFEST_FILE_NAME,
@@ -54,11 +59,7 @@ export async function resolveKimiCodePluginManifestPath(
       return { ...path, exists: true };
     }
   }
-  const [primary] = KIMI_CODE_PLUGIN_MANIFEST_PATHS;
-  if (!primary) {
-    throw new Error("Kimi Code plugin manifest paths are not declared.");
-  }
-  return { ...primary, exists: false };
+  return { ...KIMI_CODE_PLUGIN_PRIMARY_MANIFEST_PATH, exists: false };
 }
 
 /**
