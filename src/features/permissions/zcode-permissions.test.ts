@@ -146,7 +146,7 @@ describe("ZcodePermissions", () => {
         config: { permission: { "*": { "*": "ask" }, read: { "*": "allow" } } },
         logger,
       });
-      expect(json).toEqual({});
+      expect(json).toEqual({ permission: { allowedTools: [] } });
       expect(warnings(logger)).toContain("no allow-all or deny-all tool list");
     });
 
@@ -180,7 +180,12 @@ describe("ZcodePermissions", () => {
         logger: yoloLogger,
       });
       expect(yolo).toEqual({
-        permission: { mode: "yolo", autoApproveHighRisk: true, disallowedTools: ["Bash"] },
+        permission: {
+          mode: "yolo",
+          autoApproveHighRisk: true,
+          allowedTools: [],
+          disallowedTools: ["Bash"],
+        },
       });
       expect(warnings(yoloLogger)).toContain("skips permission.disallowedTools");
       expect(warnings(yoloLogger)).toContain("Bash will not be blocked");
@@ -193,9 +198,20 @@ describe("ZcodePermissions", () => {
       );
       const logger = createMockLogger();
       const json = await generate({ config: { permission: { bash: { "*": "deny" } } }, logger });
-      expect(json).toEqual({ permission: { mode: "yolo", disallowedTools: ["Bash"] } });
+      expect(json).toEqual({
+        permission: { mode: "yolo", allowedTools: [], disallowedTools: ["Bash"] },
+      });
       expect(warnings(logger)).toContain('mode "yolo" kept in');
       expect(warnings(logger)).toContain("Bash will not be blocked");
+    });
+
+    it("writes an empty project allowedTools when a rule restricts anything", async () => {
+      expect(await generate({ config: { permission: { bash: { "*": "ask" } } } })).toEqual({
+        permission: { allowedTools: [] },
+      });
+      expect(
+        await generate({ config: { permission: { bash: { "*": "ask" } } }, global: true }),
+      ).toEqual({});
     });
 
     it("refuses to overwrite an unparseable config file", async () => {

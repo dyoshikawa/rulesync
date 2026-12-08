@@ -200,7 +200,14 @@ export class ZcodePermissions extends ToolPermissions {
     const nextPermission: Record<string, unknown> = { ...existingPermission, ...scalars };
     delete nextPermission[ZCODE_ALLOWED_TOOLS_KEY];
     delete nextPermission[ZCODE_DISALLOWED_TOOLS_KEY];
-    if (lists.allowed.length > 0) nextPermission[ZCODE_ALLOWED_TOOLS_KEY] = lists.allowed;
+    // ZCode merges the project block over the user one key by key, so with no
+    // project `allowedTools` the user list applies to the project. When the
+    // canonical config restricts anything, the project list is written even
+    // empty, so a user-scope allow cannot approve what the project asks about
+    // or denies (a rule ZCode cannot carry, such as an `ask` or a pattern).
+    if (lists.allowed.length > 0 || (!global && hasRestrictingRule(config.permission))) {
+      nextPermission[ZCODE_ALLOWED_TOOLS_KEY] = lists.allowed;
+    }
     if (lists.disallowed.length > 0) nextPermission[ZCODE_DISALLOWED_TOOLS_KEY] = lists.disallowed;
     // Checked on the merged block, so a value carried over from the existing
     // file is reported as well as one the override block sets.
@@ -269,6 +276,17 @@ export class ZcodePermissions extends ToolPermissions {
       logger,
     });
   }
+}
+
+/** Whether any canonical rule is a `deny` or an `ask`. */
+function hasRestrictingRule(permission: PermissionsConfig["permission"]): boolean {
+  return Object.entries(permission).some(
+    ([category, rules]) =>
+      !isPrototypePollutionKey(category) &&
+      Object.entries(rules).some(
+        ([pattern, action]) => !isPrototypePollutionKey(pattern) && action !== "allow",
+      ),
+  );
 }
 
 function stringListOf(value: unknown): string[] {
