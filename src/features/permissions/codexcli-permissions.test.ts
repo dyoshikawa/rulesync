@@ -3162,6 +3162,167 @@ command = "node"
       });
     });
 
+    it("authors and round-trips [agents], [skills], project_doc_* and mcp_oauth_callback_* keys", async () => {
+      const codexDir = join(testDir, ".codex");
+      await ensureDir(codexDir);
+      await writeFileContent(
+        join(codexDir, "config.toml"),
+        [
+          'model = "gpt-5"',
+          "[agents]",
+          "enabled = true",
+          "[agents.researcher]",
+          'description = "Research role."',
+          "[skills]",
+          "include_instructions = false",
+          "[[skills.config]]",
+          'name = "old"',
+          "enabled = false",
+        ].join("\n"),
+      );
+      const authored = {
+        agents: { max_concurrent_threads_per_session: 4, default_subagent_model: "gpt-5" },
+        skills: { config: [{ name: "release-notes", enabled: false }] },
+        project_doc_max_bytes: 65536,
+        project_doc_fallback_filenames: ["TEAM_GUIDE.md"],
+        mcp_oauth_callback_port: 5555,
+        mcp_oauth_callback_url: "https://remote.example.com/callback",
+      };
+      const logger = createMockLogger();
+      const rulesyncPermissions = new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({
+          permission: { read: { "src/**": "allow" } },
+          codexcli: authored,
+        }),
+      });
+
+      const codexPermissions = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions,
+        logger,
+      });
+
+      const parsed = smolToml.parse(codexPermissions.getFileContent()) as Record<string, unknown>;
+      expect(parsed.model).toBe("gpt-5");
+      expect(parsed.agents).toEqual({
+        enabled: true,
+        researcher: { description: "Research role." },
+        max_concurrent_threads_per_session: 4,
+        default_subagent_model: "gpt-5",
+      });
+      // Shallow merge: the authored `config` array replaces the existing one.
+      expect(parsed.skills).toEqual({
+        include_instructions: false,
+        config: [{ name: "release-notes", enabled: false }],
+      });
+      expect(parsed.project_doc_max_bytes).toBe(65536);
+      expect(parsed.project_doc_fallback_filenames).toEqual(["TEAM_GUIDE.md"]);
+      expect(parsed.mcp_oauth_callback_port).toBe(5555);
+      expect(parsed.mcp_oauth_callback_url).toBe("https://remote.example.com/callback");
+      expect(logger.warn.mock.calls.map((call) => String(call[0])).join("\n")).not.toContain(
+        "is not managed",
+      );
+
+      const reimported = new CodexcliPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".codex",
+        relativeFilePath: "config.toml",
+        fileContent: codexPermissions.getFileContent(),
+      });
+      const override = reimported.toRulesyncPermissions().getJson().codexcli;
+      expect(override?.agents).toEqual(parsed.agents);
+      expect(override?.skills).toEqual(parsed.skills);
+      expect(override?.project_doc_max_bytes).toBe(65536);
+      expect(override?.project_doc_fallback_filenames).toEqual(["TEAM_GUIDE.md"]);
+      expect(override?.mcp_oauth_callback_port).toBe(5555);
+      expect(override?.mcp_oauth_callback_url).toBe("https://remote.example.com/callback");
+      // `model` is not an override key, so it is not lifted on import.
+      expect(override).not.toHaveProperty("model");
+    });
+
+    it("warns when mcp_oauth_callback_url is not a loopback address", async () => {
+      const generate = async (url: string) => {
+        const logger = createMockLogger();
+        await CodexcliPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            outputRoot: testDir,
+            relativeDirPath: ".rulesync",
+            relativeFilePath: "permissions.json",
+            fileContent: JSON.stringify({
+              permission: {},
+              codexcli: { mcp_oauth_callback_url: url },
+            }),
+          }),
+          logger,
+        });
+        return logger.warn.mock.calls.map((call) => String(call[0])).join("\n");
+      };
+
+      expect(await generate("https://remote.example.com/callback")).toContain(
+        "is not a loopback address",
+      );
+      expect(await generate("http://127.0.0.1:5555/callback")).not.toContain("loopback");
+      expect(await generate("http://localhost/callback")).not.toContain("loopback");
+      expect(await generate("http://127.0.1.1/callback")).not.toContain("loopback");
+    });
+
+    it("drops the other thread-limit spelling from an existing [agents] table", async () => {
+      const codexDir = join(testDir, ".codex");
+      await ensureDir(codexDir);
+      await writeFileContent(
+        join(codexDir, "config.toml"),
+        ["[agents]", "max_threads = 2", "enabled = true"].join("\n"),
+      );
+
+      const codexPermissions = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({
+            permission: {},
+            codexcli: { agents: { max_concurrent_threads_per_session: 8 } },
+          }),
+        }),
+      });
+
+      const parsed = smolToml.parse(codexPermissions.getFileContent()) as Record<string, unknown>;
+      expect(parsed.agents).toEqual({ enabled: true, max_concurrent_threads_per_session: 8 });
+    });
+
+    it("keeps hand-written project_doc_* and [skills] keys that the override does not author", async () => {
+      const codexDir = join(testDir, ".codex");
+      await ensureDir(codexDir);
+      await writeFileContent(
+        join(codexDir, "config.toml"),
+        [
+          "project_doc_max_bytes = 131072",
+          "[[skills.config]]",
+          'name = "draft"',
+          "enabled = false",
+        ].join("\n"),
+      );
+
+      const codexPermissions = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission: { read: { "src/**": "allow" } } }),
+        }),
+      });
+
+      const parsed = smolToml.parse(codexPermissions.getFileContent()) as Record<string, unknown>;
+      expect(parsed.project_doc_max_bytes).toBe(131072);
+      expect(parsed.skills).toEqual({ config: [{ name: "draft", enabled: false }] });
+    });
+
     it("authors and round-trips the [auto_review] table, shallow-merged with existing keys", async () => {
       const codexDir = join(testDir, ".codex");
       await ensureDir(codexDir);
