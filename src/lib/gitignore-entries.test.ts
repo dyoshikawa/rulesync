@@ -243,6 +243,7 @@ describe("registry derivation", () => {
       // `takt make` run artifacts, never removed by Takt (issue #2421).
       "takt::general::**/.takt/make/",
       "takt::general::**/.takt/config.yaml",
+      "takt::rules::**/.takt/workflows/rules/",
       // Muse Code's `--subagent-worktree-isolation` worktrees, which the
       // runtime removes only when they are clean (issue #2727).
       "musecode::general::**/.muse/worktrees/",
