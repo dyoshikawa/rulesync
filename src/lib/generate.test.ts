@@ -2422,6 +2422,8 @@ describe("GENERATION_STEP_GRAPH", () => {
       "ignore",
       "commands",
       "skills",
+      // Workflows write no shared file, so they run as soon as nothing blocks them.
+      "workflows",
       "subagents",
       "mcp",
       "models",

@@ -45,6 +45,11 @@ import {
   SubagentsProcessorToolTargetSchema,
   toolSubagentFactories,
 } from "../features/subagents/subagents-processor.js";
+import {
+  toolWorkflowFactories,
+  WorkflowsProcessor,
+  WorkflowsProcessorToolTargetSchema,
+} from "../features/workflows/workflows-processor.js";
 import type { Feature } from "./features.js";
 import type { ToolTarget } from "./tool-targets.js";
 
@@ -131,6 +136,12 @@ export const PROCESSOR_REGISTRY: ReadonlyArray<ProcessorRegistryEntry> = [
     processor: ChecksProcessor,
     schema: ChecksProcessorToolTargetSchema,
     factory: toolCheckFactories,
+  },
+  {
+    feature: "workflows",
+    processor: WorkflowsProcessor,
+    schema: WorkflowsProcessorToolTargetSchema,
+    factory: toolWorkflowFactories,
   },
 ];
 

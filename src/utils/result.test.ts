@@ -13,6 +13,7 @@ const emptyResult: CountableResult = {
   hooksCount: 0,
   permissionsCount: 0,
   checksCount: 0,
+  workflowsCount: 0,
 };
 
 describe("calculateTotalCount", () => {

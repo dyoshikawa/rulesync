@@ -59,6 +59,8 @@ const mockGenerateResult: GenerateResult = {
   permissionsPaths: [],
   checksCount: 0,
   checksPaths: [],
+  workflowsCount: 0,
+  workflowsPaths: [],
   activationCount: 0,
   activationPaths: [],
   pluginManifestCount: 0,
@@ -82,6 +84,7 @@ const mockImportResult: ImportResult = {
   hooksCount: 0,
   permissionsCount: 0,
   checksCount: 0,
+  workflowsCount: 0,
 };
 
 const mockConvertResult: ConvertResult = {
@@ -95,6 +98,7 @@ const mockConvertResult: ConvertResult = {
   hooksCount: 0,
   permissionsCount: 0,
   checksCount: 0,
+  workflowsCount: 0,
 };
 
 beforeEach(() => {

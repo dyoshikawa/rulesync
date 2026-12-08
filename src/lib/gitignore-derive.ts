@@ -46,6 +46,15 @@ const isCommittedOutput = (factory: unknown): boolean => {
   return meta?.committedOutput === true;
 };
 
+// Set by an output whose directory name is too generic to ignore anywhere in
+// the tree (the plugin-root `workflows/` would also match `.github/workflows/`
+// and `.rulesync/workflows/`).
+const skipsGitignore = (factory: unknown): boolean => {
+  if (typeof factory !== "object" || factory === null || !("meta" in factory)) return false;
+  const meta = (factory as { meta?: { skipGitignore?: boolean } }).meta;
+  return meta?.skipGitignore === true;
+};
+
 const supportsProject = (factory: unknown): boolean => {
   if (typeof factory !== "object" || factory === null || !("meta" in factory)) return true;
   const meta = (factory as { meta?: { supportsProject?: boolean } }).meta;
@@ -78,6 +87,7 @@ const deriveDirEntries = (factories: FactoryMap, feature: Feature): GitignoreEnt
     // review-guidelines skill) must not be gitignored:
     // ignoring them would disable the very feature the adapter generates.
     if (isCommittedOutput(factory)) continue;
+    if (skipsGitignore(factory)) continue;
     const paths = getProjectPaths(factory) as {
       relativeDirPath?: string;
       relativeFilePath?: string;
@@ -162,9 +172,10 @@ const deriveRulesEntries = (): GitignoreEntryTag[] => {
   return entries;
 };
 
-// commands/skills/subagents/checks emit a directory tree; mcp/models/hooks/permissions/ignore
-// emit a single file; rules has a composite root+nonRoot shape.
-const DIR_FEATURES = new Set<Feature>(["commands", "skills", "subagents", "checks"]);
+// commands/skills/subagents/checks/workflows emit a directory tree;
+// mcp/models/hooks/permissions/ignore emit a single file; rules has a composite
+// root+nonRoot shape.
+const DIR_FEATURES = new Set<Feature>(["commands", "skills", "subagents", "checks", "workflows"]);
 const FILE_FEATURES = new Set<Feature>(["mcp", "models", "hooks", "permissions", "ignore"]);
 
 const deriveFeatureGitignoreEntries = (feature: Feature): GitignoreEntryTag[] => {
@@ -186,6 +197,7 @@ const DERIVED_FEATURES: ReadonlyArray<Feature> = [
   "permissions",
   "ignore",
   "checks",
+  "workflows",
 ];
 
 // Every committed output a tool writes at project scope, as a file glob. These

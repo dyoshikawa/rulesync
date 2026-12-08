@@ -535,6 +535,8 @@ export const checksProcessorToolTargetTuple = [
 
 export const modelsProcessorToolTargetTuple = ["opencode", "opencodev1", "pi"] as const;
 
+export const workflowsProcessorToolTargetTuple = ["claudecode", "claudecode-plugin"] as const;
+
 export const ALL_TOOL_TARGET_TUPLES = [
   rulesProcessorToolTargetTuple,
   ignoreProcessorToolTargetTuple,
@@ -546,4 +548,5 @@ export const ALL_TOOL_TARGET_TUPLES = [
   hooksProcessorToolTargetTuple,
   permissionsProcessorToolTargetTuple,
   checksProcessorToolTargetTuple,
+  workflowsProcessorToolTargetTuple,
 ] as const;

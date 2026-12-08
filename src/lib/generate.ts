@@ -31,6 +31,7 @@ import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { RulesyncSubagent } from "../features/subagents/rulesync-subagent.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import { AiDir } from "../types/ai-dir.js";
 import { AiFile } from "../types/ai-file.js";
 import { DirFeatureProcessor } from "../types/dir-feature-processor.js";
@@ -94,6 +95,8 @@ export type GenerateResult = {
   permissionsPaths: string[];
   checksCount: number;
   checksPaths: string[];
+  workflowsCount: number;
+  workflowsPaths: string[];
   activationCount: number;
   activationPaths: string[];
   pluginManifestCount: number;
@@ -622,6 +625,7 @@ type GenerationStepId =
   | "hooks"
   | "permissions"
   | "checks"
+  | "workflows"
   | "rules";
 
 type GenerationStep = {
@@ -770,6 +774,7 @@ export const GENERATION_STEP_GRAPH: readonly GenerationStepMeta[] = [
     dependsOn: [...(sharedWriteMeta("checks").dependsOn ?? []), "skills"],
   },
   { id: "permissions", ...sharedWriteMeta("permissions") },
+  { id: "workflows" },
   {
     id: "rules",
     ...sharedWriteMeta("rules"),
@@ -1030,6 +1035,8 @@ async function generateInWriteLandingScope(params: {
     permissions: () =>
       generatePermissionsCore({ config, logger, sweepPlan: sweepPlan.forFeature("permissions") }),
     checks: () => generateChecksCore({ config, logger, sweepPlan: sweepPlan.forFeature("checks") }),
+    workflows: () =>
+      generateWorkflowsCore({ config, logger, sweepPlan: sweepPlan.forFeature("workflows") }),
     rules: () =>
       generateRulesCore({
         config,
@@ -1155,6 +1162,8 @@ async function generateInWriteLandingScope(params: {
     permissionsPaths: get("permissions").paths,
     checksCount: get("checks").count,
     checksPaths: get("checks").paths,
+    workflowsCount: get("workflows").count,
+    workflowsPaths: get("workflows").paths,
     activationCount: activationResult.count,
     activationPaths: activationResult.paths,
     pluginManifestCount: pluginManifestResult.count,
@@ -1828,6 +1837,16 @@ function generateChecksCore(params: FeatureCoreParams): Promise<FeatureGenerateR
     featureName: "checks",
     supportedTargets: ChecksProcessor.getToolTargets({ global: config.getGlobal() }),
     createProcessor: (options) => new ChecksProcessor(options),
+  });
+}
+
+function generateWorkflowsCore(params: FeatureCoreParams): Promise<FeatureGenerateResult> {
+  const { config } = params;
+  return generateFileFeatureCore({
+    ...params,
+    featureName: "workflows",
+    supportedTargets: WorkflowsProcessor.getToolTargets({ global: config.getGlobal() }),
+    createProcessor: (options) => new WorkflowsProcessor(options),
   });
 }
 

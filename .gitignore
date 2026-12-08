@@ -564,5 +564,6 @@ rulesync.local.jsonc
 **/.warpindexingignore
 **/.agents/checks/
 **/.hermes/plugins/rulesync-checks/checks/
+**/.claude/workflows/
 !.rulesync/.aiignore
 # End of Rulesync

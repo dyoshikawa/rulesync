@@ -10,6 +10,7 @@ const ACTIVE_FEATURES_AFTER_IGNORE = [
   "hooks",
   "permissions",
   "checks",
+  "workflows",
 ] as const;
 
 export const ALL_FEATURES = [

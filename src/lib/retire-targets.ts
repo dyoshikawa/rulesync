@@ -12,6 +12,7 @@ import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { toolRuleFactories } from "../features/rules/tool-rule-factories.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { DirFeatureProcessor } from "../types/dir-feature-processor.js";
 import { caseFoldIdentity, type FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
@@ -121,6 +122,11 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
     kind: "file",
     supportedTargets: () => ChecksProcessor.getToolTargets(),
     create: (params) => new ChecksProcessor(params),
+  },
+  workflows: {
+    kind: "file",
+    supportedTargets: () => WorkflowsProcessor.getToolTargets(),
+    create: (params) => new WorkflowsProcessor(params),
   },
 };
 

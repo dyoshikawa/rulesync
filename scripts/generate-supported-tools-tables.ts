@@ -19,6 +19,7 @@ const FEATURES = [
   "hooks",
   "permissions",
   "checks",
+  "workflows",
 ] as const;
 type FeatureName = (typeof FEATURES)[number];
 
