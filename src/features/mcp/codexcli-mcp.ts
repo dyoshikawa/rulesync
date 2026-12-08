@@ -949,6 +949,14 @@ function convertToCodexFormat(mcpServers: Record<string, unknown>): Record<strin
             );
           }
         }
+      } else if (
+        key === "environment_id" &&
+        typeof value !== "string" &&
+        typeof normalized["experimentalEnvironment"] === "string"
+      ) {
+        // A malformed explicit key does not shadow the canonical spelling,
+        // whichever order the two keys come in.
+        continue;
       } else {
         converted[key] = value;
       }
