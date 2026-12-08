@@ -245,10 +245,6 @@ type ReferenceContext = {
 };
 
 /**
- * Why a skill that exists in the rulesync sources is not generated for the
- * target, or `undefined` when it is.
- */
-/**
  * Whether another configured target with the `skills` feature on shares
  * `target`'s skill directory (`.agents/skills/`, `.claude/skills/` and the
  * like are shared by several targets) without generating `skill` there. Such a
@@ -282,6 +278,10 @@ function isSweptBySharingTarget({
   });
 }
 
+/**
+ * Why a skill that exists in the rulesync sources is not generated for the
+ * target, or `undefined` when it is.
+ */
 async function findGenerationGap({
   context,
   skill,
