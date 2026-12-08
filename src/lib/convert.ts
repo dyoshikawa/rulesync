@@ -325,7 +325,8 @@ function buildCommandsStrategy(ctx: ConvertContext) {
         logger,
         flattenedCommandNaming: config.getFlattenedCommandNaming(),
         // The destination targets writing into the same root, so a target
-        // whose output collides with another's defers to it (see generate).
+        // whose output collides with another's defers to it (mirrors
+        // `getCommandsRunToolTargets` in generate.ts).
         runToolTargets: toTools.filter(
           (target) =>
             allTargets.includes(target) && resolvedRoot(target) === resolvedRoot(toolTarget),
