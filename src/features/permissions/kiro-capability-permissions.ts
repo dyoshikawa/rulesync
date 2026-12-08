@@ -654,7 +654,15 @@ function keepExistingAgentRules({
   const kept: unknown[] = [];
   const keptEntries: string[] = [];
   for (const rule of existingRules) {
-    if (!isImportableRule(rule) || !isRecord(rule)) {
+    // A rule rulesync cannot read back (a malformed or empty `match`, an effect
+    // other than allow / ask / deny such as `evaluate`) is kept verbatim rather
+    // than reinterpreted or dropped, as the global permissions.yaml merge does.
+    if (
+      !isImportableRule(rule) ||
+      !isRecord(rule) ||
+      !isPermissionAction(rule.effect) ||
+      (rule.match !== undefined && (!isStringArray(rule.match) || rule.match.length === 0))
+    ) {
       kept.push(rule);
       continue;
     }

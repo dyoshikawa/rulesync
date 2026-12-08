@@ -604,6 +604,33 @@ describe("KiroUniversalPermissions", () => {
     );
   });
 
+  it("keeps existing rules it cannot read back verbatim", async () => {
+    const malformed = [
+      { capability: "shell", match: "rm *", effect: "deny" },
+      { capability: "shell", match: [], effect: "deny" },
+      { capability: "shell", match: ["git *"], effect: "evaluate" },
+    ];
+    await writeFileContent(agentPath(), JSON.stringify({ permissions: { rules: malformed } }));
+    const perms = await KiroUniversalPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissions({ permission: {} }),
+    });
+    expect(JSON.parse(perms.getFileContent()).permissions.rules).toEqual(malformed);
+  });
+
+  it("warns when the deprecated kiro alias finds a permissions block it does not update", async () => {
+    await writeFileContent(agentPath(), JSON.stringify({ permissions: { rules: [] } }));
+    const logger = createMockLogger();
+    await KiroPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      logger,
+      rulesyncPermissions: rulesyncPermissions({ permission: {} }),
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("which the deprecated 'kiro' target does not update"),
+    );
+  });
+
   it("rejects an existing permissions field that is not an object", async () => {
     await writeFileContent(agentPath(), JSON.stringify({ permissions: ["shell"] }));
     await expect(

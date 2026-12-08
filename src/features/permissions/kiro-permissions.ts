@@ -89,6 +89,11 @@ export class KiroPermissions extends ToolPermissions {
     }
 
     const config = rulesyncPermissions.getJson();
+    if (!this.writesAskRules() && parsedResult.data.permissions !== undefined) {
+      logger?.warn(
+        `Kiro permissions: ${filePath} has a 'permissions' block (Kiro IDE 1.0 / CLI V3), which the deprecated 'kiro' target does not update; only the CLI 2.x fields are regenerated. Generate with 'kiro-cli' or 'kiro-ide' to keep it in sync, or delete it by hand.`,
+      );
+    }
     const next = buildKiroPermissionsFromRulesync({
       config,
       logger,
