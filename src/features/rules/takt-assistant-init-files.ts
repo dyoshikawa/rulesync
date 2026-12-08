@@ -121,9 +121,11 @@ export class TaktAssistantInitFiles extends ToolFile {
     const existingEntries = Array.isArray(assistant[TAKT_INIT_FILES_KEY])
       ? (assistant[TAKT_INIT_FILES_KEY] as unknown[])
       : [];
-    const preserved = existingEntries.filter(
-      (entry) => typeof entry !== "string" || !isManagedEntry(entry),
-    );
+    const preserved = [
+      ...new Set(
+        existingEntries.filter((entry) => typeof entry !== "string" || !isManagedEntry(entry)),
+      ),
+    ];
 
     const registered = this.applyTaktLimits({
       managed,

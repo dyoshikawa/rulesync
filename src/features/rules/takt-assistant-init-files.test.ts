@@ -100,6 +100,24 @@ describe("TaktAssistantInitFiles", () => {
     });
   });
 
+  it("treats other spellings of a policy path as managed and keeps one copy of a user entry", async () => {
+    await writeFileContent(
+      configPath(),
+      [
+        "assistant:",
+        "  init_files:",
+        "    - docs/a.md",
+        "    - docs/a.md",
+        "    - .takt\\facets\\policies\\style.md",
+        "",
+      ].join("\n"),
+    );
+
+    const file = await register({ instructions: [policy("style")] });
+
+    expect(parse(file)).toEqual({ assistant: { init_files: ["docs/a.md", policy("style")] } });
+  });
+
   it("retracts the rulesync entries and an emptied assistant block", async () => {
     await writeFileContent(
       configPath(),

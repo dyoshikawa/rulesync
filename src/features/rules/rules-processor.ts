@@ -464,9 +464,14 @@ export class RulesProcessor extends FeatureProcessor {
 
     this.applyLocalRootRules({ toolRules, localRootRules, factory });
 
-    const extraFiles = await this.buildMcpInstructionFiles({ toolRules, meta });
+    // Taken before the root sections run, which may append root mirrors; the
+    // registrar is called after them so each file's byte length is final
+    // (Takt's `assistant.init_files` limits are checked on it).
+    const registrableRules = [...toolRules];
 
     this.applyRootRuleSections({ toolRules, factory, convertedRules });
+
+    const extraFiles = await this.buildMcpInstructionFiles({ toolRules: registrableRules, meta });
 
     extraFiles.push(...(await this.buildLanguageSettingsFiles()));
 
@@ -567,7 +572,8 @@ export class RulesProcessor extends FeatureProcessor {
 
   /**
    * Non-root rules of some tools are not auto-loaded; the tool's MCP feature
-   * registers them in its shared config's `instructions` key. The root rule is
+   * registers them in its shared config's `instructions` key (Takt: the rules
+   * feature lists them in `assistant.init_files`). The root rule is
    * auto-loaded and never registered. Global scope opt-in via
    * `mcpInstructionsRegistrarGlobal`.
    */
