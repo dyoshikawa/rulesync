@@ -1021,10 +1021,8 @@ export class OpencodeMcp extends ToolMcp {
     const basePaths = this.getSettablePaths({ global });
     const jsonDir = join(outputRoot, basePaths.relativeDirPath);
 
-    // Instruction entries resolve relative to the config file's directory. At
-    // project scope both live at the project root, so paths pass through; at
-    // global scope the rules land under the same `.config/opencode/` dir the
-    // config lives in, so that prefix is stripped.
+    // At project scope instruction entries resolve against the project root,
+    // so paths pass through; at global scope see toGlobalInstructionEntry.
     const configDirPrefix = `${toPosixPath(basePaths.relativeDirPath).replace(/\/+$/, "")}/`;
     const normalizedInstructions = instructions.map((path) =>
       global && path.startsWith(configDirPrefix)
@@ -1070,6 +1068,7 @@ export class OpencodeMcp extends ToolMcp {
             configDirPrefix,
           }),
           `${configDirPrefix}memories/`,
+          "memories/",
         ]
       : [`${toPosixPath(this.layout.dir)}/memories/`];
     const preservedInstructions = existingInstructions.filter((entry) => {
@@ -1100,17 +1099,20 @@ export class OpencodeMcp extends ToolMcp {
 
   /**
    * Spells a global rule path (relative to the home directory, under the
-   * global config directory) as an `instructions` entry. OpenCode resolves the
-   * entry relative to the global config directory, so the prefix is stripped.
+   * global config directory) as an `instructions` entry. OpenCode resolves a
+   * relative entry against the project, not the config directory, so a global
+   * rule is written as a `~/`-rooted path, which OpenCode expands to the home
+   * directory.
+   *
+   * @see https://opencode.ai/docs/rules/
    */
   protected static toGlobalInstructionEntry({
     path,
-    configDirPrefix,
   }: {
     path: string;
     configDirPrefix: string;
   }): string {
-    return path.slice(configDirPrefix.length);
+    return `~/${path}`;
   }
 
   toRulesyncMcp(): RulesyncMcp {

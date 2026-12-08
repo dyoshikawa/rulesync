@@ -3146,10 +3146,10 @@ describe("OpencodeMcp", () => {
       if (opencodeMcp === null) throw new Error("expected a registrar result");
 
       const json = opencodeMcp.getJson() as Record<string, unknown>;
-      expect(json.instructions).toEqual(["docs/user.md", "memories/style.md"]);
+      expect(json.instructions).toEqual(["docs/user.md", "~/.config/opencode/memories/style.md"]);
     });
 
-    it("should register global instructions relative to the global config dir", async () => {
+    it("should register global instructions as home-rooted paths", async () => {
       const opencodeMcp = await OpencodeMcp.fromInstructions({
         outputRoot: testDir,
         instructions: [".config/opencode/memories/overview.md"],
@@ -3159,9 +3159,7 @@ describe("OpencodeMcp", () => {
 
       expect(opencodeMcp.getRelativeDirPath()).toBe(join(".config", "opencode"));
       const parsed = JSON.parse(opencodeMcp.getFileContent());
-      // Entries resolve relative to the config file's directory, so the
-      // `.config/opencode/` prefix is stripped.
-      expect(parsed.instructions).toEqual(["memories/overview.md"]);
+      expect(parsed.instructions).toEqual(["~/.config/opencode/memories/overview.md"]);
     });
 
     it("should fall back to opencode.json when only that file exists", async () => {
