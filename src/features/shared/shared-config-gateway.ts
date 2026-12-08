@@ -1678,7 +1678,9 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       // `disabled_mcp_tools` is recomputed per server: entries for servers
       // Rulesync does not declare (e.g. written by Grok's `/mcps` UI) survive.
       mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp_servers", "disabled_mcp_tools"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["permission", "ui"] },
+      // `ui` and `toolset` are recomputed from the existing file, so only
+      // `[ui] permission_mode` and the `[toolset]` domain lists change.
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["permission", "ui", "toolset"] },
     },
   },
   // Mistral Vibe config: mcp

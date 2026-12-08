@@ -89,6 +89,48 @@ const CanonicalPermissionsOverrideSchema = z.looseObject({
 });
 
 /**
+ * The `[toolset.web_search]` / `[toolset.web_fetch]` domain lists of the Grok
+ * Build user config (`~/.grok/config.toml`). Grok reads `[toolset]` from the
+ * user config (plus managed config and requirements), never from a project
+ * `.grok/config.toml`, so Rulesync writes these in global mode only.
+ * `web_search.allowed_domains` (at most 5 entries) and
+ * `web_search.excluded_domains` are mutually exclusive: when both are set Grok
+ * keeps the allowlist and drops the blocklist with a warning. Either list is
+ * authoritative over the model's own per-call allowlist.
+ * `web_fetch.allowed_domains` replaces Grok's built-in `web_fetch` allowlist.
+ *
+ * @see https://docs.x.ai/build/settings/reference
+ */
+export const GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX = 5;
+const GrokbuildToolsetOverrideSchema = z.looseObject({
+  web_search: z.optional(
+    z.looseObject({
+      allowed_domains: z.optional(z.array(z.string())),
+      excluded_domains: z.optional(z.array(z.string())),
+    }),
+  ),
+  web_fetch: z.optional(
+    z.looseObject({
+      allowed_domains: z.optional(z.array(z.string())),
+    }),
+  ),
+});
+export type GrokbuildToolsetOverride = z.infer<typeof GrokbuildToolsetOverrideSchema>;
+
+/**
+ * Tool-scoped override block for Grok Build (`grokbuild`): the canonical
+ * tool-scoped `permission` block plus the `toolset` domain lists, which have
+ * no canonical permission category (see {@link GrokbuildToolsetOverrideSchema}).
+ *
+ * @example
+ * { "toolset": { "web_search": { "excluded_domains": ["reddit.com"] } } }
+ */
+const GrokbuildPermissionsOverrideSchema = z.looseObject({
+  permission: z.optional(ToolScopedPermissionSchema),
+  toolset: z.optional(GrokbuildToolsetOverrideSchema),
+});
+
+/**
  * One Codewhale `[[rules]]` record of `~/.codewhale/permissions.toml`, written
  * verbatim. Codewhale parses the file with unknown fields denied, so a single
  * misspelled key would make it reject every rule in the file; the record is
@@ -2058,6 +2100,7 @@ export const PermissionsConfigSchema = z.looseObject({
   devin: z.optional(DevinPermissionsOverrideSchema),
   qoder: z.optional(QoderPermissionsOverrideSchema),
   copilotcli: z.optional(CopilotcliPermissionsOverrideSchema),
+  grokbuild: z.optional(GrokbuildPermissionsOverrideSchema),
   // Tools without tool-specific override keys still accept the canonical
   // tool-scoped `permission` block (see ToolScopedPermissionSchema).
   "antigravity-ide": z.optional(CanonicalPermissionsOverrideSchema),
@@ -2071,7 +2114,6 @@ export const PermissionsConfigSchema = z.looseObject({
   goose: z.optional(CanonicalPermissionsOverrideSchema),
   omp: z.optional(OmpPermissionsOverrideSchema),
   pool: z.optional(CanonicalPermissionsOverrideSchema),
-  grokbuild: z.optional(CanonicalPermissionsOverrideSchema),
   "kimi-code": z.optional(KimiCodePermissionsOverrideSchema),
   roo: z.optional(CanonicalPermissionsOverrideSchema),
   rovodev: z.optional(CanonicalPermissionsOverrideSchema),

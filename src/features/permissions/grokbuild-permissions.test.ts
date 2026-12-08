@@ -967,6 +967,190 @@ describe("GrokbuildPermissions", () => {
     });
   });
 
+  describe("grokbuild.toolset domain lists", () => {
+    const makeWithToolset = (toolset: Record<string, unknown>) =>
+      new RulesyncPermissions({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({
+          permission: { bash: { "git *": "allow" } },
+          grokbuild: { toolset },
+        }),
+      });
+
+    it("writes the web_search and web_fetch domain lists to the user config", async () => {
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeWithToolset({
+          web_search: { excluded_domains: ["reddit.com"] },
+          web_fetch: { allowed_domains: ["docs.rs", "x.ai"] },
+        }),
+        global: true,
+      });
+
+      const parsed = smolToml.parse(permissions.getFileContent());
+      expect(parsed.toolset).toEqual({
+        web_search: { excluded_domains: ["reddit.com"] },
+        web_fetch: { allowed_domains: ["docs.rs", "x.ai"] },
+      });
+      expect(readPermission(permissions.getFileContent()).allow).toEqual(["Bash(git *)"]);
+    });
+
+    it("keeps other [toolset] keys and lists the override does not state", async () => {
+      await writeFileContent(
+        join(testDir, ".grok", "config.toml"),
+        [
+          "[toolset.bash]",
+          "timeout_secs = 300.0",
+          "",
+          "[toolset.web_fetch]",
+          'proxy_endpoint = "https://proxy.example.com"',
+          'allowed_domains = ["old.example.com"]',
+          "",
+          "[toolset.web_search]",
+          'excluded_domains = ["pinterest.com"]',
+          "",
+        ].join("\n"),
+      );
+
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeWithToolset({
+          web_fetch: { allowed_domains: ["docs.rs"] },
+        }),
+        global: true,
+      });
+
+      const parsed = smolToml.parse(permissions.getFileContent());
+      expect(parsed.toolset).toEqual({
+        bash: { timeout_secs: 300 },
+        web_fetch: { proxy_endpoint: "https://proxy.example.com", allowed_domains: ["docs.rs"] },
+        web_search: { excluded_domains: ["pinterest.com"] },
+      });
+    });
+
+    it("leaves an existing [toolset] alone when the override is absent", async () => {
+      await writeFileContent(
+        join(testDir, ".grok", "config.toml"),
+        ["[toolset.web_search]", 'allowed_domains = ["docs.x.ai"]', ""].join("\n"),
+      );
+
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions({ bash: { "git *": "allow" } }),
+        global: true,
+      });
+
+      const parsed = smolToml.parse(permissions.getFileContent());
+      expect(parsed.toolset).toEqual({ web_search: { allowed_domains: ["docs.x.ai"] } });
+    });
+
+    it("skips the override with a warning in project mode", async () => {
+      const logger = createMockLogger();
+      const permissions = await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeWithToolset({
+          web_search: { excluded_domains: ["reddit.com"] },
+        }),
+        global: false,
+        logger,
+      });
+
+      const parsed = smolToml.parse(permissions.getFileContent());
+      expect(parsed.toolset).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("'grokbuild.toolset' was skipped in project mode"),
+      );
+    });
+
+    it("warns when web_search sets both lists or more than five allowed domains", async () => {
+      const logger = createMockLogger();
+      await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeWithToolset({
+          web_search: {
+            allowed_domains: ["a.com", "b.com", "c.com", "d.com", "e.com", "f.com"],
+            excluded_domains: ["reddit.com"],
+          },
+        }),
+        global: true,
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("mutually exclusive"));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("at most 5"));
+    });
+
+    it("imports the domain lists from the user config into grokbuild.toolset", async () => {
+      await writeFileContent(
+        join(testDir, ".grok", "config.toml"),
+        [
+          "[permission]",
+          'allow = ["Bash(git *)"]',
+          "",
+          "[toolset.bash]",
+          "timeout_secs = 300.0",
+          "",
+          "[toolset.web_search]",
+          'allowed_domains = ["docs.x.ai", "arxiv.org"]',
+          "",
+          "[toolset.web_fetch]",
+          'proxy_endpoint = "https://proxy.example.com"',
+          'allowed_domains = ["docs.rs"]',
+          "",
+        ].join("\n"),
+      );
+
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: true });
+      const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
+      expect(json.grokbuild).toEqual({
+        toolset: {
+          web_search: { allowed_domains: ["docs.x.ai", "arxiv.org"] },
+          web_fetch: { allowed_domains: ["docs.rs"] },
+        },
+      });
+    });
+
+    it("does not import [toolset] from a project config", async () => {
+      await writeFileContent(
+        join(testDir, ".grok", "config.toml"),
+        [
+          "[permission]",
+          'allow = ["Bash(git *)"]',
+          "",
+          "[toolset.web_search]",
+          'excluded_domains = ["reddit.com"]',
+          "",
+        ].join("\n"),
+      );
+
+      const tool = await GrokbuildPermissions.fromFile({ outputRoot: testDir, global: false });
+      const json = JSON.parse(tool.toRulesyncPermissions().getFileContent());
+      expect(json.grokbuild).toBeUndefined();
+    });
+
+    it("round-trips the domain lists through export and re-import", async () => {
+      const toolset = {
+        web_search: { excluded_domains: ["reddit.com", "pinterest.com"] },
+        web_fetch: { allowed_domains: ["docs.rs"] },
+      };
+      const exported = await GrokbuildPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeWithToolset(toolset),
+        global: true,
+      });
+      const reimported = new GrokbuildPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".grok",
+        relativeFilePath: "config.toml",
+        fileContent: exported.getFileContent(),
+        global: true,
+      });
+      const json = JSON.parse(reimported.toRulesyncPermissions().getFileContent());
+      expect(json.grokbuild).toEqual({ toolset });
+    });
+  });
+
   describe("fromFile", () => {
     it("reads the project-scoped .grok/config.toml when global is false", async () => {
       await writeFileContent(

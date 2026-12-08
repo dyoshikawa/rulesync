@@ -6,7 +6,9 @@ import * as smolToml from "smol-toml";
 import { GROKBUILD_CONFIG_FILE_NAME, GROKBUILD_DIR } from "../../constants/grokbuild-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import {
+  GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX,
   PermissionActionSchema,
+  type GrokbuildToolsetOverride,
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
@@ -39,6 +41,14 @@ import {
 const GROKBUILD_UI_KEY = "ui";
 const GROKBUILD_PERMISSION_MODE_KEY = "permission_mode";
 const GROKBUILD_PERMISSION_KEY = "permission";
+// `[toolset.web_search]` / `[toolset.web_fetch]` domain lists, read by Grok
+// from the user config only (requirements > user config.toml > managed).
+// https://docs.x.ai/build/settings/reference
+const GROKBUILD_TOOLSET_KEY = "toolset";
+const GROKBUILD_TOOLSET_DOMAIN_KEYS = {
+  web_search: ["allowed_domains", "excluded_domains"],
+  web_fetch: ["allowed_domains"],
+} as const;
 
 type GrokPermissionMode = "ask" | "always-approve";
 
@@ -402,6 +412,13 @@ function parseGrokRule(
  * (e.g. `[mcp_servers]`, `[permission] rules`, `[sandbox]`) and any user-authored
  * entries for tool prefixes rulesync cannot model (e.g. a pattern-only entry such as `src/**`) are preserved.
  * The file is never deleted.
+ *
+ * In global scope the `grokbuild.toolset` override writes Grok's
+ * `[toolset.web_search]` `allowed_domains` / `excluded_domains` and
+ * `[toolset.web_fetch]` `allowed_domains` lists. They have no canonical
+ * category: `WebSearch(...)` / `WebFetch(...)` rules gate single calls, while
+ * these lists bound the domains the tools run under. Only the lists the
+ * override states are written, and import reads them back from the user config.
  */
 export class GrokbuildPermissions extends ToolPermissions {
   constructor(params: AiFileParams) {
@@ -501,6 +518,13 @@ export class GrokbuildPermissions extends ToolPermissions {
           }
         : {};
 
+    const toolsetPatch = buildGrokToolsetPatch({
+      toolset: config.grokbuild?.toolset,
+      existingToolset: parsed[GROKBUILD_TOOLSET_KEY],
+      global,
+      logger,
+    });
+
     return new GrokbuildPermissions({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
@@ -509,7 +533,7 @@ export class GrokbuildPermissions extends ToolPermissions {
         fileKey: sharedConfigFileKey(paths),
         feature: "permissions",
         existingContent,
-        patch: { [GROKBUILD_PERMISSION_KEY]: permission, ...uiPatch },
+        patch: { [GROKBUILD_PERMISSION_KEY]: permission, ...uiPatch, ...toolsetPatch },
         filePath,
       }),
       validate: true,
@@ -540,10 +564,94 @@ export class GrokbuildPermissions extends ToolPermissions {
       ? { permission: fineGrained }
       : { permission: { bash: { [CATCH_ALL_PATTERN]: legacyModeAction(parsed) } } };
 
+    // The `[toolset]` domain lists only take effect in the user config, so
+    // they are read back in global mode only.
+    const toolset = this.global ? collectGrokToolsetDomains(parsed[GROKBUILD_TOOLSET_KEY]) : null;
+    if (toolset !== null) {
+      rulesyncConfig.grokbuild = { toolset };
+    }
+
     return this.toRulesyncPermissionsDefault({
       fileContent: JSON.stringify(rulesyncConfig, null, 2),
     });
   }
+}
+
+/**
+ * Build the `[toolset]` patch from the `grokbuild.toolset` override. Only the
+ * domain lists the override states are written; every other `[toolset]` key
+ * (e.g. `[toolset.bash]`, `web_fetch.proxy_endpoint`) and every list the
+ * override leaves out are kept as they are, so a hand-authored list is never
+ * removed by a generate that does not mention it. Grok reads `[toolset]` only
+ * from the user config, so in project mode the override is skipped with a
+ * warning.
+ */
+function buildGrokToolsetPatch({
+  toolset,
+  existingToolset,
+  global,
+  logger,
+}: {
+  toolset: GrokbuildToolsetOverride | undefined;
+  existingToolset: unknown;
+  global: boolean;
+  logger?: Logger;
+}): Record<string, unknown> {
+  if (toolset === undefined) return {};
+  const authored = collectGrokToolsetDomains(toolset);
+  if (authored === null) return {};
+  if (!global) {
+    logger?.warn(
+      `Grok Build permissions: 'grokbuild.toolset' was skipped in project mode — Grok reads ` +
+        `[toolset] domain lists only from the user config, so run 'generate --global' to write them ` +
+        `to ~/.grok/config.toml.`,
+    );
+    return {};
+  }
+
+  const webSearch = authored.web_search;
+  const allowedCount = webSearch?.allowed_domains?.length ?? 0;
+  if (allowedCount > 0 && (webSearch?.excluded_domains?.length ?? 0) > 0) {
+    logger?.warn(
+      `Grok Build permissions: 'grokbuild.toolset.web_search' sets both 'allowed_domains' and ` +
+        `'excluded_domains'; Grok treats them as mutually exclusive, keeps the allowlist and drops ` +
+        `the blocklist.`,
+    );
+  }
+  if (allowedCount > GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX) {
+    logger?.warn(
+      `Grok Build permissions: 'grokbuild.toolset.web_search.allowed_domains' lists ` +
+        `${allowedCount} domains, but Grok accepts at most ` +
+        `${GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX}.`,
+    );
+  }
+
+  const result: Record<string, unknown> = { ...toRecord(existingToolset) };
+  for (const [table, lists] of Object.entries(authored)) {
+    result[table] = { ...toRecord(result[table]), ...toRecord(lists) };
+  }
+  return { [GROKBUILD_TOOLSET_KEY]: result };
+}
+
+/**
+ * Pick the domain lists Rulesync manages out of a `[toolset]` table (or the
+ * `grokbuild.toolset` override, which has the same shape). Returns `null` when
+ * none is set, so callers can leave the key out entirely. Used on import too,
+ * to read a user config's lists back into the override.
+ */
+function collectGrokToolsetDomains(toolset: unknown): GrokbuildToolsetOverride | null {
+  const source = toRecord(toolset);
+  const result: Record<string, Record<string, string[]>> = {};
+  for (const [table, keys] of Object.entries(GROKBUILD_TOOLSET_DOMAIN_KEYS)) {
+    const tableValue = toRecord(source[table]);
+    const lists: Record<string, string[]> = {};
+    for (const key of keys) {
+      const value = tableValue[key];
+      if (isStringArray(value)) lists[key] = value;
+    }
+    if (Object.keys(lists).length > 0) result[table] = lists;
+  }
+  return Object.keys(result).length > 0 ? result : null;
 }
 
 /**
