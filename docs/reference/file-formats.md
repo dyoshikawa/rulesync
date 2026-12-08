@@ -1364,13 +1364,14 @@ musecode: # for Meta Muse Code-specific parameters (optional; project .agents/sk
     display-name: "Release Helper" # (optional, Muse Code 1.4.7+) shown instead of the skill id
 amp: # for Amp-specific parameters (optional; project .agents/skills/, global ~/.config/agents/skills/)
   # Global import also scans ~/.agents/skills/ then ~/.config/amp/skills/, in that order.
-  # Both are read-only discovery roots: generation and --delete still manage only
+  # Both are read-only discovery roots: by default generation and --delete manage only
   # ~/.config/agents/skills/. Invalid skills in these roots are skipped with a warning.
   # Rulesync deduplicates by directory name, while Amp uses frontmatter `name`.
-  # Import does not evaluate Amp settings (including amp.skills.disableGlobalAgentsSkills)
-  # or custom skills paths.
-  # `generate --global` warns when ~/.config/amp/settings.json(c) sets
-  # amp.skills.disableGlobalAgentsSkills to true, since Amp then skips ~/.config/agents/skills/.
+  # When ~/.config/amp/settings.json(c) sets amp.skills.disableGlobalAgentsSkills to true,
+  # Amp skips ~/.config/agents/skills/ and ~/.agents/skills/, so global generate, import and
+  # --delete use only the Amp-only ~/.config/amp/skills/ and leave those two roots alone.
+  # Skills an earlier generate wrote to ~/.config/agents/skills/ are not removed.
+  # A workspace .amp/settings.json(c) and custom skills paths (amp.skills.path) are not evaluated.
   # Every key of this section except `name`/`description` is written to the top level of the
   # generated SKILL.md, and a hand-written SKILL.md's extra keys are imported back into it instead of
   # being erased on regeneration. `name` and `description` have canonical homes at the top level, so a

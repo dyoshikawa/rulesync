@@ -26,6 +26,12 @@ export type ToolSkillFromRulesyncSkillParams = {
    * (e.g. a skill name that conformant Agent Skills clients would reject).
    */
   logger?: Logger;
+  /**
+   * The output directory the processor resolved through the tool's optional
+   * `resolveSettablePaths` hook. Only tools that declare that hook receive it;
+   * the others always write to `getSettablePaths({ global }).relativeDirPath`.
+   */
+  relativeDirPath?: string;
 };
 
 export type ToolSkillSettablePaths = {
