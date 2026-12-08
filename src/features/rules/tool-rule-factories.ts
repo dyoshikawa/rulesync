@@ -83,6 +83,7 @@ import { RooRule } from "./roo-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import { TabnineRule } from "./tabnine-rule.js";
+import { TaktAssistantInitFiles } from "./takt-assistant-init-files.js";
 import { TaktRule } from "./takt-rule.js";
 import { TheiaRule } from "./theia-rule.js";
 import {
@@ -143,13 +144,16 @@ type AdditionalConventionsConfig = {
 
 /**
  * Integration contract that lets the rules feature register non-root rule paths
- * into an MCP-owned shared config without knowing its file format. The MCP feature
- * (kilo.jsonc, opencode.json) implements `fromInstructions`.
+ * into a shared config without knowing its file format. The MCP feature
+ * (kilo.jsonc, opencode.json) implements `fromInstructions`, and so does
+ * `TaktAssistantInitFiles` (Takt's `assistant.init_files`).
  */
 type McpInstructionsRegistrar = {
   fromInstructions(params: {
     outputRoot?: string;
     instructions: string[];
+    /** UTF-8 byte length of each registered rule file, keyed by its path. */
+    instructionByteLengths?: ReadonlyMap<string, number>;
     validate?: boolean;
     global?: boolean;
     logger?: Logger;
@@ -1314,6 +1318,10 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // No `additionalConventions` here: TAKT does not synthesize a root
         // overview rule (TaktRule.fromRulesyncRule always emits non-root files),
         // so the conventions block would never be rendered anywhere.
+        // Takt's interactive assistant reads no instruction file on its own;
+        // the policy facets are registered in `assistant.init_files` of the
+        // project config (project-only upstream, so not in global mode).
+        mcpInstructionsRegistrar: TaktAssistantInitFiles,
       },
     },
   ],

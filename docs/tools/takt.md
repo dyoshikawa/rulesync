@@ -40,6 +40,8 @@ Output files are **plain Markdown** — the source frontmatter is dropped entire
 .rulesync/skills/oncall/SKILL.md →  .takt/facets/knowledge/oncall.md
 ```
 
+In project mode, every rule written to the `policies` facet is also listed in `assistant.init_files` of `.takt/config.yaml` (Takt 0.42.0+). Takt reads no instruction file on its own: the listed files are the only project context its interactive assistant receives. `output-contracts` and `workflow-rules` files are not listed, and nothing is written in global mode, because Takt reads `assistant.init_files` from the project config only. Rulesync owns the entries under `.takt/facets/policies/` and rebuilds them on every generate. Entries elsewhere and other `assistant` settings such as `formal_spec` are kept. Takt refuses a list longer than 16 files, a file over 256 KiB, or more than 1 MiB in total, so a policy that would break a limit is left out with a warning. Your own entries come first and count toward the 16 files, but their sizes are not checked.
+
 ## MCP (partial — transport allowlist only)
 
 Takt has no project- or global-level registry of MCP server _definitions_: the concrete `mcp_servers` map (`command`/`args`/`env` or `type`/`url`/`headers`) is declared **per workflow step** inside individual workflow YAML files, and Takt's `config.yaml` loader rejects unknown top-level keys. The one MCP knob `config.yaml` does expose is the **default-deny transport allowlist** `workflow_mcp_servers: { stdio, sse, http }`; until a transport is enabled there, every workflow-defined MCP server using it is refused.

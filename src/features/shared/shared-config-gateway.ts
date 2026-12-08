@@ -1128,6 +1128,11 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       // so it is replaced rather than merged: a gate deleted there must not
       // survive in config.yaml.
       checks: { kind: "replace-owned-keys", ownedKeys: [TAKT_WORKFLOW_OVERRIDES_KEY] },
+      // `assistant.init_files` registers the generated policy facets for the
+      // interactive assistant. The writer rebuilds `assistant` from the
+      // existing file, so `assistant.formal_spec` and user-written entries
+      // outside the policies facet survive.
+      rules: { kind: "replace-owned-keys", ownedKeys: ["assistant"] },
       // provider_profiles.<provider>.default_permission_mode plus the takt
       // override's step/provider tables merge into user config at depth;
       // deep-merge preserves nested sibling keys by construction.

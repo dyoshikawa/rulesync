@@ -63,6 +63,10 @@ Skill body for runbook.
     expect(
       await readFileContent(join(testDir, ".takt", "facets", "policies", "style.md")),
     ).toContain("Rule body for style.");
+    // Takt's interactive assistant reads only the files listed here.
+    expect(await readFileContent(join(testDir, ".takt", "config.yaml"))).toContain(
+      "    - .takt/facets/policies/style.md",
+    );
     expect(
       await readFileContent(join(testDir, ".takt", "facets", "instructions", "review.md")),
     ).toContain("Command body for review.");
