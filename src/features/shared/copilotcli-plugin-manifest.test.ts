@@ -121,6 +121,49 @@ describe("ensureCopilotcliPluginManifests", () => {
     }
   });
 
+  it("warns that a manifest with an unsupported Agent Plugins version is rejected", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const pluginRoot = join(testDir, "review-tools");
+      const existing = JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/9.0.0/plugin.schema.json",
+        name: "review-tools",
+      });
+      await writeFileContent(join(pluginRoot, "plugin.json"), existing);
+      const logger = createMockLogger();
+
+      await ensureCopilotcliPluginManifests({ outputRoots: [pluginRoot], dryRun: false, logger });
+
+      expect(await readFileContent(join(pluginRoot, "plugin.json"))).toBe(existing);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("rejects the plugin"));
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("legacy plugin"));
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("accepts a 1.1.0 manifest without a warning", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const pluginRoot = join(testDir, "review-tools");
+      await writeFileContent(
+        join(pluginRoot, "plugin.json"),
+        JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+          name: "review-tools",
+        }),
+      );
+      const logger = createMockLogger();
+
+      await ensureCopilotcliPluginManifests({ outputRoots: [pluginRoot], dryRun: false, logger });
+
+      expect(logger.warn).not.toHaveBeenCalled();
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("warns about an unparseable manifest without rewriting it", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {
@@ -202,6 +245,24 @@ describe("resolveCopilotcliPluginMcpSchemaUrl", () => {
       );
       expect(await resolveCopilotcliPluginMcpSchemaUrl(testDir)).toBe(
         "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("falls back to the 1.0.0 mcp schema for an unsupported version", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      await writeFileContent(
+        join(testDir, "plugin.json"),
+        JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/9.0.0/plugin.schema.json",
+          name: "x",
+        }),
+      );
+      expect(await resolveCopilotcliPluginMcpSchemaUrl(testDir)).toBe(
+        "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
       );
     } finally {
       await cleanup();

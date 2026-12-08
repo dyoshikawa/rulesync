@@ -1,36 +1,39 @@
 import { basename, join, resolve } from "node:path";
 
 import { COPILOTCLI_PLUGIN_MANIFEST_FILE_NAME } from "../../constants/plugin-paths.js";
-import { refusesWriteOutsideRoot, warnIfWriteFollowsLink } from "../../types/feature-processor.js";
-import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
-import { addTrailingNewline, readFileContentOrNull, writeFileContent } from "../../utils/file.js";
+import { refusesWriteOutsideRoot } from "../../types/feature-processor.js";
+import { quoteForLog } from "../../utils/control-characters.js";
+import { addTrailingNewline, readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import type { FeatureGenerateResult } from "../../utils/result.js";
 import { isRecord } from "../../utils/type-guards.js";
+import {
+  AGENT_PLUGINS_MCP_SCHEMA_URL,
+  AGENT_PLUGINS_PLUGIN_SCHEMA_URL,
+  agentPluginsSchemaUrl,
+  parseAgentPluginsSchemaVersion,
+} from "./agent-plugins-schemas.js";
+import {
+  createPluginNameCollisionTracker,
+  toKebabCasePluginName,
+  toPluginManifestResult,
+  writePluginManifest,
+} from "./plugin-manifest-writer.js";
 
 /**
- * The Agent Plugins versions Copilot CLI recognizes, keyed by the canonical
- * `plugin.json` `$schema` value, with the `mcp.json` `$schema` of the same
- * version. A manifest without one of these exact values loads as a legacy
- * Copilot plugin, which ignores `com.github.copilot/` and root `mcp.json`.
+ * The Agent Plugins versions Copilot CLI recognizes in a `plugin.json`
+ * `$schema`. A manifest without the canonical URL of one of them loads as a
+ * legacy Copilot plugin, which ignores `com.github.copilot/` and root
+ * `mcp.json`, except that a canonical URL of any other Agent Plugins version
+ * gets the plugin rejected.
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
  */
-const AGENT_PLUGINS_SCHEMAS: ReadonlyMap<string, string> = new Map([
-  [
-    "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-    "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
-  ],
-  [
-    "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
-    "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
-  ],
-]);
+const COPILOTCLI_AGENT_PLUGINS_VERSIONS: ReadonlySet<string> = new Set(["1.0.0", "1.1.0"]);
 
 /** The `$schema` written into a manifest Rulesync creates (the published 1.0.0). */
-export const COPILOTCLI_PLUGIN_MANIFEST_SCHEMA_URL =
-  "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+export const COPILOTCLI_PLUGIN_MANIFEST_SCHEMA_URL = AGENT_PLUGINS_PLUGIN_SCHEMA_URL;
 
 /** Longest Agent Plugins plugin name. */
 const MAX_PLUGIN_NAME_LENGTH = 64;
@@ -47,17 +50,6 @@ function isValidAgentPluginsName(name: string): boolean {
     !name.includes("--") &&
     !name.includes("..")
   );
-}
-
-/**
- * Lower-case a directory name and turn `_` into `-` (collapsing repeated and
- * trimming edge hyphens), so `My_Plugin` becomes `my-plugin`.
- */
-function toAgentPluginsName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[-_]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 }
 
 /** The parsed manifest at the plugin root, `null` when absent, `undefined` when unreadable. */
@@ -85,11 +77,11 @@ async function readManifest(
 export async function resolveCopilotcliPluginMcpSchemaUrl(outputRoot: string): Promise<string> {
   const manifest = await readManifest(join(outputRoot, COPILOTCLI_PLUGIN_MANIFEST_FILE_NAME));
   const schema = manifest?.$schema;
-  const fallback = AGENT_PLUGINS_SCHEMAS.get(COPILOTCLI_PLUGIN_MANIFEST_SCHEMA_URL);
-  if (fallback === undefined) {
-    throw new Error("The default Agent Plugins schema is not registered.");
-  }
-  return (typeof schema === "string" ? AGENT_PLUGINS_SCHEMAS.get(schema) : undefined) ?? fallback;
+  const version =
+    typeof schema === "string" ? parseAgentPluginsSchemaVersion(schema, "plugin") : undefined;
+  return version !== undefined && COPILOTCLI_AGENT_PLUGINS_VERSIONS.has(version)
+    ? agentPluginsSchemaUrl(version, "mcp")
+    : AGENT_PLUGINS_MCP_SCHEMA_URL;
 }
 
 /**
@@ -103,7 +95,8 @@ export async function resolveCopilotcliPluginMcpSchemaUrl(outputRoot: string): P
  * the plugin directory's name; the other manifest fields (`description`,
  * `version`, `author`, ...) have no Rulesync source. An existing manifest is
  * never rewritten, since it may carry hand-authored fields: Rulesync only
- * warns when it is unreadable or lacks a recognized Agent Plugins `$schema`,
+ * warns when it is unreadable, lacks an Agent Plugins `$schema` or names an
+ * Agent Plugins version Copilot CLI does not support,
  * and reports a `name` that collides with another output root's.
  */
 export async function ensureCopilotcliPluginManifests({
@@ -116,20 +109,7 @@ export async function ensureCopilotcliPluginManifests({
   logger: Logger;
 }): Promise<FeatureGenerateResult> {
   const paths: string[] = [];
-  const seenNames = new Map<string, string>();
-  const noteName = (name: string, manifestPath: string): void => {
-    const previousPath = seenNames.get(name);
-    if (previousPath === undefined) {
-      seenNames.set(name, manifestPath);
-      return;
-    }
-    warnOnceWithFallback(
-      logger,
-      `The Copilot CLI plugin manifests ${quoteForLog(manifestPath)} and ` +
-        `${quoteForLog(previousPath)} both name the plugin ${quoteForLog(name)}, so the plugins ` +
-        `collide in Copilot CLI. Rename one of the directories or set a distinct "name" by hand.`,
-    );
-  };
+  const noteName = createPluginNameCollisionTracker({ logger, toolName: "Copilot CLI" });
 
   for (const outputRoot of outputRoots) {
     const filePath = join(outputRoot, COPILOTCLI_PLUGIN_MANIFEST_FILE_NAME);
@@ -144,7 +124,17 @@ export async function ensureCopilotcliPluginManifests({
     }
     if (existing !== null) {
       const schema = existing.$schema;
-      if (typeof schema !== "string" || !AGENT_PLUGINS_SCHEMAS.has(schema)) {
+      const version =
+        typeof schema === "string" ? parseAgentPluginsSchemaVersion(schema, "plugin") : undefined;
+      if (version !== undefined && !COPILOTCLI_AGENT_PLUGINS_VERSIONS.has(version)) {
+        warnOnceWithFallback(
+          logger,
+          `The Copilot CLI plugin manifest ${quoteForLog(filePath)} declares Agent Plugins ` +
+            `version ${quoteForLog(version)}, which Copilot CLI does not support, so Copilot CLI ` +
+            `rejects the plugin and loads none of its components. Set "$schema" to ` +
+            `${quoteForLog(COPILOTCLI_PLUGIN_MANIFEST_SCHEMA_URL)}.`,
+        );
+      } else if (version === undefined) {
         warnOnceWithFallback(
           logger,
           `The Copilot CLI plugin manifest ${quoteForLog(filePath)} has no Agent Plugins ` +
@@ -154,7 +144,7 @@ export async function ensureCopilotcliPluginManifests({
         );
       }
       if (typeof existing.name === "string") {
-        noteName(existing.name, filePath);
+        noteName({ name: existing.name, manifestPath: filePath });
       }
       continue;
     }
@@ -163,7 +153,7 @@ export async function ensureCopilotcliPluginManifests({
     }
 
     const dirName = basename(resolve(outputRoot));
-    const name = toAgentPluginsName(dirName);
+    const name = toKebabCasePluginName(dirName);
     if (!isValidAgentPluginsName(name)) {
       warnOnceWithFallback(
         logger,
@@ -182,21 +172,14 @@ export async function ensureCopilotcliPluginManifests({
       );
     }
 
-    noteName(name, filePath);
+    noteName({ name, manifestPath: filePath });
 
     const content = addTrailingNewline(
       JSON.stringify({ $schema: COPILOTCLI_PLUGIN_MANIFEST_SCHEMA_URL, name }, null, 2),
     );
-    await warnIfWriteFollowsLink({ logger, rootPath: outputRoot, targetPath: filePath });
-    if (dryRun) {
-      logger.info(`[DRY RUN] Would write: ${stripControlCharacters(filePath)}`);
-    } else {
-      await writeFileContent(filePath, content);
-    }
+    await writePluginManifest({ logger, outputRoot, filePath, content, dryRun });
     paths.push(COPILOTCLI_PLUGIN_MANIFEST_FILE_NAME);
   }
 
-  // The manifest is derived from the output root, not from a `.rulesync/`
-  // source, so it has no source that could fail to load.
-  return { count: paths.length, paths, hasDiff: paths.length > 0, sourceLoadFailed: false };
+  return toPluginManifestResult(paths);
 }

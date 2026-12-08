@@ -6,6 +6,7 @@ import {
   COPILOTCLI_PLUGIN_HOOKS_FILE_NAME,
 } from "../../constants/plugin-paths.js";
 import type { Logger } from "../../utils/logger.js";
+import { warnOnceWithFallback } from "../../utils/logger.js";
 import { CopilotcliHooks } from "./copilotcli-hooks.js";
 import type { ToolHooksFromRulesyncHooksParams, ToolHooksSettablePaths } from "./tool-hooks.js";
 
@@ -43,9 +44,14 @@ export class CopilotcliPluginHooks extends CopilotcliHooks {
     params: ToolHooksFromRulesyncHooksParams & { global?: boolean; logger?: Logger },
   ): Promise<CopilotcliHooks> {
     if (typeof params.rulesyncHooks.getJson().copilotcli?.disableAllHooks === "boolean") {
-      params.logger?.warn(
-        "Ignoring copilotcli.disableAllHooks: the switch lives in a Copilot CLI " +
-          "settings file, which a plugin cannot set.",
+      // Without `copilotcli` among the targets the override has no effect at
+      // all, while with it the plain target still patches the settings file;
+      // the message stays true either way and is printed once per run.
+      warnOnceWithFallback(
+        params.logger,
+        "copilotcli.disableAllHooks is not written into the copilotcli-plugin bundle: the " +
+          "switch lives in a Copilot CLI settings file, which a plugin cannot carry. The " +
+          "copilotcli target, when enabled, still applies it to that settings file.",
       );
     }
     return super.fromRulesyncHooks(params);
