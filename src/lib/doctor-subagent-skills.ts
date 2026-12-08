@@ -470,11 +470,12 @@ export async function checkSubagentSkillReferences({
     for (const target of subagentTargets) {
       const skillsValue = generatedSkillsValue({ config, target, subagent, logger: quietLogger });
       if (skillsValue === undefined) continue;
-      const references = parseSkillReferences(skillsValue.value);
-      if (references.length === 0) {
+      if (skillsValue.value === undefined) {
         targetsWithoutSkills.push(target);
         continue;
       }
+      const references = parseSkillReferences(skillsValue.value);
+      if (references.length === 0) continue;
       targetsListingSkills.push(target);
       const context: ReferenceContext = {
         config,

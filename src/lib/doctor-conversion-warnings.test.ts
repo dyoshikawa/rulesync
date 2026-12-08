@@ -22,10 +22,13 @@ describe("checkEnforcementConversionWarnings", () => {
     vi.spyOn(process, "cwd").mockReturnValue(testDir);
     // Some permission converters add a warning on Windows only.
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    // Converters that read the user's own config (Codex) need a home.
+    vi.stubEnv("HOME_DIR", join(testDir, "home"));
   });
 
   afterEach(async () => {
     await cleanup();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -117,6 +120,42 @@ describe("checkEnforcementConversionWarnings", () => {
 
     expect(await check()).toEqual([]);
     expect(await readFileContent(join(testDir, ".claude", "settings.json"))).toBe(settings);
+  });
+
+  it("does not report a warning a setting on disk already suppresses", async () => {
+    await writeConfig({ targets: ["codexcli"], features: ["permissions"] });
+    await writePermissions({ webfetch: { "api.example.com": "allow" } });
+    expect(await check()).toEqual([
+      expect.objectContaining({
+        code: "permissions/conversion-warning",
+        message: expect.stringContaining("features.network_proxy = true"),
+      }),
+    ]);
+
+    await writeFileContent(
+      join(testDir, ".codex", "config.toml"),
+      "[features]\nnetwork_proxy = true\n",
+    );
+
+    expect(await check()).toEqual([]);
+  });
+
+  it("names the real output file in a warning about it", async () => {
+    await writeConfig({ targets: ["cursor"], features: ["permissions"] });
+    await writeFileContent(
+      join(testDir, ".rulesync", "permissions.json"),
+      JSON.stringify({ permission: {}, cursor: { sandbox: { mode: "enabled" } } }),
+    );
+
+    const diagnostics = await check();
+
+    expect(diagnostics).toEqual([
+      expect.objectContaining({
+        code: "permissions/conversion-warning",
+        message: expect.stringContaining(`not written to ${join(testDir, ".cursor", "cli.json")}`),
+      }),
+    ]);
+    expect(diagnostics[0]?.message).not.toContain("rulesync-doctor-");
   });
 
   it("does not report source-tree warnings as a target's conversion loss", async () => {
