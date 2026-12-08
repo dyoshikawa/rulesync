@@ -1850,7 +1850,7 @@ describe("applySharedConfigPatch", () => {
     expect(() =>
       applySharedConfigPatch({
         fileKey: TAKT_CONFIG_SHARED_FILE_KEY,
-        feature: "rules",
+        feature: "hooks",
         existingContent: "",
         patch: {},
       }),

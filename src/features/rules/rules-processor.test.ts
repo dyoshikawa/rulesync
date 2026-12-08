@@ -26,6 +26,7 @@ import { PiRule } from "./pi-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
 import { RulesProcessor } from "./rules-processor.js";
 import { RulesyncRule } from "./rulesync-rule.js";
+import { TaktAssistantInitFiles } from "./takt-assistant-init-files.js";
 import { type RulesProcessorToolTarget } from "./tool-rule-factories.js";
 import { WarpRule } from "./warp-rule.js";
 
@@ -3610,6 +3611,37 @@ globs: ["packages/api/**/*"]
       }
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("; the last one wins wherever they collide."),
+      );
+    });
+
+    it("should register Takt policy facets in assistant.init_files of the project config", async () => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "takt",
+      });
+      const rulesyncRules = [
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "style.md",
+          frontmatter: { targets: ["takt"] },
+          body: "# Style",
+        }),
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "report.md",
+          frontmatter: { targets: ["takt"], takt: { facet: "output-contracts" } },
+          body: "# Report",
+        }),
+      ];
+
+      const result = await processor.convertRulesyncFilesToToolFiles(rulesyncRules);
+
+      const config = result.find((file) => file instanceof TaktAssistantInitFiles);
+      expect(config?.getFileContent()).toBe(
+        "assistant:\n  init_files:\n    - .takt/facets/policies/style.md\n",
       );
     });
 

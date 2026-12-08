@@ -8,12 +8,14 @@ import {
   TAKT_RULES_DIR_PATH,
   TAKT_WORKFLOW_RULES_DIR_PATH,
 } from "../../constants/takt-paths.js";
+import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { warnWithFallback } from "../../utils/logger.js";
 import { assertSafeTaktName, prependTaktExtends } from "../takt-shared.js";
 import { RulesyncRule } from "./rulesync-rule.js";
+import { TaktAssistantInitFiles } from "./takt-assistant-init-files.js";
 import {
   ToolRule,
   ToolRuleForDeletionParams,
@@ -210,6 +212,18 @@ export class TaktRule extends ToolRule {
         relativeDirPath: join(TAKT_DIR, join(TAKT_FACETS_SUBDIR, DEFAULT_TAKT_RULE_DIR)),
       },
     };
+  }
+
+  /**
+   * The project `.takt/config.yaml`, where the generated policy facets are
+   * registered in `assistant.init_files` (see {@link TaktAssistantInitFiles}).
+   * Declared so the rules feature writes after the other features sharing the
+   * file. Takt reads `assistant.init_files` from the project config only.
+   */
+  static getExtraSharedWritePaths({
+    global = false,
+  }: { global?: boolean } = {}): SharedWritePath[] {
+    return global ? [] : [TaktAssistantInitFiles.getSettablePaths()];
   }
 
   constructor({ body, ...rest }: TaktRuleParams) {

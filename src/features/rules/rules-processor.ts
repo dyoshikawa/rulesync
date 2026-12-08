@@ -581,9 +581,18 @@ export class RulesProcessor extends FeatureProcessor {
     if (!meta.mcpInstructionsRegistrar || (this.global && !meta.mcpInstructionsRegistrarGlobal)) {
       return [];
     }
-    const instructionPaths = toolRules
-      .filter((rule) => !rule.isRoot() && !rule.isExcludedFromRootReferences())
-      .map((rule) => toPosixPath(join(rule.getRelativeDirPath(), rule.getRelativeFilePath())));
+    const registeredRules = toolRules.filter(
+      (rule) => !rule.isRoot() && !rule.isExcludedFromRootReferences(),
+    );
+    const toInstructionPath = (rule: ToolRule): string =>
+      toPosixPath(join(rule.getRelativeDirPath(), rule.getRelativeFilePath()));
+    const instructionPaths = registeredRules.map(toInstructionPath);
+    const instructionByteLengths = new Map(
+      registeredRules.map((rule) => [
+        toInstructionPath(rule),
+        Buffer.byteLength(rule.getFileContent(), "utf8"),
+      ]),
+    );
     // The registrar runs even with an empty list: it owns the managed subset
     // of the `instructions` array, so deleting the LAST non-root rule must
     // still clear its stale registrations (the registrar itself avoids
@@ -591,6 +600,7 @@ export class RulesProcessor extends FeatureProcessor {
     const registered = await meta.mcpInstructionsRegistrar.fromInstructions({
       outputRoot: this.outputRoot,
       instructions: instructionPaths,
+      instructionByteLengths,
       validate: true,
       global: this.global,
       logger: this.logger,

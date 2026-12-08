@@ -285,6 +285,7 @@ describe("shared-file write derivation", () => {
           "checks",
           "mcp",
           "permissions",
+          "rules",
         ],
         ".vibe/config.toml": [
           "mcp",

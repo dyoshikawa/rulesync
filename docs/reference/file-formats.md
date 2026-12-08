@@ -83,7 +83,7 @@ kiro: # kiro specific parameters (steering inclusion)
   fileMatchPattern: ["src/components/**/*.tsx"] # (optional) glob string or array of globs, used when inclusion is "fileMatch"
   name: "api-design" # (optional) required when inclusion is "auto"; the steering entry key
   description: "REST API design patterns. Use when creating or modifying API endpoints." # (optional) required when inclusion is "auto"; Kiro auto-includes the file when a request matches this
-takt: # takt specific parameters (optional; emitted under .takt/facets/policies/ — frontmatter is dropped on emit)
+takt: # takt specific parameters (optional; emitted under .takt/facets/policies/ — frontmatter is dropped on emit; in project mode policies are also listed in assistant.init_files of .takt/config.yaml)
   name: "renamed-stem" # (optional) override the emitted filename stem (no path separators or "..")
   extends: "base" # (optional) emit a leading `{extends:<parent>}` facet-inheritance directive (Takt 0.39.0+)
   facet: "output-contracts" # (optional) "policies" (default), "output-contracts" (Takt's output-structure/report-template facet) or "workflow-rules" (a workflow-wide rule file under .takt/workflows/rules/, applied by a workflow's all_steps.rules)
