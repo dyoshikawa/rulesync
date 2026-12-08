@@ -1932,21 +1932,45 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    * `max_depth`, `default_subagent_model`, `default_subagent_reasoning_effort`,
    * `interrupt_message`) and the custom role tables (`[agents.<name>]` with
    * `description` / `config_file` / `nickname_candidates`) that sit beside
-   * them. Codex rejects the whole file when a setting has the wrong type, so the
-   * settings are checked here; role tables pass through verbatim.
+   * them. Codex rejects the whole file when a setting has the wrong type, when
+   * a thread limit is `0`, or when both thread-limit spellings are set, so the
+   * settings are checked here; every other key must be a role table, whose
+   * known fields are checked and whose other fields pass through verbatim.
    *
-   * @see https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/config/src/config_toml.rs (`AgentsToml`)
+   * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/config_toml.rs (`AgentsToml`)
    */
   agents: z.optional(
-    z.looseObject({
-      enabled: z.optional(z.boolean()),
-      max_concurrent_threads_per_session: z.optional(z.int().check(z.nonnegative())),
-      max_threads: z.optional(z.int().check(z.nonnegative())),
-      max_depth: z.optional(z.int()),
-      default_subagent_model: z.optional(z.string()),
-      default_subagent_reasoning_effort: z.optional(z.string()),
-      interrupt_message: z.optional(z.boolean()),
-    }),
+    z
+      .catchall(
+        z.object({
+          enabled: z.optional(z.boolean()),
+          max_concurrent_threads_per_session: z.optional(z.int().check(z.positive())),
+          max_threads: z.optional(z.int().check(z.positive())),
+          max_depth: z.optional(z.int()),
+          default_subagent_model: z.optional(z.string()),
+          default_subagent_reasoning_effort: z.optional(z.string()),
+          interrupt_message: z.optional(z.boolean()),
+        }),
+        // Codex reads every other key as a custom role table (`AgentRoleToml`).
+        z.looseObject({
+          description: z.optional(z.string()),
+          config_file: z.optional(z.string()),
+          nickname_candidates: z.optional(z.array(z.string())),
+        }),
+      )
+      .check(
+        // `max_threads` is a serde alias of `max_concurrent_threads_per_session`,
+        // so Codex fails on a duplicate field when both are set.
+        z.refine(
+          (agents) =>
+            agents.max_threads === undefined ||
+            agents.max_concurrent_threads_per_session === undefined,
+          {
+            message:
+              "Set only one of agents.max_concurrent_threads_per_session and its legacy alias agents.max_threads",
+          },
+        ),
+      ),
   ),
   /**
    * The `[skills]` table of `config.toml`: `bundled.enabled`,
@@ -1956,7 +1980,7 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    * file when one of these has the wrong type, and every `[[skills.config]]`
    * entry needs `enabled`, so they are checked here.
    *
-   * @see https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/config/src/skills_config.rs (`SkillsConfig`)
+   * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/skills_config.rs (`SkillsConfig`)
    */
   skills: z.optional(
     z.looseObject({
@@ -1984,7 +2008,13 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
   /** A fixed port for the local MCP OAuth callback listener (a `u16`). */
   mcp_oauth_callback_port: z.optional(z.int().check(z.nonnegative(), z.lte(CODEX_U16_MAX))),
   /** A base callback URL for MCP OAuth login, such as the ingress URL of a remote development machine. */
-  mcp_oauth_callback_url: z.optional(z.string()),
+  mcp_oauth_callback_url: z.optional(
+    z.string().check(
+      z.refine((value) => /^https?:\/\//i.test(value), {
+        message: "mcp_oauth_callback_url must be an http(s) URL",
+      }),
+    ),
+  ),
   git_write_rules: z.optional(z.boolean()),
   bash_canonical_matching: z.optional(z.boolean()),
 });

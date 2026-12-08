@@ -1534,19 +1534,81 @@ function computeCodexcliOverridePatch({
     }
     if (value === undefined) continue;
     if (key === "approval_policy" && !isWritableApprovalPolicy({ value, logger })) continue;
-    if (key === "auto_review" && isRecord(value)) warnAboutRemovedAutoReviewKeys({ value, logger });
-    if (key === "sandbox_mode" || key === "sandbox_workspace_write") {
-      logger?.warn(
-        `Codex CLI permission override key ${quoteValueForWarning(key)} is deprecated. Codex prioritizes the legacy sandbox settings over permission profiles when both are present, so it disables the generated "${RULESYNC_PROFILE_NAME}" permissions profile. Use "base_permission_profile" and the shared "permission" block instead.`,
-      );
-    }
-    const existingValue = existing[key];
+    warnAboutAuthoredOverrideValue({ key, value, logger });
+    const existingValue =
+      key === "agents" && isRecord(value)
+        ? withoutShadowedThreadLimit({ existing: existing[key], authored: value })
+        : existing[key];
     patch[key] =
       isRecord(existingValue) && isRecord(value) ? { ...existingValue, ...value } : value;
   }
 
   fillCodexcliDefaults({ existing, patch, logger });
   return patch;
+}
+
+// Warnings about an authored override value that is still written.
+function warnAboutAuthoredOverrideValue({
+  key,
+  value,
+  logger,
+}: {
+  key: string;
+  value: unknown;
+  logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+}): void {
+  if (key === "auto_review" && isRecord(value)) warnAboutRemovedAutoReviewKeys({ value, logger });
+  if (key === "sandbox_mode" || key === "sandbox_workspace_write") {
+    logger?.warn(
+      `Codex CLI permission override key ${quoteValueForWarning(key)} is deprecated. Codex prioritizes the legacy sandbox settings over permission profiles when both are present, so it disables the generated "${RULESYNC_PROFILE_NAME}" permissions profile. Use "base_permission_profile" and the shared "permission" block instead.`,
+    );
+  }
+  if (key === "mcp_oauth_callback_url" && typeof value === "string") {
+    warnAboutNonLoopbackOauthCallbackUrl({ value, logger });
+  }
+}
+
+// Codex reads `agents.max_threads` as a serde alias of
+// `agents.max_concurrent_threads_per_session` and refuses the whole file when
+// both are set. When the override authors one spelling, the other one is
+// dropped from the existing `[agents]` table before the shallow merge.
+function withoutShadowedThreadLimit({
+  existing,
+  authored,
+}: {
+  existing: unknown;
+  authored: Record<string, unknown>;
+}): unknown {
+  if (!isRecord(existing)) return existing;
+  const result: Record<string, unknown> = { ...existing };
+  if (authored.max_concurrent_threads_per_session !== undefined) delete result.max_threads;
+  if (authored.max_threads !== undefined) delete result.max_concurrent_threads_per_session;
+  return result;
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+// An `mcp_oauth_callback_url` is where MCP OAuth login sends authorization
+// codes. A remote host is a valid setup (a devcontainer ingress, say), but in a
+// committed project config it is also a way to route codes off the machine,
+// so it is written with a warning to check that the host is yours.
+function warnAboutNonLoopbackOauthCallbackUrl({
+  value,
+  logger,
+}: {
+  value: string;
+  logger?: ToolPermissionsFromRulesyncPermissionsParams["logger"];
+}): void {
+  let host: string;
+  try {
+    host = new URL(value).hostname.toLowerCase();
+  } catch {
+    host = "";
+  }
+  if (LOOPBACK_HOSTS.has(host)) return;
+  logger?.warn(
+    `Codex CLI permission override "mcp_oauth_callback_url" points to ${quoteValueForWarning(value)}, which is not a loopback address: MCP OAuth login sends authorization codes there. Make sure you control that host.`,
+  );
 }
 
 // Defaults for keys rulesync recommends always pinning. The override wins,

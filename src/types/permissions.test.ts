@@ -60,6 +60,12 @@ describe("RulesyncPermissionsFileSchema tool-scoped override enums", () => {
       { skills: { max_context_tokens: 0 } },
       { agents: { enabled: "yes" } },
       { agents: { max_concurrent_threads_per_session: -1 } },
+      { agents: { max_concurrent_threads_per_session: 0 } },
+      { agents: { max_threads: 0 } },
+      { agents: { max_threads: 4, max_concurrent_threads_per_session: 4 } },
+      { agents: { max_thread: 4 } },
+      { agents: { researcher: { description: 1 } } },
+      { mcp_oauth_callback_url: "javascript:alert(1)" },
     ])("should reject %o", (value) => {
       const result = RulesyncPermissionsFileSchema.safeParse(withOverride({ codexcli: value }));
       expect(result.success).toBe(false);
