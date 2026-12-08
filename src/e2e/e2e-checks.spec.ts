@@ -26,6 +26,12 @@ const checksGenerateTargets = [
     outputPath: join(".augment", "code_review_guidelines.yaml"),
   },
   {
+    // Claude Code's Code Review and local `/code-review` read the root
+    // REVIEW.md, the same file the kilo target writes.
+    target: "claudecode",
+    outputPath: "REVIEW.md",
+  },
+  {
     // Bugbot reads one aggregated instruction file rather than per-check files.
     target: "cursor",
     outputPath: join(".cursor", "BUGBOT.md"),

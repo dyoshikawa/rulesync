@@ -233,6 +233,18 @@ describe("KiloCheck", () => {
       expect(KiloCheck.isTargetedByRulesyncCheck(targeted)).toBe(true);
       expect(KiloCheck.isTargetedByRulesyncCheck(notTargeted)).toBe(false);
     });
+
+    it("should include checks aimed at claudecode, which shares REVIEW.md", () => {
+      const claudecodeOnly = new RulesyncCheck({
+        outputRoot: ".",
+        relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
+        relativeFilePath: "a.md",
+        frontmatter: { targets: ["claudecode"] },
+        body: "b",
+      });
+
+      expect(KiloCheck.isTargetedByRulesyncCheck(claudecodeOnly)).toBe(true);
+    });
   });
 
   describe("fromRulesyncCheck", () => {

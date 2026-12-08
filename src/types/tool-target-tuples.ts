@@ -506,6 +506,7 @@ export const permissionsProcessorToolTargetTuple = [
 export const checksProcessorToolTargetTuple = [
   "amp",
   "augmentcode",
+  "claudecode",
   "cursor",
   "factorydroid",
   "gitlabduo",
