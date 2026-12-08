@@ -78,9 +78,11 @@ export async function resolveCopilotcliPluginMcpSchemaUrl(outputRoot: string): P
   const manifest = await readManifest(join(outputRoot, COPILOTCLI_PLUGIN_MANIFEST_FILE_NAME));
   const schema = manifest?.$schema;
   const version =
-    typeof schema === "string" ? parseAgentPluginsSchemaVersion(schema, "plugin") : undefined;
+    typeof schema === "string"
+      ? parseAgentPluginsSchemaVersion({ schema, kind: "plugin" })
+      : undefined;
   return version !== undefined && COPILOTCLI_AGENT_PLUGINS_VERSIONS.has(version)
-    ? agentPluginsSchemaUrl(version, "mcp")
+    ? agentPluginsSchemaUrl({ version, kind: "mcp" })
     : AGENT_PLUGINS_MCP_SCHEMA_URL;
 }
 
@@ -125,7 +127,9 @@ export async function ensureCopilotcliPluginManifests({
     if (existing !== null) {
       const schema = existing.$schema;
       const version =
-        typeof schema === "string" ? parseAgentPluginsSchemaVersion(schema, "plugin") : undefined;
+        typeof schema === "string"
+          ? parseAgentPluginsSchemaVersion({ schema, kind: "plugin" })
+          : undefined;
       if (version !== undefined && !COPILOTCLI_AGENT_PLUGINS_VERSIONS.has(version)) {
         warnOnceWithFallback(
           logger,
@@ -137,8 +141,8 @@ export async function ensureCopilotcliPluginManifests({
       } else if (version === undefined) {
         warnOnceWithFallback(
           logger,
-          `The Copilot CLI plugin manifest ${quoteForLog(filePath)} has no Agent Plugins ` +
-            `"$schema", so Copilot CLI loads it as a legacy plugin and ignores the ` +
+          `The Copilot CLI plugin manifest ${quoteForLog(filePath)} has no recognized ` +
+            `Agent Plugins plugin "$schema", so Copilot CLI loads it as a legacy plugin and ignores the ` +
             `com.github.copilot/ components and mcp.json that copilotcli-plugin writes. Set ` +
             `"$schema" to ${quoteForLog(COPILOTCLI_PLUGIN_MANIFEST_SCHEMA_URL)}.`,
         );

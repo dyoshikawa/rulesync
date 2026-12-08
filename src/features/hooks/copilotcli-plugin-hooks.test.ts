@@ -69,6 +69,19 @@ describe("CopilotcliPluginHooks", () => {
     expect(CopilotcliPluginHooks.getExtraSharedWritePaths()).toEqual([]);
   });
 
+  it("prints the disableAllHooks warning once per run", async () => {
+    const logger = createMockLogger();
+    const rulesyncHooks = buildRulesyncHooks({
+      hooks: {},
+      copilotcli: { disableAllHooks: false },
+    });
+
+    await CopilotcliPluginHooks.fromRulesyncHooks({ outputRoot: ".", rulesyncHooks, logger });
+    await CopilotcliPluginHooks.fromRulesyncHooks({ outputRoot: ".", rulesyncHooks, logger });
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
   it("does not import disableAllHooks from the repository settings file", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {
