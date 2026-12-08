@@ -25,6 +25,7 @@ import {
   activateHermesProjectPlugins,
   type HermesProjectPluginName,
 } from "../features/shared/hermes-project-plugin-activation.js";
+import { mergePluginManifestResults } from "../features/shared/plugin-manifest-writer.js";
 import { withRulesyncSkillCache } from "../features/skills/rulesync-skill-cache.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
@@ -1100,11 +1101,10 @@ async function generateInWriteLandingScope(params: {
     dryRun: config.isPreviewMode(),
     logger,
   });
-  const pluginManifestResult = {
-    count: antigravityPluginManifestResult.count + copilotcliPluginManifestResult.count,
-    paths: [...antigravityPluginManifestResult.paths, ...copilotcliPluginManifestResult.paths],
-    hasDiff: antigravityPluginManifestResult.hasDiff || copilotcliPluginManifestResult.hasDiff,
-  };
+  const pluginManifestResult = mergePluginManifestResults([
+    antigravityPluginManifestResult,
+    copilotcliPluginManifestResult,
+  ]);
 
   if (!skillsResult) {
     throw new Error("Skills generation step did not run.");

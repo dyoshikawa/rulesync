@@ -1,9 +1,6 @@
 import { VIBE_PLUGIN_MCP_FILE_NAME } from "../../constants/plugin-paths.js";
-import {
-  AGENT_PLUGINS_MCP_SCHEMA_URL,
-  type AgentPluginsMcpDialect,
-  AgentPluginsToolMcp,
-} from "./agent-plugins-mcp.js";
+import { AGENT_PLUGINS_MCP_SCHEMA_URL } from "../shared/agent-plugins-schemas.js";
+import { type AgentPluginsMcpDialect, AgentPluginsToolMcp } from "./agent-plugins-mcp.js";
 import type { ToolMcpSettablePaths } from "./tool-mcp.js";
 
 /** The `$schema` Vibe requires verbatim on a plugin's `mcp.json`. */

@@ -6,6 +6,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
+import { AGENT_PLUGINS_MCP_SCHEMA_URL } from "../shared/agent-plugins-schemas.js";
 import type { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -15,10 +16,6 @@ import {
   type ToolMcpParams,
   type ToolMcpSettablePaths,
 } from "./tool-mcp.js";
-
-/** The canonical Agent Plugins 1.0 `$schema` of a plugin's `mcp.json`. */
-export const AGENT_PLUGINS_MCP_SCHEMA_URL =
-  "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 
 /**
  * Variables an Agent Plugins client sets on every plugin stdio server; the
