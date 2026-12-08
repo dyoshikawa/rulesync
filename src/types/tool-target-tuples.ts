@@ -245,6 +245,7 @@ export const commandsProcessorToolTargetTuple = [
 export const subagentsProcessorToolTargetTuple = [
   "kilo",
   "agentsmd",
+  "amp",
   "antigravity-cli",
   "antigravity-ide",
   "antigravity-plugin",

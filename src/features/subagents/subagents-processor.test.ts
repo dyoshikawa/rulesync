@@ -654,6 +654,39 @@ describe("SubagentsProcessor", () => {
     );
   });
 
+  it("aggregates Amp subagents into one plugin and sweeps only that plugin", async () => {
+    const logger = createMockLogger();
+    const amp = new SubagentsProcessor({ logger, outputRoot: testDir, toolTarget: "amp" });
+    const toolFiles = await amp.convertRulesyncFilesToToolFiles([
+      new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: "planner.md",
+        frontmatter: { name: "planner", targets: ["*"], amp: { model: "openai/gpt-5.5" } },
+        body: "Plan.",
+      }),
+      new RulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        relativeFilePath: "reviewer.md",
+        frontmatter: { name: "reviewer", targets: ["*"], amp: { model: "openai/gpt-5.5" } },
+        body: "Review.",
+      }),
+    ]);
+    expect(toolFiles).toHaveLength(1);
+    expect(toolFiles[0]?.getRelativePathFromCwd()).toBe(
+      join(".amp", "plugins", "rulesync-subagents.ts"),
+    );
+    expect(toolFiles[0]?.getFileContent()).toContain('"planner_subagent"');
+    expect(toolFiles[0]?.getFileContent()).toContain('"reviewer_subagent"');
+
+    await writeFileContent(join(testDir, ".amp", "plugins", "rulesync-subagents.ts"), "x");
+    await writeFileContent(join(testDir, ".amp", "plugins", "rulesync-hooks.ts"), "x");
+    await writeFileContent(join(testDir, ".amp", "plugins", "mine.ts"), "x");
+    const orphans = await amp.loadToolFiles({ forDeletion: true });
+    expect(orphans.map((file) => file.getRelativeFilePath())).toEqual(["rulesync-subagents.ts"]);
+  });
+
   it("imports empty Roo and Pool aggregates without converting them to one agent", async () => {
     await writeFileContent(join(testDir, ".roomodes"), "customModes: []\n");
     const roo = new SubagentsProcessor({
@@ -2411,6 +2444,15 @@ Second global content`;
     it("should be callable without instance", () => {
       expect(() => SubagentsProcessor.getToolTargets()).not.toThrow();
     });
+
+    it("should leave non-importable targets out with importOnly", () => {
+      expect(SubagentsProcessor.getToolTargets()).toContain("amp");
+      expect(SubagentsProcessor.getToolTargets({ importOnly: true })).not.toContain("amp");
+      expect(SubagentsProcessor.getToolTargets({ global: true, importOnly: true })).not.toContain(
+        "amp",
+      );
+      expect(SubagentsProcessor.getToolTargets({ importOnly: true })).toContain("claudecode");
+    });
   });
 
   describe("getToolTargets with global: true", () => {
@@ -2419,6 +2461,7 @@ Second global content`;
 
       expect(Array.isArray(toolTargets)).toBe(true);
       expect(toolTargets).toEqual([
+        "amp",
         "antigravity-cli",
         "antigravity-ide",
         "augmentcode",
@@ -2498,6 +2541,7 @@ Second global content`;
       expect(new Set(subagentsProcessorToolTargets)).toEqual(
         new Set([
           "agentsmd",
+          "amp",
           "antigravity-cli",
           "antigravity-ide",
           "antigravity-plugin",

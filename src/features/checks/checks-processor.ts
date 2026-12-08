@@ -87,6 +87,11 @@ type ToolCheckFactory = {
      * reads from the committed tree should set this too.
      */
     committedOutput?: boolean;
+    /**
+     * Printed once per generate run that emits checks for this target, when
+     * the upstream tool has deprecated the surface rulesync writes.
+     */
+    deprecationWarning?: string;
   };
 };
 
@@ -114,7 +119,12 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
       // `.agents/checks/` directory.
       // https://ampcode.com/docs/review
       class: AmpCheck,
-      meta: { supportsGlobal: true, filePattern: "*.md" },
+      meta: {
+        supportsGlobal: true,
+        filePattern: "*.md",
+        deprecationWarning:
+          "Amp removed `amp review` and deprecated project-defined checks, including the `@amp/review-checks` plugin that runs them (https://ampcode.com/docs/review). The amp checks output may have no effect.",
+      },
     },
   ],
   [
@@ -381,6 +391,9 @@ export class ChecksProcessor extends FeatureProcessor {
     const targeted = rulesyncChecks.filter((rulesyncCheck) =>
       factory.class.isTargetedByRulesyncCheck(rulesyncCheck),
     );
+    if (targeted.length > 0 && factory.meta.deprecationWarning) {
+      this.logger.warn(factory.meta.deprecationWarning);
+    }
 
     const toolChecks = factory.class.fromRulesyncChecks
       ? await factory.class.fromRulesyncChecks({

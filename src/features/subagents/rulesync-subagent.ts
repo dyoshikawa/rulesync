@@ -25,6 +25,23 @@ export const RulesyncSubagentFrontmatterSchema = z.looseObject({
   targets: z._default(RulesyncTargetsSchema, ["*"]),
   name: z.string(),
   description: z.optional(z.string()),
+  // Amp custom agents, generated as `amp.createAgent` configs in a
+  // rulesync-owned plugin. `model` is required by Amp; `toolName` and
+  // `description` describe the delegating tool; every other key is passed to
+  // `createAgent` as is. https://ampcode.com/docs/plugin-api
+  amp: z.optional(
+    z.looseObject({
+      model: z.optional(z.string()),
+      toolName: z.optional(z.string()),
+      description: z.optional(z.string()),
+      instructions: z.optional(z.string()),
+      reasoningEffort: z.optional(z.string()),
+      omitDefaultSystemPrompt: z.optional(z.boolean()),
+      compactionThresholdTokens: z.optional(z.number().check(z.int(), z.positive())),
+      features: z.optional(z.array(z.string())),
+      display: z.optional(z.looseObject({ label: z.string(), color: z.optional(z.string()) })),
+    }),
+  ),
   takt: z.optional(
     z.looseObject({
       name: z.optional(z.string()),

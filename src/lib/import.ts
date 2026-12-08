@@ -516,6 +516,11 @@ const SUBAGENTS_IMPORT_STRATEGY: ImportStrategy = {
   // Simulated subagents have no tool files to read back.
   getToolTargets: (global) =>
     SubagentsProcessor.getToolTargets({ global, includeSimulated: false }),
+  importable: {
+    getToolTargets: (global) =>
+      SubagentsProcessor.getToolTargets({ global, includeSimulated: false, importOnly: true }),
+    label: "subagents",
+  },
   createProcessor: ({ config, tool, global, logger }) =>
     new SubagentsProcessor({
       outputRoot: getToolOutputRoot({ config, tool }),

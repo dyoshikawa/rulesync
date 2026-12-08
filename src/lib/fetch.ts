@@ -211,7 +211,11 @@ async function convertFetchedFilesToRulesync(params: {
     {
       feature: "subagents",
       getTargets: () =>
-        SubagentsProcessor.getToolTargets({ global: false, includeSimulated: false }),
+        SubagentsProcessor.getToolTargets({
+          global: false,
+          includeSimulated: false,
+          importOnly: true,
+        }),
       createProcessor: () =>
         new SubagentsProcessor({ outputRoot: tempDir, toolTarget: target, global: false, logger }),
     },

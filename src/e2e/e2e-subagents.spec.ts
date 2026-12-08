@@ -26,6 +26,10 @@ import {
 
 const subagentsGenerateTargets = [
   {
+    target: "amp",
+    outputPath: join(".amp", "plugins", "rulesync-subagents.ts"),
+  },
+  {
     target: "antigravity-cli",
     outputPath: join(".agents", "agents", "planner.md"),
   },
@@ -256,6 +260,7 @@ const subagentsGenerateTargets = [
 ] as const;
 
 const subagentsGlobalTargets = [
+  { target: "amp", outputPath: join(".config", "amp", "plugins", "rulesync-subagents.ts") },
   { target: "antigravity-cli", outputPath: join(".gemini", "config", "agents", "planner.md") },
   { target: "antigravity-ide", outputPath: join(".gemini", "config", "agents", "planner.md") },
   { target: "augmentcode", outputPath: join(".augment", "agents", "planner.md") },
@@ -339,6 +344,8 @@ describe("E2E: subagents", () => {
 name: planner
 targets: ["*"]
 description: "Plans implementation tasks"
+amp:
+  model: openai/gpt-5.5
 ---
 You are the planner. Analyze files and create a plan.
 `;
@@ -1401,6 +1408,8 @@ root: true
 name: planner
 targets: ["*"]
 description: "Plans implementation tasks"
+amp:
+  model: openai/gpt-5.5
 ---
 You are the planner. Analyze files and create a plan.
 `;

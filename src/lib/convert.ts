@@ -348,11 +348,17 @@ function buildSubagentsStrategy(ctx: ConvertContext) {
   const global = config.getGlobal();
   const outputRoot = getOutputRoot(config);
   const allTargets = SubagentsProcessor.getToolTargets({ global, includeSimulated: false });
+  const importableTargets = SubagentsProcessor.getToolTargets({
+    global,
+    includeSimulated: false,
+    importOnly: true,
+  });
 
   return {
     feature: "subagents" as const,
     itemLabel: "subagent file(s)",
     allTargets,
+    importableTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new SubagentsProcessor({
         outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),

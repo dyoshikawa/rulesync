@@ -108,6 +108,29 @@ Look for issues.
     expect((toolFiles[0] as AmpCheck).getFrontmatter().name).toBe("security");
   });
 
+  it("warns that Amp deprecated checks only when amp checks are emitted", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const processor = new ChecksProcessor({
+      outputRoot: testDir,
+      toolTarget: "amp",
+      logger,
+    });
+
+    await processor.convertRulesyncFilesToToolFiles([]);
+    expect(warn).not.toHaveBeenCalled();
+
+    await processor.convertRulesyncFilesToToolFiles([
+      new RulesyncCheck({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
+        relativeFilePath: "security.md",
+        frontmatter: { targets: ["*"], name: "security" },
+        body: "Look for issues.",
+      }),
+    ]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("deprecated project-defined checks"));
+  });
+
   it("should load Amp checks and convert them back to rulesync checks", async () => {
     const content = `---
 name: security
