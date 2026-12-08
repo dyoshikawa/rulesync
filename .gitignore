@@ -532,6 +532,7 @@ rulesync.local.jsonc
 **/.grok/hooks/rulesync.json
 **/.cline/command-permissions.json
 **/.cursor/cli.json
+**/.kimi-code/local.toml
 **/.maki/permissions.toml
 **/.pi/settings.json
 **/.aiignore

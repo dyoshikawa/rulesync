@@ -37,7 +37,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | bb                        | bb                 | ✅ 🌏 |        |          |        |          |           | ✅ 🌏  |       |             |        |
 | Cline                     | cline              | ✅ 🌏 |   ✅   |    🌏    |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |
 | Kilo Code                 | kilo               | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |
-| Kimi Code                 | kimi-code          | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |     🌏      |        |
+| Kimi Code                 | kimi-code          | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |    ✅ 🌏    |        |
 | Kimi Code plugin          | kimi-code-plugin   |  ✅   |        |          |        |    ✅    |    ✅     |   ✅   |       |             |        |
 | Roo Code ⚠️               | roo                | ✅ 🌏 |   ✅   |  ✅ 🔧   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |     ✅      |        |
 | Zoo Code                  | zoocode            | ✅ 🌏 |   ✅   |  ✅ 🔧   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |     ✅      |        |

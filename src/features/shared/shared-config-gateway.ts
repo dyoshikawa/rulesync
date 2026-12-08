@@ -616,6 +616,7 @@ const GROKBUILD_CONFIG_SHARED_FILE_KEY = ".grok/config.toml";
 export const VIBE_CONFIG_SHARED_FILE_KEY = ".vibe/config.toml";
 export const KIMI_CODE_CONFIG_SHARED_FILE_KEY = ".kimi-code/config.toml";
 const KIMI_CODE_HOME_CONFIG_SHARED_FILE_KEY = "config.toml";
+export const KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY = ".kimi-code/local.toml";
 const REASONIX_PROJECT_CONFIG_SHARED_FILE_KEY = "reasonix.toml";
 const REASONIX_GLOBAL_CONFIG_SHARED_FILE_KEY = ".reasonix/config.toml";
 const DEEPCODE_PROJECT_CONFIG_SHARED_FILE_KEY = "deepcode_config.json";
@@ -702,6 +703,20 @@ const KIMI_CODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
       // layer alongside `permission.rules`.
       ownedKeys: ["permission", "default_permission_mode", "tools"],
     },
+  },
+};
+
+/**
+ * Kimi Code's project-local config (`.kimi-code/local.toml`, Kimi Code 2.6.0+):
+ * permissions owns the `permission` table, whose `rules` list Kimi reads as
+ * project permission rules. The rest of the file (the legacy `[workspace]`
+ * table) is kept as written.
+ */
+const KIMI_CODE_LOCAL_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
+  format: "toml",
+  invalidRootPolicy: "error",
+  features: {
+    permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
   },
 };
 
@@ -1673,6 +1688,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   },
   [KIMI_CODE_CONFIG_SHARED_FILE_KEY]: KIMI_CODE_CONFIG_DECLARATION,
   [KIMI_CODE_HOME_CONFIG_SHARED_FILE_KEY]: KIMI_CODE_CONFIG_DECLARATION,
+  [KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY]: KIMI_CODE_LOCAL_CONFIG_DECLARATION,
   [REASONIX_PROJECT_CONFIG_SHARED_FILE_KEY]: REASONIX_CONFIG_DECLARATION,
   [REASONIX_GLOBAL_CONFIG_SHARED_FILE_KEY]: REASONIX_CONFIG_DECLARATION,
   [DEEPCODE_PROJECT_CONFIG_SHARED_FILE_KEY]: DEEPCODE_CONFIG_DECLARATION,

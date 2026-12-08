@@ -34,6 +34,7 @@ import {
 // tool's `it` could be deleted while its name lingers here and the check stays
 // green. Keep this list in sync with the actual `it`s by hand.
 const permissionsGenerateTargets = [
+  "kimi-code",
   "opencode",
   "opencodev1",
   "mimocode",
@@ -557,6 +558,52 @@ describe("E2E: permissions", () => {
     // deny rules map to disabled tool names verbatim (including `builtin:` prefix);
     // allow rules are skipped because Amp can only disable tools.
     expect(content["amp.tools.disable"]).toEqual(["builtin:Bash", "edit_file"]);
+  });
+
+  it("should generate and import Kimi Code project permissions in .kimi-code/local.toml", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: {
+          bash: { "git status *": "allow", "rm *": "deny" },
+          read: { "*": "allow" },
+        },
+      }),
+    );
+    await writeFileContent(
+      join(testDir, ".kimi-code", "local.toml"),
+      '[workspace]\nadditional_dir = ["/tmp/shared"]\n',
+    );
+
+    await runGenerate({ target: "kimi-code", features: "permissions" });
+
+    const generated = smolToml.parse(
+      await readFileContent(join(testDir, ".kimi-code", "local.toml")),
+    );
+    expect(generated).toEqual({
+      workspace: { additional_dir: ["/tmp/shared"] },
+      permission: {
+        rules: [
+          { decision: "deny", pattern: "Bash(rm *)", scope: "project" },
+          { decision: "allow", pattern: "Bash(git status *)", scope: "project" },
+          { decision: "allow", pattern: "Read", scope: "project" },
+        ],
+      },
+    });
+    expect(await fileExists(join(testDir, ".kimi-code", "config.toml"))).toBe(false);
+
+    await runImport({ target: "kimi-code", features: "permissions" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported["kimi-code"].rules).toEqual([
+      { decision: "deny", pattern: "Bash(rm *)", scope: "project" },
+      { decision: "allow", pattern: "Bash(git status *)", scope: "project" },
+      { decision: "allow", pattern: "Read", scope: "project" },
+    ]);
   });
 
   it("should generate devin permissions into .devin/config.json", async () => {

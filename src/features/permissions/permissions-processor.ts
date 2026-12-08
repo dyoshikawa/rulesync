@@ -402,7 +402,10 @@ export const toolPermissionsFactories = new Map<
     {
       class: KimiCodePermissions,
       meta: {
-        supportsProject: false,
+        // Kimi Code reads `[[permission.rules]]` from the user
+        // `~/.kimi-code/config.toml` (global) and, since 2.6.0, from the
+        // project-local `.kimi-code/local.toml` (project).
+        supportsProject: true,
         supportsGlobal: true,
       },
     },
