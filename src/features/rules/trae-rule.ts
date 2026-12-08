@@ -4,7 +4,7 @@ import { dump } from "js-yaml";
 import { z } from "zod/mini";
 
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
-import { TRAE_DIR } from "../../constants/trae-paths.js";
+import { TRAE_DIR, TRAE_USER_RULES_DIR_PATH } from "../../constants/trae-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { expandBraceAlternations, splitBraceAwareList } from "../../utils/brace-aware-list.js";
 import { formatError } from "../../utils/error.js";
@@ -118,9 +118,15 @@ function normalizeGlobs(globs: string | string[] | null | undefined): string[] {
  * reads a `.trae/rules/` folder in any project subdirectory and applies it
  * when files in that directory are read or mentioned, so a rule carrying
  * `agentsmd.subprojectPath` is written to `<dir>/.trae/rules/` instead (project
- * scope only) and imported back through `getNestedFilePatterns`. Global rules
- * (`~/.trae/user_rules`) are not supported: the docs do not say whether that
- * path is a file or a directory, nor what format its content takes.
+ * scope only) and imported back through `getNestedFilePatterns`.
+ *
+ * Global rules live in `~/.trae/user_rules/`, a directory of Markdown files
+ * with the same frontmatter, read recursively up to three levels deep. The
+ * docs give only the path; the layout comes from Trae's rule loader
+ * (`MultiRuleService` in the shipped workbench bundle), which lists `*.md`
+ * files under that directory and creates new ones from the settings UI as
+ * `rule-<timestamp>.md`. Because the directory also holds those UI-created
+ * rules, the orphan sweep never deletes global files (see `isDeletable`).
  *
  * @see https://docs.trae.ai/ide/rules?_lang=en
  */
@@ -128,10 +134,10 @@ export class TraeRule extends ToolRule {
   private readonly frontmatter: TraeRuleFrontmatter;
   private readonly body: string;
 
-  static getSettablePaths(_options: { global?: boolean } = {}): TraeRuleSettablePaths {
+  static getSettablePaths({ global = false }: { global?: boolean } = {}): TraeRuleSettablePaths {
     return {
       nonRoot: {
-        relativeDirPath: join(TRAE_DIR, "rules"),
+        relativeDirPath: global ? TRAE_USER_RULES_DIR_PATH : join(TRAE_DIR, "rules"),
       },
     };
   }
@@ -278,7 +284,7 @@ export class TraeRule extends ToolRule {
     const subprojectPath = !global && root !== true ? agentsmd?.subprojectPath : undefined;
     const relativeDirPath = subprojectPath
       ? join(subprojectPath, TRAE_DIR, "rules")
-      : this.getSettablePaths().nonRoot.relativeDirPath;
+      : this.getSettablePaths({ global }).nonRoot.relativeDirPath;
     return new TraeRule({
       outputRoot,
       frontmatter,
@@ -286,6 +292,7 @@ export class TraeRule extends ToolRule {
       relativeDirPath,
       relativeFilePath: rulesyncRule.getRelativeFilePath(),
       validate,
+      global,
     });
   }
 
@@ -352,17 +359,19 @@ export class TraeRule extends ToolRule {
     relativeFilePath: givenRelativeFilePath,
     relativeDirPath: overrideDirPath,
     validate = true,
+    global = false,
   }: ToolRuleFromFileParams): Promise<TraeRule> {
     // A file discovered by `getNestedFilePatterns` arrives as its own directory
     // plus its basename; it is re-split into the subproject's rules directory
     // and the path inside it, matching how the root `.trae/rules/` is read.
+    // Project scope only: global scope has no nested scan.
     const nested =
-      overrideDirPath === undefined
+      overrideDirPath === undefined || global
         ? undefined
         : extractRulesDirSubprojectPath({ relativeDirPath: overrideDirPath, toolDir: TRAE_DIR });
     const relativeDirPath = nested
       ? join(nested.subprojectPath, TRAE_DIR, "rules")
-      : (overrideDirPath ?? this.getSettablePaths().nonRoot.relativeDirPath);
+      : (overrideDirPath ?? this.getSettablePaths({ global }).nonRoot.relativeDirPath);
     const relativeFilePath = nested
       ? join(nested.innerDirPath, givenRelativeFilePath)
       : givenRelativeFilePath;
@@ -382,6 +391,7 @@ export class TraeRule extends ToolRule {
       frontmatter: result.data,
       body: body.trim(),
       validate,
+      global,
     });
   }
 
@@ -389,6 +399,7 @@ export class TraeRule extends ToolRule {
     outputRoot = process.cwd(),
     relativeDirPath,
     relativeFilePath,
+    global = false,
   }: ToolRuleForDeletionParams): TraeRule {
     return new TraeRule({
       outputRoot,
@@ -397,7 +408,17 @@ export class TraeRule extends ToolRule {
       frontmatter: {},
       body: "",
       validate: false,
+      global,
     });
+  }
+
+  /**
+   * `~/.trae/user_rules/` also holds the global rules created from Trae's
+   * settings UI (`rule-<timestamp>.md`), which cannot be told apart from
+   * generated ones, so the orphan sweep never removes files there.
+   */
+  override isDeletable(): boolean {
+    return !this.global;
   }
 
   /**
