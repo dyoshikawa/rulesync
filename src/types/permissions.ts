@@ -1739,6 +1739,9 @@ const CodexSandboxModeSchema = z.enum(["read-only", "workspace-write", "danger-f
 // Largest value of Codex's `u32` config fields.
 const CODEX_U32_MAX = 4_294_967_295;
 
+// Largest value of Codex's `u16` config fields (`mcp_oauth_callback_port`).
+const CODEX_U16_MAX = 65_535;
+
 /**
  * Codex CLI's reviewer for approval requests. `guardian_subagent` is a legacy
  * value Codex still accepts for backward compatibility, so it is included so
@@ -1812,6 +1815,17 @@ const CodexBasePermissionProfileSchema = z.enum(CODEX_BASE_PERMISSION_PROFILES);
  * - `auto_review` — the `[auto_review]` table that configures the reviewer
  *   `approvals_reviewer = "auto_review"` selects (`policy`, `extra_policy`,
  *   `timeout_ms`, …). A loose table, shallow-merged like `apps` / `tui`.
+ * - `agents` — the `[agents]` table: multi-agent settings such as
+ *   `max_concurrent_threads_per_session` and `default_subagent_model`, plus
+ *   custom role tables. Shallow-merged like `apps` / `tui`.
+ * - `skills` — the `[skills]` table, including the `[[skills.config]]` array
+ *   that enables or disables one skill by `name` or absolute `path`.
+ *   Shallow-merged, so an authored `config` array replaces the existing one.
+ * - `project_doc_max_bytes` / `project_doc_fallback_filenames` — how much of
+ *   `AGENTS.md` Codex reads, and which file names it tries when a directory
+ *   has no `AGENTS.md`.
+ * - `mcp_oauth_callback_port` / `mcp_oauth_callback_url` — the fixed port and
+ *   base URL of the local MCP OAuth login callback.
  * - `git_write_rules` — whether the managed profile's `:workspace_roots` table
  *   emits the default `.git` carve-out (`".git/**" = "write"`). Codex's
  *   `:workspace` baseline makes `.git` read-only, which denies basic git
@@ -1834,7 +1848,9 @@ const CodexBasePermissionProfileSchema = z.enum(CODEX_BASE_PERMISSION_PROFILES);
  * passthrough: only `CODEXCLI_OVERRIDE_KEYS`
  * (`src/constants/codexcli-paths.ts` — `approval_policy`, `sandbox_mode`,
  * `sandbox_workspace_write`, `apps`, `approvals_reviewer`, `auto_review`,
- * `tui`, `tools`) are emitted, and
+ * `tui`, `tools`, `agents`, `skills`, `project_doc_max_bytes`,
+ * `project_doc_fallback_filenames`, `mcp_oauth_callback_port`,
+ * `mcp_oauth_callback_url`) are emitted, and
  * `computeCodexcliOverridePatch` skips anything else with a warning.
  * `base_permission_profile`, `git_write_rules` and `bash_canonical_matching`
  * are consumed by the generators rather than written, as described above, and `permission` is the
@@ -1910,6 +1926,65 @@ const CodexcliPermissionsOverrideSchema = z.looseObject({
    * @see https://github.com/openai/codex/blob/main/codex-rs/config/src/config_toml.rs (`ToolsToml`)
    */
   tools: z.optional(z.looseObject({})),
+  /**
+   * The `[agents]` table of `config.toml`: the multi-agent settings (`enabled`,
+   * `max_concurrent_threads_per_session` and its legacy alias `max_threads`,
+   * `max_depth`, `default_subagent_model`, `default_subagent_reasoning_effort`,
+   * `interrupt_message`) and the custom role tables (`[agents.<name>]` with
+   * `description` / `config_file` / `nickname_candidates`) that sit beside
+   * them. Codex rejects the whole file when a setting has the wrong type, so the
+   * settings are checked here; role tables pass through verbatim.
+   *
+   * @see https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/config/src/config_toml.rs (`AgentsToml`)
+   */
+  agents: z.optional(
+    z.looseObject({
+      enabled: z.optional(z.boolean()),
+      max_concurrent_threads_per_session: z.optional(z.int().check(z.nonnegative())),
+      max_threads: z.optional(z.int().check(z.nonnegative())),
+      max_depth: z.optional(z.int()),
+      default_subagent_model: z.optional(z.string()),
+      default_subagent_reasoning_effort: z.optional(z.string()),
+      interrupt_message: z.optional(z.boolean()),
+    }),
+  ),
+  /**
+   * The `[skills]` table of `config.toml`: `bundled.enabled`,
+   * `include_instructions`, `max_context_tokens` (a positive token budget) and
+   * the `[[skills.config]]` entries that enable or disable one skill by `name`
+   * or by `path` (an absolute path to a `SKILL.md`). Codex rejects the whole
+   * file when one of these has the wrong type, and every `[[skills.config]]`
+   * entry needs `enabled`, so they are checked here.
+   *
+   * @see https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/config/src/skills_config.rs (`SkillsConfig`)
+   */
+  skills: z.optional(
+    z.looseObject({
+      bundled: z.optional(z.looseObject({ enabled: z.optional(z.boolean()) })),
+      include_instructions: z.optional(z.boolean()),
+      max_context_tokens: z.optional(z.int().check(z.positive())),
+      config: z.optional(
+        z.array(
+          z.looseObject({
+            path: z.optional(z.string()),
+            name: z.optional(z.string()),
+            enabled: z.boolean(),
+          }),
+        ),
+      ),
+    }),
+  ),
+  /**
+   * The byte budget Codex reads from `AGENTS.md` files when it builds project
+   * instructions (32 KiB by default; `0` disables project docs).
+   */
+  project_doc_max_bytes: z.optional(z.int().check(z.nonnegative())),
+  /** Extra file names Codex tries in a directory that has no `AGENTS.md`. */
+  project_doc_fallback_filenames: z.optional(z.array(z.string())),
+  /** A fixed port for the local MCP OAuth callback listener (a `u16`). */
+  mcp_oauth_callback_port: z.optional(z.int().check(z.nonnegative(), z.lte(CODEX_U16_MAX))),
+  /** A base callback URL for MCP OAuth login, such as the ingress URL of a remote development machine. */
+  mcp_oauth_callback_url: z.optional(z.string()),
   git_write_rules: z.optional(z.boolean()),
   bash_canonical_matching: z.optional(z.boolean()),
 });

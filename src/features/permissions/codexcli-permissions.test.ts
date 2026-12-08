@@ -3162,6 +3162,87 @@ command = "node"
       });
     });
 
+    it("authors and round-trips [agents], [skills], project_doc_* and mcp_oauth_callback_* keys", async () => {
+      const codexDir = join(testDir, ".codex");
+      await ensureDir(codexDir);
+      await writeFileContent(
+        join(codexDir, "config.toml"),
+        [
+          'model = "gpt-5"',
+          "[agents]",
+          "enabled = true",
+          "[agents.researcher]",
+          'description = "Research role."',
+          "[skills]",
+          "include_instructions = false",
+          "[[skills.config]]",
+          'name = "old"',
+          "enabled = false",
+        ].join("\n"),
+      );
+      const authored = {
+        agents: { max_concurrent_threads_per_session: 4, default_subagent_model: "gpt-5" },
+        skills: { config: [{ name: "release-notes", enabled: false }] },
+        project_doc_max_bytes: 65536,
+        project_doc_fallback_filenames: ["TEAM_GUIDE.md"],
+        mcp_oauth_callback_port: 5555,
+        mcp_oauth_callback_url: "https://remote.example.com/callback",
+      };
+      const logger = createMockLogger();
+      const rulesyncPermissions = new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({
+          permission: { read: { "src/**": "allow" } },
+          codexcli: authored,
+        }),
+      });
+
+      const codexPermissions = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions,
+        logger,
+      });
+
+      const parsed = smolToml.parse(codexPermissions.getFileContent()) as Record<string, unknown>;
+      expect(parsed.model).toBe("gpt-5");
+      expect(parsed.agents).toEqual({
+        enabled: true,
+        researcher: { description: "Research role." },
+        max_concurrent_threads_per_session: 4,
+        default_subagent_model: "gpt-5",
+      });
+      // Shallow merge: the authored `config` array replaces the existing one.
+      expect(parsed.skills).toEqual({
+        include_instructions: false,
+        config: [{ name: "release-notes", enabled: false }],
+      });
+      expect(parsed.project_doc_max_bytes).toBe(65536);
+      expect(parsed.project_doc_fallback_filenames).toEqual(["TEAM_GUIDE.md"]);
+      expect(parsed.mcp_oauth_callback_port).toBe(5555);
+      expect(parsed.mcp_oauth_callback_url).toBe("https://remote.example.com/callback");
+      expect(logger.warn.mock.calls.map((call) => String(call[0])).join("\n")).not.toContain(
+        "is not managed",
+      );
+
+      const reimported = new CodexcliPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".codex",
+        relativeFilePath: "config.toml",
+        fileContent: codexPermissions.getFileContent(),
+      });
+      const override = reimported.toRulesyncPermissions().getJson().codexcli;
+      expect(override?.agents).toEqual(parsed.agents);
+      expect(override?.skills).toEqual(parsed.skills);
+      expect(override?.project_doc_max_bytes).toBe(65536);
+      expect(override?.project_doc_fallback_filenames).toEqual(["TEAM_GUIDE.md"]);
+      expect(override?.mcp_oauth_callback_port).toBe(5555);
+      expect(override?.mcp_oauth_callback_url).toBe("https://remote.example.com/callback");
+      // `model` is not an override key, so it is not lifted on import.
+      expect(override).not.toHaveProperty("model");
+    });
+
     it("authors and round-trips the [auto_review] table, shallow-merged with existing keys", async () => {
       const codexDir = join(testDir, ".codex");
       await ensureDir(codexDir);
