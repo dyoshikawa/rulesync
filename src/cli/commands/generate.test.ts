@@ -1493,7 +1493,7 @@ describe("generateCommand", () => {
       });
 
       const expectedPlan = {
-        version: 2,
+        version: 3,
         operations: [
           { action: "delete", kind: "file", feature: "rules", path: ".claude/rules/orphan.md" },
         ],
@@ -1530,7 +1530,7 @@ describe("generateCommand", () => {
         // Naming the feature is what makes the exit code actionable without
         // re-reading the whole log.
         message: expect.stringContaining("mcp"),
-        details: { sourceLoadFailedFeatures: ["mcp"], plan: { version: 2, operations: [] } },
+        details: { sourceLoadFailedFeatures: ["mcp"], plan: { version: 3, operations: [] } },
       });
       expect(mockLogger.success).not.toHaveBeenCalled();
     });

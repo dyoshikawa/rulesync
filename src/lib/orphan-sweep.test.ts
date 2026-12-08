@@ -198,6 +198,27 @@ describe("createOrphanSweepPlan", () => {
       });
     });
 
+    it("should report a write's removals beside the sweeps' deletions, once each", async () => {
+      const plan = createOrphanSweepPlan();
+
+      plan.forFeature("mcp").recordDeletedPaths([{ path: ".codex/config.toml", kind: "file" }]);
+      plan.forFeature("mcp").recordDeletedPaths([{ path: ".codex/config.toml", kind: "file" }]);
+      plan.forFeature("mcp").defer({
+        sweep: async () => true,
+        reportDeleted: () => [{ path: ".agents/old.md", kind: "file" }],
+      });
+      // Recorded on the plan itself: attributed to no feature.
+      plan.recordDeletedPaths([{ path: "x.json", kind: "file" }]);
+      await plan.run();
+
+      expect(Object.fromEntries(plan.getDeletedPathsByFeature())).toEqual({
+        mcp: [
+          { path: ".agents/old.md", kind: "file" },
+          { path: ".codex/config.toml", kind: "file" },
+        ],
+      });
+    });
+
     it("should share claims between a feature view and the plan", () => {
       const plan = createOrphanSweepPlan();
 

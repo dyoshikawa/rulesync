@@ -1101,6 +1101,10 @@ export class CommandsProcessor extends FeatureProcessor {
   private readonly toolTarget: CommandsProcessorToolTarget;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }

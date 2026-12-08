@@ -320,6 +320,10 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly deriveSubprojectPathFromGlobs: boolean;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }

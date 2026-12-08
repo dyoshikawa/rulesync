@@ -53,6 +53,7 @@ import {
   formatPackagingTargetGlobalMessage,
   isPackagingToolTarget,
 } from "../utils/plugin-root.js";
+import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
 import type { FeatureGenerateResult } from "../utils/result.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { resetRunWarningState } from "../utils/warned-once.js";
@@ -110,8 +111,11 @@ export type GenerateResult = {
   /**
    * The paths the `--delete` orphan sweep removed — or, under `--dry-run` and
    * `--check`, would remove — per feature, relative to the output root like
-   * the `*Paths` lists above and sorted. A feature that deleted nothing is
-   * absent.
+   * the `*Paths` lists above and sorted, together with the files a write
+   * removed instead of writing them (with or without `--delete`): a shared
+   * config file Rulesync took its last content out of, or a file whose
+   * presence alone changes the tool's behavior left with an empty payload.
+   * A feature that deleted nothing is absent.
    */
   deletedPathsByFeature: Partial<Record<GenerationStepId, readonly DeletedPath[]>>;
   /**
@@ -163,8 +167,9 @@ async function processFeatureGeneration<T extends AiFile>(params: {
   const writeResult = await processor.writeAiFiles(filesToCheck);
   totalCount += writeResult.count;
   allPaths.push(...writeResult.paths);
-  if (writeResult.count > 0) hasDiff = true;
+  if (writeResult.count > 0 || (writeResult.deletedPaths?.length ?? 0) > 0) hasDiff = true;
   sweepPlan.recordKeyOperations(writeResult.keyOperations ?? []);
+  sweepPlan.recordDeletedPaths(writeResult.deletedPaths ?? []);
 
   // Registered even when the write was a no-op (unchanged content), a dry run, or
   // skipped for root-file ownership: what protects a path from a sibling target's
@@ -949,8 +954,12 @@ export async function generate(params: {
   // Every write is checked against links on its way, and those checks look up
   // the same ancestor directories over and over; one run shares what it found.
   // Every target loads the same source skills too, so the run loads each once.
+  // A preview remembers what each write would have left, so a later write of
+  // the same file decides the way it would after the real write.
   return await withWriteLandingCache(() =>
-    withRulesyncSkillCache(() => generateInWriteLandingScope(params)),
+    withRulesyncSkillCache(() =>
+      withPreviewWriteOverlay(() => generateInWriteLandingScope(params)),
+    ),
   );
 }
 
@@ -1260,6 +1269,7 @@ function createSkippedRootFileCheck({
     verify: async ({ isOwnerProcessed, createOwnerProcessor }) => {
       let count = 0;
       const paths: string[] = [];
+      let removedAny = false;
       let sourceLoadFailed = false;
 
       for (const [outputRoot, skipped] of skippedByRoot) {
@@ -1300,10 +1310,11 @@ function createSkippedRootFileCheck({
           const result = await expected.processor.writeAiFiles([expected.toolFile]);
           count += result.count;
           paths.push(...result.paths);
+          if ((result.deletedPaths?.length ?? 0) > 0) removedAny = true;
         }
       }
 
-      return { count, paths, hasDiff: count > 0, sourceLoadFailed };
+      return { count, paths, hasDiff: count > 0 || removedAny, sourceLoadFailed };
     },
   };
 }

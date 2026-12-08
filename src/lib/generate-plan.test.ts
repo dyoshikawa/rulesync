@@ -18,7 +18,7 @@ describe("buildGeneratePlan", () => {
     });
 
     expect(plan).toEqual({
-      version: 2,
+      version: 3,
       operations: [
         { action: "write", kind: "file", feature: "mcp", path: ".mcp.json" },
         { action: "write", kind: "file", feature: "rules", path: ".claude/rules/a.md" },
@@ -45,7 +45,7 @@ describe("buildGeneratePlan", () => {
     });
 
     expect(plan).toEqual({
-      version: 2,
+      version: 3,
       operations: [
         { action: "write", kind: "file", feature: "mcp", path: ".codex/config.toml" },
         {

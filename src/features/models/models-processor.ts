@@ -34,6 +34,10 @@ export class ModelsProcessor extends FeatureProcessor {
   private readonly toolTarget: ModelsProcessorToolTarget;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   constructor({
     outputRoot = process.cwd(),
     inputRoots,

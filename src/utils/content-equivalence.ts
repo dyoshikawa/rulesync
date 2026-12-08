@@ -182,6 +182,32 @@ export function fileContentIsEmptyPayload({
 }
 
 /**
+ * Whether content parses as its extension's structured format and carries
+ * something — the opposite of {@link fileContentIsEmptyPayload} for content
+ * that parses, and `false` for content that does not.
+ */
+export function fileContentIsNonEmptyDocument({
+  filePath,
+  content,
+}: {
+  filePath: string;
+  content: string;
+}): boolean {
+  const parsed = tryParseStructured({ filePath, content });
+  return parsed.ok && !isEmptyStructuredValue({ value: parsed.value });
+}
+
+/**
+ * Whether content is a document with nothing in it at all — not even a comment:
+ * blank text, or a bare `{}`. What a shared config file serializes to once its
+ * last key is gone.
+ */
+export function fileContentIsBlankDocument(content: string): boolean {
+  const trimmed = content.trim();
+  return trimmed === "" || trimmed === "{}";
+}
+
+/**
  * Whether on-disk content is equivalent to generated content for --check / dry-run.
  *
  * Uses structured comparison for JSON/JSONC (via jsonc-parser), YAML, TOML, and Markdown-like

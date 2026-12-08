@@ -338,14 +338,22 @@ function buildGenerateMessage(params: {
 
   if (config.getDryRun()) {
     return hasDiff
-      ? `[DRY RUN] Would write ${totalCount} file(s) for targets [${targets}] and features ` +
-          `[${features}]. Nothing was written; 'plan' lists the pending changes.`
+      ? `[DRY RUN] Would ${totalCount > 0 ? `write ${totalCount} file(s)` : "delete files"} ` +
+          `for targets [${targets}] and features [${features}]. Nothing was written; 'plan' ` +
+          `lists the pending changes.`
       : `[DRY RUN] No changes needed for targets [${targets}] and features [${features}]; ` +
           `the outputs are already up to date.`;
   }
 
   if (totalCount > 0) {
     return `Generated ${totalCount} file(s) for targets [${targets}] and features [${features}].`;
+  }
+
+  if (hasDiff) {
+    return (
+      `Wrote no files but deleted files for targets [${targets}] and features [${features}]; ` +
+      `'plan' lists them.`
+    );
   }
 
   return (

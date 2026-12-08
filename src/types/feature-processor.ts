@@ -1,8 +1,13 @@
 import { dirname, join, relative, resolve } from "node:path";
 
 import { diffSharedConfigOwnedKeys } from "../features/shared/shared-config-gateway.js";
-import type { KeyOperation } from "../lib/orphan-sweep.js";
-import { fileContentIsEmptyPayload, fileContentsEquivalent } from "../utils/content-equivalence.js";
+import type { DeletedPath, KeyOperation } from "../lib/orphan-sweep.js";
+import {
+  fileContentIsBlankDocument,
+  fileContentIsEmptyPayload,
+  fileContentIsNonEmptyDocument,
+  fileContentsEquivalent,
+} from "../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
@@ -10,6 +15,8 @@ import {
   applyFileMode,
   fileExistsStrict,
   firstLinkBelowRoot,
+  getHomeDirectory,
+  isSymlink,
   landingEntersVcsMetadata,
   pathEscapesRoot,
   restoreMissingExecutableBit,
@@ -21,6 +28,7 @@ import {
   writeLandingPath,
 } from "../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../utils/logger.js";
+import { getPreviewWrite, recordPreviewWrite } from "../utils/preview-write-overlay.js";
 import type { WriteResult } from "../utils/result.js";
 import { AiFile } from "./ai-file.js";
 import { RulesyncFile } from "./rulesync-file.js";
@@ -45,6 +53,15 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   getSweepWrites(): { paths: readonly string[]; keyOperations: readonly KeyOperation[] } {
     return this.sweepWrites;
   }
+
+  /**
+   * Whether this processor writes the global (user) scope. A write never
+   * removes a file it leaves empty there (see {@link isSharedFileLeftEmpty}),
+   * whatever the file itself says. Every concrete processor answers from its
+   * own `global` option; abstract so a new processor cannot default to the
+   * unsafe answer.
+   */
+  protected abstract isGlobalScope(): boolean;
 
   abstract loadRulesyncFiles(): Promise<RulesyncFile[]>;
 
@@ -77,12 +94,33 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
 
   /**
    * Once converted to rulesync/tool files, write them to the filesystem.
-   * Returns the count and paths of files written.
+   * Returns the count and paths of files written, and apart from them the
+   * files removed instead of written (see {@link WriteResult.deletedPaths}).
    */
   async writeAiFiles(aiFiles: AiFile[]): Promise<WriteResult> {
     let changedCount = 0;
     const changedPaths: string[] = [];
+    const deletedPaths: DeletedPath[] = [];
     const keyOperations: KeyOperation[] = [];
+    const recordKeyOperations = ({
+      relativePath,
+      existingContent,
+      newContent,
+    }: {
+      relativePath: string;
+      existingContent: string;
+      newContent: string;
+    }): void => {
+      // Computed from the same two contents in a dry run and a real one, so a
+      // preview reports exactly the key operations the run it previews makes.
+      for (const { action, key } of diffSharedConfigOwnedKeys({
+        fileKey: relativePath,
+        existingContent,
+        newContent,
+      })) {
+        keyOperations.push({ action, path: relativePath, key });
+      }
+    };
     for (const aiFile of aiFiles) {
       const filePath = aiFile.getFilePath();
 
@@ -98,7 +136,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         continue;
       }
 
-      const existingFileContent = await readFileContentOrNull(filePath);
+      const existingFileContent = await this.readExistingContent(filePath);
 
       if (existingFileContent !== null && aiFile.shouldMergeExistingFileContent()) {
         aiFile.setFileContent(existingFileContent);
@@ -124,7 +162,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
 
       // A file whose presence alone changes the tool's behavior is removed
       // rather than left behind holding an empty payload (and never created
-      // empty).
+      // empty); so is a shared config file Rulesync just took its last
+      // content out of.
       const removal = await this.removeIfPayloadEmpty({
         aiFile,
         content: contentWithNewline,
@@ -132,8 +171,13 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       });
       if (removal !== "kept") {
         if (removal === "removed") {
-          changedCount++;
-          changedPaths.push(aiFile.getRelativePathFromCwd());
+          const relativePath = aiFile.getRelativePathFromCwd();
+          deletedPaths.push({ path: relativePath, kind: "file" });
+          recordKeyOperations({
+            relativePath,
+            existingContent: existingContent ?? "",
+            newContent: contentWithNewline,
+          });
         }
         continue;
       }
@@ -165,6 +209,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       });
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would write: ${stripControlCharacters(filePath)}`);
+        recordPreviewWrite({ filePath, content: contentWithNewline });
       } else {
         await writeFileContent(filePath, contentWithNewline);
         if (fileMode !== undefined) {
@@ -174,31 +219,77 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       changedCount++;
       const relativePath = aiFile.getRelativePathFromCwd();
       changedPaths.push(relativePath);
-      // Computed from the same two contents in a dry run and a real one, so a
-      // preview reports exactly the key operations the run it previews makes.
-      for (const { action, key } of diffSharedConfigOwnedKeys({
-        fileKey: relativePath,
+      recordKeyOperations({
+        relativePath,
         existingContent: existingContent ?? "",
         newContent: contentWithNewline,
-      })) {
-        keyOperations.push({ action, path: relativePath, key });
-      }
+      });
     }
 
     return {
       count: changedCount,
       paths: changedPaths,
+      ...(deletedPaths.length > 0 && { deletedPaths }),
       ...(keyOperations.length > 0 && { keyOperations }),
     };
   }
 
   /**
-   * For a file that opts into {@link AiFile.shouldRemoveWhenPayloadEmpty}:
-   * remove it (`"removed"`) or skip creating it (`"skipped"`) when the
-   * generated payload is empty; `"kept"` lets the normal write go ahead. A
-   * removal the file refuses ({@link AiFile.describeRemovalRefusal}) or that
-   * fails is reported as a warning and leaves the file untouched (`"skipped"`).
-   * The removal never follows a symbolic link below the output root.
+   * The content a write of `filePath` starts from: what is on disk, or under
+   * `--dry-run`/`--check` what an earlier write of this run would have left
+   * there (see `preview-write-overlay.ts`), so a preview decides each write
+   * the way the run it previews does.
+   */
+  private async readExistingContent(filePath: string): Promise<string | null> {
+    if (this.dryRun) {
+      const previewed = getPreviewWrite(filePath);
+      if (previewed !== undefined) return previewed;
+    }
+    return await readFileContentOrNull(filePath);
+  }
+
+  /**
+   * Whether `aiFile`, about to be rewritten from `existingContent` to
+   * `content`, is a file that opts into {@link AiFile.shouldRemoveWhenLeftEmpty}
+   * and this write takes the last content out of: it held a document with
+   * something in it, and is left with nothing at all — not even a comment.
+   * Never in global scope, nor for an output root that is the home directory
+   * (a project run from `~` writes the user's own settings), nor for a file
+   * that is itself a symbolic link: the write goes through the link, and
+   * removing it would drop the user's link and leave the target untouched.
+   */
+  private async isSharedFileLeftEmpty({
+    aiFile,
+    content,
+    existingContent,
+  }: {
+    aiFile: AiFile;
+    content: string;
+    existingContent: string | null;
+  }): Promise<boolean> {
+    const filePath = aiFile.getFilePath();
+    if (
+      existingContent === null ||
+      this.isGlobalScope() ||
+      !fileContentIsBlankDocument(content) ||
+      !aiFile.shouldRemoveWhenLeftEmpty() ||
+      !fileContentIsNonEmptyDocument({ filePath, content: existingContent }) ||
+      resolve(aiFile.getOutputRoot()) === resolve(getHomeDirectory())
+    ) {
+      return false;
+    }
+    return !(await isSymlink(filePath));
+  }
+
+  /**
+   * For a file that opts into {@link AiFile.shouldRemoveWhenPayloadEmpty},
+   * or a shared config file left with nothing in it (see
+   * {@link isSharedFileLeftEmpty}): remove it (`"removed"`) or skip creating
+   * it (`"skipped"`) when the generated payload is empty; `"kept"` lets the
+   * normal write go ahead. A removal the file refuses
+   * ({@link AiFile.describeRemovalRefusal}) or that fails is reported as a
+   * warning and leaves the file untouched (`"skipped"`). The removal never
+   * follows a symbolic link below the output root.
    */
   private async removeIfPayloadEmpty({
     aiFile,
@@ -210,10 +301,9 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     existingContent: string | null;
   }): Promise<"kept" | "removed" | "skipped"> {
     const filePath = aiFile.getFilePath();
-    if (
-      !aiFile.shouldRemoveWhenPayloadEmpty() ||
-      !fileContentIsEmptyPayload({ filePath, content })
-    ) {
+    const optedIn =
+      aiFile.shouldRemoveWhenPayloadEmpty() && fileContentIsEmptyPayload({ filePath, content });
+    if (!optedIn && !(await this.isSharedFileLeftEmpty({ aiFile, content, existingContent }))) {
       return "kept";
     }
     if (existingContent === null) {
@@ -226,6 +316,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     }
     if (this.dryRun) {
       this.logger.info(`[DRY RUN] Would remove: ${stripControlCharacters(filePath)}`);
+      recordPreviewWrite({ filePath, content: null });
       return "removed";
     }
     try {
@@ -237,6 +328,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       this.logger.warn(`Failed to remove ${quoteForLog(filePath)}: ${formatError(error)}`);
       return "skipped";
     }
+    this.logger.info(`Removed: ${stripControlCharacters(filePath)}`);
     return "removed";
   }
 

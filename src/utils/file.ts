@@ -23,6 +23,7 @@ import { globbySync, isGitIgnoredSync } from "globby";
 import { mapWithConcurrency } from "./concurrency.js";
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
 import { formatError } from "./error.js";
+import { getPreviewWrite } from "./preview-write-overlay.js";
 import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
 
@@ -498,6 +499,19 @@ export async function directoryExists(dirPath: string): Promise<boolean> {
 }
 
 export async function readFileContent(filepath: string): Promise<string> {
+  // Under `--dry-run`/`--check`, what an earlier write of the run would have
+  // left (see `preview-write-overlay.ts`), so every reader decides the way it
+  // would after the real write.
+  const previewed = getPreviewWrite(filepath);
+  if (previewed === null) {
+    throw Object.assign(
+      new Error(`ENOENT: no such file (removed by this preview), '${filepath}'`),
+      {
+        code: "ENOENT",
+      },
+    );
+  }
+  if (previewed !== undefined) return previewed;
   return readFile(filepath, "utf-8");
 }
 
@@ -788,6 +802,8 @@ export async function directoryExistsStrict(dirPath: string): Promise<boolean> {
 }
 
 export async function fileExists(filepath: string): Promise<boolean> {
+  const previewed = getPreviewWrite(filepath);
+  if (previewed !== undefined) return previewed !== null;
   try {
     await stat(filepath);
     return true;
