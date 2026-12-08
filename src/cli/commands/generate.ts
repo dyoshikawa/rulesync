@@ -83,6 +83,7 @@ const FEATURE_DEBUG_MESSAGES: Record<string, string> = {
   skills: "Generating skill files...",
   hooks: "Generating hooks...",
   checks: "Generating check files...",
+  workflows: "Generating workflow files...",
   rules: "Generating rule files...",
 };
 
@@ -97,6 +98,7 @@ const FEATURE_DEBUG_ORDER = [
   "skills",
   "hooks",
   "checks",
+  "workflows",
   "rules",
 ] as const;
 
@@ -169,6 +171,7 @@ async function generateOnce(
     hooks: (count) => `${count === 1 ? "hooks file" : "hooks files"}`,
     permissions: (count) => `${count === 1 ? "permissions file" : "permissions files"}`,
     checks: (count) => `${count === 1 ? "check" : "checks"}`,
+    workflows: (count) => `${count === 1 ? "workflow" : "workflows"}`,
     activation: (count) => `${count === 1 ? "Hermes activation file" : "Hermes activation files"}`,
     pluginManifest: (count) => `${count === 1 ? "plugin manifest" : "plugin manifests"}`,
   };

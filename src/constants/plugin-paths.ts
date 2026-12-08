@@ -3,6 +3,9 @@ export const CLAUDECODE_PLUGIN_AGENTS_DIR = "agents";
 export const CLAUDECODE_PLUGIN_SKILLS_DIR = "skills";
 export const CLAUDECODE_PLUGIN_HOOKS_DIR = "hooks";
 export const CLAUDECODE_PLUGIN_HOOKS_FILE_NAME = "hooks.json";
+// Plugin workflows run as `/<plugin>:<meta.name>`.
+// @see https://code.claude.com/docs/en/workflows#distribute-a-workflow-in-a-plugin
+export const CLAUDECODE_PLUGIN_WORKFLOWS_DIR = "workflows";
 
 export const ANTIGRAVITY_PLUGIN_RULES_DIR = "rules";
 export const ANTIGRAVITY_PLUGIN_SKILLS_DIR = "skills";

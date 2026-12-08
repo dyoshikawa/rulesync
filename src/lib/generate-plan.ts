@@ -94,6 +94,7 @@ export function buildGenerateFeatureResults(
     hooks: { count: result.hooksCount, paths: result.hooksPaths },
     permissions: { count: result.permissionsCount, paths: result.permissionsPaths },
     checks: { count: result.checksCount, paths: result.checksPaths },
+    workflows: { count: result.workflowsCount, paths: result.workflowsPaths },
     rules: { count: result.rulesCount, paths: result.rulesPaths },
     activation: { count: result.activationCount, paths: result.activationPaths },
     pluginManifest: { count: result.pluginManifestCount, paths: result.pluginManifestPaths },

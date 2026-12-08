@@ -13,6 +13,7 @@ import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { serializeSharedConfig } from "../features/shared/shared-config-gateway.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
 import type { RulesyncFile, RulesyncFileParams } from "../types/rulesync-file.js";
@@ -167,6 +168,12 @@ export async function importFromTool(params: {
     logger,
     strategy: CHECKS_IMPORT_STRATEGY,
   });
+  const workflowsCount = await runFeatureImport({
+    config,
+    tool,
+    logger,
+    strategy: WORKFLOWS_IMPORT_STRATEGY,
+  });
 
   return {
     rulesCount,
@@ -179,6 +186,7 @@ export async function importFromTool(params: {
     hooksCount,
     permissionsCount,
     checksCount,
+    workflowsCount,
   };
 }
 
@@ -596,4 +604,18 @@ const CHECKS_IMPORT_STRATEGY: ImportStrategy = {
     }),
   missingLabel: "check files",
   createdLabel: "check files",
+};
+
+const WORKFLOWS_IMPORT_STRATEGY: ImportStrategy = {
+  feature: "workflows",
+  getToolTargets: (global) => WorkflowsProcessor.getToolTargets({ global }),
+  createProcessor: ({ config, tool, global, logger }) =>
+    new WorkflowsProcessor({
+      outputRoot: getToolOutputRoot({ config, tool }),
+      toolTarget: tool,
+      global,
+      logger,
+    }),
+  missingLabel: "workflow files",
+  createdLabel: "workflow file(s)",
 };

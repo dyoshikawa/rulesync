@@ -50,6 +50,7 @@ export type FeatureCounts = {
   hooksCount: number;
   permissionsCount: number;
   checksCount: number;
+  workflowsCount: number;
 };
 
 /**
@@ -75,6 +76,7 @@ export function calculateTotalCount(result: CountableResult): number {
     result.hooksCount +
     result.permissionsCount +
     result.checksCount +
+    result.workflowsCount +
     (result.activationCount ?? 0) +
     (result.pluginManifestCount ?? 0)
   );
@@ -96,6 +98,7 @@ const FEATURE_COUNT_SPECS = [
   { key: "hooksCount", feature: "hooks", label: "hooks" },
   { key: "permissionsCount", feature: "permissions", label: "permissions" },
   { key: "checksCount", feature: "checks", label: "checks" },
+  { key: "workflowsCount", feature: "workflows", label: "workflows" },
 ] as const satisfies readonly { key: keyof FeatureCounts; feature: string; label: string }[];
 
 /**

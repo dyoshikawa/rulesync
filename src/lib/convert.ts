@@ -9,6 +9,7 @@ import { PermissionsProcessor } from "../features/permissions/permissions-proces
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import type { Logger } from "../utils/logger.js";
@@ -81,6 +82,7 @@ export async function convertFromTool(params: {
     hooksCount,
     permissionsCount,
     checksCount,
+    workflowsCount,
   ] = [
     await runFeatureConvert(ctx, buildRulesStrategy(ctx)),
     await runFeatureConvert(ctx, buildIgnoreStrategy(ctx)),
@@ -92,6 +94,7 @@ export async function convertFromTool(params: {
     await runFeatureConvert(ctx, buildHooksStrategy(ctx)),
     await runFeatureConvert(ctx, buildPermissionsStrategy(ctx)),
     await runFeatureConvert(ctx, buildChecksStrategy(ctx)),
+    await runFeatureConvert(ctx, buildWorkflowsStrategy(ctx)),
   ];
 
   return {
@@ -105,6 +108,7 @@ export async function convertFromTool(params: {
     hooksCount,
     permissionsCount,
     checksCount,
+    workflowsCount,
   };
 }
 
@@ -496,5 +500,34 @@ function buildChecksStrategy(ctx: ConvertContext) {
     ChecksProcessor,
     Awaited<ReturnType<ChecksProcessor["loadToolFiles"]>>[number],
     Awaited<ReturnType<ChecksProcessor["convertToolFilesToRulesyncFiles"]>>[number]
+  >;
+}
+
+function buildWorkflowsStrategy(ctx: ConvertContext) {
+  const { config, logger } = ctx;
+  const global = config.getGlobal();
+  const outputRoot = getOutputRoot(config);
+  const allTargets = WorkflowsProcessor.getToolTargets({ global });
+
+  return {
+    feature: "workflows" as const,
+    itemLabel: "workflow file(s)",
+    allTargets,
+    createProcessor: ({ toolTarget, dryRun }) =>
+      new WorkflowsProcessor({
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        toolTarget,
+        global,
+        dryRun,
+        logger,
+      }),
+    loadSource: (p) => p.loadToolFiles(),
+    toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
+    fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
+    write: (p, files) => p.writeAiFiles(files),
+  } satisfies ConvertStrategy<
+    WorkflowsProcessor,
+    Awaited<ReturnType<WorkflowsProcessor["loadToolFiles"]>>[number],
+    Awaited<ReturnType<WorkflowsProcessor["convertToolFilesToRulesyncFiles"]>>[number]
   >;
 }

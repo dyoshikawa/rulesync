@@ -2045,6 +2045,32 @@ Supported targets:
 
 `rulesync import --targets pi --features models --global` reads `~/.pi/agent/models.json` and the `defaultProvider` / `defaultModel` pair of `~/.pi/agent/settings.json` back into `.rulesync/models.jsonc`. Each model is keyed by its `id`. An `apiKey` is imported only when it is a single `$VAR` or `${VAR}` reference; a literal key or a `!command` is not. An `api` from the list above is read back as its `npm` package, and any other `api` is not imported. Each dropped `apiKey` or `api` is reported with a warning, and a provider left with no base URL, `env` or models is skipped.
 
+## `.rulesync/workflows/*.js`
+
+`.rulesync/workflows/` holds [Claude Code dynamic workflows](https://code.claude.com/docs/en/workflows) (Claude Code v2.1.154 and later): saved, self-contained JavaScript scripts that run as a slash command. A workflow has no frontmatter. Rulesync copies each `*.js` file in the directory byte for byte, so the file name in `.rulesync/workflows/` is the file name it is written under. Other files in the directory are ignored, and subdirectories are not read.
+
+Example (`.rulesync/workflows/audit-routes.js`):
+
+```js
+export const meta = {
+  name: "audit-routes",
+  description: "Audit every route handler for missing auth checks",
+};
+
+const found = await agent("List every .ts file under src/routes/.");
+return found;
+```
+
+Claude Code names the command after `meta.name` (`/audit-routes`), not after the file name, and expects `export const meta` to be the first statement of the script, with literal values only. Rulesync warns when a script has no `export const meta` block. The script body runs in Claude Code's workflow runtime, which rejects `import()`, so a workflow cannot load other files.
+
+Only Claude Code reads workflows:
+
+- **`claudecode`, project scope:** `.claude/workflows/<name>.js`, shared with everyone who clones the repository.
+- **`claudecode`, global scope** (`--global`): `~/.claude/workflows/<name>.js`. Claude Code reads the `workflows/` directory under `CLAUDE_CONFIG_DIR` when that variable is set; Rulesync writes to `~/.claude/workflows/`.
+- **`claudecode-plugin`:** `workflows/<name>.js` at the plugin root, the directory Claude Code discovers without a `workflows` field in `plugin.json`. Plugin workflows run as `/<plugin>:<meta.name>`.
+
+Every workflow goes to every workflows target in the run. `rulesync import --targets claudecode --features workflows` copies `.claude/workflows/*.js` (or `~/.claude/workflows/*.js` with `--global`) back into `.rulesync/workflows/`. With `--delete`, `generate` removes `*.js` files in the output directory that no `.rulesync/workflows/` script produced, including a workflow saved there from Claude Code's `/workflows` menu, so keep the scripts you want in `.rulesync/workflows/`. In a monorepo, Claude Code also loads `.claude/workflows/` from each directory between the working directory and the repository root; Rulesync writes the one under each output root.
+
 ## `.rulesync/.aiignore` or `.rulesyncignore` (deprecated)
 
 > **Deprecation notice:** The `ignore` feature is deprecated in favor of the more expressive [`permissions` feature](#rulesync-permissions-jsonc). Existing ignore configurations, generation, import, conversion, and explicit `rulesync add ignore` scaffolding remain supported throughout Rulesync 14.x. Removal, if any, will be decided separately and will not occur before a future major release. `rulesync init` no longer enables or scaffolds ignore for new projects.

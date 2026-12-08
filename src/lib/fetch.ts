@@ -23,6 +23,7 @@ import { RulesyncPermissions } from "../features/permissions/rulesync-permission
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import {
   caseFoldIdentity,
   groupSpellingsByCaseFoldedIdentity,
@@ -224,6 +225,12 @@ async function convertFetchedFilesToRulesync(params: {
       getTargets: () => ChecksProcessor.getToolTargets({ global: false }),
       createProcessor: () =>
         new ChecksProcessor({ outputRoot: tempDir, toolTarget: target, global: false, logger }),
+    },
+    {
+      feature: "workflows",
+      getTargets: () => WorkflowsProcessor.getToolTargets({ global: false }),
+      createProcessor: () =>
+        new WorkflowsProcessor({ outputRoot: tempDir, toolTarget: target, global: false, logger }),
     },
     {
       feature: "ignore",
@@ -2059,7 +2066,7 @@ async function fetchAndConvertToolFiles(params: {
   }
 }
 
-type DirFeature = "commands" | "subagents" | "skills" | "checks";
+type DirFeature = "commands" | "subagents" | "skills" | "checks" | "workflows";
 
 /**
  * Directory-based features whose rulesync paths (`<feature>/...`) map onto a
@@ -2104,6 +2111,14 @@ const DIR_FEATURE_PATH_RESOLVERS: ReadonlyArray<{
     resolve: (target) =>
       ChecksProcessor.getToolTargets({ global: false }).includes(target)
         ? ChecksProcessor.getFactory(target)?.class.getSettablePaths({ global: false })
+            .relativeDirPath
+        : undefined,
+  },
+  {
+    feature: "workflows",
+    resolve: (target) =>
+      WorkflowsProcessor.getToolTargets({ global: false }).includes(target)
+        ? WorkflowsProcessor.getFactory(target)?.class.getSettablePaths({ global: false })
             .relativeDirPath
         : undefined,
   },

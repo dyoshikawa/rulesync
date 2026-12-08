@@ -162,9 +162,10 @@ const deriveRulesEntries = (): GitignoreEntryTag[] => {
   return entries;
 };
 
-// commands/skills/subagents/checks emit a directory tree; mcp/models/hooks/permissions/ignore
-// emit a single file; rules has a composite root+nonRoot shape.
-const DIR_FEATURES = new Set<Feature>(["commands", "skills", "subagents", "checks"]);
+// commands/skills/subagents/checks/workflows emit a directory tree;
+// mcp/models/hooks/permissions/ignore emit a single file; rules has a composite
+// root+nonRoot shape.
+const DIR_FEATURES = new Set<Feature>(["commands", "skills", "subagents", "checks", "workflows"]);
 const FILE_FEATURES = new Set<Feature>(["mcp", "models", "hooks", "permissions", "ignore"]);
 
 const deriveFeatureGitignoreEntries = (feature: Feature): GitignoreEntryTag[] => {
@@ -186,6 +187,7 @@ const DERIVED_FEATURES: ReadonlyArray<Feature> = [
   "permissions",
   "ignore",
   "checks",
+  "workflows",
 ];
 
 // Every committed output a tool writes at project scope, as a file glob. These
