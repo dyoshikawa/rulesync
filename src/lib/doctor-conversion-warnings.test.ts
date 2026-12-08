@@ -181,6 +181,19 @@ describe("checkEnforcementConversionWarnings", () => {
     expect(await directoryExists(join(testDir, ".amp"))).toBe(false);
   });
 
+  it("reports a warning repeated across a target's output roots once", async () => {
+    await writeConfig({
+      targets: ["cursor"],
+      features: ["permissions"],
+      outputRoots: [".", "packages/app"],
+    });
+    await writePermissions({ bash: { "git push *": "ask" } });
+
+    const diagnostics = await check();
+
+    expect(diagnostics.filter((d) => d.message.includes('"ask" action'))).toHaveLength(1);
+  });
+
   it("reports nothing for a config every target converts as written", async () => {
     await writeConfig({ targets: ["claudecode", "cursor"], features: ["permissions", "hooks"] });
     await writePermissions({ bash: { "git status": "allow", "rm -rf *": "deny" } });

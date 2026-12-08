@@ -144,6 +144,12 @@ async function convertCollectingWarnings({
 }
 
 /**
+ * The trailing count a collecting logger adds once its budget is spent. It is
+ * not a converter warning of its own.
+ */
+const OMITTED_WARNINGS_LINE = /^… and \d+ more warning\(s\) not reported$/;
+
+/**
  * The warnings converting into `outputRoot` raises that come from the source
  * rather than from the tool files already there.
  *
@@ -171,17 +177,32 @@ async function collectSourceConversionWarnings({
   outputRoot: string;
   rulesyncFiles: RulesyncFile[];
 }): Promise<string[]> {
-  const realRoot = resolveToolOutputRoot({ outputRoot, toolTarget, global: config.getGlobal() });
+  let realRoot: string;
+  try {
+    realRoot = resolveToolOutputRoot({ outputRoot, toolTarget, global: config.getGlobal() });
+  } catch {
+    // An unusable home override (such as a bad `HERMES_HOME`) fails
+    // `generate` for this target, which names it.
+    return [];
+  }
   const emptyRoot = join(tmpdir(), `rulesync-doctor-${randomUUID()}`);
   const common = { config, feature, toolTarget, rulesyncFiles };
   const realWarnings = await convertCollectingWarnings({ ...common, outputRoot: realRoot });
   if (realWarnings === undefined || realWarnings.length === 0) return [];
   const emptyWarnings = await convertCollectingWarnings({ ...common, outputRoot: emptyRoot });
   if (emptyWarnings === undefined) return [];
+  // The path may appear raw or JSON-quoted (backslashes doubled on Windows).
+  const jsonQuoted = (path: string) => JSON.stringify(path).slice(1, -1);
   const fromSource = new Set(
-    emptyWarnings.map((warning) => warning.replaceAll(emptyRoot, realRoot)),
+    emptyWarnings.map((warning) =>
+      warning
+        .replaceAll(emptyRoot, realRoot)
+        .replaceAll(jsonQuoted(emptyRoot), jsonQuoted(realRoot)),
+    ),
   );
-  return realWarnings.filter((warning) => fromSource.has(warning));
+  return realWarnings.filter(
+    (warning) => fromSource.has(warning) && !OMITTED_WARNINGS_LINE.test(warning),
+  );
 }
 
 /**
