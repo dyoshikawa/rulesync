@@ -1063,8 +1063,8 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
       meta: {
         // Zed has no command file format: every skill is a `/name` slash
         // command, and `disable-model-invocation: true` keeps it user-invoked.
-        // Commands are emitted as `.agents/skills/<slug>/SKILL.md` (project)
-        // and `~/.agents/skills/<slug>/SKILL.md` (global). The skills feature
+        // Commands are emitted as `.agents/skills/<name>/SKILL.md` (project)
+        // and `~/.agents/skills/<name>/SKILL.md` (global). The skills feature
         // owns that tree, so import and generate-delete never scan it —
         // mirrors the Devin, Warp and Kimi Code commands targets.
         // https://zed.dev/docs/ai/skills

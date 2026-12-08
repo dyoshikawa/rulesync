@@ -25,7 +25,7 @@ const ANTIGRAVITY_COMMAND_TARGETS: readonly ToolTarget[] = ["antigravity-ide", "
  * agent's catalog so it runs only when the user invokes it. Zed's own Rules →
  * Skills migration turns non-default Rules into skills with that flag. Each
  * rulesync command is therefore emitted as
- * `.agents/skills/<slug>/SKILL.md` (project) or `~/.agents/skills/<slug>/SKILL.md`
+ * `.agents/skills/<name>/SKILL.md` (project) or `~/.agents/skills/<name>/SKILL.md`
  * (global) with `name`, `description` and `disable-model-invocation: true`.
  *
  * `.agents/skills/` is the shared Agent Skills root, so other tools reading it
@@ -70,7 +70,7 @@ export class ZedCommand extends SkillBackedToolCommand {
   }
 
   /**
-   * The emitted `.agents/skills/<slug>/` directory, so a skills target sharing
+   * The emitted `.agents/skills/<name>/` directory, so a skills target sharing
    * that tree does not sweep it as an orphan skill in the same run.
    */
   override getClaimedDirPaths(): string[] {
