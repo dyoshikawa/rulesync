@@ -1,5 +1,5 @@
 import { type AggregatedToolCheckConfig } from "./aggregated-tool-check.js";
-import { RootReviewMdCheck, rootReviewMdHandWrittenWarning } from "./root-review-md-check.js";
+import { RootReviewMdCheck, rootReviewMdCheckConfig } from "./root-review-md-check.js";
 
 /**
  * Checks adapter for Kilo Code Reviews' repository guidance (root `REVIEW.md`).
@@ -27,13 +27,6 @@ import { RootReviewMdCheck, rootReviewMdHandWrittenWarning } from "./root-review
  */
 export class KiloCheck extends RootReviewMdCheck {
   protected static override getAggregatedCheckConfig(): AggregatedToolCheckConfig {
-    return {
-      displayName: "Kilo Code",
-      toolTarget: "kilo",
-      // The name given to a hand-written file with no marked section.
-      fallbackCheckName: "review",
-      handWrittenPreamble: "skip",
-      handWrittenWarning: rootReviewMdHandWrittenWarning,
-    };
+    return rootReviewMdCheckConfig({ displayName: "Kilo Code", toolTarget: "kilo" });
   }
 }

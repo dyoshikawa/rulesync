@@ -172,7 +172,8 @@ Look for injection vulnerabilities.
         target === "rovodev" ||
         target === "factorydroid" ||
         target === "qwencode" ||
-        target === "kilo"
+        target === "kilo" ||
+        target === "claudecode"
       ) {
         // One marked-up section per check, keyed by the source file basename.
         expect(generatedContent).toContain("<!-- rulesync:check:security -->");
@@ -219,6 +220,42 @@ Look for injection vulnerabilities.
       join(testDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "review-agent.md"),
     );
     expect(importedContent).toContain("Prefer small, well-named functions.");
+  });
+
+  it("should round-trip claudecode checks through import", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(join(testDir, "REVIEW.md"), "Prefer small, well-named functions.\n");
+
+    await runImport({ target: "claudecode", features: "checks" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "review.md"),
+    );
+    expect(importedContent).toContain("Prefer small, well-named functions.");
+  });
+
+  it("should write one shared REVIEW.md for claudecode and kilo", async () => {
+    const testDir = getTestDir();
+
+    // A check aimed at kilo only still lands in the file both tools read.
+    await writeFileContent(
+      join(testDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "naming.md"),
+      `---
+targets: ["kilo"]
+---
+
+Enforce kebab-case file names.
+`,
+    );
+
+    await runGenerate({ target: "claudecode,kilo", features: "checks", deleteFiles: true });
+    const first = await readFileContent(join(testDir, "REVIEW.md"));
+    expect(first).toContain("<!-- rulesync:check:naming -->");
+    expect(first).toContain("Enforce kebab-case file names.");
+
+    await runGenerate({ target: "claudecode", features: "checks", deleteFiles: true });
+    expect(await readFileContent(join(testDir, "REVIEW.md"))).toBe(first);
   });
 
   it("should round-trip qwencode checks through import", async () => {

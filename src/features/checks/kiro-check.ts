@@ -274,7 +274,7 @@ function mergeCustomRules({
  * left as they are. For the same reason an existing file is never deleted.
  *
  * Only `REVIEW_RULES.yaml` is written. The free-prose `REVIEW.md` Kiro also
- * reads is the file the `kilo` checks target already writes at the same path.
+ * reads is the file the `kilo` and `claudecode` checks targets write at the same path.
  *
  * Project scope only: Kiro reads the file from the repository at the merge
  * base, and there is no user-level file.
