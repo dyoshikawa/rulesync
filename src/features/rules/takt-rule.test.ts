@@ -264,7 +264,7 @@ describe("TaktRule", () => {
       ["an empty heading", "#\n\nBody"],
       ["a {report:...} inside a {report_history:...} reference", "{report_history:a{report:b}"],
       ["a heading followed by a line separator only", "##  \u2028"],
-      ["a title that matches only under Unicode case folding", "## Required Outputſ"],
+      ["a title that matches only under Unicode case folding", "## Required Output\u017F"],
     ])("accepts a body with %s, as Takt does", (_label, body) => {
       expect(() =>
         TaktRule.fromRulesyncRule({
