@@ -39,7 +39,10 @@ import {
 import type { Logger } from "../../utils/logger.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import { antigravityCommandSkillNameExists } from "../commands/antigravity-command-skill-name.js";
-import { zedCommandSkillNameExists } from "../commands/zed-command-skill-name.js";
+import {
+  isZedCommandSkillFile,
+  zedCommandSkillNameExists,
+} from "../commands/zed-command-skill-name.js";
 import { AgentsmdSkill } from "./agentsmd-skill.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { AiassistantSkill } from "./aiassistant-skill.js";
@@ -1607,7 +1610,9 @@ export class SkillsProcessor extends DirFeatureProcessor {
       return false;
     }
     // Zed commands are emitted into the shared `.agents/skills/` tree in both
-    // scopes (project and home directory), so the same applies there.
+    // scopes (project and home directory), so the same applies there — but
+    // only to a directory holding what a Zed command writes, so a same-named
+    // skill of someone who does not use Zed stays a skill.
     if (
       relativeDirPath === ZED_SKILLS_DIR_PATH &&
       (await zedCommandSkillNameExists({
@@ -1615,6 +1620,9 @@ export class SkillsProcessor extends DirFeatureProcessor {
         dirName,
         skillsRelativeDirPath: relativeDirPath,
         global: this.global,
+      })) &&
+      (await isZedCommandSkillFile({
+        skillDirPath: join(outputRoot, relativeDirPath, dirName),
       }))
     ) {
       return false;

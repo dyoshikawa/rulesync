@@ -479,6 +479,29 @@ This is the body of the zed skill.`;
       expect(warnings[0]).toContain("disable-model-invocation: true");
     });
 
+    it("should not warn at exactly the catalog budget", async () => {
+      // 25 skills of 2,048 bytes each is exactly 51,200 bytes.
+      const skills = Array.from({ length: 25 }, (_, i) =>
+        makeSkill({
+          name: `skill-${String(i).padStart(2, "0")}`,
+          description: "d".repeat(2048 - "skill-xx".length),
+        }),
+      );
+      expect(await warningsFor(skills)).toEqual([]);
+      expect(
+        await warningsFor([...skills, makeSkill({ name: "x", description: "" })]),
+      ).toHaveLength(1);
+    });
+
+    it("should leave skills Zed does not load out of the budget", async () => {
+      const skills = manySkills().map((skill, i) =>
+        i === 0
+          ? makeSkill({ name: "Invalid_Name", description: "d".repeat(descriptionBytes) })
+          : skill,
+      );
+      expect(await warningsFor(skills)).toEqual([]);
+    });
+
     it("should leave skills hidden from the catalog out of the budget", async () => {
       expect(await warningsFor(manySkills(true))).toEqual([]);
     });

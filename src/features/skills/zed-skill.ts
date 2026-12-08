@@ -258,7 +258,13 @@ export class ZedSkill extends ToolSkill {
         continue;
       }
       const frontmatter = toolSkill.getFrontmatter();
-      if (frontmatter["disable-model-invocation"] === true) {
+      // Hidden skills are not in the catalog, nor are skills Zed fails to load
+      // (already reported by `reportSkillViolations`).
+      if (
+        frontmatter["disable-model-invocation"] === true ||
+        frontmatter.name.length === 0 ||
+        collectSkillNameViolations({ name: frontmatter.name, authority: ZED }).length > 0
+      ) {
         continue;
       }
       catalogBytes +=

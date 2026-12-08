@@ -2653,7 +2653,7 @@ Global skill content`;
         for (const name of ["deploy", "other", "real"]) {
           await writeFileContent(
             join(testDir, ".agents", "skills", name, "SKILL.md"),
-            `---\nname: ${name}\ndescription: d\n---\nbody\n`,
+            `---\nname: ${name}\ndescription: d\ndisable-model-invocation: true\n---\nbody\n`,
           );
         }
 
@@ -2673,6 +2673,34 @@ Global skill content`;
       },
     );
   });
+
+  it.each([false, true])(
+    "should keep a same-named skill not written by a zed command a skill (global: %s)",
+    async (global) => {
+      // A command named like a hand-written skill, kept by someone who does not
+      // use Zed: the skill lacks the `disable-model-invocation: true` a Zed
+      // command is written with, so it is still imported. The project command
+      // targets Zed only, since the project tree also holds Antigravity
+      // commands, which claim their names on their own.
+      const inputRoot = join(testDir, ".rulesync");
+      await writeFileContent(
+        join(inputRoot, "commands", "deploy.md"),
+        global ? "Deploy.\n" : "---\ntargets: ['zed']\n---\nDeploy.\n",
+      );
+      await writeFileContent(
+        join(testDir, ".agents", "skills", "deploy", "SKILL.md"),
+        "---\nname: deploy\ndescription: d\n---\nbody\n",
+      );
+      const processor = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        inputRoots: [inputRoot],
+        toolTarget: "agentsskills",
+        global,
+      });
+      expect((await processor.loadToolDirs()).map((dir) => dir.getDirName())).toEqual(["deploy"]);
+    },
+  );
 
   describe("loadToolDirsToDelete", () => {
     it("should return the same dirs as loadToolDirs", async () => {

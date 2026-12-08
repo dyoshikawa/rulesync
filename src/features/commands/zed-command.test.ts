@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { CommandsProcessor } from "./commands-processor.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 import { zedCommandSkillNameExists } from "./zed-command-skill-name.js";
 import { ZedCommand } from "./zed-command.js";
@@ -112,7 +114,7 @@ describe("ZedCommand", () => {
       ).toBeNull();
     });
 
-    it.each(["Deploy.md", "review_pr.md", "a--b.md", `${"a".repeat(65)}.md`])(
+    it.each(["Deploy.md", "review_pr.md", "v1.2.md", "a--b.md", `${"a".repeat(65)}.md`])(
       "should block %s, a name Zed does not load",
       async (relativeFilePath) => {
         const reason = await ZedCommand.getWriteBlockReason({
@@ -240,6 +242,15 @@ describe("zedCommandSkillNameExists", () => {
     expect(await exists("missing")).toBe(false);
   });
 
+  it("should not claim a name the command is never written under", async () => {
+    // `v1.2.md` is skipped for Zed rather than renamed to `v1-2`, and
+    // `Deploy.md` is a name Zed does not load.
+    await writeCommand("v1.2.md", '["*"]');
+    await writeCommand("Deploy.md", '["*"]');
+    expect(await exists("v1-2")).toBe(false);
+    expect(await exists("Deploy")).toBe(false);
+  });
+
   it("should leave the directory to a rulesync skill written to the same tree", async () => {
     await writeCommand("deploy.md", '["*"]');
     await writeFileContent(
@@ -247,5 +258,35 @@ describe("zedCommandSkillNameExists", () => {
       "---\nname: deploy\ndescription: d\ntargets: ['zed']\n---\nbody\n",
     );
     expect(await exists("deploy")).toBe(false);
+  });
+});
+
+describe("CommandsProcessor with the zed target", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+  });
+
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  it("should pass the run's targets to the write gate", async () => {
+    const convert = (runToolTargets: ("zed" | "antigravity-ide")[]) =>
+      new CommandsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        inputRoots: [join(testDir, ".rulesync")],
+        toolTarget: "zed",
+        runToolTargets,
+      }).convertRulesyncFilesToToolFiles([makeCommand({ relativeFilePath: "deploy.md" })]);
+
+    const alone = await convert(["zed"]);
+    expect(alone.map((file) => file.getRelativePathFromCwd())).toEqual([
+      join(SKILLS_DIR, "deploy", "SKILL.md"),
+    ]);
+    expect(await convert(["zed", "antigravity-ide"])).toEqual([]);
   });
 });

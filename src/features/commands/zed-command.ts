@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ZED_SKILLS_DIR_PATH } from "../../constants/zed-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
-import { collectSkillNameViolations } from "../skills/skills-utils.js";
 import {
   resolveAntigravityCommandSkillName,
   rulesyncSkillTakesPrecedence,
@@ -11,7 +10,10 @@ import {
 import { RulesyncCommand, type RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import { SkillBackedToolCommand } from "./skill-backed-command.js";
 import { type ToolCommandSettablePaths } from "./tool-command.js";
-import { resolveZedCommandSkillName } from "./zed-command-skill-name.js";
+import {
+  collectZedCommandSkillNameViolations,
+  resolveZedCommandSkillName,
+} from "./zed-command-skill-name.js";
 
 const ANTIGRAVITY_COMMAND_TARGETS: readonly ToolTarget[] = ["antigravity-ide", "antigravity-cli"];
 
@@ -101,10 +103,7 @@ export class ZedCommand extends SkillBackedToolCommand {
     runToolTargets?: readonly ToolTarget[];
   }): Promise<string | null> {
     const name = resolveZedCommandSkillName(rulesyncCommand);
-    const violations =
-      name.length === 0
-        ? ["`name` must not be empty"]
-        : collectSkillNameViolations({ name, authority: "Zed" });
+    const violations = collectZedCommandSkillNameViolations(name);
     if (violations.length > 0) {
       return `Zed loads a command only as a skill and does not load a skill with this name: ${violations.join("; ")}. Rename the command file to keep it for Zed`;
     }
