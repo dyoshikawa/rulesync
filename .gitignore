@@ -274,6 +274,7 @@ rulesync.local.jsonc
 **/.copilot/hooks/
 **/.hermes/plugins/rulesync-ignore/
 **/.hermes/plugins/rulesync-checks/
+**/.hermes/plugins/rulesync-commands/
 **/.clinerules/hooks/Notification
 **/.clinerules/hooks/Notification.ps1
 **/.clinerules/hooks/PostToolUse
@@ -371,6 +372,7 @@ rulesync.local.jsonc
 **/.factory/commands/
 **/.goose/recipes/
 **/.grok/commands/
+**/.hermes/rulesync/commands/
 **/.junie/commands/
 **/.kilo/commands/
 **/.kimi-code/skills/
@@ -410,6 +412,7 @@ rulesync.local.jsonc
 !**/.factory/skills/review-guidelines/
 !**/.factory/skills/review-guidelines/SKILL.md
 **/.goose/skills/
+**/.hermes/skills/
 **/.grok/skills/
 **/.junie/skills/
 **/.kilo/skills/

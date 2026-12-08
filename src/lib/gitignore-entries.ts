@@ -284,6 +284,7 @@ export const HAND_MAINTAINED_GITIGNORE_ENTRIES: ReadonlyArray<GitignoreEntryTag>
   // alongside the primary patterns/check specs exposed by getSettablePaths.
   { target: "hermesagent", feature: "ignore", entry: "**/.hermes/plugins/rulesync-ignore/" },
   { target: "hermesagent", feature: "checks", entry: "**/.hermes/plugins/rulesync-checks/" },
+  { target: "hermesagent", feature: "commands", entry: "**/.hermes/plugins/rulesync-commands/" },
 
   // Cline's hook scripts are produced via `ClineHooks.getAuxiliaryFiles`, not
   // `getSettablePaths` (which only exposes the manifest), and their names are

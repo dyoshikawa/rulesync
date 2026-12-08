@@ -563,7 +563,10 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
       class: HermesagentCommand,
       meta: {
         extension: "json",
-        supportsProject: false,
+        // Project scope writes the same plugin under the project's
+        // `.hermes/plugins/`, which Hermes loads only behind its project-plugin
+        // trust gate, like the subagents plugin.
+        supportsProject: true,
         supportsGlobal: true,
         isSimulated: false,
         supportsSubdirectory: false,

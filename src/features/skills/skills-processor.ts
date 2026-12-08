@@ -546,8 +546,14 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
   [
     "hermesagent",
     {
+      // Hermes Agent reads project skills from `<git root>/.hermes/skills/`
+      // (and the shared `.agents/skills/`) since v0.20.3, gated by the user's
+      // own `hermes skills trust` decision, and user skills from the profile's
+      // `skills/`. rulesync writes the Hermes-native root in both scopes so it
+      // never contends with the `agentsskills` target for `.agents/skills/`.
+      // https://github.com/NousResearch/hermes-agent/blob/v0.23.6/website/docs/user-guide/features/skills.md#project-local-skills
       class: HermesagentSkill,
-      meta: { supportsProject: false, supportsSimulated: false, supportsGlobal: true },
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],
   [

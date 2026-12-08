@@ -342,7 +342,10 @@ export class HermesagentCommand extends ToolCommand {
         global,
       }),
     ];
-    if (forDeletion) return pluginFiles;
+    // Project scope has no `config.yaml` of its own: the project plugin is
+    // enabled in the resolved Hermes profile by the shared project-plugin
+    // activation step, as the subagents and ignore plugins are.
+    if (forDeletion || !global) return pluginFiles;
     return [
       ...pluginFiles,
       new HermesagentCommandAuxiliaryFile({
@@ -390,6 +393,10 @@ export class HermesagentCommand extends ToolCommand {
     existingFiles,
     removedPaths,
   }: ToolCommandAfterOrphanSweepParams): Promise<ToolCommandAfterOrphanSweepResult> {
+    // The project plugin's switch lives in the shared profile config, which
+    // other projects may still rely on, so a project sweep leaves it alone
+    // (removing the plugin files is enough for Hermes to stop loading it).
+    if (!global) return { paths: [], keyOperations: [] };
     const ownershipPath = join(
       outputRoot,
       getHermesagentRelativeFilePath({

@@ -139,6 +139,10 @@ const skillsGenerateTargets = [
     outputPath: join(".goose", "skills", "test-skill", "SKILL.md"),
   },
   {
+    target: "hermesagent",
+    outputPath: join(".hermes", "skills", "test-skill", "SKILL.md"),
+  },
+  {
     target: "qwencode",
     outputPath: join(".qwen", "skills", "test-skill", "SKILL.md"),
   },

@@ -7,6 +7,7 @@ import { AGENTSMD_RULE_FILE_NAME } from "../constants/agentsmd-paths.js";
 import {
   HERMESAGENT_CHECKS_PLUGIN_MANIFEST_PATH,
   HERMESAGENT_IGNORE_PLUGIN_MANIFEST_PATH,
+  HERMESAGENT_RULESYNC_COMMANDS_PLUGIN_MANIFEST_PATH,
   HERMESAGENT_RULESYNC_SUBAGENTS_PLUGIN_MANIFEST_PATH,
 } from "../constants/hermesagent-paths.js";
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
@@ -868,7 +869,7 @@ async function collectHermesProjectPluginNames({
   const outputRoots = config.getOutputRoots("hermesagent");
   const enabledFeatures = config.getFeatures("hermesagent");
   const descriptors: ReadonlyArray<{
-    feature: "ignore" | "subagents" | "checks";
+    feature: "ignore" | "subagents" | "commands" | "checks";
     pluginName: HermesProjectPluginName;
     manifestPath: string;
   }> = [
@@ -881,6 +882,11 @@ async function collectHermesProjectPluginNames({
       feature: "subagents",
       pluginName: "rulesync-subagents",
       manifestPath: HERMESAGENT_RULESYNC_SUBAGENTS_PLUGIN_MANIFEST_PATH,
+    },
+    {
+      feature: "commands",
+      pluginName: "rulesync-commands",
+      manifestPath: HERMESAGENT_RULESYNC_COMMANDS_PLUGIN_MANIFEST_PATH,
     },
     {
       feature: "checks",
