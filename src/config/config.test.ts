@@ -96,6 +96,7 @@ describe("Config", () => {
       expect(targets).not.toContain("claudecode-legacy");
       expect(targets).not.toContain("augmentcode-legacy");
       expect(targets).not.toContain("claudecode-plugin");
+      expect(targets).not.toContain("copilotcli-plugin");
       expect(targets).not.toContain("antigravity-plugin");
       expect(targets).not.toContain("augmentcode-plugin");
       expect(targets).not.toContain("zcode-plugin");
@@ -116,6 +117,7 @@ describe("Config", () => {
           t !== "augmentcode-legacy" &&
           t !== "opencodev1" &&
           t !== "claudecode-plugin" &&
+          t !== "copilotcli-plugin" &&
           t !== "antigravity-plugin" &&
           t !== "augmentcode-plugin" &&
           t !== "zcode-plugin" &&
@@ -160,6 +162,7 @@ describe("Config", () => {
         targets: [
           "*",
           "claudecode-plugin",
+          "copilotcli-plugin",
           "antigravity-plugin",
           "augmentcode-plugin",
           "zcode-plugin",
@@ -171,6 +174,7 @@ describe("Config", () => {
       const targets = config.getTargets();
 
       expect(targets).toContain("claudecode-plugin");
+      expect(targets).toContain("copilotcli-plugin");
       expect(targets).toContain("antigravity-plugin");
       expect(targets).toContain("augmentcode-plugin");
       expect(targets).toContain("zcode-plugin");

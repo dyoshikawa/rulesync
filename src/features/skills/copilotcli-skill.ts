@@ -6,6 +6,7 @@ import {
 } from "../../constants/copilot-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   resolveDisableModelInvocation,
@@ -136,7 +137,7 @@ export class CopilotcliSkill extends ToolSkill {
     validate = true,
     global = false,
   }: ToolSkillFromRulesyncSkillParams): CopilotcliSkill {
-    const settablePaths = CopilotcliSkill.getSettablePaths({ global });
+    const settablePaths = this.getSettablePaths({ global });
     const rulesyncFrontmatter = rulesyncSkill.getFrontmatter();
     const copilotcliSection = rulesyncFrontmatter.copilotcli;
     const resolvedUserInvocable = resolveUserInvocable({
@@ -189,7 +190,7 @@ export class CopilotcliSkill extends ToolSkill {
     });
   }
 
-  protected static override readonly toolTarget = "copilotcli";
+  protected static override readonly toolTarget: ToolTarget = "copilotcli";
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<CopilotcliSkill> {
     return new CopilotcliSkill(

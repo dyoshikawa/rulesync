@@ -1,6 +1,6 @@
 # Plugin Packaging
 
-Rulesync can generate and import configuration components inside existing Claude Code, Google Antigravity, AugmentCode (Auggie), ZCode, Vibe Code, Devin and Kimi Code plugin directories. Use the packaging targets when the files are distributed as a plugin instead of being installed directly as project or user configuration:
+Rulesync can generate and import configuration components inside existing Claude Code, Google Antigravity, AugmentCode (Auggie), ZCode, Vibe Code, Devin, Kimi Code and GitHub Copilot CLI plugin directories. Use the packaging targets when the files are distributed as a plugin instead of being installed directly as project or user configuration:
 
 - `claudecode-plugin`
 - `antigravity-plugin`
@@ -9,6 +9,7 @@ Rulesync can generate and import configuration components inside existing Claude
 - `vibe-plugin`
 - `devin-plugin`
 - `kimi-code-plugin`
+- `copilotcli-plugin`
 
 Packaging targets are project-scope only and are intentionally excluded from `--targets "*"`. With `--global`, `generate` skips an explicitly requested packaging target with a warning, and `import` rejects it with an error. Their component directories, such as `skills/` and `rules/`, live directly under the output root and could otherwise collide with ordinary project directories.
 
@@ -51,6 +52,11 @@ rulesync generate \
   --targets kimi-code-plugin \
   --features rules,mcp,commands,subagents,skills,hooks \
   --output-roots ./plugins/review-tools
+
+rulesync generate \
+  --targets copilotcli-plugin \
+  --features mcp,commands,subagents,skills,hooks \
+  --output-roots ./plugins/review-tools
 ```
 
 The same configuration can be persisted in `rulesync.jsonc`:
@@ -65,6 +71,7 @@ The same configuration can be persisted in `rulesync.jsonc`:
     "vibe-plugin": "./plugins/vibe-review-tools",
     "devin-plugin": "./plugins/devin-review-tools",
     "kimi-code-plugin": "./plugins/kimi-review-tools",
+    "copilotcli-plugin": "./plugins/copilot-review-tools",
   },
   "targets": {
     "claudecode-plugin": ["mcp", "commands", "subagents", "skills", "hooks"],
@@ -74,11 +81,12 @@ The same configuration can be persisted in `rulesync.jsonc`:
     "vibe-plugin": ["mcp", "subagents", "skills", "hooks"],
     "devin-plugin": ["rules", "mcp", "subagents", "skills", "hooks"],
     "kimi-code-plugin": ["rules", "mcp", "commands", "subagents", "skills", "hooks"],
+    "copilotcli-plugin": ["mcp", "commands", "subagents", "skills", "hooks"],
   },
 }
 ```
 
-Rulesync manages the selected component files but does not create or modify plugin metadata, marketplace catalogs, scripts, or other package assets. The exceptions are Antigravity and Kimi Code, both covered below. Keep the required upstream manifest in the plugin directory:
+Rulesync manages the selected component files but does not create or modify plugin metadata, marketplace catalogs, scripts, or other package assets. The exceptions are Antigravity, Kimi Code and Copilot CLI, all covered below. Keep the required upstream manifest in the plugin directory:
 
 - Claude Code: `.claude-plugin/plugin.json` when the plugin uses a manifest
 - Antigravity: `plugin.json`, which `generate` creates when it is missing (see below)
@@ -87,8 +95,9 @@ Rulesync manages the selected component files but does not create or modify plug
 - Vibe Code: `plugin.json` with the Agent Plugins `$schema`, plus the `ai.mistral.vibe` extension block for subagents and hooks (see [Vibe Code plugins](#vibe-code-plugins))
 - Devin: `.devin-plugin/plugin.json`
 - Kimi Code: `kimi.plugin.json` (or `.kimi-plugin/plugin.json`) declaring the generated components (see [Kimi Code plugins](#kimi-code-plugins))
+- Copilot CLI: `plugin.json` with the Agent Plugins `$schema`, which `generate` creates when it is missing (see [Copilot CLI plugins](#copilot-cli-plugins))
 
-Antigravity treats a directory as a plugin only when it has a [`plugin.json`](https://antigravity.google/docs/plugins) at its root. Its `name` is required by the Antigravity CLI and the Marketplace, and the [Build plugins](https://antigravity.google/docs/build-plugins) schema requires lowercase kebab-case (`^[a-z0-9]+(-[a-z0-9]+)*$`); since [CLI 1.4.9](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.4.9) `agy plugin validate` warns on any other name and fails under `--strict`. So when `antigravity-plugin` is a target and its output root has no `plugin.json`, `generate` writes `{"name": "<plugin directory name>"}` there, whatever features are selected, with the directory name lower-cased and `_` turned into `-` (`My_Plugin` becomes `my-plugin`, with a warning). Rulesync also warns when two output roots end up with the same name (including a `name` in an existing manifest), since the plugins would collide. If the directory name has characters other than letters, digits, `-` and `_` (the hosted schema's `^[a-zA-Z0-9-_]+$`), Rulesync warns and writes nothing, so create the manifest by hand. A manifest kept in a `.antigravity-plugin/` or `.gemini-plugin/` folder, which the Antigravity CLI accepts since [1.3.2](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.3.2), counts as present, so no root `plugin.json` is added next to it. When you move a hand-written manifest into one of those folders, delete any root `plugin.json` stub an earlier `generate` wrote: Rulesync does not remove it, and Antigravity does not document which manifest wins. An existing `plugin.json` is never rewritten or deleted (only its `name` is read, for that collision check), so a hand-authored `name` or `description` is kept, including under `--delete`. Import does not read the manifest. Vibe Code reads a root `plugin.json` too, with fields Antigravity's schema rejects, so give `antigravity-plugin` and `vibe-plugin` separate output roots.
+Antigravity treats a directory as a plugin only when it has a [`plugin.json`](https://antigravity.google/docs/plugins) at its root. Its `name` is required by the Antigravity CLI and the Marketplace, and the [Build plugins](https://antigravity.google/docs/build-plugins) schema requires lowercase kebab-case (`^[a-z0-9]+(-[a-z0-9]+)*$`); since [CLI 1.4.9](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.4.9) `agy plugin validate` warns on any other name and fails under `--strict`. So when `antigravity-plugin` is a target and its output root has no `plugin.json`, `generate` writes `{"name": "<plugin directory name>"}` there, whatever features are selected, with the directory name lower-cased and `_` turned into `-` (`My_Plugin` becomes `my-plugin`, with a warning). Rulesync also warns when two output roots end up with the same name (including a `name` in an existing manifest), since the plugins would collide. If the directory name has characters other than letters, digits, `-` and `_` (the hosted schema's `^[a-zA-Z0-9-_]+$`), Rulesync warns and writes nothing, so create the manifest by hand. A manifest kept in a `.antigravity-plugin/` or `.gemini-plugin/` folder, which the Antigravity CLI accepts since [1.3.2](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.3.2), counts as present, so no root `plugin.json` is added next to it. When you move a hand-written manifest into one of those folders, delete any root `plugin.json` stub an earlier `generate` wrote: Rulesync does not remove it, and Antigravity does not document which manifest wins. An existing `plugin.json` is never rewritten or deleted (only its `name` is read, for that collision check), so a hand-authored `name` or `description` is kept, including under `--delete`. Import does not read the manifest. Vibe Code and Copilot CLI read a root `plugin.json` too, with fields Antigravity's schema rejects, so give `antigravity-plugin` an output root of its own.
 
 The plugin root must already exist. Rulesync rejects symbolic links anywhere in the plugin tree before importing, generating, or deleting files so package components cannot escape the selected root.
 
@@ -133,21 +142,27 @@ rulesync import \
   --targets kimi-code-plugin \
   --features rules,mcp,commands,subagents,skills,hooks \
   --output-root ./plugins/review-tools
+
+rulesync import \
+  --targets copilotcli-plugin \
+  --features mcp,commands,subagents,skills,hooks \
+  --output-root ./plugins/review-tools
 ```
 
 The `convert` command does not accept packaging targets because it has no separate source and destination plugin roots. Import from the source plugin first, then generate into the destination plugin.
 
 ## Component paths
 
-| Target               | Rules                     | MCP                | Commands           | Subagents                       | Skills              | Hooks                        |
-| -------------------- | ------------------------- | ------------------ | ------------------ | ------------------------------- | ------------------- | ---------------------------- |
-| `claudecode-plugin`  | —                         | `.mcp.json`        | `commands/*.md`    | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks/hooks.json`           |
-| `antigravity-plugin` | `rules/*.md`              | `mcp_config.json`  | —                  | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks.json`                 |
-| `augmentcode-plugin` | `rules/*.md`              | `.mcp.json`        | `commands/*.md`    | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks/hooks.json`           |
-| `zcode-plugin`       | —                         | `.mcp.json`        | `commands/*.md`    | `agents/*.md`                   | `skills/*/SKILL.md` | `hooks/hooks.json`           |
-| `vibe-plugin`        | —                         | `mcp.json`         | —                  | `ai.mistral.vibe/agents/*.toml` | `skills/*/SKILL.md` | `ai.mistral.vibe/hooks.toml` |
-| `devin-plugin`       | `AGENTS.md`, `rules/*.md` | `.mcp.json`        | —                  | `agents/*/AGENT.md`             | `skills/*/SKILL.md` | `hooks.json`                 |
-| `kimi-code-plugin`   | `SYSTEM.md`               | `kimi.plugin.json` | `commands/**/*.md` | `agents/*.md`                   | `skills/*/SKILL.md` | `kimi.plugin.json`           |
+| Target               | Rules                     | MCP                | Commands                           | Subagents                              | Skills              | Hooks                                 |
+| -------------------- | ------------------------- | ------------------ | ---------------------------------- | -------------------------------------- | ------------------- | ------------------------------------- |
+| `claudecode-plugin`  | —                         | `.mcp.json`        | `commands/*.md`                    | `agents/*.md`                          | `skills/*/SKILL.md` | `hooks/hooks.json`                    |
+| `antigravity-plugin` | `rules/*.md`              | `mcp_config.json`  | —                                  | `agents/*.md`                          | `skills/*/SKILL.md` | `hooks.json`                          |
+| `augmentcode-plugin` | `rules/*.md`              | `.mcp.json`        | `commands/*.md`                    | `agents/*.md`                          | `skills/*/SKILL.md` | `hooks/hooks.json`                    |
+| `zcode-plugin`       | —                         | `.mcp.json`        | `commands/*.md`                    | `agents/*.md`                          | `skills/*/SKILL.md` | `hooks/hooks.json`                    |
+| `vibe-plugin`        | —                         | `mcp.json`         | —                                  | `ai.mistral.vibe/agents/*.toml`        | `skills/*/SKILL.md` | `ai.mistral.vibe/hooks.toml`          |
+| `devin-plugin`       | `AGENTS.md`, `rules/*.md` | `.mcp.json`        | —                                  | `agents/*/AGENT.md`                    | `skills/*/SKILL.md` | `hooks.json`                          |
+| `kimi-code-plugin`   | `SYSTEM.md`               | `kimi.plugin.json` | `commands/**/*.md`                 | `agents/*.md`                          | `skills/*/SKILL.md` | `kimi.plugin.json`                    |
+| `copilotcli-plugin`  | —                         | `mcp.json`         | `com.github.copilot/commands/*.md` | `com.github.copilot/agents/*.agent.md` | `skills/*/SKILL.md` | `com.github.copilot/hooks/hooks.json` |
 
 Claude-specific frontmatter and hook overrides continue to use the `claudecode` sections in Rulesync source files. Antigravity plugin output uses the `antigravity-ide` conversion model and override sections because its plugin components follow the Antigravity IDE format. The one difference is the root rule: it is written to `rules/AGENTS.md` with `trigger: always_on` frontmatter, because Antigravity requires a valid `trigger` on every `.md` file in a `rules/` directory and `agy plugin validate` reports a rule without one as an error (CLI [1.4.1](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.4.1)). Import accepts `rules/AGENTS.md` with or without that frontmatter and keeps only its body.
 
@@ -234,6 +249,19 @@ Kimi declares plugin MCP servers and hooks only inline in the manifest, so for t
 - **Hooks** go into the `hooks` list, with the same entries as the `kimi-code` hooks in `config.toml` (`event`, `command`, `matcher`, `timeout`), read from the shared hooks and the `kimi-code.hooks` override. Kimi runs a plugin hook with the plugin root as its working directory, so commands are written as authored: a `./` path names a script shipped in the plugin. Unlike the `kimi-code` target, they are not wrapped to run from the source project.
 
 Rulesync writes into the manifest Kimi reads: `kimi.plugin.json`, or `.kimi-plugin/plugin.json` when only that one exists, so a new root file never shadows it. Every other key (`name`, `skills`, `systemPromptPath`, ...) is kept as written, a key Rulesync has nothing for is removed, and the manifest is never deleted, including under `--delete`. When the plugin has no manifest yet and there are servers or hooks to write, Rulesync creates `kimi.plugin.json` with a `name` taken from the plugin directory, provided it is a valid Kimi plugin id (`[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*(@[A-Za-z0-9_-]+)?`); otherwise it warns and leaves the required `name` for you to add. Import reads `mcpServers` and `hooks` from the same manifest.
+
+## Copilot CLI plugins
+
+[GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference) loads plugins in two formats: a legacy Copilot format and [Agent Plugins 1.0](https://agent-plugins.org) (Open Plugin Spec), which Copilot CLI supports since v1.0.74 and made generally available on 2026-08-12. The `copilotcli-plugin` target writes the Agent Plugins layout and reads the `copilotcli` sections and hook overrides of Rulesync source files:
+
+- **Manifest.** Copilot CLI treats a plugin as an Agent Plugins one only when its root `plugin.json` carries a recognized Agent Plugins `$schema` (1.0.0 or 1.1.0); otherwise it loads it as a legacy plugin and ignores the `com.github.copilot/` components and the root `mcp.json`. So when `copilotcli-plugin` is a target and its output root has no `plugin.json`, `generate` writes `{"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", "name": "<plugin directory name>"}` there, whatever features are selected. The name is lower-cased with `_` turned into `-` (`My_Plugin` becomes `my-plugin`, with a warning); if the result is not a valid Agent Plugins name (1 to 64 lowercase letters, digits, `-` and `.`, starting and ending with a letter or digit, with no `--` or `..`), Rulesync warns and writes nothing. An existing `plugin.json` is never rewritten or deleted, including under `--delete`, so add `description`, `version`, `author` and other fields by hand. Rulesync warns when an existing manifest is not valid JSON or has no recognized Agent Plugins `$schema`, and when two output roots name the same plugin. Import does not read the manifest.
+- **Skills** keep the `.github/skills/` format in `skills/<name>/SKILL.md`, the fixed Agent Plugins location.
+- **MCP servers** live in `mcp.json` in the Agent Plugins shape: a `$schema` plus `mcpServers`, each server tagged with `type` `stdio` (`command` / `args` / `env` / `cwd`), `streamable-http` or `sse` (`url` / `headers`). The format is closed, so other fields are dropped with a warning, and it has no per-server disable flag or tool filter, so disabled servers are skipped with a warning and `enabledTools` / `disabledTools` are not written. Copilot CLI provides `PLUGIN_ROOT` and `PLUGIN_DATA` to stdio servers and expands `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` in `args`, `env` values and `cwd`; `env` may not define those two variables, so Rulesync drops them with a warning, and it warns about a `command` that is neither a bare executable nor a `./` path, or a `cwd` that does not start with `./`, `${PLUGIN_ROOT}` or `${PLUGIN_DATA}`. The `$schema` version follows the one in `plugin.json`, because Copilot CLI disables MCP for a plugin whose two files name different versions.
+- **Subagents** are written as `com.github.copilot/agents/<name>.agent.md` in the same format as `.github/agents/`. Inside a plugin agent's `mcp-servers`, `${PLUGIN_ROOT}` expands to the plugin root.
+- **Commands** are written as Markdown files in `com.github.copilot/commands/`, with the `description` and any fields of the `copilotcli` section of a Rulesync command as frontmatter. A plugin is the only place Copilot CLI documents for loading commands besides `.claude/commands/`, so the plain `copilotcli` target has no commands.
+- **Hooks** are written to `com.github.copilot/hooks/hooks.json` in the same `{ "version": 1, "hooks": { ... } }` format as the `copilotcli` target's `.github/hooks/copilotcli-hooks.json`, from the shared hooks and the `copilotcli` override. Commands are written as authored: Copilot CLI gives plugin hooks the plugin directory in `PLUGIN_ROOT`, `COPILOT_PLUGIN_ROOT` and `CLAUDE_PLUGIN_ROOT`, so reference a script shipped in the plugin as `"$COPILOT_PLUGIN_ROOT"/scripts/audit.sh`. The `copilotcli.disableAllHooks` switch belongs to a Copilot CLI settings file, not a plugin, so it is ignored with a warning.
+
+Copilot CLI lists a `com.github.copilot/rules/` directory but does not document the format of plugin rules, so `copilotcli-plugin` does not write rules yet. Rulesync also does not write `enabledPlugins` into `~/.copilot/settings.json` or `.github/copilot/settings.json`, nor a `marketplace.json`: install the bundle with `copilot plugin install ./plugins/review-tools`, or list it in a marketplace by hand. Vibe Code uses the same `plugin.json`, `mcp.json` and `skills/` layout, but `vibe-plugin` and `copilotcli-plugin` write `mcp.json` differently (Vibe does not start SSE servers), so give the two targets separate output roots.
 
 ## Claude Code plugin constraints
 

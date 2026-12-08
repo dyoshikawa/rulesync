@@ -81,3 +81,17 @@ export const KIMI_CODE_PLUGIN_SKILLS_DIR = "skills";
 export const KIMI_CODE_PLUGIN_MANIFEST_FILE_NAME = "kimi.plugin.json";
 export const KIMI_CODE_PLUGIN_ALT_MANIFEST_DIR = ".kimi-plugin";
 export const KIMI_CODE_PLUGIN_ALT_MANIFEST_FILE_NAME = "plugin.json";
+
+// Copilot CLI plugins in the Agent Plugins 1.0 layout: `plugin.json` (with the
+// Agent Plugins `$schema`), `mcp.json` and `skills/` at the plugin root, and
+// Copilot-specific components under the `com.github.copilot/` extension
+// directory.
+// @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+export const COPILOTCLI_PLUGIN_MANIFEST_FILE_NAME = "plugin.json";
+export const COPILOTCLI_PLUGIN_SKILLS_DIR = "skills";
+export const COPILOTCLI_PLUGIN_MCP_FILE_NAME = "mcp.json";
+export const COPILOTCLI_PLUGIN_EXTENSION_DIR = "com.github.copilot";
+export const COPILOTCLI_PLUGIN_AGENTS_DIR_NAME = "agents";
+export const COPILOTCLI_PLUGIN_COMMANDS_DIR_NAME = "commands";
+export const COPILOTCLI_PLUGIN_HOOKS_DIR_NAME = "hooks";
+export const COPILOTCLI_PLUGIN_HOOKS_FILE_NAME = "hooks.json";

@@ -20,6 +20,7 @@ import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import {
   activateHermesProjectPlugins,
   type HermesProjectPluginName,
@@ -1083,7 +1084,7 @@ async function generateInWriteLandingScope(params: {
 
   // Written after the sweep, which never claims the manifest, so `--delete`
   // cannot remove one this run just created.
-  const pluginManifestResult = await ensureAntigravityPluginManifests({
+  const antigravityPluginManifestResult = await ensureAntigravityPluginManifests({
     outputRoots:
       !config.getGlobal() && config.getTargets().includes("antigravity-plugin")
         ? config.getOutputRoots("antigravity-plugin")
@@ -1091,6 +1092,19 @@ async function generateInWriteLandingScope(params: {
     dryRun: config.isPreviewMode(),
     logger,
   });
+  const copilotcliPluginManifestResult = await ensureCopilotcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("copilotcli-plugin")
+        ? config.getOutputRoots("copilotcli-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const pluginManifestResult = {
+    count: antigravityPluginManifestResult.count + copilotcliPluginManifestResult.count,
+    paths: [...antigravityPluginManifestResult.paths, ...copilotcliPluginManifestResult.paths],
+    hasDiff: antigravityPluginManifestResult.hasDiff || copilotcliPluginManifestResult.hasDiff,
+  };
 
   if (!skillsResult) {
     throw new Error("Skills generation step did not run.");

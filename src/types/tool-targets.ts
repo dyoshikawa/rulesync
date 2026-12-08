@@ -28,6 +28,7 @@ export const PACKAGING_TOOL_TARGETS = [
   "antigravity-plugin",
   "augmentcode-plugin",
   "claudecode-plugin",
+  "copilotcli-plugin",
   "devin-plugin",
   "kimi-code-plugin",
   "vibe-plugin",

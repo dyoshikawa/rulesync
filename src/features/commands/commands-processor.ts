@@ -49,6 +49,7 @@ import { CodexcliCommand } from "./codexcli-command.js";
 import { CommandcodeCommand } from "./commandcode-command.js";
 import { ContinueCommand } from "./continue-command.js";
 import { CopilotCommand } from "./copilot-command.js";
+import { CopilotcliPluginCommand } from "./copilotcli-plugin-command.js";
 import { CursorCommand } from "./cursor-command.js";
 import { DevinCommand } from "./devin-command.js";
 import { FactorydroidCommand } from "./factorydroid-command.js";
@@ -471,6 +472,21 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
       class: CopilotCommand,
       meta: {
         extension: "prompt.md",
+        supportsProject: true,
+        supportsGlobal: false,
+        isSimulated: false,
+        supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // `<plugin>/com.github.copilot/commands/*.md` in an Agent Plugins 1.0
+      // bundle. https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginCommand,
+      meta: {
+        extension: "md",
         supportsProject: true,
         supportsGlobal: false,
         isSimulated: false,
