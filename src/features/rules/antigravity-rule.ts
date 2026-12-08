@@ -201,7 +201,7 @@ export function toSubprojectRelativeGlobs<T extends { globs?: string[] }>(
     const raw = negated ? glob.slice(1) : glob;
     // Hand-written globs may spell the subproject as `./packages/api/...`,
     // `/packages/api/...` or `**/packages/api/...`; generate anchors every glob as
-    // `**/<subprojectPath>/...` anyway, so both prefixes are dropped before
+    // `**/<subprojectPath>/...` anyway, so these prefixes are dropped before
     // the subproject itself. Any other glob is kept as written.
     const withoutDotSlash = raw.replace(/^(?:\.\/)+/, "").replace(/^\/+/, "");
     const withoutLeadingGlobstar = withoutDotSlash.startsWith("**/")
