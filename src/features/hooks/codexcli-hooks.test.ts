@@ -1262,6 +1262,84 @@ describe("CodexcliHooks", () => {
       const parsed = JSON.parse(content);
       expect(parsed.hooks).toEqual({});
     });
+
+    it("should append the hooks declared inline under [hooks] in config.toml", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "hooks.json"),
+        JSON.stringify({
+          hooks: {
+            SessionStart: [{ hooks: [{ type: "command", command: "echo from-json" }] }],
+          },
+        }),
+      );
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        [
+          "[[hooks.SessionStart]]",
+          "[[hooks.SessionStart.hooks]]",
+          'type = "command"',
+          'command = "echo from-toml"',
+          "",
+          "[[hooks.PreToolUse]]",
+          'matcher = "^Bash$"',
+          "[[hooks.PreToolUse.hooks]]",
+          'type = "command"',
+          'command = "./check.sh"',
+          "timeout = 30",
+          "",
+          '[hooks.state."hash"]',
+          "trusted = true",
+          "",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      const codexHooks = await CodexcliHooks.fromFile({ outputRoot: testDir, logger });
+
+      const imported = JSON.parse(codexHooks.toRulesyncHooks().getFileContent());
+      expect(imported.hooks.sessionStart.map((hook: { command: string }) => hook.command)).toEqual([
+        "echo from-json",
+        "echo from-toml",
+      ]);
+      expect(imported.hooks.preToolUse).toEqual([
+        { type: "command", command: "./check.sh", matcher: "^Bash$", timeout: 30 },
+      ]);
+      expect(JSON.stringify(imported)).not.toContain("state");
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("declared inline under [hooks]"),
+      );
+    });
+
+    it("should read inline [hooks] when there is no hooks.json", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "echo stop"\n',
+      );
+
+      const codexHooks = await CodexcliHooks.fromFile({ outputRoot: testDir });
+
+      const imported = JSON.parse(codexHooks.toRulesyncHooks().getFileContent());
+      expect(imported.hooks.stop).toEqual([{ type: "command", command: "echo stop" }]);
+    });
+
+    it("should ignore a config.toml that holds only hook trust state or is not valid TOML", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        '[hooks.state."hash"]\ntrusted = true\n',
+      );
+      const logger = createMockLogger();
+
+      const stateOnly = await CodexcliHooks.fromFile({ outputRoot: testDir, logger });
+      expect(JSON.parse(stateOnly.getFileContent())).toEqual({ hooks: {} });
+      expect(logger.info).not.toHaveBeenCalled();
+
+      await writeFileContent(join(testDir, ".codex", "config.toml"), "[hooks");
+      const invalid = await CodexcliHooks.fromFile({ outputRoot: testDir, logger });
+      expect(JSON.parse(invalid.getFileContent())).toEqual({ hooks: {} });
+    });
   });
 
   describe("isDeletable", () => {
@@ -1365,6 +1443,35 @@ describe("CodexcliConfigToml", () => {
     await expect(CodexcliConfigToml.fromOutputRoot({ outputRoot: testDir })).rejects.toThrow(
       "Failed to parse existing Codex CLI config",
     );
+  });
+
+  it("should warn, and keep the table, when config.toml declares hooks inline", async () => {
+    await ensureDir(join(testDir, ".codex"));
+    await writeFileContent(
+      join(testDir, ".codex", "config.toml"),
+      '[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = "./check.sh"\n',
+    );
+    const logger = createMockLogger();
+
+    const configToml = await CodexcliConfigToml.fromOutputRoot({ outputRoot: testDir, logger });
+
+    expect(configToml.getFileContent()).toContain("./check.sh");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("declares hooks inline under [hooks] (PreToolUse)"),
+    );
+  });
+
+  it("should not warn about [hooks.state], which holds hook trust state rather than hooks", async () => {
+    await ensureDir(join(testDir, ".codex"));
+    await writeFileContent(
+      join(testDir, ".codex", "config.toml"),
+      '[hooks.state."hash"]\ntrusted = true\n',
+    );
+    const logger = createMockLogger();
+
+    await CodexcliConfigToml.fromOutputRoot({ outputRoot: testDir, logger });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should set correct file paths", async () => {

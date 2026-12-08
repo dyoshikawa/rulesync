@@ -96,11 +96,12 @@ export const McpServerSchema = z.looseObject({
   // Stripped by `RulesyncMcp.getMcpServers()` so it does not leak into
   // other tools' configs.
   envVars: z.optional(z.array(EnvVarEntrySchema)),
-  // Codex CLI-specific (stdio servers): set to `remote` to start the server
-  // through a remote executor environment when one is available. Kept as a
-  // plain string rather than an enum so a value Codex adds later is not
-  // rejected outright. Written as `experimental_environment` in codex TOML and
-  // stripped by `RulesyncMcp.getMcpServers()`, like `envVars`.
+  // Codex CLI-specific: the id of the environment Codex starts (stdio) or
+  // connects to (url) the server through — `local` by default, or a
+  // registered executor id such as `remote`. Kept as a plain string because
+  // the ids are user-registered. Written as `environment_id` in codex TOML
+  // (Codex renamed it from `experimental_environment`, which it no longer
+  // reads) and stripped by `RulesyncMcp.getMcpServers()`, like `envVars`.
   // https://learn.chatgpt.com/docs/extend/mcp
   experimentalEnvironment: z.optional(z.string()),
   // Codex CLI-specific: per-tool settings keyed by tool name, written as

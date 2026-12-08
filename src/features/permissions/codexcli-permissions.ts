@@ -17,7 +17,7 @@ import {
 } from "../../types/permissions.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContentOrNull } from "../../utils/file.js";
+import { getHomeDirectory, readFileContentOrNull } from "../../utils/file.js";
 import { matchesGlob, parseGlobPattern } from "../../utils/glob.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
@@ -281,6 +281,7 @@ export class CodexcliPermissions extends ToolPermissions {
       logger,
     });
     const profile = mergeWithExistingProfile({ newProfile, existingProfile });
+    await warnAboutUnenforcedNetworkDomains({ profile, existing, global, logger });
     permissionsTable[RULESYNC_PROFILE_NAME] = preserveUnmanagedProfileKeys({
       rawExistingProfile: permissionsTable[RULESYNC_PROFILE_NAME],
       profile,
@@ -1028,6 +1029,73 @@ function warnAboutPreservedProfileState({
 // the existing `enabled` value is not a user-authored setting to preserve.
 function networkHasAllowDomain(network: CodexNetwork | undefined): boolean {
   return Object.values(network?.domains ?? {}).some((action) => action === "allow");
+}
+
+// Whether a config table turns Codex's network proxy on through
+// `features.network_proxy`: a boolean, or a table whose `enabled` decides (the
+// feature is off by default).
+// Answers `undefined` when the table does not set it, so a lower config layer
+// decides.
+// https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/features/src/lib.rs
+function readCodexNetworkProxySetting(config: UnknownTable): boolean | undefined {
+  const features = config.features;
+  if (!isRecord(features)) return undefined;
+  const networkProxy = features.network_proxy;
+  if (typeof networkProxy === "boolean") return networkProxy;
+  // A table without `enabled` leaves the decision to a lower layer, as Codex
+  // merges config tables key by key.
+  if (isRecord(networkProxy) && typeof networkProxy.enabled === "boolean") {
+    return networkProxy.enabled;
+  }
+  return undefined;
+}
+
+// The user layer (`~/.codex/config.toml`) under a project config. A missing or
+// unparsable file sets nothing.
+async function readCodexUserConfig(): Promise<UnknownTable> {
+  const content = await readFileContentOrNull(
+    join(getHomeDirectory(), CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME),
+  );
+  if (content === null) return {};
+  try {
+    return toMutableTable(smolToml.parse(content));
+  } catch {
+    return {};
+  }
+}
+
+// Codex enforces a profile's `network.domains` only through its network proxy,
+// which `network.enabled = true` does not start: without
+// `features.network_proxy` (or an administrator-managed proxy) commands reach
+// every domain directly. A profile whose only entry is the `"*" = "allow"`
+// grant restricts nothing either way, so it is not reported.
+// https://learn.chatgpt.com/docs/permissions
+async function warnAboutUnenforcedNetworkDomains({
+  profile,
+  existing,
+  global,
+  logger,
+}: {
+  profile: CodexPermissionProfile;
+  existing: UnknownTable;
+  global: boolean;
+  logger?: Logger;
+}): Promise<void> {
+  if (profile.network?.enabled !== true) return;
+  const restrictive = Object.entries(profile.network.domains ?? {}).filter(
+    ([domain, action]) => !(domain === GLOBAL_WILDCARD_DOMAIN && action === "allow"),
+  );
+  if (restrictive.length === 0) return;
+  // A project config overrides the user config key by key, so the user layer
+  // only decides when the project does not set the feature.
+  const proxyEnabled =
+    readCodexNetworkProxySetting(existing) ??
+    (global ? undefined : readCodexNetworkProxySetting(await readCodexUserConfig()));
+  if (proxyEnabled === true) return;
+  const configFile = global ? "~/.codex/config.toml" : ".codex/config.toml";
+  logger?.warn(
+    `Codex CLI enforces the network domain rules of the "${RULESYNC_PROFILE_NAME}" permission profile only while its network proxy runs, and "network.enabled = true" does not start it, so commands can still reach any domain. Set "features.network_proxy = true" in ${configFile}${global ? "" : " (or in ~/.codex/config.toml)"}, or have an administrator start the proxy through [experimental_network] in requirements.toml.`,
+  );
 }
 
 // Surfaces what happens to an existing `network.enabled` on regeneration:
