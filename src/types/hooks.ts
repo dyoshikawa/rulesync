@@ -2396,6 +2396,9 @@ export const CANONICAL_TO_KIRO_IDE_EVENT_NAMES: Record<string, string> = {
   preToolUse: "PreToolUse",
   postToolUse: "PostToolUse",
   permissionRequest: "PermissionRequest",
+  // Kiro IDE 1.4.121+ and CLI V3 3.1.0+; neither takes a matcher.
+  preCompact: "PreCompact",
+  postCompact: "PostCompact",
   stop: "Stop",
   // CLI V3 only (3.6.0+); the matcher is a regex on the subagent's agent name.
   subagentStop: "SubagentStop",
@@ -2409,8 +2412,12 @@ export const CANONICAL_TO_KIRO_IDE_EVENT_NAMES: Record<string, string> = {
  * events that have a clean 1:1 equivalent: `SessionStart`, `Stop`,
  * `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`
  * (Kiro IDE 1.4.236+ and CLI V3 3.4.0+; it takes a Pre Tool Use–style tool
- * matcher), and the two CLI V3-only triggers `SessionEnd` and `SubagentStop`
- * (CLI 3.6.0+; its matcher is a regex on the subagent's agent name).
+ * matcher), `PreCompact` / `PostCompact` (Kiro IDE 1.4.121+ and CLI V3
+ * 3.1.0+; no matcher. The docs spell these trigger IDs for the CLI and show
+ * only the "Pre Compaction" / "Post Compaction" editor labels for the IDE, so
+ * the shared file uses the CLI IDs), and the two CLI V3-only triggers
+ * `SessionEnd` and `SubagentStop` (CLI 3.6.0+; its matcher is a regex on the
+ * subagent's agent name).
  *
  * The CLI-only triggers are in this one shared list rather than in a
  * `kiro-cli`-only one on purpose: `kiro-cli` and `kiro-ide` write the very same
