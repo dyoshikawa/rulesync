@@ -273,12 +273,7 @@ describe("AntigravityHooks", () => {
               fileContent: JSON.stringify({
                 version: 1,
                 hooks: { stop: [{ type: "command", command: "node scripts/check.mjs" }] },
-                "antigravity-ide": {
-                  hooks: {
-                    preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
-                  },
-                },
-                "antigravity-cli": {
+                [overrideKey]: {
                   hooks: {
                     preToolUse: [{ type: "command", command: "node ../scripts/check.mjs" }],
                   },
@@ -295,6 +290,31 @@ describe("AntigravityHooks", () => {
         expect(warnSpy).not.toHaveBeenCalledWith(
           expect.stringContaining('"node ../scripts/check.mjs"'),
         );
+      });
+
+      it("should not warn when an override replaces the shared event", async () => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        await HooksClass.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks(
+            createMockAiFileParams({
+              fileContent: JSON.stringify({
+                version: 1,
+                hooks: { preToolUse: [{ type: "command", command: "node scripts/shared.mjs" }] },
+                [overrideKey]: {
+                  hooks: {
+                    preToolUse: [{ type: "command", command: "node ../scripts/override.mjs" }],
+                  },
+                },
+              }),
+            }),
+          ),
+          validate: true,
+          logger,
+        });
+
+        expect(warnSpy).not.toHaveBeenCalled();
       });
 
       it("should not warn in global mode", async () => {
