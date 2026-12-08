@@ -186,9 +186,38 @@ describe("ZcodePermissions", () => {
       expect(warnings(yoloLogger)).toContain("Bash will not be blocked");
       expect(warnings(yoloLogger)).toContain("autoApproveHighRisk");
     });
+    it("warns about an auto-approving mode kept from the existing file", async () => {
+      await writeFileContent(
+        join(testDir, ".zcode", "config.json"),
+        JSON.stringify({ permission: { mode: "yolo" } }),
+      );
+      const logger = createMockLogger();
+      const json = await generate({ config: { permission: { bash: { "*": "deny" } } }, logger });
+      expect(json).toEqual({ permission: { mode: "yolo", disallowedTools: ["Bash"] } });
+      expect(warnings(logger)).toContain('mode "yolo" kept in');
+      expect(warnings(logger)).toContain("Bash will not be blocked");
+    });
+
+    it("refuses to overwrite an unparseable config file", async () => {
+      await writeFileContent(join(testDir, ".zcode", "config.json"), "[1, 2]");
+      await expect(
+        generate({ config: { permission: { bash: { "*": "deny" } } } }),
+      ).rejects.toThrow();
+    });
   });
 
   describe("toRulesyncPermissions", () => {
+    it("warns about a mode it does not import", async () => {
+      await writeFileContent(
+        join(testDir, ".zcode", "config.json"),
+        JSON.stringify({ permission: { mode: "auto" } }),
+      );
+      const logger = createMockLogger();
+      const permissions = await ZcodePermissions.fromFile({ outputRoot: testDir });
+      expect(permissions.toRulesyncPermissions({ logger }).getJson()).toEqual({ permission: {} });
+      expect(warnings(logger)).toContain('permission.mode "auto"');
+    });
+
     it("imports the lists and the scalar keys", async () => {
       await writeFileContent(
         join(testDir, ".zcode", "config.json"),
@@ -226,15 +255,42 @@ describe("ZcodePermissions", () => {
       expect(warnings(logger)).toContain("ApplyPatch resolved to both allow and deny");
     });
 
-    it("imports a partly allowed multi-name category as nothing", () => {
+    it("allows ApplyPatch only when both edit and write are allowed", () => {
       const logger = createMockLogger();
-      expect(convertZcodeListsToRulesync({ allowed: ["Edit"], disallowed: [], logger })).toEqual({
-        permission: {},
-      });
-      expect(warnings(logger)).toContain("Edit");
       expect(
-        convertZcodeListsToRulesync({ allowed: ["Edit", "ApplyPatch"], disallowed: [] }),
-      ).toEqual({ permission: { edit: { "*": "allow" } } });
+        convertRulesyncToZcodeLists({
+          config: { permission: { edit: { "*": "allow" }, write: { "*": "ask" } } },
+          logger,
+        }),
+      ).toEqual({ allowed: ["Edit"], disallowed: [] });
+      expect(warnings(logger)).toContain("ApplyPatch tool both edits and creates files");
+      expect(warnings(logger)).toContain('no ask list, so the "ask" rule(s) for "write"');
+      expect(
+        convertRulesyncToZcodeLists({
+          config: { permission: { edit: { "*": "allow" }, write: { "*": "allow" } } },
+        }),
+      ).toEqual({ allowed: ["Edit", "ApplyPatch", "Write"], disallowed: [] });
+      expect(
+        convertRulesyncToZcodeLists({
+          config: { permission: { edit: { "*": "allow" }, write: { "*": "deny" } } },
+        }),
+      ).toEqual({ allowed: ["Edit"], disallowed: ["Write", "ApplyPatch"] });
+    });
+
+    it("imports ApplyPatch verbatim and MCP tool names as categories", () => {
+      expect(
+        convertZcodeListsToRulesync({
+          allowed: ["Edit", "ApplyPatch", "mcp__github__get_issue"],
+          disallowed: ["Write"],
+        }),
+      ).toEqual({
+        permission: {
+          write: { "*": "deny" },
+          edit: { "*": "allow" },
+          ApplyPatch: { "*": "allow" },
+          mcp__github__get_issue: { "*": "allow" },
+        },
+      });
     });
   });
 });

@@ -40,18 +40,26 @@ import {
 const TOOL_LABEL = "ZCode";
 
 /**
+ * `ApplyPatch` is the patch-based file tool some models get instead of `Edit`
+ * and `Write`: one call can update, create or delete files. It therefore
+ * belongs to both the `edit` and the `write` category, and is denied when
+ * either is denied but allowed only when both are allowed.
+ */
+const APPLY_PATCH_TOOL_NAME = "ApplyPatch";
+const APPLY_PATCH_CATEGORIES = ["edit", "write"] as const;
+
+/**
  * Canonical categories -> the built-in ZCode tool names a tool-wide rule
  * covers. ZCode matches `allowedTools` / `disallowedTools` against the exact
- * tool name, so a category whose tool has more than one spelling lists them
- * all: `ApplyPatch` is the patch-based edit tool some models get instead of
- * `Edit`. Any other category (e.g. `TodoWrite`, `mcp__<server>__<tool>`, the
- * name ZCode gives an MCP tool) passes through verbatim as a tool name.
+ * tool name, so a category whose tools have more than one name lists them all.
+ * Any other category (e.g. `TodoWrite`, `mcp__<server>__<tool>`, the name ZCode
+ * gives an MCP tool) passes through verbatim as a tool name.
  */
 const CANONICAL_TO_ZCODE_TOOL_NAMES: Readonly<Record<string, readonly string[]>> = {
   bash: ["Bash"],
   read: ["Read"],
-  edit: ["Edit", "ApplyPatch"],
-  write: ["Write"],
+  edit: ["Edit", APPLY_PATCH_TOOL_NAME],
+  write: ["Write", APPLY_PATCH_TOOL_NAME],
   glob: ["Glob"],
   grep: ["Grep"],
   webfetch: ["WebFetch"],
@@ -60,9 +68,11 @@ const CANONICAL_TO_ZCODE_TOOL_NAMES: Readonly<Record<string, readonly string[]>>
   skill: ["Skill"],
 };
 
+// `ApplyPatch` belongs to two categories, so it is imported verbatim as a
+// category of its own rather than as either of them.
 const ZCODE_TO_CANONICAL_TOOL_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(CANONICAL_TO_ZCODE_TOOL_NAMES).flatMap(([category, names]) =>
-    names.map((name) => [name, category]),
+    names.filter((name) => name !== APPLY_PATCH_TOOL_NAME).map((name) => [name, category]),
   ),
 );
 
@@ -71,8 +81,11 @@ const ZCODE_MODE_SET: ReadonlySet<string> = new Set(ZCODE_PERMISSION_MODES);
 /** Modes in which ZCode approves tool calls without prompting. */
 const AUTO_APPROVING_MODES: ReadonlySet<string> = new Set(["yolo", "guarded"]);
 
+/** The boolean `permission` keys the `zcode` override block carries. */
+const ZCODE_BOOLEAN_KEYS = ["autoApproveHighRisk", "allowMediumRiskInAuto"] as const;
+
 /** The scalar `permission` keys the `zcode` override block carries. */
-const ZCODE_SCALAR_KEYS = ["mode", "autoApproveHighRisk", "allowMediumRiskInAuto"] as const;
+const ZCODE_SCALAR_KEYS = ["mode", ...ZCODE_BOOLEAN_KEYS] as const;
 
 function toZcodeToolNames(category: string): readonly string[] {
   return lookupOwn({ record: CANONICAL_TO_ZCODE_TOOL_NAMES, key: category }) ?? [category];
@@ -114,8 +127,9 @@ type ZcodeToolLists = {
  * On generate, rulesync rewrites `allowedTools` and `disallowedTools` and
  * keeps the other keys of the `permission` block (`mode`,
  * `autoApproveHighRisk`, `allowMediumRiskInAuto`) unless the `zcode` override
- * block sets them. Every other key of the file is kept, and the file is never
- * deleted.
+ * block sets them. Every other key of the file is kept. A project file left
+ * with no key at all once the block is retracted is removed, like the other
+ * shared config files rulesync merges into; the user file is kept.
  */
 export class ZcodePermissions extends ToolPermissions {
   private readonly json: Record<string, unknown>;
@@ -176,12 +190,7 @@ export class ZcodePermissions extends ToolPermissions {
 
     const config = rulesyncPermissions.getJson();
     const lists = convertRulesyncToZcodeLists({ config, logger });
-    const scalars = resolveZcodeScalars({
-      override: config.zcode,
-      disallowed: lists.disallowed,
-      global,
-      logger,
-    });
+    const scalars = resolveZcodeScalars({ override: config.zcode, logger });
 
     // `permission` is owned as a whole key: its keys rulesync does not set
     // are carried over from the existing file before the lists replace theirs.
@@ -193,6 +202,17 @@ export class ZcodePermissions extends ToolPermissions {
     delete nextPermission[ZCODE_DISALLOWED_TOOLS_KEY];
     if (lists.allowed.length > 0) nextPermission[ZCODE_ALLOWED_TOOLS_KEY] = lists.allowed;
     if (lists.disallowed.length > 0) nextPermission[ZCODE_DISALLOWED_TOOLS_KEY] = lists.disallowed;
+    // Checked on the merged block, so a value carried over from the existing
+    // file is reported as well as one the override block sets.
+    warnAboutAutoApproval({
+      permission: nextPermission,
+      fromOverride: new Set(Object.keys(scalars)),
+      disallowed: lists.disallowed,
+      filePath: global
+        ? join("~", paths.relativeDirPath, paths.relativeFilePath)
+        : join(paths.relativeDirPath, paths.relativeFilePath),
+      logger,
+    });
 
     return new ZcodePermissions({
       outputRoot,
@@ -224,10 +244,18 @@ export class ZcodePermissions extends ToolPermissions {
     });
 
     const override: Record<string, unknown> = {};
-    if (typeof permissionBlock.mode === "string" && ZCODE_MODE_SET.has(permissionBlock.mode)) {
-      override.mode = permissionBlock.mode;
+    const mode = permissionBlock.mode;
+    if (typeof mode === "string" && ZCODE_MODE_SET.has(mode)) {
+      override.mode = mode;
+    } else if (mode !== undefined) {
+      warnWithFallback(
+        logger,
+        `${TOOL_LABEL} permission.mode ${quoteValueForWarning(mode)} in ` +
+          `${this.getRelativePathFromCwd()} is not one rulesync writes, so it was not imported ` +
+          `(it stays in the file).`,
+      );
     }
-    for (const key of ["autoApproveHighRisk", "allowMediumRiskInAuto"] as const) {
+    for (const key of ZCODE_BOOLEAN_KEYS) {
       if (typeof permissionBlock[key] === "boolean") override[key] = permissionBlock[key];
     }
     if (Object.keys(override).length > 0) {
@@ -249,23 +277,17 @@ function stringListOf(value: unknown): string[] {
 
 /**
  * The scalar `permission` keys the `zcode` override block sets, validated.
- * A `mode` outside {@link ZCODE_PERMISSION_MODES} is dropped with a warning,
- * and a value that lets ZCode approve calls without prompting is reported.
+ * A `mode` outside {@link ZCODE_PERMISSION_MODES} is dropped with a warning.
  */
 function resolveZcodeScalars({
   override,
-  disallowed,
-  global,
   logger,
 }: {
   override: ZcodePermissionsOverride | undefined;
-  disallowed: string[];
-  global: boolean;
   logger?: Logger;
 }): Record<string, unknown> {
   const scalars: Record<string, unknown> = {};
   if (!override) return scalars;
-  const where = global ? "~/.zcode/cli/config.json" : ".zcode/config.json";
 
   for (const key of ZCODE_SCALAR_KEYS) {
     const value = override[key];
@@ -281,26 +303,49 @@ function resolveZcodeScalars({
     }
     scalars[key] = value;
   }
+  return scalars;
+}
 
-  if (typeof scalars.mode === "string" && AUTO_APPROVING_MODES.has(scalars.mode)) {
+/**
+ * Report a written `permission` block that lets ZCode approve tool calls
+ * without prompting: a `yolo` / `guarded` mode (in which ZCode also skips
+ * `disallowedTools`) or `autoApproveHighRisk: true`, whether the `zcode`
+ * override block set it or it was kept from the existing file.
+ */
+function warnAboutAutoApproval({
+  permission,
+  fromOverride,
+  disallowed,
+  filePath,
+  logger,
+}: {
+  permission: Record<string, unknown>;
+  fromOverride: ReadonlySet<string>;
+  disallowed: string[];
+  filePath: string;
+  logger?: Logger;
+}): void {
+  const origin = (key: string): string =>
+    fromOverride.has(key) ? `written to ${filePath}` : `kept in ${filePath}`;
+  const mode = permission.mode;
+  if (typeof mode === "string" && AUTO_APPROVING_MODES.has(mode)) {
     warnWithFallback(
       logger,
-      `${TOOL_LABEL} permissions: mode "${scalars.mode}" written to ${where} makes it the default ` +
+      `${TOOL_LABEL} permissions: mode "${mode}" ${origin("mode")} makes it the default ` +
         `session mode, which approves tool calls without prompting` +
-        (scalars.mode === "guarded" ? " (dangerous commands still ask)" : "") +
+        (mode === "guarded" ? " (dangerous commands still ask)" : "") +
         `. ZCode skips permission.disallowedTools in this mode` +
         (disallowed.length > 0 ? `, so ${disallowed.join(", ")} will not be blocked` : "") +
         ".",
     );
   }
-  if (scalars.autoApproveHighRisk === true) {
+  if (permission.autoApproveHighRisk === true) {
     warnWithFallback(
       logger,
-      `${TOOL_LABEL} permissions: autoApproveHighRisk: true written to ${where} lets ZCode run ` +
-        `high-risk tool calls without asking.`,
+      `${TOOL_LABEL} permissions: autoApproveHighRisk: true ${origin("autoApproveHighRisk")} ` +
+        `lets ZCode run high-risk tool calls without asking.`,
     );
   }
-  return scalars;
 }
 
 /**
@@ -372,6 +417,8 @@ export function convertRulesyncToZcodeLists({
     logger,
   });
 
+  const actionByCategory = new Map<string, PermissionAction>();
+  const unwrittenAsks: string[] = [];
   for (const [category, rules] of Object.entries(honored)) {
     if (isPrototypePollutionKey(category)) continue;
     if (category === ALL_TOOLS_PERMISSION_CATEGORY) {
@@ -389,11 +436,46 @@ export function convertRulesyncToZcodeLists({
       continue;
     }
     const action = resolveCategoryAction({ category, rules, logger });
-    if (action === "allow") {
-      allowed.push(...toZcodeToolNames(category));
-    } else if (action === "deny") {
+    if (action === undefined) continue;
+    actionByCategory.set(category, action);
+    if (action === "ask") unwrittenAsks.push(category);
+  }
+
+  const withheldApplyPatch: string[] = [];
+  for (const [category, action] of actionByCategory) {
+    if (action === "deny") {
       disallowed.push(...toZcodeToolNames(category));
+      continue;
     }
+    if (action !== "allow") continue;
+    for (const name of toZcodeToolNames(category)) {
+      // `ApplyPatch` edits and creates files, so a category that names it is
+      // not enough: both `edit` and `write` must be allowed.
+      if (
+        name === APPLY_PATCH_TOOL_NAME &&
+        category !== APPLY_PATCH_TOOL_NAME &&
+        !APPLY_PATCH_CATEGORIES.every((each) => actionByCategory.get(each) === "allow")
+      ) {
+        withheldApplyPatch.push(category);
+        continue;
+      }
+      allowed.push(name);
+    }
+  }
+  if (withheldApplyPatch.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL}'s ${APPLY_PATCH_TOOL_NAME} tool both edits and creates files, so the ` +
+        `"${withheldApplyPatch.join('", "')}" allow does not add it to permission.allowedTools ` +
+        `unless both "edit" and "write" are allowed.`,
+    );
+  }
+  if (unwrittenAsks.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL} has no ask list, so the "ask" rule(s) for "${unwrittenAsks.join('", "')}" ` +
+        `were not written; whether ZCode asks for those tools depends on the session mode.`,
+    );
   }
 
   // A disallowed tool is denied before ZCode reads allowedTools, so an entry
@@ -416,9 +498,8 @@ export function convertRulesyncToZcodeLists({
 /**
  * Convert ZCode's tool lists back into canonical rules: each entry becomes the
  * catch-all rule of its category, and a tool in both lists comes back as the
- * deny ZCode enforces. A category whose tool has several names (`edit`) is
- * imported as allowed only when every one of them is allowed, so a
- * regenerate never approves a tool the file did not.
+ * deny ZCode enforces. `ApplyPatch`, which belongs to both `edit` and `write`,
+ * comes back verbatim as a category of its own.
  */
 export function convertZcodeListsToRulesync({
   allowed,
@@ -442,26 +523,11 @@ export function convertZcodeListsToRulesync({
     deniedCategories.add(category);
     set(category, "deny");
   }
-
-  const allowedSet = new Set(allowed);
-  const partial: string[] = [];
   for (const name of allowed) {
     if (!usable(name)) continue;
     const category = toCanonicalCategory(name);
     if (deniedCategories.has(category)) continue;
-    const names = toZcodeToolNames(category);
-    if (!names.every((each) => allowedSet.has(each))) {
-      partial.push(name);
-      continue;
-    }
     set(category, "allow");
-  }
-  if (partial.length > 0) {
-    warnWithFallback(
-      logger,
-      `${TOOL_LABEL} permission.allowedTools: ${uniq(partial).join(", ")} cover(s) only part of ` +
-        `a rulesync category whose other tool names are not allowed, so it was not imported.`,
-    );
   }
   return { permission };
 }
