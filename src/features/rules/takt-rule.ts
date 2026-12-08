@@ -64,18 +64,28 @@ const TAKT_RULE_FACET_DIR_PATHS: Record<TaktRuleFacet, string> = {
 // Mirrors the content checks Takt runs when a workflow loads a workflow-wide
 // rule file (`assertAllowedRuleContent` in
 // https://github.com/nrslib/takt/blob/main/src/infra/config/loaders/workflowAllStepsRuleResolver.ts):
-// a required-output heading or a `{report:...}` / `{report_history:...}`
-// reference makes every workflow that lists the file fail to load.
+// a required-output heading or a `{report:...}` reference makes every workflow
+// that lists the file fail to load. `{report_history:...}` is allowed there.
+// The heading line and report reference are matched in linear time rather
+// than with upstream's backtracking patterns, with the same result.
 const TAKT_REQUIRED_OUTPUT_HEADING =
   /(?:必須出力（見出しを含める）|Required Output \(include (?:the )?headings\))/iu;
-const TAKT_MARKDOWN_HEADING_LINE = /^\s*#{1,6}\s*(.+)$/u;
+const TAKT_MARKDOWN_HEADING_LINE = /^\s*#{1,6}(.*)$/u;
 const TAKT_REQUIRED_OUTPUT_SECTION_TITLE = /^(?:必須出力|Required Outputs?)(?:\s|$|[（(：:])/iu;
-const TAKT_REPORT_REFERENCE = /\{(?:report|report_history):[^}]+\}/u;
+const TAKT_REPORT_REFERENCE_START = /\{report:[^}]/u;
+
+/** Same result as Takt's `/\{report:([^}]+)\}/`, without its quadratic backtracking. */
+function containsTaktReportReference(content: string): boolean {
+  const start = content.search(TAKT_REPORT_REFERENCE_START);
+  // The first `}` after the first `{report:X` closes that reference; without
+  // one, no later `{report:` can be closed either.
+  return start !== -1 && content.includes("}", start + "{report:".length);
+}
 
 function containsTaktRequiredOutputSection(content: string): boolean {
   return content.split(/\r?\n/u).some((line) => {
-    const title = TAKT_MARKDOWN_HEADING_LINE.exec(line)?.[1];
-    if (title === undefined) {
+    const title = TAKT_MARKDOWN_HEADING_LINE.exec(line)?.[1]?.trim();
+    if (title === undefined || title === "") {
       return false;
     }
     const undecoratedTitle = title
@@ -99,9 +109,9 @@ function assertValidTaktWorkflowRuleContent({
       `Invalid takt workflow rule in ${sourceLabel}: a workflow-wide rule file must not contain a required-output heading ("Required Output(s)" / "必須出力"); Takt refuses to load any workflow that lists it.`,
     );
   }
-  if (TAKT_REPORT_REFERENCE.test(body)) {
+  if (containsTaktReportReference(body)) {
     throw new Error(
-      `Invalid takt workflow rule in ${sourceLabel}: a workflow-wide rule file must not contain {report:...} or {report_history:...} references; Takt refuses to load any workflow that lists it.`,
+      `Invalid takt workflow rule in ${sourceLabel}: a workflow-wide rule file must not contain {report:...} references; Takt refuses to load any workflow that lists it.`,
     );
   }
 }
@@ -219,11 +229,11 @@ export class TaktRule extends ToolRule {
     if (facet === "workflow-rules") {
       assertValidTaktWorkflowRuleContent({ body: rulesyncRule.getBody(), sourceLabel });
       if (extendsName !== undefined && extendsName !== "") {
-        // Takt reads a workflow-wide rule file verbatim, without resolving facet
-        // inheritance, so the directive would reach every step prompt as text.
+        // Takt does not resolve facet inheritance in a workflow-wide rule file,
+        // so the directive would reach every step prompt as text.
         warnWithFallback(
           undefined,
-          `Ignoring takt.extends "${extendsName}" on ${sourceLabel}: Takt does not resolve {extends:...} in workflow-wide rule files (takt.facet: workflow-rules).`,
+          `Ignoring takt.extends ${JSON.stringify(extendsName)} on ${sourceLabel}: Takt does not resolve {extends:...} in workflow-wide rule files (takt.facet: workflow-rules).`,
         );
         extendsName = undefined;
       }
@@ -244,6 +254,16 @@ export class TaktRule extends ToolRule {
       validate,
       root: false,
     });
+  }
+
+  /**
+   * Non-root rules this tool still emits in global mode, where it otherwise
+   * writes only the root overview policy: a `takt.facet: workflow-rules` rule,
+   * since Takt resolves workflow-wide rule files from `~/.takt/workflows/rules/`
+   * as well as from the project.
+   */
+  static isEmittedAsGlobalNonRootRule(rulesyncRule: RulesyncRule): boolean {
+    return resolveTaktRuleFacet(rulesyncRule.getFrontmatter().takt?.facet) === "workflow-rules";
   }
 
   toRulesyncRule(): RulesyncRule {

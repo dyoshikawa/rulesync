@@ -26,7 +26,7 @@ takt:
 
 - `takt.name` is **optional**; the source filename stem is used by default. Unsafe values (path separators, `..` segments, etc.) raise a hard validation error at `generate` time.
 - `takt.facet` is **optional** and defaults to `policies`. Setting it to `output-contracts` redirects the rule to Takt's output-structure / report-template facet, which has no dedicated rulesync feature. Both `policies` and `output-contracts` support `{extends:...}` inheritance. The other facets (`instructions`, `personas`, `knowledge`) are owned by the commands, subagents, and skills features and are not selectable via `takt.facet`.
-- `takt.facet: workflow-rules` (Takt 0.59.0+) writes the rule to `.takt/workflows/rules/<stem>.md` (`~/.takt/workflows/rules/` in global mode) as a **workflow-wide rule file**. A workflow that lists it under `all_steps.rules` (for example `all_steps: { rules: [<stem>] }`) has Takt inject it into the prompt of every agent step; Rulesync writes the file but not that workflow YAML reference, so the rule does nothing until a workflow names it. Takt reads these files verbatim, so `takt.extends` is ignored with a warning. Takt also refuses to load a workflow whose rule file contains a required-output heading (`Required Output(s)` / `必須出力`) or a `{report:...}` / `{report_history:...}` reference, so such a body is rejected at `generate` time.
+- `takt.facet: workflow-rules` (Takt 0.59.0+) writes the rule to `.takt/workflows/rules/<stem>.md` (`~/.takt/workflows/rules/` in global mode) as a **workflow-wide rule file**. A workflow that lists it under `all_steps.rules` (for example `all_steps: { rules: [<stem>] }`) has Takt inject it into the prompt of every agent step; Rulesync writes the file but not that workflow YAML reference, so the rule does nothing until a workflow names it. Takt does not resolve facet inheritance (`{extends:...}`) in these files, so `takt.extends` is ignored with a warning. Takt also refuses to load a workflow whose rule file contains a required-output heading (`Required Output(s)` / `必須出力`) or a `{report:...}` reference, so such a body is rejected at `generate` time. Unlike the other non-root rules, a `workflow-rules` rule is also written in global mode.
 - Like `takt.name` and `takt.extends`, `takt.facet` is a generate-side authoring control. Because Takt facet files are plain Markdown with no frontmatter, the facet selection cannot be recovered on import (see [Importing](#importing-existing-takt-files-into-rulesync) below).
 
 Output files are **plain Markdown** — the source frontmatter is dropped entirely and the body is written verbatim:
@@ -62,7 +62,7 @@ The block is owned by the checks feature: it is rewritten from `.rulesync/checks
 
 ## Scope
 
-Both project mode (`.takt/facets/...`, `.takt/config.yaml`) and global mode (`~/.takt/facets/...`, `~/.takt/config.yaml`) are supported.
+Both project mode (`.takt/facets/...`, `.takt/workflows/rules/`, `.takt/config.yaml`) and global mode (`~/.takt/facets/...`, `~/.takt/workflows/rules/`, `~/.takt/config.yaml`) are supported. In global mode the rules feature writes only the root rule (as `~/.takt/facets/policies/overview.md`) and `takt.facet: workflow-rules` rules; other non-root rules are skipped with a warning.
 
 ## `--delete` and `.takt/facets/knowledge/`
 

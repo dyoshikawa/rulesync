@@ -234,7 +234,7 @@ describe("TaktRule", () => {
       ["a Japanese required-output heading", "## 必須出力\n\n- 要約"],
       ["the inline required-output marker", "Required Output (include headings)"],
       ["a {report:...} reference", "Read {report:plan.md} first."],
-      ["a {report_history:...} reference", "See {report_history:review.md}."],
+      ["a {report:...} reference after an unclosed one", "{report:a then {report:b}"],
     ])("rejects a body with %s", (_label, body) => {
       expect(() =>
         TaktRule.fromRulesyncRule({
@@ -253,6 +253,32 @@ describe("TaktRule", () => {
         body: "## Required Output\n\nRead {report:plan.md}.",
       });
       expect(() => TaktRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule })).not.toThrow();
+    });
+
+    it.each([
+      ["a {report_history:...} reference", "See {report_history:review.md}."],
+      ["an unclosed {report:...} reference", "Read {report:plan.md first."],
+      ["an empty {report:} reference", "Read {report:} first."],
+      ["an empty heading", "#\n\nBody"],
+    ])("accepts a body with %s, as Takt does", (_label, body) => {
+      expect(() =>
+        TaktRule.fromRulesyncRule({
+          outputRoot: testDir,
+          rulesyncRule: makeRule({ body, takt: {} }),
+        }),
+      ).not.toThrow();
+    });
+
+    it("is emitted as a global non-root rule, unlike other facets", () => {
+      expect(TaktRule.isEmittedAsGlobalNonRootRule(makeRule({ body: "x", takt: {} }))).toBe(true);
+      const policy = new RulesyncRule({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath: "style.md",
+        frontmatter: { targets: ["*"], takt: { facet: "output-contracts" } },
+        body: "x",
+      });
+      expect(TaktRule.isEmittedAsGlobalNonRootRule(policy)).toBe(false);
     });
 
     it("keeps a heading that only mentions output", () => {
