@@ -40,6 +40,12 @@ describe("copilot-command-skill-ownership", () => {
       expect(copilotCommandSkillName("review-pr.md")).toBe("review-pr");
       expect(copilotCommandSkillName("Fix_Bug.v2.md")).toBe("fix-bug-v2");
     });
+
+    it("collapses and trims hyphens and caps the length at 64", () => {
+      expect(copilotCommandSkillName("_a__b_.md")).toBe("a-b");
+      expect(copilotCommandSkillName(`${"a".repeat(70)}.md`)).toBe("a".repeat(64));
+      expect(copilotCommandSkillName("___.md")).toBe("command");
+    });
   });
 
   describe("isCopilotCommandSkillDir", () => {
@@ -53,6 +59,49 @@ describe("copilot-command-skill-ownership", () => {
           global: false,
         }),
       ).resolves.toBe(true);
+    });
+
+    it("claims a nested command under both flattened spellings", async () => {
+      await writeCommand(join("tools", "review.md"), ["copilot"]);
+      for (const dirName of ["review", "tools-review"]) {
+        await expect(
+          isCopilotCommandSkillDir({
+            relativeDirPath: skillsDir,
+            dirName,
+            inputRoots: [inputRoot],
+            global: false,
+          }),
+        ).resolves.toBe(true);
+      }
+    });
+
+    it("claims a directory for a curated (sources) command", async () => {
+      await writeCommand(join(".curated", "fetched.md"), ["*"]);
+      await expect(
+        isCopilotCommandSkillDir({
+          relativeDirPath: skillsDir,
+          dirName: "fetched",
+          inputRoots: [inputRoot],
+          global: false,
+        }),
+      ).resolves.toBe(true);
+    });
+
+    it("lets a later input root override the targets of the same command", async () => {
+      await writeCommand("review.md", ["copilot"]);
+      const overlayRoot = join(testDir, ".rulesync.local");
+      await writeFileContent(
+        join(overlayRoot, "commands", "review.md"),
+        '---\ntargets: ["claudecode"]\ndescription: A command\n---\nBody',
+      );
+      await expect(
+        isCopilotCommandSkillDir({
+          relativeDirPath: skillsDir,
+          dirName: "review",
+          inputRoots: [inputRoot, overlayRoot],
+          global: false,
+        }),
+      ).resolves.toBe(false);
     });
 
     it("does not claim a directory for a command aimed at other tools", async () => {

@@ -525,6 +525,125 @@ Skill body.
   });
 });
 
+describe("E2E: copilot commands on the skills surface", () => {
+  const { getTestDir } = useTestDirectory();
+
+  const writeSources = async (testDir: string) => {
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "tools", "My_Command.md"),
+      `---
+description: "My command"
+targets: ["*"]
+copilot:
+  argument-hint: "[target]"
+---
+Do the thing.
+`,
+    );
+    // A command and a skill with the same name: the skill wins.
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "shared-name.md"),
+      `---
+description: "Shadowed command"
+targets: ["*"]
+---
+Command body.
+`,
+    );
+    await writeFileContent(
+      join(testDir, ".rulesync", "skills", "shared-name", "SKILL.md"),
+      `---
+name: shared-name
+description: "Real skill"
+targets: ["*"]
+---
+Skill body.
+`,
+    );
+  };
+
+  it("should migrate generated prompt files to skills and keep them through every shared-root sweep", async () => {
+    const testDir = getTestDir();
+    await writeSources(testDir);
+    // A prompt file an earlier rulesync version generated, and an orphan skill.
+    await writeFileContent(
+      join(testDir, ".github", "prompts", "my-command.prompt.md"),
+      "---\ndescription: My command\n---\nold\n",
+    );
+    await writeFileContent(
+      join(testDir, ".github", "skills", "orphan-skill", "SKILL.md"),
+      "---\nname: orphan-skill\ndescription: stale\n---\nold\n",
+    );
+
+    // `copilotcli` sweeps the same `.github/skills/` root.
+    const target = "copilot,copilotcli";
+    await runGenerate({
+      target,
+      features: "commands,skills",
+      deleteFiles: true,
+      env: { NODE_ENV: "e2e" },
+    });
+
+    const commandSkill = await readFileContent(
+      join(testDir, ".github", "skills", "my-command", "SKILL.md"),
+    );
+    expect(commandSkill).toContain("name: my-command");
+    expect(commandSkill).toContain("disable-model-invocation: true");
+    expect(commandSkill).toContain("argument-hint:");
+    expect(commandSkill).toContain("Do the thing.");
+    expect(
+      await readFileContent(join(testDir, ".github", "skills", "shared-name", "SKILL.md")),
+    ).toContain("Skill body.");
+    expect(await fileExists(join(testDir, ".github", "prompts", "my-command.prompt.md"))).toBe(
+      false,
+    );
+    expect(await fileExists(join(testDir, ".github", "skills", "orphan-skill"))).toBe(false);
+
+    await expect(
+      runGenerate({
+        target,
+        features: "commands,skills",
+        deleteFiles: true,
+        check: true,
+        env: { NODE_ENV: "e2e" },
+      }),
+    ).resolves.toMatchObject({ stdout: expect.stringContaining("All files are up to date") });
+  });
+
+  it.each(["copilot", "copilotcli"])(
+    "should keep command skills when a skills-only %s run deletes orphan skills",
+    async (skillsTarget) => {
+      const testDir = getTestDir();
+      await writeSources(testDir);
+
+      await runGenerate({ target: "copilot", features: "commands,skills" });
+      await runGenerate({
+        target: skillsTarget,
+        features: "skills",
+        deleteFiles: true,
+        env: { NODE_ENV: "e2e" },
+      });
+
+      expect(
+        await readFileContent(join(testDir, ".github", "skills", "my-command", "SKILL.md")),
+      ).toContain("Do the thing.");
+    },
+  );
+
+  it("should not import command skills as rulesync skills", async () => {
+    const testDir = getTestDir();
+    await writeSources(testDir);
+
+    await runGenerate({ target: "copilot", features: "commands,skills" });
+    await runImport({ target: "copilotcli", features: "skills" });
+
+    expect(await fileExists(join(testDir, ".rulesync", "skills", "my-command"))).toBe(false);
+    expect(
+      await readFileContent(join(testDir, ".rulesync", "skills", "shared-name", "SKILL.md")),
+    ).toContain("Skill body.");
+  });
+});
+
 describe("E2E: commands (import)", () => {
   const { getTestDir } = useTestDirectory();
 

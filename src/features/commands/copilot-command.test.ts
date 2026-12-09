@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { CommandsProcessor } from "./commands-processor.js";
 import { copilotCommandSkillName } from "./copilot-command-skill-ownership.js";
 import {
   CopilotCommand,
@@ -324,6 +326,34 @@ Body content`;
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn.mock.calls[0]?.[0]).toContain("'agent', 'model', 'tools'");
       expect(copilotCommand.getFileContent()).toContain("disable-model-invocation: false");
+    });
+  });
+
+  describe("output path collisions", () => {
+    it("keeps the first command when two names normalize to the same skill", async () => {
+      const logger = createMockLogger();
+      const processor = new CommandsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "copilot",
+      });
+      const makeCommand = (relativeFilePath: string, body: string) =>
+        new RulesyncCommand({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+          relativeFilePath,
+          frontmatter: { targets: ["copilot"], description: body },
+          body,
+        });
+
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles([
+        makeCommand("deploy.md", "local"),
+        makeCommand("Deploy.md", "fetched"),
+      ]);
+
+      expect(toolFiles).toHaveLength(1);
+      expect(toolFiles[0]?.getFileContent()).toContain("local");
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("already written"));
     });
   });
 

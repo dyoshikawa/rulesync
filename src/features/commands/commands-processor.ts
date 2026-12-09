@@ -220,6 +220,16 @@ type ToolCommandFactory = {
     committedOutput?: boolean;
     failOnFlattenCollision?: boolean;
     /**
+     * When true, two commands whose tool files land on the same output path
+     * although their (flattened) source paths differ — a tool that normalizes
+     * names further, like Copilot lowercasing skill names so `Deploy.md` and
+     * `deploy.md` both become `deploy/SKILL.md` — do not overwrite each other:
+     * the first processed command is kept and the later one is skipped with a
+     * warning. Local commands are processed before curated (`sources`) ones,
+     * so a fetched command never replaces a local one this way.
+     */
+    skipOutputPathCollision?: boolean;
+    /**
      * When true, a command from `loadAdditionalImportFiles` is treated as a
      * duplicate of an already-loaded one whose *basename* matches, not just its
      * whole path. Set it when the secondary source is another directory root
@@ -478,6 +488,7 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // settable path stays the legacy prompts directory, so import and the
         // `--delete` sweep still read previously generated prompt files.
         extension: "prompt.md",
+        skipOutputPathCollision: true,
         supportsProject: true,
         supportsGlobal: false,
         isSimulated: false,
@@ -1229,6 +1240,7 @@ export class CommandsProcessor extends FeatureProcessor {
       global: this.global,
     });
     const flattenedPathOrigins = new Map<string, string>();
+    const outputPathOrigins = new Map<string, { originalPath: string; flattenedPath: string }>();
 
     const toolCommands: ToolCommand[] = [];
     for (const rulesyncCommand of rulesyncCommands) {
@@ -1283,14 +1295,24 @@ export class CommandsProcessor extends FeatureProcessor {
           flattenedPathOrigins.set(flattenedPath, originalRelativePath);
         }
       }
-      toolCommands.push(
-        factory.class.fromRulesyncCommand({
-          outputRoot: this.outputRoot,
-          rulesyncCommand: commandToConvert,
-          global: this.global,
-          logger: this.logger,
-        }),
-      );
+      const toolCommand = factory.class.fromRulesyncCommand({
+        outputRoot: this.outputRoot,
+        rulesyncCommand: commandToConvert,
+        global: this.global,
+        logger: this.logger,
+      });
+      if (
+        this.isOutputPathTaken({
+          enabled: factory.meta.skipOutputPathCollision === true,
+          outputPathOrigins,
+          toolCommand,
+          originalPath: originalRelativePath,
+          flattenedPath: commandToConvert.getRelativeFilePath(),
+        })
+      ) {
+        continue;
+      }
+      toolCommands.push(toolCommand);
     }
 
     const auxiliaryFiles = await factory.class.getAuxiliaryFiles?.({
@@ -1344,6 +1366,46 @@ export class CommandsProcessor extends FeatureProcessor {
    * declared sources. A local command of the same name takes precedence, as
    * for rules and skills.
    */
+  /**
+   * See `skipOutputPathCollision`: whether an earlier command of this run
+   * (from a different flattened source path) already writes the tool file
+   * `toolCommand` would write. Records the first writer of each path; a later
+   * one is reported and must be skipped.
+   */
+  private isOutputPathTaken({
+    enabled,
+    outputPathOrigins,
+    toolCommand,
+    originalPath,
+    flattenedPath,
+  }: {
+    enabled: boolean;
+    outputPathOrigins: Map<string, { originalPath: string; flattenedPath: string }>;
+    toolCommand: ToolCommand;
+    originalPath: string;
+    flattenedPath: string;
+  }): boolean {
+    if (!enabled) {
+      return false;
+    }
+    const outputPath = toolCommand.getRelativePathFromCwd();
+    const firstOutput = outputPathOrigins.get(outputPath);
+    if (!firstOutput) {
+      outputPathOrigins.set(outputPath, { originalPath, flattenedPath });
+      return false;
+    }
+    if (firstOutput.flattenedPath === flattenedPath) {
+      // Already reported by the flatten-collision check.
+      return false;
+    }
+    this.logger.warn(
+      `Skipping command ${quoteForLog(originalPath)} for '${this.toolTarget}': ` +
+        `${quoteForLog(firstOutput.originalPath)} is already written to the same ` +
+        `${quoteForLog(outputPath)}; rename one of them to keep both.`,
+    );
+    return true;
+  }
+
   private async loadRulesyncFilesForRoot(sourceTree: string): Promise<RulesyncCommand[]> {
     const treeParent = dirname(sourceTree);
     const treeName = basename(sourceTree);
