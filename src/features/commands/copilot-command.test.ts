@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { copilotCommandSkillName } from "./copilot-command-skill-ownership.js";
 import {
   CopilotCommand,
   CopilotCommandFrontmatter,
@@ -216,7 +217,7 @@ Body content`;
   });
 
   describe("fromRulesyncCommand", () => {
-    it("should create CopilotCommand from RulesyncCommand", () => {
+    it("should emit the command as a skill under .github/skills/<name>/SKILL.md", () => {
       const rulesyncCommand = new RulesyncCommand({
         outputRoot: testDir,
         relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
@@ -237,34 +238,35 @@ Body content`;
       expect(copilotCommand).toBeInstanceOf(CopilotCommand);
       expect(copilotCommand.getBody()).toBe("Test command content");
       expect(copilotCommand.getFrontmatter()).toEqual({
+        name: "test-command",
         description: "Test description from rulesync",
+        "disable-model-invocation": true,
       });
-      expect(copilotCommand.getRelativeFilePath()).toBe("test-command.prompt.md");
-      expect(copilotCommand.getRelativeDirPath()).toBe(join(".github", "prompts"));
+      expect(copilotCommand.getRelativeFilePath()).toBe("SKILL.md");
+      expect(copilotCommand.getRelativeDirPath()).toBe(join(".github", "skills", "test-command"));
+      expect(copilotCommand.getClaimedDirPaths()).toEqual([
+        join(testDir, ".github", "skills", "test-command"),
+      ]);
     });
 
-    it("should convert .md extension to .prompt.md", () => {
+    it("should lowercase the skill name and replace characters VS Code rejects", () => {
       const rulesyncCommand = new RulesyncCommand({
         outputRoot: testDir,
         relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
-        relativeFilePath: "complex-command.md",
-        frontmatter: {
-          targets: ["copilot"],
-          description: "Complex command",
-        },
-        body: "Complex content",
+        relativeFilePath: "Review_PR.md",
+        frontmatter: { targets: ["copilot"], description: "Review" },
+        body: "Review",
         validate: true,
       });
 
-      const copilotCommand = CopilotCommand.fromRulesyncCommand({
-        rulesyncCommand,
-        validate: true,
-      });
+      const copilotCommand = CopilotCommand.fromRulesyncCommand({ rulesyncCommand });
 
-      expect(copilotCommand.getRelativeFilePath()).toBe("complex-command.prompt.md");
+      expect(copilotCommand.getRelativeDirPath()).toBe(join(".github", "skills", "review-pr"));
+      expect(copilotCommand.getFrontmatter().name).toBe("review-pr");
+      expect(copilotCommandSkillName("Review_PR.md")).toBe("review-pr");
     });
 
-    it("should handle empty description", () => {
+    it("should fall back to a generated description when it is empty", () => {
       const rulesyncCommand = new RulesyncCommand({
         outputRoot: testDir,
         relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
@@ -282,9 +284,84 @@ Body content`;
         validate: true,
       });
 
-      expect(copilotCommand.getFrontmatter()).toEqual({
-        description: "",
+      expect(copilotCommand.getFrontmatter().description).toBe("test-command command");
+    });
+
+    it("should carry skill fields from the copilot section and drop prompt-only fields with a warning", () => {
+      const logger = { warn: vi.fn() };
+      const rulesyncCommand = new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath: "review.md",
+        frontmatter: {
+          targets: ["copilot"],
+          description: "Review",
+          copilot: {
+            "argument-hint": "[pr number]",
+            "disable-model-invocation": false,
+            context: "fork",
+            agent: "plan",
+            model: "gpt-5",
+            tools: ["search"],
+            "custom-setting": true,
+          },
+        },
+        body: "Review $ARGUMENTS",
       });
+
+      const copilotCommand = CopilotCommand.fromRulesyncCommand({
+        rulesyncCommand,
+        logger: logger as never,
+      });
+
+      expect(copilotCommand.getFrontmatter()).toEqual({
+        name: "review",
+        description: "Review",
+        "disable-model-invocation": false,
+        "argument-hint": "[pr number]",
+        context: "fork",
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls[0]?.[0]).toContain("'agent', 'model', 'tools'");
+      expect(copilotCommand.getFileContent()).toContain("disable-model-invocation: false");
+    });
+  });
+
+  describe("getWriteBlockReason", () => {
+    it("should block a command when a rulesync skill of the same name targets copilot", async () => {
+      const inputRoot = join(testDir, ".rulesync");
+      await writeFileContent(
+        join(inputRoot, "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: Review skill\ntargets: ['*']\n---\nBody",
+      );
+      const rulesyncCommand = new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath: "review.md",
+        frontmatter: { targets: ["copilot"], description: "Review" },
+        body: "Review",
+      });
+
+      await expect(
+        CopilotCommand.getWriteBlockReason({ rulesyncCommand, inputRoots: [inputRoot] }),
+      ).resolves.toContain("takes precedence");
+    });
+
+    it("should not block a command without a same-named skill", async () => {
+      const rulesyncCommand = new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath: "review.md",
+        frontmatter: { targets: ["copilot"], description: "Review" },
+        body: "Review",
+      });
+
+      await expect(
+        CopilotCommand.getWriteBlockReason({
+          rulesyncCommand,
+          inputRoots: [join(testDir, ".rulesync")],
+        }),
+      ).resolves.toBeNull();
     });
   });
 
@@ -593,34 +670,6 @@ Body content`;
   });
 
   describe("tool-specific field passthrough", () => {
-    it("fromRulesyncCommand should preserve copilot fields", () => {
-      const rulesyncCommand = new RulesyncCommand({
-        outputRoot: testDir,
-        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
-        relativeFilePath: "passthrough-test.md",
-        frontmatter: {
-          targets: ["copilot"],
-          description: "Test command",
-          copilot: {
-            "custom-setting": true,
-            "another-field": "value",
-          },
-        },
-        body: "Test body",
-      });
-
-      const copilotCommand = CopilotCommand.fromRulesyncCommand({
-        outputRoot: testDir,
-        rulesyncCommand,
-      });
-
-      const frontmatter = copilotCommand.getFrontmatter();
-      expect(frontmatter.description).toBe("Test command");
-      expect(frontmatter.mode).toBeUndefined(); // mode is now optional and not auto-set
-      expect(frontmatter["custom-setting"]).toBe(true);
-      expect(frontmatter["another-field"]).toBe("value");
-    });
-
     it("toRulesyncCommand should preserve extra fields in copilot section", () => {
       const command = new CopilotCommand({
         outputRoot: testDir,
@@ -642,31 +691,6 @@ Body content`;
       expect(frontmatter.copilot).toEqual({
         "custom-field": { nested: "value" },
         agent: "agent",
-      });
-    });
-
-    it("round-trip should preserve all fields except mode", () => {
-      const original = new RulesyncCommand({
-        outputRoot: testDir,
-        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
-        relativeFilePath: "roundtrip.md",
-        frontmatter: {
-          targets: ["copilot"],
-          description: "Roundtrip test",
-          copilot: {
-            custom: { deep: { value: 42 } },
-          },
-        },
-        body: "Body content",
-      });
-
-      const copilot = CopilotCommand.fromRulesyncCommand({
-        rulesyncCommand: original,
-      });
-      const backToRulesync = copilot.toRulesyncCommand();
-
-      expect(backToRulesync.getFrontmatter().copilot).toEqual({
-        custom: { deep: { value: 42 } },
       });
     });
 
@@ -720,26 +744,6 @@ Body content`;
 
       const rulesyncCommand = command.toRulesyncCommand();
       expect(rulesyncCommand.getFrontmatter().copilot).toEqual({ agent: "agent" });
-    });
-
-    it("should round-trip agent through fromRulesyncCommand and toRulesyncCommand", () => {
-      const original = new RulesyncCommand({
-        outputRoot: testDir,
-        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
-        relativeFilePath: "agent-roundtrip.md",
-        frontmatter: {
-          targets: ["copilot"],
-          description: "Agent roundtrip",
-          copilot: { agent: "plan" },
-        },
-        body: "Body content",
-      });
-
-      const copilot = CopilotCommand.fromRulesyncCommand({ rulesyncCommand: original });
-      expect(copilot.getFrontmatter().agent).toBe("plan");
-
-      const backToRulesync = copilot.toRulesyncCommand();
-      expect(backToRulesync.getFrontmatter().copilot).toEqual({ agent: "plan" });
     });
   });
 

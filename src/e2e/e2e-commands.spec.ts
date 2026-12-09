@@ -36,7 +36,7 @@ const commandsGenerateTargets = [
   { target: "cursor", outputPath: join(".cursor", "commands", "review-pr.md") },
   { target: "augmentcode", outputPath: join(".augment", "commands", "review-pr.md") },
   { target: "bob", outputPath: join(".bob", "commands", "review-pr.md") },
-  { target: "copilot", outputPath: join(".github", "prompts", "review-pr.prompt.md") },
+  { target: "copilot", outputPath: join(".github", "skills", "review-pr", "SKILL.md") },
   { target: "maki", outputPath: join(".maki", "commands", "review-pr.md") },
   { target: "mimocode", outputPath: join(".mimocode", "commands", "review-pr.md") },
   { target: "omp", outputPath: join(".omp", "commands", "review-pr.md") },

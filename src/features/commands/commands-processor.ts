@@ -472,6 +472,11 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     {
       class: CopilotCommand,
       meta: {
+        // Prompt files run only in VS Code's deprecated Local harness (removed
+        // by February 2027), so commands are emitted as skills
+        // (`.github/skills/<name>/SKILL.md`, invoked as `/<name>`). The
+        // settable path stays the legacy prompts directory, so import and the
+        // `--delete` sweep still read previously generated prompt files.
         extension: "prompt.md",
         supportsProject: true,
         supportsGlobal: false,

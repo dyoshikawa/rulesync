@@ -38,10 +38,17 @@ export async function rulesyncCommandSlugExists({
   inputRoots,
   dirName,
   toolTarget,
+  toSlug = commandSlug,
 }: {
   inputRoots: readonly string[];
   dirName: string;
   toolTarget?: ToolTarget;
+  /**
+   * How the tool names the directory of a command, from the command's file
+   * name. Defaults to {@link commandSlug}; a tool with a stricter skill-name
+   * rule (Copilot) passes its own.
+   */
+  toSlug?: (relativeFilePath: string) => string;
 }): Promise<boolean> {
   const perRoot = await Promise.all(
     inputRoots.map(async (root) => {
@@ -50,9 +57,7 @@ export async function rulesyncCommandSlugExists({
       return filePaths.map((filePath) => ({ root, commandsDirPath, filePath }));
     }),
   );
-  const matching = perRoot
-    .flat()
-    .filter(({ filePath }) => commandSlug(basename(filePath)) === dirName);
+  const matching = perRoot.flat().filter(({ filePath }) => toSlug(basename(filePath)) === dirName);
   if (toolTarget === undefined) {
     return matching.length > 0;
   }
