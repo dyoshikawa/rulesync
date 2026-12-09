@@ -568,6 +568,7 @@ describe("KiroUniversalPermissions", () => {
     });
     const rules = JSON.parse(perms.getFileContent()).permissions.rules;
     expect(rules).toContainEqual({ capability: "shell", match: ["git push *"], effect: "deny" });
+    expect(rules).not.toContainEqual({ capability: "shell", match: ["git *"], effect: "allow" });
   });
 
   it("warns about kiro.toolsSettings fields that only CLI 2.x reads", async () => {
@@ -586,6 +587,27 @@ describe("KiroUniversalPermissions", () => {
       expect.stringContaining(
         "shell.denyByDefault, web_fetch.blocked are read only by Kiro CLI 2.x",
       ),
+    );
+  });
+
+  it("warns about CLI 2.x-only restrictions already in the agent config", async () => {
+    await writeFileContent(
+      agentPath(),
+      JSON.stringify({
+        toolsSettings: {
+          web_fetch: { blocked: [".*evil.*"] },
+          grep: { allowedPaths: [], deniedPaths: ["secrets/**"] },
+        },
+      }),
+    );
+    const logger = createMockLogger();
+    await KiroUniversalPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      logger,
+      rulesyncPermissions: rulesyncPermissions({ permission: {} }),
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("toolsSettings web_fetch.blocked, grep.deniedPaths are read only"),
     );
   });
 

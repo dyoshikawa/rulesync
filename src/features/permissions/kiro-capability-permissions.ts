@@ -360,6 +360,7 @@ export function foldKiroCapabilityRules({
     const category = KIRO_CAPABILITY_TO_CANONICAL[rule.capability as KiroCapability];
     const patterns =
       rule.match === undefined ? [CATCH_ALL_PATTERN] : isStringArray(rule.match) ? rule.match : [];
+    if (patterns.length === 0) continue;
     const categoryRules = getOrCreateOwn({
       record: permission,
       key: category,
@@ -538,7 +539,7 @@ export class KiroUniversalPermissions extends KiroPermissions {
         "Failed to merge Kiro agent config permissions: the existing 'permissions.rules' field is not a list.",
       );
     }
-    warnOnV2OnlyOverrides({ config, logger });
+    warnOnV2OnlyOverrides({ config, existing, logger });
     const generated = buildKiroCapabilityRules({ config, logger, destination: "agent-config" });
     const kept = keepExistingAgentRules({ existingRules: existingRules ?? [], generated, logger });
     return { permissions: { ...existingBlock, rules: [...kept, ...generated] } };
@@ -610,20 +611,36 @@ const V2_ONLY_OVERRIDE_FIELDS: ReadonlyArray<readonly [string, string]> = [
  */
 function warnOnV2OnlyOverrides({
   config,
+  existing,
   logger,
 }: {
   config: PermissionsConfig;
+  existing: KiroAgent;
   logger?: Logger;
 }): void {
-  const toolsSettings = config.kiro?.toolsSettings;
-  if (!isRecord(toolsSettings)) return;
-  const found = V2_ONLY_OVERRIDE_FIELDS.filter(([tool, field]) => {
-    const settings = lookupOwn({ record: toolsSettings, key: tool });
-    return isRecord(settings) && lookupOwn({ record: settings, key: field }) !== undefined;
-  }).map(([tool, field]) => `${tool}.${field}`);
+  // Both the override and the existing file's `toolsSettings` (whose
+  // non-canonical knobs survive regeneration) are checked.
+  const sources = [config.kiro?.toolsSettings, existing.toolsSettings].filter(isRecord);
+  const found = V2_ONLY_OVERRIDE_FIELDS.filter(([tool, field]) =>
+    sources.some((toolsSettings) => {
+      const settings = lookupOwn({ record: toolsSettings, key: tool });
+      return isRecord(settings) && lookupOwn({ record: settings, key: field }) !== undefined;
+    }),
+  ).map(([tool, field]) => `${tool}.${field}`);
+  // A `grep` / `glob` table is regenerated only when the canonical block has
+  // that category; otherwise the existing table is kept as-is and never written
+  // to permissions.rules.
+  for (const category of ["grep", "glob"]) {
+    if (lookupOwn({ record: config.permission, key: category }) !== undefined) continue;
+    const table = isRecord(existing.toolsSettings)
+      ? lookupOwn({ record: existing.toolsSettings, key: category })
+      : undefined;
+    const denied = isRecord(table) ? lookupOwn({ record: table, key: "deniedPaths" }) : undefined;
+    if (Array.isArray(denied) && denied.length > 0) found.push(`${category}.deniedPaths`);
+  }
   if (found.length === 0) return;
   logger?.warn(
-    `Kiro permissions: kiro.toolsSettings ${found.join(", ")} ${found.length === 1 ? "is" : "are"} read only by Kiro CLI 2.x; Kiro IDE 1.0 and CLI V3 read permissions.rules instead, where ${found.length === 1 ? "it has" : "they have"} no equivalent. Express the restriction as canonical rules in .rulesync/permissions.json (for example a webfetch or bash deny) so both engines enforce it.`,
+    `Kiro permissions: toolsSettings ${found.join(", ")} ${found.length === 1 ? "is" : "are"} read only by Kiro CLI 2.x; Kiro IDE 1.0 and CLI V3 read permissions.rules instead, where ${found.length === 1 ? "it has" : "they have"} no equivalent. Express the restriction as canonical rules in .rulesync/permissions.json (for example a webfetch or bash deny) so both engines enforce it (a search deny becomes an fs_read deny).`,
   );
 }
 

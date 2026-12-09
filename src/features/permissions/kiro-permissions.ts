@@ -243,6 +243,7 @@ function buildKiroPermissionsFromRulesync({
         rules,
         allToolsRules: config.permission["*"],
         nextAllowedTools,
+        asksWrittenElsewhere,
         logger,
       });
       continue;
@@ -534,8 +535,10 @@ function applyKiroWebPermission({
   rules,
   allToolsRules,
   nextAllowedTools,
+  asksWrittenElsewhere,
   logger,
 }: {
+  asksWrittenElsewhere: boolean;
   category: "webfetch" | "websearch";
   rules: Record<string, PermissionAction>;
   allToolsRules: Record<string, PermissionAction> | undefined;
@@ -545,7 +548,9 @@ function applyKiroWebPermission({
   for (const [pattern, action] of Object.entries(rules)) {
     if (pattern !== "*") {
       logger?.warn(
-        `Kiro ${category} supports only wildcard (*) via allowedTools. Skipping ${action} rule: ${pattern}`,
+        asksWrittenElsewhere
+          ? `Kiro CLI 2.x ${category} supports only wildcard (*) via allowedTools, so the ${action} rule for ${pattern} is written to permissions.rules only.`
+          : `Kiro ${category} supports only wildcard (*) via allowedTools. Skipping ${action} rule: ${pattern}`,
       );
     }
   }
