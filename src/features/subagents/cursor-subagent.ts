@@ -101,9 +101,14 @@ export class CursorSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const cursorSection = rulesyncFrontmatter.cursor ?? {};
+    const cursorSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      logger,
+      toolTarget: "cursor",
+    });
 
     const cursorFrontmatter: CursorSubagentFrontmatter = {
       name: rulesyncFrontmatter.name,
