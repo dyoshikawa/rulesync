@@ -13,7 +13,6 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
-import { isPlainObject } from "../../utils/type-guards.js";
 import { RulesyncSubagent, type RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -123,20 +122,11 @@ export class FrontmatterMarkdownToolSubagent<
     string,
     unknown
   > {
-    const toolTarget = this.getToolTarget();
-    const section: unknown = rulesyncSubagent.getFrontmatter()[toolTarget];
-    if (section === undefined || section === null) {
-      return {};
-    }
-    if (!isPlainObject(section)) {
-      warnWithFallback(
-        logger,
-        `Subagent ${rulesyncSubagent.getRelativeFilePath()} has a "${toolTarget}" section that is ` +
-          `not a mapping; ignoring it for ${toolTarget}.`,
-      );
-      return {};
-    }
-    return section;
+    return this.getToolSectionForTarget({
+      rulesyncSubagent,
+      logger,
+      toolTarget: this.getToolTarget(),
+    });
   }
 
   /**

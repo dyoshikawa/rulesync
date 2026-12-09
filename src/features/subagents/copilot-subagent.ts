@@ -138,9 +138,14 @@ export class CopilotSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const copilotSection = rulesyncFrontmatter.copilot ?? {};
+    const copilotSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      logger,
+      toolTarget: "copilot",
+    });
 
     // Copilot custom-agent `tools` semantics: omitting the field grants the
     // agent access to all available tools (including `agent/runSubagent`),
