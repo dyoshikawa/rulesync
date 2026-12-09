@@ -1637,13 +1637,18 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       permissions: { kind: "deep-merge" },
     },
   },
-  // Kiro agent config: `allowedTools`/`toolsSettings` are recomputed from the
-  // existing file (existing tools and settings folded in) before being applied.
+  // Kiro agent config: `allowedTools`/`toolsSettings` (and, for `kiro-cli` /
+  // `kiro-ide`, the V3 `permissions` block) are recomputed from the existing
+  // file (existing tools, settings and unmanaged rules folded in) before being
+  // applied.
   ".kiro/agents/default.json": {
     format: "json",
     features: {
       hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["allowedTools", "toolsSettings"] },
+      permissions: {
+        kind: "replace-owned-keys",
+        ownedKeys: ["allowedTools", "toolsSettings", "permissions"],
+      },
     },
   },
   ".amp/settings.json": AMP_SETTINGS_DECLARATION,

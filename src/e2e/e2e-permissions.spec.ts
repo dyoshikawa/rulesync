@@ -364,8 +364,8 @@ describe("E2E: permissions", () => {
         ),
       );
 
-      // kiro-cli and kiro-ide reuse the same .kiro/agents/default.json format as
-      // the kiro alias.
+      // kiro-cli and kiro-ide write the universal (V2 + V3) agent config: the
+      // CLI 2.x fields plus the capability-based permissions.rules block.
       await runGenerate({ target, features: "permissions" });
 
       const content = JSON.parse(
@@ -374,6 +374,11 @@ describe("E2E: permissions", () => {
       expect(content.toolsSettings.shell.allowedCommands).toContain("git *");
       expect(content.toolsSettings.shell.deniedCommands).toContain("rm *");
       expect(content.toolsSettings.read.allowedPaths).toContain("src/**");
+      expect(content.permissions.rules).toEqual([
+        { capability: "shell", match: ["git *"], effect: "allow" },
+        { capability: "shell", match: ["rm *"], effect: "deny" },
+        { capability: "fs_read", match: ["src/**"], effect: "allow" },
+      ]);
     },
   );
 
@@ -1211,6 +1216,8 @@ web_search_request = true
     expect(content.toolsSettings.read.allowedPaths).toContain("src/**");
     expect(content.toolsSettings.write.allowedPaths).toContain("docs/**");
     expect(content.allowedTools).toContain("web_fetch");
+    // The deprecated alias stays on the CLI 2.x format.
+    expect(content.permissions).toBeUndefined();
   });
 
   it("should generate kilo permissions into kilo.jsonc", async () => {
