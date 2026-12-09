@@ -3129,12 +3129,17 @@ describe("OpencodeMcp", () => {
       expect(json.mcp).toEqual({});
     });
 
-    it("should drop the legacy full-prefix global spelling as a managed duplicate", async () => {
+    it("should replace the legacy global spellings as managed entries", async () => {
       await ensureDir(join(testDir, ".config", "opencode"));
       await writeFileContent(
         join(testDir, ".config", "opencode", "opencode.json"),
         JSON.stringify({
-          instructions: [".config/opencode/memories/old.md", "memories/stale.md", "docs/user.md"],
+          instructions: [
+            ".config/opencode/memories/old.md",
+            "memories/stale.md",
+            "~/.config/opencode/memories/gone.md",
+            "docs/user.md",
+          ],
         }),
       );
 
@@ -3146,10 +3151,10 @@ describe("OpencodeMcp", () => {
       if (opencodeMcp === null) throw new Error("expected a registrar result");
 
       const json = opencodeMcp.getJson() as Record<string, unknown>;
-      expect(json.instructions).toEqual(["docs/user.md", "memories/style.md"]);
+      expect(json.instructions).toEqual(["docs/user.md", "~/.config/opencode/memories/style.md"]);
     });
 
-    it("should register global instructions relative to the global config dir", async () => {
+    it("should register global instructions as home-rooted paths", async () => {
       const opencodeMcp = await OpencodeMcp.fromInstructions({
         outputRoot: testDir,
         instructions: [".config/opencode/memories/overview.md"],
@@ -3159,9 +3164,29 @@ describe("OpencodeMcp", () => {
 
       expect(opencodeMcp.getRelativeDirPath()).toBe(join(".config", "opencode"));
       const parsed = JSON.parse(opencodeMcp.getFileContent());
-      // Entries resolve relative to the config file's directory, so the
-      // `.config/opencode/` prefix is stripped.
-      expect(parsed.instructions).toEqual(["memories/overview.md"]);
+      // Inside a project OpenCode searches a relative entry from the workspace
+      // up to the project root, so a global rule must be spelled from home.
+      expect(parsed.instructions).toEqual(["~/.config/opencode/memories/overview.md"]);
+    });
+
+    it("should register OpenCode 1.x global instructions as home-rooted paths too", async () => {
+      await ensureDir(join(testDir, ".config", "opencode"));
+      await writeFileContent(
+        join(testDir, ".config", "opencode", "opencode.json"),
+        JSON.stringify({ instructions: ["memories/stale.md", "docs/user.md"] }),
+      );
+
+      const mcp = await Opencodev1Mcp.fromInstructions({
+        outputRoot: testDir,
+        instructions: [".config/opencode/memories/overview.md"],
+        global: true,
+      });
+      if (mcp === null) throw new Error("expected a registrar result");
+
+      expect((mcp.getJson() as Record<string, unknown>).instructions).toEqual([
+        "docs/user.md",
+        "~/.config/opencode/memories/overview.md",
+      ]);
     });
 
     it("should fall back to opencode.json when only that file exists", async () => {
