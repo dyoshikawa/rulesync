@@ -5,6 +5,7 @@ import {
   COMMANDS_FEATURE_SUBDIR,
   CURATED_COMMANDS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
+import { caseFoldIdentity } from "../../types/feature-processor.js";
 import { findFilesByGlobs, toPosixPath } from "../../utils/file.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
 import { RulesyncCommand } from "./rulesync-command.js";
@@ -47,20 +48,26 @@ async function copilotCommandSkillNameExists({
 }): Promise<boolean> {
   // Curated (`sources`) commands are read before local ones so a local
   // command of the same relative path shadows them, as in the commands feature.
-  const commandsByPath = new Map<string, { root: string; relativeDirPath: string }>();
+  // Keyed case-insensitively, as the commands feature merges roots.
+  const commandsByPath = new Map<
+    string,
+    { root: string; relativeDirPath: string; relativeFilePath: string }
+  >();
   for (const root of inputRoots) {
     for (const relativeDirPath of [CURATED_COMMANDS_FEATURE_SUBDIR, COMMANDS_FEATURE_SUBDIR]) {
       const commandsDirPath = join(root, relativeDirPath);
       for (const commandPath of await findFilesByGlobs("**/*.md", { cwd: commandsDirPath })) {
-        commandsByPath.set(toPosixPath(relative(commandsDirPath, commandPath)), {
+        const relativeFilePath = toPosixPath(relative(commandsDirPath, commandPath));
+        commandsByPath.set(caseFoldIdentity(relativeFilePath), {
           root,
           relativeDirPath,
+          relativeFilePath,
         });
       }
     }
   }
 
-  for (const [relativeFilePath, { root, relativeDirPath }] of commandsByPath) {
+  for (const { root, relativeDirPath, relativeFilePath } of commandsByPath.values()) {
     const spellings = [basename(relativeFilePath), relativeFilePath.split("/").join("-")];
     if (!spellings.some((spelling) => copilotCommandSkillName(spelling) === dirName)) {
       continue;

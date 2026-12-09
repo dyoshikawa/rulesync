@@ -104,6 +104,23 @@ describe("copilot-command-skill-ownership", () => {
       ).resolves.toBe(false);
     });
 
+    it("lets a later input root override a command whose path differs only in case", async () => {
+      await writeCommand("Review.md", ["copilot"]);
+      const overlayRoot = join(testDir, ".rulesync.local");
+      await writeFileContent(
+        join(overlayRoot, "commands", "review.md"),
+        '---\ntargets: ["claudecode"]\ndescription: A command\n---\nBody',
+      );
+      await expect(
+        isCopilotCommandSkillDir({
+          relativeDirPath: skillsDir,
+          dirName: "review",
+          inputRoots: [inputRoot, overlayRoot],
+          global: false,
+        }),
+      ).resolves.toBe(false);
+    });
+
     it("does not claim a directory for a command aimed at other tools", async () => {
       await writeCommand("review.md", ["claudecode"]);
       await expect(

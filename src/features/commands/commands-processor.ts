@@ -99,6 +99,22 @@ import { ZcodePluginCommand } from "./zcode-plugin-command.js";
 import { ZedCommand } from "./zed-command.js";
 import { ZoocodeCommand } from "./zoocode-command.js";
 
+/** The first command of a run that writes a given tool file (`skipOutputPathCollision`). */
+type OutputPathOrigin = {
+  originalPath: string;
+  flattenedPath: string;
+  curated: boolean;
+  index: number;
+};
+
+/** Whether a rulesync command was installed from `sources` (`commands/.curated/`). */
+function isCuratedRulesyncCommand(rulesyncCommand: RulesyncCommand): boolean {
+  return rulesyncCommand
+    .getRelativeDirPath()
+    .split(/[\\/]/)
+    .includes(basename(CURATED_COMMANDS_FEATURE_SUBDIR));
+}
+
 /**
  * Factory entry for each tool command class.
  * Stores the class reference and metadata for a tool.
@@ -223,10 +239,10 @@ type ToolCommandFactory = {
      * When true, two commands whose tool files land on the same output path
      * although their (flattened) source paths differ — a tool that normalizes
      * names further, like Copilot lowercasing skill names so `Deploy.md` and
-     * `deploy.md` both become `deploy/SKILL.md` — do not overwrite each other:
-     * the first processed command is kept and the later one is skipped with a
-     * warning. Local commands are processed before curated (`sources`) ones,
-     * so a fetched command never replaces a local one this way.
+     * `deploy.md` both become `deploy/SKILL.md` — do not overwrite each other
+     * silently: one is kept and the other is skipped with a warning. A local
+     * command beats a curated (`sources`) one and, between two of the same
+     * kind, the later one (a later input root) wins.
      */
     skipOutputPathCollision?: boolean;
     /**
@@ -1240,7 +1256,7 @@ export class CommandsProcessor extends FeatureProcessor {
       global: this.global,
     });
     const flattenedPathOrigins = new Map<string, string>();
-    const outputPathOrigins = new Map<string, { originalPath: string; flattenedPath: string }>();
+    const outputPathOrigins = new Map<string, OutputPathOrigin>();
 
     const toolCommands: ToolCommand[] = [];
     for (const rulesyncCommand of rulesyncCommands) {
@@ -1301,18 +1317,15 @@ export class CommandsProcessor extends FeatureProcessor {
         global: this.global,
         logger: this.logger,
       });
-      if (
-        this.isOutputPathTaken({
-          enabled: factory.meta.skipOutputPathCollision === true,
-          outputPathOrigins,
-          toolCommand,
-          originalPath: originalRelativePath,
-          flattenedPath: commandToConvert.getRelativeFilePath(),
-        })
-      ) {
-        continue;
-      }
-      toolCommands.push(toolCommand);
+      this.addToolCommand({
+        enabled: factory.meta.skipOutputPathCollision === true,
+        toolCommands,
+        outputPathOrigins,
+        toolCommand,
+        originalPath: originalRelativePath,
+        flattenedPath: commandToConvert.getRelativeFilePath(),
+        curated: isCuratedRulesyncCommand(rulesyncCommand),
+      });
     }
 
     const auxiliaryFiles = await factory.class.getAuxiliaryFiles?.({
@@ -1358,6 +1371,87 @@ export class CommandsProcessor extends FeatureProcessor {
   }
 
   /**
+   * Adds `toolCommand` to `toolCommands`, applying
+   * {@link resolveOutputPathCollision} when `enabled`.
+   */
+  private addToolCommand({
+    toolCommands,
+    ...params
+  }: Omit<Parameters<CommandsProcessor["resolveOutputPathCollision"]>[0], "index"> & {
+    toolCommands: ToolCommand[];
+  }): void {
+    const collision = this.resolveOutputPathCollision({ ...params, index: toolCommands.length });
+    if (collision === "skip") {
+      return;
+    }
+    if (typeof collision === "number") {
+      toolCommands[collision] = params.toolCommand;
+      return;
+    }
+    toolCommands.push(params.toolCommand);
+  }
+
+  /**
+   * See `skipOutputPathCollision`: what to do with `toolCommand` when an
+   * earlier command of this run (from a different flattened source path)
+   * already writes the same tool file. The higher-ranked command wins — a
+   * local command beats a curated (`sources`) one, and between two of the
+   * same kind the later one (a later input root) wins, as everywhere else.
+   * Returns `"skip"` to drop `toolCommand`, the index of the earlier tool
+   * command it replaces, or `"keep"` when there is no collision.
+   */
+  private resolveOutputPathCollision({
+    enabled,
+    outputPathOrigins,
+    toolCommand,
+    originalPath,
+    flattenedPath,
+    curated,
+    index,
+  }: {
+    enabled: boolean;
+    outputPathOrigins: Map<string, OutputPathOrigin>;
+    toolCommand: ToolCommand;
+    originalPath: string;
+    flattenedPath: string;
+    curated: boolean;
+    index: number;
+  }): "keep" | "skip" | number {
+    if (!enabled) {
+      return "keep";
+    }
+    const outputPath = toolCommand.getRelativePathFromCwd();
+    const earlier = outputPathOrigins.get(outputPath);
+    if (!earlier) {
+      outputPathOrigins.set(outputPath, { originalPath, flattenedPath, curated, index });
+      return "keep";
+    }
+    if (earlier.flattenedPath === flattenedPath) {
+      // Already reported by the flatten-collision check.
+      return "keep";
+    }
+    const replacesEarlier = !curated || earlier.curated;
+    const [kept, skipped] = replacesEarlier
+      ? [originalPath, earlier.originalPath]
+      : [earlier.originalPath, originalPath];
+    this.logger.warn(
+      `Skipping command ${quoteForLog(skipped)} for '${this.toolTarget}': ` +
+        `${quoteForLog(kept)} is written to the same ${quoteForLog(outputPath)} and takes ` +
+        `precedence; rename one of them to keep both.`,
+    );
+    if (!replacesEarlier) {
+      return "skip";
+    }
+    outputPathOrigins.set(outputPath, {
+      originalPath,
+      flattenedPath,
+      curated,
+      index: earlier.index,
+    });
+    return earlier.index;
+  }
+
+  /**
    * Load rulesync command files from a single source-tree's `commands/` (and
    * `commands/.curated/`) subtree. `sourceTree` is the source tree itself
    * (e.g. `/repo/.rulesync` or `/repo/.rulesync.local`).
@@ -1366,46 +1460,6 @@ export class CommandsProcessor extends FeatureProcessor {
    * declared sources. A local command of the same name takes precedence, as
    * for rules and skills.
    */
-  /**
-   * See `skipOutputPathCollision`: whether an earlier command of this run
-   * (from a different flattened source path) already writes the tool file
-   * `toolCommand` would write. Records the first writer of each path; a later
-   * one is reported and must be skipped.
-   */
-  private isOutputPathTaken({
-    enabled,
-    outputPathOrigins,
-    toolCommand,
-    originalPath,
-    flattenedPath,
-  }: {
-    enabled: boolean;
-    outputPathOrigins: Map<string, { originalPath: string; flattenedPath: string }>;
-    toolCommand: ToolCommand;
-    originalPath: string;
-    flattenedPath: string;
-  }): boolean {
-    if (!enabled) {
-      return false;
-    }
-    const outputPath = toolCommand.getRelativePathFromCwd();
-    const firstOutput = outputPathOrigins.get(outputPath);
-    if (!firstOutput) {
-      outputPathOrigins.set(outputPath, { originalPath, flattenedPath });
-      return false;
-    }
-    if (firstOutput.flattenedPath === flattenedPath) {
-      // Already reported by the flatten-collision check.
-      return false;
-    }
-    this.logger.warn(
-      `Skipping command ${quoteForLog(originalPath)} for '${this.toolTarget}': ` +
-        `${quoteForLog(firstOutput.originalPath)} is already written to the same ` +
-        `${quoteForLog(outputPath)}; rename one of them to keep both.`,
-    );
-    return true;
-  }
-
   private async loadRulesyncFilesForRoot(sourceTree: string): Promise<RulesyncCommand[]> {
     const treeParent = dirname(sourceTree);
     const treeName = basename(sourceTree);

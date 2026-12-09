@@ -330,31 +330,56 @@ Body content`;
   });
 
   describe("output path collisions", () => {
-    it("keeps the first command when two names normalize to the same skill", async () => {
-      const logger = createMockLogger();
-      const processor = new CommandsProcessor({
-        logger,
+    const makeCommand = (relativeFilePath: string, body: string, relativeDirPath: string) =>
+      new RulesyncCommand({
         outputRoot: testDir,
-        toolTarget: "copilot",
+        relativeDirPath,
+        relativeFilePath,
+        frontmatter: { targets: ["copilot"], description: body },
+        body,
       });
-      const makeCommand = (relativeFilePath: string, body: string) =>
-        new RulesyncCommand({
+    const local = RULESYNC_COMMANDS_RELATIVE_DIR_PATH;
+    const curated = join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, ".curated");
+
+    it.each([
+      [
+        "a local command over an earlier curated one",
+        ["Deploy.md", "fetched", curated],
+        ["deploy.md", "local", local],
+        "local",
+      ],
+      [
+        "a local command over a later curated one",
+        ["deploy.md", "local", local],
+        ["Deploy.md", "fetched", curated],
+        "local",
+      ],
+      [
+        "the later of two local commands",
+        ["Deploy.md", "base", local],
+        ["deploy.md", "overlay", local],
+        "overlay",
+      ],
+    ] as const)(
+      "keeps %s when two names normalize to the same skill",
+      async (_label, first, second, kept) => {
+        const logger = createMockLogger();
+        const processor = new CommandsProcessor({
+          logger,
           outputRoot: testDir,
-          relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
-          relativeFilePath,
-          frontmatter: { targets: ["copilot"], description: body },
-          body,
+          toolTarget: "copilot",
         });
 
-      const toolFiles = await processor.convertRulesyncFilesToToolFiles([
-        makeCommand("deploy.md", "local"),
-        makeCommand("Deploy.md", "fetched"),
-      ]);
+        const toolFiles = await processor.convertRulesyncFilesToToolFiles([
+          makeCommand(first[0], first[1], first[2]),
+          makeCommand(second[0], second[1], second[2]),
+        ]);
 
-      expect(toolFiles).toHaveLength(1);
-      expect(toolFiles[0]?.getFileContent()).toContain("local");
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("already written"));
-    });
+        expect(toolFiles).toHaveLength(1);
+        expect(toolFiles[0]?.getFileContent()).toContain(`description: ${kept}`);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("takes precedence"));
+      },
+    );
   });
 
   describe("getWriteBlockReason", () => {
