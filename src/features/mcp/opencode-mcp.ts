@@ -665,6 +665,15 @@ export class OpencodeMcp extends ToolMcp {
    */
   protected static readonly extraPassthroughServerFields: readonly string[] = [];
 
+  /**
+   * Extra global `instructions` prefixes rulesync owns because earlier releases
+   * wrote them: OpenCode entries were once spelled relative to the global
+   * config directory (`memories/<rule>.md`), which OpenCode never resolves
+   * inside a project. Forks that never wrote that spelling override this so a
+   * user's own `memories/...` entry is left alone.
+   */
+  protected static readonly legacyGlobalInstructionPrefixes: readonly string[] = ["memories/"];
+
   private readonly json: OpencodeConfig;
 
   /**
@@ -1059,17 +1068,15 @@ export class OpencodeMcp extends ToolMcp {
 
     // rulesync owns the entries that point under its managed rules directory:
     // that subset is rebuilt from the current generate, so an entry registered
-    // for a since-deleted rule does not accumulate forever (and a legacy
-    // full-prefix global spelling cannot coexist as a duplicate). Entries
-    // outside the managed directory are the user's and pass through verbatim.
-    // At global scope the legacy spellings (relative to the config dir, from
-    // releases that stripped the prefix, and the full home-relative prefix)
-    // are owned too, so they are replaced instead of left as dead entries.
+    // for a since-deleted rule does not accumulate forever. At global scope the
+    // spellings earlier releases wrote are owned too, so they are replaced
+    // instead of left as dead or duplicate entries. Entries outside the
+    // managed directory are the user's and pass through verbatim.
     const managedPrefixes = global
       ? [
           this.toGlobalInstructionEntry({ path: `${configDirPrefix}memories/` }),
           `${configDirPrefix}memories/`,
-          "memories/",
+          ...this.legacyGlobalInstructionPrefixes,
         ]
       : [`${toPosixPath(this.layout.dir)}/memories/`];
     const preservedInstructions = existingInstructions.filter((entry) => {

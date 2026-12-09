@@ -3169,6 +3169,26 @@ describe("OpencodeMcp", () => {
       expect(parsed.instructions).toEqual(["~/.config/opencode/memories/overview.md"]);
     });
 
+    it("should register OpenCode 1.x global instructions as home-rooted paths too", async () => {
+      await ensureDir(join(testDir, ".config", "opencode"));
+      await writeFileContent(
+        join(testDir, ".config", "opencode", "opencode.json"),
+        JSON.stringify({ instructions: ["memories/stale.md", "docs/user.md"] }),
+      );
+
+      const mcp = await Opencodev1Mcp.fromInstructions({
+        outputRoot: testDir,
+        instructions: [".config/opencode/memories/overview.md"],
+        global: true,
+      });
+      if (mcp === null) throw new Error("expected a registrar result");
+
+      expect((mcp.getJson() as Record<string, unknown>).instructions).toEqual([
+        "docs/user.md",
+        "~/.config/opencode/memories/overview.md",
+      ]);
+    });
+
     it("should fall back to opencode.json when only that file exists", async () => {
       await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ mcp: {} }, null, 2));
 

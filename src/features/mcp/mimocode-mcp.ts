@@ -29,4 +29,11 @@ export class MimocodeMcp extends OpencodeMcp {
     "sampling",
     "alwaysDirectTools",
   ];
+
+  /**
+   * MiMo Code entries were always written `~/`-rooted, so a global
+   * `memories/...` entry is the user's (resolved against the project) and is
+   * not owned by rulesync.
+   */
+  protected static override readonly legacyGlobalInstructionPrefixes: readonly string[] = [];
 }
