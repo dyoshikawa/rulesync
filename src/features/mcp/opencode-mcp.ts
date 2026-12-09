@@ -1021,15 +1021,14 @@ export class OpencodeMcp extends ToolMcp {
     const basePaths = this.getSettablePaths({ global });
     const jsonDir = join(outputRoot, basePaths.relativeDirPath);
 
-    // Instruction entries resolve relative to the config file's directory. At
-    // project scope both live at the project root, so paths pass through; at
-    // global scope the rules land under the same `.config/opencode/` dir the
-    // config lives in, so that prefix is stripped.
+    // At project scope a relative entry is searched from the workspace up to
+    // the project root, where the rules live, so paths pass through. At global
+    // scope a relative entry would also be searched inside the current project
+    // (it resolves against the global config dir only outside any project), so
+    // global rules are written home-rooted (`~/.config/opencode/...`).
     const configDirPrefix = `${toPosixPath(basePaths.relativeDirPath).replace(/\/+$/, "")}/`;
     const normalizedInstructions = instructions.map((path) =>
-      global && path.startsWith(configDirPrefix)
-        ? this.toGlobalInstructionEntry({ path, configDirPrefix })
-        : path,
+      global && path.startsWith(configDirPrefix) ? this.toGlobalInstructionEntry({ path }) : path,
     );
 
     let fileContent: string | null = null;
@@ -1063,13 +1062,14 @@ export class OpencodeMcp extends ToolMcp {
     // for a since-deleted rule does not accumulate forever (and a legacy
     // full-prefix global spelling cannot coexist as a duplicate). Entries
     // outside the managed directory are the user's and pass through verbatim.
+    // At global scope the legacy spellings (relative to the config dir, from
+    // releases that stripped the prefix, and the full home-relative prefix)
+    // are owned too, so they are replaced instead of left as dead entries.
     const managedPrefixes = global
       ? [
-          this.toGlobalInstructionEntry({
-            path: `${configDirPrefix}memories/`,
-            configDirPrefix,
-          }),
+          this.toGlobalInstructionEntry({ path: `${configDirPrefix}memories/` }),
           `${configDirPrefix}memories/`,
+          "memories/",
         ]
       : [`${toPosixPath(this.layout.dir)}/memories/`];
     const preservedInstructions = existingInstructions.filter((entry) => {
@@ -1100,17 +1100,17 @@ export class OpencodeMcp extends ToolMcp {
 
   /**
    * Spells a global rule path (relative to the home directory, under the
-   * global config directory) as an `instructions` entry. OpenCode resolves the
-   * entry relative to the global config directory, so the prefix is stripped.
+   * global config directory) as an `instructions` entry. OpenCode searches a
+   * relative entry from the workspace up to the project root whenever it runs
+   * inside a project (it falls back to the global config directory only
+   * outside one), so the entry is written `~/`-rooted, which OpenCode expands
+   * to the home directory in both generations.
+   *
+   * @see https://opencode.ai/docs/rules/
+   * @see https://github.com/anomalyco/opencode/blob/dev/packages/core/src/config/plugin/instruction.ts
    */
-  protected static toGlobalInstructionEntry({
-    path,
-    configDirPrefix,
-  }: {
-    path: string;
-    configDirPrefix: string;
-  }): string {
-    return path.slice(configDirPrefix.length);
+  protected static toGlobalInstructionEntry({ path }: { path: string }): string {
+    return `~/${path}`;
   }
 
   toRulesyncMcp(): RulesyncMcp {
