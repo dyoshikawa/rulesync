@@ -99,6 +99,22 @@ import { ZcodePluginCommand } from "./zcode-plugin-command.js";
 import { ZedCommand } from "./zed-command.js";
 import { ZoocodeCommand } from "./zoocode-command.js";
 
+/** The first command of a run that writes a given tool file (`skipOutputPathCollision`). */
+type OutputPathOrigin = {
+  originalPath: string;
+  flattenedPath: string;
+  curated: boolean;
+  index: number;
+};
+
+/** Whether a rulesync command was installed from `sources` (`commands/.curated/`). */
+function isCuratedRulesyncCommand(rulesyncCommand: RulesyncCommand): boolean {
+  return rulesyncCommand
+    .getRelativeDirPath()
+    .split(/[\\/]/)
+    .includes(basename(CURATED_COMMANDS_FEATURE_SUBDIR));
+}
+
 /**
  * Factory entry for each tool command class.
  * Stores the class reference and metadata for a tool.
@@ -219,6 +235,16 @@ type ToolCommandFactory = {
      */
     committedOutput?: boolean;
     failOnFlattenCollision?: boolean;
+    /**
+     * When true, two commands whose tool files land on the same output path
+     * although their (flattened) source paths differ — a tool that normalizes
+     * names further, like Copilot lowercasing skill names so `Deploy.md` and
+     * `deploy.md` both become `deploy/SKILL.md` — do not overwrite each other
+     * silently: one is kept and the other is skipped with a warning. A local
+     * command beats a curated (`sources`) one and, between two of the same
+     * kind, the later one (a later input root) wins.
+     */
+    skipOutputPathCollision?: boolean;
     /**
      * When true, a command from `loadAdditionalImportFiles` is treated as a
      * duplicate of an already-loaded one whose *basename* matches, not just its
@@ -472,7 +498,13 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     {
       class: CopilotCommand,
       meta: {
+        // Prompt files run only in VS Code's deprecated Local harness (removed
+        // by February 2027), so commands are emitted as skills
+        // (`.github/skills/<name>/SKILL.md`, invoked as `/<name>`). The
+        // settable path stays the legacy prompts directory, so import and the
+        // `--delete` sweep still read previously generated prompt files.
         extension: "prompt.md",
+        skipOutputPathCollision: true,
         supportsProject: true,
         supportsGlobal: false,
         isSimulated: false,
@@ -1224,6 +1256,7 @@ export class CommandsProcessor extends FeatureProcessor {
       global: this.global,
     });
     const flattenedPathOrigins = new Map<string, string>();
+    const outputPathOrigins = new Map<string, OutputPathOrigin>();
 
     const toolCommands: ToolCommand[] = [];
     for (const rulesyncCommand of rulesyncCommands) {
@@ -1278,14 +1311,21 @@ export class CommandsProcessor extends FeatureProcessor {
           flattenedPathOrigins.set(flattenedPath, originalRelativePath);
         }
       }
-      toolCommands.push(
-        factory.class.fromRulesyncCommand({
-          outputRoot: this.outputRoot,
-          rulesyncCommand: commandToConvert,
-          global: this.global,
-          logger: this.logger,
-        }),
-      );
+      const toolCommand = factory.class.fromRulesyncCommand({
+        outputRoot: this.outputRoot,
+        rulesyncCommand: commandToConvert,
+        global: this.global,
+        logger: this.logger,
+      });
+      this.addToolCommand({
+        enabled: factory.meta.skipOutputPathCollision === true,
+        toolCommands,
+        outputPathOrigins,
+        toolCommand,
+        originalPath: originalRelativePath,
+        flattenedPath: commandToConvert.getRelativeFilePath(),
+        curated: isCuratedRulesyncCommand(rulesyncCommand),
+      });
     }
 
     const auxiliaryFiles = await factory.class.getAuxiliaryFiles?.({
@@ -1328,6 +1368,87 @@ export class CommandsProcessor extends FeatureProcessor {
     const rel = relative(basePath, fullPath);
     checkPathTraversal({ relativePath: rel, intendedRootDir: basePath });
     return rel;
+  }
+
+  /**
+   * Adds `toolCommand` to `toolCommands`, applying
+   * {@link resolveOutputPathCollision} when `enabled`.
+   */
+  private addToolCommand({
+    toolCommands,
+    ...params
+  }: Omit<Parameters<CommandsProcessor["resolveOutputPathCollision"]>[0], "index"> & {
+    toolCommands: ToolCommand[];
+  }): void {
+    const collision = this.resolveOutputPathCollision({ ...params, index: toolCommands.length });
+    if (collision === "skip") {
+      return;
+    }
+    if (typeof collision === "number") {
+      toolCommands[collision] = params.toolCommand;
+      return;
+    }
+    toolCommands.push(params.toolCommand);
+  }
+
+  /**
+   * See `skipOutputPathCollision`: what to do with `toolCommand` when an
+   * earlier command of this run (from a different flattened source path)
+   * already writes the same tool file. The higher-ranked command wins — a
+   * local command beats a curated (`sources`) one, and between two of the
+   * same kind the later one (a later input root) wins, as everywhere else.
+   * Returns `"skip"` to drop `toolCommand`, the index of the earlier tool
+   * command it replaces, or `"keep"` when there is no collision.
+   */
+  private resolveOutputPathCollision({
+    enabled,
+    outputPathOrigins,
+    toolCommand,
+    originalPath,
+    flattenedPath,
+    curated,
+    index,
+  }: {
+    enabled: boolean;
+    outputPathOrigins: Map<string, OutputPathOrigin>;
+    toolCommand: ToolCommand;
+    originalPath: string;
+    flattenedPath: string;
+    curated: boolean;
+    index: number;
+  }): "keep" | "skip" | number {
+    if (!enabled) {
+      return "keep";
+    }
+    const outputPath = toolCommand.getRelativePathFromCwd();
+    const earlier = outputPathOrigins.get(outputPath);
+    if (!earlier) {
+      outputPathOrigins.set(outputPath, { originalPath, flattenedPath, curated, index });
+      return "keep";
+    }
+    if (earlier.flattenedPath === flattenedPath) {
+      // Already reported by the flatten-collision check.
+      return "keep";
+    }
+    const replacesEarlier = !curated || earlier.curated;
+    const [kept, skipped] = replacesEarlier
+      ? [originalPath, earlier.originalPath]
+      : [earlier.originalPath, originalPath];
+    this.logger.warn(
+      `Skipping command ${quoteForLog(skipped)} for '${this.toolTarget}': ` +
+        `${quoteForLog(kept)} is written to the same ${quoteForLog(outputPath)} and takes ` +
+        `precedence; rename one of them to keep both.`,
+    );
+    if (!replacesEarlier) {
+      return "skip";
+    }
+    outputPathOrigins.set(outputPath, {
+      originalPath,
+      flattenedPath,
+      curated,
+      index: earlier.index,
+    });
+    return earlier.index;
   }
 
   /**
