@@ -51,7 +51,7 @@ type KiroCapability = "shell" | "fs_read" | "fs_write" | "web_fetch" | "web_sear
 
 const MANAGED_CAPABILITIES = new Set<string>(Object.keys(KIRO_CAPABILITY_TO_CANONICAL));
 
-export type KiroCapabilityRule = {
+type KiroCapabilityRule = {
   capability: KiroCapability;
   match?: string[];
   effect: PermissionAction;
@@ -348,7 +348,7 @@ export class KiroCapabilityPermissions extends ToolPermissions {
  * rules deny > ask > allow). Rules rulesync cannot read back (unmapped
  * capabilities, `exclude` lists, effects such as `evaluate`) are skipped.
  */
-export function foldKiroCapabilityRules({
+function foldKiroCapabilityRules({
   rules,
   permission,
 }: {
@@ -385,7 +385,7 @@ export function foldKiroCapabilityRules({
  * `agent-config` is the `permissions` block of the project agent config, written
  * next to the V2 fields, whose writer already reports unsupported categories.
  */
-export function buildKiroCapabilityRules({
+function buildKiroCapabilityRules({
   config,
   logger,
   destination = "permissions-yaml",
