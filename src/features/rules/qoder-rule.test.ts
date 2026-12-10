@@ -221,6 +221,48 @@ describe("QoderRule", () => {
     expect(rule.isRoot()).toBe(false);
   });
 
+  describe("match-everything globs next to other globs", () => {
+    it("should make a rule always_on when a universal glob sits next to specific globs", () => {
+      for (const frontmatter of [
+        { globs: ["**/*", "src/*.ts"] },
+        { globs: ["src/*.ts"], qoder: { glob: ["src/*.ts", "**/*"] } },
+      ]) {
+        const rule = QoderRule.fromRulesyncRule({
+          outputRoot: testDir,
+          rulesyncRule: makeRulesyncRule(frontmatter),
+        });
+        expect(rule.getFrontmatter().trigger).toBe("always_on");
+        expect(rule.getFrontmatter().glob).toBeUndefined();
+      }
+    });
+
+    it("should say why a qoder.trigger glob rule with a universal glob is written as always_on", () => {
+      const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const rule = QoderRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRulesyncRule({
+          globs: ["**/*", "src/*.ts"],
+          qoder: { trigger: "glob" },
+        }),
+      });
+      expect(rule.getFrontmatter().trigger).toBe("always_on");
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("its globs include a match-everything glob"),
+      );
+    });
+
+    it("should keep the universal glob next to a negation", () => {
+      const rule = QoderRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRulesyncRule({ globs: ["**/*", "!dist/**"] }),
+      });
+      expect(rule.getFrontmatter()).toMatchObject({
+        trigger: "glob",
+        glob: ["**/*", "!dist/**"],
+      });
+    });
+  });
+
   describe("subproject rules", () => {
     it("should write a directory-scoped rule to that directory's .qoder/rules", () => {
       const rule = QoderRule.fromRulesyncRule({
@@ -279,6 +321,84 @@ describe("QoderRule", () => {
       });
       expect(rule.getFrontmatter().trigger).toBe("always_on");
       expect(rule.getFrontmatter().glob).toBeUndefined();
+    });
+
+    it("should turn a bare subproject directory glob into always_on without a warning", () => {
+      const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      for (const glob of ["packages/app", "packages/app/", "./packages/app"]) {
+        const rule = QoderRule.fromRulesyncRule({
+          outputRoot: testDir,
+          rulesyncRule: makeRulesyncRule({
+            globs: [glob],
+            agentsmd: { subprojectPath: "packages/app" },
+          }),
+        });
+        expect(rule.getFrontmatter().trigger).toBe("always_on");
+        expect(rule.getFrontmatter().glob).toBeUndefined();
+      }
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("should make a rule always_on when a bare subproject directory sits next to specific globs", () => {
+      const rule = QoderRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRulesyncRule({
+          globs: ["packages/app", "packages/app/src/*.ts"],
+          agentsmd: { subprojectPath: "packages/app" },
+        }),
+      });
+      expect(rule.getFrontmatter().trigger).toBe("always_on");
+      expect(rule.getFrontmatter().glob).toBeUndefined();
+    });
+
+    it("should still warn about a negated bare subproject directory glob", () => {
+      const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const rule = QoderRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRulesyncRule({
+          globs: ["packages/app/src/**", "!packages/app"],
+          agentsmd: { subprojectPath: "packages/app" },
+        }),
+      });
+      expect(rule.getFrontmatter().glob).toEqual(["src/**", "!packages/app"]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('"!packages/app"'));
+    });
+
+    it("should prefix negated, ./ and / globs on import", async () => {
+      await writeFileContent(
+        join(testDir, "packages", "app", ".qoder", "rules", "neg.md"),
+        "---\ntrigger: glob\nglob: src/**,!./src/gen/*.ts,/lib/*.ts\n---\nBody\n",
+      );
+      const rule = await QoderRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join("packages", "app", ".qoder", "rules"),
+        relativeFilePath: "neg.md",
+      });
+      expect(rule.toRulesyncRule().getFrontmatter().globs).toEqual([
+        "packages/app/src/**",
+        "!packages/app/src/gen/*.ts",
+        "packages/app/lib/*.ts",
+      ]);
+    });
+
+    it("should keep ../ segments of a nested glob on import instead of resolving them", async () => {
+      await writeFileContent(
+        join(testDir, "packages", "app", ".qoder", "rules", "shared.md"),
+        "---\ntrigger: glob\nglob: ../shared/**/*.ts,./src/*.ts\n---\nBody\n",
+      );
+      const rule = await QoderRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join("packages", "app", ".qoder", "rules"),
+        relativeFilePath: "shared.md",
+      });
+      const rulesyncRule = rule.toRulesyncRule();
+      expect(rulesyncRule.getFrontmatter().globs).toEqual([
+        "packages/app/../shared/**/*.ts",
+        "packages/app/src/*.ts",
+      ]);
+
+      const regenerated = QoderRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+      expect(regenerated.getFrontmatter().glob).toEqual(["../shared/**/*.ts", "src/*.ts"]);
     });
 
     it("should warn about a glob outside the subproject and keep qoder.glob verbatim", () => {

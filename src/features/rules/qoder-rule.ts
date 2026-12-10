@@ -1,4 +1,4 @@
-import { join, posix } from "node:path";
+import { join } from "node:path";
 
 import { z } from "zod/mini";
 
@@ -137,7 +137,26 @@ function toSubprojectRelativeGlob({
   return `${negated ? "!" : ""}${pattern.slice(prefix.length)}`;
 }
 
-/** The inverse of {@link toSubprojectRelativeGlob}, used on import. */
+/**
+ * Whether `glob` names the subproject directory itself (`<subprojectPath>`,
+ * `./<subprojectPath>/`, ...). On a rule in `<subprojectPath>/.qoder/rules/`
+ * that covers the whole subproject, so it means "always on" there.
+ */
+function isSubprojectDirectoryGlob({
+  glob,
+  subprojectPath,
+}: {
+  glob: string;
+  subprojectPath: string;
+}): boolean {
+  return glob.replace(/^(\.\/)+/, "").replace(/\/+$/, "") === subprojectPath;
+}
+
+/**
+ * The inverse of {@link toSubprojectRelativeGlob}, used on import. The glob is
+ * prefixed as written, not normalized: `posix.join` would resolve a `../`
+ * segment and change what the glob matches.
+ */
 function toProjectRelativeGlob({
   glob,
   subprojectPath,
@@ -146,8 +165,8 @@ function toProjectRelativeGlob({
   subprojectPath: string;
 }): string {
   const negated = glob.startsWith("!");
-  const pattern = negated ? glob.slice(1) : glob;
-  return `${negated ? "!" : ""}${posix.join(subprojectPath, pattern)}`;
+  const pattern = (negated ? glob.slice(1) : glob).replace(/^(\.\/|\/)+/, "");
+  return `${negated ? "!" : ""}${subprojectPath}/${pattern}`;
 }
 
 function normalizeGlobList(value: string | string[] | undefined): string[] {
@@ -601,7 +620,13 @@ export class QoderRule extends ToolRule {
             subprojectPath,
             relativeFilePath,
           });
-    const specificGlobs = sourceGlobs.filter((glob) => !UNIVERSAL_GLOBS.has(glob));
+    // A universal glob next to specific ones still matches every file, so the
+    // rule is always on. A negation narrows it, which only a glob list can
+    // express, so the list is then kept whole, universal glob included.
+    const coversEverything =
+      sourceGlobs.some((glob) => UNIVERSAL_GLOBS.has(glob)) &&
+      !sourceGlobs.some((glob) => glob.startsWith("!"));
+    const specificGlobs = coversEverything ? [] : sourceGlobs;
     let trigger = storedTrigger ?? (specificGlobs.length > 0 ? "glob" : "always_on");
     const description = section.description ?? rulesyncFrontmatter.description;
 
@@ -610,7 +635,9 @@ export class QoderRule extends ToolRule {
     if (trigger === "glob" && specificGlobs.length === 0) {
       warnWithFallback(
         undefined,
-        `Rule ${relativeFilePath} sets qoder.trigger "glob" without specific globs, which Qoder would never apply. Writing it as "always_on" instead; add specific globs (or qoder.glob) to scope it.`,
+        coversEverything
+          ? `Rule ${relativeFilePath} sets qoder.trigger "glob", but its globs include a match-everything glob, so the rule applies to every file. Writing it as "always_on" instead; remove the match-everything glob to scope it.`
+          : `Rule ${relativeFilePath} sets qoder.trigger "glob" without specific globs, which Qoder would never apply. Writing it as "always_on" instead; add specific globs (or qoder.glob) to scope it.`,
       );
       trigger = "always_on";
     }
@@ -651,6 +678,9 @@ export class QoderRule extends ToolRule {
     const rebased = globs.map((glob) => {
       if (UNIVERSAL_GLOBS.has(glob)) {
         return glob;
+      }
+      if (isSubprojectDirectoryGlob({ glob, subprojectPath })) {
+        return "**/*";
       }
       const relative = toSubprojectRelativeGlob({ glob, subprojectPath });
       if (relative === undefined) {
