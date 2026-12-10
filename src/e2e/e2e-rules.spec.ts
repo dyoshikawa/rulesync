@@ -892,6 +892,99 @@ Start with actionable findings, ordered by severity.
     expect(importedStyle).toContain("Start with actionable findings, ordered by severity.");
   });
 
+  it("should write claudecode.channel rules to .claude/loop.md and .claude/output-styles/ and round-trip", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["claudecode"]
+description: "Root rule"
+globs: ["**/*"]
+---
+
+# Claude Code Root Rule
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "loop-ci.md"),
+      `---
+targets: ["claudecode"]
+claudecode:
+  channel: loop
+---
+
+Check the CI status first.
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "loop-issues.md"),
+      `---
+targets: ["claudecode"]
+claudecode:
+  channel: loop
+---
+
+Then triage new issues.
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "reviewer.md"),
+      `---
+targets: ["claudecode"]
+description: "Put findings before the summary"
+claudecode:
+  channel: output-style
+  name: "Reviewer"
+  keep-coding-instructions: true
+---
+
+Start with actionable findings, ordered by severity.
+`,
+    );
+
+    await runGenerate({ target: "claudecode", features: "rules" });
+
+    // Neither surface is a `.claude/rules/` memory rule.
+    expect(await fileExists(join(testDir, ".claude", "rules", "reviewer.md"))).toBe(false);
+    expect(await fileExists(join(testDir, ".claude", "rules", "loop-ci.md"))).toBe(false);
+
+    // The loop rules concatenate into the one plain-Markdown loop.md.
+    const loopContent = await readFileContent(join(testDir, ".claude", "loop.md"));
+    expect(loopContent.trim()).toBe("Check the CI status first.\n\nThen triage new issues.");
+
+    const styleContent = await readFileContent(
+      join(testDir, ".claude", "output-styles", "reviewer.md"),
+    );
+    expect(styleContent).toContain("name: Reviewer");
+    expect(styleContent).toContain("description: Put findings before the summary");
+    expect(styleContent).toContain("keep-coding-instructions: true");
+    expect(styleContent).toContain("Start with actionable findings, ordered by severity.");
+
+    // `--delete` leaves both alone: they share paths with hand-written files.
+    await runGenerate({ target: "claudecode", features: "rules", deleteFiles: true });
+    expect(await fileExists(join(testDir, ".claude", "loop.md"))).toBe(true);
+    expect(await fileExists(join(testDir, ".claude", "output-styles", "reviewer.md"))).toBe(true);
+
+    await runImport({ target: "claudecode", features: "rules" });
+
+    const importedLoop = await readFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "loop.md"),
+    );
+    expect(importedLoop).toContain("channel: loop");
+    expect(importedLoop).toContain("Check the CI status first.");
+    expect(importedLoop).toContain("Then triage new issues.");
+
+    const importedStyle = await readFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "reviewer.md"),
+    );
+    expect(importedStyle).toContain("channel: output-style");
+    expect(importedStyle).toContain("name: Reviewer");
+    expect(importedStyle).toContain("keep-coding-instructions: true");
+    expect(importedStyle).toContain("Start with actionable findings, ordered by severity.");
+  });
+
   it("should nest a rule under the directory derived from its globs when deriveSubprojectPathFromGlobs is on", async () => {
     const testDir = getTestDir();
 

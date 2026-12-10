@@ -59,6 +59,21 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // Glob patterns for conditional rules (takes precedence over globs)
       // @example ["src/**/*.ts", "tests/**/*.test.ts"]
       paths: z.optional(z.array(z.string())),
+      // Route this non-root rule to a Claude Code surface of its own instead
+      // of `.claude/rules/`, at project and global scope alike: `loop` →
+      // `.claude/loop.md` (the default prompt of a bare `/loop`; several
+      // opted-in rules concatenate), `output-style` → a custom output style,
+      // `.claude/output-styles/<rule file name>.md`.
+      // @see https://code.claude.com/docs/en/scheduled-tasks#customize-the-default-prompt-with-loop-md
+      // @see https://code.claude.com/docs/en/output-styles
+      channel: z.optional(z.enum(["loop", "output-style"])),
+      // The output style's `name` frontmatter. Only read with
+      // `channel: output-style`; Claude Code defaults it to the file name.
+      name: z.optional(z.string().check(z.trim(), z.minLength(1))),
+      // The output style's `keep-coding-instructions` frontmatter: `true`
+      // keeps Claude Code's built-in software-engineering instructions
+      // alongside the style. Only read with `channel: output-style`.
+      "keep-coding-instructions": z.optional(z.boolean()),
     }),
   ),
   codebuddy: z.optional(

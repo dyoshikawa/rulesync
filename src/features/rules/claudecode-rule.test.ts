@@ -609,4 +609,226 @@ Rules for TypeScript files.`;
       expect(claudecodeRule.getFileContent()).toContain("src/**/*.{ts,tsx}");
     });
   });
+
+  describe("channels (loop.md and output styles)", () => {
+    const makeRule = ({
+      relativeFilePath,
+      frontmatter,
+      body,
+    }: {
+      relativeFilePath: string;
+      frontmatter: ConstructorParameters<typeof RulesyncRule>[0]["frontmatter"];
+      body: string;
+    }) =>
+      new RulesyncRule({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath,
+        frontmatter,
+        body,
+      });
+
+    it("lists loop.md and the output-styles directory as import-only extra files", () => {
+      for (const global of [false, true]) {
+        expect(ClaudecodeRule.getExtraFixedFiles({ global })).toEqual([
+          { relativeDirPath: ".claude", relativeFilePath: "loop.md", importOnly: true },
+          {
+            relativeDirPath: join(".claude", "output-styles"),
+            relativeFilePath: "*.md",
+            importOnly: true,
+          },
+        ]);
+      }
+    });
+
+    it.each([false, true])(
+      "writes a loop rule body to .claude/loop.md without frontmatter (global: %s)",
+      (global) => {
+        const rule = ClaudecodeRule.fromRulesyncRule({
+          outputRoot: testDir,
+          global,
+          rulesyncRule: makeRule({
+            relativeFilePath: "maintenance.md",
+            frontmatter: {
+              targets: ["claudecode"],
+              globs: ["src/**"],
+              claudecode: { channel: "loop" },
+            },
+            body: "Check CI.",
+          }),
+        });
+        expect(rule.getRelativeDirPath()).toBe(".claude");
+        expect(rule.getRelativeFilePath()).toBe("loop.md");
+        expect(rule.getFileContent()).toBe("Check CI.");
+        expect(rule.isRoot()).toBe(false);
+        expect(rule.isExcludedFromRootReferences()).toBe(true);
+      },
+    );
+
+    it("ignores the channel on a root rule", () => {
+      const rule = ClaudecodeRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRule({
+          relativeFilePath: "overview.md",
+          frontmatter: { root: true, targets: ["*"], claudecode: { channel: "loop" } },
+          body: "# Root",
+        }),
+      });
+      expect(rule.getRelativeFilePath()).toBe("CLAUDE.md");
+      expect(rule.isExcludedFromRootReferences()).toBe(false);
+    });
+
+    it.each([false, true])(
+      "writes an output-style rule to .claude/output-styles/ (global: %s)",
+      (global) => {
+        const rule = ClaudecodeRule.fromRulesyncRule({
+          outputRoot: testDir,
+          global,
+          rulesyncRule: makeRule({
+            relativeFilePath: "reviewer.md",
+            frontmatter: {
+              targets: ["claudecode"],
+              description: "Findings first",
+              claudecode: {
+                channel: "output-style",
+                name: "Reviewer",
+                "keep-coding-instructions": true,
+              },
+            },
+            body: "Start with findings.",
+          }),
+        });
+        expect(rule.getRelativeDirPath()).toBe(join(".claude", "output-styles"));
+        expect(rule.getRelativeFilePath()).toBe("reviewer.md");
+        expect(rule.getFileContent()).toBe(
+          "---\nname: Reviewer\ndescription: Findings first\nkeep-coding-instructions: true\n---\nStart with findings.\n",
+        );
+      },
+    );
+
+    it("writes an output style without frontmatter when no field is set", () => {
+      const rule = ClaudecodeRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRule({
+          relativeFilePath: "terse.md",
+          frontmatter: { targets: ["claudecode"], claudecode: { channel: "output-style" } },
+          body: "Be terse.",
+        }),
+      });
+      expect(rule.getFileContent()).toBe("Be terse.");
+    });
+
+    it("refuses an output-style rule nested in a subdirectory", () => {
+      expect(() =>
+        ClaudecodeRule.fromRulesyncRule({
+          outputRoot: testDir,
+          rulesyncRule: makeRule({
+            relativeFilePath: join("styles", "terse.md"),
+            frontmatter: { targets: ["claudecode"], claudecode: { channel: "output-style" } },
+            body: "Be terse.",
+          }),
+        }),
+      ).toThrow(/nested in a subdirectory/);
+    });
+
+    it("imports .claude/loop.md as a loop rule", async () => {
+      await writeFileContent(join(testDir, ".claude", "loop.md"), "Check CI.\n");
+      const rule = await ClaudecodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: ".claude",
+        relativeFilePath: "loop.md",
+      });
+      const rulesyncRule = rule.toRulesyncRule();
+      expect(rulesyncRule.getRelativeFilePath()).toBe("loop.md");
+      expect(rulesyncRule.getFrontmatter()).toMatchObject({
+        root: false,
+        targets: ["claudecode"],
+        claudecode: { channel: "loop" },
+      });
+      expect(rulesyncRule.getBody()).toBe("Check CI.");
+    });
+
+    it("imports an output style with its frontmatter", async () => {
+      await writeFileContent(
+        join(testDir, ".claude", "output-styles", "reviewer.md"),
+        "---\nname: Reviewer\ndescription: Findings first\nkeep-coding-instructions: false\n---\nStart with findings.\n",
+      );
+      const rule = await ClaudecodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".claude", "output-styles"),
+        relativeFilePath: "reviewer.md",
+      });
+      expect(rule.getImportSkipReason()).toBeUndefined();
+      const rulesyncRule = rule.toRulesyncRule();
+      expect(rulesyncRule.getFrontmatter()).toMatchObject({
+        root: false,
+        targets: ["claudecode"],
+        description: "Findings first",
+        claudecode: {
+          channel: "output-style",
+          name: "Reviewer",
+          "keep-coding-instructions": false,
+        },
+      });
+      expect(rulesyncRule.getBody()).toBe("Start with findings.");
+    });
+
+    it("skips an output style whose frontmatter does not parse on import", async () => {
+      await writeFileContent(
+        join(testDir, ".claude", "output-styles", "broken.md"),
+        "---\nname: [broken\n---\nBody\n",
+      );
+      const rule = await ClaudecodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".claude", "output-styles"),
+        relativeFilePath: "broken.md",
+      });
+      expect(rule.getImportSkipReason()).toMatch(/does not parse/);
+    });
+
+    it("warns about channel options that do not take effect", () => {
+      const warnings = ClaudecodeRule.getRuleOptionWarnings([
+        makeRule({
+          relativeFilePath: "shared-loop.md",
+          frontmatter: { targets: ["*"], claudecode: { channel: "loop" } },
+          body: "Loop",
+        }),
+        makeRule({
+          relativeFilePath: "plain.md",
+          frontmatter: {
+            targets: ["claudecode"],
+            claudecode: { name: "Plain", "keep-coding-instructions": true },
+          },
+          body: "Plain",
+        }),
+        makeRule({
+          relativeFilePath: "shared-style.md",
+          frontmatter: { targets: ["*"], claudecode: { channel: "output-style" } },
+          body: "Style",
+        }),
+      ]);
+      expect(warnings).toEqual([
+        expect.stringContaining("plain.md sets claudecode.name"),
+        expect.stringContaining("shared-style.md sets claudecode.channel: output-style"),
+        expect.stringContaining("shared-loop.md sets claudecode.channel: loop"),
+        expect.stringContaining("plain.md sets claudecode.keep-coding-instructions"),
+      ]);
+    });
+
+    it("warns when the loop rules exceed the loop.md size limit", () => {
+      const warnings = ClaudecodeRule.getRuleOptionWarnings([
+        makeRule({
+          relativeFilePath: "a.md",
+          frontmatter: { targets: ["claudecode"], claudecode: { channel: "loop" } },
+          body: "a".repeat(15_000),
+        }),
+        makeRule({
+          relativeFilePath: "b.md",
+          frontmatter: { targets: ["claudecode"], claudecode: { channel: "loop" } },
+          body: "b".repeat(15_000),
+        }),
+      ]);
+      expect(warnings).toEqual([expect.stringContaining("truncates loop.md beyond 25000 bytes")]);
+    });
+  });
 });

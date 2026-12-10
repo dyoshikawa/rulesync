@@ -511,6 +511,10 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         ruleDiscoveryMode: "auto",
         localRootMode: "separate-local-file",
         localRootFileName: "CLAUDE.local.md",
+        // Several `claudecode.channel: loop` rules all resolve to the one
+        // `.claude/loop.md`, so they concatenate in source order. No other
+        // two claudecode rules share an output path.
+        collisionPolicy: "compose",
       },
     },
   ],
