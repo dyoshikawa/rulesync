@@ -7,28 +7,28 @@
 class Rulesync < Formula
   desc "Unified AI rules management CLI that generates config files for AI dev tools"
   homepage "https://github.com/dyoshikawa/rulesync"
-  version "45.0.0"
+  version "46.0.0"
   license "MIT"
 
   on_macos do
     on_arm do
       url "https://github.com/dyoshikawa/rulesync/releases/download/v#{version}/rulesync-darwin-arm64"
-      sha256 "f4bc39dd8574c8f85180bbd130b7832d8d40f2ab23ee4d421816b1e2c93ad242"
+      sha256 "ed3130bb23b0df58d5d068beb21c04446924c4962c1fb8578f387c7b1c5ea8d1"
     end
     on_intel do
       url "https://github.com/dyoshikawa/rulesync/releases/download/v#{version}/rulesync-darwin-x64"
-      sha256 "2b9bd8d33148ecb8ce5725d2e0293547be23581f100256f19c9cee45ac620943"
+      sha256 "6d424664d953a113409cd3981dbe6dcfd9793dd2c51a7991a4d0bd9a7788de47"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/dyoshikawa/rulesync/releases/download/v#{version}/rulesync-linux-arm64"
-      sha256 "ffe541d0365fd313e2c3234cdd4006c367c1ee3fdd1ce0e8dfb0c2eb96af1e99"
+      sha256 "a9d9772d0a670e4b346afd36f5bc8caa3409f3a0fa5b95eb5c732f0229e493f7"
     end
     on_intel do
       url "https://github.com/dyoshikawa/rulesync/releases/download/v#{version}/rulesync-linux-x64"
-      sha256 "b586b2f350fdfeb0ec08c0f2222affee27051b91e97ea287be87d74c63a6cc9d"
+      sha256 "f168ab31cb111bdda6fa8c4619eb2b4af56a9b379fe1a0c36815388dbf41265f"
     end
   end
 
