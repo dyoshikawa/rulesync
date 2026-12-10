@@ -925,13 +925,60 @@ Check the PR diff and provide feedback.
     expect(commandSkill).toContain("Review it.");
     expect(await fileExists(join(homeDir, ".copilot", "skills", "orphan-skill"))).toBe(false);
 
+    // A later run updates the command skill rulesync generated earlier.
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\nroot: true\ndescription: "Review a pull request"\ntargets: ["copilot"]\n---\nReview it again.\n',
+    );
+    await runGenerate({
+      target: "copilot",
+      features: "commands",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    expect(
+      await readFileContent(join(homeDir, ".copilot", "skills", "review-pr", "SKILL.md")),
+    ).toContain("Review it again.");
+
+    // A real personal skill written by hand after the run is imported; the
+    // command skill is not.
+    await writeFileContent(
+      join(homeDir, ".copilot", "skills", "my-skill", "SKILL.md"),
+      "---\nname: my-skill\ndescription: My own skill\n---\nHand-written body.\n",
+    );
     await runImport({
       target: "copilot",
       features: "skills",
       global: true,
-      env: { HOME_DIR: homeDir },
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
     });
-    expect(await fileExists(join(projectDir, ".rulesync", "skills", "review-pr"))).toBe(false);
+    // Global import writes into the home directory's `.rulesync/`.
+    expect(await fileExists(join(homeDir, ".rulesync", "skills", "review-pr"))).toBe(false);
+    expect(
+      await readFileContent(join(homeDir, ".rulesync", "skills", "my-skill", "SKILL.md")),
+    ).toContain("Hand-written body.");
+  });
+
+  it("should not overwrite a hand-written personal skill with a global copilot command", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\nroot: true\ndescription: "Review a pull request"\ntargets: ["copilot"]\n---\nReview it.\n',
+    );
+    const handWritten = "---\nname: review-pr\ndescription: My review skill\n---\nMine.\n";
+    const skillPath = join(homeDir, ".copilot", "skills", "review-pr", "SKILL.md");
+    await writeFileContent(skillPath, handWritten);
+
+    const { stderr } = await runGenerate({
+      target: "copilot",
+      features: "commands",
+      global: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    expect(await readFileContent(skillPath)).toBe(handWritten);
+    expect(stderr).toContain("did not generate from a command");
   });
 
   it("should import antigravity-ide global workflows from the 2.0 and pre-2.0 directories", async () => {

@@ -185,6 +185,12 @@ type ToolCommandFactory = {
       global: boolean;
       inputRoots: readonly string[];
       /**
+       * The root the command is written under, for a tool that inspects what
+       * already sits at its output path (Copilot refuses to overwrite a
+       * hand-written personal skill in `~/.copilot/skills/`).
+       */
+      outputRoot: string;
+      /**
        * Every target that generates commands into the same output root in
        * this run, for a tool whose output can collide with another target's
        * (Zed and Antigravity both emit commands into `.agents/skills/`).
@@ -512,7 +518,11 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // `--delete` sweep still read previously generated prompt files.
         // Global commands go to the personal skills tree
         // (`~/.copilot/skills/<name>/SKILL.md`); prompt files never had a
-        // home-relative location, so there is no legacy global tree to scan.
+        // home-relative location, so there is no legacy global tree to scan
+        // (`skipGlobalToolFileScan`; `CopilotCommand.getSettablePaths` returns
+        // the skills tree in that scope only for information — keep the two
+        // in step, a scan of it would put a user's stray `*.prompt.md` file on
+        // the `--delete` list).
         // https://code.visualstudio.com/docs/agents/reference/agent-skills-reference
         extension: "prompt.md",
         skipOutputPathCollision: true,
@@ -1295,6 +1305,7 @@ export class CommandsProcessor extends FeatureProcessor {
         rulesyncCommand: commandToConvert,
         global: this.global,
         inputRoots: this.inputRoots,
+        outputRoot: this.outputRoot,
         runToolTargets: this.runToolTargets,
       });
       if (writeBlockReason !== undefined && writeBlockReason !== null) {
