@@ -3,6 +3,7 @@ import { format } from "node:util";
 
 import { CLIError, ErrorCodes, JsonOutput } from "../types/json-output.js";
 import { stripControlCharacters } from "./control-characters.js";
+import { formatParseErrorSafely } from "./parse-error.js";
 import { truncateText } from "./truncate.js";
 import { isEnvTest } from "./vitest.js";
 import { claimWarnOnce, withWarnOnceScope } from "./warned-once.js";
@@ -178,6 +179,16 @@ abstract class BaseLogger {
 /**
  * ConsoleLogger - human-readable terminal output
  */
+/**
+ * The text an `Error` handed to `Logger.error` is printed with. A YAML, TOML or
+ * JSON syntax error that reached the top level unwrapped carries a code frame
+ * of the file it came from in its message, and the file may be a tool config
+ * holding a credential; it is printed as its reason and position only.
+ */
+function errorMessageForLog(error: Error): string {
+  return formatParseErrorSafely(error) ?? error.message;
+}
+
 export class ConsoleLogger extends BaseLogger implements Logger {
   private isSuppressed(): boolean {
     return isEnvTest() || this._silent;
@@ -217,7 +228,7 @@ export class ConsoleLogger extends BaseLogger implements Logger {
   // Errors are always emitted, even in silent mode
   error(message: string | Error, _code?: string, ...args: unknown[]): void {
     if (isEnvTest()) return;
-    const errorMessage = message instanceof Error ? message.message : message;
+    const errorMessage = message instanceof Error ? errorMessageForLog(message) : message;
     console.error(errorMessage, ...args);
   }
 
@@ -331,13 +342,20 @@ export class JsonLogger extends BaseLogger implements Logger {
   error(message: string | Error, code?: string, ..._args: unknown[]): void {
     if (isEnvTest()) return;
 
-    const errorMessage = message instanceof Error ? message.message : message;
+    const errorMessage = message instanceof Error ? errorMessageForLog(message) : message;
     const errorInfo: JsonErrorInfo = {
       code: code || ErrorCodes.UNKNOWN_ERROR,
       message: errorMessage,
     };
 
-    if (this._verbose && message instanceof Error && message.stack) {
+    // A parser error's stack starts with its message, code frame included, so
+    // it is left out for those (see `errorMessageForLog`).
+    if (
+      this._verbose &&
+      message instanceof Error &&
+      message.stack &&
+      formatParseErrorSafely(message) === undefined
+    ) {
       errorInfo.stack = message.stack;
     }
 

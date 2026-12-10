@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { optional, z } from "zod/mini";
 
+import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent } from "../../utils/file.js";
 import { loadYaml } from "../../utils/yaml.js";
 
@@ -80,7 +81,12 @@ export async function apmManifestExists(projectRoot: string): Promise<boolean> {
  * or any dependency entry fails normalization.
  */
 export function parseApmManifest(content: string): ApmManifest {
-  const loaded = loadYaml(content);
+  let loaded: unknown;
+  try {
+    loaded = loadYaml(content);
+  } catch (error) {
+    throw new Error(`Invalid apm.yml: ${formatError(error)}`, { cause: error });
+  }
   if (loaded === undefined || loaded === null) {
     return { dependencies: [] };
   }

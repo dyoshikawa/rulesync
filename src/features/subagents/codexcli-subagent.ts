@@ -213,9 +213,7 @@ export class CodexCliSubagent extends ToolSubagent {
     if (validate) {
       const result = subagent.validate();
       if (!result.success) {
-        throw new Error(
-          `Invalid TOML in ${filePath}: ${result.error instanceof Error ? result.error.message : String(result.error)}`,
-        );
+        throw new Error(`Invalid TOML in ${filePath}: ${formatError(result.error)}`);
       }
     }
 

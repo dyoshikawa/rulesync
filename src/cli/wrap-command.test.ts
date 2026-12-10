@@ -1,9 +1,11 @@
 import { Command } from "commander";
+import { parse as parseToml } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vite-plus/test";
 
 import { createMockLogger, type MockLogger } from "../test-utils/mock-logger.js";
 import { CLIError, type ErrorCode } from "../types/json-output.js";
 import { fallbackLogger, JsonLogger, Logger, warnWithFallback } from "../utils/logger.js";
+import { loadYaml } from "../utils/yaml.js";
 import { createLogger, wrapCommand } from "./wrap-command.js";
 
 type CommandHandler = (
@@ -284,6 +286,48 @@ describe("wrapCommand", () => {
 
       // formatError converts non-Error values via String(), producing "[object Object]"
       expect(mockLogger.error).toHaveBeenCalledWith("[object Object]", "GENERATION_FAILED");
+      expect(processExitSpy).toHaveBeenCalledWith(1);
+    });
+  });
+
+  describe("parser errors that reach the top level unwrapped", () => {
+    const secret = "sk-live-SECRET-0123456789";
+    const thrown = (fn: () => unknown): unknown => {
+      try {
+        fn();
+      } catch (error) {
+        return error;
+      }
+      throw new Error("expected the parser to throw");
+    };
+
+    it.each([
+      {
+        name: "TOML",
+        error: () => thrown(() => parseToml(`model = "x"\napi_key = "${secret}\n`)),
+        expected: /^TomlError: .+ \(line 2, column \d+\)$/,
+      },
+      {
+        name: "YAML",
+        error: () => thrown(() => loadYaml(`model: x\napi_key: ${secret}\n  bad: [\n`)),
+        expected: /^YAMLException: .+ \(line 3, column \d+\)$/,
+      },
+    ])("hands the logger the safe $name message", async ({ error, expected }) => {
+      const parseError = error();
+      expect((parseError as Error).message).toContain(secret);
+      const { wrapped } = createWrappedCommand(
+        { handler: vi.fn().mockRejectedValue(parseError) as unknown as CommandHandler },
+        mockLoggerFactory,
+      );
+
+      await wrapped({}, createMockCommand({ json: true, verbose: true }));
+
+      expect(mockLogger.error).toHaveBeenCalledOnce();
+      const [message, code] = vi.mocked(mockLogger.error).mock.calls[0]!;
+      expect(typeof message).toBe("string");
+      expect(String(message)).toMatch(expected);
+      expect(String(message)).not.toContain(secret);
+      expect(code).toBe("GENERATION_FAILED");
       expect(processExitSpy).toHaveBeenCalledWith(1);
     });
   });

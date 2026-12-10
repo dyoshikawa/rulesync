@@ -81,7 +81,16 @@ export class KiroPermissions extends ToolPermissions {
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
 
-    const parsedResult = KiroAgentSchema.safeParse(JSON.parse(existingContent));
+    let existingJson: unknown;
+    try {
+      existingJson = JSON.parse(existingContent);
+    } catch (error) {
+      throw new Error(
+        `Failed to parse existing Kiro agent config at ${filePath}: ${formatError(error)}`,
+        { cause: error },
+      );
+    }
+    const parsedResult = KiroAgentSchema.safeParse(existingJson);
     if (!parsedResult.success) {
       throw new Error(
         `Failed to parse existing Kiro agent config at ${filePath}: ${formatError(parsedResult.error)}`,

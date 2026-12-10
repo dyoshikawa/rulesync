@@ -41,6 +41,19 @@ const ID_START = /[\p{L}\p{Nl}$_]/u;
 const ID_CONTINUE = /[\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}$_\u200C\u200D]/u;
 const WHITESPACE = /[\t\n\v\f\r \u00A0\u2028\u2029\uFEFF\p{Zs}]/u;
 
+/**
+ * How much of a key an error message quotes: enough to find it in the file,
+ * bounded so a key written as a long run of text (or a value mistaken for a
+ * key) is not echoed in full.
+ */
+const MAX_KEY_LENGTH_IN_ERROR = 40;
+
+function quoteKeyForError(key: string): string {
+  return key.length > MAX_KEY_LENGTH_IN_ERROR
+    ? `${JSON.stringify(key.slice(0, MAX_KEY_LENGTH_IN_ERROR))}…`
+    : JSON.stringify(key);
+}
+
 class Json5Reader {
   private pos = 0;
 
@@ -141,7 +154,7 @@ class Json5Reader {
       const key = this.readKey();
       this.skipTrivia();
       if (this.peek() !== ":") {
-        this.fail(`expected ':' after the key ${JSON.stringify(key)}`);
+        this.fail(`expected ':' after the key ${quoteKeyForError(key)}`);
       }
       this.pos++;
       this.skipTrivia();

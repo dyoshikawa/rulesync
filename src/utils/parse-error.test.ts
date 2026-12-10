@@ -1,5 +1,6 @@
+import { YAMLException } from "js-yaml";
 import { load as loadYamlV4 } from "js-yaml-v4";
-import { parse as parseToml } from "smol-toml";
+import { parse as parseToml, TomlError } from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
 
 import { formatError } from "./error.js";
@@ -85,5 +86,84 @@ describe("formatParseErrorSafely", () => {
 
     expect(formatError(error)).toBe(formatParseErrorSafely(error));
     expect(formatError(error)).not.toContain(SECRET);
+  });
+
+  describe("YAML reasons that quote the file", () => {
+    const loaders = [
+      { name: "js-yaml 5", load: (text: string) => loadYaml(text) },
+      { name: "js-yaml 4", load: (text: string) => loadYamlV4(text) },
+    ];
+
+    it.each(loaders)("$name: replaces an unknown tag's name", ({ load }) => {
+      const error = thrownBy(() => load(`user: admin\npassword: !${SECRET} x\n`));
+      expect((error as { reason: string }).reason).toContain(SECRET);
+
+      expect(formatParseErrorSafely(error)).toMatch(
+        /^YAMLException: unknown tag \(line 2, column \d+\)$/,
+      );
+    });
+
+    it.each(loaders)("$name: replaces an unidentified alias's name", ({ load }) => {
+      const error = thrownBy(() => load(`user: admin\npassword: *${SECRET}\n`));
+      expect((error as { reason: string }).reason).toContain(SECRET);
+
+      const text = formatParseErrorSafely(error);
+
+      expect(text).toMatch(/^YAMLException: unidentified alias \(line 2, column \d+\)$/);
+    });
+
+    it("reports a reason it does not know generically", () => {
+      const error = new YAMLException(`some future reason quoting ${SECRET}`);
+
+      expect(formatParseErrorSafely(error)).toBe("YAMLException: YAML syntax error");
+    });
+  });
+
+  describe("JavaScriptCore (Bun) JSON.parse messages", () => {
+    it("drops a reason that quotes the input", () => {
+      const error = new SyntaxError(`JSON Parse error: Unexpected identifier "${SECRET}"`);
+
+      expect(formatParseErrorSafely(error)).toBe("SyntaxError: Invalid JSON");
+    });
+
+    it("drops a reason that quotes a character of the input", () => {
+      const error = new SyntaxError("JSON Parse error: Unrecognized token 's'");
+
+      expect(formatParseErrorSafely(error)).toBe("SyntaxError: Invalid JSON");
+    });
+
+    it("keeps an unquoted reason", () => {
+      const error = new SyntaxError("JSON Parse error: Unterminated string");
+
+      expect(formatParseErrorSafely(error)).toBe("SyntaxError: Unterminated string in JSON");
+    });
+  });
+
+  it("drops the token of V8's older unexpected-token message", () => {
+    const error = new SyntaxError("Unexpected token s in JSON at position 12");
+
+    expect(formatParseErrorSafely(error)).toBe("SyntaxError: Unexpected token in JSON");
+  });
+
+  it("bounds a reason at 200 characters", () => {
+    const error = new TomlError("r".repeat(300), { toml: "a = 1", ptr: 0 });
+
+    const text = formatParseErrorSafely(error);
+
+    expect(text).toBe(`TomlError: ${"r".repeat(200)}… (line 1, column 1)`);
+  });
+
+  it("formatError of an error wrapping a parser error does not reach into the cause", () => {
+    const cause = thrownBy(() => parseToml(`api_key = "${SECRET}\n`));
+    const wrapped = new Error(`Failed to parse .codex/config.toml: ${formatError(cause)}`, {
+      cause,
+    });
+
+    const text = formatError(wrapped);
+
+    expect(text).toMatch(
+      /^Error: Failed to parse \.codex\/config\.toml: TomlError: .+ \(line 1, column \d+\)$/,
+    );
+    expect(text).not.toContain(SECRET);
   });
 });

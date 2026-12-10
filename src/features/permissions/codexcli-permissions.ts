@@ -210,7 +210,15 @@ export class CodexcliPermissions extends ToolPermissions {
     // declaration, the same way amp/devin permissions preserve sibling
     // settings they don't manage.
     // https://developers.openai.com/codex/config-reference
-    const existing = toMutableTable(smolToml.parse(existingContent || smolToml.stringify({})));
+    let existing: UnknownTable;
+    try {
+      existing = toMutableTable(smolToml.parse(existingContent || smolToml.stringify({})));
+    } catch (error) {
+      throw new Error(
+        `Failed to parse existing Codex CLI config at ${filePath}: ${formatError(error)}`,
+        { cause: error },
+      );
+    }
 
     const canonicalConfig = rulesyncPermissions.getJson();
     if (canonicalConfig.codexcli?.base_permission_profile === CODEX_DANGER_FULL_ACCESS_BASELINE) {
