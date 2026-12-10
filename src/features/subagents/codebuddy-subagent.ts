@@ -116,14 +116,15 @@ export class CodebuddySubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
     // Canonical name/description always win over a stray same-named key in
     // the `codebuddy` section, so `name` never diverges from the file name.
-    const codebuddySection = this.filterToolSpecificSection(rulesyncFrontmatter.codebuddy ?? {}, [
-      "name",
-      "description",
-    ]);
+    const codebuddySection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "codebuddy", logger }),
+      ["name", "description"],
+    );
 
     const codebuddyFrontmatter: CodebuddySubagentFrontmatter = {
       name: rulesyncFrontmatter.name,

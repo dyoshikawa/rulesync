@@ -164,12 +164,13 @@ export class ReasonixSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const reasonixSection = this.filterToolSpecificSection(rulesyncFrontmatter.reasonix ?? {}, [
-      "name",
-      "description",
-    ]);
+    const reasonixSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "reasonix", logger }),
+      ["name", "description"],
+    );
 
     // The `invocation`/`runAs` markers are always forced last so a Reasonix
     // subagent profile is emitted regardless of what the source section carries.

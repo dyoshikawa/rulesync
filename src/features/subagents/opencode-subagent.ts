@@ -279,7 +279,11 @@ export class OpenCodeSubagent extends OpenCodeStyleSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const opencodeSection = rulesyncFrontmatter[this.layout.toolTarget] ?? {};
+    const opencodeSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: this.layout.toolTarget,
+      logger,
+    });
 
     // OpenCode V2 reads frontmatter mixing V1-only fields and V2 fields as V2
     // and ignores the V1 fields (before v2.1.4 it read it as V1 and ignored

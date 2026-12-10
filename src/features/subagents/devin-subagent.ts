@@ -160,12 +160,13 @@ export class DevinSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const devinSection = this.filterToolSpecificSection(rulesyncFrontmatter.devin ?? {}, [
-      "name",
-      "description",
-    ]);
+    const devinSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "devin", logger }),
+      ["name", "description"],
+    );
 
     const rawDevinFrontmatter = {
       name: rulesyncFrontmatter.name,

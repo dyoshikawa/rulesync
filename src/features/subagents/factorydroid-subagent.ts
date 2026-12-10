@@ -114,10 +114,11 @@ export class FactorydroidSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
     const factorydroidSection = this.filterToolSpecificSection(
-      rulesyncFrontmatter.factorydroid ?? {},
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "factorydroid", logger }),
       ["name", "description"],
     );
 

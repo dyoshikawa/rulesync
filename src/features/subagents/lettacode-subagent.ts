@@ -199,7 +199,11 @@ export class LettacodeSubagent extends ToolSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const lettacodeSection = rulesyncFrontmatter.lettacode ?? {};
+    const lettacodeSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "lettacode",
+      logger,
+    });
 
     const lettacodeSubagentFrontmatter: LettacodeSubagentFrontmatter = {
       name: rulesyncFrontmatter.name,

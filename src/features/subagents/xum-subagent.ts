@@ -137,12 +137,13 @@ export class XumSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const xumSection = this.filterToolSpecificSection(rulesyncFrontmatter.xum ?? {}, [
-      "name",
-      "description",
-    ]);
+    const xumSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "xum", logger }),
+      ["name", "description"],
+    );
 
     const subagentSection = xumSection.subagent;
     const xumFrontmatter = parseGeneratedSubagentFrontmatter({

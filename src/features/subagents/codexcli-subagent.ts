@@ -135,9 +135,14 @@ export class CodexCliSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const frontmatter = rulesyncSubagent.getFrontmatter();
-    const rawSection: Record<string, unknown> = frontmatter.codexcli ?? {};
+    const rawSection: Record<string, unknown> = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "codexcli",
+      logger,
+    });
     const codexcliSection = this.filterToolSpecificSection(rawSection, [
       "name",
       "description",

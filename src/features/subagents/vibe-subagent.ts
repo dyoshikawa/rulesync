@@ -414,7 +414,11 @@ export class VibeSubagent extends ToolSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const frontmatter = rulesyncSubagent.getFrontmatter();
-    const rawSection: Record<string, unknown> = frontmatter.vibe ?? {};
+    const rawSection: Record<string, unknown> = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "vibe",
+      logger,
+    });
     const vibeSection = this.filterToolSpecificSection(rawSection, [
       "agent_type",
       "display_name",

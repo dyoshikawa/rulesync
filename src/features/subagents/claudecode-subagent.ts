@@ -159,10 +159,10 @@ export class ClaudecodeSubagent extends ToolSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const claudecodeSection = this.filterToolSpecificSection(rulesyncFrontmatter.claudecode ?? {}, [
-      "name",
-      "description",
-    ]);
+    const claudecodeSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "claudecode", logger }),
+      ["name", "description"],
+    );
 
     // Build claudecode frontmatter from rulesync frontmatter + claudecode section
     const rawClaudecodeFrontmatter = {
