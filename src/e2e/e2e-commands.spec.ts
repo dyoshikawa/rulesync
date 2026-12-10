@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makiGlobalConfigDir } from "../constants/maki-paths.js";
-import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
+import {
+  RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+  RULESYNC_SKILLS_RELATIVE_DIR_PATH,
+} from "../constants/rulesync-paths.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import {
   ensureDir,
@@ -979,6 +982,40 @@ Check the PR diff and provide feedback.
 
     expect(await readFileContent(skillPath)).toBe(handWritten);
     expect(stderr).toContain("did not generate from a command");
+  });
+
+  it("should let an imported hand-written personal skill win over a same-named global copilot command", async () => {
+    const homeDir = getHomeDir();
+    // Global import writes into the home directory's `.rulesync/`, so run
+    // from there, as a user keeping their global sources in `~` would.
+    process.chdir(homeDir);
+    await writeFileContent(
+      join(homeDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md"),
+      '---\nroot: true\ndescription: "Review"\ntargets: ["copilot"]\n---\nCommand body.\n',
+    );
+    const handWritten = "---\nname: review\ndescription: My review skill\n---\nMine.\n";
+    const skillPath = join(homeDir, ".copilot", "skills", "review", "SKILL.md");
+    await writeFileContent(skillPath, handWritten);
+    const env = { HOME_DIR: homeDir, NODE_ENV: "e2e" };
+
+    const first = await runGenerate({ target: "copilot", features: "commands", global: true, env });
+    expect(first.stderr).toContain("did not generate from a command");
+    expect(await readFileContent(skillPath)).toBe(handWritten);
+
+    await runImport({ target: "copilot", features: "skills", global: true, env });
+    expect(
+      await readFileContent(join(homeDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "review", "SKILL.md")),
+    ).toContain("Mine.");
+
+    const second = await runGenerate({
+      target: "copilot",
+      features: "commands",
+      global: true,
+      env,
+    });
+    expect(second.stderr).not.toContain("did not generate from a command");
+    expect(second.stderr).toContain("takes precedence");
+    expect(await readFileContent(skillPath)).toBe(handWritten);
   });
 
   it("should import antigravity-ide global workflows from the 2.0 and pre-2.0 directories", async () => {

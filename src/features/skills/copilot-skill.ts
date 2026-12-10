@@ -204,6 +204,7 @@ export class CopilotSkill extends ToolSkill {
    * command.
    */
   static async isDirOwned({
+    outputRoot,
     relativeDirPath,
     dirName,
     inputRoots,
@@ -215,7 +216,13 @@ export class CopilotSkill extends ToolSkill {
     inputRoots: readonly string[];
     global: boolean;
   }): Promise<boolean> {
-    return !(await isCopilotCommandSkillDir({ relativeDirPath, dirName, inputRoots, global }));
+    return !(await isCopilotCommandSkillDir({
+      outputRoot,
+      relativeDirPath,
+      dirName,
+      inputRoots,
+      global,
+    }));
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<CopilotSkill> {

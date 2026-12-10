@@ -1,15 +1,18 @@
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 
 import {
   COPILOT_SKILLS_DIR_PATH,
   COPILOT_SKILLS_GLOBAL_DIR_PATH,
 } from "../../constants/copilot-paths.js";
+import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   COMMANDS_FEATURE_SUBDIR,
   CURATED_COMMANDS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
 import { caseFoldIdentity } from "../../types/feature-processor.js";
-import { findFilesByGlobs, toPosixPath } from "../../utils/file.js";
+import { findFilesByGlobs, isFileNotFoundError, toPosixPath } from "../../utils/file.js";
+import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
@@ -33,6 +36,127 @@ export function copilotCommandSkillName(relativeFilePath: string): string {
     .slice(0, COPILOT_SKILL_NAME_MAX_LENGTH)
     .replace(/-+$/, "");
   return name || "command";
+}
+
+/**
+ * SKILL.md keys a command may author through its `copilot:` section. They are
+ * the slash-command-related fields of the VS Code agent skill reference.
+ * @see https://code.visualstudio.com/docs/agents/reference/agent-skills-reference
+ */
+export const COPILOT_COMMAND_SKILL_KEYS = [
+  "argument-hint",
+  "user-invocable",
+  "disable-model-invocation",
+  "context",
+] as const;
+
+/** Every frontmatter key a command skill can carry, as `CopilotCommand` writes it. */
+const COPILOT_COMMAND_SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "description",
+  ...COPILOT_COMMAND_SKILL_KEYS,
+]);
+
+/**
+ * Whether the `SKILL.md` content looks like what `CopilotCommand` writes for
+ * the skill `dirName`: its `name` is the directory name, it carries the
+ * boolean `disable-model-invocation` rulesync always writes for a command
+ * (a non-boolean value from the `copilot:` section is never written), and it
+ * has no key a command skill cannot have. A file that does not parse is not.
+ */
+function isRulesyncCommandSkillContent({
+  content,
+  dirName,
+}: {
+  content: string;
+  dirName: string;
+}): boolean {
+  let frontmatter: Record<string, unknown>;
+  try {
+    ({ frontmatter } = parseFrontmatter(content));
+  } catch {
+    return false;
+  }
+  return (
+    frontmatter.name === dirName &&
+    typeof frontmatter.description === "string" &&
+    typeof frontmatter["disable-model-invocation"] === "boolean" &&
+    Object.keys(frontmatter).every((key) => COPILOT_COMMAND_SKILL_FRONTMATTER_KEYS.has(key))
+  );
+}
+
+/** `lstat` that reads a missing path as `null` and rethrows anything else. */
+async function lstatOrNull(path: string) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (isFileNotFoundError(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Why a global `copilot` command must not write the personal skill directory
+ * `~/.copilot/skills/<dirName>/`, or `null` when it may. Personal skills are
+ * often hand-written, outside version control, or linked in from a dotfiles
+ * checkout, so a command only replaces a directory that is missing, or a plain
+ * directory holding nothing but a regular `SKILL.md` rulesync generated from a
+ * command earlier (see {@link isRulesyncCommandSkillContent}). Dot entries such
+ * as `.DS_Store` or editor swap files are ignored. A directory or file that
+ * cannot be read blocks the write.
+ *
+ * The reason is logged verbatim; it embeds only `dirName`, which
+ * {@link copilotCommandSkillName} restricts to `[a-z0-9-]`.
+ */
+export async function globalCommandSkillDirWriteBlockReason({
+  outputRoot,
+  dirName,
+}: {
+  outputRoot: string;
+  dirName: string;
+}): Promise<string | null> {
+  const displayPath = join(COPILOT_SKILLS_GLOBAL_DIR_PATH, dirName);
+  const skillDirPath = join(outputRoot, displayPath);
+  const skillFilePath = join(skillDirPath, SKILL_FILE_NAME);
+  const handWrittenReason =
+    `${displayPath} in the home directory holds a skill rulesync did not generate from a ` +
+    "command; rename the command, remove the skill directory to let the command replace it, " +
+    "or import the skill with 'rulesync import --global --targets copilot --features skills' " +
+    "(written to the home directory's .rulesync/skills/; move it if you generate from another " +
+    "source directory), after which the rulesync skill takes precedence over the command";
+  const unreadableReason =
+    `${displayPath} in the home directory could not be read, so rulesync does not overwrite it; ` +
+    "fix its permissions, or rename the command";
+  try {
+    const dirStat = await lstatOrNull(skillDirPath);
+    if (dirStat === null) {
+      return null;
+    }
+    const fileStat = await lstatOrNull(skillFilePath);
+    if (dirStat.isSymbolicLink() || fileStat?.isSymbolicLink()) {
+      return (
+        `${displayPath} in the home directory is a symbolic link, and rulesync does not write ` +
+        "a command skill through one; rename the command or remove the link"
+      );
+    }
+    if (!dirStat.isDirectory()) {
+      return handWrittenReason;
+    }
+    const entries = await readdir(skillDirPath);
+    if (entries.some((entry) => entry !== SKILL_FILE_NAME && !entry.startsWith("."))) {
+      return handWrittenReason;
+    }
+    if (fileStat === null) {
+      return null;
+    }
+    if (!fileStat.isFile()) {
+      return handWrittenReason;
+    }
+    const content = await readFile(skillFilePath, "utf-8");
+    return isRulesyncCommandSkillContent({ content, dirName }) ? null : handWrittenReason;
+  } catch {
+    return unreadableReason;
+  }
 }
 
 /**
@@ -99,15 +223,21 @@ async function copilotCommandSkillNameExists({
  * `copilot` commands feature emits: the skills tree of the scope (project
  * `.github/skills/`, global `~/.copilot/skills/`), a rulesync command
  * targeting `copilot` with that name, and no rulesync skill of the same name
- * taking precedence over it. Shared by the `copilot` and `copilotcli` skills
- * targets, which both own those trees.
+ * taking precedence over it. In global scope the directory must also be one
+ * the command would write (see {@link globalCommandSkillDirWriteBlockReason}):
+ * a hand-written personal skill the command refuses to overwrite stays a
+ * plain skill, so it can be imported (and then takes precedence over the
+ * command). Shared by the `copilot` and `copilotcli` skills targets, which
+ * both own those trees.
  */
 export async function isCopilotCommandSkillDir({
+  outputRoot,
   relativeDirPath,
   dirName,
   inputRoots,
   global,
 }: {
+  outputRoot: string;
   relativeDirPath: string;
   dirName: string;
   inputRoots: readonly string[];
@@ -120,10 +250,15 @@ export async function isCopilotCommandSkillDir({
   if (!(await copilotCommandSkillNameExists({ inputRoots, dirName }))) {
     return false;
   }
-  return !(await rulesyncSkillTakesPrecedence({
-    inputRoots,
-    dirName,
-    skillsRelativeDirPath,
-    global,
-  }));
+  if (
+    await rulesyncSkillTakesPrecedence({
+      inputRoots,
+      dirName,
+      skillsRelativeDirPath,
+      global,
+    })
+  ) {
+    return false;
+  }
+  return !global || (await globalCommandSkillDirWriteBlockReason({ outputRoot, dirName })) === null;
 }

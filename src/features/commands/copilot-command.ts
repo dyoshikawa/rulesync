@@ -10,10 +10,12 @@ import {
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog } from "../../utils/control-characters.js";
-import { isSymlink, listDirectoryEntryNames, readFileContentOrNull } from "../../utils/file.js";
-import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
-import { copilotCommandSkillName } from "./copilot-command-skill-ownership.js";
+import {
+  COPILOT_COMMAND_SKILL_KEYS,
+  copilotCommandSkillName,
+  globalCommandSkillDirWriteBlockReason,
+} from "./copilot-command-skill-ownership.js";
 import {
   FrontmatterMarkdownToolCommand,
   type FrontmatterMarkdownToolCommandFrontmatter,
@@ -37,95 +39,6 @@ export const CopilotCommandFrontmatterSchema = z.looseObject({
 });
 
 export type CopilotCommandFrontmatter = z.infer<typeof CopilotCommandFrontmatterSchema>;
-
-/**
- * SKILL.md keys a command may author through its `copilot:` section. They are
- * the slash-command-related fields of the VS Code agent skill reference.
- * @see https://code.visualstudio.com/docs/agents/reference/agent-skills-reference
- */
-const COPILOT_COMMAND_SKILL_KEYS = [
-  "argument-hint",
-  "user-invocable",
-  "disable-model-invocation",
-  "context",
-] as const;
-
-/**
- * Every frontmatter key a command skill can carry, as written by
- * {@link CopilotCommand.fromRulesyncCommand}.
- */
-const COPILOT_COMMAND_SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
-  "name",
-  "description",
-  ...COPILOT_COMMAND_SKILL_KEYS,
-]);
-
-/**
- * Whether the `SKILL.md` content looks like the output of
- * {@link CopilotCommand.fromRulesyncCommand} for the skill `dirName`: its
- * `name` is the directory name, it carries the boolean
- * `disable-model-invocation` rulesync always writes for a command, and it has
- * no key a command skill cannot have. A file that does not parse is not.
- */
-function isRulesyncCommandSkillContent({
-  content,
-  dirName,
-}: {
-  content: string;
-  dirName: string;
-}): boolean {
-  let frontmatter: Record<string, unknown>;
-  try {
-    ({ frontmatter } = parseFrontmatter(content));
-  } catch {
-    return false;
-  }
-  return (
-    frontmatter.name === dirName &&
-    typeof frontmatter.description === "string" &&
-    typeof frontmatter["disable-model-invocation"] === "boolean" &&
-    Object.keys(frontmatter).every((key) => COPILOT_COMMAND_SKILL_FRONTMATTER_KEYS.has(key))
-  );
-}
-
-/**
- * Why the personal skill directory `~/.copilot/skills/<dirName>/` must not be
- * written for a command, or `null` when it may. Personal skills are often
- * hand-written, outside version control, or linked in from a dotfiles
- * checkout, so a command only replaces a directory that is a plain directory
- * holding nothing but a `SKILL.md` rulesync generated from a command earlier
- * (see {@link isRulesyncCommandSkillContent}).
- */
-async function globalSkillDirWriteBlockReason({
-  outputRoot,
-  dirName,
-}: {
-  outputRoot: string;
-  dirName: string;
-}): Promise<string | null> {
-  const skillDirPath = join(outputRoot, COPILOT_SKILLS_GLOBAL_DIR_PATH, dirName);
-  const skillFilePath = join(skillDirPath, SKILL_FILE_NAME);
-  if ((await isSymlink(skillDirPath)) || (await isSymlink(skillFilePath))) {
-    return (
-      `${join(COPILOT_SKILLS_GLOBAL_DIR_PATH, dirName)} in the home directory is a symbolic link, ` +
-      "and rulesync does not write a command skill through one; rename the command or remove the link"
-    );
-  }
-  const handWrittenReason =
-    `${join(COPILOT_SKILLS_GLOBAL_DIR_PATH, dirName)} in the home directory holds a skill ` +
-    "rulesync did not generate from a command; rename the command, remove the skill directory " +
-    "to let the command replace it, or import the skill with 'rulesync import --global --targets copilot " +
-    "--features skills' to manage it as a rulesync skill, which then takes precedence over the command";
-  const entries = await listDirectoryEntryNames(skillDirPath);
-  if (entries.some((entry) => entry !== SKILL_FILE_NAME)) {
-    return handWrittenReason;
-  }
-  const content = await readFileContentOrNull(skillFilePath);
-  if (content !== null && !isRulesyncCommandSkillContent({ content, dirName })) {
-    return handWrittenReason;
-  }
-  return null;
-}
 
 /**
  * Prompt-file-only keys that have no skill equivalent. VS Code's own
@@ -214,6 +127,18 @@ export class CopilotCommand extends FrontmatterMarkdownToolCommand<CopilotComman
         skillFields[key] = copilotSection[key];
       }
     }
+    // VS Code reads the two invocation gates as booleans, and in global scope
+    // the next run only replaces a skill whose `disable-model-invocation` is a
+    // boolean, so a non-boolean value is dropped instead of written.
+    for (const key of ["disable-model-invocation", "user-invocable"] as const) {
+      if (skillFields[key] !== undefined && typeof skillFields[key] !== "boolean") {
+        logger?.warn(
+          `Copilot command ${quoteForLog(name)} sets '${key}' in the 'copilot' section to a ` +
+            "non-boolean value; ignored.",
+        );
+        delete skillFields[key];
+      }
+    }
 
     // VS Code requires a description; a blank one falls back like a missing one.
     const description = rulesyncFrontmatter.description?.trim() || `${name} command`;
@@ -253,7 +178,7 @@ export class CopilotCommand extends FrontmatterMarkdownToolCommand<CopilotComman
    * `.github/skills/<name>/` (or `~/.copilot/skills/<name>/`) directory takes
    * precedence over the command. In global scope an existing personal skill
    * rulesync did not generate from a command, or a symbolic link, is never
-   * overwritten either (see {@link globalSkillDirWriteBlockReason}).
+   * overwritten either (see {@link globalCommandSkillDirWriteBlockReason}).
    */
   static async getWriteBlockReason({
     rulesyncCommand,
@@ -278,7 +203,7 @@ export class CopilotCommand extends FrontmatterMarkdownToolCommand<CopilotComman
       return "a rulesync skill with the same name targets the same skill directory and takes precedence; rename one of them to keep both";
     }
     if (global) {
-      return await globalSkillDirWriteBlockReason({ outputRoot, dirName });
+      return await globalCommandSkillDirWriteBlockReason({ outputRoot, dirName });
     }
     return null;
   }
