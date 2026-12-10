@@ -471,14 +471,38 @@ function foldLaterRestriction({
 }
 
 /**
+ * Whether generate writes wildcard key `laterKey` after wildcard key
+ * `earlierKey` (see {@link orderToolKeys}: strictly more specific wildcards
+ * come later), so the regenerated file keeps letting `laterKey` override
+ * `earlierKey` without folding. Folding would be stricter than necessary
+ * there: a later `web*` deny folded into an earlier `w*` would deny `write`
+ * too, which DeepCode never does.
+ */
+function writesAfterOnRegenerate({
+  laterKey,
+  earlierKey,
+}: {
+  laterKey: string;
+  earlierKey: string;
+}): boolean {
+  return (
+    isToolWildcard(laterKey) &&
+    isToolWildcard(earlierKey) &&
+    deepcodePatternSpecificity(laterKey) > deepcodePatternSpecificity(earlierKey)
+  );
+}
+
+/**
  * Read DeepCode's `security.permissions` back into canonical form without
  * loosening it. A plain string is a catch-all rule, and each key's patterns
  * are listed in the order DeepCode evaluates them, so a reader that applies
  * the last matching canonical rule decides as DeepCode does within a key.
  * Across keys DeepCode lets a later key override an earlier one, so each
  * later wildcard key's `ask` / `deny` rules are folded into the earlier keys
- * it covers (see {@link foldLaterRestriction}); a later key's `allow` over an
- * earlier restriction is not carried over, which only tightens.
+ * it covers (see {@link foldLaterRestriction}), except a more specific
+ * wildcard into a broader one (see {@link writesAfterOnRegenerate}); a later
+ * key's `allow` over an earlier restriction is not carried over, which only
+ * tightens.
  *
  * Tool names with a canonical category land in the shared `permission`
  * block; any other tool name (`apply_patch`, `multi_edit`, MCP tools,
@@ -507,6 +531,7 @@ export function convertFromDeepcodePermissions({
     let rules = entry[1];
     for (const [laterKey, laterRules] of parsed.slice(index + 1)) {
       if (!toolKeyCovers({ broad: laterKey, narrow: toolKey })) continue;
+      if (writesAfterOnRegenerate({ laterKey, earlierKey: toolKey })) continue;
       for (const [pattern, action] of Object.entries(laterRules)) {
         if (action === "allow") continue;
         rules = foldLaterRestriction({ rules, pattern, action });

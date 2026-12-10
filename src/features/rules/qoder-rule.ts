@@ -1,4 +1,4 @@
-import { join, posix } from "node:path";
+import { join } from "node:path";
 
 import { z } from "zod/mini";
 
@@ -137,7 +137,26 @@ function toSubprojectRelativeGlob({
   return `${negated ? "!" : ""}${pattern.slice(prefix.length)}`;
 }
 
-/** The inverse of {@link toSubprojectRelativeGlob}, used on import. */
+/**
+ * Whether `glob` names the subproject directory itself (`<subprojectPath>`,
+ * `./<subprojectPath>/`, ...). On a rule in `<subprojectPath>/.qoder/rules/`
+ * that covers the whole subproject, so it means "always on" there.
+ */
+function isSubprojectDirectoryGlob({
+  glob,
+  subprojectPath,
+}: {
+  glob: string;
+  subprojectPath: string;
+}): boolean {
+  return glob.replace(/^(\.\/)+/, "").replace(/\/+$/, "") === subprojectPath;
+}
+
+/**
+ * The inverse of {@link toSubprojectRelativeGlob}, used on import. The glob is
+ * prefixed as written, not normalized: `posix.join` would resolve a `../`
+ * segment and change what the glob matches.
+ */
 function toProjectRelativeGlob({
   glob,
   subprojectPath,
@@ -146,8 +165,8 @@ function toProjectRelativeGlob({
   subprojectPath: string;
 }): string {
   const negated = glob.startsWith("!");
-  const pattern = negated ? glob.slice(1) : glob;
-  return `${negated ? "!" : ""}${posix.join(subprojectPath, pattern)}`;
+  const pattern = (negated ? glob.slice(1) : glob).replace(/^(\.\/|\/)+/, "");
+  return `${negated ? "!" : ""}${subprojectPath}/${pattern}`;
 }
 
 function normalizeGlobList(value: string | string[] | undefined): string[] {
@@ -651,6 +670,9 @@ export class QoderRule extends ToolRule {
     const rebased = globs.map((glob) => {
       if (UNIVERSAL_GLOBS.has(glob)) {
         return glob;
+      }
+      if (isSubprojectDirectoryGlob({ glob, subprojectPath })) {
+        return "**/*";
       }
       const relative = toSubprojectRelativeGlob({ glob, subprojectPath });
       if (relative === undefined) {

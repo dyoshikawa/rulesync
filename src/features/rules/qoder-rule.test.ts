@@ -281,6 +281,42 @@ describe("QoderRule", () => {
       expect(rule.getFrontmatter().glob).toBeUndefined();
     });
 
+    it("should turn a bare subproject directory glob into always_on without a warning", () => {
+      const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      for (const glob of ["packages/app", "packages/app/", "./packages/app"]) {
+        const rule = QoderRule.fromRulesyncRule({
+          outputRoot: testDir,
+          rulesyncRule: makeRulesyncRule({
+            globs: [glob],
+            agentsmd: { subprojectPath: "packages/app" },
+          }),
+        });
+        expect(rule.getFrontmatter().trigger).toBe("always_on");
+        expect(rule.getFrontmatter().glob).toBeUndefined();
+      }
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("should keep ../ segments of a nested glob on import instead of resolving them", async () => {
+      await writeFileContent(
+        join(testDir, "packages", "app", ".qoder", "rules", "shared.md"),
+        "---\ntrigger: glob\nglob: ../shared/**/*.ts,./src/*.ts\n---\nBody\n",
+      );
+      const rule = await QoderRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join("packages", "app", ".qoder", "rules"),
+        relativeFilePath: "shared.md",
+      });
+      const rulesyncRule = rule.toRulesyncRule();
+      expect(rulesyncRule.getFrontmatter().globs).toEqual([
+        "packages/app/../shared/**/*.ts",
+        "packages/app/src/*.ts",
+      ]);
+
+      const regenerated = QoderRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+      expect(regenerated.getFrontmatter().glob).toEqual(["../shared/**/*.ts", "src/*.ts"]);
+    });
+
     it("should warn about a glob outside the subproject and keep qoder.glob verbatim", () => {
       const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
       const outside = QoderRule.fromRulesyncRule({

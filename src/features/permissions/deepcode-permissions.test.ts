@@ -254,6 +254,32 @@ describe("convertFromDeepcodePermissions", () => {
     );
   });
 
+  it("should not fold a later, more specific wildcard into an earlier, broader one", () => {
+    const { shared, toolScoped } = convertFromDeepcodePermissions({
+      permissions: { "w*": "allow", "web*": "deny" },
+    });
+
+    // `web*` never matches `write`, so the `w*` allow stays as it is.
+    expect(toolScoped).toEqual({ "w*": { "*": "allow" }, "web*": { "*": "deny" } });
+    const regenerated = convertToDeepcodePermissions({
+      permission: { ...shared, ...toolScoped },
+    });
+    expect(evaluateDeepcode({ permissions: regenerated, tool: "write", argument: "a" })).toBe(
+      "allow",
+    );
+    expect(evaluateDeepcode({ permissions: regenerated, tool: "web_fetch", argument: "a" })).toBe(
+      "deny",
+    );
+  });
+
+  it("should still fold a later, broader wildcard into an earlier, more specific one", () => {
+    const { toolScoped } = convertFromDeepcodePermissions({
+      permissions: { "web*": "allow", "w*": "deny" },
+    });
+
+    expect(toolScoped["web*"]).toEqual({ "*": "deny" });
+  });
+
   it("should not let a later wildcard allow defeat an earlier specific deny after regeneration", () => {
     const { shared, toolScoped } = convertFromDeepcodePermissions({
       permissions: {

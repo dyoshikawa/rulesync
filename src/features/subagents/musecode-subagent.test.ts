@@ -149,8 +149,29 @@ describe("MusecodeSubagent", () => {
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        "musecode subagent test-writer.md: 'tools' in the shared .agents/agents/ file comes from the gitlabduo block",
+        "Subagent test-writer.md: 'tools' in the shared .agents/agents/ file comes from the gitlabduo block",
       ),
+    );
+  });
+
+  it("warns about a gitlabduo-only key once, however many writers of the shared file run", () => {
+    const logger = createLogger();
+    const rulesyncSubagent = buildRulesyncSubagent({ gitlabduo: { tools: ["read_file"] } });
+    for (const SubagentClass of [
+      MusecodeSubagent,
+      AntigravityIdeSubagent,
+      AntigravityCliSubagent,
+    ]) {
+      SubagentClass.fromRulesyncSubagent({
+        relativeDirPath: PROJECT_DIR,
+        rulesyncSubagent,
+        logger,
+      });
+    }
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("comes from the gitlabduo block"),
     );
   });
 
