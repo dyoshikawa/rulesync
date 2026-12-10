@@ -479,6 +479,7 @@ describe("IgnoreProcessor", () => {
         "zoocode",
         "devin",
         "tabnine",
+        "takt",
         "trae",
         "vibe",
         "warp",

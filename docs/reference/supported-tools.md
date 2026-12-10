@@ -44,7 +44,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Roo Code ⚠️               | roo                | ✅ 🌏 |   ✅   |  ✅ 🔧   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |     ✅      |        |           |
 | Zoo Code                  | zoocode            | ✅ 🌏 |   ✅   |  ✅ 🔧   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |     ✅      |        |           |
 | Rovodev (Atlassian) ⚠️    | rovodev            | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    |   ✅   |           |
-| Takt                      | takt               | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    | ✅ 🌏  |           |
+| Takt                      | takt               | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    | ✅ 🌏  |           |
 | Theia AI                  | theia              |  ✅   |        |    ✅    |        |    ✅    |    ✅     | ✅ 🌏  |       |             |        |           |
 | Trae                      | trae               | ✅ 🌏 |   ✅   |    ✅    |        |  ✅ 🌏   |    ✅     | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
 | Tabnine CLI ⚠️            | tabnine            | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |

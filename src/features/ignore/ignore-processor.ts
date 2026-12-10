@@ -37,6 +37,7 @@ import { ReasonixIgnore } from "./reasonix-ignore.js";
 import { RooIgnore } from "./roo-ignore.js";
 import { RulesyncIgnore } from "./rulesync-ignore.js";
 import { TabnineIgnore } from "./tabnine-ignore.js";
+import { TaktIgnore } from "./takt-ignore.js";
 import {
   ToolIgnore,
   ToolIgnoreForDeletionParams,
@@ -104,6 +105,9 @@ export const toolIgnoreFactories = new Map<IgnoreProcessorToolTarget, ToolIgnore
   ["zoocode", { class: RooIgnore }],
   ["devin", { class: DevinIgnore }],
   ["tabnine", { class: TabnineIgnore }],
+  // Takt has no ignore file; the patterns become Claude `Read(...)` denies in
+  // `.takt/config.yaml` (`provider_options.claude.permissions.deny`).
+  ["takt", { class: TaktIgnore }],
   // Trae reads `.trae/.ignore` from the project only.
   ["trae", { class: TraeIgnore }],
   ["vibe", { class: VibeIgnore }],

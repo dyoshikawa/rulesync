@@ -103,6 +103,7 @@ export const ignoreProcessorToolTargetTuple = [
   "reasonix",
   "roo",
   "tabnine",
+  "takt",
   "trae",
   "devin",
   "vibe",

@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { recordRunFeatures, recordRunSharedEntries } from "../../utils/warned-once.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
-import { TaktPermissions } from "./takt-permissions.js";
+import { TaktPermissions, taktIgnoreReadDeniesKey } from "./takt-permissions.js";
 
 const makeRulesyncPermissions = (permission: Record<string, Record<string, string>>) =>
   new RulesyncPermissions({
@@ -495,7 +496,7 @@ describe("TaktPermissions", () => {
       });
     });
 
-    it("keeps a deny list already in config.yaml when the source states none", async () => {
+    it("adds to a deny list already in config.yaml when the source states none, as before ignore support", async () => {
       await writeFileContent(
         join(testDir, ".takt", "config.yaml"),
         [
@@ -504,19 +505,123 @@ describe("TaktPermissions", () => {
           "  claude:",
           "    permissions:",
           "      deny:",
-          "        - Read(./private/**)",
+          "        - Read(secrets/**)",
+          "        - Bash(curl *)",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      const permissions = await TaktPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions({ read: { ".env": "deny" } }),
+        logger,
+      });
+
+      // Byte-for-byte what main writes: nothing removed, main's order.
+      expect(permissions.getFileContent()).toBe(
+        [
+          "provider: claude-headless",
+          "provider_options:",
+          "  claude:",
+          "    permissions:",
+          "      deny:",
+          "        - Read(secrets/**)",
+          "        - Bash(curl *)",
+          "        - Read(.env)",
+          "provider_profiles:",
+          "  claude-headless:",
+          "    default_permission_mode: readonly",
+          "",
+        ].join("\n"),
+      );
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("lets an authored list replace config.yaml's list, as before ignore support", async () => {
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "provider_options:",
+          "  claude:",
+          "    permissions:",
+          "      deny:",
+          "        - Read(credentials/**)",
+          "        - Bash(rm *)",
         ].join("\n"),
       );
 
       const permissions = await TaktPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
-        rulesyncPermissions: makeRulesyncPermissions({ read: { ".env": "deny" } }),
+        rulesyncPermissions: makeRulesyncPermissionsJson({
+          permission: { read: { ".env": "deny" } },
+          takt: { provider_options: { claude: { permissions: { deny: ["Bash(curl *)"] } } } },
+        }),
       });
 
-      expect(readClaudeDeny(permissions.getFileContent())).toEqual([
-        "Read(./private/**)",
-        "Read(.env)",
-      ]);
+      expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Bash(curl *)", "Read(.env)"]);
+    });
+
+    it("lets an authored list without canonical read deny rules replace config.yaml's list", async () => {
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        ["provider_options:", "  claude:", "    permissions:", "      deny: [Read(.env)]"].join(
+          "\n",
+        ),
+      );
+
+      const permissions = await TaktPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissionsJson({
+          permission: { bash: { "*": "allow" } },
+          takt: { provider_options: { claude: { permissions: { deny: ["Bash(curl *)"] } } } },
+        }),
+      });
+
+      expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Bash(curl *)"]);
+    });
+
+    it("leaves the list alone without read deny rules outside an ignore run", async () => {
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        ["provider_options:", "  claude:", "    permissions:", "      deny: [Read(.env)]"].join(
+          "\n",
+        ),
+      );
+
+      const permissions = await TaktPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions({ read: { ".env": "allow" } }),
+      });
+
+      expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Read(.env)"]);
+    });
+
+    it("removes the list instead of writing an empty one in an ignore run", async () => {
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        ["provider_options:", "  claude:", "    permissions:", "      deny: [Read(.env)]"].join(
+          "\n",
+        ),
+      );
+      // The ignore feature took part for this file and owns no entry.
+      recordRunSharedEntries(taktIgnoreReadDeniesKey(join(testDir, ".takt", "config.yaml")), []);
+
+      const permissions = await TaktPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions({ read: { ".env": "allow" } }),
+      });
+
+      // The tables the list leaves empty go too.
+      expect(toRecord(load(permissions.getFileContent())).provider_options).toBeUndefined();
+    });
+
+    it("creates no empty tables when there is nothing to write", async () => {
+      const permissions = await TaktPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions({ read: { "src/**": "allow" } }),
+      });
+
+      expect(toRecord(load(permissions.getFileContent())).provider_options).toBeUndefined();
     });
 
     it("writes nothing for a provider that is not Claude-family", async () => {
@@ -557,7 +662,7 @@ describe("TaktPermissions", () => {
       expect(toRecord(load(permissions.getFileContent())).provider_options).toBeUndefined();
     });
 
-    it("writes the rules into the global config.yaml at global scope without a shadowing warning", async () => {
+    it("adds to the global config.yaml at global scope exactly as before ignore support", async () => {
       const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
       try {
         vi.stubEnv("HOME_DIR", homeDir);
@@ -570,6 +675,7 @@ describe("TaktPermissions", () => {
             "    permissions:",
             "      deny:",
             "        - Read(~/.ssh/**)",
+            "        - Bash(curl *)",
           ].join("\n"),
         );
         const logger = createMockLogger();
@@ -581,10 +687,23 @@ describe("TaktPermissions", () => {
           logger,
         });
 
-        expect(readClaudeDeny(permissions.getFileContent())).toEqual([
-          "Read(~/.ssh/**)",
-          "Read(.env)",
-        ]);
+        // Byte-for-byte what main writes: the personal entry stays.
+        expect(permissions.getFileContent()).toBe(
+          [
+            "provider: claude-sdk",
+            "provider_options:",
+            "  claude:",
+            "    permissions:",
+            "      deny:",
+            "        - Read(~/.ssh/**)",
+            "        - Bash(curl *)",
+            "        - Read(.env)",
+            "provider_profiles:",
+            "  claude-sdk:",
+            "    default_permission_mode: readonly",
+            "",
+          ].join("\n"),
+        );
         expect(logger.warn).not.toHaveBeenCalled();
       } finally {
         vi.unstubAllEnvs();
@@ -615,12 +734,86 @@ describe("TaktPermissions", () => {
           logger,
         });
 
-        // The personal global path is not copied into the project file.
+        // As before ignore support: the list is created for the canonical rules,
+        // and the personal global path is named rather than copied.
         expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Read(.env)"]);
         expect(logger.warn).toHaveBeenCalledTimes(1);
         const message = String(vi.mocked(logger.warn).mock.calls[0]?.[0]);
-        expect(message).toContain("Read(~/.ssh/**)");
-        expect(message).not.toContain("Read(.env)");
+        expect(message).toContain('"Read(~/.ssh/**)"');
+        expect(message).not.toContain('"Read(.env)"');
+      } finally {
+        vi.unstubAllEnvs();
+        await cleanupHome();
+      }
+    });
+
+    it("creates the project list beside a global one when the takt block authors a list", async () => {
+      const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
+      try {
+        vi.stubEnv("HOME_DIR", homeDir);
+        await writeFileContent(
+          join(homeDir, ".takt", "config.yaml"),
+          [
+            "provider_options:",
+            "  claude:",
+            "    permissions:",
+            "      deny: [Read(~/.ssh/**), Bash(curl *)]",
+          ].join("\n"),
+        );
+        const logger = createMockLogger();
+
+        const permissions = await TaktPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: makeRulesyncPermissionsJson({
+            permission: { read: { ".env": "deny" } },
+            takt: { provider_options: { claude: { permissions: { deny: ["Bash(curl *)"] } } } },
+          }),
+          logger,
+        });
+
+        expect(readClaudeDeny(permissions.getFileContent())).toEqual([
+          "Bash(curl *)",
+          "Read(.env)",
+        ]);
+        // The global rule the project list leaves out is named.
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"Read(~/.ssh/**)"'));
+      } finally {
+        vi.unstubAllEnvs();
+        await cleanupHome();
+      }
+    });
+
+    it("warns at project scope when an existing project list leaves out global rules", async () => {
+      const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
+      try {
+        vi.stubEnv("HOME_DIR", homeDir);
+        await writeFileContent(
+          join(homeDir, ".takt", "config.yaml"),
+          [
+            "provider_options:",
+            "  claude:",
+            "    permissions:",
+            "      deny: [Read(~/.ssh/**)]",
+          ].join("\n"),
+        );
+        await writeFileContent(
+          join(testDir, ".takt", "config.yaml"),
+          ["provider_options:", "  claude:", "    permissions:", "      deny: [Bash(rm *)]"].join(
+            "\n",
+          ),
+        );
+        const logger = createMockLogger();
+
+        const permissions = await TaktPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: makeRulesyncPermissions({ read: { ".env": "deny" } }),
+          logger,
+        });
+
+        expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Bash(rm *)", "Read(.env)"]);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"Read(~/.ssh/**)"'));
       } finally {
         vi.unstubAllEnvs();
         await cleanupHome();
@@ -689,7 +882,65 @@ describe("TaktPermissions", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Read(.env)"));
     });
 
+    it("leaves the Read() entries ignore imports in the same run out of the takt block", async () => {
+      recordRunFeatures("takt", ["ignore", "permissions"]);
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "provider_options:",
+          "  claude:",
+          "    sandbox:",
+          "      allow_unsandboxed_commands: false",
+          "    permissions:",
+          "      import_user_read_deny: true",
+          "      deny: [Read(.env), Read(~/.ssh/**), Read(//etc/x), Bash(curl *)]",
+        ].join("\n"),
+      );
+
+      const imported = (await TaktPermissions.fromFile({ outputRoot: testDir }))
+        .toRulesyncPermissions()
+        .getJson();
+
+      // Paths `.aiignore` cannot express stay here, so nothing is lost.
+      expect(toRecord(imported.takt).provider_options).toEqual({
+        claude: {
+          sandbox: { allow_unsandboxed_commands: false },
+          permissions: {
+            import_user_read_deny: true,
+            deny: ["Read(~/.ssh/**)", "Read(//etc/x)", "Bash(curl *)"],
+          },
+        },
+      });
+    });
+
+    it("keeps every Read() entry in the takt block when ignore is not imported, and generate keeps them", async () => {
+      recordRunFeatures("takt", ["permissions"]);
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "provider_options:",
+          "  claude:",
+          "    permissions:",
+          "      deny: [Read(.env), Bash(curl *)]",
+        ].join("\n"),
+      );
+
+      const imported = (await TaktPermissions.fromFile({ outputRoot: testDir }))
+        .toRulesyncPermissions()
+        .getJson();
+      expect(toRecord(imported.takt).provider_options).toEqual({
+        claude: { permissions: { deny: ["Read(.env)", "Bash(curl *)"] } },
+      });
+
+      const regenerated = await TaktPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissionsJson(imported),
+      });
+      expect(readClaudeDeny(regenerated.getFileContent())).toEqual(["Read(.env)", "Bash(curl *)"]);
+    });
+
     it("round-trips through import without growing the list", async () => {
+      recordRunFeatures("takt", ["ignore", "permissions"]);
       const generated = await TaktPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions: makeRulesyncPermissions({ read: { ".env": "deny" } }),
@@ -699,9 +950,8 @@ describe("TaktPermissions", () => {
       const imported = (await TaktPermissions.fromFile({ outputRoot: testDir }))
         .toRulesyncPermissions()
         .getJson();
-      expect(toRecord(toRecord(imported.takt).provider_options)).toEqual({
-        claude: { permissions: { deny: ["Read(.env)"] } },
-      });
+      // The Read() entries are the ignore feature's to import.
+      expect(toRecord(imported.takt).provider_options).toBeUndefined();
 
       const regenerated = await TaktPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
