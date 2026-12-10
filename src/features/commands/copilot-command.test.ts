@@ -564,6 +564,24 @@ Body content`;
         expect(reason).toContain("did not generate from a command");
       });
 
+      it("should identify a regular file as a personal skill collision, not a permissions error", async () => {
+        await writeFileContent(skillDir(), "Personal content\n");
+        const reason = await blockReason();
+        expect(reason).toContain("did not generate from a command");
+        expect(reason).not.toContain("fix its permissions");
+      });
+
+      it("should explain that command protection does not prevent a skills orphan sweep", async () => {
+        await writeFileContent(
+          join(skillDir(), "SKILL.md"),
+          "---\nname: review\ndescription: Personal review\n---\nPersonal content\n",
+        );
+        const reason = await blockReason();
+        expect(reason).toContain("skills --delete");
+        expect(reason).toContain("orphan");
+        expect(reason).toContain("before");
+      });
+
       it("should block a personal skill with extra keys or supporting files", async () => {
         await writeFileContent(
           join(skillDir(), "SKILL.md"),
