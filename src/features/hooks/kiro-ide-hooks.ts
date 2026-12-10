@@ -12,6 +12,8 @@ import {
   KIRO_LEGACY_TO_KIRO_IDE_TRIGGER_NAMES,
   safeString,
 } from "../../types/hooks.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
+import { getKiroRelativeDirPath, getKiroRulesyncOutputRoot } from "../../utils/kiro.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import {
@@ -342,11 +344,22 @@ function kiroIdeHooksToCanonical(
  * @see https://kiro.dev/docs/hooks/
  */
 export class KiroIdeHooks extends ToolHooks {
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolHooksSettablePaths {
+  static getSettablePaths(options: { global?: boolean } = {}): ToolHooksSettablePaths {
     return {
-      relativeDirPath: KIRO_IDE_HOOKS_DIR_PATH,
+      // `KIRO_HOME` relocates the Kiro CLI's global directory (see
+      // `getKiroRelativeDirPath`); the Kiro IDE keeps `~/.kiro`.
+      relativeDirPath: getKiroRelativeDirPath({
+        toolTarget: this.getToolTarget(),
+        global: options.global,
+        relativeDirPath: KIRO_IDE_HOOKS_DIR_PATH,
+      }),
       relativeFilePath: KIRO_IDE_HOOKS_FILE_NAME,
     };
+  }
+
+  /** The target this class writes for; the `kiro-cli` subclass narrows it. */
+  protected static getToolTarget(): ToolTarget {
+    return "kiro-ide";
   }
 
   /**
@@ -418,6 +431,7 @@ export class KiroIdeHooks extends ToolHooks {
     });
     const hooks = kiroIdeHooksToCanonical(parsed.hooks ?? [], logger);
     return this.toRulesyncHooksDefault({
+      outputRoot: getKiroRulesyncOutputRoot({ nativeOutputRoot: this.outputRoot }),
       fileContent: JSON.stringify(
         buildImportedHooksConfig({ logger, hooks, overrideKey: KIRO_HOOKS_OVERRIDE_KEY }),
         null,

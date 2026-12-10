@@ -4,6 +4,7 @@ import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { KIRO_SKILLS_DIR_PATH } from "../../constants/kiro-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import { ToolTarget } from "../../types/tool-targets.js";
+import { getKiroRelativeDirPath, getKiroRulesyncOutputRoot } from "../../utils/kiro.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { resolveStandardSkillFields } from "./skills-utils.js";
 import {
@@ -75,13 +76,18 @@ export class KiroSkill extends ToolSkill {
     }
   }
 
-  static getSettablePaths(_options?: { global?: boolean }): ToolSkillSettablePaths {
+  static getSettablePaths(options?: { global?: boolean }): ToolSkillSettablePaths {
     // Kiro reads skills from `.kiro/skills/` (workspace) and `~/.kiro/skills/`
     // (global). Both scopes share the same relative path; the home-directory
-    // root is applied by the generate pipeline in global mode.
+    // root is applied by the generate pipeline in global mode, and `KIRO_HOME`
+    // relocates the Kiro CLI's global directory (see `getKiroRelativeDirPath`).
     // https://kiro.dev/docs/skills/
     return {
-      relativeDirPath: KIRO_SKILLS_DIR_PATH,
+      relativeDirPath: getKiroRelativeDirPath({
+        toolTarget: this.toolTarget,
+        global: options?.global,
+        relativeDirPath: KIRO_SKILLS_DIR_PATH,
+      }),
     };
   }
 
@@ -108,7 +114,9 @@ export class KiroSkill extends ToolSkill {
       ...(Object.keys(kiroSection).length > 0 && { kiro: kiroSection }),
     };
 
-    return this.toRulesyncSkillWith(rulesyncFrontmatter);
+    return this.toRulesyncSkillWith(rulesyncFrontmatter, {
+      outputRoot: getKiroRulesyncOutputRoot({ nativeOutputRoot: this.outputRoot }),
+    });
   }
 
   static fromRulesyncSkill({
@@ -117,7 +125,7 @@ export class KiroSkill extends ToolSkill {
     validate = true,
     global = false,
   }: ToolSkillFromRulesyncSkillParams): KiroSkill {
-    const settablePaths = KiroSkill.getSettablePaths({ global });
+    const settablePaths = this.getSettablePaths({ global });
     const rulesyncFrontmatter = rulesyncSkill.getFrontmatter();
     const kiroSection = rulesyncFrontmatter.kiro;
     // The Agent Skills standard fields fall back to the root-level rulesync

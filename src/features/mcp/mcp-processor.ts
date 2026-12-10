@@ -49,6 +49,7 @@ import { JunieMcp } from "./junie-mcp.js";
 import { KiloMcp } from "./kilo-mcp.js";
 import { KimiCodeMcp } from "./kimi-code-mcp.js";
 import { KimiCodePluginMcp } from "./kimi-code-plugin-mcp.js";
+import { KiroCliMcp } from "./kiro-cli-mcp.js";
 import { KiroMcp } from "./kiro-mcp.js";
 import { MakiMcp } from "./maki-mcp.js";
 import { MimocodeMcp } from "./mimocode-mcp.js";
@@ -705,7 +706,8 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     // (project) and `~/.kiro/settings/mcp.json` (global).
     "kiro-cli",
     {
-      class: KiroMcp,
+      // `KiroCliMcp` only adds the `KIRO_HOME` relocation of the global file.
+      class: KiroCliMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,

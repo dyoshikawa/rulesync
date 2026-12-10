@@ -1,3 +1,4 @@
+import { ToolTarget } from "../../types/tool-targets.js";
 import { KiroCommand } from "./kiro-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
@@ -7,6 +8,10 @@ import { RulesyncCommand } from "./rulesync-command.js";
  * to `kiro-cli`.
  */
 export class KiroCliCommand extends KiroCommand {
+  protected static override getToolTarget(): ToolTarget {
+    return "kiro-cli";
+  }
+
   static isTargetedByRulesyncCommand(rulesyncCommand: RulesyncCommand): boolean {
     return this.isTargetedByRulesyncCommandDefault({
       rulesyncCommand,

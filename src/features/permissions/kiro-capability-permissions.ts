@@ -7,8 +7,10 @@ import { KIRO_PERMISSIONS_FILE_NAME, KIRO_SETTINGS_DIR_PATH } from "../../consta
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import { isPermissionAction } from "../../types/permissions.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { getKiroRelativeDirPath, getKiroRulesyncOutputRoot } from "../../utils/kiro.js";
 import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { isRecord, isStringArray } from "../../utils/type-guards.js";
@@ -243,9 +245,20 @@ export class KiroCapabilityPermissions extends ToolPermissions {
 
   static getSettablePaths(_options?: { global?: boolean }): ToolPermissionsSettablePaths {
     return {
-      relativeDirPath: KIRO_SETTINGS_DIR_PATH,
+      // The file is global-only. `KIRO_HOME` relocates the Kiro CLI's global
+      // directory (see `getKiroRelativeDirPath`).
+      relativeDirPath: getKiroRelativeDirPath({
+        toolTarget: this.getToolTarget(),
+        global: true,
+        relativeDirPath: KIRO_SETTINGS_DIR_PATH,
+      }),
       relativeFilePath: KIRO_PERMISSIONS_FILE_NAME,
     };
+  }
+
+  /** The target this class writes for; {@link KiroCliCapabilityPermissions} narrows it. */
+  protected static getToolTarget(): ToolTarget {
+    return "kiro-ide";
   }
 
   static async fromFile({
@@ -255,7 +268,7 @@ export class KiroCapabilityPermissions extends ToolPermissions {
     const paths = this.getSettablePaths({ global: true });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? "";
-    return new KiroCapabilityPermissions({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -311,7 +324,7 @@ export class KiroCapabilityPermissions extends ToolPermissions {
       next.rules = rules;
     }
 
-    return new KiroCapabilityPermissions({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -338,7 +351,19 @@ export class KiroCapabilityPermissions extends ToolPermissions {
 
     return this.toRulesyncPermissionsDefault({
       fileContent: JSON.stringify({ permission }, null, 2),
+      outputRoot: getKiroRulesyncOutputRoot({ nativeOutputRoot: this.outputRoot }),
     });
+  }
+}
+
+/**
+ * The Kiro CLI's `permissions.yaml`: the same file as
+ * {@link KiroCapabilityPermissions}, except that it follows `KIRO_HOME`, which
+ * only the Kiro CLI documents.
+ */
+export class KiroCliCapabilityPermissions extends KiroCapabilityPermissions {
+  protected static override getToolTarget(): ToolTarget {
+    return "kiro-cli";
   }
 }
 
@@ -707,25 +732,34 @@ function keepExistingAgentRules({
  * Permissions factory for the `kiro-cli` / `kiro-ide` targets: project scope
  * writes the universal agent config `.kiro/agents/default.json`
  * ({@link KiroUniversalPermissions}), global scope writes
- * `~/.kiro/settings/permissions.yaml` ({@link KiroCapabilityPermissions}). The
+ * `~/.kiro/settings/permissions.yaml` ({@link KiroCapabilityPermissions}, or
+ * {@link KiroCliCapabilityPermissions}, which follows `KIRO_HOME`). The
  * deprecated `kiro` alias stays on the V2-only {@link KiroPermissions}.
  */
-export const KiroScopedPermissions = {
-  getSettablePaths(options: { global?: boolean } = {}): ToolPermissionsSettablePaths {
-    return options.global
-      ? KiroCapabilityPermissions.getSettablePaths(options)
-      : KiroUniversalPermissions.getSettablePaths(options);
-  },
-  fromFile(params: ToolPermissionsFromFileParams): Promise<ToolPermissions> {
-    return params.global
-      ? KiroCapabilityPermissions.fromFile(params)
-      : KiroUniversalPermissions.fromFile(params);
-  },
-  fromRulesyncPermissions(
-    params: ToolPermissionsFromRulesyncPermissionsParams,
-  ): Promise<ToolPermissions> {
-    return params.global
-      ? KiroCapabilityPermissions.fromRulesyncPermissions(params)
-      : KiroUniversalPermissions.fromRulesyncPermissions(params);
-  },
-};
+function createKiroScopedPermissions(capability: typeof KiroCapabilityPermissions) {
+  return {
+    getSettablePaths(options: { global?: boolean } = {}): ToolPermissionsSettablePaths {
+      return options.global
+        ? capability.getSettablePaths(options)
+        : KiroUniversalPermissions.getSettablePaths(options);
+    },
+    fromFile(params: ToolPermissionsFromFileParams): Promise<ToolPermissions> {
+      return params.global
+        ? capability.fromFile(params)
+        : KiroUniversalPermissions.fromFile(params);
+    },
+    fromRulesyncPermissions(
+      params: ToolPermissionsFromRulesyncPermissionsParams,
+    ): Promise<ToolPermissions> {
+      return params.global
+        ? capability.fromRulesyncPermissions(params)
+        : KiroUniversalPermissions.fromRulesyncPermissions(params);
+    },
+  };
+}
+
+/** {@link createKiroScopedPermissions} for the `kiro-ide` target. */
+export const KiroScopedPermissions = createKiroScopedPermissions(KiroCapabilityPermissions);
+
+/** {@link createKiroScopedPermissions} for the `kiro-cli` target. */
+export const KiroCliScopedPermissions = createKiroScopedPermissions(KiroCliCapabilityPermissions);

@@ -2,8 +2,10 @@ import { join } from "node:path";
 
 import { KIRO_PROMPTS_DIR_PATH } from "../../constants/kiro-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
+import { ToolTarget } from "../../types/tool-targets.js";
 import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import { getKiroRelativeDirPath } from "../../utils/kiro.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
   ToolCommand,
@@ -17,12 +19,22 @@ export class KiroCommand extends ToolCommand {
   // Kiro reads prompts from `.kiro/prompts/` (workspace) and, for the Kiro
   // CLI, also from `~/.kiro/prompts/` (global, local takes precedence). Both
   // scopes share the same relative path; the home-directory root is applied
-  // by the generate pipeline in global mode.
+  // by the generate pipeline in global mode, and `KIRO_HOME` relocates the
+  // Kiro CLI's global directory (see `getKiroRelativeDirPath`).
   // https://kiro.dev/docs/cli/chat/manage-prompts/
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {
+  static getSettablePaths(options: { global?: boolean } = {}): ToolCommandSettablePaths {
     return {
-      relativeDirPath: KIRO_PROMPTS_DIR_PATH,
+      relativeDirPath: getKiroRelativeDirPath({
+        toolTarget: this.getToolTarget(),
+        global: options.global,
+        relativeDirPath: KIRO_PROMPTS_DIR_PATH,
+      }),
     };
+  }
+
+  /** The target this class writes for; the subclasses narrow it. */
+  protected static getToolTarget(): ToolTarget {
+    return "kiro";
   }
 
   toRulesyncCommand(): RulesyncCommand {
@@ -44,8 +56,9 @@ export class KiroCommand extends ToolCommand {
     outputRoot = process.cwd(),
     rulesyncCommand,
     validate = true,
+    global = false,
   }: ToolCommandFromRulesyncCommandParams): KiroCommand {
-    const paths = this.getSettablePaths();
+    const paths = this.getSettablePaths({ global });
 
     return new KiroCommand({
       outputRoot: outputRoot,
@@ -75,8 +88,9 @@ export class KiroCommand extends ToolCommand {
     outputRoot = process.cwd(),
     relativeFilePath,
     validate = true,
+    global = false,
   }: ToolCommandFromFileParams): Promise<KiroCommand> {
-    const paths = this.getSettablePaths();
+    const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, relativeFilePath);
 
     const fileContent = await readFileContent(filePath);

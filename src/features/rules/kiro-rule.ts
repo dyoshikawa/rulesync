@@ -9,6 +9,7 @@ import { ValidationResult } from "../../types/ai-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import { getKiroRelativeDirPath } from "../../utils/kiro.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -137,7 +138,13 @@ export class KiroRule extends ToolRule {
       global?: boolean;
     } = {},
   ): KiroRuleSettablePaths {
-    const steeringDirPath = join(KIRO_DIR, KIRO_STEERING_DIR_NAME);
+    // `KIRO_HOME` relocates the Kiro CLI's global directory, which then is the
+    // output root itself (see `getKiroRelativeDirPath`).
+    const steeringDirPath = getKiroRelativeDirPath({
+      toolTarget: this.toolTarget,
+      global: options.global,
+      relativeDirPath: join(KIRO_DIR, KIRO_STEERING_DIR_NAME),
+    });
 
     // In global scope Kiro does not read `~/AGENTS.md`, so the root rule is
     // written alongside the non-root steering files as

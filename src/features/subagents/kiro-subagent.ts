@@ -6,6 +6,7 @@ import { KIRO_AGENTS_DIR_PATH } from "../../constants/kiro-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
+import { getKiroRelativeDirPath } from "../../utils/kiro.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -89,11 +90,16 @@ export class KiroSubagent extends ToolSubagent {
   // Kiro reads agent configs from `.kiro/agents/` (workspace) and, for the
   // Kiro CLI, also from `~/.kiro/agents/` (global, local takes precedence).
   // Both scopes share the same relative path; the home-directory root is
-  // applied by the generate pipeline in global mode.
+  // applied by the generate pipeline in global mode, and `KIRO_HOME` relocates
+  // the Kiro CLI's global directory (see `getKiroRelativeDirPath`).
   // https://kiro.dev/docs/cli/custom-agents/configuration-reference/
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolSubagentSettablePaths {
+  static getSettablePaths(options: { global?: boolean } = {}): ToolSubagentSettablePaths {
     return {
-      relativeDirPath: KIRO_AGENTS_DIR_PATH,
+      relativeDirPath: getKiroRelativeDirPath({
+        toolTarget: this.getToolTarget(),
+        global: options.global,
+        relativeDirPath: KIRO_AGENTS_DIR_PATH,
+      }),
     };
   }
 

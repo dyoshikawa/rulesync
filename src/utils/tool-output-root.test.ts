@@ -9,6 +9,7 @@ describe("resolveToolOutputRoot", () => {
   const originalKimiHome = process.env.KIMI_CODE_HOME;
   const originalDeepagentsHome = process.env.DEEPAGENTS_HOME;
   const originalHomeDir = process.env.HOME_DIR;
+  const originalKiroHome = process.env.KIRO_HOME;
 
   beforeEach(() => {
     // `getDeepagentsHome` compares the override against the home directory,
@@ -25,6 +26,34 @@ describe("resolveToolOutputRoot", () => {
     else process.env.KIMI_CODE_HOME = originalKimiHome;
     if (originalDeepagentsHome === undefined) delete process.env.DEEPAGENTS_HOME;
     else process.env.DEEPAGENTS_HOME = originalDeepagentsHome;
+    if (originalKiroHome === undefined) delete process.env.KIRO_HOME;
+    else process.env.KIRO_HOME = originalKiroHome;
+  });
+
+  it("substitutes KIRO_HOME for kiro-cli in global scope only", () => {
+    process.env.KIRO_HOME = "/kiro-profile";
+
+    expect(
+      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "kiro-cli", global: true }),
+    ).toBe(resolve("/kiro-profile"));
+    expect(
+      resolveToolOutputRoot({ outputRoot: "/project", toolTarget: "kiro-cli", global: false }),
+    ).toBe("/project");
+    // Kiro documents KIRO_HOME for the CLI only.
+    expect(
+      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "kiro-ide", global: true }),
+    ).toBe("/home");
+  });
+
+  it("falls back to the caller's output root for a KIRO_HOME Kiro ignores", () => {
+    // Kiro falls back to `~/.kiro` for these instead of refusing to start, so
+    // rulesync writes the default location rather than failing.
+    for (const ignored of ["relative/kiro", "~/kiro", "/", "/rulesync-home", ""]) {
+      process.env.KIRO_HOME = ignored;
+      expect(
+        resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "kiro-cli", global: true }),
+      ).toBe("/home");
+    }
   });
 
   it("keeps the caller's output root in project scope and for tools without an override", () => {
