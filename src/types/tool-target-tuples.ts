@@ -533,7 +533,13 @@ export const checksProcessorToolTargetTuple = [
   "takt",
 ] as const;
 
-export const modelsProcessorToolTargetTuple = ["opencode", "opencodev1", "pi"] as const;
+export const modelsProcessorToolTargetTuple = [
+  "goose",
+  "hermesagent",
+  "opencode",
+  "opencodev1",
+  "pi",
+] as const;
 
 export const workflowsProcessorToolTargetTuple = ["claudecode", "claudecode-plugin"] as const;
 

@@ -2427,11 +2427,13 @@ describe("GENERATION_STEP_GRAPH", () => {
       "subagents",
       "mcp",
       "models",
-      "hooks",
       // Checks moved out of the unordered tail once Takt started writing
       // `workflow_overrides` into the config.yaml that MCP and permissions
-      // share.
+      // share. Checks and hooks share no file, so their relative order is
+      // only the resolver's tie-break (it moved when models started writing
+      // Hermes' and Goose's config.yaml).
       "checks",
+      "hooks",
       "permissions",
       "rules",
     ]);

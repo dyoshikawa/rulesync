@@ -128,6 +128,11 @@ describe("e2e: models (global mode)", () => {
   const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
 
   const modelsGlobalTargets = [
+    {
+      target: "goose",
+      outputPath: join(".config", "goose", "custom_providers", "local.json"),
+    },
+    { target: "hermesagent", outputPath: join(".hermes", "config.yaml") },
     { target: "opencode", outputPath: join(".config", "opencode", "opencode.jsonc") },
     { target: "opencodev1", outputPath: join(".config", "opencode", "opencode.jsonc") },
     { target: "pi", outputPath: join(".pi", "agent", "models.json") },
@@ -149,8 +154,9 @@ describe("e2e: models (global mode)", () => {
         env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
       });
 
-      const written = JSON.parse(await readFileContent(join(homeDir, outputPath)));
-      expect(JSON.stringify(written)).toContain("http://127.0.0.1:5678/v1");
+      expect(await readFileContent(join(homeDir, outputPath))).toContain(
+        "http://127.0.0.1:5678/v1",
+      );
     },
   );
 
@@ -202,6 +208,90 @@ describe("e2e: models (global mode)", () => {
     });
     expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
   });
+
+  it("writes Goose's custom provider and active model, and imports them back", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const env = { HOME_DIR: homeDir, NODE_ENV: "e2e" };
+    await writeFileContent(
+      join(projectDir, RULESYNC_MODELS_RELATIVE_FILE_PATH),
+      JSON.stringify(SOURCE),
+    );
+    await writeFileContent(join(homeDir, ".config", "goose", "config.yaml"), "GOOSE_MODE: auto\n");
+
+    await runGenerate({ target: "goose", features: "models", global: true, env });
+
+    expect(
+      JSON.parse(
+        await readFileContent(join(homeDir, ".config", "goose", "custom_providers", "local.json")),
+      ),
+    ).toEqual({
+      name: "local",
+      engine: "openai",
+      display_name: "local",
+      api_key_env: "LOCAL_MODELS_KEY",
+      base_url: "http://127.0.0.1:5678/v1",
+      models: [{ name: "qwen3-coder", context_limit: 131072 }],
+      requires_auth: true,
+    });
+    const config = await readFileContent(join(homeDir, ".config", "goose", "config.yaml"));
+    expect(config).toContain("GOOSE_MODE: auto");
+    expect(config).toContain("active_provider: local");
+    expect(config).toContain("model: qwen3-coder");
+
+    await runImport({ target: "goose", features: "models", global: true, env });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_MODELS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.providers.local).toEqual({
+      api: "http://127.0.0.1:5678/v1",
+      env: ["LOCAL_MODELS_KEY"],
+      npm: "@ai-sdk/openai-compatible",
+      models: { "qwen3-coder": { id: "qwen3-coder", limit: { context: 131072 } } },
+    });
+    expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "writes Hermes Agent's named provider and default model, and imports them back",
+    async () => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
+      const env = { HOME_DIR: homeDir, NODE_ENV: "e2e" };
+      await writeFileContent(
+        join(projectDir, RULESYNC_MODELS_RELATIVE_FILE_PATH),
+        JSON.stringify(SOURCE),
+      );
+      await writeFileContent(
+        join(homeDir, ".hermes", "config.yaml"),
+        "terminal:\n  backend: local\n",
+      );
+
+      await runGenerate({ target: "hermesagent", features: "models", global: true, env });
+
+      const config = await readFileContent(join(homeDir, ".hermes", "config.yaml"));
+      expect(config).toContain("backend: local");
+      expect(config).toContain("api: http://127.0.0.1:5678/v1");
+      expect(config).toContain("key_env: LOCAL_MODELS_KEY");
+      expect(config).toContain("transport: chat_completions");
+      expect(config).toContain("provider: custom:local");
+      expect(config).toContain("default: qwen3-coder");
+
+      await runImport({ target: "hermesagent", features: "models", global: true, env });
+
+      const imported = JSON.parse(
+        await readFileContent(join(homeDir, RULESYNC_MODELS_RELATIVE_FILE_PATH)),
+      );
+      expect(imported.providers.local).toEqual({
+        api: "http://127.0.0.1:5678/v1",
+        env: ["LOCAL_MODELS_KEY"],
+        npm: "@ai-sdk/openai-compatible",
+        models: { "qwen3-coder": { id: "qwen3-coder", limit: { context: 131072 } } },
+      });
+      expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
+    },
+  );
 
   it("covers every models target in the global generate matrix", () => {
     assertGenerateMatrixCoversTargets({

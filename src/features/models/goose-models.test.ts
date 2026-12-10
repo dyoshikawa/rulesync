@@ -1,0 +1,232 @@
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { createMockLogger } from "../../test-utils/mock-logger.js";
+import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import { fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
+import { GooseCustomProvider, GooseModels, toGooseProvider } from "./goose-models.js";
+import { ModelsProcessor } from "./models-processor.js";
+
+const CONFIG_PATH = join(".config", "goose", "config.yaml");
+const PROVIDERS_DIR = join(".config", "goose", "custom_providers");
+
+describe("Goose models mapping", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("maps a provider to a Goose custom provider that names its key's variable", () => {
+    expect(toGooseProvider({ id: "local", provider: MODELS_SOURCE.providers.local })).toEqual({
+      name: "local",
+      engine: "openai",
+      display_name: "Local models",
+      api_key_env: "LOCAL_MODELS_KEY",
+      base_url: "http://127.0.0.1:5678/v1",
+      models: [
+        {
+          name: "ollama/qwen3-coder:30b",
+          context_limit: 131072,
+          reasoning: false,
+          supports_vision: false,
+        },
+      ],
+      requires_auth: true,
+    });
+  });
+
+  it("converts per-million prices to Goose's per-token prices only with input and output", () => {
+    const entry = toGooseProvider({
+      id: "p",
+      provider: {
+        api: "https://example.com/v1",
+        npm: "@ai-sdk/anthropic",
+        models: {
+          priced: { id: "priced", cost: { input: 3, output: 15, cache_read: 0.3 } },
+          partial: { id: "partial", cost: { input: 3 } },
+        },
+      },
+    });
+    expect(entry?.engine).toBe("anthropic");
+    expect(entry?.models).toEqual([
+      {
+        name: "priced",
+        input_token_cost: 0.000003,
+        output_token_cost: 0.000015,
+        cache_read_token_cost: 3e-7,
+      },
+      { name: "partial" },
+    ]);
+  });
+
+  it("writes no credential requirement without env, and skips providers Goose cannot load", () => {
+    expect(toGooseProvider({ id: "open", provider: { api: "http://x/v1" } })).toMatchObject({
+      api_key_env: "",
+      requires_auth: false,
+      engine: "openai",
+    });
+    const logger = createMockLogger();
+    expect(toGooseProvider({ id: "no-url", provider: { env: ["K"] }, logger })).toBeUndefined();
+    expect(
+      toGooseProvider({ id: "g", provider: { api: "http://x", npm: "@ai-sdk/google" }, logger }),
+    ).toBeUndefined();
+    expect(
+      toGooseProvider({ id: "../evil", provider: { api: "http://x" }, logger }),
+    ).toBeUndefined();
+    expect(toGooseProvider({ id: "Upper", provider: { api: "http://x" }, logger })).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledTimes(4);
+  });
+
+  it("writes one provider file per provider and the default into config.yaml", async () => {
+    await writeFileContent(
+      join(testDir, CONFIG_PATH),
+      "GOOSE_MODE: smart_approve\nproviders:\n  anthropic:\n    enabled: true\n    model: claude\n    configured: true\n",
+    );
+    const processor = new ModelsProcessor({
+      outputRoot: testDir,
+      toolTarget: "goose",
+      global: true,
+      logger: createMockLogger(),
+    });
+    const files = await processor.convertRulesyncFilesToToolFiles([rulesyncModelsFixture(testDir)]);
+    expect(files[0]).toBeInstanceOf(GooseModels);
+    expect(files[1]).toBeInstanceOf(GooseCustomProvider);
+    await processor.writeAiFiles(files);
+
+    const provider = JSON.parse(await readFileContent(join(testDir, PROVIDERS_DIR, "local.json")));
+    expect(provider.base_url).toBe("http://127.0.0.1:5678/v1");
+    const config = await readFileContent(join(testDir, CONFIG_PATH));
+    expect(config).toContain("GOOSE_MODE: smart_approve");
+    expect(config).toContain("active_provider: local");
+    expect(config).toMatch(/anthropic:\n\s+enabled: true\n\s+model: claude/);
+    expect(config).toMatch(/local:\n\s+enabled: true\n\s+model: ollama\/qwen3-coder:30b/);
+  });
+
+  it("leaves config.yaml alone without a default, and never creates it", async () => {
+    const source = { providers: MODELS_SOURCE.providers };
+    const processor = new ModelsProcessor({
+      outputRoot: testDir,
+      toolTarget: "goose",
+      global: true,
+      logger: createMockLogger(),
+    });
+    await processor.writeAiFiles(
+      await processor.convertRulesyncFilesToToolFiles([rulesyncModelsFixture(testDir, source)]),
+    );
+    expect(await fileExists(join(testDir, CONFIG_PATH))).toBe(false);
+    expect(await fileExists(join(testDir, PROVIDERS_DIR, "local.json"))).toBe(true);
+  });
+
+  it("warns when it replaces a provider file that differs", async () => {
+    await writeFileContent(
+      join(testDir, PROVIDERS_DIR, "local.json"),
+      JSON.stringify({ name: "local", engine: "openai", headers: { a: "b" } }),
+    );
+    const logger = createMockLogger();
+    await GooseModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      logger,
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("replacing"));
+  });
+
+  it("imports provider files and the active model back", async () => {
+    await writeFileContent(
+      join(testDir, CONFIG_PATH),
+      "active_provider: corp\nproviders:\n  corp:\n    enabled: true\n    model: gpt-4o\n    configured: true\n",
+    );
+    await writeFileContent(
+      join(testDir, PROVIDERS_DIR, "corp.json"),
+      JSON.stringify({
+        name: "corp",
+        engine: "openai",
+        display_name: "Corporate API",
+        api_key_env: "CORP_API_KEY",
+        base_url: "https://api.example.com/v1",
+        models: [
+          {
+            name: "gpt-4o",
+            context_limit: 128000,
+            input_token_cost: 0.0000025,
+            output_token_cost: 0.00001,
+            supports_vision: true,
+          },
+        ],
+      }),
+    );
+    await writeFileContent(
+      join(testDir, PROVIDERS_DIR, "local_ollama.json"),
+      JSON.stringify({
+        name: "local_ollama",
+        engine: "ollama",
+        base_url: "http://localhost:11434",
+      }),
+    );
+    await writeFileContent(join(testDir, PROVIDERS_DIR, "broken.json"), "{");
+    const logger = createMockLogger();
+    const goose = await GooseModels.fromFile({ outputRoot: testDir, global: true, logger });
+    expect(goose.hasModelsContent()).toBe(true);
+    expect(goose.toRulesyncModels().getJson()).toEqual({
+      providers: {
+        corp: {
+          name: "Corporate API",
+          api: "https://api.example.com/v1",
+          env: ["CORP_API_KEY"],
+          npm: "@ai-sdk/openai-compatible",
+          models: {
+            "gpt-4o": {
+              id: "gpt-4o",
+              limit: { context: 128000 },
+              modalities: { input: ["text", "image"] },
+              cost: { input: 2.5, output: 10 },
+            },
+          },
+        },
+      },
+      default: { provider: "corp", model: "gpt-4o" },
+    });
+    // The unparseable file and the Ollama-engine provider are each reported.
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the legacy flat GOOSE_PROVIDER / GOOSE_MODEL keys as the default", async () => {
+    await writeFileContent(
+      join(testDir, CONFIG_PATH),
+      "GOOSE_PROVIDER: anthropic\nGOOSE_MODEL: claude-sonnet-4-5\n",
+    );
+    const goose = await GooseModels.fromFile({ outputRoot: testDir, global: true });
+    expect(goose.toRulesyncModels().getJson().default).toEqual({
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+    });
+  });
+
+  it("imports nothing from a config without providers or a default", async () => {
+    await writeFileContent(join(testDir, CONFIG_PATH), "GOOSE_MODE: auto\n");
+    const goose = await GooseModels.fromFile({ outputRoot: testDir, global: true });
+    expect(goose.hasModelsContent()).toBe(false);
+  });
+
+  it("is global-only and never deletes its files", () => {
+    expect(ModelsProcessor.getToolTargets()).not.toContain("goose");
+    expect(ModelsProcessor.getToolTargets({ global: true })).toContain("goose");
+    expect(
+      GooseModels.forDeletion({
+        relativeDirPath: ".config/goose",
+        relativeFilePath: "config.yaml",
+      }).isDeletable(),
+    ).toBe(false);
+  });
+});
