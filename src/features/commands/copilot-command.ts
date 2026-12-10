@@ -5,12 +5,17 @@ import { z } from "zod/mini";
 import {
   COPILOT_PROMPTS_DIR_PATH,
   COPILOT_SKILLS_DIR_PATH,
+  COPILOT_SKILLS_GLOBAL_DIR_PATH,
 } from "../../constants/copilot-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
-import { copilotCommandSkillName } from "./copilot-command-skill-ownership.js";
+import {
+  COPILOT_COMMAND_SKILL_KEYS,
+  copilotCommandSkillName,
+  globalCommandSkillDirWriteBlockReason,
+} from "./copilot-command-skill-ownership.js";
 import {
   FrontmatterMarkdownToolCommand,
   type FrontmatterMarkdownToolCommandFrontmatter,
@@ -34,18 +39,6 @@ export const CopilotCommandFrontmatterSchema = z.looseObject({
 });
 
 export type CopilotCommandFrontmatter = z.infer<typeof CopilotCommandFrontmatterSchema>;
-
-/**
- * SKILL.md keys a command may author through its `copilot:` section. They are
- * the slash-command-related fields of the VS Code agent skill reference.
- * @see https://code.visualstudio.com/docs/agents/reference/agent-skills-reference
- */
-const COPILOT_COMMAND_SKILL_KEYS = [
-  "argument-hint",
-  "user-invocable",
-  "disable-model-invocation",
-  "context",
-] as const;
 
 /**
  * Prompt-file-only keys that have no skill equivalent. VS Code's own
@@ -72,14 +65,32 @@ const COPILOT_PROMPT_ONLY_KEYS = ["agent", "mode", "model", "tools"] as const;
  * `generate --delete` removes previously generated ones (the same migration
  * path as the Antigravity workflows-to-skills change).
  *
+ * In global mode each command is emitted into the personal skills tree,
+ * `~/.copilot/skills/<name>/SKILL.md`, the same tree `CopilotSkill` writes
+ * there. Prompt files never had a home-relative location (user prompt files
+ * live in the OS- and profile-specific VS Code data directory), so there is no
+ * legacy global tree to import or sweep: the commands processor skips the tool
+ * file scan in that scope (`skipGlobalToolFileScan`), and the skills feature
+ * owns the `~/.copilot/skills/` tree.
+ *
  * @see https://code.visualstudio.com/docs/agent-customization/prompt-files
  * @see https://code.visualstudio.com/docs/agent-customization/migrate-customizations#convert-prompt-files-to-skills
  */
 export class CopilotCommand extends FrontmatterMarkdownToolCommand<CopilotCommandFrontmatter> {
-  static getSettablePaths(): ToolCommandSettablePaths {
+  static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolCommandSettablePaths {
+    if (global) {
+      // Never scanned (see `skipGlobalToolFileScan`): the personal skills
+      // tree commands are emitted into.
+      return { relativeDirPath: COPILOT_SKILLS_GLOBAL_DIR_PATH };
+    }
     return {
       relativeDirPath: COPILOT_PROMPTS_DIR_PATH,
     };
+  }
+
+  /** The skills tree commands are emitted into in the given scope. */
+  private static getSkillsRelativeDirPath({ global }: { global: boolean }): string {
+    return global ? COPILOT_SKILLS_GLOBAL_DIR_PATH : COPILOT_SKILLS_DIR_PATH;
   }
 
   protected static override getToolTarget(): ToolTarget {
@@ -95,6 +106,7 @@ export class CopilotCommand extends FrontmatterMarkdownToolCommand<CopilotComman
     rulesyncCommand,
     validate = true,
     logger,
+    global = false,
   }: ToolCommandFromRulesyncCommandParams): CopilotCommand {
     const name = copilotCommandSkillName(rulesyncCommand.getRelativeFilePath());
     const rulesyncFrontmatter = rulesyncCommand.getFrontmatter();
@@ -115,6 +127,18 @@ export class CopilotCommand extends FrontmatterMarkdownToolCommand<CopilotComman
         skillFields[key] = copilotSection[key];
       }
     }
+    // VS Code reads the two invocation gates as booleans, and in global scope
+    // the next run only replaces a skill whose `disable-model-invocation` is a
+    // boolean, so a non-boolean value is dropped instead of written.
+    for (const key of ["disable-model-invocation", "user-invocable"] as const) {
+      if (skillFields[key] !== undefined && typeof skillFields[key] !== "boolean") {
+        logger?.warn(
+          `Copilot command ${quoteForLog(name)} sets '${key}' in the 'copilot' section to a ` +
+            "non-boolean value; ignored.",
+        );
+        delete skillFields[key];
+      }
+    }
 
     // VS Code requires a description; a blank one falls back like a missing one.
     const description = rulesyncFrontmatter.description?.trim() || `${name} command`;
@@ -131,15 +155,16 @@ export class CopilotCommand extends FrontmatterMarkdownToolCommand<CopilotComman
       outputRoot,
       frontmatter,
       body: rulesyncCommand.getBody().trim(),
-      relativeDirPath: join(COPILOT_SKILLS_DIR_PATH, name),
+      relativeDirPath: join(CopilotCommand.getSkillsRelativeDirPath({ global }), name),
       relativeFilePath: SKILL_FILE_NAME,
       validate,
     });
   }
 
   /**
-   * The emitted `.github/skills/<name>/` directory, so a skills target sharing
-   * that tree (`copilot`, `copilotcli`) does not sweep it as an orphan skill.
+   * The emitted `.github/skills/<name>/` (or `~/.copilot/skills/<name>/`)
+   * directory, so a skills target sharing that tree (`copilot`, `copilotcli`)
+   * does not sweep it as an orphan skill.
    */
   override getClaimedDirPaths(): string[] {
     if (this.relativeFilePath !== SKILL_FILE_NAME) {
@@ -150,26 +175,35 @@ export class CopilotCommand extends FrontmatterMarkdownToolCommand<CopilotComman
 
   /**
    * A rulesync skill with the same name that is written to the same
-   * `.github/skills/<name>/` directory takes precedence over the command.
+   * `.github/skills/<name>/` (or `~/.copilot/skills/<name>/`) directory takes
+   * precedence over the command. In global scope an existing personal skill
+   * rulesync did not generate from a command, or a symbolic link, is never
+   * overwritten either (see {@link globalCommandSkillDirWriteBlockReason}).
    */
   static async getWriteBlockReason({
     rulesyncCommand,
+    global = false,
     inputRoots,
+    outputRoot = process.cwd(),
   }: {
     rulesyncCommand: RulesyncCommand;
     global?: boolean;
     inputRoots: readonly string[];
+    outputRoot?: string;
   }): Promise<string | null> {
     const dirName = copilotCommandSkillName(rulesyncCommand.getRelativeFilePath());
     if (
       await rulesyncSkillTakesPrecedence({
         inputRoots,
         dirName,
-        skillsRelativeDirPath: COPILOT_SKILLS_DIR_PATH,
-        global: false,
+        skillsRelativeDirPath: CopilotCommand.getSkillsRelativeDirPath({ global }),
+        global,
       })
     ) {
       return "a rulesync skill with the same name targets the same skill directory and takes precedence; rename one of them to keep both";
+    }
+    if (global) {
+      return await globalCommandSkillDirWriteBlockReason({ outputRoot, dirName });
     }
     return null;
   }

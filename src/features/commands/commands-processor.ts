@@ -185,6 +185,12 @@ type ToolCommandFactory = {
       global: boolean;
       inputRoots: readonly string[];
       /**
+       * The root the command is written under, for a tool that inspects what
+       * already sits at its output path (Copilot refuses to overwrite a
+       * hand-written personal skill in `~/.copilot/skills/`).
+       */
+      outputRoot: string;
+      /**
        * Every target that generates commands into the same output root in
        * this run, for a tool whose output can collide with another target's
        * (Zed and Antigravity both emit commands into `.agents/skills/`).
@@ -219,6 +225,13 @@ type ToolCommandFactory = {
      * or crashing on — files that feature (or the user) placed there.
      */
     skipToolFileScan?: boolean;
+    /**
+     * Like {@link skipToolFileScan}, but only in global scope: the project
+     * scope still scans its legacy tree (Copilot's `.github/prompts/`), while
+     * the global commands surface lives only in a tree another feature owns
+     * (Copilot's `~/.copilot/skills/`).
+     */
+    skipGlobalToolFileScan?: boolean;
     /**
      * Whether the upstream tool reads the project commands from the
      * **committed** repository through a root too generic to ignore (Letta
@@ -503,10 +516,19 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // (`.github/skills/<name>/SKILL.md`, invoked as `/<name>`). The
         // settable path stays the legacy prompts directory, so import and the
         // `--delete` sweep still read previously generated prompt files.
+        // Global commands go to the personal skills tree
+        // (`~/.copilot/skills/<name>/SKILL.md`); prompt files never had a
+        // home-relative location, so there is no legacy global tree to scan
+        // (`skipGlobalToolFileScan`; `CopilotCommand.getSettablePaths` returns
+        // the skills tree in that scope only for information — keep the two
+        // in step, a scan of it would put a user's stray `*.prompt.md` file on
+        // the `--delete` list).
+        // https://code.visualstudio.com/docs/agents/reference/agent-skills-reference
         extension: "prompt.md",
         skipOutputPathCollision: true,
+        skipGlobalToolFileScan: true,
         supportsProject: true,
-        supportsGlobal: false,
+        supportsGlobal: true,
         isSimulated: false,
         supportsSubdirectory: false,
       },
@@ -1283,6 +1305,7 @@ export class CommandsProcessor extends FeatureProcessor {
         rulesyncCommand: commandToConvert,
         global: this.global,
         inputRoots: this.inputRoots,
+        outputRoot: this.outputRoot,
         runToolTargets: this.runToolTargets,
       });
       if (writeBlockReason !== undefined && writeBlockReason !== null) {
@@ -1567,7 +1590,8 @@ export class CommandsProcessor extends FeatureProcessor {
 
   /**
    * Whether {@link loadToolFiles} must not scan the tool's output tree at all.
-   * `skipToolFileScan` targets never scan it; a `committedOutput` target is not
+   * `skipToolFileScan` targets never scan it, `skipGlobalToolFileScan` targets
+   * not in global scope; a `committedOutput` target is not
    * swept at project scope, because nothing on disk tells a hand-written
    * command in such a committed root apart from one rulesync generated.
    */
@@ -1579,6 +1603,7 @@ export class CommandsProcessor extends FeatureProcessor {
     forDeletion: boolean;
   }): boolean {
     if (factory.meta.skipToolFileScan) return true;
+    if (factory.meta.skipGlobalToolFileScan && this.global) return true;
     return forDeletion && factory.meta.committedOutput === true && !this.global;
   }
 
