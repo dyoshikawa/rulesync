@@ -1,12 +1,18 @@
 # Privacy Policy
 
-Last updated: December 8, 2026
+Last updated: December 10, 2026
 
 This policy describes how the Rulesync command-line application and its Model
 Context Protocol (MCP) server handle information. It covers the standalone
-executable and the npm distribution. Services you connect to, AI development
-tools that consume Rulesync's output, and their hosting providers have their own
-privacy policies.
+executable, the npm distribution, and the Homebrew distribution, as well as the
+programmatic API exported by the npm package, which performs the same local
+file operations as the corresponding commands. Services you connect to, AI
+development tools that consume Rulesync's output, and their hosting providers
+have their own privacy policies.
+
+This policy does not cover the Rulesync documentation website
+(rulesync.dyoshikawa.com). Visits to the website are handled by its hosting
+provider under that provider's own policies.
 
 ## Local files and configuration
 
@@ -41,6 +47,10 @@ remote resources. These operations include:
   be redirected to GitHub's release-asset infrastructure. The requested asset
   identifies its operating system and processor architecture.
 
+GitHub API requests carry the default `User-Agent` header of the Octokit
+client library, which identifies the library version and the JavaScript runtime
+and its version.
+
 The receiving services can see normal connection and request information, such
 as your IP address, the requested resource, and request headers. Authenticated
 requests can also be associated with the account represented by the credentials
@@ -50,7 +60,9 @@ logging, retention, and other handling of these requests are governed by their
 own policies and your agreements with them.
 
 Rulesync does not check for updates automatically at ordinary startup. A source
-download or update is initiated by the corresponding command or MCP tool call.
+download or check is initiated by the corresponding command or MCP tool call. An
+update check or self-update runs only when you invoke the `rulesync update`
+command; the MCP server does not expose it.
 GitHub API and release-download requests use HTTPS. The Git and npm source
 transports also allow user-configured unencrypted endpoints; the application
 warns when those are selected.
