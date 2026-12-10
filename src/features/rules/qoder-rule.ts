@@ -621,14 +621,12 @@ export class QoderRule extends ToolRule {
             relativeFilePath,
           });
     // A universal glob next to specific ones still matches every file, so the
-    // rule is always on (unless a negation narrows it, which only a glob list
-    // can express).
+    // rule is always on. A negation narrows it, which only a glob list can
+    // express, so the list is then kept whole, universal glob included.
     const coversEverything =
       sourceGlobs.some((glob) => UNIVERSAL_GLOBS.has(glob)) &&
       !sourceGlobs.some((glob) => glob.startsWith("!"));
-    const specificGlobs = coversEverything
-      ? []
-      : sourceGlobs.filter((glob) => !UNIVERSAL_GLOBS.has(glob));
+    const specificGlobs = coversEverything ? [] : sourceGlobs;
     let trigger = storedTrigger ?? (specificGlobs.length > 0 ? "glob" : "always_on");
     const description = section.description ?? rulesyncFrontmatter.description;
 
@@ -637,7 +635,9 @@ export class QoderRule extends ToolRule {
     if (trigger === "glob" && specificGlobs.length === 0) {
       warnWithFallback(
         undefined,
-        `Rule ${relativeFilePath} sets qoder.trigger "glob" without specific globs, which Qoder would never apply. Writing it as "always_on" instead; add specific globs (or qoder.glob) to scope it.`,
+        coversEverything
+          ? `Rule ${relativeFilePath} sets qoder.trigger "glob", but its globs include a match-everything glob, so the rule applies to every file. Writing it as "always_on" instead; remove the match-everything glob to scope it.`
+          : `Rule ${relativeFilePath} sets qoder.trigger "glob" without specific globs, which Qoder would never apply. Writing it as "always_on" instead; add specific globs (or qoder.glob) to scope it.`,
       );
       trigger = "always_on";
     }
