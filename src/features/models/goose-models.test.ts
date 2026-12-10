@@ -216,7 +216,7 @@ describe("Goose models mapping", () => {
     });
   });
 
-  it("skips a provider ID Goose ships, and does not write a default that names it", async () => {
+  it("skips a provider ID Goose ships, but points a default that names it at Goose's own", async () => {
     const logger = createMockLogger();
     expect(
       toGooseProvider({ id: "openrouter", provider: { api: "http://x/v1" }, logger }),
@@ -228,15 +228,62 @@ describe("Goose models mapping", () => {
       outputRoot: testDir,
       global: true,
       rulesyncModels: rulesyncModelsFixture(testDir, {
-        providers: { mistral: { api: "http://x/v1", models: { m: { id: "m" } } } },
-        default: { provider: "mistral", model: "m" },
+        providers: { anthropic: { env: ["ANTHROPIC_API_KEY"] } },
+        default: { provider: "anthropic", model: "claude-sonnet-4-5" },
       }),
       logger,
     });
-    expect(goose.getFileContent()).toBe("GOOSE_MODE: auto\n");
+    expect(goose.getFileContent()).toContain("active_provider: anthropic");
+    expect(goose.getFileContent()).toMatch(
+      /anthropic:\n\s+enabled: true\n\s+model: claude-sonnet-4-5/,
+    );
+    expect(
+      await GooseModels.getAuxiliaryFiles({
+        outputRoot: testDir,
+        global: true,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: { anthropic: { env: ["ANTHROPIC_API_KEY"] } },
+        }),
+      }),
+    ).toEqual([]);
+  });
+
+  it("does not write a default whose provider is skipped for another reason", async () => {
+    const logger = createMockLogger();
+    await writeFileContent(join(testDir, CONFIG_PATH), "GOOSE_MODE: auto\n");
+    for (const provider of [{ api: "http://x", npm: "@ai-sdk/google" }, { env: ["K"] }]) {
+      const goose = await GooseModels.fromRulesyncModels({
+        outputRoot: testDir,
+        global: true,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: { my_gemini: provider },
+          default: { provider: "my_gemini", model: "m" },
+        }),
+        logger,
+      });
+      expect(goose.getFileContent()).toBe("GOOSE_MODE: auto\n");
+    }
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining("not writing the default model"),
     );
+  });
+
+  it("warns when an Anthropic-compatible api does not end in /v1, and strips a trailing /v1/", () => {
+    const logger = createMockLogger();
+    expect(
+      toGooseProvider({
+        id: "mm",
+        provider: { api: "https://x.example/anthropic/v1/", npm: "@ai-sdk/anthropic" },
+        logger,
+      })?.base_url,
+    ).toBe("https://x.example/anthropic");
+    expect(logger.warn).not.toHaveBeenCalled();
+    toGooseProvider({
+      id: "mm",
+      provider: { api: "https://x.example/anthropic", npm: "@ai-sdk/anthropic" },
+      logger,
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('does not end in "/v1"'));
   });
 
   it("imports provider files and the active model back", async () => {

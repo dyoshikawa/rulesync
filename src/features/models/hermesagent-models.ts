@@ -26,6 +26,7 @@ import {
   getHermesagentSharedConfigWritePaths,
 } from "../../utils/hermesagent.js";
 import type { Logger } from "../../utils/logger.js";
+import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, parseSharedConfigFile } from "../shared/shared-config-gateway.js";
@@ -243,11 +244,36 @@ const HERMES_MAPPED_PROVIDER_FIELDS = [
   "models",
 ] as const;
 
-function withoutKeys(
-  value: Record<string, unknown>,
-  keys: readonly string[],
-): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
+/**
+ * Warns about kept fields that change what the generated entry does: a kept
+ * credential next to a generated `key_env` (Hermes runs `key_cmd` before it,
+ * and uses `api_key` when the variable is unset), and a kept `enabled: false`,
+ * which keeps the provider hidden.
+ */
+function warnKeptHermesFields({
+  id,
+  existing,
+  generated,
+  logger,
+}: {
+  id: string;
+  existing: Record<string, unknown>;
+  generated: HermesProvider;
+  logger?: Logger;
+}): void {
+  if (generated.key_env !== undefined) {
+    const kept = (["key_cmd", "api_key"] as const).filter((key) => existing[key] !== undefined);
+    if (kept.length > 0) {
+      logger?.warn(
+        `Hermes Agent models: provider "${id}" keeps its \`${kept.join("` and `")}\` next to the generated \`key_env\`; Hermes runs \`key_cmd\` before \`key_env\`, and uses \`api_key\` when the variable is unset.`,
+      );
+    }
+  }
+  if (existing.enabled === false) {
+    logger?.warn(
+      `Hermes Agent models: provider "${id}" keeps \`enabled: false\` from config.yaml, so Hermes keeps it hidden. Remove that line to use it.`,
+    );
+  }
 }
 
 /**
@@ -256,22 +282,29 @@ function withoutKeys(
  * included) is kept, as is every other field of a model listed in both.
  */
 export function mergeHermesProvider({
+  id,
   existing,
   generated,
+  logger,
 }: {
+  id: string;
   existing: unknown;
   generated: HermesProvider;
+  logger?: Logger;
 }): HermesProvider {
   if (!isRecord(existing)) return generated;
+  warnKeptHermesFields({ id, existing, generated, logger });
   const existingModels = isRecord(existing.models) ? existing.models : {};
   const generatedModels = isRecord(generated.models) ? generated.models : undefined;
   const models =
     generatedModels &&
     Object.fromEntries(
-      Object.entries(generatedModels).map(([id, model]) => {
-        const previous = Object.hasOwn(existingModels, id) ? existingModels[id] : undefined;
+      Object.entries(generatedModels).map(([modelId, model]) => {
+        const previous = Object.hasOwn(existingModels, modelId)
+          ? existingModels[modelId]
+          : undefined;
         return [
-          id,
+          modelId,
           isRecord(previous) && isRecord(model)
             ? { ...withoutKeys(previous, ["context_length"]), ...model }
             : model,
@@ -322,35 +355,6 @@ function toHermesProviders({
     if (entry) generated[id] = entry;
   }
   return generated;
-}
-
-/**
- * The default to write, if any. A default that names a provider the file
- * declares but that is skipped (with a warning of its own) would point Hermes
- * at an entry that does not exist, or at a built-in provider of the same name.
- */
-function hermesDefaultToWrite({
-  defaultValue,
-  providers,
-  generated,
-  logger,
-}: {
-  defaultValue: ModelsDefault | undefined;
-  providers: Record<string, RulesyncModelProvider>;
-  generated: Record<string, HermesProvider>;
-  logger?: Logger;
-}): ModelsDefault | undefined {
-  if (defaultValue === undefined) return undefined;
-  if (
-    Object.hasOwn(providers, defaultValue.provider) &&
-    !Object.hasOwn(generated, defaultValue.provider)
-  ) {
-    logger?.warn(
-      `Hermes Agent models: not writing the default model: its provider "${defaultValue.provider}" is skipped.`,
-    );
-    return undefined;
-  }
-  return defaultValue;
 }
 
 /**
@@ -441,7 +445,10 @@ export class HermesagentModels extends ToolModels {
     });
 
     const generated = toHermesProviders({ providers, logger });
-    const defaultToWrite = hermesDefaultToWrite({ defaultValue, providers, generated, logger });
+    // A provider skipped for lacking an `api` names a built-in provider (an
+    // entry without an endpoint only tunes one), so a default that names it
+    // is written as the bare built-in ID.
+    const defaultToWrite = defaultValue;
 
     let fileContent = existingContent;
     if (Object.keys(generated).length > 0 || defaultToWrite) {
@@ -451,8 +458,10 @@ export class HermesagentModels extends ToolModels {
       const merged: Record<string, HermesProvider> = {};
       for (const [id, entry] of Object.entries(generated)) {
         merged[id] = mergeHermesProvider({
+          id,
           existing: Object.hasOwn(existingProviders, id) ? existingProviders[id] : undefined,
           generated: entry,
+          logger,
         });
       }
       warnChangedHermesProviders({ existing: existingProviders, merged, logger });

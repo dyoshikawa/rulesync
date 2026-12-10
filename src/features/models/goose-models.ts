@@ -26,6 +26,7 @@ import { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
 import { directoryExists, listFileNames, readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
 import {
@@ -294,6 +295,45 @@ function fromGooseModel(model: GooseModel): RulesyncModel {
   };
 }
 
+/**
+ * The engine and base URL of a provider Goose can load, or why it is skipped.
+ */
+function checkGooseProvider({
+  id,
+  provider,
+}: {
+  id: string;
+  provider: RulesyncModelProvider;
+}): { engine: string; api: string } | { skip: string } {
+  if (!GOOSE_PROVIDER_ID_PATTERN.test(id)) {
+    return {
+      skip: `Goose models: skipping provider "${id}": Goose provider IDs use only lowercase letters, digits, "_" and "-" (and do not start with "-").`,
+    };
+  }
+  const api = provider.api === "" ? undefined : provider.api;
+  if (GOOSE_BUILTIN_PROVIDER_IDS.has(id)) {
+    return {
+      skip:
+        api === undefined
+          ? `Goose models: provider "${id}" is one Goose ships, so no custom provider file is written for it; a default that names it points at Goose's own provider.`
+          : `Goose models: skipping provider "${id}": Goose ships a provider with this ID, and a custom provider file would replace it. Give the provider another ID in .rulesync/models.jsonc.`,
+    };
+  }
+  if (api === undefined) {
+    return {
+      skip: `Goose models: skipping provider "${id}": it has no base URL (\`api\`), which a Goose custom provider requires.`,
+    };
+  }
+  const engine =
+    provider.npm === undefined ? GOOSE_DEFAULT_ENGINE : GOOSE_ENGINE_BY_NPM[provider.npm];
+  if (engine === undefined) {
+    return {
+      skip: `Goose models: skipping provider "${id}": its package "${provider.npm}" has no Goose engine (Goose speaks the OpenAI and Anthropic APIs for custom providers).`,
+    };
+  }
+  return { engine, api };
+}
+
 /** A provider as Goose's declarative provider file, or `undefined` when Goose could not load it. */
 export function toGooseProvider({
   id,
@@ -304,31 +344,16 @@ export function toGooseProvider({
   provider: RulesyncModelProvider;
   logger?: Logger;
 }): GooseProvider | undefined {
-  if (!GOOSE_PROVIDER_ID_PATTERN.test(id)) {
-    logger?.warn(
-      `Goose models: skipping provider "${id}": Goose provider IDs use only lowercase letters, digits, "_" and "-" (and do not start with "-").`,
-    );
+  const checked = checkGooseProvider({ id, provider });
+  if ("skip" in checked) {
+    logger?.warn(checked.skip);
     return undefined;
   }
-  if (GOOSE_BUILTIN_PROVIDER_IDS.has(id)) {
+  const { engine, api } = checked;
+  if (engine === "anthropic" && !ANTHROPIC_VERSION_SUFFIX_PATTERN.test(api)) {
     logger?.warn(
-      `Goose models: skipping provider "${id}": Goose ships a provider with this ID, and a custom provider file would replace it. Give the provider another ID in .rulesync/models.jsonc.`,
+      `Goose models: the \`api\` of Anthropic-compatible provider "${id}" does not end in "/v1", as a models.dev Anthropic base URL does; Goose requests "v1/messages" below the URL it is given.`,
     );
-    return undefined;
-  }
-  if (provider.api === undefined || provider.api === "") {
-    logger?.warn(
-      `Goose models: skipping provider "${id}": it has no base URL (\`api\`), which a Goose custom provider requires.`,
-    );
-    return undefined;
-  }
-  const engine =
-    provider.npm === undefined ? GOOSE_DEFAULT_ENGINE : GOOSE_ENGINE_BY_NPM[provider.npm];
-  if (engine === undefined) {
-    logger?.warn(
-      `Goose models: skipping provider "${id}": its package "${provider.npm}" has no Goose engine (Goose speaks the OpenAI and Anthropic APIs for custom providers).`,
-    );
-    return undefined;
   }
   const models: GooseModel[] = [];
   for (const [modelKey, model] of Object.entries(provider.models ?? {})) {
@@ -349,7 +374,7 @@ export function toGooseProvider({
     // Goose reads the key from this environment variable (or its keyring);
     // without one, it sends no credential.
     api_key_env: apiKeyEnv ?? "",
-    base_url: toGooseBaseUrl({ engine, api: provider.api }),
+    base_url: toGooseBaseUrl({ engine, api }),
     models,
     requires_auth: apiKeyEnv !== undefined,
   };
@@ -434,13 +459,6 @@ const GOOSE_MAPPED_MODEL_FIELDS = [
   "cache_read_token_cost",
   "cache_write_token_cost",
 ] as const;
-
-function withoutKeys(
-  value: Record<string, unknown>,
-  keys: readonly string[],
-): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
-}
 
 /**
  * The generated provider merged over an existing custom provider file with the
@@ -661,17 +679,18 @@ export class GooseModels extends ToolModels {
       toolTarget: "goose",
     });
     let fileContent = existingContent;
-    const defaultProvider =
-      defaultValue && Object.hasOwn(providers, defaultValue.provider)
-        ? providers[defaultValue.provider]
-        : undefined;
     // A default that names a provider the file declares but Goose cannot load
-    // (skipped with a warning of its own) would point Goose at nothing, or at
-    // the provider Goose ships under that ID.
+    // (skipped with a warning of its own) would point Goose at nothing. A
+    // provider Goose ships is not written either, but a default that names
+    // it points at Goose's own provider, which is what the ID means there.
     const defaultIsSkipped =
       defaultValue !== undefined &&
-      defaultProvider !== undefined &&
-      toGooseProvider({ id: defaultValue.provider, provider: defaultProvider }) === undefined;
+      Object.hasOwn(providers, defaultValue.provider) &&
+      !GOOSE_BUILTIN_PROVIDER_IDS.has(defaultValue.provider) &&
+      toGooseProvider({
+        id: defaultValue.provider,
+        provider: providers[defaultValue.provider]!,
+      }) === undefined;
     if (defaultValue && defaultIsSkipped) {
       logger?.warn(
         `Goose models: not writing the default model: its provider "${defaultValue.provider}" is skipped.`,

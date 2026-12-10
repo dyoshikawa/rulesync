@@ -8,6 +8,7 @@ import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import {
   HermesagentModels,
+  mergeHermesProvider,
   toHermesCustomProviderSlug,
   toHermesProvider,
 } from "./hermesagent-models.js";
@@ -156,22 +157,53 @@ describe.skipIf(process.platform === "win32")("Hermes Agent models mapping", () 
     expect(hermes.toRulesyncModels().getJson()).toEqual(imported.getJson());
   });
 
-  it("does not write a default whose provider is skipped", async () => {
+  it("writes a default whose provider has no api as the built-in provider", async () => {
     const logger = createMockLogger();
     await writeFileContent(join(testDir, CONFIG_PATH), "model:\n  provider: openrouter\n");
     await generate({
       source: {
-        providers: { no_url: { env: ["K"] } },
-        default: { provider: "no_url", model: "m" },
+        providers: { anthropic: { env: ["ANTHROPIC_API_KEY"] } },
+        default: { provider: "anthropic", model: "claude-sonnet-4-5" },
       },
       logger,
     });
-    expect(await readFileContent(join(testDir, CONFIG_PATH))).toBe(
-      "model:\n  provider: openrouter\n",
+    const written = await readFileContent(join(testDir, CONFIG_PATH));
+    expect(written).toMatch(/model:\n\s+provider: anthropic\n\s+default: claude-sonnet-4-5/);
+    expect(written).not.toContain("providers:");
+  });
+
+  it("warns about a kept key_cmd / api_key next to a generated key_env, and a kept enabled: false", () => {
+    const logger = createMockLogger();
+    const merged = mergeHermesProvider({
+      id: "work",
+      existing: { api: "http://old", key_cmd: "mint", api_key: "sk-x", enabled: false },
+      generated: { api: "http://new", key_env: "WORK_KEY" },
+      logger,
+    });
+    expect(merged).toEqual({
+      key_cmd: "mint",
+      api_key: "sk-x",
+      enabled: false,
+      api: "http://new",
+      key_env: "WORK_KEY",
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("`key_cmd` and `api_key`"));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("enabled: false"));
+  });
+
+  it("accepts a config.yaml that holds only comments", async () => {
+    await writeFileContent(join(testDir, CONFIG_PATH), "# Hermes settings\n# none yet\n");
+    await generate();
+    expect(await readFileContent(join(testDir, CONFIG_PATH))).toContain("custom:local");
+  });
+
+  it("resolves a custom:<slug> shared by two keys to the first one in the file", async () => {
+    await writeFileContent(
+      join(testDir, CONFIG_PATH),
+      "model:\n  provider: custom:box\n  default: m\nproviders:\n  Box:\n    api: http://a/v1\n  box:\n    api: http://b/v1\n",
     );
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining("not writing the default model"),
-    );
+    const hermes = await HermesagentModels.fromFile({ outputRoot: testDir, global: true });
+    expect(hermes.toRulesyncModels().getJson().default?.provider).toBe("Box");
   });
 
   it("resolves a custom:<slug> default to the provider key with that slug", async () => {
