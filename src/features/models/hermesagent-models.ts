@@ -120,7 +120,7 @@ export function toHermesProvider({
   // name; it is not a custom provider.
   if (provider.api === undefined || provider.api === "") {
     logger?.warn(
-      `Hermes Agent models: skipping provider "${id}": it has no base URL (\`api\`), which a Hermes custom provider requires.`,
+      `Hermes Agent models: provider "${id}" has no base URL (\`api\`), so it is not written as a custom provider; Hermes reads the ID as a built-in provider of that name.`,
     );
     return undefined;
   }
@@ -449,6 +449,15 @@ export class HermesagentModels extends ToolModels {
     // entry without an endpoint only tunes one), so a default that names it
     // is written as the bare built-in ID.
     const defaultToWrite = defaultValue;
+    if (
+      defaultToWrite &&
+      Object.hasOwn(providers, defaultToWrite.provider) &&
+      !Object.hasOwn(generated, defaultToWrite.provider)
+    ) {
+      logger?.warn(
+        `Hermes Agent models: the default model names provider "${defaultToWrite.provider}", which has no \`api\`, so Hermes resolves it as a built-in provider ID.`,
+      );
+    }
 
     let fileContent = existingContent;
     if (Object.keys(generated).length > 0 || defaultToWrite) {

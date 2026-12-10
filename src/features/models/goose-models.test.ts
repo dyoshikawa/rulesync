@@ -244,14 +244,44 @@ describe("Goose models mapping", () => {
         rulesyncModels: rulesyncModelsFixture(testDir, {
           providers: { anthropic: { env: ["ANTHROPIC_API_KEY"] } },
         }),
+        logger,
       }),
     ).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('provider "anthropic" is one Goose ships'),
+    );
+  });
+
+  it("does not write a default that names a built-in ID declaring its own api", async () => {
+    const logger = createMockLogger();
+    await writeFileContent(join(testDir, CONFIG_PATH), "GOOSE_MODE: auto\n");
+    const goose = await GooseModels.fromRulesyncModels({
+      outputRoot: testDir,
+      global: true,
+      rulesyncModels: rulesyncModelsFixture(testDir, {
+        providers: {
+          anthropic: {
+            api: "https://gw.corp/anthropic/v1",
+            npm: "@ai-sdk/anthropic",
+            env: ["GW_KEY"],
+          },
+        },
+        default: { provider: "anthropic", model: "claude-sonnet-4-5" },
+      }),
+      logger,
+    });
+    expect(goose.getFileContent()).toBe("GOOSE_MODE: auto\n");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'not writing the default model: its provider "anthropic" declares an `api`',
+      ),
+    );
   });
 
   it("does not write a default whose provider is skipped for another reason", async () => {
-    const logger = createMockLogger();
     await writeFileContent(join(testDir, CONFIG_PATH), "GOOSE_MODE: auto\n");
     for (const provider of [{ api: "http://x", npm: "@ai-sdk/google" }, { env: ["K"] }]) {
+      const logger = createMockLogger();
       const goose = await GooseModels.fromRulesyncModels({
         outputRoot: testDir,
         global: true,
@@ -262,10 +292,12 @@ describe("Goose models mapping", () => {
         logger,
       });
       expect(goose.getFileContent()).toBe("GOOSE_MODE: auto\n");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'not writing the default model: its provider "my_gemini" is skipped',
+        ),
+      );
     }
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining("not writing the default model"),
-    );
   });
 
   it("warns when an Anthropic-compatible api does not end in /v1, and strips a trailing /v1/", () => {

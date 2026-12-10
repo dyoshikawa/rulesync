@@ -535,6 +535,42 @@ function readGooseDefault(config: Record<string, unknown>): ModelsDefault | unde
 }
 
 /**
+ * Whether a declared default is not written. A default that names a provider
+ * the file declares but Goose cannot load (skipped with a warning of its own)
+ * would point Goose at nothing. A provider Goose ships is not written either:
+ * a default that names one without an `api` points at Goose's own provider,
+ * which is what the ID means there, but one that declares an `api` meant a
+ * different endpoint, so pointing at Goose's own would send prompts (and the
+ * vendor credential) elsewhere than intended.
+ */
+function gooseDefaultIsSkipped({
+  defaultValue,
+  providers,
+  logger,
+}: {
+  defaultValue: ModelsDefault | undefined;
+  providers: Record<string, RulesyncModelProvider>;
+  logger?: Logger;
+}): boolean {
+  if (defaultValue === undefined || !Object.hasOwn(providers, defaultValue.provider)) {
+    return false;
+  }
+  const id = defaultValue.provider;
+  const provider = providers[id]!;
+  const declaresApi = provider.api !== undefined && provider.api !== "";
+  if (GOOSE_BUILTIN_PROVIDER_IDS.has(id)) {
+    if (!declaresApi) return false;
+    logger?.warn(
+      `Goose models: not writing the default model: its provider "${id}" declares an \`api\` but has the ID of a provider Goose ships, so Goose would use its own provider instead. Rename the provider in .rulesync/models.jsonc.`,
+    );
+    return true;
+  }
+  if (toGooseProvider({ id, provider }) !== undefined) return false;
+  logger?.warn(`Goose models: not writing the default model: its provider "${id}" is skipped.`);
+  return true;
+}
+
+/**
  * One Goose custom provider file. Rulesync writes it as a whole, and never
  * deletes it: Goose Desktop keeps the providers it creates in the same
  * directory, so a file that is no longer generated may be the user's.
@@ -679,23 +715,7 @@ export class GooseModels extends ToolModels {
       toolTarget: "goose",
     });
     let fileContent = existingContent;
-    // A default that names a provider the file declares but Goose cannot load
-    // (skipped with a warning of its own) would point Goose at nothing. A
-    // provider Goose ships is not written either, but a default that names
-    // it points at Goose's own provider, which is what the ID means there.
-    const defaultIsSkipped =
-      defaultValue !== undefined &&
-      Object.hasOwn(providers, defaultValue.provider) &&
-      !GOOSE_BUILTIN_PROVIDER_IDS.has(defaultValue.provider) &&
-      toGooseProvider({
-        id: defaultValue.provider,
-        provider: providers[defaultValue.provider]!,
-      }) === undefined;
-    if (defaultValue && defaultIsSkipped) {
-      logger?.warn(
-        `Goose models: not writing the default model: its provider "${defaultValue.provider}" is skipped.`,
-      );
-    }
+    const defaultIsSkipped = gooseDefaultIsSkipped({ defaultValue, providers, logger });
     if (defaultValue && !defaultIsSkipped) {
       const fileKey = sharedConfigFileKey(paths);
       const config = parseSharedConfigFile({ fileKey, fileContent: existingContent, filePath });

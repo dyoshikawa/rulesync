@@ -170,6 +170,29 @@ describe.skipIf(process.platform === "win32")("Hermes Agent models mapping", () 
     const written = await readFileContent(join(testDir, CONFIG_PATH));
     expect(written).toMatch(/model:\n\s+provider: anthropic\n\s+default: claude-sonnet-4-5/);
     expect(written).not.toContain("providers:");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Hermes reads the ID as a built-in provider"),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("resolves it as a built-in provider ID"),
+    );
+  });
+
+  it("writes a default whose non-built-in provider has no api as given, with a warning", async () => {
+    const logger = createMockLogger();
+    await generate({
+      source: {
+        providers: { my_box: { env: ["K"] } },
+        default: { provider: "my_box", model: "m" },
+      },
+      logger,
+    });
+    expect(await readFileContent(join(testDir, CONFIG_PATH))).toMatch(
+      /model:\n\s+provider: my_box\n\s+default: m/,
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('names provider "my_box", which has no `api`'),
+    );
   });
 
   it("warns about a kept key_cmd / api_key next to a generated key_env, and a kept enabled: false", () => {
