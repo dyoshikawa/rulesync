@@ -137,11 +137,15 @@ function applyGooseStdioFields(
     if (typeof command[0] === "string") ext.cmd = command[0];
     const rest = command.slice(1).filter((c): c is string => typeof c === "string");
     const args = isStringArray(config.args) ? config.args : [];
-    if (rest.length > 0 || args.length > 0) ext.args = [...rest, ...args];
+    ext.args = [...rest, ...args];
   } else if (typeof command === "string") {
     ext.cmd = command;
     if (isStringArray(config.args)) ext.args = config.args;
   }
+  // Goose's `Stdio` variant declares `args: Vec<String>` without a serde
+  // default, so an entry without `args` fails to deserialize and Goose skips it
+  // as malformed. Always write the key, even when the server takes no arguments.
+  ext.args ??= [];
   if (isPlainObject(config.env)) ext.envs = omitPrototypePollutionKeys(config.env);
   if (typeof config.cwd === "string") ext.cwd = config.cwd;
 }
@@ -182,6 +186,9 @@ function convertServerToGooseExtension(
     }
     if (url !== undefined) ext.uri = url;
     if (isPlainObject(config.headers)) ext.headers = omitPrototypePollutionKeys(config.headers);
+    // Goose's `StreamableHttp` variant reads `envs` too (for `$VAR`
+    // substitution in headers and the OAuth client secret).
+    if (isPlainObject(config.env)) ext.envs = omitPrototypePollutionKeys(config.env);
   }
 
   ext.enabled = config.disabled !== true;
@@ -190,6 +197,63 @@ function convertServerToGooseExtension(
   if (timeout !== undefined) ext.timeout = timeout;
 
   return ext;
+}
+
+/**
+ * The keys of a Goose MCP extension that rulesync derives from the canonical
+ * server and therefore owns. Every other key on an existing entry (`socket`,
+ * `env_keys`, `available_tools`, `client_id`, `client_secret_key`, `scopes`,
+ * `description`, `display_name`, `bundled`, ...) has no canonical counterpart
+ * and is carried over when rulesync regenerates the entry. `env` is listed
+ * because it is Goose's serde alias for `envs` on stdio extensions: keeping a
+ * stale `env` beside the regenerated `envs` would make the entry a duplicate
+ * field Goose refuses to load.
+ */
+const GOOSE_OWNED_EXTENSION_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "type",
+  "cmd",
+  "args",
+  "envs",
+  "env",
+  "cwd",
+  "uri",
+  "headers",
+  "enabled",
+  "timeout",
+]);
+
+/**
+ * Merges a regenerated MCP extension onto the existing entry of the same name,
+ * so the keys rulesync does not model survive a regenerate. Dropping
+ * `available_tools` would silently widen a tool allowlist the user configured,
+ * and dropping `client_id` / `socket` would break an OAuth or Unix-socket
+ * server. The unmodeled keys are only kept while the transport stays the same
+ * (or moves from the retired `sse` to `streamable_http`, Goose's documented
+ * migration): when a server switches between `stdio` and a remote transport it
+ * is a different server, and the old keys may not apply to it.
+ */
+function mergeGooseExtension({
+  generated,
+  existing,
+  existingType,
+}: {
+  generated: Record<string, unknown>;
+  existing: Record<string, unknown>;
+  existingType: string;
+}): Record<string, unknown> {
+  const generatedType = generated.type;
+  const sameTransport =
+    existingType === generatedType ||
+    (existingType === "sse" && generatedType === "streamable_http");
+  if (!sameTransport) return generated;
+
+  const merged: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(existing)) {
+    if (PROTOTYPE_POLLUTION_KEYS.has(key) || GOOSE_OWNED_EXTENSION_KEYS.has(key)) continue;
+    merged[key] = value;
+  }
+  return { ...generated, ...merged };
 }
 
 /**
@@ -208,7 +272,10 @@ function convertServerToGooseExtension(
  * entry rulesync can positively identify as an MCP server is rulesync's to
  * replace, so a server deleted from `.rulesync/.mcp.json` is retracted (with a
  * warning naming it) while an entry of an unrecognized shape or a future
- * extension type is left alone rather than assumed to be ours.
+ * extension type is left alone rather than assumed to be ours. Within a
+ * regenerated MCP entry, ownership is per key: rulesync rewrites the keys it
+ * derives from the canonical server and keeps the rest (see
+ * `mergeGooseExtension`).
  */
 function convertToGooseFormat({
   mcpServers,
@@ -238,7 +305,17 @@ function convertToGooseFormat({
     // longer names it or because it could not be converted.
     const type = isRecord(ext) ? existingExtensionType(ext) : undefined;
     if (type !== undefined && GOOSE_MCP_EXTENSION_TYPES.has(type)) {
-      if (!Object.hasOwn(generated, name)) retracted.push(name);
+      const regenerated = Object.hasOwn(generated, name) ? generated[name] : undefined;
+      if (regenerated === undefined) {
+        retracted.push(name);
+      } else if (isRecord(ext)) {
+        // Always true once a type was resolved; the check narrows `ext`.
+        generated[name] = mergeGooseExtension({
+          generated: regenerated,
+          existing: ext,
+          existingType: type,
+        });
+      }
       continue;
     }
     if (!Object.hasOwn(generated, name)) {
@@ -311,7 +388,9 @@ function convertFromGooseFormat(extensions: Record<string, unknown>): McpServers
 
     if (typeof ext.cmd === "string") server.command = ext.cmd;
     if (isStringArray(ext.args)) server.args = ext.args;
-    if (isPlainObject(ext.envs)) server.env = omitPrototypePollutionKeys(ext.envs);
+    // `env` is Goose's serde alias for `envs` on stdio extensions.
+    const envs = isPlainObject(ext.envs) ? ext.envs : isPlainObject(ext.env) ? ext.env : undefined;
+    if (envs !== undefined) server.env = omitPrototypePollutionKeys(envs);
     if (typeof ext.cwd === "string") server.cwd = ext.cwd;
     if (typeof ext.uri === "string") server.url = ext.uri;
     if (isPlainObject(ext.headers)) server.headers = omitPrototypePollutionKeys(ext.headers);

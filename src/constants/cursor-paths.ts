@@ -10,3 +10,6 @@ export const CURSOR_HOOKS_FILE_NAME = "hooks.json";
 export const CURSOR_IGNORE_FILE_NAME = ".cursorignore";
 export const CURSOR_PERMISSIONS_FILE_NAME = "cli.json";
 export const CURSOR_PERMISSIONS_GLOBAL_FILE_NAME = "cli-config.json";
+// The Cursor IDE (Agents Window) allowlists: `terminalAllowlist`, `mcpAllowlist`.
+// https://docs.grok.com/build/agents-window/reference/permissions
+export const CURSOR_IDE_PERMISSIONS_FILE_NAME = "permissions.json";

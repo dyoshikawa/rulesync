@@ -9,7 +9,7 @@ import {
   RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { readFileContent, writeFileContent } from "../utils/file.js";
-import { runGenerate, useTestDirectory } from "./e2e-helper.js";
+import { runGenerate, useGlobalTestDirectories, useTestDirectory } from "./e2e-helper.js";
 
 describe("E2E: takt Tool x Feature matrix (1:1 facet mapping)", () => {
   const { getTestDir } = useTestDirectory();
@@ -63,6 +63,10 @@ Skill body for runbook.
     expect(
       await readFileContent(join(testDir, ".takt", "facets", "policies", "style.md")),
     ).toContain("Rule body for style.");
+    // Takt's interactive assistant reads only the files listed here.
+    expect(await readFileContent(join(testDir, ".takt", "config.yaml"))).toContain(
+      "    - .takt/facets/policies/style.md",
+    );
     expect(
       await readFileContent(join(testDir, ".takt", "facets", "instructions", "review.md")),
     ).toContain("Command body for review.");
@@ -136,5 +140,60 @@ Review output contract body.
         join(testDir, ".takt", "facets", "output-contracts", "review-format.md"),
       ),
     ).toContain("Review output contract body.");
+  });
+
+  it("writes a workflow-wide rule file via takt.facet: workflow-rules", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "findings-handling.md"),
+      `---
+targets: ["*"]
+takt:
+  facet: workflow-rules
+---
+Workflow-wide rule body.
+`,
+    );
+
+    await runGenerate({
+      target: "takt",
+      features: "rules",
+    });
+
+    expect(
+      await readFileContent(join(testDir, ".takt", "workflows", "rules", "findings-handling.md")),
+    ).toContain("Workflow-wide rule body.");
+  });
+});
+
+describe("E2E: takt workflow-wide rules (global mode)", () => {
+  const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
+
+  it("writes a takt.facet: workflow-rules rule to ~/.takt/workflows/rules/", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "findings-handling.md"),
+      `---
+targets: ["*"]
+takt:
+  facet: workflow-rules
+---
+Global workflow-wide rule body.
+`,
+    );
+
+    await runGenerate({
+      target: "takt",
+      features: "rules",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    expect(
+      await readFileContent(join(homeDir, ".takt", "workflows", "rules", "findings-handling.md")),
+    ).toContain("Global workflow-wide rule body.");
   });
 });

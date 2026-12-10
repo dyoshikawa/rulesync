@@ -35,7 +35,7 @@ import { DevinPermissions } from "./devin-permissions.js";
 import { FactorydroidPermissions } from "./factorydroid-permissions.js";
 import { GitlabduoPermissions } from "./gitlabduo-permissions.js";
 import { GoosePermissions } from "./goose-permissions.js";
-import { GrokcliPermissions } from "./grokcli-permissions.js";
+import { GrokbuildPermissions } from "./grokbuild-permissions.js";
 import { HermesagentPermissions } from "./hermesagent-permissions.js";
 import { JuniePermissions } from "./junie-permissions.js";
 import { KiloPermissions } from "./kilo-permissions.js";
@@ -43,6 +43,7 @@ import { KimiCodePermissions } from "./kimi-code-permissions.js";
 import { KiroScopedPermissions } from "./kiro-capability-permissions.js";
 import { KiroPermissions } from "./kiro-permissions.js";
 import { LettacodePermissions } from "./lettacode-permissions.js";
+import { MakiPermissions } from "./maki-permissions.js";
 import { MimocodePermissions } from "./mimocode-permissions.js";
 import { OmpPermissions } from "./omp-permissions.js";
 import { OpencodePermissions } from "./opencode-permissions.js";
@@ -69,6 +70,7 @@ import { TraePermissions } from "./trae-permissions.js";
 import { VibePermissions } from "./vibe-permissions.js";
 import { WarpPermissions } from "./warp-permissions.js";
 import { WarpcliPermissions } from "./warpcli-permissions.js";
+import { ZcodePermissions } from "./zcode-permissions.js";
 import { ZedPermissions } from "./zed-permissions.js";
 import { ZoocodePermissions } from "./zoocode-permissions.js";
 
@@ -371,9 +373,9 @@ export const toolPermissionsFactories = new Map<
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
-      class: GrokcliPermissions,
+      class: GrokbuildPermissions,
       meta: {
         // Grok's fine-grained `[permission]` rules live in `.grok/config.toml`
         // at both project (`./.grok/config.toml`) and user
@@ -401,7 +403,10 @@ export const toolPermissionsFactories = new Map<
     {
       class: KimiCodePermissions,
       meta: {
-        supportsProject: false,
+        // Kimi Code reads `[[permission.rules]]` from the user
+        // `~/.kimi-code/config.toml` (global) and, since 2.6.0, from the
+        // project-local `.kimi-code/local.toml` (project).
+        supportsProject: true,
         supportsGlobal: true,
       },
     },
@@ -474,6 +479,19 @@ export const toolPermissionsFactories = new Map<
     },
   ],
   [
+    "maki",
+    {
+      class: MakiPermissions,
+      meta: {
+        // `.maki/permissions.toml` (project) and
+        // `~/.config/maki/permissions.toml` (user).
+        // https://maki.sh/docs/permissions/
+        supportsProject: true,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
     "mimocode",
     {
       class: MimocodePermissions,
@@ -489,7 +507,7 @@ export const toolPermissionsFactories = new Map<
       class: OmpPermissions,
       meta: {
         // `tools.approval` and `bash.patterns` in `.omp/config.yml` (project)
-        // and `~/.omp/agent/config.yml` (global, default profile).
+        // and `<agent dir>/config.yml` (global; `~/.omp/agent` by default).
         supportsProject: true,
         supportsGlobal: true,
       },
@@ -689,6 +707,21 @@ export const toolPermissionsFactories = new Map<
     },
   ],
   [
+    "zcode",
+    {
+      class: ZcodePermissions,
+      meta: {
+        // ZCode reads a `permission` block (`allowedTools`, `disallowedTools`,
+        // `mode`, ...) from `<project>/.zcode/config.json` and
+        // `~/.zcode/cli/config.json`, merged key by key with no trust step.
+        // Undocumented; taken from the shipped runtime's config schema and
+        // PermissionService (v3.14.3 through v4.2.0).
+        supportsProject: true,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
     "zed",
     {
       class: ZedPermissions,
@@ -750,6 +783,10 @@ export const toolPermissionsFactories = new Map<
 export class PermissionsProcessor extends FeatureProcessor {
   private readonly toolTarget: PermissionsProcessorToolTarget;
   private readonly global: boolean;
+
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
 
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;

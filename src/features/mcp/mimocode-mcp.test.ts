@@ -173,7 +173,7 @@ describe("MimocodeMcp", () => {
     await writeFileContent(
       join(testDir, ".config", "mimocode", "mimocode.json"),
       JSON.stringify({
-        instructions: ["~/.config/mimocode/memories/stale.md", "docs/user.md"],
+        instructions: ["~/.config/mimocode/memories/stale.md", "memories/user.md", "docs/user.md"],
       }),
     );
 
@@ -188,6 +188,8 @@ describe("MimocodeMcp", () => {
     // global rule must be spelled from the home directory to be found.
     expect((mcp.getJson() as Record<string, unknown>).instructions).toEqual([
       "docs/user.md",
+      // MiMo Code never wrote a config-relative spelling, so this is the user's.
+      "memories/user.md",
       "~/.config/mimocode/memories/style.md",
     ]);
   });

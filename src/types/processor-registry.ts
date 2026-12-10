@@ -20,6 +20,11 @@ import {
 } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { McpProcessorToolTargetSchema, toolMcpFactories } from "../features/mcp/mcp-processor.js";
+import {
+  ModelsProcessor,
+  ModelsProcessorToolTargetSchema,
+  toolModelsFactories,
+} from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import {
   PermissionsProcessorToolTargetSchema,
@@ -40,6 +45,11 @@ import {
   SubagentsProcessorToolTargetSchema,
   toolSubagentFactories,
 } from "../features/subagents/subagents-processor.js";
+import {
+  toolWorkflowFactories,
+  WorkflowsProcessor,
+  WorkflowsProcessorToolTargetSchema,
+} from "../features/workflows/workflows-processor.js";
 import type { Feature } from "./features.js";
 import type { ToolTarget } from "./tool-targets.js";
 
@@ -86,6 +96,12 @@ export const PROCESSOR_REGISTRY: ReadonlyArray<ProcessorRegistryEntry> = [
     factory: toolMcpFactories,
   },
   {
+    feature: "models",
+    processor: ModelsProcessor,
+    schema: ModelsProcessorToolTargetSchema,
+    factory: toolModelsFactories,
+  },
+  {
     feature: "commands",
     processor: CommandsProcessor,
     schema: CommandsProcessorToolTargetSchema,
@@ -120,6 +136,12 @@ export const PROCESSOR_REGISTRY: ReadonlyArray<ProcessorRegistryEntry> = [
     processor: ChecksProcessor,
     schema: ChecksProcessorToolTargetSchema,
     factory: toolCheckFactories,
+  },
+  {
+    feature: "workflows",
+    processor: WorkflowsProcessor,
+    schema: WorkflowsProcessorToolTargetSchema,
+    factory: toolWorkflowFactories,
   },
 ];
 

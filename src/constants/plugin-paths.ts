@@ -3,6 +3,9 @@ export const CLAUDECODE_PLUGIN_AGENTS_DIR = "agents";
 export const CLAUDECODE_PLUGIN_SKILLS_DIR = "skills";
 export const CLAUDECODE_PLUGIN_HOOKS_DIR = "hooks";
 export const CLAUDECODE_PLUGIN_HOOKS_FILE_NAME = "hooks.json";
+// Plugin workflows run as `/<plugin>:<meta.name>`.
+// @see https://code.claude.com/docs/en/workflows#distribute-a-workflow-in-a-plugin
+export const CLAUDECODE_PLUGIN_WORKFLOWS_DIR = "workflows";
 
 export const ANTIGRAVITY_PLUGIN_RULES_DIR = "rules";
 export const ANTIGRAVITY_PLUGIN_SKILLS_DIR = "skills";
@@ -66,7 +69,7 @@ export const DEVIN_PLUGIN_MCP_FILE_NAME = ".mcp.json";
 // Kimi Code plugin components live directly under the plugin root. Only
 // `agents/` is auto-discovered; `skills`, `commands` and `systemPromptPath` must
 // be declared in the `kimi.plugin.json` manifest, which also carries the inline
-// `mcpServers` and `hooks` that rulesync does not write.
+// `mcpServers` and `hooks` (the only keys of it rulesync writes).
 // @see https://github.com/MoonshotAI/kimi-code/blob/%40moonshot-ai/kimi-code%402.1.1/docs/en/customization/plugins.md
 export const KIMI_CODE_PLUGIN_SYSTEM_PROMPT_FILE_NAME = "SYSTEM.md";
 // Kimi ignores a `systemPromptPath` file larger than this (in UTF-8 bytes) and
@@ -76,3 +79,31 @@ export const KIMI_CODE_PLUGIN_SYSTEM_PROMPT_MAX_BYTES = 32 * 1024;
 export const KIMI_CODE_PLUGIN_COMMANDS_DIR = "commands";
 export const KIMI_CODE_PLUGIN_AGENTS_DIR = "agents";
 export const KIMI_CODE_PLUGIN_SKILLS_DIR = "skills";
+// The manifest, at either location Kimi reads; `kimi.plugin.json` wins when
+// both exist.
+export const KIMI_CODE_PLUGIN_MANIFEST_FILE_NAME = "kimi.plugin.json";
+export const KIMI_CODE_PLUGIN_ALT_MANIFEST_DIR = ".kimi-plugin";
+export const KIMI_CODE_PLUGIN_ALT_MANIFEST_FILE_NAME = "plugin.json";
+
+// Copilot CLI plugins in the Agent Plugins 1.0 layout: `plugin.json` (with the
+// Agent Plugins `$schema`), `mcp.json` and `skills/` at the plugin root, and
+// Copilot-specific components under the `com.github.copilot/` extension
+// directory.
+// @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+export const COPILOTCLI_PLUGIN_MANIFEST_FILE_NAME = "plugin.json";
+export const COPILOTCLI_PLUGIN_SKILLS_DIR = "skills";
+export const COPILOTCLI_PLUGIN_MCP_FILE_NAME = "mcp.json";
+export const COPILOTCLI_PLUGIN_EXTENSION_DIR = "com.github.copilot";
+export const COPILOTCLI_PLUGIN_AGENTS_DIR_NAME = "agents";
+export const COPILOTCLI_PLUGIN_COMMANDS_DIR_NAME = "commands";
+export const COPILOTCLI_PLUGIN_HOOKS_DIR_NAME = "hooks";
+export const COPILOTCLI_PLUGIN_HOOKS_FILE_NAME = "hooks.json";
+
+// GitLab Duo CLI plugin components live directly under the plugin root: skills
+// in `skills/<name>/SKILL.md`, custom slash commands in `commands/*.md` and MCP
+// servers in an Agent Plugins `mcp.json`. The `plugin.json` manifest is
+// optional (`name` is its only required field).
+// @see https://docs.gitlab.com/user/gitlab_duo_cli/customize/#create-a-plugin
+export const GITLABDUO_PLUGIN_SKILLS_DIR = "skills";
+export const GITLABDUO_PLUGIN_COMMANDS_DIR = "commands";
+export const GITLABDUO_PLUGIN_MCP_FILE_NAME = "mcp.json";

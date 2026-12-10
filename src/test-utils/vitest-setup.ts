@@ -1,6 +1,6 @@
 import { beforeEach } from "vite-plus/test";
 
-import { resetRunWarningState } from "../utils/warned-once.js";
+import { resetRunWarningState, resetScopeWarningState } from "../utils/warned-once.js";
 
 // `warnOnceWithFallback` remembers what it has already printed for the lifetime
 // of the process, which is one CLI run in production but the whole suite here.
@@ -8,4 +8,5 @@ import { resetRunWarningState } from "../utils/warned-once.js";
 // of whatever ran before it.
 beforeEach(() => {
   resetRunWarningState();
+  resetScopeWarningState();
 });

@@ -9,6 +9,7 @@ import {
   RulesyncFileFromFileParams,
   RulesyncFileParams,
 } from "../../types/rulesync-file.js";
+import { resolveToolTargetAliasesInBlocks } from "../../types/tool-target-aliases.js";
 import { RulesyncTargetsSchema, ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
@@ -24,6 +25,23 @@ export const RulesyncSubagentFrontmatterSchema = z.looseObject({
   targets: z._default(RulesyncTargetsSchema, ["*"]),
   name: z.string(),
   description: z.optional(z.string()),
+  // Amp custom agents, generated as `amp.createAgent` configs in a
+  // rulesync-owned plugin. `model` is required by Amp; `toolName` and
+  // `description` describe the delegating tool; every other key is passed to
+  // `createAgent` as is. https://ampcode.com/docs/plugin-api
+  amp: z.optional(
+    z.looseObject({
+      model: z.optional(z.string()),
+      toolName: z.optional(z.string()),
+      description: z.optional(z.string()),
+      instructions: z.optional(z.string()),
+      reasoningEffort: z.optional(z.string()),
+      omitDefaultSystemPrompt: z.optional(z.boolean()),
+      compactionThresholdTokens: z.optional(z.number().check(z.int(), z.positive())),
+      features: z.optional(z.array(z.string())),
+      display: z.optional(z.looseObject({ label: z.string(), color: z.optional(z.string()) })),
+    }),
+  ),
   takt: z.optional(
     z.looseObject({
       name: z.optional(z.string()),
@@ -132,7 +150,13 @@ export class RulesyncSubagent extends RulesyncFile {
   private readonly frontmatter: RulesyncSubagentFrontmatter;
   private readonly body: string;
 
-  constructor({ frontmatter, body, ...rest }: RulesyncSubagentParams) {
+  constructor({ frontmatter: rawFrontmatter, body, ...rest }: RulesyncSubagentParams) {
+    // A section under a deprecated target alias (`grokcli:`) is read as its
+    // replacement's section.
+    const frontmatter = resolveToolTargetAliasesInBlocks({
+      value: rawFrontmatter,
+      label: join(rest.relativeDirPath, rest.relativeFilePath),
+    }) as RulesyncSubagentParams["frontmatter"];
     // Parse frontmatter to apply defaults and validate
     const parseResult = RulesyncSubagentFrontmatterSchema.safeParse(frontmatter);
     if (!parseResult.success && rest.validate !== false) {

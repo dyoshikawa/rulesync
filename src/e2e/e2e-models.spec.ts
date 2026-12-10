@@ -1,0 +1,213 @@
+import { join } from "node:path";
+
+import { describe, expect, it } from "vite-plus/test";
+
+import { RULESYNC_MODELS_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
+import { ModelsProcessor } from "../features/models/models-processor.js";
+import { readFileContent, writeFileContent } from "../utils/file.js";
+import {
+  assertGenerateMatrixCoversTargets,
+  runGenerate,
+  runImport,
+  useGlobalTestDirectories,
+  useTestDirectory,
+} from "./e2e-helper.js";
+
+const SOURCE = {
+  providers: {
+    local: {
+      npm: "@ai-sdk/openai-compatible",
+      api: "http://127.0.0.1:5678/v1",
+      env: ["LOCAL_MODELS_KEY"],
+      models: {
+        "qwen3-coder": {
+          id: "qwen3-coder",
+          limit: { context: 131072, output: 16384 },
+          tool_call: true,
+        },
+      },
+    },
+  },
+  default: { provider: "local", model: "qwen3-coder" },
+};
+
+type OpencodeConfigJson = {
+  model?: string;
+  provider?: Record<string, unknown>;
+  providers?: Record<string, unknown>;
+};
+
+const modelsGenerateTargets = [
+  {
+    target: "opencode",
+    assert: (written: OpencodeConfigJson) => {
+      expect(written.providers?.local).toEqual({
+        env: ["LOCAL_MODELS_KEY"],
+        package: "aisdk:@ai-sdk/openai-compatible",
+        settings: { baseURL: "http://127.0.0.1:5678/v1" },
+        models: {
+          "qwen3-coder": {
+            capabilities: { tools: true },
+            limit: { context: 131072, output: 16384 },
+          },
+        },
+      });
+    },
+  },
+  {
+    target: "opencodev1",
+    assert: (written: OpencodeConfigJson) => {
+      expect(written.provider?.local).toEqual({
+        npm: "@ai-sdk/openai-compatible",
+        options: { baseURL: "http://127.0.0.1:5678/v1", apiKey: "{env:LOCAL_MODELS_KEY}" },
+        models: {
+          "qwen3-coder": { limit: { context: 131072, output: 16384 }, tool_call: true },
+        },
+      });
+    },
+  },
+] as const;
+
+describe("e2e: models", () => {
+  const { getTestDir } = useTestDirectory();
+
+  it.each(modelsGenerateTargets)(
+    "generates $target provider config from models.jsonc",
+    async ({ target, assert }) => {
+      const testDir = getTestDir();
+      await writeFileContent(
+        join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH),
+        JSON.stringify(SOURCE),
+      );
+
+      await runGenerate({ target, features: "models" });
+
+      const written: OpencodeConfigJson = JSON.parse(
+        await readFileContent(join(testDir, "opencode.jsonc")),
+      );
+      expect(written.model).toBe("local/qwen3-coder");
+      assert(written);
+    },
+  );
+
+  it("imports opencode provider config back into models.jsonc", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: {
+          local: {
+            env: ["LOCAL_MODELS_KEY"],
+            settings: { baseURL: "http://127.0.0.1:5678/v1" },
+            models: { "qwen3-coder": { limit: { context: 131072, output: 16384 } } },
+          },
+        },
+        model: "local/qwen3-coder",
+      }),
+    );
+
+    await runImport({ target: "opencode", features: "models" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.providers.local.api).toBe("http://127.0.0.1:5678/v1");
+    expect(imported.providers.local.env).toEqual(["LOCAL_MODELS_KEY"]);
+    expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
+  });
+
+  it("covers every models target in the generate matrix", () => {
+    assertGenerateMatrixCoversTargets({
+      processor: ModelsProcessor,
+      testedTargets: modelsGenerateTargets.map(({ target }) => target),
+    });
+  });
+});
+
+describe("e2e: models (global mode)", () => {
+  const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
+
+  const modelsGlobalTargets = [
+    { target: "opencode", outputPath: join(".config", "opencode", "opencode.jsonc") },
+    { target: "opencodev1", outputPath: join(".config", "opencode", "opencode.jsonc") },
+    { target: "pi", outputPath: join(".pi", "agent", "models.json") },
+  ] as const;
+
+  it.each(modelsGlobalTargets)(
+    "generates $target global provider config from models.jsonc",
+    async ({ target, outputPath }) => {
+      const homeDir = getHomeDir();
+      await writeFileContent(
+        join(getProjectDir(), RULESYNC_MODELS_RELATIVE_FILE_PATH),
+        JSON.stringify(SOURCE),
+      );
+
+      await runGenerate({
+        target,
+        features: "models",
+        global: true,
+        env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+      });
+
+      const written = JSON.parse(await readFileContent(join(homeDir, outputPath)));
+      expect(JSON.stringify(written)).toContain("http://127.0.0.1:5678/v1");
+    },
+  );
+
+  it("writes Pi's models.json and default model, and imports them back", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const env = { HOME_DIR: homeDir, NODE_ENV: "e2e" };
+    await writeFileContent(
+      join(projectDir, RULESYNC_MODELS_RELATIVE_FILE_PATH),
+      JSON.stringify(SOURCE),
+    );
+    await writeFileContent(
+      join(homeDir, ".pi", "agent", "settings.json"),
+      JSON.stringify({ theme: "dark" }),
+    );
+
+    await runGenerate({ target: "pi", features: "models", global: true, env });
+
+    expect(JSON.parse(await readFileContent(join(homeDir, ".pi", "agent", "models.json")))).toEqual(
+      {
+        $schema: "https://pi.dev/schemas/models.schema.json",
+        providers: {
+          local: {
+            baseUrl: "http://127.0.0.1:5678/v1",
+            api: "openai-completions",
+            apiKey: "${LOCAL_MODELS_KEY}",
+            models: [{ id: "qwen3-coder", contextWindow: 131072, maxTokens: 16384 }],
+          },
+        },
+      },
+    );
+    expect(
+      JSON.parse(await readFileContent(join(homeDir, ".pi", "agent", "settings.json"))),
+    ).toEqual({ theme: "dark", defaultProvider: "local", defaultModel: "qwen3-coder" });
+
+    // Global import writes the source tree under the home directory.
+    await runImport({ target: "pi", features: "models", global: true, env });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_MODELS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.providers.local).toEqual({
+      api: "http://127.0.0.1:5678/v1",
+      env: ["LOCAL_MODELS_KEY"],
+      npm: "@ai-sdk/openai-compatible",
+      models: {
+        "qwen3-coder": { id: "qwen3-coder", limit: { context: 131072, output: 16384 } },
+      },
+    });
+    expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
+  });
+
+  it("covers every models target in the global generate matrix", () => {
+    assertGenerateMatrixCoversTargets({
+      processor: ModelsProcessor,
+      testedTargets: modelsGlobalTargets.map(({ target }) => target),
+      global: true,
+    });
+  });
+});

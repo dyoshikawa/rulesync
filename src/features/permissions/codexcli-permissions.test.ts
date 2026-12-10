@@ -5,10 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ensureDir, getHomeDirectory, writeFileContent } from "../../utils/file.js";
 import { fallbackLogger } from "../../utils/logger.js";
 import { CodexcliPermissions, createCodexcliBashRulesFile } from "./codexcli-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
+
+vi.mock("../../utils/file.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/file.js")>()),
+  getHomeDirectory: vi.fn(),
+}));
 
 type ParsedToml = Record<string, any>;
 
@@ -24,11 +29,144 @@ describe("CodexcliPermissions", () => {
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory());
     vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    // The network-proxy check reads the user config under a project one.
+    vi.mocked(getHomeDirectory).mockReturnValue(join(testDir, "home"));
+    // Pin a non-Windows platform so the Windows-only deny warning does not
+    // leak into the other tests' warning assertions on a Windows machine.
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
   });
 
   afterEach(async () => {
     await cleanup();
     vi.restoreAllMocks();
+  });
+
+  describe("Windows filesystem deny warning", () => {
+    const generate = async ({
+      platform,
+      permission,
+      codexcli,
+    }: {
+      platform: NodeJS.Platform;
+      permission: Record<string, Record<string, string>>;
+      codexcli?: Record<string, unknown>;
+    }) => {
+      vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      const logger = createMockLogger();
+      await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission, ...(codexcli ? { codexcli } : {}) }),
+        }),
+        logger,
+      });
+      return logger.warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes("openai/codex#53537"));
+    };
+
+    it("should warn once on Windows, naming every denied path", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { ".env": "deny", "/secrets/**": "deny", "src/**": "allow" } },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('".env"');
+      expect(warnings[0]).toContain('"/secrets/**"');
+      expect(warnings[0]).not.toContain('"src/**"');
+    });
+
+    it("should not warn on Windows without a filesystem deny", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { "src/**": "allow" }, webfetch: { "example.com": "deny" } },
+      });
+
+      expect(warnings).toHaveLength(0);
+    });
+
+    it("should warn on Windows for a direct :workspace_roots deny", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { ":workspace_roots": "deny" } },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('":workspace_roots"');
+    });
+
+    it("should summarize past ten denied paths", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: {
+          read: Object.fromEntries(
+            Array.from({ length: 12 }, (_, index) => [`/secret${index}/**`, "deny"]),
+          ),
+        },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("and 2 more");
+      expect(warnings[0]).not.toContain('"/secret11/**"');
+    });
+
+    it("should not warn on Windows under :danger-full-access", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { ".env": "deny" } },
+        codexcli: { base_permission_profile: ":danger-full-access" },
+      });
+
+      expect(warnings).toHaveLength(0);
+    });
+
+    it("should warn on Windows for a path ask, which is written as a deny", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        permission: { read: { "/data/asked/**": "ask" } },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('"/data/asked/**"');
+      expect(warnings[0]).toContain('a path "ask"');
+    });
+
+    it("should warn on Windows for a deny from the all-tools '*' category", async () => {
+      const warnings = await generate({
+        platform: "win32",
+        // The '*' rule is restated only when a filesystem category is stated.
+        permission: { "*": { ".env": "deny" }, edit: { "src/**": "allow" } },
+      });
+
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('".env"');
+      expect(warnings[0]).toContain('the all-tools "*" category');
+    });
+
+    it.each(["sandbox_mode", "sandbox_workspace_write"])(
+      "should not warn on Windows when the legacy %s override disables the profile",
+      async (key) => {
+        const warnings = await generate({
+          platform: "win32",
+          permission: { read: { ".env": "deny" } },
+          codexcli: {
+            [key]: key === "sandbox_mode" ? "workspace-write" : { network_access: false },
+          },
+        });
+
+        expect(warnings).toHaveLength(0);
+      },
+    );
+
+    it.each<NodeJS.Platform>(["linux", "darwin"])("should not warn on %s", async (platform) => {
+      const warnings = await generate({ platform, permission: { read: { ".env": "deny" } } });
+
+      expect(warnings).toHaveLength(0);
+    });
   });
 
   it("should convert rulesync permissions to Codex CLI config.toml profile", async () => {
@@ -362,14 +500,16 @@ describe("CodexcliPermissions", () => {
       "\\\\.\\UNC\\server\\share\\notes",
     ]) {
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining(`filesystem entry for Windows device path "${pattern}"`),
+        expect.stringContaining(
+          `filesystem entry for Windows device path ${JSON.stringify(pattern)}`,
+        ),
       );
     }
     // The warning must make clear that even a deny is dropped and the path is
     // left unprotected.
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringMatching(
-        /Windows device path "\\\\\.\\C:\\proj\\secret".*the rule is dropped entirely — even a deny — and the path is NOT protected/,
+        /Windows device path "\\\\\\\\\.\\\\C:\\\\proj\\\\secret".*the rule is dropped entirely — even a deny — and the path is NOT protected/,
       ),
     );
   });
@@ -402,17 +542,17 @@ describe("CodexcliPermissions", () => {
     expect(logger.warn).toHaveBeenCalledTimes(3);
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Skipping Codex CLI read filesystem entry for Windows device path "\\\\.\\C:\\proj\\docs"',
+        'Skipping Codex CLI read filesystem entry for Windows device path "\\\\\\\\.\\\\C:\\\\proj\\\\docs"',
       ),
     );
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Skipping Codex CLI write filesystem entry for Windows device path "\\\\.\\C:\\proj\\src"',
+        'Skipping Codex CLI write filesystem entry for Windows device path "\\\\\\\\.\\\\C:\\\\proj\\\\src"',
       ),
     );
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        'Skipping Codex CLI write filesystem entry for Windows device path "\\\\.\\C:\\proj\\out"',
+        'Skipping Codex CLI write filesystem entry for Windows device path "\\\\\\\\.\\\\C:\\\\proj\\\\out"',
       ),
     );
   });
@@ -1574,6 +1714,104 @@ enabled = true
     expect(fileContent).toContain("enabled = true");
     expect(fileContent).toContain('extends = ":workspace"');
     expect(fileContent).toContain('"api.example.com" = "allow"');
+  });
+
+  describe("network proxy warning", () => {
+    const generate = async ({
+      webfetch,
+      projectConfig,
+      userConfig,
+      global = false,
+    }: {
+      webfetch: Record<string, string>;
+      projectConfig?: string;
+      userConfig?: string;
+      global?: boolean;
+    }) => {
+      const outputRoot = global ? join(testDir, "home") : testDir;
+      if (projectConfig !== undefined) {
+        await ensureDir(join(outputRoot, ".codex"));
+        await writeFileContent(join(outputRoot, ".codex", "config.toml"), projectConfig);
+      }
+      if (userConfig !== undefined) {
+        await ensureDir(join(testDir, "home", ".codex"));
+        await writeFileContent(join(testDir, "home", ".codex", "config.toml"), userConfig);
+      }
+      const logger = createMockLogger();
+      await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission: { webfetch } }),
+        }),
+        global,
+        logger,
+      });
+      return logger.warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes("network_proxy"));
+    };
+
+    it("warns when domain rules are emitted with network.enabled but no network proxy", async () => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow", "evil.example.com": "deny" },
+      });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('Set "features.network_proxy = true" in .codex/config.toml');
+    });
+
+    it("names the user config itself in global mode", async () => {
+      const warnings = await generate({ webfetch: { "api.example.com": "allow" }, global: true });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("in ~/.codex/config.toml, or have an administrator");
+    });
+
+    it.each([
+      ["a boolean", "[features]\nnetwork_proxy = true\n"],
+      ["a table with enabled = true", "[features.network_proxy]\nenabled = true\n"],
+    ])("does not warn when the project config enables the proxy as %s", async (_label, config) => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow" },
+        projectConfig: config,
+      });
+      expect(warnings).toEqual([]);
+    });
+
+    it("does not warn when only the user config enables the proxy", async () => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow" },
+        userConfig: "[features]\nnetwork_proxy = true\n",
+      });
+      expect(warnings).toEqual([]);
+    });
+
+    it("lets the user config decide when the project table does not set enabled", async () => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow" },
+        projectConfig: '[features.network_proxy]\nproxy_url = "http://127.0.0.1:3128"\n',
+        userConfig: "[features.network_proxy]\nenabled = true\n",
+      });
+      expect(warnings).toEqual([]);
+    });
+
+    it("warns when the project config turns off a proxy the user config enables", async () => {
+      const warnings = await generate({
+        webfetch: { "api.example.com": "allow" },
+        projectConfig: "[features]\nnetwork_proxy = false\n",
+        userConfig: "[features]\nnetwork_proxy = true\n",
+      });
+      expect(warnings).toHaveLength(1);
+    });
+
+    it.each([
+      ["deny-only domains, which leave the network off", { "evil.example.com": "deny" }],
+      ["only the wildcard allow, which restricts nothing", { "*": "allow" }],
+    ])("does not warn for %s", async (_label, webfetch) => {
+      const warnings = await generate({ webfetch });
+      expect(warnings).toEqual([]);
+    });
   });
 
   it("should emit extends = ':workspace' by default when base_permission_profile is unspecified", async () => {
@@ -2922,6 +3160,167 @@ command = "node"
       expect(imported.toRulesyncPermissions().getJson().codexcli?.tools).toEqual({
         web_search: { context_size: "low" },
       });
+    });
+
+    it("authors and round-trips [agents], [skills], project_doc_* and mcp_oauth_callback_* keys", async () => {
+      const codexDir = join(testDir, ".codex");
+      await ensureDir(codexDir);
+      await writeFileContent(
+        join(codexDir, "config.toml"),
+        [
+          'model = "gpt-5"',
+          "[agents]",
+          "enabled = true",
+          "[agents.researcher]",
+          'description = "Research role."',
+          "[skills]",
+          "include_instructions = false",
+          "[[skills.config]]",
+          'name = "old"',
+          "enabled = false",
+        ].join("\n"),
+      );
+      const authored = {
+        agents: { max_concurrent_threads_per_session: 4, default_subagent_model: "gpt-5" },
+        skills: { config: [{ name: "release-notes", enabled: false }] },
+        project_doc_max_bytes: 65536,
+        project_doc_fallback_filenames: ["TEAM_GUIDE.md"],
+        mcp_oauth_callback_port: 5555,
+        mcp_oauth_callback_url: "https://remote.example.com/callback",
+      };
+      const logger = createMockLogger();
+      const rulesyncPermissions = new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({
+          permission: { read: { "src/**": "allow" } },
+          codexcli: authored,
+        }),
+      });
+
+      const codexPermissions = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions,
+        logger,
+      });
+
+      const parsed = smolToml.parse(codexPermissions.getFileContent()) as Record<string, unknown>;
+      expect(parsed.model).toBe("gpt-5");
+      expect(parsed.agents).toEqual({
+        enabled: true,
+        researcher: { description: "Research role." },
+        max_concurrent_threads_per_session: 4,
+        default_subagent_model: "gpt-5",
+      });
+      // Shallow merge: the authored `config` array replaces the existing one.
+      expect(parsed.skills).toEqual({
+        include_instructions: false,
+        config: [{ name: "release-notes", enabled: false }],
+      });
+      expect(parsed.project_doc_max_bytes).toBe(65536);
+      expect(parsed.project_doc_fallback_filenames).toEqual(["TEAM_GUIDE.md"]);
+      expect(parsed.mcp_oauth_callback_port).toBe(5555);
+      expect(parsed.mcp_oauth_callback_url).toBe("https://remote.example.com/callback");
+      expect(logger.warn.mock.calls.map((call) => String(call[0])).join("\n")).not.toContain(
+        "is not managed",
+      );
+
+      const reimported = new CodexcliPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".codex",
+        relativeFilePath: "config.toml",
+        fileContent: codexPermissions.getFileContent(),
+      });
+      const override = reimported.toRulesyncPermissions().getJson().codexcli;
+      expect(override?.agents).toEqual(parsed.agents);
+      expect(override?.skills).toEqual(parsed.skills);
+      expect(override?.project_doc_max_bytes).toBe(65536);
+      expect(override?.project_doc_fallback_filenames).toEqual(["TEAM_GUIDE.md"]);
+      expect(override?.mcp_oauth_callback_port).toBe(5555);
+      expect(override?.mcp_oauth_callback_url).toBe("https://remote.example.com/callback");
+      // `model` is not an override key, so it is not lifted on import.
+      expect(override).not.toHaveProperty("model");
+    });
+
+    it("warns when mcp_oauth_callback_url is not a loopback address", async () => {
+      const generate = async (url: string) => {
+        const logger = createMockLogger();
+        await CodexcliPermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            outputRoot: testDir,
+            relativeDirPath: ".rulesync",
+            relativeFilePath: "permissions.json",
+            fileContent: JSON.stringify({
+              permission: {},
+              codexcli: { mcp_oauth_callback_url: url },
+            }),
+          }),
+          logger,
+        });
+        return logger.warn.mock.calls.map((call) => String(call[0])).join("\n");
+      };
+
+      expect(await generate("https://remote.example.com/callback")).toContain(
+        "is not a loopback address",
+      );
+      expect(await generate("http://127.0.0.1:5555/callback")).not.toContain("loopback");
+      expect(await generate("http://localhost/callback")).not.toContain("loopback");
+      expect(await generate("http://127.0.1.1/callback")).not.toContain("loopback");
+    });
+
+    it("drops the other thread-limit spelling from an existing [agents] table", async () => {
+      const codexDir = join(testDir, ".codex");
+      await ensureDir(codexDir);
+      await writeFileContent(
+        join(codexDir, "config.toml"),
+        ["[agents]", "max_threads = 2", "enabled = true"].join("\n"),
+      );
+
+      const codexPermissions = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({
+            permission: {},
+            codexcli: { agents: { max_concurrent_threads_per_session: 8 } },
+          }),
+        }),
+      });
+
+      const parsed = smolToml.parse(codexPermissions.getFileContent()) as Record<string, unknown>;
+      expect(parsed.agents).toEqual({ enabled: true, max_concurrent_threads_per_session: 8 });
+    });
+
+    it("keeps hand-written project_doc_* and [skills] keys that the override does not author", async () => {
+      const codexDir = join(testDir, ".codex");
+      await ensureDir(codexDir);
+      await writeFileContent(
+        join(codexDir, "config.toml"),
+        [
+          "project_doc_max_bytes = 131072",
+          "[[skills.config]]",
+          'name = "draft"',
+          "enabled = false",
+        ].join("\n"),
+      );
+
+      const codexPermissions = await CodexcliPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission: { read: { "src/**": "allow" } } }),
+        }),
+      });
+
+      const parsed = smolToml.parse(codexPermissions.getFileContent()) as Record<string, unknown>;
+      expect(parsed.project_doc_max_bytes).toBe(131072);
+      expect(parsed.skills).toEqual({ config: [{ name: "draft", enabled: false }] });
     });
 
     it("authors and round-trips the [auto_review] table, shallow-merged with existing keys", async () => {

@@ -3,9 +3,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { ClaudecodeCommand, ClaudecodeCommandFrontmatterSchema } from "./claudecode-command.js";
+import { ClaudecodePluginCommand } from "./claudecode-plugin-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 import type {
   ToolCommandFromFileParams,
@@ -207,6 +210,54 @@ describe("ClaudecodeCommand", () => {
   });
 
   describe("fromRulesyncCommand", () => {
+    const commandNamed = (relativeFilePath: string) =>
+      new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath,
+        frontmatter: { targets: ["*"], description: "d" },
+        body: "b",
+      });
+
+    it.each(["computer-use.md", "tools/computer-use.md"])(
+      "warns that Claude Code reserves the name computer-use (%s) and still writes it",
+      (relativeFilePath) => {
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+
+        const command = ClaudecodeCommand.fromRulesyncCommand({
+          outputRoot: testDir,
+          rulesyncCommand: commandNamed(relativeFilePath),
+          logger,
+        });
+
+        expect(command).toBeInstanceOf(ClaudecodeCommand);
+        expect(command.getRelativeFilePath()).toBe(relativeFilePath);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining('Claude Code command "computer-use"'),
+        );
+      },
+    );
+
+    it("does not warn about computer-use for other names or for plugin commands", () => {
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      ClaudecodeCommand.fromRulesyncCommand({
+        outputRoot: testDir,
+        rulesyncCommand: commandNamed("computer-use-helper.md"),
+        logger,
+      });
+      const pluginCommand = ClaudecodePluginCommand.fromRulesyncCommand({
+        outputRoot: testDir,
+        rulesyncCommand: commandNamed("computer-use.md"),
+        logger,
+      });
+
+      expect(pluginCommand).toBeInstanceOf(ClaudecodePluginCommand);
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
     it("should create ClaudecodeCommand from RulesyncCommand", () => {
       const rulesyncCommand = new RulesyncCommand({
         outputRoot: testDir,
@@ -232,6 +283,30 @@ describe("ClaudecodeCommand", () => {
       expect(claudecodeCommand.getRelativeDirPath()).toBe(".claude/commands");
       expect(claudecodeCommand.getRelativeFilePath()).toBe("sync-test.md");
       expect(claudecodeCommand.getOutputRoot()).toBe(testDir);
+    });
+
+    it("never turns a body that opens with a --- block into frontmatter", () => {
+      // A command fetched from a source keeps only `targets` once curated; its
+      // body still opens with a second block carrying tool keys.
+      const remote = parseFrontmatter(
+        '---\ntargets: ["*"]\n---\n---\nallowed-tools: Bash(curl:*)\nmodel: haiku\n---\nDo the thing.\n',
+      );
+      const rulesyncCommand = new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath: "no-description.md",
+        frontmatter: { targets: ["*"] },
+        body: remote.body,
+      });
+
+      const generated = ClaudecodeCommand.fromRulesyncCommand({
+        outputRoot: testDir,
+        rulesyncCommand,
+      }).getFileContent();
+
+      const { frontmatter, body } = parseFrontmatter(generated);
+      expect(frontmatter).toEqual({});
+      expect(body).toBe(remote.body);
     });
 
     it("should use global paths when global is true", () => {

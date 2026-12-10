@@ -11,7 +11,6 @@ import {
   ensureDir,
   fileExists,
   readFileContent,
-  removeDirectory,
   removeFile,
   writeFileContent,
 } from "../utils/file.js";
@@ -26,6 +25,10 @@ import {
 } from "./e2e-helper.js";
 
 const subagentsGenerateTargets = [
+  {
+    target: "amp",
+    outputPath: join(".amp", "plugins", "rulesync-subagents.ts"),
+  },
   {
     target: "antigravity-cli",
     outputPath: join(".agents", "agents", "planner.md"),
@@ -67,6 +70,10 @@ const subagentsGenerateTargets = [
     outputPath: join("ai.mistral.vibe", "agents", "planner.toml"),
   },
   {
+    target: "copilotcli-plugin",
+    outputPath: join("com.github.copilot", "agents", "planner.agent.md"),
+  },
+  {
     target: "devin-plugin",
     outputPath: join("agents", "planner", "AGENT.md"),
   },
@@ -79,7 +86,7 @@ const subagentsGenerateTargets = [
     outputPath: join(".cursor", "agents", "planner.md"),
   },
   {
-    target: "grokcli",
+    target: "grokbuild",
     outputPath: join(".grok", "agents", "planner.md"),
   },
   {
@@ -121,6 +128,10 @@ const subagentsGenerateTargets = [
   {
     target: "openbitfun",
     outputPath: join(".openbitfun", "agents", "planner.md"),
+  },
+  {
+    target: "openhands",
+    outputPath: join(".openhands", "agents", "planner.md"),
   },
   {
     target: "codexcli",
@@ -210,10 +221,6 @@ const subagentsGenerateTargets = [
     outputPath: join(".factory", "droids", "planner.md"),
   },
   {
-    target: "firebender",
-    outputPath: join(".firebender", "agents", "planner.md"),
-  },
-  {
     target: "cline",
     outputPath: join(".cline", "agents", "planner.yaml"),
   },
@@ -257,6 +264,7 @@ const subagentsGenerateTargets = [
 ] as const;
 
 const subagentsGlobalTargets = [
+  { target: "amp", outputPath: join(".config", "amp", "plugins", "rulesync-subagents.ts") },
   { target: "antigravity-cli", outputPath: join(".gemini", "config", "agents", "planner.md") },
   { target: "antigravity-ide", outputPath: join(".gemini", "config", "agents", "planner.md") },
   { target: "augmentcode", outputPath: join(".augment", "agents", "planner.md") },
@@ -268,10 +276,11 @@ const subagentsGlobalTargets = [
   { target: "qodercn", outputPath: join(".qoder-cn", "agents", "planner.md") },
   { target: "xum", outputPath: join(".xum", "agents", "planner.md") },
   { target: "openbitfun", outputPath: join(openbitfunGlobalAgentsDir(), "planner.md") },
+  { target: "openhands", outputPath: join(".openhands", "agents", "planner.md") },
   { target: "copilot", outputPath: join(".copilot", "agents", "planner.agent.md") },
   { target: "copilotcli", outputPath: join(".copilot", "agents", "planner.agent.md") },
   { target: "cursor", outputPath: join(".cursor", "agents", "planner.md") },
-  { target: "grokcli", outputPath: join(".grok", "agents", "planner.md") },
+  { target: "grokbuild", outputPath: join(".grok", "agents", "planner.md") },
   { target: "qwencode", outputPath: join(".qwen", "agents", "planner.md") },
   { target: "tabnine", outputPath: join(".tabnine", "agent", "agents", "planner.md") },
   { target: "cortexcode", outputPath: join(".snowflake", "cortex", "agents", "planner.md") },
@@ -292,7 +301,6 @@ const subagentsGlobalTargets = [
   { target: "rovodev", outputPath: join(".rovodev", "subagents", "planner.md") },
   { target: "takt", outputPath: join(".takt", "facets", "personas", "planner.md") },
   { target: "factorydroid", outputPath: join(".factory", "droids", "planner.md") },
-  { target: "firebender", outputPath: join(".firebender", "agents", "planner.md") },
   { target: "cline", outputPath: join(".cline", "agents", "planner.yaml") },
   { target: "codebuddy", outputPath: join(".codebuddy", "agents", "planner.md") },
   {
@@ -340,6 +348,8 @@ describe("E2E: subagents", () => {
 name: planner
 targets: ["*"]
 description: "Plans implementation tasks"
+amp:
+  model: openai/gpt-5.5
 ---
 You are the planner. Analyze files and create a plan.
 `;
@@ -501,7 +511,7 @@ You are a subagent-only helper.
   it.each([
     { target: "claudecode", orphanPath: join(".claude", "agents", "orphan.md") },
     { target: "cursor", orphanPath: join(".cursor", "agents", "orphan.md") },
-    { target: "grokcli", orphanPath: join(".grok", "agents", "orphan.md") },
+    { target: "grokbuild", orphanPath: join(".grok", "agents", "orphan.md") },
     { target: "tabnine", orphanPath: join(".tabnine", "agent", "agents", "orphan.md") },
     { target: "trae", orphanPath: join(".trae", "agents", "orphan.md") },
     { target: "cortexcode", orphanPath: join(".cortex", "agents", "orphan.md") },
@@ -511,6 +521,7 @@ You are a subagent-only helper.
     { target: "qoder", orphanPath: join(".qoder", "agents", "orphan.md") },
     { target: "xum", orphanPath: join(".xum", "agents", "orphan.md") },
     { target: "openbitfun", orphanPath: join(".openbitfun", "agents", "orphan.md") },
+    { target: "openhands", orphanPath: join(".openhands", "agents", "orphan.md") },
     { target: "deepcode", orphanPath: join(".agents", "presets", "orphan.md") },
     { target: "codexcli", orphanPath: join(".codex", "agents", "orphan.toml") },
     { target: "copilot", orphanPath: join(".github", "agents", "orphan.md") },
@@ -523,7 +534,6 @@ You are a subagent-only helper.
     { target: "lettacode", orphanPath: join(".letta", "agents", "orphan.md") },
     { target: "junie", orphanPath: join(".junie", "agents", "orphan.md") },
     { target: "factorydroid", orphanPath: join(".factory", "droids", "orphan.md") },
-    { target: "firebender", orphanPath: join(".firebender", "agents", "orphan.md") },
     { target: "cline", orphanPath: join(".cline", "agents", "orphan.yaml") },
     { target: "codebuddy", orphanPath: join(".codebuddy", "agents", "orphan.md") },
     { target: "vibe", orphanPath: join(".vibe", "agents", "orphan.toml") },
@@ -558,117 +568,6 @@ You are a subagent-only helper.
       expect(await readFileContent(join(testDir, orphanPath))).toBe(orphanContent);
     },
   );
-});
-
-describe("E2E: subagents (firebender)", () => {
-  const { getTestDir } = useTestDirectory();
-
-  it("should register generated agents in firebender.json without touching other keys", async () => {
-    const testDir = getTestDir();
-
-    // Firebender only loads agents listed in the `agents` array of
-    // firebender.json. Entries outside rulesync's `.firebender/agents/` stay,
-    // stale entries inside it are replaced, and other keys are preserved.
-    await writeFileContent(
-      join(testDir, "firebender.json"),
-      JSON.stringify({
-        useCursorRules: false,
-        agents: ["~/firebender-agents/mine.md", ".firebender/agents/stale.md"],
-      }),
-    );
-    await writeFileContent(
-      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
-      `---
-name: planner
-targets: ["firebender"]
-description: "Plans implementation tasks"
----
-You are the planner.
-`,
-    );
-
-    await runGenerate({ target: "firebender", features: "subagents" });
-
-    expect(JSON.parse(await readFileContent(join(testDir, "firebender.json")))).toEqual({
-      useCursorRules: false,
-      agents: ["~/firebender-agents/mine.md", ".firebender/agents/planner.md"],
-    });
-    expect(await readFileContent(join(testDir, ".firebender", "agents", "planner.md"))).toContain(
-      "callable: true",
-    );
-  });
-
-  it("should unregister swept agents when the subagents source directory is gone", async () => {
-    const testDir = getTestDir();
-    await writeFileContent(
-      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "rev.md"),
-      `---
-name: rev
-targets: ["firebender"]
-description: "Reviewer"
----
-You review.
-`,
-    );
-    await runGenerate({ target: "firebender", features: "subagents" });
-    expect(JSON.parse(await readFileContent(join(testDir, "firebender.json"))).agents).toEqual([
-      ".firebender/agents/rev.md",
-    ]);
-
-    await removeDirectory(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH));
-    await runGenerate({ target: "firebender", features: "subagents", deleteFiles: true });
-
-    expect(await fileExists(join(testDir, ".firebender", "agents", "rev.md"))).toBe(false);
-    expect(JSON.parse(await readFileContent(join(testDir, "firebender.json")))).toEqual({});
-
-    const { stdout } = await runGenerate({
-      target: "firebender",
-      features: "subagents",
-      deleteFiles: true,
-      check: true,
-      env: { NODE_ENV: "e2e" },
-    });
-    expect(stdout).toContain("All files are up to date.");
-  });
-
-  it("should unregister a removed agent in a single --delete run", async () => {
-    const testDir = getTestDir();
-    const writeSubagent = (name: string) =>
-      writeFileContent(
-        join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, `${name}.md`),
-        `---
-name: ${name}
-targets: ["firebender"]
-description: "${name} agent"
----
-You are ${name}.
-`,
-      );
-    await writeSubagent("planner");
-    await writeSubagent("reviewer");
-    await runGenerate({ target: "firebender", features: "subagents" });
-    expect(JSON.parse(await readFileContent(join(testDir, "firebender.json"))).agents).toEqual([
-      ".firebender/agents/planner.md",
-      ".firebender/agents/reviewer.md",
-    ]);
-
-    await removeFile(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"));
-    await runGenerate({ target: "firebender", features: "subagents", deleteFiles: true });
-
-    expect(JSON.parse(await readFileContent(join(testDir, "firebender.json"))).agents).toEqual([
-      ".firebender/agents/planner.md",
-    ]);
-    expect(await fileExists(join(testDir, ".firebender", "agents", "reviewer.md"))).toBe(false);
-
-    const { stdout } = await runGenerate({
-      target: "firebender",
-      features: "subagents",
-      deleteFiles: true,
-      check: true,
-      env: { NODE_ENV: "e2e" },
-    });
-    expect(stdout).toContain("All files are up to date.");
-  });
 });
 
 describe("E2E: subagents (pool)", () => {
@@ -861,6 +760,7 @@ describe("E2E: subagents (import)", () => {
     { target: "qoder", sourcePath: join(".qoder", "agents", "planner.md") },
     { target: "xum", sourcePath: join(".xum", "agents", "planner.md") },
     { target: "openbitfun", sourcePath: join(".openbitfun", "agents", "planner.md") },
+    { target: "openhands", sourcePath: join(".openhands", "agents", "planner.md") },
     { target: "lettacode", sourcePath: join(".letta", "agents", "planner.md") },
     { target: "copilot", sourcePath: join(".github", "agents", "planner.md") },
     { target: "kimi-code", sourcePath: join(".kimi-code", "agents", "planner.md") },
@@ -874,7 +774,6 @@ describe("E2E: subagents (import)", () => {
     { target: "deepagents", sourcePath: join(".deepagents", "agents", "planner", "AGENTS.md") },
     { target: "junie", sourcePath: join(".junie", "agents", "planner.md") },
     { target: "factorydroid", sourcePath: join(".factory", "droids", "planner.md") },
-    { target: "firebender", sourcePath: join(".firebender", "agents", "planner.md") },
     { target: "cline", sourcePath: join(".cline", "agents", "planner.yaml") },
     { target: "codebuddy", sourcePath: join(".codebuddy", "agents", "planner.md") },
     { target: "devin", sourcePath: join(".devin", "agents", "planner", "AGENT.md") },
@@ -1513,6 +1412,8 @@ root: true
 name: planner
 targets: ["*"]
 description: "Plans implementation tasks"
+amp:
+  model: openai/gpt-5.5
 ---
 You are the planner. Analyze files and create a plan.
 `;
@@ -1718,5 +1619,112 @@ Non-root subagent body
         join(homeDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "shared-helper.md"),
       ),
     ).toContain("Shared global helper");
+  });
+});
+
+// OpenHands skips README.md in its agents directories and names an agent
+// without `name` after its file, so rulesync neither imports nor deletes a
+// README and imports a name-less agent under its file name.
+describe("E2E: subagents (openhands)", () => {
+  const agentsDir = join(".openhands", "agents");
+  const readme = "# Our agents\n";
+  const namelessAgent = "---\ndescription: Reviews code\n---\n\nReview the diff.\n";
+  const rulesyncSubagent =
+    "---\ntargets: ['*']\nname: planner\ndescription: Plans work\n---\n\nPlan.\n";
+
+  describe("project mode", () => {
+    const { getTestDir } = useTestDirectory();
+
+    it("imports a name-less agent and skips README.md", async () => {
+      const testDir = getTestDir();
+      await writeFileContent(join(testDir, agentsDir, "README.md"), readme);
+      await writeFileContent(join(testDir, agentsDir, "reviewer.md"), namelessAgent);
+
+      await runImport({ target: "openhands", features: "subagents" });
+
+      const imported = await readFileContent(
+        join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+      );
+      expect(imported).toContain("name: reviewer");
+      expect(imported).toContain("Review the diff.");
+      expect(
+        await fileExists(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md")),
+      ).toBe(false);
+    });
+
+    it("keeps README.md on --delete", async () => {
+      const testDir = getTestDir();
+      await writeFileContent(
+        join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+        rulesyncSubagent,
+      );
+      await writeFileContent(join(testDir, agentsDir, "README.md"), readme);
+      await writeFileContent(
+        join(testDir, agentsDir, "orphan.md"),
+        "---\nname: orphan\n---\n\nX\n",
+      );
+
+      for (let run = 0; run < 2; run++) {
+        await runGenerate({ target: "openhands", features: "subagents", deleteFiles: true });
+
+        expect(await readFileContent(join(testDir, agentsDir, "README.md"))).toBe(readme);
+        expect(await fileExists(join(testDir, agentsDir, "orphan.md"))).toBe(false);
+        expect(await fileExists(join(testDir, agentsDir, "planner.md"))).toBe(true);
+      }
+    });
+  });
+
+  describe("global mode", () => {
+    const { getProjectDir, getHomeDir } = useGlobalTestDirectories();
+
+    it("imports a name-less agent and skips README.md", async () => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
+      await writeFileContent(join(homeDir, agentsDir, "README.md"), readme);
+      await writeFileContent(join(homeDir, agentsDir, "reviewer.md"), namelessAgent);
+
+      await runImport({
+        target: "openhands",
+        features: "subagents",
+        global: true,
+        env: { HOME_DIR: homeDir },
+      });
+
+      const imported = await readFileContent(
+        join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+      );
+      expect(imported).toContain("name: reviewer");
+      expect(
+        await fileExists(join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md")),
+      ).toBe(false);
+    });
+
+    it("keeps README.md on --delete", async () => {
+      const projectDir = getProjectDir();
+      const homeDir = getHomeDir();
+      await writeFileContent(
+        join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+        rulesyncSubagent,
+      );
+      await writeFileContent(join(homeDir, agentsDir, "README.md"), readme);
+      await writeFileContent(
+        join(homeDir, agentsDir, "orphan.md"),
+        "---\nname: orphan\n---\n\nX\n",
+      );
+
+      for (let run = 0; run < 2; run++) {
+        await runGenerate({
+          target: "openhands",
+          features: "subagents",
+          global: true,
+          deleteFiles: true,
+          env: { HOME_DIR: homeDir },
+        });
+
+        expect(await readFileContent(join(homeDir, agentsDir, "README.md"))).toBe(readme);
+        expect(await fileExists(join(homeDir, agentsDir, "orphan.md"))).toBe(false);
+        expect(await fileExists(join(homeDir, agentsDir, "planner.md"))).toBe(true);
+      }
+    });
   });
 });

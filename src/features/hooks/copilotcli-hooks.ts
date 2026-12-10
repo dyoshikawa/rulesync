@@ -298,6 +298,10 @@ function canonicalToCopilotCliHooks(
   config: HooksConfig,
   logger?: Logger,
 ): Record<string, CopilotCliHookEntry[]> {
+  // Keys outside the canonical schema pass through verbatim; canonical keys
+  // Copilot has no field for are dropped. That includes JetBrains Junie's
+  // `id`, `when` and `effort`: a hook carrying `when` is skipped before it
+  // gets here (HooksProcessor), and `id` / `effort` mean nothing to Copilot.
   const canonicalSchemaKeys = Object.keys(HookDefinitionSchema.shape);
   // `copilotcli` falls back to the shared `copilot.hooks` override key when no
   // `copilotcli.hooks` block is present, then lets `copilotcli.hooks` win on
@@ -539,13 +543,22 @@ export class CopilotcliHooks extends ToolHooks {
     this.disableAllHooks = disableAllHooks;
   }
 
+  /**
+   * Whether the `copilotcli.disableAllHooks` override is patched into (and
+   * imported from) the Copilot CLI settings file. Subclasses that write hooks
+   * somewhere the settings file does not govern (a plugin bundle) opt out.
+   */
+  protected static supportsSettingsFile(): boolean {
+    return true;
+  }
+
   // `disableAllHooks` is patched into the Copilot CLI settings file, which the
   // permissions feature also writes. Declared here because it is not a
   // settable path.
   static getExtraSharedWritePaths({
     global = false,
   }: { global?: boolean } = {}): SharedWritePath[] {
-    return [copilotCliSettingsPaths({ global })];
+    return this.supportsSettingsFile() ? [copilotCliSettingsPaths({ global })] : [];
   }
 
   static override async getAuxiliaryFiles({
@@ -579,16 +592,18 @@ export class CopilotcliHooks extends ToolHooks {
     validate = true,
     global = false,
   }: ToolHooksFromFileParams): Promise<CopilotcliHooks> {
-    const paths = CopilotcliHooks.getSettablePaths({ global });
+    const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? '{"hooks":{}}';
-    return new CopilotcliHooks({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
       fileContent,
       validate,
-      disableAllHooks: await readDisableAllHooks({ outputRoot, global }),
+      ...(this.supportsSettingsFile() && {
+        disableAllHooks: await readDisableAllHooks({ outputRoot, global }),
+      }),
     });
   }
 
@@ -602,7 +617,7 @@ export class CopilotcliHooks extends ToolHooks {
     global?: boolean;
     logger?: Logger;
   }): Promise<CopilotcliHooks> {
-    const paths = CopilotcliHooks.getSettablePaths({ global });
+    const paths = this.getSettablePaths({ global });
     const config = rulesyncHooks.getJson();
     const copilotHooks = canonicalToCopilotCliHooks(config, logger);
     const fileContent = JSON.stringify({ version: 1, hooks: copilotHooks }, null, 2);
@@ -610,10 +625,10 @@ export class CopilotcliHooks extends ToolHooks {
     // the user set by hand survives an unrelated regeneration.
     const disableAllHooks = config.copilotcli?.disableAllHooks;
     const settingsFile =
-      typeof disableAllHooks === "boolean"
+      typeof disableAllHooks === "boolean" && this.supportsSettingsFile()
         ? await CopilotcliHooksSettings.fromDisableAllHooks({ outputRoot, global, disableAllHooks })
         : undefined;
-    return new CopilotcliHooks({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,

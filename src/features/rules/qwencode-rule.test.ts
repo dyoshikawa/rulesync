@@ -10,6 +10,7 @@ import {
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import { fallbackLogger } from "../../utils/logger.js";
 import { QwencodeRule } from "./qwencode-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
@@ -808,6 +809,12 @@ describe("QwencodeRule", () => {
         content: "a".repeat(25_001),
         reason: /larger than 25000 bytes/,
       },
+      {
+        case: "a file larger than 25 kB with invalid YAML",
+        fileName: "big.md",
+        content: `---\nname: [${"a".repeat(25_001)}\n---\nBody.\n`,
+        reason: /larger than 25000 bytes/,
+      },
     ])("should report a skip reason on import for $case", async ({ fileName, content, reason }) => {
       await writeFileContent(join(testDir, ".qwen", "output-styles", fileName), content);
 
@@ -906,6 +913,243 @@ describe("QwencodeRule", () => {
         expect(regenerated.getFileContent()).toBe(
           "---\nname: Reviewer\ndescription: Put findings first\nkeep-coding-instructions: false\n---\nStart with actionable findings.\n",
         );
+      },
+    );
+
+    it.each([
+      ['"true"', true],
+      ['" FALSE "', false],
+      ['"no"', false],
+      [undefined, undefined],
+    ])(
+      "should import keep-coding-instructions spelling %s with Qwen Code semantics",
+      async (value, expected) => {
+        const setting = value === undefined ? "" : `keep-coding-instructions: ${value}\r\n`;
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "reviewer.md"),
+          `\uFEFF--- \r\nname: Concise\r\n${setting}--- \t\r\nReview the diff.\r\n`,
+        );
+
+        const style = await QwencodeRule.fromFile({
+          outputRoot: testDir,
+          relativeDirPath: join(".qwen", "output-styles"),
+          relativeFilePath: "reviewer.md",
+        });
+        expect(style.getImportSkipReason()).toBeUndefined();
+        const rule = style.toRulesyncRule();
+        expect(rule.getFrontmatter().qwencode).toEqual({
+          channel: "output-style",
+          name: "Concise",
+          ...(expected === undefined ? {} : { "keep-coding-instructions": expected }),
+        });
+        expect(rule.getBody()).toBe("Review the diff.");
+      },
+    );
+
+    it.each([
+      "---\n# Review notes\n---\nCheck the diff.",
+      "---\nname: Review notes\nfocus: Changes only\n---\nCheck the diff.",
+      "---\n# Review notes\nCheck the diff.",
+    ])("should preserve prose starting with a horizontal rule", async (body) => {
+      await writeFileContent(join(testDir, ".qwen", "output-styles", "reviewer.md"), body);
+
+      const style = await QwencodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".qwen", "output-styles"),
+        relativeFilePath: "reviewer.md",
+      });
+      expect(style.getImportSkipReason()).toBeUndefined();
+      const rule = style.toRulesyncRule();
+      expect(rule.getFrontmatter().qwencode).toEqual({ channel: "output-style" });
+      expect(rule.getBody()).toBe(body);
+      expect(
+        QwencodeRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule: rule }).getFileContent(),
+      ).toBe(body);
+    });
+
+    it.each([
+      ['"no"', '"no"'],
+      ["1", "1"],
+    ])(
+      "should warn when keep-coding-instructions %s is neither true nor false",
+      async (value, shown) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "reviewer.md"),
+          `---\nkeep-coding-instructions: ${value}\n---\nReview the diff.\n`,
+        );
+
+        const style = await QwencodeRule.fromFile({
+          outputRoot: testDir,
+          relativeDirPath: join(".qwen", "output-styles"),
+          relativeFilePath: "reviewer.md",
+        });
+        const rule = style.toRulesyncRule();
+
+        expect(rule.getFrontmatter().qwencode?.["keep-coding-instructions"]).toBe(false);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining(`keep-coding-instructions value ${shown} is not true or false`),
+        );
+      },
+    );
+
+    it.each(["false", '"False"', "true"])(
+      "should not warn for keep-coding-instructions: %s",
+      async (value) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "reviewer.md"),
+          `---\nkeep-coding-instructions: ${value}\n---\nReview the diff.\n`,
+        );
+
+        const style = await QwencodeRule.fromFile({
+          outputRoot: testDir,
+          relativeDirPath: join(".qwen", "output-styles"),
+          relativeFilePath: "reviewer.md",
+        });
+        style.toRulesyncRule();
+
+        expect(warnSpy).not.toHaveBeenCalled();
+      },
+    );
+
+    it("should read an output style with lone CR line endings", async () => {
+      await writeFileContent(
+        join(testDir, ".qwen", "output-styles", "terse.md"),
+        "---\rname: Terse\r---\rBe terse.\r",
+      );
+
+      const style = await QwencodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".qwen", "output-styles"),
+        relativeFilePath: "terse.md",
+      });
+      const rule = style.toRulesyncRule();
+
+      expect(rule.getFrontmatter().qwencode).toEqual({ channel: "output-style", name: "Terse" });
+      expect(rule.getBody()).toBe("Be terse.");
+    });
+
+    it("should read frontmatter that is not valid YAML line by line, as Qwen Code does", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      await writeFileContent(
+        join(testDir, ".qwen", "output-styles", "reviewer.md"),
+        '---\nname: [Reviewer\ndescription: "Findings first"\nkeep-coding-instructions: true\n---\nReview the diff.\n',
+      );
+
+      const style = await QwencodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".qwen", "output-styles"),
+        relativeFilePath: "reviewer.md",
+      });
+      expect(style.getImportSkipReason()).toBeUndefined();
+      const rule = style.toRulesyncRule();
+
+      expect(rule.getFrontmatter()).toMatchObject({
+        description: "Findings first",
+        qwencode: {
+          channel: "output-style",
+          name: "[Reviewer",
+          "keep-coding-instructions": true,
+        },
+      });
+      expect(rule.getBody()).toBe("Review the diff.");
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("is not valid YAML"));
+    });
+
+    it.each([
+      {
+        case: "an indented key outside a nested value",
+        block: "name: [Reviewer\n  keep-coding-instructions: true",
+        qwencode: { name: "[Reviewer", "keep-coding-instructions": true },
+        description: undefined,
+        warns: false,
+      },
+      {
+        case: "a nested keep-coding-instructions value",
+        block: "name: [Reviewer\nkeep-coding-instructions:\n  enabled: true",
+        qwencode: { name: "[Reviewer", "keep-coding-instructions": false },
+        description: undefined,
+        warns: true,
+      },
+      {
+        case: "a value with a colon and a single-quoted value",
+        block: "name: 'Reviewer'\ndescription: Findings: first\nkeep-coding-instructions: [x",
+        qwencode: { name: "'Reviewer'", "keep-coding-instructions": false },
+        description: "Findings: first",
+        warns: true,
+      },
+      {
+        case: "null and empty values",
+        block: "name: [Reviewer\nkeep-coding-instructions: null\ndescription:",
+        qwencode: { name: "[Reviewer" },
+        description: undefined,
+        warns: false,
+      },
+    ])(
+      "should read invalid-YAML frontmatter like Qwen Code's fallback: $case",
+      async ({ block, qwencode, description, warns }) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "reviewer.md"),
+          `---\n${block}\n---\nReview the diff.\n`,
+        );
+
+        const style = await QwencodeRule.fromFile({
+          outputRoot: testDir,
+          relativeDirPath: join(".qwen", "output-styles"),
+          relativeFilePath: "reviewer.md",
+        });
+        const rule = style.toRulesyncRule();
+
+        expect(rule.getFrontmatter().qwencode).toEqual({ channel: "output-style", ...qwencode });
+        expect(rule.getFrontmatter().description).toBe(description);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("is not valid YAML"));
+        expect(
+          warnSpy.mock.calls.some(([message]) => String(message).includes("is not true or false")),
+        ).toBe(warns);
+      },
+    );
+
+    it.each(["---\ndescription: Notes\n---\nCheck the diff.", "---\n---\nCheck the diff."])(
+      "should keep a bare body that starts with a frontmatter-like block as prose",
+      async (body) => {
+        const rulesyncRule = new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync/rules",
+          relativeFilePath: "reviewer.md",
+          frontmatter: {
+            root: false,
+            targets: ["qwencode"],
+            qwencode: { channel: "output-style" },
+          },
+          body,
+        });
+
+        const generated = QwencodeRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+        expect(generated.getFileContent()).toBe(`---\n---\n${body}`);
+
+        // Importing the file gives the same body back, and generating again
+        // writes the same file.
+        await writeFileContent(
+          join(testDir, ".qwen", "output-styles", "reviewer.md"),
+          generated.getFileContent(),
+        );
+        const style = await QwencodeRule.fromFile({
+          outputRoot: testDir,
+          relativeDirPath: join(".qwen", "output-styles"),
+          relativeFilePath: "reviewer.md",
+        });
+        const imported = style.toRulesyncRule();
+        expect(imported.getFrontmatter().qwencode).toEqual({ channel: "output-style" });
+        expect(imported.getBody()).toBe(body);
+        expect(
+          QwencodeRule.fromRulesyncRule({
+            outputRoot: testDir,
+            rulesyncRule: imported,
+          }).getFileContent(),
+        ).toBe(generated.getFileContent());
       },
     );
 

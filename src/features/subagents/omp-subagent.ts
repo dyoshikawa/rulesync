@@ -4,6 +4,7 @@ import { z } from "zod/mini";
 
 import { OMP_AGENTS_DIR_NAME, OMP_LAYOUT, type OmpLayout } from "../../constants/omp-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import { getPiLayoutDir } from "../../utils/omp.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type {
   ToolSubagentFromRulesyncSubagentParams,
@@ -25,7 +26,8 @@ type OmpSubagentFrontmatter = z.infer<typeof OmpSubagentFrontmatterSchema>;
 
 /**
  * Subagent generator for oh-my-pi (`omp`): `.omp/agents/*.md` (project) and
- * `~/.omp/agent/agents/*.md` (global, default profile). Keys under the `omp:`
+ * `<agent dir>/agents/*.md` (global; `~/.omp/agent` by default, see
+ * `getOmpAgentDir`). Keys under the `omp:`
  * section of a rulesync subagent are copied into the frontmatter verbatim.
  *
  * Descendants of oh-my-pi with the same agent discovery (Gajae-Code) subclass
@@ -39,7 +41,12 @@ export class OmpSubagent extends FrontmatterMarkdownToolSubagent<OmpSubagentFron
 
   static getSettablePaths({ global }: { global?: boolean } = {}): ToolSubagentSettablePaths {
     return {
-      relativeDirPath: join(global ? this.layout.globalDir : this.layout.dir, OMP_AGENTS_DIR_NAME),
+      // oh-my-pi follows its agent-directory overrides in global scope (see
+      // `getOmpAgentDir`); its descendants do not.
+      relativeDirPath: join(
+        getPiLayoutDir({ layout: this.layout, global: global ?? false }),
+        OMP_AGENTS_DIR_NAME,
+      ),
     };
   }
 

@@ -22,11 +22,14 @@ describe("ChecksProcessor.getToolTargets", () => {
     expect(ChecksProcessor.getToolTargets()).toEqual([
       "amp",
       "augmentcode",
+      "claudecode",
       "cursor",
       "factorydroid",
       "gitlabduo",
       "hermesagent",
       "kilo",
+      "kiro-cli",
+      "kiro-ide",
       "qwencode",
       "rovodev",
       "takt",
@@ -48,13 +51,14 @@ describe("ChecksProcessor.getToolTargets", () => {
   it("should expose the amp factory", () => {
     expect(ChecksProcessor.getFactory("amp")).toBeDefined();
     expect(ChecksProcessor.getFactory("cursor")).toBeDefined();
-    expect(ChecksProcessor.getFactory("claudecode")).toBeUndefined();
+    expect(ChecksProcessor.getFactory("claudecode")).toBeDefined();
+    expect(ChecksProcessor.getFactory("copilot")).toBeUndefined();
   });
 });
 
 describe("ChecksProcessor constructor", () => {
   it("should throw for an unsupported tool target", () => {
-    expect(() => new ChecksProcessor({ toolTarget: "claudecode", logger })).toThrow(
+    expect(() => new ChecksProcessor({ toolTarget: "copilot", logger })).toThrow(
       /Invalid tool target for ChecksProcessor/,
     );
   });
@@ -102,6 +106,29 @@ Look for issues.
     expect(toolFiles).toHaveLength(1);
     expect(toolFiles[0]).toBeInstanceOf(AmpCheck);
     expect((toolFiles[0] as AmpCheck).getFrontmatter().name).toBe("security");
+  });
+
+  it("warns that Amp deprecated checks only when amp checks are emitted", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const processor = new ChecksProcessor({
+      outputRoot: testDir,
+      toolTarget: "amp",
+      logger,
+    });
+
+    await processor.convertRulesyncFilesToToolFiles([]);
+    expect(warn).not.toHaveBeenCalled();
+
+    await processor.convertRulesyncFilesToToolFiles([
+      new RulesyncCheck({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
+        relativeFilePath: "security.md",
+        frontmatter: { targets: ["*"], name: "security" },
+        body: "Look for issues.",
+      }),
+    ]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("deprecated project-defined checks"));
   });
 
   it("should load Amp checks and convert them back to rulesync checks", async () => {

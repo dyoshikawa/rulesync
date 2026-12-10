@@ -485,6 +485,211 @@ Review the changes.
     expect(await fileExists(join(pluginRoot, "plugin.json"))).toBe(true);
   });
 
+  it("generates and imports a Copilot CLI Agent Plugins bundle from an explicit plugin root", async () => {
+    const testDir = getTestDir();
+    const pluginRoot = join(testDir, "packages", "review-plugin");
+    const rulesyncSubagentPath = join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md");
+    const rulesyncCommandPath = join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md");
+    const rulesyncSkillPath = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "lint", "SKILL.md");
+    const rulesyncMcpPath = join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH);
+    const rulesyncHooksPath = join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH);
+
+    await writeFileContent(
+      rulesyncSubagentPath,
+      `---
+targets: ["copilotcli-plugin"]
+name: reviewer
+description: Reviews code
+copilotcli:
+  tools: ["view"]
+---
+Review the changes.
+`,
+    );
+    await writeFileContent(
+      rulesyncCommandPath,
+      `---
+targets: ["copilotcli-plugin"]
+description: Review a change
+---
+Review $ARGUMENTS.
+`,
+    );
+    await writeFileContent(
+      rulesyncSkillPath,
+      `---
+name: lint
+description: Lint the code
+targets: ["copilotcli-plugin"]
+---
+Run the linter.
+`,
+    );
+    await writeFileContent(
+      rulesyncMcpPath,
+      JSON.stringify({
+        mcpServers: {
+          docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+          events: { type: "sse", url: "https://example.com/sse" },
+        },
+      }),
+    );
+    await writeFileContent(
+      rulesyncHooksPath,
+      JSON.stringify({
+        version: 1,
+        hooks: {
+          preToolUse: [{ command: '"$COPILOT_PLUGIN_ROOT"/scripts/audit.sh', matcher: "bash" }],
+        },
+      }),
+    );
+
+    // The plugin root must exist, and has no manifest yet.
+    await ensureDir(pluginRoot);
+    await runGenerate({
+      target: "copilotcli-plugin",
+      features: "subagents,commands,skills,mcp,hooks",
+      outputRoots: pluginRoot,
+    });
+
+    // No manifest existed, so an Agent Plugins one is created from the directory name.
+    expect(JSON.parse(await readFileContent(join(pluginRoot, "plugin.json")))).toEqual({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      name: "review-plugin",
+    });
+    const generatedSubagent = await readFileContent(
+      join(pluginRoot, "com.github.copilot", "agents", "reviewer.agent.md"),
+    );
+    expect(generatedSubagent).toContain("description: Reviews code");
+    expect(generatedSubagent).toContain("Review the changes.");
+    expect(
+      await readFileContent(join(pluginRoot, "com.github.copilot", "commands", "review.md")),
+    ).toContain("description: Review a change");
+    expect(await readFileContent(join(pluginRoot, "skills", "lint", "SKILL.md"))).toContain(
+      "Run the linter.",
+    );
+    expect(JSON.parse(await readFileContent(join(pluginRoot, "mcp.json")))).toEqual({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+      mcpServers: {
+        docs: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+        events: { type: "sse", url: "https://example.com/sse" },
+      },
+    });
+    const generatedHooks = JSON.parse(
+      await readFileContent(join(pluginRoot, "com.github.copilot", "hooks", "hooks.json")),
+    );
+    expect(generatedHooks.hooks.preToolUse).toEqual([
+      expect.objectContaining({
+        command: '"$COPILOT_PLUGIN_ROOT"/scripts/audit.sh',
+        matcher: "bash",
+      }),
+    ]);
+    expect(await fileExists(join(testDir, ".github", "copilot", "settings.json"))).toBe(false);
+
+    await removeDirectory(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH));
+    await ensureDir(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH));
+    await removeDirectory(join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH));
+    await ensureDir(join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH));
+    await removeFile(rulesyncMcpPath);
+    await removeFile(rulesyncHooksPath);
+
+    await runImport({
+      target: "copilotcli-plugin",
+      features: "subagents,commands,mcp,hooks",
+      outputRoot: pluginRoot,
+    });
+
+    expect(await readFileContent(rulesyncSubagentPath)).toContain("Review the changes.");
+    expect(await readFileContent(rulesyncCommandPath)).toContain("Review $ARGUMENTS.");
+    expect(JSON.parse(await readFileContent(rulesyncMcpPath)).mcpServers).toEqual({
+      docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+      events: { type: "sse", url: "https://example.com/sse" },
+    });
+    expect(JSON.parse(await readFileContent(rulesyncHooksPath)).hooks.preToolUse).toEqual([
+      expect.objectContaining({ command: '"$COPILOT_PLUGIN_ROOT"/scripts/audit.sh' }),
+    ]);
+  });
+
+  it("generates and imports a GitLab Duo CLI plugin from an explicit plugin root", async () => {
+    const testDir = getTestDir();
+    const pluginRoot = join(testDir, "packages", "review-plugin");
+    const rulesyncCommandPath = join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md");
+    const rulesyncSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "lint");
+    const rulesyncMcpPath = join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH);
+
+    await writeFileContent(
+      rulesyncCommandPath,
+      `---
+targets: ["gitlabduo-plugin"]
+description: Review a change
+---
+Review the current change.
+`,
+    );
+    await writeFileContent(
+      join(rulesyncSkillDir, "SKILL.md"),
+      `---
+name: lint
+description: Lint the code
+targets: ["gitlabduo-plugin"]
+---
+Run the linter.
+`,
+    );
+    await writeFileContent(
+      rulesyncMcpPath,
+      JSON.stringify({
+        mcpServers: {
+          docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+          events: { type: "sse", url: "https://example.com/sse" },
+        },
+      }),
+    );
+
+    // The plugin root must exist; `plugin.json` is optional for Duo and is not created.
+    await ensureDir(pluginRoot);
+    await runGenerate({
+      target: "gitlabduo-plugin",
+      features: "commands,skills,mcp",
+      outputRoots: pluginRoot,
+    });
+
+    expect(await readFileContent(join(pluginRoot, "commands", "review.md"))).toContain(
+      "description: Review a change",
+    );
+    expect(await readFileContent(join(pluginRoot, "skills", "lint", "SKILL.md"))).toContain(
+      "Run the linter.",
+    );
+    expect(JSON.parse(await readFileContent(join(pluginRoot, "mcp.json")))).toEqual({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+      mcpServers: {
+        docs: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+        events: { type: "sse", url: "https://example.com/sse" },
+      },
+    });
+    expect(await fileExists(join(pluginRoot, "plugin.json"))).toBe(false);
+    expect(await fileExists(join(testDir, ".gitlab", "duo", "mcp.json"))).toBe(false);
+    expect(await fileExists(join(testDir, ".agents", "commands", "review.md"))).toBe(false);
+
+    await removeDirectory(join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH));
+    await ensureDir(join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH));
+    await removeDirectory(rulesyncSkillDir);
+    await removeFile(rulesyncMcpPath);
+
+    await runImport({
+      target: "gitlabduo-plugin",
+      features: "commands,skills,mcp",
+      outputRoot: pluginRoot,
+    });
+
+    expect(await readFileContent(rulesyncCommandPath)).toContain("Review the current change.");
+    expect(await readFileContent(join(rulesyncSkillDir, "SKILL.md"))).toContain("Run the linter.");
+    expect(JSON.parse(await readFileContent(rulesyncMcpPath)).mcpServers).toEqual({
+      docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+      events: { type: "sse", url: "https://example.com/sse" },
+    });
+  });
+
   it("generates and imports a Devin plugin from an explicit plugin root", async () => {
     const testDir = getTestDir();
     const pluginRoot = join(testDir, "packages", "review-plugin");

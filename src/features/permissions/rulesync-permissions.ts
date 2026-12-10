@@ -15,6 +15,7 @@ import {
 } from "../../types/permissions.js";
 import type { RulesyncFileFromFileParams, RulesyncFileParams } from "../../types/rulesync-file.js";
 import { RulesyncFile } from "../../types/rulesync-file.js";
+import { resolveToolTargetAliasesInBlocks } from "../../types/tool-target-aliases.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { fileExistsStrict, readFileContent } from "../../utils/file.js";
 import {
@@ -57,7 +58,12 @@ export class RulesyncPermissions extends RulesyncFile {
     const { value, droppedKeys } = parseJsoncReportingDroppedKeys({
       content: this.fileContent,
     });
-    this.json = value as PermissionsConfig;
+    // A block under a deprecated target alias (`grokcli`) is read as its
+    // replacement's block.
+    this.json = resolveToolTargetAliasesInBlocks({
+      value,
+      label: join(this.relativeDirPath, this.relativeFilePath),
+    }) as PermissionsConfig;
     this.droppedKeys = droppedKeys;
     if (params.validate) {
       const result = this.validate();

@@ -201,6 +201,9 @@ export const HAND_MAINTAINED_GITIGNORE_ENTRIES: ReadonlyArray<GitignoreEntryTag>
   // `.takt/make/<timestamp>/`, and completed and failed runs are never removed.
   { target: "takt", feature: "general", entry: "**/.takt/make/" },
   { target: "takt", feature: "general", entry: "**/.takt/config.yaml" },
+  // Workflow-wide rule files written by `takt.facet: workflow-rules`, which
+  // `getSettablePaths` does not report (it lists only the policies facet).
+  { target: "takt", feature: "rules", entry: "**/.takt/workflows/rules/" },
   // Meta Muse Code's subagent worktrees: `--subagent-worktree-isolation` checks
   // each child agent out into a repo-relative `.muse/worktrees/<child>` git
   // worktree, and the documented `cleanup_policy: remove_if_clean` removes one
@@ -281,6 +284,7 @@ export const HAND_MAINTAINED_GITIGNORE_ENTRIES: ReadonlyArray<GitignoreEntryTag>
   // alongside the primary patterns/check specs exposed by getSettablePaths.
   { target: "hermesagent", feature: "ignore", entry: "**/.hermes/plugins/rulesync-ignore/" },
   { target: "hermesagent", feature: "checks", entry: "**/.hermes/plugins/rulesync-checks/" },
+  { target: "hermesagent", feature: "commands", entry: "**/.hermes/plugins/rulesync-commands/" },
 
   // Cline's hook scripts are produced via `ClineHooks.getAuxiliaryFiles`, not
   // `getSettablePaths` (which only exposes the manifest), and their names are

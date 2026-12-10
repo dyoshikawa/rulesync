@@ -41,9 +41,13 @@ type VibeToolConfig = Record<string, unknown> & {
   allow?: string[];
   deny?: string[];
   allowlist?: string[];
+  allowlist_extra?: string[];
   denylist?: string[];
   sensitive_patterns?: string[];
 };
+
+/** Which key canonical `allow` patterns land in; see `VibePermissionsOverride`. */
+type VibeAllowlistMode = "replace" | "extend";
 
 type VibeConfig = Record<string, unknown> & {
   enabled_tools?: string[];
@@ -182,6 +186,10 @@ const VIBE_SHELL_CATEGORY = "bash";
  * own output as an outside decision and freeze the fan-out, and mirroring it
  * would overwrite the per-shell patterns the author asked for.
  */
+// `allowlist_extra` is mirrored only in "extend" mode, where rulesync writes it
+// (see `mirrorFanOutState`). In "replace" mode it holds whatever the author or
+// Vibe's "Always allow" saved per shell, and copying `[tools.bash]`'s onto the
+// other shells would widen them.
 const VIBE_FAN_OUT_PERMISSION_KEYS = [
   "permission",
   "allowlist",
@@ -189,6 +197,13 @@ const VIBE_FAN_OUT_PERMISSION_KEYS = [
   "allow",
   "deny",
 ] as const;
+
+/** The `[tools.<name>]` keys the fan-out mirrors and compares in the given mode. */
+function fanOutPermissionKeys(allowlistMode: VibeAllowlistMode): readonly string[] {
+  return allowlistMode === "extend"
+    ? [...VIBE_FAN_OUT_PERMISSION_KEYS, "allowlist_extra"]
+    : VIBE_FAN_OUT_PERMISSION_KEYS;
+}
 
 /** The only key `vibe.permission.<category>` can express. */
 const VIBE_OVERRIDE_SUPPORTED_KEY = "sensitive_patterns";
@@ -351,6 +366,7 @@ export class VibePermissions extends ToolPermissions {
     // reported once rather than once per pass.
     const warnedUnreachable = new Set<string>();
     const warnedLegacyAllow = new Set<string>();
+    const allowlistMode: VibeAllowlistMode = vibeOverride?.allowlist_mode ?? "replace";
     const removedEnabledTools = clearStaleToolFilters({
       permission,
       resolveNames,
@@ -386,7 +402,13 @@ export class VibePermissions extends ToolPermissions {
         continue;
       }
       warnOnUnreachableToolName({ category, vibeToolNames, warned: warnedUnreachable, logger });
-      warnOnLegacyAllowPromotion({ vibeToolNames, tools, warned: warnedLegacyAllow, logger });
+      warnOnLegacyAllowPromotion({
+        vibeToolNames,
+        tools,
+        allowlistMode,
+        warned: warnedLegacyAllow,
+        logger,
+      });
       applyCategoryRules({
         vibeToolNames,
         category,
@@ -394,6 +416,7 @@ export class VibePermissions extends ToolPermissions {
         tools,
         enabledTools,
         disabledTools,
+        allowlistMode,
         logger,
       });
     }
@@ -497,6 +520,9 @@ export class VibePermissions extends ToolPermissions {
     // one of the two orders a tool the file switched off was imported as a live
     // allow. The deny wins in both orders instead.
     const silencedCategories = new Set<string>();
+    // Which allow key the file uses, so a file written in "extend" mode
+    // regenerates into `allowlist_extra` rather than `allowlist`.
+    const allowKeyUsage = { replacing: false, extra: false };
 
     for (const [vibeToolName, toolConfig] of Object.entries(toVibeToolsRecord(this.toml.tools))) {
       const category = toCanonicalToolName(vibeToolName);
@@ -532,7 +558,7 @@ export class VibePermissions extends ToolPermissions {
       if (action !== undefined) {
         rules["*"] = action;
       }
-      for (const pattern of readVibeToolPatterns({ toolConfig, kind: "allow" })) {
+      for (const pattern of readImportedAllowPatterns({ toolConfig, usage: allowKeyUsage })) {
         rules[pattern] = "allow";
       }
       for (const pattern of readVibeToolPatterns({ toolConfig, kind: "deny" })) {
@@ -587,6 +613,7 @@ export class VibePermissions extends ToolPermissions {
     if (enabledToolsList.length > 0) {
       vibeOverride.enabled_tools = enabledToolsList;
     }
+    Object.assign(vibeOverride, resolveImportedAllowlistMode(allowKeyUsage));
 
     const json: PermissionsConfig =
       Object.keys(vibeOverride).length > 0 ? { permission, vibe: vibeOverride } : { permission };
@@ -929,6 +956,7 @@ function applyCategoryRules({
   tools,
   enabledTools,
   disabledTools,
+  allowlistMode,
   logger,
 }: {
   vibeToolNames: string[];
@@ -937,6 +965,7 @@ function applyCategoryRules({
   tools: Record<string, VibeToolConfig>;
   enabledTools: Set<string>;
   disabledTools: Set<string>;
+  allowlistMode: VibeAllowlistMode;
   logger?: Logger;
 }): void {
   const [primaryToolName, ...aliasToolNames] = vibeToolNames;
@@ -951,6 +980,7 @@ function applyCategoryRules({
     tools,
     enabledTools,
     disabledTools,
+    allowlistMode,
     logger,
   });
 
@@ -972,7 +1002,7 @@ function applyCategoryRules({
   // `resolveFanOutShellAliases` has already excluded any alias that states a
   // decision of its own: what is left either matches `bash` or says nothing.
   for (const aliasToolName of aliasToolNames) {
-    mirrorFanOutState({ tools, primaryToolName, aliasToolName, disabledTools });
+    mirrorFanOutState({ tools, primaryToolName, aliasToolName, disabledTools, allowlistMode });
   }
 }
 
@@ -982,11 +1012,13 @@ function mirrorFanOutState({
   primaryToolName,
   aliasToolName,
   disabledTools,
+  allowlistMode,
 }: {
   tools: Record<string, VibeToolConfig>;
   primaryToolName: string;
   aliasToolName: string;
   disabledTools: Set<string>;
+  allowlistMode: VibeAllowlistMode;
 }): void {
   const primaryTool: Record<string, unknown> = readVibeToolConfig({
     tools,
@@ -996,8 +1028,20 @@ function mirrorFanOutState({
     tools,
     vibeToolName: aliasToolName,
   });
-  for (const key of VIBE_FAN_OUT_PERMISSION_KEYS) {
+  for (const key of fanOutPermissionKeys(allowlistMode)) {
     const value = primaryTool[key];
+    // An empty `allowlist` switches the tool's defaults off. It is kept on the
+    // table that already had it (see `writeAllowPatterns`), but spreading it
+    // onto a shell that never set the key would turn off Vibe's defaults on a
+    // shell the author never configured.
+    if (
+      key === "allowlist" &&
+      Array.isArray(value) &&
+      value.length === 0 &&
+      !Object.hasOwn(nextTool, key)
+    ) {
+      continue;
+    }
     if (value === undefined) {
       delete nextTool[key];
     } else {
@@ -1049,6 +1093,7 @@ function applyCategoryRulesToTool({
   tools,
   enabledTools,
   disabledTools,
+  allowlistMode,
   logger,
 }: {
   vibeToolName: string;
@@ -1057,12 +1102,27 @@ function applyCategoryRulesToTool({
   tools: Record<string, VibeToolConfig>;
   enabledTools: Set<string>;
   disabledTools: Set<string>;
+  allowlistMode: VibeAllowlistMode;
   logger?: Logger;
 }): void {
   const existingTool = readVibeToolConfig({ tools, vibeToolName });
   const nextTool: VibeToolConfig = { ...existingTool };
   const allow = new Set(readVibeToolPatterns({ toolConfig: existingTool, kind: "allow" }));
   const deny = new Set(readVibeToolPatterns({ toolConfig: existingTool, kind: "deny" }));
+  // `allowlist_extra` (Vibe v3.2.0+) adds to the tool's defaults instead of
+  // replacing them. In "extend" mode it is the key rulesync writes, so what is
+  // already there joins the merge. In "replace" mode it is left as authored (it
+  // holds the "Always allow" choices Vibe itself saves), and a canonical allow it
+  // already grants is not copied into `allowlist`, where it would newly replace
+  // the defaults — an import of such a table must regenerate it unchanged.
+  const existingExtra = toStringArray(existingTool.allowlist_extra);
+  const extend = allowlistMode === "extend";
+  const grantedByExtraOnly = new Set(
+    extend ? [] : existingExtra.filter((pattern) => !allow.has(pattern)),
+  );
+  for (const pattern of extend ? existingExtra : []) {
+    allow.add(pattern);
+  }
 
   for (const [pattern, action] of Object.entries(rules)) {
     if (pattern === "*") {
@@ -1089,7 +1149,9 @@ function applyCategoryRulesToTool({
     }
 
     if (action === "allow") {
-      allow.add(pattern);
+      if (!grantedByExtraOnly.has(pattern)) {
+        allow.add(pattern);
+      }
     } else {
       deny.add(pattern);
     }
@@ -1104,11 +1166,7 @@ function applyCategoryRulesToTool({
   // An empty list states nothing, so it is dropped rather than carried over from
   // the existing file — otherwise the fan-out mirrors the empty key onto every
   // shell as pure noise.
-  if (allow.size > 0) {
-    nextTool.allowlist = [...allow].toSorted();
-  } else {
-    delete nextTool.allowlist;
-  }
+  writeAllowPatterns({ nextTool, existingTool, allow, extend, vibeToolName, logger });
   if (deny.size > 0) {
     nextTool.denylist = [...deny].toSorted();
   } else {
@@ -1122,6 +1180,59 @@ function applyCategoryRulesToTool({
     return;
   }
   tools[vibeToolName] = nextTool;
+}
+
+/**
+ * Write the merged allow patterns to the key `vibe.allowlist_mode` selects.
+ * An empty list states nothing, so it is dropped rather than carried over from
+ * the existing file — otherwise the fan-out mirrors the empty key onto every
+ * shell as pure noise.
+ */
+function writeAllowPatterns({
+  nextTool,
+  existingTool,
+  allow,
+  extend,
+  vibeToolName,
+  logger,
+}: {
+  nextTool: VibeToolConfig;
+  existingTool: VibeToolConfig;
+  allow: ReadonlySet<string>;
+  extend: boolean;
+  vibeToolName: string;
+  logger?: Logger;
+}): void {
+  const allowKey = extend ? "allowlist_extra" : "allowlist";
+  // An `allowlist` on disk is never dropped for being empty: upstream it still
+  // replaces the tool's defaults, so `allowlist = []` is the explicit guard that
+  // switches Vibe's built-in auto-allows off, and deleting it would widen the
+  // tool. Only an absent or additive key is left out when it has nothing in it.
+  const keepsEmptyAllowlist = !extend && Array.isArray(existingTool.allowlist);
+  if (allow.size > 0 || keepsEmptyAllowlist) {
+    nextTool[allowKey] = [...allow].toSorted();
+  } else {
+    delete nextTool[allowKey];
+  }
+  if (!extend || !Array.isArray(existingTool.allowlist)) {
+    return;
+  }
+  if (existingTool.allowlist.length === 0) {
+    // The same guard in "extend" mode: its patterns (none) have nothing to fold
+    // into `allowlist_extra`, and it keeps the defaults off as authored.
+    nextTool.allowlist = [];
+    return;
+  }
+  delete nextTool.allowlist;
+  // Dropping `allowlist` brings back what it replaced: the tool's built-in
+  // defaults and the lower layers' additions. That is what "extend" asks for,
+  // but it widens the tool, so it is said out loud.
+  logger?.warn(
+    `Moved the 'allowlist' of [tools.${vibeToolName}] into 'allowlist_extra' ` +
+      `(vibe.allowlist_mode is "extend"). Vibe's built-in defaults for this tool and the ` +
+      `'allowlist_extra' entries of lower config layers apply again; Vibe builds older than ` +
+      `v3.2.0 ignore 'allowlist_extra'.`,
+  );
 }
 
 /**
@@ -1174,10 +1285,16 @@ function retireWithheldAllows({
     for (const vibeToolName of resolveNames(category) ?? []) {
       if (!Object.hasOwn(tools, vibeToolName)) continue;
       const tool = readVibeToolConfig({ tools, vibeToolName });
-      for (const key of ["allow", "allowlist"] as const) {
+      for (const key of ["allow", "allowlist", "allowlist_extra"] as const) {
         if (tool[key] !== undefined) {
           tool[key] = toStringArray(tool[key]).filter((pattern) => !retires(pattern));
         }
+      }
+      // An additive list left empty states nothing. (An emptied `allowlist`
+      // stays: `allowlist = []` still replaces the defaults, so dropping it
+      // would widen the tool.)
+      if (tool.allowlist_extra !== undefined && tool.allowlist_extra.length === 0) {
+        delete tool.allowlist_extra;
       }
       if (
         withheld.size > 0 &&
@@ -1321,7 +1438,7 @@ function expressesVibePermission(rules: Record<string, PermissionAction>): boole
  * (`glob`, `notebookedit`) resolves to `undefined`: Vibe has no such tool, so a
  * `deny` authored there would look applied while being silently inert — the
  * dangerous direction. There is no correct name to rename to, so the caller
- * skips it with a warning (the grokcli adapter's pattern). `grep` is in the
+ * skips it with a warning (the grokbuild adapter's pattern). `grep` is in the
  * same position since Vibe 3.x, and `agent` goes to `enable_subagents`
  * instead of a table.
  *
@@ -1421,11 +1538,13 @@ function classifyFanOutShellCandidates({
   tools,
   disabledTools,
   claimedShells,
+  allowlistMode,
 }: {
   tools: Record<string, VibeToolConfig>;
   disabledTools: ReadonlySet<string>;
   /** Shells another category writes by name; neither claimed nor reported here. */
   claimedShells: ReadonlySet<string>;
+  allowlistMode: VibeAllowlistMode;
 }): { candidates: string[]; fanOutTargets: string[]; preserved: string[] } {
   // A table states a decision through its base permission and its allow/deny
   // patterns, plus `disabled_tools` membership. `enabled_tools` membership is
@@ -1439,8 +1558,23 @@ function classifyFanOutShellCandidates({
     // decision rather than a divergence. Authoring order is not part of it
     // either — upstream matches with `any()` and first-hit — and an empty list
     // states nothing at all, being the absent key spelled out.
-    const patterns = (["allow", "deny"] as const).flatMap((kind) => {
-      const value = readVibeToolPatterns({ toolConfig: table, kind }).toSorted();
+    //
+    // `allowlist_extra` is compared on its own rather than folded into the allow
+    // union: it adds to the defaults where `allowlist` replaces them, so the same
+    // patterns under the two keys are two different decisions. It is compared
+    // only in "extend" mode, the one where the fan-out mirrors it: in "replace"
+    // mode a shell's own "Always allow" entries are left where they are and must
+    // not stand that shell down from `bash`'s permission.
+    const kinds =
+      allowlistMode === "extend"
+        ? (["allow", "deny", "allowlist_extra"] as const)
+        : (["allow", "deny"] as const);
+    const patterns = kinds.flatMap((kind) => {
+      const value = (
+        kind === "allowlist_extra"
+          ? [...new Set(toStringArray(table.allowlist_extra))]
+          : readVibeToolPatterns({ toolConfig: table, kind })
+      ).toSorted();
       return value.length > 0 ? [[kind, value] as const] : [];
     });
     // A key whose value is not a list reads as no patterns above, yet the author
@@ -1449,7 +1583,9 @@ function classifyFanOutShellCandidates({
     // asks for is in force — but of the two ways to be wrong about it, deleting
     // the key is the one the author cannot recover from. Treat it as a decision
     // and stand the fan-out down.
-    const malformed = (["allow", "allowlist", "deny", "denylist"] as const).flatMap((key) =>
+    const malformed = (
+      ["allow", "allowlist", "allowlist_extra", "deny", "denylist"] as const
+    ).flatMap((key) =>
       table[key] !== undefined && !Array.isArray(table[key]) ? [[key, table[key]] as const] : [],
     );
     return {
@@ -1509,6 +1645,7 @@ function resolveFanOutShellAliases({
   tightening,
   denyPatterns,
   claimedShells,
+  allowlistMode,
   logger,
 }: {
   config: VibeConfig;
@@ -1520,6 +1657,7 @@ function resolveFanOutShellAliases({
   denyPatterns: readonly string[];
   /** Shells another category writes by name; neither claimed nor reported here. */
   claimedShells: ReadonlySet<string>;
+  allowlistMode: VibeAllowlistMode;
   logger?: Logger;
 }): { aliases: string[]; standDown: string[] } {
   const tools = toVibeToolsRecord(config.tools);
@@ -1528,6 +1666,7 @@ function resolveFanOutShellAliases({
     tools,
     disabledTools,
     claimedShells,
+    allowlistMode,
   });
   if (preserved.length === 0 || fanOut === "none") {
     return { aliases: fanOutTargets, standDown: preserved };
@@ -1801,6 +1940,7 @@ function resolveShellFanOutPlan({
     tightening: shellRules["*"] === "deny",
     denyPatterns: shellDenyPatternsOf(shellRules),
     claimedShells,
+    allowlistMode: vibeOverride?.allowlist_mode ?? "replace",
     logger,
   });
   return { claimingCategories, shellAliases: aliases, standDownShells: standDown };
@@ -2441,6 +2581,37 @@ function readVibeToolPatterns({
 }
 
 /**
+ * A tool table's allow patterns for import: the replacing `allowlist` (with its
+ * legacy `allow` spelling) and the additive `allowlist_extra` (Vibe v3.2.0+),
+ * whose patterns are allows just the same. Records which of the two keys the
+ * file uses in `usage`, so the import can tell an "extend" mode file apart.
+ */
+function readImportedAllowPatterns({
+  toolConfig,
+  usage,
+}: {
+  toolConfig: VibeToolConfig;
+  usage: { replacing: boolean; extra: boolean };
+}): string[] {
+  const replacing = readVibeToolPatterns({ toolConfig, kind: "allow" });
+  const extra = toStringArray(toolConfig.allowlist_extra);
+  usage.replacing ||= replacing.length > 0;
+  usage.extra ||= extra.length > 0;
+  return [...replacing, ...extra];
+}
+
+/**
+ * Only a file that uses `allowlist_extra` alone is read as "extend": with an
+ * `allowlist` anywhere, the default "replace" keeps that table as authored.
+ */
+function resolveImportedAllowlistMode(usage: {
+  replacing: boolean;
+  extra: boolean;
+}): Pick<VibePermissionsOverride, "allowlist_mode"> {
+  return usage.extra && !usage.replacing ? { allowlist_mode: "extend" } : {};
+}
+
+/**
  * Warn before a legacy `allow` list is promoted into the enforced `allowlist`.
  *
  * Reading both spellings as one list is restriction-preserving on the deny side
@@ -2453,20 +2624,26 @@ function readVibeToolPatterns({
 function warnOnLegacyAllowPromotion({
   vibeToolNames,
   tools,
+  allowlistMode,
   warned,
   logger,
 }: {
   vibeToolNames: readonly string[];
   tools: Record<string, VibeToolConfig>;
+  allowlistMode: VibeAllowlistMode;
   warned: Set<string>;
   logger?: Logger;
 }): void {
+  const allowKey = allowlistMode === "extend" ? "allowlist_extra" : "allowlist";
   for (const vibeToolName of vibeToolNames) {
     if (warned.has(vibeToolName)) {
       continue;
     }
     const toolConfig = readVibeToolConfig({ tools, vibeToolName });
-    const enforced = new Set(toStringArray(toolConfig.allowlist));
+    const enforced = new Set([
+      ...toStringArray(toolConfig.allowlist),
+      ...toStringArray(toolConfig.allowlist_extra),
+    ]);
     const promoted = toStringArray(toolConfig.allow).filter((pattern) => !enforced.has(pattern));
     if (promoted.length === 0) {
       continue;
@@ -2474,7 +2651,7 @@ function warnOnLegacyAllowPromotion({
     warned.add(vibeToolName);
     logger?.warn(
       `Promoting ${promoted.join(", ")} from the legacy 'allow' key of [tools.${vibeToolName}] ` +
-        `into its 'allowlist', which is the key Vibe's permission engine actually reads. Those ` +
+        `into its '${allowKey}', which is a key Vibe's permission engine actually reads. Those ` +
         `patterns were inert on disk and become unconditionally allowed — even under ` +
         `permission = "never" — so delete them from config.toml if the legacy list was stale.`,
     );

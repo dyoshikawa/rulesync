@@ -1,0 +1,52 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { resolve } from "node:path";
+
+/**
+ * What the file writes of one `--dry-run`/`--check` run would have left on
+ * disk: the content a write would have written, or `null` for a file it would
+ * have removed, keyed by the resolved path.
+ *
+ * A real run reads back what an earlier step wrote — two features merging
+ * into one shared config file (Hermes' `plugins.enabled`, `.claude/settings.json`)
+ * each see the other's write. A preview writes nothing, so without this a
+ * later step would read the untouched file and decide differently from the run
+ * it previews: report a write the real run skips as unchanged, or remove a file
+ * the real run keeps because an earlier step had just added to it.
+ *
+ * Only text reads (`readFileContent`, `readFileContentOrNull`) and `fileExists`
+ * consult it. Directory listings, globs, strict stats, buffer reads and link
+ * checks still see the disk: a file a preview would create is not listed, and
+ * one it would remove is still listed.
+ *
+ * This lives in its own module, importing nothing of rulesync's, so tests that
+ * mock `file.js` wholesale still run their operation inside the scope.
+ */
+const previewWrites = new AsyncLocalStorage<Map<string, string | null>>();
+
+/**
+ * Run `operation` with preview writes remembered for the rest of the scope.
+ * Outside a scope nothing is remembered and every read goes to disk.
+ */
+export async function withPreviewWriteOverlay<T>(operation: () => Promise<T>): Promise<T> {
+  return await previewWrites.run(new Map(), operation);
+}
+
+/**
+ * What an earlier preview write in this scope left at `filePath`: its content,
+ * `null` for a removal, or `undefined` when no preview write touched it (read
+ * the disk then).
+ */
+export function getPreviewWrite(filePath: string): string | null | undefined {
+  return previewWrites.getStore()?.get(resolve(filePath));
+}
+
+/** Remember that a preview would have written `content` to `filePath` (`null`: removed it). */
+export function recordPreviewWrite({
+  filePath,
+  content,
+}: {
+  filePath: string;
+  content: string | null;
+}): void {
+  previewWrites.getStore()?.set(resolve(filePath), content);
+}

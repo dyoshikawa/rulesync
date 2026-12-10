@@ -8,6 +8,7 @@ import {
   ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
   CANONICAL_TO_ANTIGRAVITY_EVENT_NAMES,
 } from "../../types/hooks.js";
+import { toPosixPath } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -201,6 +202,181 @@ function toMatcherGroupEventMap(eventMap: Record<string, unknown>): Record<strin
 }
 
 /**
+ * Split a shell command into words, keeping a single- or double-quoted span
+ * (`"C:\Program Files\node.exe"`, `'a b/c'`) inside one word with its quotes
+ * removed. This is a light tokenizer for the warning below, not a shell parser.
+ */
+function splitShellWords(command: string): string[] {
+  const words: string[] = [];
+  let current = "";
+  let inWord = false;
+  let quote: '"' | "'" | undefined;
+  for (const char of command) {
+    if (quote !== undefined) {
+      if (char === quote) {
+        quote = undefined;
+      } else {
+        current += char;
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      inWord = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (inWord) {
+        words.push(current);
+      }
+      current = "";
+      inWord = false;
+      continue;
+    }
+    current += char;
+    inWord = true;
+  }
+  if (inWord) {
+    words.push(current);
+  }
+  return words;
+}
+
+/**
+ * Whether a shell word names a relative file path: `./x`, `../x`, or a word
+ * with a path separator that is not absolute, home-relative, variable-based,
+ * a Windows drive path, a URL or package specifier (`jsr:@std/x`), or an npm
+ * scope (`@scope/pkg`) — e.g. `scripts/check.mjs` or `scripts\check.mjs`. A
+ * bare command name (`node`, `npx`) or a bare option (`--verbose`) is not one;
+ * an option's value after `=` (`--import=./hook.mjs`) and the path of a
+ * `file:` URL (`file:./x.mjs`) are checked like a word. This is a heuristic: a
+ * relative file without a separator (`node check.mjs`) or in an option's
+ * separate value word is missed, and an argument such as `grep foo/bar` or
+ * `--loader=ts-node/esm` is flagged.
+ */
+function isRelativePathWord(word: string): boolean {
+  // A redirection's target (`2>/dev/null`, `<input.txt`) is read for the word
+  // after the operator, an assignment (`DIR=/opt/hooks`) or an option
+  // (`--import=./hook.mjs`) for its value, and a `file:` URL for its path.
+  let value = word.replace(/^\d*[<>]+&?/, "").replace(/^[A-Za-z_][A-Za-z0-9_]*=/, "");
+  if (value.startsWith("-")) {
+    const equals = value.indexOf("=");
+    if (equals === -1) {
+      return false;
+    }
+    value = value.slice(equals + 1);
+  }
+  value = value.replace(/^file:/i, "");
+  if (value === "" || value.startsWith("-") || value.startsWith("@")) {
+    return false;
+  }
+  if (/^\.\.?[\\/]/.test(value)) {
+    return true;
+  }
+  if (!/[\\/]/.test(value)) {
+    return false;
+  }
+  return !/^(?:[\\/~$%]|[A-Za-z]:|[A-Za-z][\w+.-]*:)/.test(value);
+}
+
+/**
+ * Whether a hook command looks like it uses a relative path. A command that
+ * starts with `cd` to a parent (`..`), absolute, home-relative or
+ * variable-based directory moves to a directory of its own choosing first, so
+ * the paths after it are not judged against the hooks directory. Any other
+ * `cd` target (`cd tools && ./run.sh`) is itself resolved against the hooks
+ * directory, so the command is flagged.
+ */
+function commandUsesRelativePath(command: string): boolean {
+  const words = splitShellWords(command);
+  if (words[0] === "cd" && words[1] !== undefined) {
+    const target = words[1].replace(/;$/, "");
+    return !/^(?:\.\.(?:[\\/]|$)|[\\/~$%]|[A-Za-z]:)/.test(target);
+  }
+  return words.some(isRelativePathWord);
+}
+
+/** Every `command` string in an Antigravity event map, in order. */
+function collectAntigravityCommands(eventMap: Record<string, unknown[]>): string[] {
+  const commands: string[] = [];
+  const addHandler = (handler: unknown): void => {
+    if (isPlainObject(handler) && typeof handler.command === "string") {
+      commands.push(handler.command);
+    }
+  };
+  for (const entries of Object.values(eventMap)) {
+    for (const entry of entries) {
+      if (isPlainObject(entry) && Array.isArray(entry.hooks)) {
+        entry.hooks.forEach(addHandler);
+      } else {
+        addHandler(entry);
+      }
+    }
+  }
+  return commands;
+}
+
+/**
+ * Antigravity documents no project-directory variable for hook commands and
+ * does not say which directory a hook runs in (its payload `cwd` is "not the
+ * hook process's working directory"). agy CLI 1.5.21 was observed running
+ * hooks from the directory of `hooks.json` (`.agents/`), so a relative path
+ * such as `scripts/check.mjs` is looked up there and the hook fails. rulesync
+ * cannot anchor such a path without a documented variable, so it warns once
+ * per target on a project-scope generate, naming the commands its heuristic
+ * flags. A command that starts with `cd` to a parent, absolute or
+ * variable-based directory (`cd .. && node scripts/a.mjs`,
+ * `cd "$(git rev-parse --show-toplevel)" && ...`) sets its own working
+ * directory, so it is not flagged.
+ * https://antigravity.google/docs/hooks
+ */
+function warnRelativeAntigravityCommands({
+  eventMap,
+  overrideHooks,
+  hooksDirPath,
+  logger,
+}: {
+  eventMap: Record<string, unknown[]>;
+  overrideHooks: Record<string, unknown> | undefined;
+  hooksDirPath: string;
+  logger?: Logger;
+}): void {
+  // A command from the target's own override block was written for
+  // Antigravity, which is where the warning tells the user to put a path
+  // relative to the hooks directory, so it is not warned about again.
+  const overrideCommands = new Set(
+    Object.values(overrideHooks ?? {}).flatMap((definitions) =>
+      Array.isArray(definitions)
+        ? definitions.flatMap((definition) =>
+            isPlainObject(definition) && typeof definition.command === "string"
+              ? [definition.command]
+              : [],
+          )
+        : [],
+    ),
+  );
+  const relative = [
+    ...new Set(
+      collectAntigravityCommands(eventMap).filter(
+        (command) => !overrideCommands.has(command) && commandUsesRelativePath(command),
+      ),
+    ),
+  ];
+  if (relative.length === 0) {
+    return;
+  }
+  logger?.warn(
+    `Antigravity documents no project-directory variable for hook commands, and agy CLI ` +
+      `runs hooks from the directory of the generated hooks.json ("${hooksDirPath}"), so ` +
+      `relative paths are resolved against that directory, not the project root, and these ` +
+      `hook commands will likely fail: ` +
+      `${relative.map((command) => quoteValueForWarning(command)).join(", ")}. Use an ` +
+      `absolute path, or a path relative to "${hooksDirPath}" in an "antigravity-cli" / ` +
+      `"antigravity-ide" override block, which is not warned about.`,
+  );
+}
+
+/**
  * Antigravity's `hooks.json` is keyed by a named hook whose value holds the
  * per-event map (plus an optional `enabled` flag). rulesync writes a single
  * generated hook under this stable name.
@@ -312,6 +488,16 @@ class AntigravityHooks extends ToolHooks {
         logger,
       }),
     );
+    // Only the project scope is warned about: the directory a global hook
+    // (`~/.gemini/config/hooks.json`) runs in has not been observed.
+    if (!global) {
+      warnRelativeAntigravityCommands({
+        eventMap,
+        overrideHooks: config[this.getOverrideKey()]?.hooks,
+        hooksDirPath: toPosixPath(paths.relativeDirPath),
+        logger,
+      });
+    }
     // Antigravity expects the event map nested under a named hook
     // (`{ "<name>": { "<Event>": [...] } }`), not flat at the top level.
     const antigravityHooks =

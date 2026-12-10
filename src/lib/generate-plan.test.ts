@@ -18,7 +18,7 @@ describe("buildGeneratePlan", () => {
     });
 
     expect(plan).toEqual({
-      version: 2,
+      version: 4,
       operations: [
         { action: "write", kind: "file", feature: "mcp", path: ".mcp.json" },
         { action: "write", kind: "file", feature: "rules", path: ".claude/rules/a.md" },
@@ -40,12 +40,19 @@ describe("buildGeneratePlan", () => {
       featureResults: { mcp: { paths: [".codex/config.toml"] } },
       deletedPathsByFeature: { mcp: [{ path: ".cursor/mcp.json", kind: "file" }] },
       keyOperationsByFeature: {
-        mcp: [{ action: "delete", path: ".codex/config.toml", key: "mcp_servers" }],
+        mcp: [
+          {
+            action: "delete",
+            path: ".codex/config.toml",
+            key: "mcp_servers",
+            keyPath: ["mcp_servers"],
+          },
+        ],
       },
     });
 
     expect(plan).toEqual({
-      version: 2,
+      version: 4,
       operations: [
         { action: "write", kind: "file", feature: "mcp", path: ".codex/config.toml" },
         {
@@ -54,6 +61,7 @@ describe("buildGeneratePlan", () => {
           feature: "mcp",
           path: ".codex/config.toml",
           key: "mcp_servers",
+          keyPath: ["mcp_servers"],
         },
         { action: "delete", kind: "file", feature: "mcp", path: ".cursor/mcp.json" },
       ],

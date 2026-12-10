@@ -16,6 +16,10 @@ import {
   RulesyncFileFromFileParams,
   RulesyncFileParams,
 } from "../../types/rulesync-file.js";
+import {
+  resolveToolTargetAliasesInBlocks,
+  resolveToolTargetAliasesInList,
+} from "../../types/tool-target-aliases.js";
 import { mcpProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import { RulesyncTargetsSchema, ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
@@ -70,8 +74,10 @@ const toolScopedMcpSchema = z.looseObject({
  * MCP server, including ones rulesync did not write, and (Kimi Code 2.3.0)
  * `defaultDeferred`, which loads every server's tools on demand unless the
  * server opts out. Per-server `startupTimeoutMs` / `toolTimeoutMs` / `deferred`
- * in `mcpServers` still win. `defaultDeferred` only takes effect when Kimi's
- * experimental `tool-select` flag is on, and is captured when a server connects
+ * in `mcpServers` still win. `defaultDeferred` takes effect when the model
+ * declares `dynamically_loaded_tools` (Kimi Code 2.3.0 through 2.7.x also
+ * needed the experimental `tool-select` flag, removed in 2.8.0 by
+ * MoonshotAI/kimi-code#5237), and is captured when a server connects
  * (MoonshotAI/kimi-code#4210). `reconnectInitialDelayMs` / `reconnectMaxDelayMs`
  * (Kimi Code 2.4.0) set the first delay and the cap of the automatic reconnect
  * backoff for workspace-level servers (MoonshotAI/kimi-code#4283).
@@ -133,17 +139,17 @@ export const RulesyncMcpFileSchema = z.looseObject({
   devin: z.optional(toolScopedMcpSchema),
   dsh: z.optional(toolScopedMcpSchema),
   factorydroid: z.optional(toolScopedMcpSchema),
-  firebender: z.optional(toolScopedMcpSchema),
   gajaecode: z.optional(toolScopedMcpSchema),
   gitlabduo: z.optional(toolScopedMcpSchema),
   goose: z.optional(toolScopedMcpSchema),
-  grokcli: z.optional(toolScopedMcpSchema),
+  grokbuild: z.optional(toolScopedMcpSchema),
   hermesagent: z.optional(toolScopedMcpSchema),
   jcode: z.optional(toolScopedMcpSchema),
   junie: z.optional(toolScopedMcpSchema),
   kilo: z.optional(toolScopedMcpSchema),
   "kimi-code": z.optional(kimiCodeScopedMcpSchema),
   kiro: z.optional(toolScopedMcpSchema),
+  maki: z.optional(toolScopedMcpSchema),
   mimocode: z.optional(toolScopedMcpSchema),
   omp: z.optional(toolScopedMcpSchema),
   openclaw: z.optional(toolScopedMcpSchema),
@@ -351,7 +357,12 @@ export class RulesyncMcp extends RulesyncFile {
     // Sources may be authored as JSONC (`mcp.jsonc`); plain JSON is valid
     // JSONC, so both variants parse through the same strict parser.
     const { value, droppedKeys } = parseJsoncReportingDroppedKeys({ content: this.fileContent });
-    this.json = value as RulesyncMcpConfig;
+    // A block under a deprecated target alias (`grokcli`) is read as its
+    // replacement's block.
+    this.json = resolveToolTargetAliasesInBlocks({
+      value,
+      label: join(this.relativeDirPath, this.relativeFilePath),
+    }) as RulesyncMcpConfig;
     this.droppedKeys = droppedKeys;
 
     if (params.validate) {
@@ -496,7 +507,13 @@ export class RulesyncMcp extends RulesyncFile {
           throw new Error("Expected a JSON object.");
         }
 
-        parsed = result.value;
+        // Rewrite deprecated alias blocks (`grokcli`) per file, before the
+        // overlay merge, so an overlay's alias block still overrides the
+        // base file's block under the current name.
+        parsed = resolveToolTargetAliasesInBlocks({
+          value: result.value,
+          label: filePath,
+        }) as Record<string, unknown>;
         droppedKeys = result.droppedKeys;
       } catch (error) {
         throw new Error(`Invalid MCP source file '${filePath}': ${formatError(error)}`, {
@@ -680,8 +697,9 @@ export class RulesyncMcp extends RulesyncFile {
           // generator the same way; it is an approval decision only Pool reads.
           // `zcodeOauth` is ZCode's OAuth block, re-merged by the zcode
           // generators the same way; it may carry a client secret. `zeroOauth`
-          // is the same arrangement for Zero.
-          // `enabled` is stripped because OpenCode, Kilo, Grok CLI
+          // is the same arrangement for Zero, `factorydroidOauth` for Factory
+          // Droid, and `dshOauth` for DeepSeek Harness.
+          // `enabled` is stripped because OpenCode, Kilo, Grok Build
           // and Goose have a NATIVE `enabled` field with different semantics a
           // leaked value would silently collide with.
           return [
@@ -707,6 +725,8 @@ export class RulesyncMcp extends RulesyncFile {
               "poolAllow",
               "zcodeOauth",
               "zeroOauth",
+              "factorydroidOauth",
+              "dshOauth",
               "oauth_client_id",
               "oauth_client_secret",
               "oauth_callback_port",
@@ -806,7 +826,11 @@ export class RulesyncMcp extends RulesyncFile {
       Object.entries(sharedServers).filter(([, serverConfig]) => {
         const targets = serverConfig.targets;
         if (targets === undefined) return true;
-        return targets.some((target) => target === "*" || acceptedTargetNames.has(target));
+        // `this.json` is the raw source, which the schema's alias rewrite never
+        // touches, so a deprecated alias (`grokcli`) is resolved here.
+        return resolveToolTargetAliasesInList({ names: targets, logger }).some(
+          (target) => target === "*" || acceptedTargetNames.has(target),
+        );
       }),
     );
 
@@ -953,6 +977,12 @@ type McpTargetResolution = {
  *   mode the five apply the `claudecode`, `codebuddy`, `commandcode` and
  *   `qoder` blocks in that fixed order (a later block wins per server on
  *   conflict); in global mode each reads its own block.
+ * - `copilot` and `copilotcli` share `~/.copilot/mcp-config.json` (and the
+ *   `disabledMcpServers` toggle in `~/.copilot/settings.json`) in GLOBAL mode
+ *   only (their project files differ: `.vscode/mcp.json` and
+ *   `.github/mcp.json`), so in global mode both apply the `copilot` and
+ *   `copilotcli` blocks in that fixed order (the CLI block wins per server on
+ *   conflict); in project mode each reads its own block.
  */
 function resolveMcpTarget({
   toolTarget,
@@ -977,6 +1007,12 @@ function resolveMcpTarget({
         "qoder",
         "qodercn",
       ]),
+    };
+  }
+  if (global && (toolTarget === "copilot" || toolTarget === "copilotcli")) {
+    return {
+      blockKeys: ["copilot", "copilotcli"],
+      acceptedTargetNames: new Set(["copilot", "copilotcli"]),
     };
   }
   if (isQoder) {

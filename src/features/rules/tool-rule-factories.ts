@@ -50,11 +50,10 @@ import { DevinPluginRule } from "./devin-plugin-rule.js";
 import { DevinRule } from "./devin-rule.js";
 import { DshRule } from "./dsh-rule.js";
 import { FactorydroidRule } from "./factorydroid-rule.js";
-import { FirebenderRule } from "./firebender-rule.js";
 import { GajaecodeRule } from "./gajaecode-rule.js";
 import { GitlabduoRule } from "./gitlabduo-rule.js";
 import { GooseRule } from "./goose-rule.js";
-import { GrokcliRule } from "./grokcli-rule.js";
+import { GrokbuildRule } from "./grokbuild-rule.js";
 import { HermesagentRule } from "./hermesagent-rule.js";
 import { ProjectInstructionBudget } from "./instruction-budget.js";
 import { JcodeRule } from "./jcode-rule.js";
@@ -65,12 +64,14 @@ import { KimiCodeRule } from "./kimi-code-rule.js";
 import { KiroCliRule } from "./kiro-cli-rule.js";
 import { KiroIdeRule } from "./kiro-ide-rule.js";
 import { KiroRule } from "./kiro-rule.js";
+import { MakiRule } from "./maki-rule.js";
 import { MimocodeRule } from "./mimocode-rule.js";
 import { MusecodeRule } from "./musecode-rule.js";
 import { OmpRule } from "./omp-rule.js";
 import { OpenclawRule } from "./openclaw-rule.js";
 import { OpenCodeRule } from "./opencode-rule.js";
 import { Opencodev1Rule } from "./opencodev1-rule.js";
+import { OpenhandsRule } from "./openhands-rule.js";
 import { PiRule } from "./pi-rule.js";
 import { PoolRule } from "./pool-rule.js";
 import { QoderRule } from "./qoder-rule.js";
@@ -82,6 +83,7 @@ import { RooRule } from "./roo-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import { TabnineRule } from "./tabnine-rule.js";
+import { TaktAssistantInitFiles } from "./takt-assistant-init-files.js";
 import { TaktRule } from "./takt-rule.js";
 import { TheiaRule } from "./theia-rule.js";
 import {
@@ -142,13 +144,16 @@ type AdditionalConventionsConfig = {
 
 /**
  * Integration contract that lets the rules feature register non-root rule paths
- * into an MCP-owned shared config without knowing its file format. The MCP feature
- * (kilo.jsonc, opencode.json) implements `fromInstructions`.
+ * into a shared config without knowing its file format. The MCP feature
+ * (kilo.jsonc, opencode.json) implements `fromInstructions`, and so does
+ * `TaktAssistantInitFiles` (Takt's `assistant.init_files`).
  */
 type McpInstructionsRegistrar = {
   fromInstructions(params: {
     outputRoot?: string;
     instructions: string[];
+    /** UTF-8 byte length of each registered rule file, keyed by its path. */
+    instructionByteLengths?: ReadonlyMap<string, number>;
     validate?: boolean;
     global?: boolean;
     logger?: Logger;
@@ -268,6 +273,13 @@ export type ToolRuleFactory = {
      * already writes (e.g. Codebuff reads the `agentsmd` target's `AGENTS.md`).
      */
     supportsProject?: boolean;
+    /**
+     * The tool reads the project root rule from a file another target writes
+     * (OpenHands reads the `agentsmd` target's `AGENTS.md`), so this target
+     * emits non-root rules only: root and `localRoot` rules are left out, and
+     * no "missing root rule" warning is printed. Project scope only.
+     */
+    skipsRootRule?: boolean;
     /** Whether this tool supports global (user scope) mode */
     supportsGlobal: boolean;
     /** How non-root rules are discovered or referenced */
@@ -282,7 +294,8 @@ export type ToolRuleFactory = {
      * The global non-root directory is shared with files rulesync did not
      * write and is read only at its top level by the tool (e.g. Antigravity's
      * `~/.gemini/config/rules/`). Global import then scans only top-level
-     * files and skips an unreadable one with a warning instead of failing.
+     * files (unless `nonRootImportGlob` says otherwise) and skips an unreadable
+     * one with a warning instead of failing.
      */
     sharedGlobalNonRootDir?: boolean;
     /**
@@ -754,24 +767,6 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
     },
   ],
   [
-    "firebender",
-    {
-      // Firebender reads `.firebender/AGENTS.md` first (before the
-      // project-root `AGENTS.md`, falling back to `~/.firebender/AGENTS.md`)
-      // and auto-loads every `.firebender/rules/*.mdc` /
-      // `~/.firebender/rules/*.mdc` file by its Cursor-style frontmatter.
-      // Commands, subagents and skills are native, so nothing is simulated.
-      // https://docs.firebender.com/api-reference/rules
-      // https://docs.firebender.com/api-reference/agents-md
-      class: FirebenderRule,
-      meta: {
-        extension: "mdc",
-        supportsGlobal: true,
-        ruleDiscoveryMode: "auto",
-      },
-    },
-  ],
-  [
     "jcode",
     {
       // jcode appends `.jcode/prompt-overlay.md` (project) and
@@ -835,14 +830,14 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
     },
   ],
   [
-    "grokcli",
+    "grokbuild",
     {
       // Grok Build reads the AGENTS.md instruction-file family natively
       // (root/subdir AGENTS.md + global ~/.grok/AGENTS.md) and scans a rules
       // directory beside it — `.grok/rules/` per project directory and
       // `~/.grok/rules/` in the home scope — so a topic rule keeps its own file
       // rather than being folded into the root one.
-      class: GrokcliRule,
+      class: GrokbuildRule,
       meta: {
         extension: "md",
         supportsGlobal: true,
@@ -950,6 +945,23 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         extension: "md",
         supportsGlobal: true,
         ruleDiscoveryMode: "toon",
+      },
+    },
+  ],
+  [
+    "maki",
+    {
+      // Maki reads the shared project-root `AGENTS.md` (first of the
+      // `AGENTS.md` / `CLAUDE.md` / ... family per directory) and the user
+      // `~/.config/maki/AGENTS.md`. There is no rules directory, so topic
+      // rules fold into the single file.
+      // https://maki.sh/docs/context/
+      class: MakiRule,
+      meta: {
+        extension: "md",
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
       },
     },
   ],
@@ -1073,6 +1085,24 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         supportsGlobal: true,
         ruleDiscoveryMode: "auto",
         collisionPolicy: "fold",
+      },
+    },
+  ],
+  [
+    "openhands",
+    {
+      class: OpenhandsRule,
+      meta: {
+        // Non-root rules are legacy OpenHands skill files under
+        // `.openhands/skills/rules/`, with `paths:` for path-triggered rules.
+        // The root rule stays in the `agentsmd` target's `AGENTS.md`, which
+        // OpenHands loads on its own. User-level skills have no root file
+        // rulesync could pair them with, so the target is project-only.
+        // https://docs.openhands.dev/overview/skills/path
+        extension: "md",
+        supportsGlobal: false,
+        ruleDiscoveryMode: "auto",
+        skipsRootRule: true,
       },
     },
   ],
@@ -1288,6 +1318,10 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // No `additionalConventions` here: TAKT does not synthesize a root
         // overview rule (TaktRule.fromRulesyncRule always emits non-root files),
         // so the conventions block would never be rendered anywhere.
+        // Takt's interactive assistant reads no instruction file on its own;
+        // the policy facets are registered in `assistant.init_files` of the
+        // project config (project-only upstream, so not in global mode).
+        mcpInstructionsRegistrar: TaktAssistantInitFiles,
       },
     },
   ],
@@ -1317,14 +1351,22 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
       // directory-scoped rules (`agentsmd.subprojectPath`), which go to
       // `<dir>/.trae/rules/` (imported back via `getNestedFilePatterns`). Commands,
       // subagents and skills need no simulation: Trae has native commands,
-      // subagents and skills. Global rules (`~/.trae/user_rules`)
-      // are not written because their on-disk format is undocumented.
+      // subagents and skills. Global rules go to `~/.trae/user_rules/*.md`,
+      // a directory Trae's rule loader reads recursively with the same
+      // frontmatter; the docs give only the path.
       // https://docs.trae.ai/ide/rules?_lang=en
       class: TraeRule,
       meta: {
         extension: "md",
-        supportsGlobal: false,
+        supportsGlobal: true,
         ruleDiscoveryMode: "auto",
+        // `~/.trae/user_rules/` also holds rules from Trae's settings UI, so a
+        // global import skips an unreadable file with a warning instead of
+        // failing. Trae's loader reads `.trae/rules/` and `~/.trae/user_rules/`
+        // down to three subfolder levels, which the import glob mirrors (it
+        // also overrides the top-level-only scan of a shared directory).
+        sharedGlobalNonRootDir: true,
+        nonRootImportGlob: "{*,*/*,*/*/*,*/*/*/*}.md",
       },
     },
   ],

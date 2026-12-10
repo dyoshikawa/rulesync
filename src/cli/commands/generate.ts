@@ -77,11 +77,13 @@ function logFeatureResult(
 const FEATURE_DEBUG_MESSAGES: Record<string, string> = {
   ignore: "Generating ignore files...",
   mcp: "Generating MCP files...",
+  models: "Generating models files...",
   commands: "Generating command files...",
   subagents: "Generating subagent files...",
   skills: "Generating skill files...",
   hooks: "Generating hooks...",
   checks: "Generating check files...",
+  workflows: "Generating workflow files...",
   rules: "Generating rule files...",
 };
 
@@ -90,11 +92,13 @@ const FEATURE_DEBUG_MESSAGES: Record<string, string> = {
 const FEATURE_DEBUG_ORDER = [
   "ignore",
   "mcp",
+  "models",
   "commands",
   "subagents",
   "skills",
   "hooks",
   "checks",
+  "workflows",
   "rules",
 ] as const;
 
@@ -160,12 +164,14 @@ async function generateOnce(
     rules: (count) => `${count === 1 ? "rule" : "rules"}`,
     ignore: (count) => `${count === 1 ? "ignore file" : "ignore files"}`,
     mcp: (count) => `${count === 1 ? "MCP file" : "MCP files"}`,
+    models: (count) => `${count === 1 ? "models file" : "models files"}`,
     commands: (count) => `${count === 1 ? "command" : "commands"}`,
     subagents: (count) => `${count === 1 ? "subagent" : "subagents"}`,
     skills: (count) => `${count === 1 ? "skill" : "skills"}`,
     hooks: (count) => `${count === 1 ? "hooks file" : "hooks files"}`,
     permissions: (count) => `${count === 1 ? "permissions file" : "permissions files"}`,
     checks: (count) => `${count === 1 ? "check" : "checks"}`,
+    workflows: (count) => `${count === 1 ? "workflow" : "workflows"}`,
     activation: (count) => `${count === 1 ? "Hermes activation file" : "Hermes activation files"}`,
     pluginManifest: (count) => `${count === 1 ? "plugin manifest" : "plugin manifests"}`,
   };
@@ -221,7 +227,21 @@ async function generateOnce(
     return;
   }
 
+  // A write that removed a file instead (a shared config file emptied of
+  // Rulesync's last content) writes nothing, but the tree did change.
+  const writeRemovedCount = plan.operations.filter(
+    (operation) => operation.action === "delete" && operation.kind === "file",
+  ).length;
+
   if (totalGenerated === 0) {
+    if (writeRemovedCount > 0 && result.hasDiff) {
+      logger.info(
+        isPreview
+          ? `${modePrefix} Would delete ${writeRemovedCount} file(s) and write none`
+          : `✓ Deleted ${writeRemovedCount} file(s); nothing else needed writing`,
+      );
+      return;
+    }
     const enabledFeatures = features.join(", ");
     logger.info(`✓ All files are up to date (${enabledFeatures})`);
     return;

@@ -148,6 +148,26 @@ describe("DevinPluginHooks", () => {
     ]);
   });
 
+  it("imports a list matcher as the regex alternation of its items", async () => {
+    await writeFileContent(
+      join(testDir, "hooks.json"),
+      JSON.stringify({
+        PreToolUse: [
+          {
+            matcher: ["exec", "edit"],
+            hooks: [{ type: "command", command: "./scripts/check.sh" }],
+          },
+        ],
+      }),
+    );
+
+    const hooks = await DevinPluginHooks.fromFile({ outputRoot: testDir });
+
+    expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse).toEqual([
+      expect.objectContaining({ matcher: "exec|edit", command: "./scripts/check.sh" }),
+    ]);
+  });
+
   it("converts the plugin-root variables back to ./ on import", async () => {
     await writeFileContent(
       join(testDir, "hooks.json"),

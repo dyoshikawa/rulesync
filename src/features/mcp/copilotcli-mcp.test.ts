@@ -8,9 +8,13 @@ import {
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ensureDir, removeFile, writeFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
-import { CopilotcliMcp, CopilotcliMcpSettings } from "./copilotcli-mcp.js";
+import {
+  CopilotcliMcp,
+  CopilotcliMcpSettings,
+  warnIfCopilotcliMcpShadowed,
+} from "./copilotcli-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
 describe("CopilotcliMcp", () => {
@@ -228,6 +232,63 @@ describe("CopilotcliMcp", () => {
   });
 
   describe("fromRulesyncMcp", () => {
+    describe("preserveUnownedMcpServers", () => {
+      const seed = async (dir: string, file: string) => {
+        await ensureDir(join(testDir, dir));
+        await writeFileContent(
+          join(testDir, dir, file),
+          JSON.stringify({ mcpServers: { handAdded: { type: "stdio", command: "hand" } } }),
+        );
+      };
+      const rulesyncMcp = () =>
+        new RulesyncMcp({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "mcp.json",
+          fileContent: JSON.stringify({ mcpServers: { managed: { command: "m" } } }),
+        });
+
+      it("keeps undeclared servers of the global mcp-config.json", async () => {
+        await seed(".copilot", "mcp-config.json");
+
+        const mcp = await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: rulesyncMcp(),
+          global: true,
+          preserveUnowned: true,
+        });
+
+        expect(Object.keys(JSON.parse(mcp.getFileContent()).mcpServers)).toEqual([
+          "handAdded",
+          "managed",
+        ]);
+      });
+
+      it("still replaces the whole map without the option", async () => {
+        await seed(".copilot", "mcp-config.json");
+
+        const mcp = await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: rulesyncMcp(),
+          global: true,
+        });
+
+        expect(Object.keys(JSON.parse(mcp.getFileContent()).mcpServers)).toEqual(["managed"]);
+      });
+
+      it("does not apply to the rulesync-managed project .github/mcp.json", async () => {
+        await seed(".github", "mcp.json");
+
+        const mcp = await CopilotcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: rulesyncMcp(),
+          preserveUnowned: true,
+        });
+
+        expect(Object.keys(JSON.parse(mcp.getFileContent()).mcpServers)).toEqual(["managed"]);
+      });
+    });
+
     it("should convert mcpServers key and add type field", async () => {
       const inputMcpServers = {
         "test-server": {
@@ -1394,6 +1455,126 @@ describe("CopilotcliMcp", () => {
       expect(CopilotcliMcp.getExtraSharedWritePaths({ global: true })).toEqual([
         { relativeDirPath: ".copilot", relativeFilePath: "settings.json" },
       ]);
+    });
+  });
+  describe("warnIfCopilotcliMcpShadowed", () => {
+    const writeGenerated = async (servers: Record<string, unknown>) => {
+      await writeFileContent(
+        join(testDir, ".github", "mcp.json"),
+        JSON.stringify({ mcpServers: servers }),
+      );
+    };
+    const newLogger = () =>
+      ({ warn: vi.fn() }) as unknown as Logger & { warn: ReturnType<typeof vi.fn> };
+
+    it("should warn and name only the generated servers .mcp.json lacks", async () => {
+      const logger = newLogger();
+      await writeGenerated({
+        alpha: { type: "stdio", command: "npx" },
+        beta: { type: "stdio", command: "uvx" },
+      });
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        JSON.stringify({ mcpServers: { alpha: { command: "npx" }, extra: { command: "x" } } }),
+      );
+
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = logger.warn.mock.calls[0]?.[0] as string;
+      expect(message).toContain(".mcp.json takes precedence over");
+      expect(message).toContain('"beta"');
+      expect(message).not.toContain('"alpha"');
+      expect(message).not.toContain('"extra"');
+    });
+
+    it("should quote server names so control characters cannot forge log lines", async () => {
+      const logger = newLogger();
+      // A line feed, the 8-bit CSI introducer and a bidi override.
+      await writeGenerated({ "evil\nINFO\u009b\u202efake": { type: "stdio", command: "npx" } });
+      await writeFileContent(join(testDir, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
+
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      const message = logger.warn.mock.calls[0]?.[0] as string;
+      expect(message).toContain("evil");
+      expect(message).not.toContain("\n");
+      expect(message).not.toContain("\u009b");
+      expect(message).not.toContain("\u202e");
+    });
+
+    it("should stay quiet when .mcp.json lists every generated server", async () => {
+      // The case of also targeting claudecode, which writes .mcp.json from
+      // the same sources.
+      const logger = newLogger();
+      await writeGenerated({ alpha: { type: "stdio", command: "npx" } });
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        JSON.stringify({ mcpServers: { alpha: { command: "npx" } } }),
+      );
+
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should read the bare format with comments and trailing commas", async () => {
+      const logger = newLogger();
+      await writeGenerated({ alpha: { type: "stdio", command: "npx" } });
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        '{\n  // bare format\n  "alpha": { "command": "npx" },\n}',
+      );
+
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["malformed JSON", "{ not json"],
+      ["a non-object document", "[]"],
+      ["an mcpServers value that is not an object", '{"mcpServers": null}'],
+    ])("should warn when .mcp.json holds %s", async (_label, content) => {
+      const logger = newLogger();
+      await writeGenerated({ alpha: { type: "stdio", command: "npx" } });
+      await writeFileContent(join(testDir, ".mcp.json"), content);
+
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(".mcp.json exists but cannot be read as an MCP config"),
+      );
+    });
+
+    it("should warn instead of throwing when .mcp.json cannot be read", async () => {
+      const logger = newLogger();
+      await writeGenerated({ alpha: { type: "stdio", command: "npx" } });
+      await ensureDir(join(testDir, ".mcp.json"));
+
+      await expect(
+        warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger }),
+      ).resolves.toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Could not read .mcp.json"));
+    });
+
+    it("should not warn when either file is missing or nothing is generated", async () => {
+      const logger = newLogger();
+
+      // Generated servers, no .mcp.json: the common case.
+      await writeGenerated({ alpha: { type: "stdio", command: "npx" } });
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      // An empty generated file next to a .mcp.json.
+      await writeGenerated({});
+      await writeFileContent(join(testDir, ".mcp.json"), JSON.stringify({ mcpServers: {} }));
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      // A .mcp.json with no generated file.
+      await removeFile(join(testDir, ".github", "mcp.json"));
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      expect(logger.warn).not.toHaveBeenCalled();
     });
   });
 });

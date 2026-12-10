@@ -10,6 +10,7 @@ import {
 } from "../config/config-resolver.js";
 import {
   CONFLICTING_TARGET_PAIRS,
+  type Config,
   ConfigFileSchema,
   GITIGNORE_DESTINATION_KEY,
 } from "../config/config.js";
@@ -25,11 +26,17 @@ import {
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ALL_FEATURES, DEPRECATED_FEATURE_REPLACEMENTS } from "../types/features.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
+import {
+  DEPRECATED_TOOL_TARGET_ALIASES,
+  isDeprecatedToolTargetAlias,
+} from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
+import { checkEnforcementConversionWarnings } from "./doctor-conversion-warnings.js";
+import { checkSubagentSkillReferences } from "./doctor-subagent-skills.js";
 import {
   ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
   DEFAULT_NPM_REGISTRY_URL,
@@ -157,6 +164,15 @@ function checkTargetName({
   context: string;
 }): DoctorDiagnostic | undefined {
   if ((ALL_TOOL_TARGETS as readonly string[]).includes(name)) return undefined;
+  if (isDeprecatedToolTargetAlias(name)) {
+    return {
+      severity: "warning",
+      code: "config/deprecated-target",
+      file,
+      message: `Tool target '${name}' in ${context} is deprecated.`,
+      hint: `Use '${DEPRECATED_TOOL_TARGET_ALIASES[name]}' instead.`,
+    };
+  }
   return {
     severity: "error",
     code: "config/unknown-target",
@@ -197,6 +213,21 @@ function checkFeatureName({
       didYouMean({ input: name, candidates: ALL_FEATURES }) ??
       `Valid features: ${ALL_FEATURES.join(", ")}.`,
   };
+}
+
+/** The object form of `outputRoots` is keyed by target, so its keys are target names. */
+function checkOutputRootsValue({
+  outputRoots,
+  file,
+}: {
+  outputRoots: unknown;
+  file: string;
+}): DoctorDiagnostic[] {
+  if (!isRecord(outputRoots)) return [];
+  return Object.keys(outputRoots).flatMap((key) => {
+    const diagnostic = checkTargetName({ name: key, file, context: "the 'outputRoots' object" });
+    return diagnostic ? [diagnostic] : [];
+  });
 }
 
 function checkTargetsValue({
@@ -245,7 +276,8 @@ function checkTargetsValue({
       });
       if (diagnostic) {
         diagnostics.push(diagnostic);
-        continue;
+        // A deprecated alias is still a valid target, so its features are checked.
+        if (diagnostic.severity === "error") continue;
       }
       diagnostics.push(...checkPerTargetFeaturesValue({ target: key, value, file }));
     }
@@ -587,6 +619,7 @@ export function collectConfigFileDiagnostics({
     ...checkUnknownTopLevelKeys({ config: parsed, file }),
     ...checkSchemaProperty({ config: parsed, file }),
     ...checkTargetsValue({ targets: parsed.targets, file }),
+    ...checkOutputRootsValue({ outputRoots: parsed.outputRoots, file }),
     ...checkFeaturesValue({ features: parsed.features, file }),
     ...checkTargetsFeaturesExclusivity({ config: parsed, file }),
     ...checkConflictingTargets({ targets: parsed.targets, file }),
@@ -860,6 +893,21 @@ function readDoctorInputRootConfig(config: Record<string, unknown> | undefined):
 }
 
 /**
+ * Resolve the config the generated-output checks run against, or `undefined`
+ * when it does not resolve (the config checks above report why).
+ */
+async function resolveConfigQuietly(configPath: string | undefined): Promise<Config | undefined> {
+  try {
+    return await ConfigResolver.resolve(
+      { ...(configPath === undefined ? {} : { configPath }), silent: true },
+      { logger: new ConsoleLogger({ silent: true }) },
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Check the Codex CLI `AGENTS.md` files on disk against `project_doc_max_bytes`
  * with the same budget `generate` warns about (#3618), so `doctor --strict`
  * can fail CI on a chain Codex would silently truncate.
@@ -871,24 +919,15 @@ function readDoctorInputRootConfig(config: Record<string, unknown> | undefined):
  * already reported by the checks above, so this check is skipped then.
  */
 async function checkCodexcliInstructionBudget({
-  configPath,
+  config,
   toDisplayPath,
 }: {
-  configPath: string | undefined;
+  config: Config;
   toDisplayPath: (absolutePath: string) => string;
 }): Promise<DoctorDiagnostic[]> {
   const budget = RulesProcessor.getFactory("codexcli")?.meta.projectInstructionBudget;
   if (budget === undefined) return [];
   const quietLogger = new ConsoleLogger({ silent: true });
-  let config;
-  try {
-    config = await ConfigResolver.resolve(
-      { ...(configPath === undefined ? {} : { configPath }), silent: true },
-      { logger: quietLogger },
-    );
-  } catch {
-    return [];
-  }
   if (
     config.getGlobal() ||
     !config.getTargets().includes("codexcli") ||
@@ -952,7 +991,9 @@ function reportDiagnostics({
 
 /**
  * `rulesync doctor` — read-only diagnostics for the configuration files (and,
- * for Codex CLI, the size of the `AGENTS.md` files on disk).
+ * for Codex CLI, the size of the `AGENTS.md` files on disk, the skills
+ * subagents reference, and the hooks and permissions a target's conversion
+ * drops or weakens).
  * Never writes; exits non-zero when errors (or, with --strict, warnings) are
  * found.
  */
@@ -1015,10 +1056,15 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
 
   // Generated-output checks need a config that resolves; skip them while the
   // config itself has errors, which already fail the run.
-  if (!diagnostics.some((d) => d.severity === "error")) {
-    diagnostics.push(
-      ...(await checkCodexcliInstructionBudget({ configPath: options.configPath, toDisplayPath })),
-    );
+  // The config is resolved once and shared by every such check; one that
+  // still fails to resolve skips them all.
+  const config = diagnostics.some((d) => d.severity === "error")
+    ? undefined
+    : await resolveConfigQuietly(options.configPath);
+  if (config !== undefined) {
+    diagnostics.push(...(await checkCodexcliInstructionBudget({ config, toDisplayPath })));
+    diagnostics.push(...(await checkSubagentSkillReferences({ config, toDisplayPath })));
+    diagnostics.push(...(await checkEnforcementConversionWarnings({ config, toDisplayPath })));
   }
 
   diagnostics.sort((a, b) => severityRank(a.severity) - severityRank(b.severity));

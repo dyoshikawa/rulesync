@@ -4,7 +4,8 @@ import { AiFileFromFileParams, AiFileParams } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { isTargetedByTargets, ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
-import type { Logger } from "../../utils/logger.js";
+import { type Logger, warnWithFallback } from "../../utils/logger.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 
 export type ToolSubagentFromRulesyncSubagentParams = Omit<
@@ -80,6 +81,27 @@ export function parseGeneratedSubagentFrontmatter<TSchema extends z.ZodMiniType>
 }
 
 export abstract class ToolSubagent extends ToolFile {
+  /** Ignore malformed tool sections instead of spreading characters or array indices. */
+  protected static getToolSectionForTarget({
+    rulesyncSubagent,
+    toolTarget,
+    logger,
+  }: Pick<ToolSubagentFromRulesyncSubagentParams, "rulesyncSubagent" | "logger"> & {
+    toolTarget: ToolTarget;
+  }): Record<string, unknown> {
+    const section: unknown = rulesyncSubagent.getFrontmatter()[toolTarget];
+    if (section === undefined || section === null) return {};
+    if (!isPlainObject(section)) {
+      warnWithFallback(
+        logger,
+        `Subagent ${rulesyncSubagent.getRelativeFilePath()} has a "${toolTarget}" section that is ` +
+          `not a mapping; ignoring it for ${toolTarget}.`,
+      );
+      return {};
+    }
+    return section;
+  }
+
   static getSettablePaths(): ToolSubagentSettablePaths {
     throw new Error("Please implement this method in the subclass.");
   }
@@ -107,6 +129,13 @@ export abstract class ToolSubagent extends ToolFile {
   getImportIdentity(): string {
     return this.getRelativeFilePath();
   }
+
+  /**
+   * Optional: the ID the tool gives this generated agent, for tools where it
+   * can differ from the file path (e.g. OpenCode V2's `name` override). The
+   * processor warns when two generated agents resolve to the same ID.
+   */
+  getGeneratedAgentId?(): string | undefined;
 
   /**
    * Optional fan-out hook for tools whose native format aggregates several

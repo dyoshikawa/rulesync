@@ -842,4 +842,213 @@ describe("CodewhalePermissions", () => {
       expect(smolToml.parse(files[0]!.getFileContent())).toEqual({ auto_review: autoReview });
     });
   });
+  describe("codewhale.approval_policy / codewhale.sandbox_mode", () => {
+    const configPath = (): string => join(testDir, ".codewhale", "config.toml");
+
+    const writeConfig = async (content: string): Promise<void> => {
+      await ensureDir(join(testDir, ".codewhale"));
+      await writeFileContent(configPath(), content);
+    };
+
+    const auxiliaryFiles = (json: Record<string, unknown>, global: boolean) =>
+      CodewhalePermissions.getAuxiliaryFiles({
+        outputRoot: testDir,
+        config: rulesyncPermissions(json).getJson(),
+        global,
+        logger: createMockLogger(),
+      });
+
+    const posture = { approval_policy: "never", sandbox_mode: "read-only" };
+
+    it("writes both keys into the project overlay", async () => {
+      const files = await auxiliaryFiles({ permission: {}, codewhale: posture }, false);
+
+      expect(files).toHaveLength(1);
+      expect(files[0]!.getRelativeFilePath()).toBe("config.toml");
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual(posture);
+    });
+
+    it("writes both keys into the user config beside [auto_review] and [hooks]", async () => {
+      await writeConfig("[hooks]\nenabled = true\n");
+
+      const files = await auxiliaryFiles(
+        {
+          permission: {},
+          codewhale: { ...posture, auto_review: { reviewer_model: "m" } },
+        },
+        true,
+      );
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({
+        hooks: { enabled: true },
+        ...posture,
+        auto_review: { reviewer_model: "m" },
+      });
+    });
+
+    it("keeps an existing [auto_review] when only posture keys are set globally", async () => {
+      await writeConfig('[auto_review]\nreviewer_model = "kept"\n');
+
+      const files = await auxiliaryFiles({ permission: {}, codewhale: posture }, true);
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({
+        ...posture,
+        auto_review: { reviewer_model: "kept" },
+      });
+    });
+
+    it("skips a value the config loader rejects in global mode", async () => {
+      const logger = createMockLogger();
+
+      const files = await CodewhalePermissions.getAuxiliaryFiles({
+        outputRoot: testDir,
+        config: rulesyncPermissions({
+          permission: {},
+          codewhale: { approval_policy: "denied", sandbox_mode: "read-only" },
+        }).getJson(),
+        global: true,
+        logger,
+      });
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({ sandbox_mode: "read-only" });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('skipping codewhale.approval_policy = "denied"'),
+      );
+    });
+
+    it.each([
+      ["authored", undefined, { disabled: true }],
+      ["already in the file", "[auto_review]\ndisabled = true\n", undefined],
+    ])(
+      'skips approval_policy = "auto" when [auto_review] disabled = true is %s',
+      async (_label, existing, autoReview) => {
+        if (existing !== undefined) await writeConfig(existing);
+        const logger = createMockLogger();
+
+        const files = await CodewhalePermissions.getAuxiliaryFiles({
+          outputRoot: testDir,
+          config: rulesyncPermissions({
+            permission: {},
+            codewhale: {
+              approval_policy: "auto",
+              ...(autoReview !== undefined && { auto_review: autoReview }),
+            },
+          }).getJson(),
+          global: true,
+          logger,
+        });
+
+        const written = files.map((file) => smolToml.parse(file.getFileContent()));
+        expect(written.every((doc) => doc.approval_policy === undefined)).toBe(true);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('skipping codewhale.approval_policy = "auto"'),
+        );
+      },
+    );
+
+    it.each([
+      ["only auto_review is authored", { auto_review: { disabled: true } }],
+      [
+        "the authored auto is skipped",
+        { approval_policy: "auto", auto_review: { disabled: true } },
+      ],
+    ])(
+      "skips a disabled auto_review when the file keeps approval_policy = auto and %s",
+      async (_label, codewhale) => {
+        await writeConfig('approval_policy = "Auto"\n');
+        const logger = createMockLogger();
+
+        const files = await CodewhalePermissions.getAuxiliaryFiles({
+          outputRoot: testDir,
+          config: rulesyncPermissions({ permission: {}, codewhale }).getJson(),
+          global: true,
+          logger,
+        });
+
+        expect(files).toEqual([]);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("skipping codewhale.auto_review"),
+        );
+      },
+    );
+
+    it("writes auto when the authored auto_review re-enables a disabled table", async () => {
+      await writeConfig("[auto_review]\ndisabled = true\n");
+
+      const files = await auxiliaryFiles(
+        {
+          permission: {},
+          codewhale: { approval_policy: "auto", auto_review: { disabled: false } },
+        },
+        true,
+      );
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({
+        approval_policy: "auto",
+        auto_review: { disabled: false },
+      });
+    });
+
+    it("leaves the user config alone when it already holds the posture values", async () => {
+      await writeConfig('approval_policy = "Never"\nsandbox_mode = "read-only"\n');
+
+      expect(await auxiliaryFiles({ permission: {}, codewhale: posture }, true)).toEqual([]);
+    });
+
+    it("writes a disabled auto_review when approval_policy moves away from auto", async () => {
+      await writeConfig('approval_policy = "auto"\n');
+
+      const files = await auxiliaryFiles(
+        {
+          permission: {},
+          codewhale: { approval_policy: "never", auto_review: { disabled: true } },
+        },
+        true,
+      );
+
+      expect(smolToml.parse(files[0]!.getFileContent())).toEqual({
+        approval_policy: "never",
+        auto_review: { disabled: true },
+      });
+    });
+
+    it("rejects an override that is not a string", () => {
+      expect(
+        PermissionsConfigSchema.safeParse({ permission: {}, codewhale: { sandbox_mode: 1 } })
+          .success,
+      ).toBe(false);
+    });
+
+    it("imports the keys from the project overlay beside allow_shell = false", async () => {
+      await writeConfig(smolToml.stringify({ allow_shell: false, ...posture }));
+
+      const json = (await CodewhalePermissions.fromFile({ outputRoot: testDir, global: false }))
+        .toRulesyncPermissions()
+        .getJson();
+
+      expect(json.permission).toEqual({ bash: { "*": "deny" } });
+      expect(json.codewhale).toEqual(posture);
+    });
+
+    it("imports the keys from the user config beside the rules", async () => {
+      await writePermissions('[[rules]]\ntool = "web_search"\naction = "deny"\n');
+      await writeConfig(smolToml.stringify(posture));
+
+      const perms = await CodewhalePermissions.fromFile({ outputRoot: testDir, global: true });
+
+      expect(perms.toRulesyncPermissions().getJson().codewhale).toEqual({
+        rules: [{ tool: "web_search", action: "deny" }],
+        ...posture,
+      });
+    });
+
+    it("round-trips in project scope: an imported overlay needs no change", async () => {
+      await writeConfig(smolToml.stringify(posture));
+      const imported = (await CodewhalePermissions.fromFile({ outputRoot: testDir, global: false }))
+        .toRulesyncPermissions()
+        .getJson();
+
+      expect(await auxiliaryFiles(imported, false)).toEqual([]);
+    });
+  });
 });

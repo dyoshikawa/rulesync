@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { DevinHooks } from "./devin-hooks.js";
@@ -282,6 +283,66 @@ describe("DevinHooks", () => {
         { type: "prompt", prompt: "Allow?", matcher: "exec", failClosed: false },
         { type: "command", command: "bad.sh", matcher: "exec" },
       ]);
+    });
+
+    it("should import a list matcher as the regex alternation of its items, with a warning", () => {
+      const fileContent = JSON.stringify({
+        PreToolUse: [
+          { matcher: ["exec", "edit"], hooks: [{ type: "command", command: "guard.sh" }] },
+        ],
+      });
+      const devinHooks = new DevinHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".devin",
+        relativeFilePath: "hooks.v1.json",
+        fileContent,
+        validate: false,
+      });
+      const logger = createMockLogger();
+
+      const parsed = JSON.parse(devinHooks.toRulesyncHooks({ logger }).getFileContent());
+      expect(parsed.hooks.preToolUse).toEqual([
+        { type: "command", command: "guard.sh", matcher: "exec|edit" },
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('regex "exec|edit"'));
+    });
+
+    it("should skip a group whose matcher cannot be read as a regex instead of widening it, with a warning", () => {
+      const fileContent = JSON.stringify({
+        PreToolUse: [
+          { matcher: [], hooks: [{ type: "command", command: "empty.sh" }] },
+          { matcher: ["exec", ""], hooks: [{ type: "command", command: "blank.sh" }] },
+          { matcher: [".*"], hooks: [{ type: "command", command: "all.sh" }] },
+          { matcher: ["*"], hooks: [{ type: "command", command: "star.sh" }] },
+          { matcher: ["(exec", "edit)"], hooks: [{ type: "command", command: "split.sh" }] },
+          {
+            matcher: ["(?<n>exec)", "\\k<m>"],
+            hooks: [{ type: "command", command: "backref.sh" }],
+          },
+          { matcher: { tool_name: ["exec"] }, hooks: [{ type: "command", command: "obj.sh" }] },
+          { matcher: "exec", hooks: [{ type: "command", command: "kept.sh" }] },
+        ],
+      });
+      const devinHooks = new DevinHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".devin",
+        relativeFilePath: "hooks.v1.json",
+        fileContent,
+        validate: false,
+      });
+      const logger = createMockLogger();
+
+      const parsed = JSON.parse(devinHooks.toRulesyncHooks({ logger }).getFileContent());
+      expect(parsed.hooks.preToolUse).toEqual([
+        { type: "command", command: "kept.sh", matcher: "exec" },
+      ]);
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings.filter((m) => m.includes("is empty"))).toHaveLength(1);
+      expect(warnings.filter((m) => m.includes("would match every tool"))).toHaveLength(2);
+      expect(warnings.filter((m) => m.includes("does not join into a valid regex"))).toHaveLength(
+        3,
+      );
+      expect(warnings.filter((m) => m.includes("its matcher is not a string"))).toHaveLength(1);
     });
 
     it("should read hooks from under the hooks key for a global config.json", () => {

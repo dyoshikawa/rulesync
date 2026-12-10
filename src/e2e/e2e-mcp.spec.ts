@@ -6,6 +6,7 @@ import { load } from "js-yaml";
 import * as smolToml from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
 
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_MCP_LEGACY_RELATIVE_FILE_PATH,
@@ -42,7 +43,10 @@ const mcpGenerateTargets = [
   { target: "augmentcode-plugin", outputPath: ".mcp.json" },
   { target: "zcode-plugin", outputPath: ".mcp.json" },
   { target: "vibe-plugin", outputPath: "mcp.json" },
+  { target: "copilotcli-plugin", outputPath: "mcp.json" },
+  { target: "gitlabduo-plugin", outputPath: "mcp.json" },
   { target: "devin-plugin", outputPath: ".mcp.json" },
+  { target: "kimi-code-plugin", outputPath: "kimi.plugin.json" },
   { target: "codebuff", outputPath: join(".agents", "mcp.json") },
   { target: "cursor", outputPath: join(".cursor", "mcp.json") },
   { target: "trae", outputPath: join(".trae", "mcp.json") },
@@ -57,7 +61,7 @@ const mcpGenerateTargets = [
   { target: "xum", outputPath: join(".xum", "mcp.jsonc") },
   { target: "jcode", outputPath: join(".jcode", "mcp.json") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "mcp.json") },
-  { target: "grokcli", outputPath: join(".grok", "config.toml") },
+  { target: "grokbuild", outputPath: join(".grok", "config.toml") },
   { target: "copilot", outputPath: join(".vscode", "mcp.json") },
   { target: "copilotcli", outputPath: join(".github", "mcp.json") },
   { target: "crush", outputPath: "crush.json" },
@@ -70,7 +74,6 @@ const mcpGenerateTargets = [
   { target: "pool", outputPath: join(".poolside", "settings.yaml") },
   { target: "deepagents", outputPath: join(".deepagents", ".mcp.json") },
   { target: "factorydroid", outputPath: join(".factory", "mcp.json") },
-  { target: "firebender", outputPath: "firebender.json" },
   { target: "goose", outputPath: join(".agents", "plugins", "rulesync", ".mcp.json") },
   { target: "kilo", outputPath: "kilo.jsonc" },
   { target: "kimi-code", outputPath: join(".kimi-code", "mcp.json") },
@@ -92,6 +95,7 @@ const mcpGenerateTargets = [
   { target: "zcode", outputPath: join(".zcode", "config.json") },
   { target: "zero", outputPath: join(".zero", "config.json") },
   { target: "deepcode", outputPath: "deepcode_config.json" },
+  { target: "maki", outputPath: join(".maki", "mcp.toml") },
 ] as const;
 
 describe("E2E: mcp", () => {
@@ -293,6 +297,55 @@ describe("E2E: mcp", () => {
     );
     expect(imported.mcpServers.github.enabledTools).toEqual(["create_issue", "list_issues"]);
     expect(imported.mcpServers.github.tools).toBeUndefined();
+  });
+
+  it("should warn when a project-root .mcp.json hides the copilotcli .github/mcp.json", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { fresh: { command: "fresh-mcp" } } }),
+    );
+    await writeFileContent(
+      join(testDir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { stale: { command: "stale-mcp" } } }),
+    );
+
+    // NODE_ENV=test silences the logger, so the child runs as "e2e" to print warnings.
+    const { stdout, stderr } = await runGenerate({
+      target: "copilotcli",
+      features: "mcp",
+      env: { NODE_ENV: "e2e" },
+    });
+
+    expect(`${stdout}\n${stderr}`).toContain(".mcp.json takes precedence over");
+    expect(`${stdout}\n${stderr}`).toContain('"fresh"');
+  });
+
+  it("should not warn about .mcp.json when claudecode rewrites it later in the same run", async () => {
+    const testDir = getTestDir();
+
+    // copilotcli runs before claudecode here, so the check has to wait until
+    // every target has written its MCP file to see the rewritten .mcp.json.
+    await writeFileContent(
+      join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { fresh: { command: "fresh-mcp" } } }),
+    );
+    await writeFileContent(
+      join(testDir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { stale: { command: "stale-mcp" } } }),
+    );
+
+    const { stdout, stderr } = await runGenerate({
+      target: "copilotcli,claudecode",
+      features: "mcp",
+      env: { NODE_ENV: "e2e" },
+    });
+
+    expect(`${stdout}\n${stderr}`).not.toContain(".mcp.json takes precedence over");
+    // claudecode really rewrote .mcp.json before the check compared it.
+    const workspace = JSON.parse(await readFileContent(join(testDir, ".mcp.json")));
+    expect(Object.keys(workspace.mcpServers)).toEqual(["fresh"]);
   });
 
   it("should keep factorydroid enabledTools and disabledTools in both directions", async () => {
@@ -531,7 +584,7 @@ describe("E2E: mcp", () => {
   });
 
   it.each([
-    // amp, codexcli, grokcli, opencode, kilo use merged config files
+    // amp, codexcli, grokbuild, opencode, kilo use merged config files
     // (isDeletable=false) — excluded
     { target: "claudecode", orphanPath: ".mcp.json" },
     { target: "codebuff", orphanPath: join(".agents", "mcp.json") },
@@ -603,7 +656,7 @@ describe("E2E: mcp", () => {
       content: '[ui]\ntheme = "dark"\n',
     },
     {
-      target: "grokcli",
+      target: "grokbuild",
       outputPath: join(".grok", "config.toml"),
       content: '[ui]\ntheme = "dark"\n',
     },
@@ -646,11 +699,6 @@ describe("E2E: mcp", () => {
       target: "pool",
       outputPath: join(".poolside", "settings.yaml"),
       content: "pool:\n  worktree_prefix: feat-\n",
-    },
-    {
-      target: "firebender",
-      outputPath: "firebender.json",
-      content: JSON.stringify({ useCursorRules: false }, null, 2),
     },
     {
       target: "theia",
@@ -1075,7 +1123,6 @@ describe("E2E: mcp (import)", () => {
     { target: "deepagents", sourcePath: join(".deepagents", ".mcp.json") },
     { target: "gitlabduo", sourcePath: join(".gitlab", "duo", "mcp.json") },
     { target: "factorydroid", sourcePath: join(".factory", "mcp.json") },
-    { target: "firebender", sourcePath: "firebender.json" },
     { target: "kimi-code", sourcePath: join(".kimi-code", "mcp.json") },
     { target: "roo", sourcePath: join(".roo", "mcp.json") },
     { target: "kiro", sourcePath: join(".kiro", "settings", "mcp.json") },
@@ -1162,6 +1209,13 @@ describe("E2E: mcp (import)", () => {
         null,
         2,
       ),
+    },
+    // Maki keeps servers in `[mcp.<name>]` TOML tables with a single
+    // `command` array.
+    {
+      target: "maki",
+      sourcePath: join(".maki", "mcp.toml"),
+      sourceContent: ["[mcp.test-server]", 'command = ["echo", "hello"]'].join("\n"),
     },
   ])("should import $target mcp", async ({ target, sourcePath, sourceContent }) => {
     const testDir = getTestDir();
@@ -1304,10 +1358,10 @@ const mcpGlobalTargets = [
   { target: "pool", outputPath: join(".config", "poolside", "settings.yaml") },
   { target: "codexcli", outputPath: join(".codex", "config.toml") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "mcp.json") },
-  { target: "grokcli", outputPath: join(".grok", "config.toml") },
+  { target: "grokbuild", outputPath: join(".grok", "config.toml") },
   { target: "copilotcli", outputPath: join(".copilot", "mcp-config.json") },
+  { target: "copilot", outputPath: join(".copilot", "mcp-config.json") },
   { target: "factorydroid", outputPath: join(".factory", "mcp.json") },
-  { target: "firebender", outputPath: join(".firebender", "firebender.json") },
   { target: "rovodev", outputPath: join(".rovodev", "mcp.json") },
   {
     target: "cline",
@@ -1352,6 +1406,7 @@ const mcpGlobalTargets = [
   { target: "zero", outputPath: join(zeroGlobalConfigDir(), "config.json") },
   { target: "dsh", outputPath: join(".dsh", "cordis.patch.yml") },
   { target: "deepcode", outputPath: join(".deepcode", "deepcode_config.json") },
+  { target: "maki", outputPath: join(makiGlobalConfigDir(), "mcp.toml") },
 ] as const;
 
 describe("E2E: mcp (global mode)", () => {
@@ -1429,6 +1484,125 @@ describe("E2E: mcp (global mode)", () => {
     await run({ deleteFiles: true });
     await run({ deleteFiles: true });
     expect(await readFileContent(configTomlPath)).toBe(first);
+  });
+
+  it("should keep Codebuff MCP servers added by Freebuff's /import with preserveUnownedMcpServers (global)", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const mcpJsonPath = join(homeDir, ".agents", "mcp.json");
+    const importedServer = {
+      type: "stdio",
+      command: "npx",
+      env: { TOKEN: "freebuff-keychain:0b5c7c1e-1111-4222-8333-944455556666" },
+    };
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedMcpServers: true }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { context7: { command: "npx", args: ["context7"] } } }),
+    );
+    await writeFileContent(
+      mcpJsonPath,
+      JSON.stringify({ mcpServers: { "imported-x": importedServer } }),
+    );
+
+    const run = (options: { deleteFiles?: boolean; check?: boolean } = {}) =>
+      runGenerate({
+        target: "codebuff",
+        features: "mcp",
+        global: true,
+        ...options,
+        // Overrides the runner's `NODE_ENV=test`, which silences the CLI output.
+        env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+      });
+
+    await run();
+    const first = await readFileContent(mcpJsonPath);
+    expect(JSON.parse(first)).toEqual({
+      mcpServers: {
+        "imported-x": importedServer,
+        context7: { type: "stdio", command: "npx", args: ["context7"] },
+      },
+    });
+
+    const { stdout } = await run({ check: true });
+    expect(stdout).toContain("All files are up to date.");
+
+    await run();
+    expect(await readFileContent(mcpJsonPath)).toBe(first);
+    await run({ deleteFiles: true });
+    await run({ deleteFiles: true });
+    expect(await readFileContent(mcpJsonPath)).toBe(first);
+  });
+
+  it("should write the same ~/.copilot/mcp-config.json for copilot and copilotcli (global)", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        mcpServers: {
+          github: { command: "gh-mcp", env: { TOKEN: "${GH_TOKEN}" }, enabledTools: ["a"] },
+          off: { command: "off", disabled: true },
+        },
+        // A tool-scoped block applies to both targets at global scope, since
+        // they share the file; otherwise the last writer would win and
+        // `--check` would never pass.
+        copilot: { mcpServers: { vscodeOnly: { command: "vscode-mcp" } } },
+      }),
+    );
+
+    // Both targets write the one portable user file the VS Code Copilot
+    // harness and Copilot CLI share, so generating them together must leave
+    // it in a state a follow-up `--check` agrees with.
+    await runGenerate({
+      target: "copilot,copilotcli",
+      features: "mcp",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const generated = JSON.parse(
+      await readFileContent(join(homeDir, ".copilot", "mcp-config.json")),
+    );
+    expect(generated.mcpServers).toEqual({
+      github: { type: "stdio", command: "gh-mcp", env: { TOKEN: "${GH_TOKEN}" }, tools: ["a"] },
+      off: { type: "stdio", command: "off" },
+      vscodeOnly: { type: "stdio", command: "vscode-mcp" },
+    });
+    expect(JSON.parse(await readFileContent(join(homeDir, ".copilot", "settings.json")))).toEqual({
+      disabledMcpServers: ["off"],
+    });
+
+    await expect(
+      runGenerate({
+        target: "copilot,copilotcli",
+        features: "mcp",
+        global: true,
+        check: true,
+        env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+      }),
+    ).resolves.toMatchObject({ stdout: expect.stringContaining("All files are up to date") });
+
+    await runImport({
+      target: "copilot",
+      features: "mcp",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_MCP_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.mcpServers).toEqual({
+      github: { command: "gh-mcp", env: { TOKEN: "${GH_TOKEN}" }, enabledTools: ["a"] },
+      off: { command: "off", disabled: true },
+      vscodeOnly: { command: "vscode-mcp" },
+    });
   });
 
   it("should generate and import the Kimi Code global MCP [mcp] defaults", async () => {

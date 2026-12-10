@@ -33,6 +33,20 @@ export const CLAUDECODE_COMMANDS_DIR_PATH = join(CLAUDECODE_DIR, "commands");
 export const CLAUDECODE_AGENTS_DIR_PATH = join(CLAUDECODE_DIR, "agents");
 export const CLAUDECODE_SKILLS_DIR_PATH = join(CLAUDECODE_DIR, "skills");
 export const CLAUDECODE_SCHEDULED_TASKS_DIR_PATH = join(CLAUDECODE_DIR, "scheduled-tasks");
+/**
+ * Saved dynamic workflows (v2.1.154+): self-contained JavaScript files that run
+ * as `/<meta.name>`. The same path under the project and the home directory.
+ * @see https://code.claude.com/docs/en/workflows#save-the-workflow-for-reuse
+ */
+export const CLAUDECODE_WORKFLOWS_DIR_PATH = join(CLAUDECODE_DIR, "workflows");
+
+/**
+ * Review-only instructions at the repository root, read by the Code Review
+ * service and by the local `/code-review` (v2.1.333+). The same file Kilo Code
+ * Reviews reads; the checks adapters use it as `ROOT_REVIEW_MD_FILE_NAME`.
+ * @see https://code.claude.com/docs/en/code-review-customize
+ */
+export const CLAUDECODE_REVIEW_FILE_NAME = "REVIEW.md";
 
 // Settings files under `.claude/`, shared by the hooks, permissions and
 // ignore (permissions deny list) features.

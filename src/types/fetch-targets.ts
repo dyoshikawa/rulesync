@@ -1,5 +1,9 @@
 import { z } from "zod/mini";
 
+import {
+  DEPRECATED_TOOL_TARGET_ALIAS_NAMES,
+  resolveToolTargetAlias,
+} from "./tool-target-aliases.js";
 import { ALL_TOOL_TARGETS } from "./tool-targets.js";
 
 /**
@@ -9,6 +13,14 @@ import { ALL_TOOL_TARGETS } from "./tool-targets.js";
  */
 const ALL_FETCH_TARGETS = ["rulesync", ...ALL_TOOL_TARGETS] as const;
 
-export const FetchTargetSchema = z.enum(ALL_FETCH_TARGETS);
+const CanonicalFetchTargetSchema = z.enum(ALL_FETCH_TARGETS);
+
+// A deprecated target alias (`grokcli`) is accepted and rewritten to its
+// replacement; the cast keeps the parsed type free of aliases.
+export const FetchTargetSchema = z
+  .enum([...ALL_FETCH_TARGETS, ...DEPRECATED_TOOL_TARGET_ALIAS_NAMES])
+  .check(
+    z.overwrite((name) => resolveToolTargetAlias({ name })),
+  ) as unknown as typeof CanonicalFetchTargetSchema;
 
 export type FetchTarget = z.infer<typeof FetchTargetSchema>;

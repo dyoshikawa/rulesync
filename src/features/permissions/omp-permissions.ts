@@ -1,17 +1,24 @@
 import { join } from "node:path";
 
 import { OMP_CONFIG_FILE_NAME, OMP_DIR, OMP_GLOBAL_DIR } from "../../constants/omp-paths.js";
+import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import {
   OMP_APPROVAL_MODES,
   type OmpApprovalMode,
   type OmpPermissionsOverride,
+  OmpToolInterceptorSchema,
   type PermissionAction,
   type PermissionsConfig,
 } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import {
+  getOmpRelativeDirPath,
+  getOmpRulesyncOutputRoot,
+  getOmpSharedConfigWritePaths,
+} from "../../utils/omp.js";
 import { invertRecord, lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord, toRecord } from "../../utils/type-guards.js";
@@ -20,6 +27,7 @@ import {
   parseSharedConfig,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
+import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   ALL_TOOLS_PERMISSION_CATEGORY,
@@ -59,6 +67,10 @@ const APPROVAL_MODE_KEY = "approvalMode";
 // The `tools` key holding oh-my-pi's restricted folders (v18.13.1+), authored
 // through the `omp.restrictedFolders` override.
 const RESTRICTED_FOLDERS_KEY = "restrictedFolders";
+
+// The top-level key holding oh-my-pi's tool interceptor (v19.4.1+), authored
+// through the `omp.toolInterceptor` override.
+const TOOL_INTERCEPTOR_KEY = "toolInterceptor";
 
 const ACTION_TO_OMP_APPROVAL: Record<PermissionAction, OmpApproval> = {
   allow: "allow",
@@ -109,7 +121,8 @@ const MANAGED_OMP_TOOLS: ReadonlySet<string> = new Set([
  * Permissions adapter for oh-my-pi (`omp`).
  *
  * oh-my-pi reads approval policy from `config.yml`: `<cwd>/.omp/config.yml` in
- * project scope and `~/.omp/agent/config.yml` (default profile) globally.
+ * project scope and `<agent dir>/config.yml` globally (`~/.omp/agent` by default;
+ * see `getOmpAgentDir`).
  *
  * - `tools.approval.<tool>: allow | prompt | deny` is a per-tool policy honored
  *   in every approval mode. A category's catch-all `*` rule maps here
@@ -135,11 +148,12 @@ const MANAGED_OMP_TOOLS: ReadonlySet<string> = new Set([
  * import a recognized value is read back into the override. Likewise the
  * `omp.restrictedFolders` override writes `tools.restrictedFolders` (folders
  * where every action prompts in every approval mode, `yolo` included), is left
- * alone when absent, and is read back on import.
+ * alone when absent, and is read back on import, and the `omp.toolInterceptor`
+ * override writes the top-level `toolInterceptor` block verbatim the same way.
  *
  * `config.yml` carries every other oh-my-pi setting, so only `tools.approval`
  * (the keys rulesync manages), `bash.patterns` and an authored
- * `tools.approvalMode` or `tools.restrictedFolders` are rewritten; sibling
+ * `tools.approvalMode`, `tools.restrictedFolders` or `toolInterceptor` are rewritten; sibling
  * keys such as `bash.enabled` and `bash.allowedEnvVars` are kept, and the file
  * is never deleted.
  *
@@ -168,9 +182,30 @@ export class OmpPermissions extends ToolPermissions {
     global = false,
   }: { global?: boolean } = {}): ToolPermissionsSettablePaths {
     return {
-      relativeDirPath: global ? OMP_GLOBAL_DIR : OMP_DIR,
+      // The agent directory moves with `OMP_PROFILE` / `PI_CODING_AGENT_DIR` /
+      // `PI_CONFIG_DIR` in global scope (see `getOmpAgentDir`).
+      relativeDirPath: global
+        ? getOmpRelativeDirPath({ global, relativeDirPath: OMP_GLOBAL_DIR })
+        : OMP_DIR,
       relativeFilePath: OMP_CONFIG_FILE_NAME,
     };
+  }
+
+  /**
+   * The global `config.yml` under both spellings its directory can take.
+   * @see getOmpSharedConfigWritePaths
+   */
+  static getExtraSharedWritePaths(): SharedWritePath[] {
+    return getOmpSharedConfigWritePaths();
+  }
+
+  /**
+   * `config.yml` carries every other oh-my-pi setting, so it is never created
+   * just to hold an empty payload — also when a relocated agent directory puts
+   * it at a path the shared user-managed list does not spell out.
+   */
+  override shouldSkipCreationWhenPayloadEmpty(): boolean {
+    return true;
   }
 
   static async fromFile({
@@ -208,6 +243,10 @@ export class OmpPermissions extends ToolPermissions {
     const { approval, patterns, floor } = convertRulesyncToOmp({ config, logger });
     const approvalMode = config.omp?.approvalMode;
     const restrictedFolders = config.omp?.restrictedFolders;
+    const toolInterceptor = config.omp?.toolInterceptor;
+    if (toolInterceptor?.rules !== undefined) {
+      warnMalformedInterceptorRules({ rules: toolInterceptor.rules, logger });
+    }
 
     const existingTools = toRecord(existing.tools);
     // A kept key is still raised to the all-tools floor, so a hand-written
@@ -254,6 +293,9 @@ export class OmpPermissions extends ToolPermissions {
         patch: {
           tools: Object.keys(nextTools).length > 0 ? nextTools : undefined,
           bash: Object.keys(nextBash).length > 0 ? nextBash : undefined,
+          // Left out of the patch when the override is absent, so a
+          // hand-written block is kept as it is.
+          ...(toolInterceptor !== undefined && { [TOOL_INTERCEPTOR_KEY]: toolInterceptor }),
         },
         filePath,
         logger,
@@ -274,7 +316,13 @@ export class OmpPermissions extends ToolPermissions {
       );
     }
 
-    return this.toRulesyncPermissionsDefault({
+    return RulesyncPermissions.fromImportedFileContent({
+      // A relocated agent directory is not where `.rulesync/` belongs.
+      outputRoot: getOmpRulesyncOutputRoot({
+        nativeOutputRoot: this.outputRoot,
+        global: this.global,
+      }),
+      sourcePath: this.getRelativePathFromCwd(),
       fileContent: JSON.stringify(convertOmpToRulesync(config, logger), null, 2),
     });
   }
@@ -732,7 +780,17 @@ function importBashPatterns(value: unknown, logger?: Logger): Record<string, Per
     // and `git status` are one pattern.
     const match = normalizedMatch(rawMatch);
     const approval = toOmpApproval(rawApproval);
-    if (match === undefined || approval === undefined || isPrototypePollutionKey(match)) {
+    if (match === undefined || approval === undefined) {
+      return false;
+    }
+    if (
+      skipsReservedPermissionName({
+        toolLabel: "oh-my-pi",
+        category: SHELL_PERMISSION_CATEGORY,
+        pattern: match,
+        logger,
+      })
+    ) {
       return false;
     }
     const action = OMP_APPROVAL_TO_ACTION[approval];
@@ -831,6 +889,7 @@ function convertOmpToRulesync(config: Record<string, unknown>, logger?: Logger):
   if (isRecord(tools.approval)) {
     for (const [tool, value] of Object.entries(tools.approval)) {
       const approval = toOmpApproval(value);
+      // The YAML reader already drops reserved keys; kept as a second guard.
       if (approval === undefined || tool.trim() === "" || isPrototypePollutionKey(tool)) {
         continue;
       }
@@ -852,16 +911,74 @@ function convertOmpToRulesync(config: Record<string, unknown>, logger?: Logger):
 
   const approvalMode = tools[APPROVAL_MODE_KEY];
   const restrictedFolders = importRestrictedFolders(tools[RESTRICTED_FOLDERS_KEY]);
+  // Carried only in a shape the override accepts, so a malformed block is not
+  // imported into an invalid permissions file.
+  const toolInterceptor = OmpToolInterceptorSchema.safeParse(config[TOOL_INTERCEPTOR_KEY]);
   const omp: OmpPermissionsOverride = {
     // oh-my-pi matches the mode exactly and falls back to `yolo` otherwise, so
     // only a value it honors is carried into the override.
     ...(isOmpApprovalMode(approvalMode) && { approvalMode }),
     ...(restrictedFolders !== undefined && { restrictedFolders }),
+    ...(toolInterceptor.success && { toolInterceptor: toolInterceptor.data }),
   };
   return {
     permission,
     ...(Object.keys(omp).length > 0 && { omp }),
   };
+}
+
+// Keys a path-scoped `toolInterceptor.rules` entry nests its rules under.
+const INTERCEPTOR_RULE_LIST_KEYS = ["rules", "values", "items"] as const;
+
+/**
+ * Whether a `toolInterceptor.rules` entry has a shape oh-my-pi accepts: a rule
+ * with a string `message` and a string `pattern` and/or `question`, or a
+ * path-scoped wrapper whose nested list holds such entries (a wrapper may also
+ * carry rule fields itself, which must then form a rule). Regex validity and
+ * `threshold` ranges are not checked.
+ */
+function isWellFormedInterceptorRule(entry: unknown): boolean {
+  if (!isRecord(entry)) {
+    return false;
+  }
+  const hasRuleFields = ["message", "pattern", "question"].some((key) => Object.hasOwn(entry, key));
+  const isRule =
+    typeof entry.message === "string" &&
+    (typeof entry.pattern === "string" || typeof entry.question === "string");
+  const isScoped = PATH_SCOPE_KEYS.some((key) => Object.hasOwn(entry, key));
+  const lists = INTERCEPTOR_RULE_LIST_KEYS.filter((key) => Object.hasOwn(entry, key)).map(
+    (key) => entry[key],
+  );
+  if (isScoped && lists.length > 0) {
+    return (
+      (!hasRuleFields || isRule) &&
+      lists.every((list) => Array.isArray(list) && list.every(isWellFormedInterceptorRule))
+    );
+  }
+  return isRule;
+}
+
+/**
+ * Warn about `omp.toolInterceptor.rules` entries oh-my-pi would reject. Its
+ * settings validation fails on a malformed rule, which may drop the whole
+ * config layer — `tools.approval` and `bash.patterns` denies included — so the
+ * rules are still written as authored, but the problem is reported.
+ */
+function warnMalformedInterceptorRules({
+  rules,
+  logger,
+}: {
+  rules: unknown[];
+  logger?: Logger;
+}): void {
+  const malformed = rules.flatMap((rule, index) =>
+    isWellFormedInterceptorRule(rule) ? [] : [String(index)],
+  );
+  if (malformed.length > 0) {
+    logger?.warn(
+      `omp.toolInterceptor.rules entries [${malformed.join(", ")}] need a string \`message\` and a string \`pattern\` and/or \`question\` (or a path-scoped wrapper with a \`rules\` list); oh-my-pi fails settings validation on a malformed rule, which may make it ignore this config.yml, permission denies included.`,
+    );
+  }
 }
 
 /**

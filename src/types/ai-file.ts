@@ -231,6 +231,21 @@ export abstract class AiFile {
   }
 
   /**
+   * Whether an existing file is removed, instead of rewritten, when a write
+   * leaves nothing at all in it although it held a document with content: a
+   * shared config file Rulesync just took its last managed key out of. The
+   * merge keeps every key Rulesync does not manage, so an empty result means
+   * nothing unrelated was left, and the file is one Rulesync never creates
+   * empty ({@link shouldSkipCreationWhenPayloadEmpty}), so the next run does
+   * not write it again. Unrelated to {@link isDeletable}, which lets the
+   * orphan sweep delete a file whatever it holds. Global-scope files are left
+   * in place.
+   */
+  shouldRemoveWhenLeftEmpty(): boolean {
+    return !this.global && this.shouldSkipCreationWhenPayloadEmpty();
+  }
+
+  /**
    * Why this file must not be removed even though
    * {@link shouldRemoveWhenPayloadEmpty} asks for it (the write phase warns and
    * leaves it untouched), or `undefined` when removing it is fine.

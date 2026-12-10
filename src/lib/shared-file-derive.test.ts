@@ -180,6 +180,7 @@ describe("shared-file write derivation", () => {
         ],
         ".config/opencode/opencode.json": [
           "mcp",
+          "models",
           "permissions",
           "rules",
         ],
@@ -203,11 +204,6 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
-        ".firebender/firebender.json": [
-          "ignore",
-          "mcp",
-          "subagents",
-        ],
         ".github/copilot/settings.json": [
           "hooks",
           "mcp",
@@ -229,6 +225,10 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
+        ".kimi-plugin/plugin.json": [
+          "hooks",
+          "mcp",
+        ],
         ".kiro/agents/default.json": [
           "hooks",
           "permissions",
@@ -241,6 +241,10 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
           "rules",
+        ],
+        ".pi/agent/settings.json": [
+          "models",
+          "permissions",
         ],
         ".poolside/settings.yaml": [
           "hooks",
@@ -281,6 +285,7 @@ describe("shared-file write derivation", () => {
           "checks",
           "mcp",
           "permissions",
+          "rules",
         ],
         ".vibe/config.toml": [
           "mcp",
@@ -289,10 +294,12 @@ describe("shared-file write derivation", () => {
         ".zcode/cli/config.json": [
           "hooks",
           "mcp",
+          "permissions",
         ],
         ".zcode/config.json": [
           "hooks",
           "mcp",
+          "permissions",
         ],
         ".zed/settings.json": [
           "ignore",
@@ -332,17 +339,17 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
-        "firebender.json": [
-          "ignore",
-          "mcp",
-          "subagents",
-        ],
         "kilo.json": [
           "mcp",
           "rules",
         ],
+        "kimi.plugin.json": [
+          "hooks",
+          "mcp",
+        ],
         "opencode.json": [
           "mcp",
+          "models",
           "permissions",
           "rules",
         ],

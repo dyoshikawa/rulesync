@@ -65,3 +65,16 @@ export const ZCODE_HOOKS_EVENTS_KEY = "events";
 // observed in the v3.14.3 runtime, not yet documented.
 // @see https://zcode.z.ai/en/docs/subagents
 export const ZCODE_AGENTS_DIR_PATH = join(ZCODE_DIR, "agents");
+
+// Permissions live under the `permission` key of the same config.json files
+// (`<project>/.zcode/config.json` and `~/.zcode/cli/config.json`):
+// `{ mode?, allowedTools?, disallowedTools?, autoApproveHighRisk?,
+// allowMediumRiskInAuto? }`. The docs do not name these keys; they come from
+// the config-file schema and the `PermissionService` of the shipped runtime
+// (`resources/glm/zcode.cjs`, unchanged from v3.14.3 to v4.2.0 apart from the
+// `guarded` mode added in v3.15.1). A project file's `permission` block is
+// merged over the user one without a workspace trust step.
+// @see https://zcode.z.ai/en/docs/safety-confirm
+export const ZCODE_PERMISSION_CONFIG_KEY = "permission";
+export const ZCODE_ALLOWED_TOOLS_KEY = "allowedTools";
+export const ZCODE_DISALLOWED_TOOLS_KEY = "disallowedTools";

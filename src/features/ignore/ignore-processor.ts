@@ -25,8 +25,7 @@ import { ContinueIgnore } from "./continue-ignore.js";
 import { CrushIgnore } from "./crush-ignore.js";
 import { CursorIgnore } from "./cursor-ignore.js";
 import { DevinIgnore } from "./devin-ignore.js";
-import { FirebenderIgnore } from "./firebender-ignore.js";
-import { GrokcliIgnore } from "./grokcli-ignore.js";
+import { GrokbuildIgnore } from "./grokbuild-ignore.js";
 import { HermesagentIgnore } from "./hermesagent-ignore.js";
 import { JunieIgnore } from "./junie-ignore.js";
 import { KiloIgnore } from "./kilo-ignore.js";
@@ -87,10 +86,8 @@ export const toolIgnoreFactories = new Map<IgnoreProcessorToolTarget, ToolIgnore
   ["continue", { class: ContinueIgnore }],
   ["crush", { class: CrushIgnore }],
   ["cursor", { class: CursorIgnore }],
-  // Firebender keeps its ignore list in the `ignore` key of `firebender.json`.
-  ["firebender", { class: FirebenderIgnore }],
-  // Grok CLI has no ignore file; the deny list goes into a sandbox profile.
-  ["grokcli", { class: GrokcliIgnore }],
+  // Grok Build has no ignore file; the deny list goes into a sandbox profile.
+  ["grokbuild", { class: GrokbuildIgnore }],
   ["hermesagent", { class: HermesagentIgnore }],
   ["junie", { class: JunieIgnore }],
   ["kilo", { class: KiloIgnore }],
@@ -118,10 +115,7 @@ const ignoreProcessorToolTargets: ToolTarget[] = [...toolIgnoreFactories.keys()]
 const ignoreProcessorGlobalToolTargets: ToolTarget[] = [
   "continue",
   "devin",
-  // Firebender appends the personal `~/.firebender/firebender.json` `ignore`
-  // list to the project one. https://docs.firebender.com/api-reference/syntax
-  "firebender",
-  "grokcli",
+  "grokbuild",
   // Kilo's global ignore file is the legacy `~/.kilocode/.kilocodeignore`.
   "kilo",
   "kiro",
@@ -149,6 +143,10 @@ export class IgnoreProcessor extends FeatureProcessor {
   private readonly getFactory: GetFactory;
   private readonly featureOptions: FeatureOptions | undefined;
   private readonly global: boolean;
+
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
 
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;

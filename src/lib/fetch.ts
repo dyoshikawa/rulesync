@@ -23,6 +23,7 @@ import { RulesyncPermissions } from "../features/permissions/rulesync-permission
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import {
   caseFoldIdentity,
   groupSpellingsByCaseFoldedIdentity,
@@ -39,6 +40,7 @@ import type {
   GitHubFileEntry,
   ParsedSource,
 } from "../types/fetch.js";
+import { resolveToolTargetAlias } from "../types/tool-target-aliases.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { describeConfusableNames, readingFormOf } from "../utils/confusable-names.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
@@ -210,7 +212,11 @@ async function convertFetchedFilesToRulesync(params: {
     {
       feature: "subagents",
       getTargets: () =>
-        SubagentsProcessor.getToolTargets({ global: false, includeSimulated: false }),
+        SubagentsProcessor.getToolTargets({
+          global: false,
+          includeSimulated: false,
+          importOnly: true,
+        }),
       createProcessor: () =>
         new SubagentsProcessor({ outputRoot: tempDir, toolTarget: target, global: false, logger }),
     },
@@ -219,6 +225,12 @@ async function convertFetchedFilesToRulesync(params: {
       getTargets: () => ChecksProcessor.getToolTargets({ global: false }),
       createProcessor: () =>
         new ChecksProcessor({ outputRoot: tempDir, toolTarget: target, global: false, logger }),
+    },
+    {
+      feature: "workflows",
+      getTargets: () => WorkflowsProcessor.getToolTargets({ global: false }),
+      createProcessor: () =>
+        new WorkflowsProcessor({ outputRoot: tempDir, toolTarget: target, global: false, logger }),
     },
     {
       feature: "ignore",
@@ -1625,7 +1637,9 @@ export async function fetchFiles(params: FetchParams): Promise<FetchSummary> {
   const conflictStrategy: ConflictStrategy = options.conflict ?? "overwrite";
   const prune = options.prune ?? true;
   const enabledFeatures = resolveFeatures(options.features);
-  const target: FetchTarget = options.target ?? "rulesync";
+  // The CLI flag reaches here unparsed, so a deprecated alias (`grokcli`) is
+  // rewritten here too.
+  const target: FetchTarget = resolveToolTargetAlias({ name: options.target ?? "rulesync" });
   const requestedSkills = options.skills ?? [];
   const interactive = options.interactive ?? false;
 
@@ -2052,7 +2066,7 @@ async function fetchAndConvertToolFiles(params: {
   }
 }
 
-type DirFeature = "commands" | "subagents" | "skills" | "checks";
+type DirFeature = "commands" | "subagents" | "skills" | "checks" | "workflows";
 
 /**
  * Directory-based features whose rulesync paths (`<feature>/...`) map onto a
@@ -2075,7 +2089,11 @@ const DIR_FEATURE_PATH_RESOLVERS: ReadonlyArray<{
   {
     feature: "subagents",
     resolve: (target) =>
-      SubagentsProcessor.getToolTargets({ global: false, includeSimulated: false }).includes(target)
+      SubagentsProcessor.getToolTargets({
+        global: false,
+        includeSimulated: false,
+        importOnly: true,
+      }).includes(target)
         ? SubagentsProcessor.getFactory(target)?.class.getSettablePaths({ global: false })
             .relativeDirPath
         : undefined,
@@ -2093,6 +2111,14 @@ const DIR_FEATURE_PATH_RESOLVERS: ReadonlyArray<{
     resolve: (target) =>
       ChecksProcessor.getToolTargets({ global: false }).includes(target)
         ? ChecksProcessor.getFactory(target)?.class.getSettablePaths({ global: false })
+            .relativeDirPath
+        : undefined,
+  },
+  {
+    feature: "workflows",
+    resolve: (target) =>
+      WorkflowsProcessor.getToolTargets({ global: false }).includes(target)
+        ? WorkflowsProcessor.getFactory(target)?.class.getSettablePaths({ global: false })
             .relativeDirPath
         : undefined,
   },

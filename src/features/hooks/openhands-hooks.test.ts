@@ -271,6 +271,68 @@ describe("OpenhandsHooks", () => {
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("ignore every hook"));
     });
 
+    describe("global mode", () => {
+      it("should write ~/.openhands/hooks.json without the hidden-hooks warning", async () => {
+        vi.stubEnv("OH_PERSISTENCE_DIR", "");
+        await writeFileContent(join(testDir, ".openhands", "hooks.json"), "{}");
+        const logger = createMockLogger();
+        const hooks = await OpenhandsHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          global: true,
+          logger,
+          rulesyncHooks: makeRulesyncHooks({ hooks: { stop: [{ command: "echo stop" }] } }),
+        });
+
+        expect(hooks.getFilePath()).toBe(join(testDir, ".openhands", "hooks.json"));
+        expect(JSON.parse(hooks.getFileContent())).toEqual({
+          stop: [{ hooks: [{ type: "command", command: "echo stop" }] }],
+        });
+        expect(logger.warn).not.toHaveBeenCalled();
+      });
+
+      it("should warn when OH_PERSISTENCE_DIR points OpenHands elsewhere", async () => {
+        const persistenceDir = join(testDir, "persistence");
+        vi.stubEnv("OH_PERSISTENCE_DIR", persistenceDir);
+        const logger = createMockLogger();
+        await OpenhandsHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          global: true,
+          logger,
+          rulesyncHooks: makeRulesyncHooks({ hooks: { stop: [{ command: "echo stop" }] } }),
+        });
+
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(join(persistenceDir, "hooks.json")),
+        );
+      });
+
+      it("should never delete or empty the user-level hooks file", async () => {
+        vi.stubEnv("OH_PERSISTENCE_DIR", join(testDir, "persistence"));
+        const hooks = await OpenhandsHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          global: true,
+          rulesyncHooks: makeRulesyncHooks({ hooks: {} }),
+        });
+        const forDeletion = OpenhandsHooks.forDeletion({
+          outputRoot: testDir,
+          relativeDirPath: ".openhands",
+          relativeFilePath: "hooks.json",
+          global: true,
+        });
+
+        expect(hooks.isDeletable()).toBe(false);
+        expect(hooks.describeRemovalRefusal()).toContain("user-level hooks file");
+        expect(forDeletion.isDeletable()).toBe(false);
+        expect(
+          OpenhandsHooks.forDeletion({
+            outputRoot: testDir,
+            relativeDirPath: ".openhands",
+            relativeFilePath: "hooks.json",
+          }).isDeletable(),
+        ).toBe(true);
+      });
+    });
+
     it("should allow removing the project file when it is not the user-level one", async () => {
       vi.stubEnv("OH_PERSISTENCE_DIR", join(testDir, "persistence"));
       const hooks = await OpenhandsHooks.fromRulesyncHooks({

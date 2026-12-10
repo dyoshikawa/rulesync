@@ -6,11 +6,13 @@ import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
+import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { toolRuleFactories } from "../features/rules/tool-rule-factories.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { DirFeatureProcessor } from "../types/dir-feature-processor.js";
 import { caseFoldIdentity, type FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
@@ -78,6 +80,11 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
     supportedTargets: () => McpProcessor.getToolTargets(),
     create: (params) => new McpProcessor(params),
   },
+  models: {
+    kind: "file",
+    supportedTargets: () => ModelsProcessor.getToolTargets(),
+    create: (params) => new ModelsProcessor(params),
+  },
   commands: {
     kind: "file",
     supportedTargets: (config) =>
@@ -115,6 +122,11 @@ const RETIREMENT_SPECS: Record<Feature, RetirementSpec> = {
     kind: "file",
     supportedTargets: () => ChecksProcessor.getToolTargets(),
     create: (params) => new ChecksProcessor(params),
+  },
+  workflows: {
+    kind: "file",
+    supportedTargets: () => WorkflowsProcessor.getToolTargets(),
+    create: (params) => new WorkflowsProcessor(params),
   },
 };
 

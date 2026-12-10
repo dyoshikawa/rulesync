@@ -13,6 +13,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { CLAUDECODE_SETTINGS_SCHEMA_URL } from "../../constants/claudecode-paths.js";
 import { CODEXCLI_OVERRIDE_KEYS } from "../../constants/codexcli-paths.js";
+import { PI_MODELS_SCHEMA_URL } from "../../constants/pi-paths.js";
 import {
   TAKT_WORKFLOW_MCP_SERVERS_KEY,
   TAKT_WORKFLOW_OVERRIDES_KEY,
@@ -612,10 +613,11 @@ const HERMES_HOME_CONFIG_SHARED_FILE_KEY = "config.yaml";
 export const TAKT_CONFIG_SHARED_FILE_KEY = ".takt/config.yaml";
 export const CODEXCLI_CONFIG_SHARED_FILE_KEY = ".codex/config.toml";
 export const CODEWHALE_CONFIG_SHARED_FILE_KEY = ".codewhale/config.toml";
-const GROKCLI_CONFIG_SHARED_FILE_KEY = ".grok/config.toml";
+const GROKBUILD_CONFIG_SHARED_FILE_KEY = ".grok/config.toml";
 export const VIBE_CONFIG_SHARED_FILE_KEY = ".vibe/config.toml";
 export const KIMI_CODE_CONFIG_SHARED_FILE_KEY = ".kimi-code/config.toml";
 const KIMI_CODE_HOME_CONFIG_SHARED_FILE_KEY = "config.toml";
+export const KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY = ".kimi-code/local.toml";
 const REASONIX_PROJECT_CONFIG_SHARED_FILE_KEY = "reasonix.toml";
 const REASONIX_GLOBAL_CONFIG_SHARED_FILE_KEY = ".reasonix/config.toml";
 const DEEPCODE_PROJECT_CONFIG_SHARED_FILE_KEY = "deepcode_config.json";
@@ -706,6 +708,35 @@ const KIMI_CODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
+ * Kimi Code's project-local config (`.kimi-code/local.toml`, Kimi Code 2.6.0+):
+ * permissions owns the `permission` table, whose `rules` list Kimi reads as
+ * project permission rules. The rest of the file (the legacy `[workspace]`
+ * table) is kept as written.
+ */
+const KIMI_CODE_LOCAL_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
+  format: "toml",
+  invalidRootPolicy: "error",
+  features: {
+    permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
+  },
+};
+
+/**
+ * A Kimi Code plugin manifest (`kimi.plugin.json`, or `.kimi-plugin/plugin.json`)
+ * written by the `kimi-code-plugin` target: mcp owns the inline `mcpServers`
+ * map and hooks owns the inline `hooks` list. Every other manifest key
+ * (`name`, `skills`, `systemPromptPath`, ...) is the plugin author's.
+ */
+const KIMI_CODE_PLUGIN_MANIFEST_DECLARATION: SharedConfigFileDeclaration = {
+  format: "json",
+  invalidRootPolicy: "error",
+  features: {
+    mcp: { kind: "replace-owned-keys", ownedKeys: ["mcpServers"] },
+    hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+  },
+};
+
+/**
  * Qoder settings: the project file (`.qoder/settings.json`) and the user file
  * (`~/.qoder/settings.json`) share one layout and carry every other Qoder
  * setting (model, theme, trust, ...), so both are edited in place and an
@@ -783,8 +814,8 @@ const KILO_MCP_POLICY: SharedConfigConflictPolicy = {
  * rulesync does not own. Both copies (`<project>/.zcode/config.json` and
  * `~/.zcode/cli/config.json`) are the user's primary ZCode config, so every
  * writer refuses to read-modify-write a file it could not parse rather than
- * replacing it with generated output. `mcp` and `hooks` are owned as whole
- * keys because their writers recompute each from the existing file (non-owned
+ * replacing it with generated output. `mcp`, `hooks` and `permission` are owned
+ * as whole keys because their writers recompute each from the existing file (non-owned
  * siblings carried over) before applying the patch.
  */
 const ZCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
@@ -793,6 +824,9 @@ const ZCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp"] },
     hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    // The permissions writer recomputes the whole `permission` block, carrying
+    // over the keys it does not set (`mode`, `autoApproveHighRisk`, ...).
+    permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
   },
 };
 
@@ -828,27 +862,6 @@ const CRUSH_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
- * Firebender's `firebender.json`, shared by the project (`<project>/firebender.json`)
- * and personal (`~/.firebender/firebender.json`) spellings so a policy edit
- * lands on both. The file also carries `rules`, `commands`, `mcpEnvFile`,
- * `worktrees` and `useCursorRules` keys rulesync does not own, so every writer
- * refuses to read-modify-write a file it could not parse. Each feature owns
- * one whole top-level key: `ignore` (recomputed from `.rulesync/.aiignore`),
- * `mcpServers` (the complete server map) and `agents` (recomputed from the
- * existing list, with the entries for rulesync's own agent directory replaced).
- * https://docs.firebender.com/api-reference/syntax
- */
-const FIREBENDER_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
-  format: "json",
-  invalidRootPolicy: "error",
-  features: {
-    ignore: { kind: "replace-owned-keys", ownedKeys: ["ignore"] },
-    subagents: { kind: "replace-owned-keys", ownedKeys: ["agents"] },
-    mcp: { kind: "replace-owned-keys", ownedKeys: ["mcpServers"] },
-  },
-};
-
-/**
  * Zed settings, shared by the project (`.zed/settings.json`), global
  * (`.config/zed/settings.json`) and win32 global (`%APPDATA%\Zed`, which
  * `getZedGlobalDir()` resolves to) spellings so a policy edit lands on all
@@ -874,13 +887,18 @@ const ZED_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
  * every omp setting. The permissions writer recomputes `tools` and `bash` from
  * the existing file (sibling keys such as `tools.approvalMode` and
  * `bash.enabled` carried over, `tools.approval` and `bash.patterns` replaced)
- * before patching, so both whole keys are owned.
+ * before patching, so both whole keys are owned. It also owns
+ * `toolInterceptor`, which it writes only from the `omp.toolInterceptor`
+ * override and otherwise leaves out of the patch.
  */
 const OMP_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "yaml",
   invalidRootPolicy: "error",
   features: {
-    permissions: { kind: "replace-owned-keys", ownedKeys: ["tools", "bash"] },
+    permissions: {
+      kind: "replace-owned-keys",
+      ownedKeys: ["tools", "bash", "toolInterceptor"],
+    },
   },
 };
 
@@ -895,6 +913,37 @@ const PI_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
   invalidRootPolicy: "error",
   features: {
     permissions: { kind: "replace-owned-keys", ownedKeys: ["defaultTools"] },
+  },
+};
+
+/**
+ * Pi's global settings (`~/.pi/agent/settings.json`): the project declaration
+ * plus the `models` feature, which owns the startup default
+ * (`defaultProvider` / `defaultModel`). Models is global-only for Pi, because
+ * Pi reads custom providers from the agent directory's `models.json` only.
+ */
+const PI_AGENT_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
+  ...PI_SETTINGS_DECLARATION,
+  features: {
+    ...PI_SETTINGS_DECLARATION.features,
+    models: { kind: "replace-owned-keys", ownedKeys: ["defaultProvider", "defaultModel"] },
+  },
+};
+
+/**
+ * Pi's custom providers and models (`~/.pi/agent/models.json`). Pi strips
+ * comments before parsing it, so it is edited as JSONC and kept in place; an
+ * unparseable file is refused rather than replaced. Models owns `providers`
+ * outright (Pi requires the key, so it is written even when empty), and a
+ * file without a `$schema` pointer gets Pi's.
+ */
+const PI_MODELS_DECLARATION: SharedConfigFileDeclaration = {
+  format: "jsonc",
+  invalidRootPolicy: "error",
+  jsoncParseErrors: "error",
+  ensuredKeys: { $schema: PI_MODELS_SCHEMA_URL },
+  features: {
+    models: { kind: "replace-owned-keys", ownedKeys: ["providers"] },
   },
 };
 
@@ -956,6 +1005,9 @@ const OPENCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "jsonc",
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp", "tools"] },
+    // `provider` (OpenCode V1) and `providers` (OpenCode V2), plus the shared
+    // top-level default `model`.
+    models: { kind: "replace-owned-keys", ownedKeys: ["provider", "providers", "model"] },
     // `permission` (OpenCode V1) and `permissions` (OpenCode V2).
     permissions: { kind: "replace-owned-keys", ownedKeys: ["permission", "permissions"] },
     rules: { kind: "replace-owned-keys", ownedKeys: ["instructions"] },
@@ -1076,6 +1128,11 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       // so it is replaced rather than merged: a gate deleted there must not
       // survive in config.yaml.
       checks: { kind: "replace-owned-keys", ownedKeys: [TAKT_WORKFLOW_OVERRIDES_KEY] },
+      // `assistant.init_files` registers the generated policy facets for the
+      // interactive assistant. The writer rebuilds `assistant` from the
+      // existing file, so `assistant.formal_spec` and user-written entries
+      // outside the policies facet survive.
+      rules: { kind: "replace-owned-keys", ownedKeys: ["assistant"] },
       // provider_profiles.<provider>.default_permission_mode plus the takt
       // override's step/provider tables merge into user config at depth;
       // deep-merge preserves nested sibling keys by construction.
@@ -1101,8 +1158,12 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   "AppData/Roaming/Zed/settings.json": ZED_SETTINGS_DECLARATION,
   ".omp/config.yml": OMP_CONFIG_DECLARATION,
   ".omp/agent/config.yml": OMP_CONFIG_DECLARATION,
+  // The global file at the root of an agent directory relocated by
+  // `OMP_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`.
+  "config.yml": OMP_CONFIG_DECLARATION,
   ".pi/settings.json": PI_SETTINGS_DECLARATION,
-  ".pi/agent/settings.json": PI_SETTINGS_DECLARATION,
+  ".pi/agent/settings.json": PI_AGENT_SETTINGS_DECLARATION,
+  ".pi/agent/models.json": PI_MODELS_DECLARATION,
   ".theia/settings.json": THEIA_SETTINGS_DECLARATION,
   // Copilot CLI repository settings (`.github/copilot/settings.json`, CLI
   // v1.0.60+): a committed, hand-edited file that also carries `model`,
@@ -1123,14 +1184,20 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     features: {
       hooks: { kind: "replace-owned-keys", ownedKeys: ["disableAllHooks"] },
       mcp: { kind: "replace-owned-keys", ownedKeys: ["disabledMcpServers"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["deniedUrls"] },
+      // `disabledSkills` is patched only when the `copilotcli` override
+      // authors it, so a hand-maintained list otherwise survives.
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["deniedUrls", "disabledSkills"] },
     },
   },
   // Copilot CLI user settings (`~/.copilot/settings.json`): the same file the
   // CLI writes its own preferences into, so only the two URL lists, the
   // `defaultPermissionMode` startup mode (patched only when the `copilotcli`
   // override authors it), the `disableAllHooks` switch and
-  // `disabledMcpServers` are owned.
+  // `disabledMcpServers` are owned. Permissions also patches `sandbox`,
+  // `disabledSkills` and `subagents` only when the `copilotcli` override
+  // authors them; `sandbox` and `subagents` are rewritten as the file's own
+  // object with only the authored leaves merged in, so `/sandbox` edits and
+  // sibling keys survive.
   ".copilot/settings.json": {
     format: "json",
     invalidRootPolicy: "error",
@@ -1139,7 +1206,14 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       mcp: { kind: "replace-owned-keys", ownedKeys: ["disabledMcpServers"] },
       permissions: {
         kind: "replace-owned-keys",
-        ownedKeys: ["allowedUrls", "deniedUrls", "defaultPermissionMode"],
+        ownedKeys: [
+          "allowedUrls",
+          "deniedUrls",
+          "defaultPermissionMode",
+          "sandbox",
+          "disabledSkills",
+          "subagents",
+        ],
       },
     },
   },
@@ -1334,8 +1408,6 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // full by the writer and retracted with an explicit `undefined`.
   "crush.json": CRUSH_CONFIG_DECLARATION,
   ".config/crush/crush.json": CRUSH_CONFIG_DECLARATION,
-  "firebender.json": FIREBENDER_CONFIG_DECLARATION,
-  ".firebender/firebender.json": FIREBENDER_CONFIG_DECLARATION,
   // IBM Bob settings: the hooks feature owns `hooks` in both the project file
   // (`.bob/settings.json`) and the user file (`~/.bob/settings/settings.json`);
   // the permissions feature owns `approval` and `autoApprove` in the user file
@@ -1414,7 +1486,10 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // top-level `allow_shell` key of the per-project overlay, which they only
   // ever set to `false`, and global permissions own the `[auto_review]` table
   // of the user config, replaced only when the `codewhale.auto_review`
-  // override is set. An unparseable root is refused rather than replaced.
+  // override is set. In both scopes permissions also own the top-level
+  // `approval_policy` and `sandbox_mode` keys, set only when the matching
+  // `codewhale.*` override is. An unparseable root is refused rather than
+  // replaced.
   // jcode user config (`~/.jcode/config.toml`): hooks own the `[hooks]` table,
   // and the adapter re-spreads that table's settings and the command keys it
   // does not author. Every other jcode setting lives in the same file, so an
@@ -1445,7 +1520,28 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     invalidRootPolicy: "error",
     features: {
       hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["allow_shell", "auto_review"] },
+      permissions: {
+        kind: "replace-owned-keys",
+        ownedKeys: ["allow_shell", "approval_policy", "sandbox_mode", "auto_review"],
+      },
+    },
+  },
+  // Cursor IDE (Agents Window) allowlists, the same relative path in both
+  // scopes (`<workspace>/.cursor/permissions.json`, `~/.cursor/permissions.json`).
+  // Written only under the `cursor.ideAllowlists` opt-in. Permissions owns the
+  // two allowlists; `autoRun` (Auto-review steering) and any other key stay
+  // the user's. Cursor reads the file as JSONC, so comments are kept by editing
+  // in place, and an unparseable file fails closed rather than being replaced.
+  // https://docs.grok.com/build/agents-window/reference/permissions
+  ".cursor/permissions.json": {
+    format: "jsonc",
+    invalidRootPolicy: "error",
+    jsoncParseErrors: "error",
+    features: {
+      permissions: {
+        kind: "replace-owned-keys",
+        ownedKeys: ["terminalAllowlist", "mcpAllowlist"],
+      },
     },
   },
   // Letta Code settings: the project file (`.letta/settings.json`) and the
@@ -1486,6 +1582,17 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   ".qoder/settings.json": QODER_SETTINGS_DECLARATION,
   // Qoder CN user settings (`~/.qoder-cn/settings.json`), the same layout.
   ".qoder-cn/settings.json": QODER_SETTINGS_DECLARATION,
+  // Codebuff (Freebuff) user hooks (`~/.agents/hooks.json`): `hooks` is the
+  // only rulesync-owned key. Freebuff Desktop's Settings and the CLI's
+  // `/import` write hooks into the same file, so any other top-level key
+  // survives and an unparseable root is refused rather than replaced.
+  ".agents/hooks.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    },
+  },
   // TRAE hooks (`.trae/hooks.json`, project and user scope): `hooks` is the
   // only rulesync-owned key, so `version` and any other top-level key the IDE
   // writes survive, and an unparseable root is refused rather than replaced.
@@ -1530,13 +1637,18 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       permissions: { kind: "deep-merge" },
     },
   },
-  // Kiro agent config: `allowedTools`/`toolsSettings` are recomputed from the
-  // existing file (existing tools and settings folded in) before being applied.
+  // Kiro agent config: `allowedTools`/`toolsSettings` (and, for `kiro-cli` /
+  // `kiro-ide`, the V3 `permissions` block) are recomputed from the existing
+  // file (existing tools, settings and unmanaged rules folded in) before being
+  // applied.
   ".kiro/agents/default.json": {
     format: "json",
     features: {
       hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["allowedTools", "toolsSettings"] },
+      permissions: {
+        kind: "replace-owned-keys",
+        ownedKeys: ["allowedTools", "toolsSettings", "permissions"],
+      },
     },
   },
   ".amp/settings.json": AMP_SETTINGS_DECLARATION,
@@ -1603,16 +1715,18 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   },
   // Grok Build CLI config: mcp owns `mcp_servers` and the global-only
   // `disabled_mcp_tools`; permissions owns the
-  // fine-grained `permission` allow/ask/deny arrays and the coarse `ui`
-  // fallback. Both are recomputed from the existing file (unmanaged entries
+  // fine-grained `permission` allow/ask/deny arrays, the coarse `ui`
+  // fallback and the global-only `toolset` domain lists. They are recomputed from the existing file (unmanaged entries
   // preserved) before being applied.
-  [GROKCLI_CONFIG_SHARED_FILE_KEY]: {
+  [GROKBUILD_CONFIG_SHARED_FILE_KEY]: {
     format: "toml",
     features: {
       // `disabled_mcp_tools` is recomputed per server: entries for servers
       // Rulesync does not declare (e.g. written by Grok's `/mcps` UI) survive.
       mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp_servers", "disabled_mcp_tools"] },
-      permissions: { kind: "replace-owned-keys", ownedKeys: ["permission", "ui"] },
+      // `ui` and `toolset` are recomputed from the existing file, so only
+      // `[ui] permission_mode` and the `[toolset]` domain lists change.
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["permission", "ui", "toolset"] },
     },
   },
   // Mistral Vibe config: mcp
@@ -1637,6 +1751,9 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   },
   [KIMI_CODE_CONFIG_SHARED_FILE_KEY]: KIMI_CODE_CONFIG_DECLARATION,
   [KIMI_CODE_HOME_CONFIG_SHARED_FILE_KEY]: KIMI_CODE_CONFIG_DECLARATION,
+  [KIMI_CODE_LOCAL_CONFIG_SHARED_FILE_KEY]: KIMI_CODE_LOCAL_CONFIG_DECLARATION,
+  "kimi.plugin.json": KIMI_CODE_PLUGIN_MANIFEST_DECLARATION,
+  ".kimi-plugin/plugin.json": KIMI_CODE_PLUGIN_MANIFEST_DECLARATION,
   [REASONIX_PROJECT_CONFIG_SHARED_FILE_KEY]: REASONIX_CONFIG_DECLARATION,
   [REASONIX_GLOBAL_CONFIG_SHARED_FILE_KEY]: REASONIX_CONFIG_DECLARATION,
   [DEEPCODE_PROJECT_CONFIG_SHARED_FILE_KEY]: DEEPCODE_CONFIG_DECLARATION,
@@ -1908,17 +2025,24 @@ export function applySharedConfigPatch({
 
 type SharedConfigKeyOperation = {
   action: "write" | "delete";
+  /** The top-level key the operation falls under: `keyPath[0]`. */
   key: string;
+  /**
+   * The key the operation adds, changes or removes, as segments from the
+   * document root: `[key]` for a whole top-level key, longer for a key Rulesync
+   * merges into below the top level.
+   */
+  keyPath: string[];
 };
 
 /**
  * The top-level keys a feature owns outright in a declared shared file: every
  * `replace-owned-keys` key and every `deep-merge` `replaceKeys` entry. A
  * `deep-merge` or `custom` policy otherwise shares its keys with the user at
- * entry depth, so those keys are not listed.
+ * entry depth, so those keys are compared below the top level instead.
  */
-function whollyOwnedKeys(declaration: SharedConfigFileDeclaration): string[] {
-  return uniq(
+function whollyOwnedKeys(declaration: SharedConfigFileDeclaration): Set<string> {
+  return new Set(
     Object.values(declaration.features).flatMap((policy) => {
       if (policy.kind === "replace-owned-keys") return policy.ownedKeys;
       if (policy.kind === "deep-merge") return policy.replaceKeys ?? [];
@@ -1928,12 +2052,79 @@ function whollyOwnedKeys(declaration: SharedConfigFileDeclaration): string[] {
 }
 
 /**
- * What a write of a gateway-managed shared file does to the top-level keys
- * Rulesync owns outright there (see {@link whollyOwnedKeys}), sorted by key:
- * `write` for a key the new content adds or changes, `delete` for one it
- * removes. Returns an empty list for an undeclared file, and for content
- * either side of which cannot be read as a document — the file-level write
- * still describes that case.
+ * Compare one value of the document before and after a write. Two plain
+ * objects are compared key by key, sorted, so the change is reported at the
+ * deepest key it touches; anything else (arrays, scalars, or a value that
+ * changed type) is compared whole.
+ */
+function diffSharedConfigValue({
+  keyPath,
+  before,
+  after,
+  operations,
+  whole = false,
+}: {
+  keyPath: string[];
+  before: { present: boolean; value: unknown };
+  after: { present: boolean; value: unknown };
+  operations: SharedConfigKeyOperation[];
+  /** Compare the value whole even when both sides are objects. */
+  whole?: boolean;
+}): void {
+  const key = keyPath[0] ?? "";
+  if (!after.present) {
+    if (before.present) operations.push({ action: "delete", key, keyPath });
+    return;
+  }
+  if (!before.present) {
+    operations.push({ action: "write", key, keyPath });
+    return;
+  }
+  if (!whole && isPlainObject(before.value) && isPlainObject(after.value)) {
+    diffSharedConfigObject({ keyPath, before: before.value, after: after.value, operations });
+    return;
+  }
+  if (!isDeepStrictEqual(before.value, after.value)) {
+    operations.push({ action: "write", key, keyPath });
+  }
+}
+
+function diffSharedConfigObject({
+  keyPath,
+  before,
+  after,
+  operations,
+  wholeKeys,
+}: {
+  keyPath: string[];
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  operations: SharedConfigKeyOperation[];
+  /** Keys of this object compared whole even when both sides are objects. */
+  wholeKeys?: ReadonlySet<string>;
+}): void {
+  for (const key of uniq([...Object.keys(before), ...Object.keys(after)]).toSorted()) {
+    diffSharedConfigValue({
+      keyPath: [...keyPath, key],
+      before: { present: Object.hasOwn(before, key), value: before[key] },
+      after: { present: Object.hasOwn(after, key), value: after[key] },
+      operations,
+      whole: wholeKeys?.has(key) ?? false,
+    });
+  }
+}
+
+/**
+ * What a write of a gateway-managed shared file does to its keys, sorted by
+ * key path: `write` for a key the new content adds or changes, `delete` for
+ * one it removes. A top-level key Rulesync owns outright there (see
+ * {@link whollyOwnedKeys}) is reported whole. Every other key is one the
+ * write merges into, leaving the user's entries as they are, so whatever
+ * differs there is Rulesync's change, and it is reported at the deepest key it
+ * touches: a removed `permissions.deny` of `.claude/settings.json` is a
+ * `delete` of `["permissions", "deny"]`. Returns an empty list for an
+ * undeclared file, and for content either side of which cannot be read as a
+ * document — the file-level write still describes that case.
  */
 export function diffSharedConfigOwnedKeys({
   fileKey,
@@ -1959,15 +2150,13 @@ export function diffSharedConfigOwnedKeys({
   }
 
   const operations: SharedConfigKeyOperation[] = [];
-  for (const key of whollyOwnedKeys(declaration).toSorted()) {
-    const inBefore = Object.hasOwn(before, key);
-    const inAfter = Object.hasOwn(after, key);
-    if (inAfter && (!inBefore || !isDeepStrictEqual(before[key], after[key]))) {
-      operations.push({ action: "write", key });
-    } else if (inBefore && !inAfter) {
-      operations.push({ action: "delete", key });
-    }
-  }
+  diffSharedConfigObject({
+    keyPath: [],
+    before,
+    after,
+    operations,
+    wholeKeys: whollyOwnedKeys(declaration),
+  });
   return operations;
 }
 

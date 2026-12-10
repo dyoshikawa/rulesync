@@ -1,0 +1,449 @@
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { createMockLogger } from "../../test-utils/mock-logger.js";
+import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import { writeFileContent } from "../../utils/file.js";
+import {
+  OpencodeModels,
+  toOpencodeDefault,
+  toOpencodeV2Package,
+  toOpencodeV2Providers,
+} from "./opencode-models.js";
+
+describe("OpenCode V2 mapping", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("maps providers to the native V2 shape with env names, never a key", () => {
+    const out = toOpencodeV2Providers(MODELS_SOURCE.providers);
+    expect(out).toEqual({
+      local: {
+        name: "Local models",
+        env: ["LOCAL_MODELS_KEY"],
+        package: "aisdk:@ai-sdk/openai-compatible",
+        settings: { baseURL: "http://127.0.0.1:5678/v1" },
+        models: {
+          "qwen3-coder": {
+            modelID: "ollama/qwen3-coder:30b",
+            name: "Qwen3 Coder 30B",
+            capabilities: {
+              tools: true,
+              input: ["text"],
+              output: ["text"],
+              reasoning: { supported: false },
+            },
+            limit: { context: 131072, output: 16384 },
+          },
+        },
+      },
+    });
+  });
+
+  it("prefixes every AI SDK package but not OpenCode native or local packages", () => {
+    expect(toOpencodeV2Package("@ai-sdk/openai")).toBe("aisdk:@ai-sdk/openai");
+    expect(toOpencodeV2Package("@openrouter/ai-sdk-provider")).toBe(
+      "aisdk:@openrouter/ai-sdk-provider",
+    );
+    expect(toOpencodeV2Package("aisdk:@ai-sdk/openai")).toBe("aisdk:@ai-sdk/openai");
+    expect(toOpencodeV2Package("@opencode/ai/providers/openai")).toBe(
+      "@opencode/ai/providers/openai",
+    );
+    expect(toOpencodeV2Package("file:///opt/provider")).toBe("file:///opt/provider");
+    expect(toOpencodeV2Package(undefined)).toBeUndefined();
+  });
+
+  it("maps models.dev cost to V2's cost with cache.read / cache.write", () => {
+    const out = toOpencodeV2Providers({
+      p: {
+        models: {
+          m: { id: "m", cost: { input: 1, output: 2, cache_read: 0.1, cache_write: 1.5 } },
+        },
+      },
+    });
+    expect(out.p?.models?.m?.cost).toEqual({
+      input: 1,
+      output: 2,
+      cache: { read: 0.1, write: 1.5 },
+    });
+  });
+
+  it("omits modelID when the model id matches its key", () => {
+    const out = toOpencodeV2Providers({ p: { models: { m: { id: "m" } } } });
+    expect(out.p?.models).toEqual({ m: {} });
+  });
+
+  it("joins the default as <provider>/<model>", () => {
+    expect(toOpencodeDefault(MODELS_SOURCE.default)).toBe("local/qwen3-coder");
+    expect(toOpencodeDefault(undefined)).toBeUndefined();
+  });
+
+  it("patches only providers/model and keeps every other key", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({ mcp: { a: {} }, provider: { legacy: {} }, model: "old/x" }),
+    );
+    const toolModels = await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      logger: createMockLogger(),
+    });
+    expect(toolModels.getRelativeFilePath()).toBe("opencode.json");
+    const written = JSON.parse(toolModels.getFileContent());
+    expect(written.mcp).toEqual({ a: {} });
+    // A V1 map left behind would mix with the generated V2 entries.
+    expect(written.provider).toBeUndefined();
+    expect(written.model).toBe("local/qwen3-coder");
+    expect(written.providers.local.env).toEqual(["LOCAL_MODELS_KEY"]);
+    expect(JSON.stringify(written)).not.toContain("apiKey");
+  });
+
+  it("retracts the default model and empty providers when the source declares none", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.jsonc"),
+      JSON.stringify({ theme: "dark", providers: { old: {} }, model: "old/x" }),
+    );
+    const toolModels = await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, { providers: {} }),
+      logger: createMockLogger(),
+    });
+    expect(toolModels.getRelativeFilePath()).toBe("opencode.jsonc");
+    expect(JSON.parse(toolModels.getFileContent())).toEqual({ theme: "dark" });
+  });
+
+  it("writes the global config under ~/.config/opencode", () => {
+    expect(OpencodeModels.getSettablePaths({ global: true })).toEqual({
+      relativeDirPath: join(".config", "opencode"),
+      relativeFilePath: "opencode.json",
+    });
+    expect(OpencodeModels.getSettablePaths()).toEqual({
+      relativeDirPath: ".",
+      relativeFilePath: "opencode.json",
+    });
+  });
+
+  it("is never deletable", () => {
+    expect(
+      OpencodeModels.forDeletion({
+        outputRoot: testDir,
+        relativeDirPath: ".",
+        relativeFilePath: "opencode.json",
+      }).isDeletable(),
+    ).toBe(false);
+  });
+
+  it("round-trips V2 and V1 provider maps back into the canonical source", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.jsonc"),
+      JSON.stringify({
+        providers: {
+          local: {
+            name: "Local models",
+            env: ["LOCAL_MODELS_KEY"],
+            package: "aisdk:@ai-sdk/openai-compatible",
+            settings: { baseURL: "http://127.0.0.1:5678/v1" },
+            models: {
+              "qwen3-coder": {
+                modelID: "ollama/qwen3-coder:30b",
+                capabilities: { tools: true, input: ["text"], reasoning: { supported: true } },
+                limit: { context: 131072, output: 16384 },
+              },
+            },
+          },
+        },
+        provider: {
+          legacy: {
+            npm: "@ai-sdk/openai",
+            options: { baseURL: "https://legacy.example/v1", apiKey: "{env:LEGACY_KEY}" },
+            models: { m: { tool_call: false } },
+          },
+          literal: { options: { apiKey: "sk-literal-secret" } },
+        },
+        model: "local/qwen3-coder#high",
+      }),
+    );
+    const toolModels = await OpencodeModels.fromFile({ outputRoot: testDir });
+    expect(toolModels.hasModelsContent()).toBe(true);
+    const json = toolModels.toRulesyncModels().getJson();
+    expect(json.providers.local).toEqual({
+      name: "Local models",
+      api: "http://127.0.0.1:5678/v1",
+      env: ["LOCAL_MODELS_KEY"],
+      npm: "@ai-sdk/openai-compatible",
+      models: {
+        "qwen3-coder": {
+          id: "ollama/qwen3-coder:30b",
+          limit: { context: 131072, output: 16384 },
+          tool_call: true,
+          reasoning: true,
+          modalities: { input: ["text"] },
+        },
+      },
+    });
+    expect(json.providers.legacy).toEqual({
+      api: "https://legacy.example/v1",
+      env: ["LEGACY_KEY"],
+      npm: "@ai-sdk/openai",
+      models: { m: { id: "m", tool_call: false } },
+    });
+    // A literal key is never carried into the source file.
+    expect(json.providers.literal).toEqual({});
+    expect(JSON.stringify(json)).not.toContain("sk-literal-secret");
+    expect(json.default).toEqual({ provider: "local", model: "qwen3-coder" });
+  });
+
+  it("reads V2's object-form default model and settings.apiKey reference", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: {
+          acme: {
+            package: "@acme/opencode-provider",
+            settings: { baseURL: "https://acme.example/v1", apiKey: "{env:ACME_KEY}" },
+          },
+          native: { package: "@opencode/ai/providers/openai-compatible", env: ["bad-name", "OK"] },
+        },
+        model: { providerID: "acme", model: "coder", variant: "high" },
+      }),
+    );
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.default).toEqual({ provider: "acme", model: "coder" });
+    // A bare OpenCode provider package has no models.dev `npm` equivalent.
+    expect(json.providers.acme).toEqual({ api: "https://acme.example/v1", env: ["ACME_KEY"] });
+    expect(json.providers.native).toEqual({
+      env: ["OK"],
+      npm: "@opencode/ai/providers/openai-compatible",
+    });
+  });
+
+  it("warns when a .opencode overlay overrides a generated provider or the default", async () => {
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ providers: { local: {} }, model: "other/m" }),
+    );
+    const logger = createMockLogger();
+    await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      logger,
+    });
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings.some((message) => message.includes('"providers" > "local"'))).toBe(true);
+    expect(warnings.some((message) => message.includes('"model"'))).toBe(true);
+  });
+
+  it("skips a partial cost and maps temperature to capabilities", () => {
+    const out = toOpencodeV2Providers({
+      p: {
+        models: {
+          m: { id: "m", temperature: false, cost: { cache_read: 0.1 }, limit: { context: 1000 } },
+        },
+      },
+    });
+    expect(out.p?.models?.m).toEqual({
+      capabilities: { temperature: false },
+      limit: { context: 1000 },
+    });
+  });
+
+  it("imports the base price of a tiered V2 cost and capabilities.temperature", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: {
+          p: {
+            models: {
+              m: {
+                capabilities: { temperature: true },
+                cost: [
+                  { input: 1, output: 2 },
+                  { tier: { type: "context", size: 200000 }, input: 3, output: 4 },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    );
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.providers.p?.models?.m).toEqual({
+      id: "m",
+      temperature: true,
+      cost: { input: 1, output: 2 },
+    });
+  });
+
+  it("warns when a .opencode overlay sets the retracted V1 provider map", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({ provider: { legacy: {} } }),
+    );
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ provider: { legacy: {} } }),
+    );
+    const logger = createMockLogger();
+    await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      logger,
+    });
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings.some((message) => message.includes('"provider"'))).toBe(true);
+  });
+
+  it("warns when a .opencode overlay sets a retracted default", async () => {
+    await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ model: "old/m" }));
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ model: "other/m" }),
+    );
+    const logger = createMockLogger();
+    await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, { providers: {} }),
+      logger,
+    });
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings.some((message) => message.includes('"model"'))).toBe(true);
+  });
+
+  it("drops imported values outside the models.dev formats", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: {
+          p: {
+            models: {
+              m: {
+                releaseDate: "January 2025",
+                capabilities: { input: ["text", "custom"] },
+                limit: { context: 1000.5, output: 100 },
+              },
+            },
+          },
+        },
+      }),
+    );
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.providers.p?.models?.m).toEqual({
+      id: "m",
+      limit: { output: 100 },
+      modalities: { input: ["text"] },
+    });
+  });
+
+  it("does not warn about an overlay default when there was nothing to retract", async () => {
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ model: "other/m" }),
+    );
+    const logger = createMockLogger();
+    await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, { providers: {} }),
+      logger,
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("drops an object-form default and limits that the source schema would reject", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: { p: { models: { m: { limit: { context: 1e20, output: 10 } } } } },
+        model: { providerID: "p", model: "m#x" },
+      }),
+    );
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.default).toBeUndefined();
+    expect(json.providers.p?.models?.m).toEqual({ id: "m", limit: { output: 10 } });
+  });
+
+  it("drops an object-form default whose providerID contains a slash", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({ providers: { p: {} }, model: { providerID: "a/b", model: "m" } }),
+    );
+    const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.default).toBeUndefined();
+  });
+
+  it("does not warn about an overlay V1 provider map when the root had none", async () => {
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ provider: { legacy: {} } }),
+    );
+    const logger = createMockLogger();
+    await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      logger,
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      model: "openrouter/anthropic/claude",
+      expected: { provider: "openrouter", model: "anthropic/claude" },
+    },
+    { model: "p/", expected: undefined },
+    { model: "/m", expected: undefined },
+  ])("reads the string default $model", async ({ model, expected }) => {
+    await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ model }));
+    const toolModels = await OpencodeModels.fromFile({ outputRoot: testDir });
+    expect(toolModels.toRulesyncModels().getJson().default).toEqual(expected);
+  });
+
+  it("detects a retracted default in a root opencode.jsonc with comments", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.jsonc"),
+      '{\n  // the old default\n  "model": "old/m",\n}\n',
+    );
+    await writeFileContent(
+      join(testDir, ".opencode", "opencode.json"),
+      JSON.stringify({ model: "other/m" }),
+    );
+    const logger = createMockLogger();
+    const toolModels = await OpencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, { providers: {} }),
+      logger,
+    });
+    // Comments are kept, so the result is checked as text.
+    expect(toolModels.getFileContent()).toContain("// the old default");
+    expect(toolModels.getFileContent()).not.toContain("old/m");
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(warnings.some((message) => message.includes('"model"'))).toBe(true);
+  });
+
+  it("reports no models content for an unrelated config", async () => {
+    await writeFileContent(join(testDir, "opencode.json"), JSON.stringify({ theme: "dark" }));
+    const toolModels = await OpencodeModels.fromFile({ outputRoot: testDir });
+    expect(toolModels.hasModelsContent()).toBe(false);
+  });
+});

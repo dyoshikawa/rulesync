@@ -28,6 +28,7 @@ import { PiRule } from "./pi-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
 import { RulesProcessor } from "./rules-processor.js";
 import { RulesyncRule } from "./rulesync-rule.js";
+import { TaktAssistantInitFiles } from "./takt-assistant-init-files.js";
 import { type RulesProcessorToolTarget } from "./tool-rule-factories.js";
 import { WarpRule } from "./warp-rule.js";
 
@@ -444,6 +445,45 @@ describe("RulesProcessor", () => {
       // which is the committed one.
       const rootRule = result.find((rule) => rule.getRelativeFilePath() === "CRUSH.md");
       expect(rootRule?.getFileContent()).not.toContain("Personal overrides");
+    });
+
+    describe("getAppendedLocalRootBody", () => {
+      const rules = ({ withLocalRoot }: { withLocalRoot: boolean }) => [
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "root.md",
+          frontmatter: { targets: ["*"], root: true },
+          body: "Shared team instructions",
+        }),
+        ...(withLocalRoot
+          ? [
+              new RulesyncRule({
+                outputRoot: testDir,
+                relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+                relativeFilePath: "local.md",
+                frontmatter: { targets: ["*"], localRoot: true },
+                body: "Personal overrides",
+              }),
+            ]
+          : []),
+      ];
+
+      it("should return the localRoot body appended to the root file", async () => {
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "pi" });
+        await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: true }));
+        expect(processor.getAppendedLocalRootBody()).toBe("Personal overrides");
+
+        // Reset on the next conversion.
+        await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: false }));
+        expect(processor.getAppendedLocalRootBody()).toBeUndefined();
+      });
+
+      it("should return undefined when the localRoot body goes to its own local file", async () => {
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "crush" });
+        await processor.convertRulesyncFilesToToolFiles(rules({ withLocalRoot: true }));
+        expect(processor.getAppendedLocalRootBody()).toBeUndefined();
+      });
     });
 
     it("should emit a localRoot rule to REASONIX.local.md for reasonix", async () => {
@@ -1282,6 +1322,37 @@ describe("RulesProcessor", () => {
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("broken.md"));
       },
     );
+
+    it("should import trae global rules down to three subfolder levels and skip unreadable ones", async () => {
+      const rulesDir = join(testDir, ".trae", "user_rules");
+      await writeFileContent(join(rulesDir, "rule-1.md"), "---\nalwaysApply: true\n---\n\n# One");
+      await writeFileContent(
+        join(rulesDir, "a", "b", "c", "deep.md"),
+        "---\nalwaysApply: true\n---\n\n# Deep",
+      );
+      await writeFileContent(
+        join(rulesDir, "a", "b", "c", "d", "too-deep.md"),
+        "---\nalwaysApply: true\n---\n\n# Too deep",
+      );
+      await writeFileContent(
+        join(rulesDir, "broken.md"),
+        "---\nalwaysApply: yes please\n---\n\n# Broken",
+      );
+
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "trae",
+        global: true,
+      });
+
+      const paths = (await processor.loadToolFiles()).map((file) => file.getRelativeFilePath());
+      expect(paths.toSorted()).toEqual([join("a", "b", "c", "deep.md"), "rule-1.md"]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("broken.md"));
+
+      // The directory also holds rules created in Trae's settings UI, so none is swept.
+      expect(await processor.loadToolFiles({ forDeletion: true })).toEqual([]);
+    });
 
     it.each(["antigravity-cli", "antigravity-ide"] as const)(
       "should omit the rule reference section from the %s global root",
@@ -3061,17 +3132,17 @@ Content that would fail parsing`;
         "crush",
         "deepagents",
         "factorydroid",
-        "firebender",
         "jcode",
         "goose",
         "gitlabduo",
-        "grokcli",
+        "grokbuild",
         "junie",
         "kilo",
         "kimi-code",
         "kiro",
         "kiro-cli",
         "kiro-ide",
+        "maki",
         "mimocode",
         "gajaecode",
         "omp",
@@ -3089,6 +3160,7 @@ Content that would fail parsing`;
         "zoocode",
         "tabnine",
         "takt",
+        "trae",
         "vibe",
         "warp",
         "xum",
@@ -3144,7 +3216,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("kilo");
       expect(globalTargets).toContain("kimi-code");
       expect(globalTargets).toContain("goose");
-      expect(globalTargets).toContain("grokcli");
+      expect(globalTargets).toContain("grokbuild");
       expect(globalTargets).toContain("gitlabduo");
       expect(globalTargets).toContain("mimocode");
       expect(globalTargets).toContain("opencode");
@@ -3172,12 +3244,13 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("jcode");
       expect(globalTargets).toContain("gajaecode");
       expect(globalTargets).toContain("deepcode");
-      expect(globalTargets.length).toBe(57);
+      expect(globalTargets).toContain("maki");
+      expect(globalTargets).toContain("trae");
+      expect(globalTargets.length).toBe(58);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
       expect(globalTargets).not.toContain("hermesagent");
-      expect(globalTargets).not.toContain("trae");
     });
   });
 
@@ -3637,6 +3710,37 @@ globs: ["packages/api/**/*"]
       }
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("; the last one wins wherever they collide."),
+      );
+    });
+
+    it("should register Takt policy facets in assistant.init_files of the project config", async () => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "takt",
+      });
+      const rulesyncRules = [
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "style.md",
+          frontmatter: { targets: ["takt"] },
+          body: "# Style",
+        }),
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "report.md",
+          frontmatter: { targets: ["takt"], takt: { facet: "output-contracts" } },
+          body: "# Report",
+        }),
+      ];
+
+      const result = await processor.convertRulesyncFilesToToolFiles(rulesyncRules);
+
+      const config = result.find((file) => file instanceof TaktAssistantInitFiles);
+      expect(config?.getFileContent()).toBe(
+        "assistant:\n  init_files:\n    - .takt/facets/policies/style.md\n",
       );
     });
 
@@ -6518,9 +6622,10 @@ targets: ["factorydroid"]
         "jcode",
         "goose",
         "gitlabduo",
-        // `grokcli` left this list when it gained `.grok/rules/`.
+        // `grokbuild` left this list when it gained `.grok/rules/`.
         "junie",
         "kimi-code",
+        "maki",
         "openclaw",
         "pi",
         "pool",

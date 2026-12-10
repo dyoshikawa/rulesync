@@ -28,6 +28,7 @@ import { CommandcodeMcp } from "./commandcode-mcp.js";
 import { ContinueMcp } from "./continue-mcp.js";
 import { CopilotMcp } from "./copilot-mcp.js";
 import { CopilotcliMcp } from "./copilotcli-mcp.js";
+import { CopilotcliPluginMcp } from "./copilotcli-plugin-mcp.js";
 import { CortexcodeMcp } from "./cortexcode-mcp.js";
 import { CrushMcp } from "./crush-mcp.js";
 import { CursorMcp } from "./cursor-mcp.js";
@@ -37,17 +38,19 @@ import { DevinMcp } from "./devin-mcp.js";
 import { DevinPluginMcp } from "./devin-plugin-mcp.js";
 import { DshMcp } from "./dsh-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
-import { FirebenderMcp } from "./firebender-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
+import { GitlabduoPluginMcp } from "./gitlabduo-plugin-mcp.js";
 import { GooseMcp } from "./goose-mcp.js";
-import { GrokcliMcp } from "./grokcli-mcp.js";
+import { GrokbuildMcp } from "./grokbuild-mcp.js";
 import { HermesagentMcp } from "./hermesagent-mcp.js";
 import { JcodeMcp } from "./jcode-mcp.js";
 import { JunieMcp } from "./junie-mcp.js";
 import { KiloMcp } from "./kilo-mcp.js";
 import { KimiCodeMcp } from "./kimi-code-mcp.js";
+import { KimiCodePluginMcp } from "./kimi-code-plugin-mcp.js";
 import { KiroMcp } from "./kiro-mcp.js";
+import { MakiMcp } from "./maki-mcp.js";
 import { MimocodeMcp } from "./mimocode-mcp.js";
 import { MusecodeMcp } from "./musecode-mcp.js";
 import { OmpMcp } from "./omp-mcp.js";
@@ -125,8 +128,11 @@ type ToolMcpFactory = {
     supportsProject: boolean;
     /** Whether the tool supports global (user-level) MCP configuration */
     supportsGlobal: boolean;
-    /** Whether the tool supports enabledTools per MCP server */
-    supportsEnabledTools: boolean;
+    /**
+     * Whether the tool supports enabledTools per MCP server. A per-scope object
+     * covers a target whose project and global files differ in format.
+     */
+    supportsEnabledTools: boolean | { project: boolean; global: boolean };
     /** Whether the tool supports disabledTools per MCP server */
     supportsDisabledTools: boolean;
   };
@@ -396,8 +402,12 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       class: CopilotMcp,
       meta: {
         supportsProject: true,
-        supportsGlobal: false,
-        supportsEnabledTools: false,
+        // `~/.copilot/mcp-config.json`, shared with `copilotcli`.
+        supportsGlobal: true,
+        // The global portable file reads it as the `tools` allowlist (the same
+        // writer as `copilotcli`); the project `.vscode/mcp.json` documents no
+        // per-server tool filter.
+        supportsEnabledTools: { project: false, global: true },
         supportsDisabledTools: false,
       },
     },
@@ -412,6 +422,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // Emitted as the documented per-server `tools` allowlist. There is no
         // `disabledTools` counterpart upstream.
         supportsEnabledTools: true,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // A Copilot CLI Agent Plugins bundle declares its servers in `mcp.json`
+      // at the plugin root, which has no tool filters.
+      // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: false,
         supportsDisabledTools: false,
       },
     },
@@ -512,22 +537,6 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
-    "firebender",
-    {
-      // Firebender reads the `mcpServers` key of the project-root
-      // `firebender.json` and of `~/.firebender/firebender.json`. Per-server
-      // tool filters are not part of the documented entry shape.
-      // https://docs.firebender.com/api-reference/syntax
-      class: FirebenderMcp,
-      meta: {
-        supportsProject: true,
-        supportsGlobal: true,
-        supportsEnabledTools: false,
-        supportsDisabledTools: false,
-      },
-    },
-  ],
-  [
     "goose",
     {
       // Goose reads MCP servers as "extensions" from the global user config
@@ -562,16 +571,31 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
-    "grokcli",
+    "gitlabduo-plugin",
+    {
+      // A GitLab Duo CLI plugin declares its servers in an Agent Plugins
+      // `mcp.json` at the plugin root, which has no tool filters.
+      // https://docs.gitlab.com/user/gitlab_duo_cli/customize/#create-a-plugin
+      class: GitlabduoPluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "grokbuild",
     {
       // Grok Build stores MCP servers in `.grok/config.toml` (project) and
       // `~/.grok/config.toml` (global) as `[mcp_servers.<name>]` tables.
       // `disabledTools` maps onto the user-config-only top-level
-      // `[disabled_mcp_tools]` table, so `GrokcliMcp` writes it in global
+      // `[disabled_mcp_tools]` table, so `GrokbuildMcp` writes it in global
       // mode and warns and drops it in project mode. There is no per-server
       // tool allowlist, so `enabledTools` stays unsupported.
       // https://docs.x.ai/build/overview
-      class: GrokcliMcp,
+      class: GrokbuildMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
@@ -706,6 +730,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     "junie",
     {
       class: JunieMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "maki",
+    {
+      // `[mcp.<name>]` tables of `.maki/mcp.toml` (project) and
+      // `~/.config/maki/mcp.toml` (user). There is no per-server tool allow or
+      // deny list in this file (tool rules live in permissions.toml).
+      // https://maki.sh/docs/mcp/
+      class: MakiMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,
@@ -1134,6 +1174,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
+    "kimi-code-plugin",
+    {
+      // A Kimi Code plugin declares its servers inline under `mcpServers` in
+      // its manifest (`kimi.plugin.json`), with the same server schema as
+      // `.kimi-code/mcp.json`.
+      // https://moonshotai.github.io/kimi-code/en/customization/plugins.html#mcp-servers-in-plugins
+      class: KimiCodePluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: true,
+        supportsDisabledTools: true,
+      },
+    },
+  ],
+  [
     "zcode",
     {
       class: ZcodeMcp,
@@ -1277,6 +1333,10 @@ export class McpProcessor extends FeatureProcessor {
   private readonly toolTarget: McpProcessorToolTarget;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }
@@ -1408,7 +1468,14 @@ export class McpProcessor extends FeatureProcessor {
     });
     // Strip MCP server fields unsupported by the target tool
     const fieldsToStrip: string[] = [];
-    if (!factory.meta.supportsEnabledTools) fieldsToStrip.push("enabledTools");
+    const { supportsEnabledTools } = factory.meta;
+    const enabledToolsSupported =
+      typeof supportsEnabledTools === "boolean"
+        ? supportsEnabledTools
+        : this.global
+          ? supportsEnabledTools.global
+          : supportsEnabledTools.project;
+    if (!enabledToolsSupported) fieldsToStrip.push("enabledTools");
     if (!factory.meta.supportsDisabledTools) fieldsToStrip.push("disabledTools");
     warnStrippedMcpServerFields({
       mcpServers: targetedRulesyncMcp.getJson().mcpServers,

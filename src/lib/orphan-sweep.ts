@@ -8,11 +8,18 @@ import type { Logger } from "../utils/logger.js";
 export type DeletedPath = { path: string; kind: "file" | "directory" };
 
 /**
- * A top-level key a write of a shared config file adds, changes or removes,
- * among the keys Rulesync owns outright there; `path` is relative to the
- * output root like {@link DeletedPath.path}.
+ * A key a write of a shared config file adds, changes or removes: a top-level
+ * key Rulesync owns outright there, or a key below the top level of one it
+ * merges into. `keyPath` names it as segments from the document root, and
+ * `key` is its first segment; `path` is relative to the output root like
+ * {@link DeletedPath.path}.
  */
-export type KeyOperation = { action: "write" | "delete"; path: string; key: string };
+export type KeyOperation = {
+  action: "write" | "delete";
+  path: string;
+  key: string;
+  keyPath: readonly string[];
+};
 
 /**
  * What a deferred sweep wrote rather than deleted (or would, under
@@ -143,8 +150,15 @@ export type OrphanSweepPlan = {
    */
   recordKeyOperations(operations: readonly KeyOperation[]): void;
   /**
+   * Record files a write removed instead of writing (or, under
+   * `--dry-run`/`--check`, would remove), attributed to the feature of the
+   * {@link forFeature} view they were recorded through and reported through
+   * {@link getDeletedPathsByFeature} beside the sweeps' deletions.
+   */
+  recordDeletedPaths(deleted: readonly DeletedPath[]): void;
+  /**
    * The recorded key operations, keyed by feature and sorted within each by
-   * path and then key, so two previews of the same tree list them identically.
+   * path and then key path, so two previews of the same tree list them identically.
    */
   getKeyOperationsByFeature(): ReadonlyMap<string, readonly KeyOperation[]>;
 };
@@ -156,6 +170,22 @@ type DeferredSweep = {
   feature?: string;
 };
 
+/**
+ * Order key operations by path, then key path segment by segment, a key
+ * before the keys below it, so two previews of the same tree list them
+ * identically.
+ */
+function compareKeyOperations(a: KeyOperation, b: KeyOperation): number {
+  const left = [a.path, ...a.keyPath];
+  const right = [b.path, ...b.keyPath];
+  for (let index = 0; index < Math.min(left.length, right.length); index++) {
+    const l = left[index]!;
+    const r = right[index]!;
+    if (l !== r) return l < r ? -1 : 1;
+  }
+  return left.length - right.length;
+}
+
 export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): OrphanSweepPlan {
   const generatedPaths = new Set<string>();
   const generatedTrees = new Set<string>();
@@ -163,6 +193,12 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
   const deletedPathsByFeature = new Map<string, DeletedPath[]>();
   const sweepWrittenPathsByFeature = new Map<string, string[]>();
   const keyOperationsByFeature = new Map<string, KeyOperation[]>();
+  const addDeletedPaths = (feature: string, deleted: readonly DeletedPath[]): void => {
+    if (deleted.length === 0) return;
+    const existing = deletedPathsByFeature.get(feature) ?? [];
+    existing.push(...deleted);
+    deletedPathsByFeature.set(feature, existing);
+  };
   const addKeyOperations = (feature: string, operations: readonly KeyOperation[]): void => {
     if (operations.length === 0) return;
     const existing = keyOperationsByFeature.get(feature) ?? [];
@@ -285,12 +321,7 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
       for (const { sweep, reportDeleted, reportWritten, feature } of deferredSweeps) {
         if (await sweep()) hasDiff = true;
         if (feature === undefined) continue;
-        const deleted = reportDeleted?.() ?? [];
-        if (deleted.length > 0) {
-          const existing = deletedPathsByFeature.get(feature) ?? [];
-          existing.push(...deleted);
-          deletedPathsByFeature.set(feature, existing);
-        }
+        addDeletedPaths(feature, reportDeleted?.() ?? []);
         const written = reportWritten?.();
         if (written !== undefined && written.paths.length > 0) {
           const existing = sweepWrittenPathsByFeature.get(feature) ?? [];
@@ -311,17 +342,23 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
         recordKeyOperations(operations) {
           addKeyOperations(feature, operations);
         },
+        recordDeletedPaths(deleted) {
+          addDeletedPaths(feature, deleted);
+        },
       };
     },
     // Like a deferred sweep's deletions, operations recorded outside a
     // feature view have no feature to be reported under.
     recordKeyOperations() {},
+    recordDeletedPaths() {},
     getKeyOperationsByFeature() {
       return new Map(
         [...keyOperationsByFeature].map(([feature, operations]) => {
-          // Keyed path-first so the sort below orders by path, then key.
-          const unique = new Map(operations.map((op) => [`${op.path}\0${op.key}`, op] as const));
-          return [feature, [...unique.keys()].toSorted().map((key) => unique.get(key)!)];
+          // JSON-encoded so no key name can make two key paths collide.
+          const unique = new Map(
+            operations.map((op) => [JSON.stringify([op.path, ...op.keyPath]), op] as const),
+          );
+          return [feature, [...unique.values()].toSorted(compareKeyOperations)];
         }),
       );
     },

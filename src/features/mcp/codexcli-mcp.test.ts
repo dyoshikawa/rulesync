@@ -1296,7 +1296,7 @@ args = ["server.js"]
       ]);
     });
 
-    it("should write experimentalEnvironment as experimental_environment", async () => {
+    it("should write experimentalEnvironment as environment_id", async () => {
       const jsonData = {
         mcpServers: {
           pal: { type: "stdio", command: "uvx", experimentalEnvironment: "remote" },
@@ -1315,8 +1315,146 @@ args = ["server.js"]
       });
 
       const mcpServers = codexcliMcp.getToml().mcp_servers as any;
-      expect(mcpServers.pal.experimental_environment).toBe("remote");
+      expect(mcpServers.pal.environment_id).toBe("remote");
+      expect(mcpServers.pal.experimental_environment).toBeUndefined();
       expect(mcpServers.pal.experimentalEnvironment).toBeUndefined();
+    });
+
+    it("should let an explicit environment_id win over experimentalEnvironment", async () => {
+      const jsonData = {
+        mcpServers: {
+          pal: {
+            type: "stdio",
+            command: "uvx",
+            experimentalEnvironment: "remote",
+            environment_id: "executor-a",
+          },
+        },
+      };
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify(jsonData),
+      });
+
+      const codexcliMcp = await CodexcliMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      expect((codexcliMcp.getToml().mcp_servers as any).pal.environment_id).toBe("executor-a");
+    });
+
+    it("should fall back to experimentalEnvironment when environment_id is not a string", async () => {
+      vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: {
+            pal: { command: "uvx", experimentalEnvironment: "remote", environment_id: 1 },
+          },
+        }),
+      });
+
+      const codexcliMcp = await CodexcliMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      expect((codexcliMcp.getToml().mcp_servers as any).pal.environment_id).toBe("remote");
+    });
+
+    it("should drop a non-string environment_id that would fail the whole config.toml", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const jsonData = {
+        mcpServers: { pal: { type: "stdio", command: "uvx", environment_id: 1 } },
+      };
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify(jsonData),
+      });
+
+      const codexcliMcp = await CodexcliMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      const server = (codexcliMcp.getToml().mcp_servers as any).pal;
+      expect(server.environment_id).toBeUndefined();
+      expect(server.command).toBe("uvx");
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Dropping 'environment_id' from MCP server \"pal\""),
+      );
+    });
+
+    it.each([
+      ["is blank", { http_headers_helper: "  " }, "not a non-empty command string"],
+      ["is not a string", { http_headers_helper: 1 }, "not a non-empty command string"],
+      [
+        "runs in a non-local environment",
+        { http_headers_helper: "/usr/local/bin/headers", experimentalEnvironment: "remote" },
+        'environment_id = "remote"',
+      ],
+    ])(
+      "should drop an http_headers_helper that %s, since Codex rejects the whole file",
+      async (_label, extra, reason) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const jsonData = {
+          mcpServers: { remote: { type: "http", url: "https://mcp.example.com", ...extra } },
+        };
+        const rulesyncMcp = new RulesyncMcp({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: ".mcp.json",
+          fileContent: JSON.stringify(jsonData),
+        });
+
+        const codexcliMcp = await CodexcliMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp,
+          global: true,
+        });
+
+        const server = (codexcliMcp.getToml().mcp_servers as any).remote;
+        expect(server.http_headers_helper).toBeUndefined();
+        expect(server.url).toBe("https://mcp.example.com");
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("Dropping 'http_headers_helper' from MCP server \"remote\""),
+        );
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(reason));
+      },
+    );
+
+    it("should keep an http_headers_helper on a server in the local environment", async () => {
+      const jsonData = {
+        mcpServers: {
+          remote: {
+            type: "http",
+            url: "https://mcp.example.com",
+            http_headers_helper: "/usr/local/bin/headers",
+            experimentalEnvironment: "local",
+          },
+        },
+      };
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify(jsonData),
+      });
+
+      const codexcliMcp = await CodexcliMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      const server = (codexcliMcp.getToml().mcp_servers as any).remote;
+      expect(server.http_headers_helper).toBe("/usr/local/bin/headers");
+      expect(server.environment_id).toBe("local");
     });
 
     it("should write headers as http_headers on a url server (#2496)", async () => {
@@ -1725,7 +1863,8 @@ args = ["server.js"]
       });
 
       const mcpServers = codexcliMcp.getToml().mcp_servers as any;
-      expect(mcpServers.pal.experimental_environment).toBe("remote");
+      expect(mcpServers.pal.environment_id).toBe("remote");
+      expect(mcpServers.pal.experimental_environment).toBeUndefined();
     });
 
     it("should drop an env_vars entry carrying a key Codex would reject", async () => {
@@ -1779,7 +1918,7 @@ args = ["server.js"]
       });
 
       const mcpServers = codexcliMcp.getToml().mcp_servers as any;
-      expect(mcpServers.pal.experimental_environment).toBe("remote");
+      expect(mcpServers.pal.environment_id).toBe("remote");
     });
 
     it("should coexist envVars and env on the same server", async () => {
@@ -2002,6 +2141,46 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
 
       const json = JSON.parse(rulesyncMcp.getFileContent());
       expect((json.mcpServers as any)?.filesystem).toBeDefined();
+    });
+
+    it("should import environment_id as experimentalEnvironment (#2496)", () => {
+      const codexcliMcp = new CodexcliMcp({
+        relativeDirPath: ".codex",
+        relativeFilePath: "config.toml",
+        fileContent: `[mcp_servers.pal]\ncommand = "uvx"\nenvironment_id = "remote"\n`,
+      });
+
+      const server = JSON.parse(codexcliMcp.toRulesyncMcp().getFileContent()).mcpServers.pal;
+      expect(server.experimentalEnvironment).toBe("remote");
+      expect(server.environment_id).toBeUndefined();
+    });
+
+    it("should lift the retired experimental_environment key with a warning (#2496)", () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const codexcliMcp = new CodexcliMcp({
+        relativeDirPath: ".codex",
+        relativeFilePath: "config.toml",
+        fileContent: `[mcp_servers.pal]\ncommand = "uvx"\nexperimental_environment = "remote"\n`,
+      });
+
+      const server = JSON.parse(codexcliMcp.toRulesyncMcp().getFileContent()).mcpServers.pal;
+      expect(server.experimentalEnvironment).toBe("remote");
+      expect(server.experimental_environment).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("renamed to environment_id and no longer reads"),
+      );
+    });
+
+    it("should let environment_id win over the retired experimental_environment (#2496)", () => {
+      const codexcliMcp = new CodexcliMcp({
+        relativeDirPath: ".codex",
+        relativeFilePath: "config.toml",
+        fileContent: `[mcp_servers.pal]\ncommand = "uvx"\nexperimental_environment = "remote"\nenvironment_id = "local"\n`,
+      });
+
+      const server = JSON.parse(codexcliMcp.toRulesyncMcp().getFileContent()).mcpServers.pal;
+      expect(server.experimentalEnvironment).toBe("local");
+      expect(server.experimental_environment).toBeUndefined();
     });
 
     it("should import http_headers and the second-based timeouts (#2496)", () => {
@@ -2860,6 +3039,7 @@ callbackPort = 3118
           slack: {
             type: "http",
             url: "https://mcp.slack.com/mcp",
+            auth: "ema_auth",
             oauth: {
               clientId: "client",
               client_secret: "secret",
@@ -2890,6 +3070,42 @@ callbackPort = 3118
       });
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining("Dropping 'oauth.authServerMetadataUrl' from MCP server \"slack\""),
+      );
+    });
+
+    it("drops oauth.authorization_server_issuer when the server does not set auth = ema_auth", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const jsonData = {
+        mcpServers: {
+          slack: {
+            type: "http",
+            url: "https://mcp.slack.com/mcp",
+            oauth: {
+              clientId: "client",
+              authorization_server_issuer: "https://issuer.example.com",
+            },
+          },
+        },
+      };
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify(jsonData),
+      });
+
+      const codexcliMcp = await CodexcliMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: false,
+      });
+
+      expect((codexcliMcp.getToml().mcp_servers as any).slack.oauth).toEqual({
+        client_id: "client",
+      });
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'Dropping \'oauth.authorization_server_issuer\' from MCP server "slack": Codex requires auth = "ema_auth"',
+        ),
       );
     });
 

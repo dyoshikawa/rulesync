@@ -1,6 +1,11 @@
 import { dirname, isAbsolute, join } from "node:path";
 
-import { assertTargetsFeaturesExclusive, ConfigFile, ConfigFileSchema } from "../config/config.js";
+import {
+  assertTargetsFeaturesExclusive,
+  ConfigFile,
+  ConfigFileSchema,
+  resolveConfigTargetAliases,
+} from "../config/config.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_CONFIG_SCHEMA_URL,
@@ -110,7 +115,9 @@ async function loadUserConfigTemplate(): Promise<UserConfigTemplate | undefined>
     );
   }
 
-  const { targets, features } = parsed;
+  // Object-form keys keep a deprecated target alias (`grokcli`) the schema
+  // only rewrites in the array form, so a new project would inherit it.
+  const { targets, features } = resolveConfigTargetAliases(parsed);
   if (targets === undefined && features === undefined) {
     return undefined;
   }

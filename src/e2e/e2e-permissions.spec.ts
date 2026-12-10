@@ -5,6 +5,7 @@ import * as smolToml from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CLAUDECODE_SETTINGS_SCHEMA_URL } from "../constants/claudecode-paths.js";
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import {
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_PERMISSIONS_LEGACY_RELATIVE_FILE_PATH,
@@ -33,6 +34,7 @@ import {
 // tool's `it` could be deleted while its name lingers here and the check stays
 // green. Keep this list in sync with the actual `it`s by hand.
 const permissionsGenerateTargets = [
+  "kimi-code",
   "opencode",
   "opencodev1",
   "mimocode",
@@ -64,13 +66,15 @@ const permissionsGenerateTargets = [
   "tabnine",
   "vibe",
   "reasonix",
-  "grokcli",
+  "grokbuild",
   "takt",
   "claudecode",
   "rovodev",
   "roo",
   "zoocode",
+  "zcode",
   "deepcode",
+  "maki",
 ] as const;
 
 // Permissions targets exercised by the global-scope generate `it`s below.
@@ -100,12 +104,13 @@ const permissionsGlobalTargets = [
   "warpcli",
   "deepagents",
   "gitlabduo",
+  "zcode",
   "zed",
   "amp",
   "vibe",
   "rovodev",
   "goose",
-  "grokcli",
+  "grokbuild",
   "takt",
   "hermesagent",
   "kimi-code",
@@ -120,6 +125,7 @@ const permissionsGlobalTargets = [
   "kiro-cli",
   "kiro-ide",
   "deepcode",
+  "maki",
 ] as const;
 
 describe("E2E: permissions", () => {
@@ -358,8 +364,8 @@ describe("E2E: permissions", () => {
         ),
       );
 
-      // kiro-cli and kiro-ide reuse the same .kiro/agents/default.json format as
-      // the kiro alias.
+      // kiro-cli and kiro-ide write the universal (V2 + V3) agent config: the
+      // CLI 2.x fields plus the capability-based permissions.rules block.
       await runGenerate({ target, features: "permissions" });
 
       const content = JSON.parse(
@@ -368,6 +374,11 @@ describe("E2E: permissions", () => {
       expect(content.toolsSettings.shell.allowedCommands).toContain("git *");
       expect(content.toolsSettings.shell.deniedCommands).toContain("rm *");
       expect(content.toolsSettings.read.allowedPaths).toContain("src/**");
+      expect(content.permissions.rules).toEqual([
+        { capability: "shell", match: ["git *"], effect: "allow" },
+        { capability: "shell", match: ["rm *"], effect: "deny" },
+        { capability: "fs_read", match: ["src/**"], effect: "allow" },
+      ]);
     },
   );
 
@@ -556,6 +567,52 @@ describe("E2E: permissions", () => {
     expect(content["amp.tools.disable"]).toEqual(["builtin:Bash", "edit_file"]);
   });
 
+  it("should generate and import Kimi Code project permissions in .kimi-code/local.toml", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: {
+          bash: { "git status *": "allow", "rm *": "deny" },
+          read: { "*": "allow" },
+        },
+      }),
+    );
+    await writeFileContent(
+      join(testDir, ".kimi-code", "local.toml"),
+      '[workspace]\nadditional_dir = ["/tmp/shared"]\n',
+    );
+
+    await runGenerate({ target: "kimi-code", features: "permissions" });
+
+    const generated = smolToml.parse(
+      await readFileContent(join(testDir, ".kimi-code", "local.toml")),
+    );
+    expect(generated).toEqual({
+      workspace: { additional_dir: ["/tmp/shared"] },
+      permission: {
+        rules: [
+          { decision: "deny", pattern: "Bash(rm *)", scope: "project" },
+          { decision: "allow", pattern: "Bash(git status *)", scope: "project" },
+          { decision: "allow", pattern: "Read", scope: "project" },
+        ],
+      },
+    });
+    expect(await fileExists(join(testDir, ".kimi-code", "config.toml"))).toBe(false);
+
+    await runImport({ target: "kimi-code", features: "permissions" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported["kimi-code"].rules).toEqual([
+      { decision: "deny", pattern: "Bash(rm *)", scope: "project" },
+      { decision: "allow", pattern: "Bash(git status *)", scope: "project" },
+      { decision: "allow", pattern: "Read", scope: "project" },
+    ]);
+  });
+
   it("should generate devin permissions into .devin/config.json", async () => {
     const testDir = getTestDir();
 
@@ -710,6 +767,44 @@ web_search_request = true
       expect.arrayContaining(["Shell(git *)", "Read(src/**)", "WebFetch(github.com)"]),
     );
     expect(generated.permissions.deny).toEqual(expect.arrayContaining(["Shell(rm -rf *)"]));
+  });
+
+  it("should generate the cursor IDE allowlists into .cursor/permissions.json when opted in", async () => {
+    const testDir = getTestDir();
+    const permissionsJsonPath = join(testDir, ".cursor", "permissions.json");
+
+    // A hand-written autoRun block must survive, and repeated runs must be stable.
+    await writeFileContent(
+      permissionsJsonPath,
+      JSON.stringify({ autoRun: { block_instructions: ["Review deletes."] } }, null, 2),
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          permission: {
+            bash: { "git *": "allow", "git push *": "ask", "pnpm *": "allow" },
+            mcp__github__list_issues: { "*": "allow" },
+          },
+          cursor: { ideAllowlists: true },
+        },
+        null,
+        2,
+      ),
+    );
+
+    await runGenerate({ target: "cursor", features: "permissions" });
+    const first = await readFileContent(permissionsJsonPath);
+    await runGenerate({ target: "cursor", features: "permissions" });
+    expect(await readFileContent(permissionsJsonPath)).toBe(first);
+
+    expect(JSON.parse(first)).toEqual({
+      autoRun: { block_instructions: ["Review deletes."] },
+      terminalAllowlist: ["pnpm"],
+      mcpAllowlist: ["github:list_issues"],
+    });
+    const cliJson = JSON.parse(await readFileContent(join(testDir, ".cursor", "cli.json")));
+    expect(cliJson.ideAllowlists).toBeUndefined();
   });
 
   it("should generate copilotcli permissions into .github/copilot/settings.json", async () => {
@@ -1121,6 +1216,8 @@ web_search_request = true
     expect(content.toolsSettings.read.allowedPaths).toContain("src/**");
     expect(content.toolsSettings.write.allowedPaths).toContain("docs/**");
     expect(content.allowedTools).toContain("web_fetch");
+    // The deprecated alias stays on the CLI 2.x format.
+    expect(content.permissions).toBeUndefined();
   });
 
   it("should generate kilo permissions into kilo.jsonc", async () => {
@@ -1350,6 +1447,38 @@ web_search_request = true
     expect(content.permissions.allowed_tools).toEqual(["bash", "view"]);
     expect(content.options.disabled_tools).toEqual(["fetch"]);
     expect(content.options.debug).toBe(true);
+  });
+
+  it("should generate zcode permissions into .zcode/config.json tool lists", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          permission: {
+            read: { "*": "allow" },
+            webfetch: { "*": "deny" },
+          },
+          zcode: { mode: "edit" },
+        },
+        null,
+        2,
+      ),
+    );
+    // The MCP servers in the shared config file must survive.
+    await writeFileContent(
+      join(testDir, ".zcode", "config.json"),
+      JSON.stringify({ mcp: { servers: { a: { type: "stdio", command: "x" } } } }, null, 2),
+    );
+
+    await runGenerate({ target: "zcode", features: "permissions" });
+
+    const content = JSON.parse(await readFileContent(join(testDir, ".zcode", "config.json")));
+    expect(content).toEqual({
+      mcp: { servers: { a: { type: "stdio", command: "x" } } },
+      permission: { mode: "edit", allowedTools: ["Read"], disallowedTools: ["WebFetch"] },
+    });
   });
 
   it("should generate crush bash pattern rules into crush.json command lists", async () => {
@@ -1606,7 +1735,7 @@ web_search_request = true
     expect(parsed.defaultModel).toBe("sonnet");
   });
 
-  it("should generate grokcli permissions into .grok/config.toml and preserve MCP config", async () => {
+  it("should generate grokbuild permissions into .grok/config.toml and preserve MCP config", async () => {
     const testDir = getTestDir();
 
     // Pre-seed the project config.toml with an [mcp_servers] table (written by
@@ -1630,7 +1759,7 @@ web_search_request = true
       ),
     );
 
-    await runGenerate({ target: "grokcli", features: "permissions" });
+    await runGenerate({ target: "grokbuild", features: "permissions" });
 
     const parsed = toTable(
       smolToml.parse(await readFileContent(join(testDir, ".grok", "config.toml"))),
@@ -1647,7 +1776,7 @@ web_search_request = true
     expect(toTable(toTable(parsed.mcp_servers).example).command).toBe("echo");
   });
 
-  it("should import grokcli permissions from the verbose [[permission.rules]] form", async () => {
+  it("should import grokbuild permissions from the verbose [[permission.rules]] form", async () => {
     const testDir = getTestDir();
 
     // A config written entirely in the verbose form: no allow/deny/ask arrays,
@@ -1675,7 +1804,7 @@ web_search_request = true
       ].join("\n"),
     );
 
-    await runImport({ target: "grokcli", features: "permissions" });
+    await runImport({ target: "grokbuild", features: "permissions" });
 
     const content = JSON.parse(
       await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
@@ -1728,6 +1857,43 @@ web_search_request = true
     );
     expect(imported.permission.bash).toEqual({ "*": "ask", "git *": "allow", "git push*": "deny" });
     expect(imported.permission.webfetch).toEqual({ "*": "ask" });
+  });
+
+  it("should generate maki permissions into .maki/permissions.toml and import them back", async () => {
+    const testDir = getTestDir();
+    const permissionsPath = join(testDir, ".maki", "permissions.toml");
+
+    // A `[write]` allow list saved by Maki's own prompt survives the generate.
+    await writeFileContent(permissionsPath, '[write]\nallow = ["/home/me/project/**"]\n');
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          permission: {
+            bash: { "*": "ask", "git *": "allow", "rm -rf *": "deny" },
+            mcp__deepwiki__search: { "*": "allow" },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    await runGenerate({ target: "maki", features: "permissions" });
+
+    expect(smolToml.parse(await readFileContent(permissionsPath))).toEqual({
+      write: { allow: ["/home/me/project/**"] },
+      bash: { default: "prompt", allow: ["git *"], deny: ["rm -rf *"] },
+      mcp: { deepwiki: { allow: ["search"] } },
+    });
+
+    await runImport({ target: "maki", features: "permissions" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.permission.bash).toEqual({ "*": "ask", "git *": "allow", "rm -rf *": "deny" });
+    expect(imported.permission.mcp__deepwiki__search).toEqual({ "*": "allow" });
   });
 
   it("should import reasonix permissions from reasonix.toml", async () => {
@@ -3452,6 +3618,67 @@ describe("E2E: permissions (global mode)", () => {
     });
   });
 
+  it("should merge Codewhale hooks and permissions into the user config.toml without clobbering each other", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const configPath = join(homeDir, ".codewhale", "config.toml");
+
+    await writeFileContent(
+      configPath,
+      ['model = "deepseek-v4"', "", "[hooks]", "default_timeout_secs = 20", ""].join("\n"),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: { stop: [{ command: ".rulesync/hooks/audit.sh" }] },
+      }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: { bash: { "git status": "allow" } },
+        codewhale: {
+          approval_policy: "on-request",
+          auto_review: { review_all_shell: true },
+        },
+      }),
+    );
+
+    await runGenerate({
+      target: "codewhale",
+      features: "hooks,permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const generated = smolToml.parse(await readFileContent(configPath));
+    // Each feature writes only the keys it owns, so the hooks table, the
+    // permissions keys and the unrelated user setting all survive one run.
+    expect(generated.model).toBe("deepseek-v4");
+    expect(generated.hooks).toEqual({
+      default_timeout_secs: 20,
+      hooks: [{ event: "turn_end", command: ".rulesync/hooks/audit.sh" }],
+    });
+    expect(generated.approval_policy).toBe("on-request");
+    expect(generated.auto_review).toEqual({ review_all_shell: true });
+    // Shell rules go to the separate permissions.toml, not config.toml.
+    expect(
+      smolToml.parse(await readFileContent(join(homeDir, ".codewhale", "permissions.toml"))),
+    ).toEqual({
+      rules: [{ tool: "exec_shell", command: "git status", command_exact: true, action: "allow" }],
+    });
+
+    // A second run is stable: neither feature drops what the other wrote.
+    await runGenerate({
+      target: "codewhale",
+      features: "hooks,permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    expect(smolToml.parse(await readFileContent(configPath))).toEqual(generated);
+  });
+
   it("should generate claudecode permissions in home directory with --global", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
@@ -3833,6 +4060,28 @@ describe("E2E: permissions (global mode)", () => {
     );
     expect(generated.permissions.allowed_tools).toEqual(["view"]);
     expect(generated.options.disabled_tools).toEqual(["fetch"]);
+  });
+
+  it("should generate zcode permissions in home directory with --global", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ permission: { bash: { "*": "deny" } } }, null, 2),
+    );
+
+    await runGenerate({
+      target: "zcode",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const generated = JSON.parse(
+      await readFileContent(join(homeDir, ".zcode", "cli", "config.json")),
+    );
+    expect(generated).toEqual({ permission: { disallowedTools: ["Bash", "js"] } });
   });
 
   it("should generate pool permissions in home directory with --global", async () => {
@@ -4419,7 +4668,7 @@ describe("E2E: permissions (global mode)", () => {
     expect(smartApprove.always_allow).toEqual(["shell"]);
   });
 
-  it("should generate grokcli permissions in home directory with --global", async () => {
+  it("should generate grokbuild permissions in home directory with --global", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();
 
@@ -4452,7 +4701,7 @@ describe("E2E: permissions (global mode)", () => {
     );
 
     await runGenerate({
-      target: "grokcli",
+      target: "grokbuild",
       features: "permissions",
       global: true,
       env: { HOME_DIR: homeDir },
@@ -4688,6 +4937,29 @@ describe("E2E: permissions (global mode)", () => {
       accessPreset: "ask",
       permissions: { bash: { "rm -rf *": "deny" } },
     });
+  });
+
+  it("should generate maki permissions in the user config directory with --global", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ root: true, permission: { bash: { "*": "allow", "sudo *": "deny" } } }),
+    );
+
+    await runGenerate({
+      target: "maki",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    expect(
+      smolToml.parse(
+        await readFileContent(join(homeDir, makiGlobalConfigDir(), "permissions.toml")),
+      ),
+    ).toEqual({ bash: { default: "allow", deny: ["sudo *"] } });
   });
 
   it("should generate reasonix permissions in home directory with --global", async () => {

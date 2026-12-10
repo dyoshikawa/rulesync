@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod/mini";
 
@@ -16,6 +17,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import type { Logger } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
@@ -85,6 +87,65 @@ export const AGENTS_DIR_SHARED_SUBAGENT_SECTION_KEYS = [
   "musecode",
   ...ANTIGRAVITY_SHARED_SUBAGENT_SECTION_KEYS,
 ] as const satisfies readonly ToolTarget[];
+
+/**
+ * The section of the shared `.agents/agents/` merge whose value for `key` ends
+ * up in the file: the highest-precedence section of
+ * {@link AGENTS_DIR_SHARED_SUBAGENT_SECTION_KEYS} that sets it.
+ */
+export function findWinningSharedSubagentSection({
+  rulesyncFrontmatter,
+  key,
+}: {
+  rulesyncFrontmatter: Record<string, unknown>;
+  key: string;
+}): ToolTarget | undefined {
+  return AGENTS_DIR_SHARED_SUBAGENT_SECTION_KEYS.toReversed().find((sectionKey) => {
+    const section = rulesyncFrontmatter[sectionKey];
+    return isPlainObject(section) && section[key] !== undefined;
+  });
+}
+
+/**
+ * Warn for every key of the `toolTarget` block that a higher-precedence block
+ * of the shared `.agents/agents/` merge overrides with a different value, so
+ * the file on disk does not carry what that block asked for. `name` and
+ * `description` are skipped: the rulesync values of those are always written.
+ */
+export function warnAboutOverriddenSharedSubagentKeys({
+  rulesyncFrontmatter,
+  toolTarget,
+  toolLabel,
+  relativeFilePath,
+  logger,
+}: {
+  rulesyncFrontmatter: Record<string, unknown>;
+  toolTarget: ToolTarget;
+  toolLabel: string;
+  relativeFilePath: string;
+  logger?: Logger;
+}): void {
+  const ownSection = rulesyncFrontmatter[toolTarget];
+  if (!isPlainObject(ownSection)) {
+    return;
+  }
+  for (const key of Object.keys(ownSection)) {
+    if (key === "name" || key === "description") {
+      continue;
+    }
+    const winningSection = findWinningSharedSubagentSection({ rulesyncFrontmatter, key });
+    if (winningSection === undefined || winningSection === toolTarget) {
+      continue;
+    }
+    const winningValue = (rulesyncFrontmatter[winningSection] as Record<string, unknown>)[key];
+    if (!isDeepStrictEqual(winningValue, ownSection[key])) {
+      logger?.warn(
+        `${toolLabel} subagent ${relativeFilePath}: '${key}' from the ${toolTarget} block is ` +
+          `overridden by the ${winningSection} block in the shared .agents/agents/ file.`,
+      );
+    }
+  }
+}
 
 export type AntigravitySharedSubagentParams = {
   frontmatter: AntigravitySubagentFrontmatter;
@@ -290,12 +351,17 @@ export class AntigravitySharedSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
+    const sectionKeys = this.getReadSectionKeys({ global });
     const frontmatter = toAntigravitySubagentFrontmatter({
       rulesyncSubagent,
-      sectionKeys: this.getReadSectionKeys({ global }),
+      sectionKeys,
       toolTarget: this.getToolTarget(),
     });
+    if (this.getToolTarget() !== "gitlabduo" && sectionKeys.includes("gitlabduo")) {
+      this.warnAboutKeysFromGitlabduoSection({ rulesyncSubagent, logger });
+    }
     const body = rulesyncSubagent.getBody();
     const paths = this.getSettablePaths({ global });
 
@@ -309,6 +375,43 @@ export class AntigravitySharedSubagent extends ToolSubagent {
       validate,
       global,
     });
+  }
+
+  /**
+   * The `gitlabduo` block sits lowest in the shared `.agents/agents/` merge, so
+   * a key only it sets (typically `tools`, named after GitLab Duo's Developer
+   * Flow tools) reaches the file every other writer of that path produces too.
+   * Say so on those writers, where the value may not name tools they know.
+   */
+  private static warnAboutKeysFromGitlabduoSection({
+    rulesyncSubagent,
+    logger,
+  }: {
+    rulesyncSubagent: RulesyncSubagent;
+    logger?: Logger;
+  }): void {
+    const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
+    const gitlabduoSection = rulesyncFrontmatter.gitlabduo;
+    if (!isPlainObject(gitlabduoSection)) {
+      return;
+    }
+    const keysFromGitlabduo = Object.keys(gitlabduoSection).filter(
+      (key) =>
+        key !== "name" &&
+        key !== "description" &&
+        findWinningSharedSubagentSection({ rulesyncFrontmatter, key }) === "gitlabduo",
+    );
+    if (keysFromGitlabduo.length === 0) {
+      return;
+    }
+    logger?.warn(
+      `${this.getToolTarget()} subagent ${rulesyncSubagent.getRelativeFilePath()}: ` +
+        `${keysFromGitlabduo.map((key) => `'${key}'`).join(", ")} in the shared .agents/agents/ ` +
+        `file ${keysFromGitlabduo.length === 1 ? "comes" : "come"} from the gitlabduo block, ` +
+        `so ${this.getToolTarget()} reads GitLab Duo's value too (setting ` +
+        `${keysFromGitlabduo.length === 1 ? "it" : "them"} in the ${this.getToolTarget()} block ` +
+        "replaces the value for every reader of that file).",
+    );
   }
 
   validate(): ValidationResult {

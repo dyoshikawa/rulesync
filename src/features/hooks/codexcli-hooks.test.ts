@@ -282,6 +282,65 @@ describe("CodexcliHooks", () => {
       expect(json.hooks.sessionEnd?.[0]?.async).toBe(false);
     });
 
+    it("should write failClosed as onFailure on blocking command and mcp_tool hooks only", async () => {
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              preToolUse: [
+                { type: "command", command: "./check.sh", failClosed: true },
+                { type: "command", command: "./fail-open.sh", failClosed: false },
+                // Upstream: Codex runs async handlers in the background, so
+                // onFailure has no effect on them.
+                { type: "command", command: "./bg.sh", async: true, failClosed: true },
+                { type: "mcp_tool", server: "policy", tool: "check", failClosed: true },
+              ],
+              stop: [{ type: "command", command: "./on-stop.sh", failClosed: true }],
+              // Upstream: SessionEnd, Interrupt and the model-request events
+              // cannot block, so Codex ignores onFailure there.
+              sessionEnd: [{ type: "command", command: "./end.sh", failClosed: true }],
+              stopCancelled: [{ type: "command", command: "./interrupt.sh", failClosed: true }],
+              preModelInvocation: [{ type: "command", command: "./pre.sh", failClosed: true }],
+            },
+          }),
+        }),
+      );
+
+      const codexHooks = await CodexcliHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      const parsed = JSON.parse(codexHooks.getFileContent());
+      const [check, failOpen, background, mcpTool] = parsed.hooks.PreToolUse[0].hooks;
+      expect(check.onFailure).toBe("block");
+      expect(failOpen).not.toHaveProperty("onFailure");
+      expect(background).not.toHaveProperty("onFailure");
+      expect(background.async).toBe(true);
+      expect(mcpTool.onFailure).toBe("block");
+      expect(parsed.hooks.Stop[0].hooks[0].onFailure).toBe("block");
+      expect(parsed.hooks.SessionEnd[0].hooks[0]).not.toHaveProperty("onFailure");
+      expect(parsed.hooks.Interrupt[0].hooks[0]).not.toHaveProperty("onFailure");
+      expect(parsed.hooks.PreModelRequest[0].hooks[0]).not.toHaveProperty("onFailure");
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('ignores "onFailure" on a hook that sets "async"'),
+      );
+      for (const event of ["sessionEnd", "stopCancelled", "preModelInvocation"]) {
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(`Dropping "failClosed" from a "command" hook on "${event}"`),
+        );
+      }
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('Dropping "failClosed" from a "mcp_tool" hook'),
+      );
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('Dropping "failClosed" from a "command" hook on "stop"'),
+      );
+    });
+
     it("should convert subagentStart, subagentStop, and preCompact to PascalCase", async () => {
       const rulesyncHooks = new RulesyncHooks(
         createMockAiFileParams({
@@ -1111,6 +1170,44 @@ describe("CodexcliHooks", () => {
       });
     });
 
+    it("should read onFailure back as failClosed", () => {
+      const logger = createMockLogger();
+      const codexHooks = new CodexcliHooks(
+        createMockAiFileParams({
+          relativeDirPath: ".codex",
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({
+            hooks: {
+              PreToolUse: [
+                {
+                  matcher: "Bash",
+                  hooks: [
+                    { type: "command", command: "./block.sh", onFailure: "block" },
+                    { type: "command", command: "./continue.sh", onFailure: "continue" },
+                    { type: "command", command: "./typo.sh", onFailure: "Block" },
+                    { type: "command", command: "./bg.sh", async: true, onFailure: "block" },
+                    { type: "mcp_tool", server: "policy", tool: "check", onFailure: "block" },
+                  ],
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const parsed = codexHooks.toRulesyncHooks({ logger }).getJson();
+      const [block, cont, typo, background, mcpTool] = parsed.hooks.preToolUse ?? [];
+      expect(block?.failClosed).toBe(true);
+      expect(cont?.failClosed).toBe(false);
+      expect(typo).not.toHaveProperty("failClosed");
+      expect(background).not.toHaveProperty("failClosed");
+      expect(background?.async).toBe(true);
+      expect(mcpTool?.failClosed).toBe(true);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"Block" is not a value this tool documents for it'),
+      );
+    });
+
     it("should ignore invalid entries", () => {
       const codexHooks = new CodexcliHooks(
         createMockAiFileParams({
@@ -1164,6 +1261,84 @@ describe("CodexcliHooks", () => {
       const content = codexHooks.getFileContent();
       const parsed = JSON.parse(content);
       expect(parsed.hooks).toEqual({});
+    });
+
+    it("should append the hooks declared inline under [hooks] in config.toml", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "hooks.json"),
+        JSON.stringify({
+          hooks: {
+            SessionStart: [{ hooks: [{ type: "command", command: "echo from-json" }] }],
+          },
+        }),
+      );
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        [
+          "[[hooks.SessionStart]]",
+          "[[hooks.SessionStart.hooks]]",
+          'type = "command"',
+          'command = "echo from-toml"',
+          "",
+          "[[hooks.PreToolUse]]",
+          'matcher = "^Bash$"',
+          "[[hooks.PreToolUse.hooks]]",
+          'type = "command"',
+          'command = "./check.sh"',
+          "timeout = 30",
+          "",
+          '[hooks.state."hash"]',
+          "trusted = true",
+          "",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      const codexHooks = await CodexcliHooks.fromFile({ outputRoot: testDir, logger });
+
+      const imported = JSON.parse(codexHooks.toRulesyncHooks().getFileContent());
+      expect(imported.hooks.sessionStart.map((hook: { command: string }) => hook.command)).toEqual([
+        "echo from-json",
+        "echo from-toml",
+      ]);
+      expect(imported.hooks.preToolUse).toEqual([
+        { type: "command", command: "./check.sh", matcher: "^Bash$", timeout: 30 },
+      ]);
+      expect(JSON.stringify(imported)).not.toContain("state");
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("declared inline under [hooks]"),
+      );
+    });
+
+    it("should read inline [hooks] when there is no hooks.json", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "echo stop"\n',
+      );
+
+      const codexHooks = await CodexcliHooks.fromFile({ outputRoot: testDir });
+
+      const imported = JSON.parse(codexHooks.toRulesyncHooks().getFileContent());
+      expect(imported.hooks.stop).toEqual([{ type: "command", command: "echo stop" }]);
+    });
+
+    it("should ignore a config.toml that holds only hook trust state or is not valid TOML", async () => {
+      await ensureDir(join(testDir, ".codex"));
+      await writeFileContent(
+        join(testDir, ".codex", "config.toml"),
+        '[hooks.state."hash"]\ntrusted = true\n',
+      );
+      const logger = createMockLogger();
+
+      const stateOnly = await CodexcliHooks.fromFile({ outputRoot: testDir, logger });
+      expect(JSON.parse(stateOnly.getFileContent())).toEqual({ hooks: {} });
+      expect(logger.info).not.toHaveBeenCalled();
+
+      await writeFileContent(join(testDir, ".codex", "config.toml"), "[hooks");
+      const invalid = await CodexcliHooks.fromFile({ outputRoot: testDir, logger });
+      expect(JSON.parse(invalid.getFileContent())).toEqual({ hooks: {} });
     });
   });
 
@@ -1268,6 +1443,35 @@ describe("CodexcliConfigToml", () => {
     await expect(CodexcliConfigToml.fromOutputRoot({ outputRoot: testDir })).rejects.toThrow(
       "Failed to parse existing Codex CLI config",
     );
+  });
+
+  it("should warn, and keep the table, when config.toml declares hooks inline", async () => {
+    await ensureDir(join(testDir, ".codex"));
+    await writeFileContent(
+      join(testDir, ".codex", "config.toml"),
+      '[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = "./check.sh"\n',
+    );
+    const logger = createMockLogger();
+
+    const configToml = await CodexcliConfigToml.fromOutputRoot({ outputRoot: testDir, logger });
+
+    expect(configToml.getFileContent()).toContain("./check.sh");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("declares hooks inline under [hooks] (PreToolUse)"),
+    );
+  });
+
+  it("should not warn about [hooks.state], which holds hook trust state rather than hooks", async () => {
+    await ensureDir(join(testDir, ".codex"));
+    await writeFileContent(
+      join(testDir, ".codex", "config.toml"),
+      '[hooks.state."hash"]\ntrusted = true\n',
+    );
+    const logger = createMockLogger();
+
+    await CodexcliConfigToml.fromOutputRoot({ outputRoot: testDir, logger });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should set correct file paths", async () => {

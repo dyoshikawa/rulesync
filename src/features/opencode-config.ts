@@ -3,6 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../constants/opencode-paths.js";
+import { stripControlCharacters } from "../utils/control-characters.js";
 import {
   fileExists,
   getHomeDirectory,
@@ -242,7 +243,10 @@ export function asOpencodeEntries(value: unknown): Record<string, unknown> | nul
  * `#variant` suffix, or `{ providerID, model, variant }` — into V1's separate
  * `model` / `variant` fields. Returns an empty object for anything else.
  */
-function lowerOpencodeV2ModelSelection(value: unknown): { model?: string; variant?: string } {
+export function lowerOpencodeV2ModelSelection(value: unknown): {
+  model?: string;
+  variant?: string;
+} {
   if (typeof value === "string") {
     const index = value.indexOf("#");
     if (index === -1) {
@@ -321,6 +325,24 @@ function mergeOpencodeV2Entries({
     setOwnEntry(merged, name, lowered);
   }
   return Object.keys(merged).length > 0 ? merged : legacy;
+}
+
+/**
+ * Whether an inline `agent` / `command` entry name from an OpenCode config is
+ * safe to turn into the relative file path `<name>.md`. The name is a key of a
+ * config file that may come from lower-trust content (a cloned repository, a
+ * directory named by `--output-root`), so it must stay inside the feature
+ * directory: `/`-nested names are allowed only with plain segments, and an
+ * empty, `.` or `..` segment, a leading `/` (absolute), a backslash, a drive
+ * colon or a control character is refused.
+ */
+export function isSafeOpencodeEntryName(name: string): boolean {
+  if (name.length === 0 || /[\\:]/.test(name) || stripControlCharacters(name) !== name) {
+    return false;
+  }
+  return name
+    .split("/")
+    .every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
 }
 
 /**

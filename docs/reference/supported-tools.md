@@ -4,86 +4,88 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 
 <!-- SUPPORTED_TOOLS_DOCS:BEGIN -->
 
-| Tool                      | --targets          | rules | ignore |   mcp    | commands | subagents | skills | hooks | permissions | checks |
-| ------------------------- | ------------------ | :---: | :----: | :------: | :------: | :-------: | :----: | :---: | :---------: | :----: |
-| AGENTS.md                 | agentsmd           |  ✅   |        |          |    🎮    |    🎮     |   🎮   |       |             |        |
-| AgentsSkills              | agentsskills       |       |        |          |          |           | ✅ 🌏  |       |             |        |
-| Amp                       | amp                | ✅ 🌏 |        |  ✅ 🌏   |          |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    | ✅ 🌏  |
-| IBM Bob                   | bob                | ✅ 🌏 |   ✅   |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |        |
-| Claude Code               | claudecode         | ✅ 🌏 |   ✅   |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Claude Code plugin        | claudecode-plugin  |       |        |    ✅    |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
-| CodeBuddy Code            | codebuddy          | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Codewhale                 | codewhale          | ✅ 🌏 |        | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Codex CLI                 | codexcli           | ✅ 🌏 |        | ✅ 🌏 🔧 |    🌏    |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Command Code              | commandcode        | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| GitHub Copilot            | copilot            | ✅ 🌏 |        |    ✅    |    ✅    |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |
-| GitHub Copilot CLI        | copilotcli         | ✅ 🌏 |        | ✅ 🌏 🔧 |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Crush                     | crush              | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |          |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Goose                     | goose              | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |   🌏   |
-| Hermes Agent              | hermesagent        |  ✅   |   ✅   |  🌏 🔧   |    🌏    |   ✅ 🌏   |   🌏   |  🌏   |     🌏      |   ✅   |
-| jcode                     | jcode              | ✅ 🌏 |        |  ✅ 🌏   |          |           | ✅ 🌏  |  🌏   |             |        |
-| Grok CLI                  | grokcli            | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Cursor                    | cursor             |  ✅   |   ✅   |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |
-| deepagents-cli            | deepagents         | ✅ 🌏 |        | ✅ 🌏 🔧 |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |        |
-| Factory Droid             | factorydroid       | ✅ 🌏 |        | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |
-| Firebender ⚠️             | firebender         | ✅ 🌏 | ✅ 🌏  |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |             |        |
-| OpenCode                  | opencode           | ✅ 🌏 |        | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| OpenCode V1               | opencodev1         | ✅ 🌏 |        | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| OpenClaw                  | openclaw           | ✅ 🌏 |        |  🌏 🔧   |          |           | ✅ 🌏  |       |             |        |
-| OpenBitFun                | openbitfun         |       |        |          |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |             |        |
-| OpenHands                 | openhands          |       |        |    🌏    |          |           |        |  ✅   |             |        |
-| MiMo Code                 | mimocode           | ✅ 🌏 |        | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| GitLab Duo CLI            | gitlabduo          | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |    ✅     | ✅ 🌏  | ✅ 🌏 |     🌏      |   ✅   |
-| bb                        | bb                 | ✅ 🌏 |        |          |          |           | ✅ 🌏  |       |             |        |
-| Cline                     | cline              | ✅ 🌏 |   ✅   |    🌏    |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |
-| Kilo Code                 | kilo               | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |
-| Kimi Code                 | kimi-code          | ✅ 🌏 |        | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |     🌏      |        |
-| Kimi Code plugin          | kimi-code-plugin   |  ✅   |        |          |    ✅    |    ✅     |   ✅   |       |             |        |
-| Roo Code ⚠️               | roo                | ✅ 🌏 |   ✅   |  ✅ 🔧   |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |     ✅      |        |
-| Zoo Code                  | zoocode            | ✅ 🌏 |   ✅   |  ✅ 🔧   |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |     ✅      |        |
-| Rovodev (Atlassian) ⚠️    | rovodev            | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    |   ✅   |
-| Takt                      | takt               | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    | ✅ 🌏  |
-| Theia AI                  | theia              |  ✅   |        |    ✅    |    ✅    |    ✅     | ✅ 🌏  |       |             |        |
-| Trae                      | trae               |  ✅   |   ✅   |    ✅    |  ✅ 🌏   |    ✅     | ✅ 🌏  | ✅ 🌏 |     🌏      |        |
-| Tabnine CLI ⚠️            | tabnine            | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Continue ⚠️               | continue           | ✅ 🌏 | ✅ 🌏  |  ✅ 🌏   |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |     🌏      |        |
-| Snowflake Cortex Code     | cortexcode         |  ✅   |        |    🌏    |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |             |        |
-| Vibe Code                 | vibe               | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Vibe Code plugin          | vibe-plugin        |       |        |    ✅    |          |    ✅     |   ✅   |  ✅   |             |        |
-| Qoder                     | qoder              | ✅ 🌏 |   ✅   |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Qoder CN                  | qodercn            | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Qwen Code                 | qwencode           | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |
-| Meta Muse Code            | musecode           |  ✅   |        |    🌏    |          |   ✅ 🌏   | ✅ 🌏  |       |             |        |
-| Reasonix                  | reasonix           | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Codebuff (Freebuff)       | codebuff           |  🌏   |   ✅   |  ✅ 🌏   |          |           |        |       |             |        |
-| Kiro ⚠️                   | kiro               | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |
-| Kiro CLI                  | kiro-cli           | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Kiro IDE                  | kiro-ide           | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |    ✅    |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Letta Code                | lettacode          |       |   ✅   |          |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Google Antigravity IDE    | antigravity-ide    | ✅ 🌏 |        | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |
-| Google Antigravity CLI    | antigravity-cli    | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |        |
-| Google Antigravity plugin | antigravity-plugin |  ✅   |        |  ✅ 🔧   |          |    ✅     |   ✅   |  ✅   |             |        |
-| JetBrains AI Assistant    | aiassistant        |  ✅   |   ✅   |  ✅ 🌏   |          |           |   ✅   |       |             |        |
-| Gemini in Android Studio  | androidstudio      |       |   ✅   |          |          |           | ✅ 🌏  |       |             |        |
-| JetBrains Junie           | junie              | ✅ 🌏 |   ✅   |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |     🌏      |        |
-| AugmentCode               | augmentcode        | ✅ 🌏 |   ✅   |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |
-| AugmentCode plugin        | augmentcode-plugin |  ✅   |        |    ✅    |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
-| Devin Desktop             | devin              | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Devin plugin              | devin-plugin       |  ✅   |        |  ✅ 🔧   |          |    ✅     |   ✅   |  ✅   |             |        |
-| Warp                      | warp               | ✅ 🌏 |   ✅   |  ✅ 🌏   |  ✅ 🌏   |           | ✅ 🌏  |       |     🌏      |        |
-| Warp Agent CLI            | warpcli            |       |        |    🌏    |          |           |        |       |     🌏      |        |
-| Xum                       | xum                | ✅ 🌏 |        | ✅ 🌏 🔧 |          |   ✅ 🌏   | ✅ 🌏  |       |             |        |
-| Replit                    | replit             |  ✅   |        |          |          |           | ✅ 🌏  |       |             |        |
-| Pi Coding Agent           | pi                 | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| oh-my-pi                  | omp                | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| Gajae-Code                | gajaecode          | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |       |             |        |
-| Zed                       | zed                | ✅ 🌏 | ✅ 🌏  |  ✅ 🌏   |          |           | ✅ 🌏  |       |     🌏      |        |
-| ZCode (Z.ai)              | zcode              | ✅ 🌏 |        |  ✅ 🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |             |        |
-| ZCode plugin              | zcode-plugin       |       |        |    ✅    |    ✅    |    ✅     |   ✅   |  ✅   |             |        |
-| Zero                      | zero               | ✅ 🌏 |        |  ✅ 🌏   |          |   ✅ 🌏   |   🌏   | ✅ 🌏 |             |        |
-| Pool (Poolside)           | pool               | ✅ 🌏 |        | ✅ 🌏 🔧 |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |
-| DeepSeek Harness          | dsh                | ✅ 🌏 |        |    🌏    |          |           | ✅ 🌏  |       |             |        |
-| DeepCode                  | deepcode           | ✅ 🌏 |        | ✅ 🌏 🔧 |          |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    |        |
+| Tool                      | --targets          | rules | ignore |   mcp    | models | commands | subagents | skills | hooks | permissions | checks | workflows |
+| ------------------------- | ------------------ | :---: | :----: | :------: | :----: | :------: | :-------: | :----: | :---: | :---------: | :----: | :-------: |
+| AGENTS.md                 | agentsmd           |  ✅   |        |          |        |    🎮    |    🎮     |   🎮   |       |             |        |           |
+| AgentsSkills              | agentsskills       |       |        |          |        |          |           | ✅ 🌏  |       |             |        |           |
+| Amp                       | amp                | ✅ 🌏 |        |  ✅ 🌏   |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    | ✅ 🌏  |           |
+| IBM Bob                   | bob                | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
+| Claude Code               | claudecode         | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |   ✅ 🌏   |
+| Claude Code plugin        | claudecode-plugin  |       |        |    ✅    |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |    ✅     |
+| CodeBuddy Code            | codebuddy          | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Codewhale                 | codewhale          | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Codex CLI                 | codexcli           | ✅ 🌏 |        | ✅ 🌏 🔧 |        |    🌏    |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Command Code              | commandcode        | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| GitHub Copilot            | copilot            | ✅ 🌏 |        | ✅ 🌏 🔧 |        |    ✅    |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |           |
+| GitHub Copilot CLI        | copilotcli         | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| GitHub Copilot CLI plugin | copilotcli-plugin  |       |        |    ✅    |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
+| Crush                     | crush              | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |          |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Goose                     | goose              | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |   🌏   |           |
+| Hermes Agent              | hermesagent        |  ✅   |   ✅   |  🌏 🔧   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |     🌏      |   ✅   |           |
+| jcode                     | jcode              | ✅ 🌏 |        |  ✅ 🌏   |        |          |           | ✅ 🌏  |  🌏   |             |        |           |
+| Maki                      | maki               | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  |       |    ✅ 🌏    |        |           |
+| Grok Build                | grokbuild          | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Cursor                    | cursor             |  ✅   |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
+| deepagents-cli            | deepagents         | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
+| Factory Droid             | factorydroid       | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
+| OpenCode                  | opencode           | ✅ 🌏 |        | ✅ 🌏 🔧 | ✅ 🌏  |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| OpenCode V1               | opencodev1         | ✅ 🌏 |        | ✅ 🌏 🔧 | ✅ 🌏  |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| OpenClaw                  | openclaw           | ✅ 🌏 |        |  🌏 🔧   |        |          |           | ✅ 🌏  |       |             |        |           |
+| OpenBitFun                | openbitfun         |       |        |          |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |             |        |           |
+| OpenHands                 | openhands          |  ✅   |        |    🌏    |        |          |   ✅ 🌏   |        | ✅ 🌏 |             |        |           |
+| MiMo Code                 | mimocode           | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| GitLab Duo CLI            | gitlabduo          | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  | ✅ 🌏 |     🌏      |   ✅   |           |
+| GitLab Duo CLI plugin     | gitlabduo-plugin   |       |        |    ✅    |        |    ✅    |           |   ✅   |       |             |        |           |
+| bb                        | bb                 | ✅ 🌏 |        |          |        |          |           | ✅ 🌏  |       |             |        |           |
+| Cline                     | cline              | ✅ 🌏 |   ✅   |    🌏    |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |           |
+| Kilo Code                 | kilo               | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
+| Kimi Code                 | kimi-code          | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |    ✅ 🌏    |        |           |
+| Kimi Code plugin          | kimi-code-plugin   |  ✅   |        |  ✅ 🔧   |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
+| Roo Code ⚠️               | roo                | ✅ 🌏 |   ✅   |  ✅ 🔧   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |     ✅      |        |           |
+| Zoo Code                  | zoocode            | ✅ 🌏 |   ✅   |  ✅ 🔧   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |     ✅      |        |           |
+| Rovodev (Atlassian) ⚠️    | rovodev            | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    |   ✅   |           |
+| Takt                      | takt               | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    | ✅ 🌏  |           |
+| Theia AI                  | theia              |  ✅   |        |    ✅    |        |    ✅    |    ✅     | ✅ 🌏  |       |             |        |           |
+| Trae                      | trae               | ✅ 🌏 |   ✅   |    ✅    |        |  ✅ 🌏   |    ✅     | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
+| Tabnine CLI ⚠️            | tabnine            | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Continue ⚠️               | continue           | ✅ 🌏 | ✅ 🌏  |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
+| Snowflake Cortex Code     | cortexcode         |  ✅   |        |    🌏    |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |             |        |           |
+| Vibe Code                 | vibe               | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Vibe Code plugin          | vibe-plugin        |       |        |    ✅    |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
+| Qoder                     | qoder              | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Qoder CN                  | qodercn            | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Qwen Code                 | qwencode           | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
+| Meta Muse Code            | musecode           |  ✅   |        |    🌏    |        |          |   ✅ 🌏   | ✅ 🌏  |       |             |        |           |
+| Reasonix                  | reasonix           | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Codebuff (Freebuff)       | codebuff           |  🌏   |   ✅   |  ✅ 🌏   |        |          |           |        |  🌏   |             |        |           |
+| Kiro ⚠️                   | kiro               | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
+| Kiro CLI                  | kiro-cli           | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
+| Kiro IDE                  | kiro-ide           | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |    ✅    |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
+| Letta Code                | lettacode          |       |   ✅   |          |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Google Antigravity IDE    | antigravity-ide    | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |           |
+| Google Antigravity CLI    | antigravity-cli    | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
+| Google Antigravity plugin | antigravity-plugin |  ✅   |        |  ✅ 🔧   |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
+| JetBrains AI Assistant    | aiassistant        |  ✅   |   ✅   |  ✅ 🌏   |        |          |           |   ✅   |       |             |        |           |
+| Gemini in Android Studio  | androidstudio      |       |   ✅   |          |        |          |           | ✅ 🌏  |       |             |        |           |
+| JetBrains Junie           | junie              | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |     🌏      |        |           |
+| AugmentCode               | augmentcode        | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
+| AugmentCode plugin        | augmentcode-plugin |  ✅   |        |    ✅    |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
+| Devin Desktop             | devin              | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Devin plugin              | devin-plugin       |  ✅   |        |  ✅ 🔧   |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
+| Warp                      | warp               | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  |       |     🌏      |        |           |
+| Warp Agent CLI            | warpcli            |       |        |    🌏    |        |          |           |        |       |     🌏      |        |           |
+| Xum                       | xum                | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  |       |             |        |           |
+| Replit                    | replit             |  ✅   |        |          |        |          |           | ✅ 🌏  |       |             |        |           |
+| Pi Coding Agent           | pi                 | ✅ 🌏 |        |  ✅ 🌏   |   🌏   |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| oh-my-pi                  | omp                | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Gajae-Code                | gajaecode          | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |             |        |           |
+| Zed                       | zed                | ✅ 🌏 | ✅ 🌏  |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  |       |     🌏      |        |           |
+| ZCode (Z.ai)              | zcode              | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| ZCode plugin              | zcode-plugin       |       |        |    ✅    |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
+| Zero                      | zero               | ✅ 🌏 |        |  ✅ 🌏   |        |          |   ✅ 🌏   |   🌏   | ✅ 🌏 |             |        |           |
+| Pool (Poolside)           | pool               | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| DeepSeek Harness          | dsh                | ✅ 🌏 |        |    🌏    |        |          |           | ✅ 🌏  |       |             |        |           |
+| DeepCode                  | deepcode           | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  |       |    ✅ 🌏    |        |           |
 
 <!-- SUPPORTED_TOOLS_DOCS:END -->
 
@@ -97,8 +99,8 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 
 The `hermesagent` target is validated against Hermes Agent v0.23.4 (release
 `v0.23.4`). The supported contract covers project rules, ignore patterns,
-subagents, and checks, plus global MCP servers, commands, subagents, skills,
-hooks, and permissions. Generation, `--check`, and import round-trips are
+commands, subagents, skills, and checks, plus global MCP servers, commands,
+subagents, skills, hooks, and permissions. Generation, `--check`, and import round-trips are
 covered for both advertised scopes.
 
 Rulesync honors Hermes profiles through `HERMES_HOME`. When it is set, its value
@@ -122,8 +124,28 @@ too, rather than to `%LOCALAPPDATA%\hermes`.
 Project plugins are registered by adding their names to
 `$HERMES_HOME/config.yaml`, but Rulesync does not persist Hermes's global
 project-plugin trust gate. Run Hermes from a trusted project root with
-`HERMES_ENABLE_PROJECT_PLUGINS=true` for an explicit, session-scoped opt-in. A
-future Hermes release that changes its loaders, schemas, or plugin API requires
+`HERMES_ENABLE_PROJECT_PLUGINS=true` for an explicit, session-scoped opt-in.
+Hermes resolves a plugin name collision in favor of the project copy, so in a
+project that has its own generated `rulesync-commands` or `rulesync-subagents`
+plugin, those project plugins replace the global ones of the same name.
+
+Project skills are written to `.hermes/skills/<name>/SKILL.md`, the
+Hermes-native project skill root (Hermes v0.20.3 and later). Hermes loads them
+only after you trust the repository with `hermes skills trust`, which records
+the decision in `skills.trusted_project_dirs` of your profile's `config.yaml`;
+Rulesync never writes that trust decision for you. Until then Hermes reports the
+skills as found but not loaded.
+
+Rules are written to the project-root `.hermes.md`. Hermes loads only one
+project context type per session, and `.hermes.md` has the highest priority, so
+it replaces any `AGENTS.override.md`, `AGENTS.md` (including the merged
+git-root-to-working-directory `AGENTS.md` chain), `CLAUDE.md`, or `.cursorrules`
+in the repository, for the main agent and for delegated subagents. Non-root
+Rulesync rules are folded into that single file. If you rely on an `AGENTS.md`
+chain for Hermes, leave `hermesagent` out of the `rules` feature (for example,
+generate rules with the `agentsmd` target instead).
+
+A future Hermes release that changes its loaders, schemas, or plugin API requires
 a new compatibility validation.
 
 ## AugmentCode (Auggie 1.x) compatibility
@@ -143,19 +165,24 @@ reads the key).
 
 ## OpenHands coverage
 
-The `openhands` target covers the two OpenHands surfaces that are not shared
-with other tools: project hooks (`.openhands/hooks.json`) and global MCP servers
-(`~/.openhands/mcp.json`). OpenHands reads rules from `AGENTS.md` and skills
-from `.agents/skills/`, so use the `agentsmd` and `agentsskills` targets
-alongside it for those; the `openhands` target does not write them again. See
-[File Formats](./file-formats.md) for the hook and MCP details.
+The `openhands` target covers the OpenHands surfaces that are not shared with
+other tools: non-root rules as path-triggered or always-loaded skills
+(`.openhands/skills/rules/`, project only), file-based subagents
+(`.openhands/agents/` and `~/.openhands/agents/`), hooks (`.openhands/hooks.json`
+and the user-level `~/.openhands/hooks.json`, which a project file replaces) and
+global MCP servers (`~/.openhands/mcp.json`). OpenHands reads the root rule from
+`AGENTS.md` and skills from `.agents/skills/`, so use the `agentsmd` and
+`agentsskills` targets alongside it for those; the `openhands` target does not
+write them again. See [File Formats](./file-formats.md) for the rule, subagent,
+hook and MCP details.
 
 ## Deprecation notes
 
 - **Google Antigravity (`antigravity-ide` / `antigravity-cli`)** — Antigravity 2.0 splits into two products: the desktop **`antigravity-ide`** and the **`antigravity-cli`** (`agy`). As of Antigravity 2.0 the IDE reads its global MCP config and skills from the shared `~/.gemini/config/` tree — `~/.gemini/config/mcp_config.json` and `~/.gemini/config/skills/`, matching the current [MCP](https://antigravity.google/docs/mcp) and [Skills](https://antigravity.google/docs/skills) docs. The `antigravity-cli` global MCP config also lives in the shared `~/.gemini/config/mcp_config.json`, while the CLI keeps its own global skills tree at `~/.gemini/antigravity-cli/skills/`. Both targets also intentionally **share** the global rule file `~/.gemini/GEMINI.md` and the global hooks file `~/.gemini/config/hooks.json` — enabling both targets in `--global` mode writes those shared files once. For project-scope rules, **both `antigravity-ide` and `antigravity-cli`** emit the root rule as a plain cross-tool **`AGENTS.md`** at the project root (the Gemini-lineage discovery order is `AGENTS.md`, `CONTEXT.md`, `GEMINI.md`; the IDE has read `AGENTS.md` since v1.20.3) and non-root rules under `.agents/rules/` (both add trigger frontmatter to non-root rules, because Antigravity silently discards any `.md` file under a `rules/` directory that lacks a valid `trigger`, so the two targets write identical files there). In `--global` mode, both targets keep the root rule in `~/.gemini/GEMINI.md` and write each non-root rule to its own file in `~/.gemini/config/rules/` with trigger frontmatter (`always_on` unless the rule's globs or its `antigravity.trigger` say otherwise), because Antigravity truncates every rule file at 24,000 bytes and loads that directory as separate global rules (see the [Antigravity rules docs](https://antigravity.google/docs/rules)). A nested rule is flattened to a top-level name there (`frontend/style.md` → `frontend-style.md`), since Antigravity reads only that directory's top level. The two targets write identical files there. The directory holds global rules created outside rulesync too, so `generate --delete` never removes files there: after deleting or renaming a rulesync rule, remove its old file by hand. The per-file limit is not the only cap: always-on and global rules also share a 20,000-token budget, over which rules are demoted to path pointers. For **commands**, Antigravity retires workflows on October 19, 2026 and documents [skills as their replacement](https://antigravity.google/docs/migration/workflows-to-skills) (a skill is invoked as `/<skill-name>` exactly like a workflow, and wins over a workflow of the same name), so both targets emit each command as a skill: `.agents/skills/<name>/SKILL.md` in the project, and `~/.gemini/config/skills/<name>/SKILL.md` (IDE) or `~/.gemini/antigravity-cli/skills/<name>/SKILL.md` (CLI) in `--global` mode — the same directories the skills feature writes. `<name>` is the command's trigger (`antigravity.trigger`, then a root `trigger`, then a `trigger: /name` line in the body, defaulting to the filename), and the skill gets `name`/`description` frontmatter. A rulesync skill with the same name that is written to the same skills directory (it targets `*` or a tool sharing that directory) takes precedence: the command is skipped with a warning, whichever targets and features a given run includes, so a partial run never overwrites the skill. The commands feature does not sweep the shared skills tree, so the skill of a deleted command is removed by `generate --delete` with the skills feature enabled. `rulesync import` still reads legacy workflows from `.agents/workflows/` (project) and, in `--global` mode, from `~/.gemini/config/workflows/` (IDE; the Antigravity 2.0 global workflows directory named by the migration guide) or `~/.gemini/antigravity-cli/global_workflows/` (CLI), and `generate --delete` removes every `*.md` file left in those workflow directories, including hand-written ones (import them first to keep them). In `--global` mode, `antigravity-ide` import also reads the pre-2.0 `~/.gemini/antigravity/global_workflows/` directory, where earlier rulesync versions wrote IDE global commands; a workflow with the same file name in `~/.gemini/config/workflows/` wins, and `generate --delete` never sweeps the pre-2.0 directory.
 - **Continue (`continue`)** — Continue is end of life: Continue [joined Cursor](https://continue.dev) on 2026-06-18, the [continuedev/continue repository](https://github.com/continuedev/continue) is read-only with a final **v2.0.0** VS Code release (2026-06-19) and its last commit on 2026-07-21, and the in-product deprecation banner expired on 2026-09-09. The `continue` target stays supported as a frozen-compatibility target: every adapter was verified against that final source tree (commit [`5522c6f4`](https://github.com/continuedev/continue/tree/5522c6f44ca0ac3528b37244818fbfa39b5af470), which the source links in the code and docs are pinned to), and nothing about the file formats will move again, so existing output keeps working for anyone still running the last release. Do not expect new Continue capabilities to be tracked; new projects should pick an actively maintained tool instead.
-- **Firebender (`firebender`)** — Firebender has shut down: the [transition notice](https://firebender.com/shutdown) (first archived [2026-10-31](https://web.archive.org/web/20261031001100/https://firebender.com/shutdown)) says "Firebender's plugin coding agent product ends October 31, 2026", every page of the [Firebender docs](https://docs.firebender.com/about/changelog) carries the same end-of-service banner, and no plugin release has followed v1.0.12 (2026-07-17). The `firebender` target is deprecated and will be removed in the next major release. Until then its generate and import behavior is unchanged and no new Firebender capabilities will be tracked; use `rulesync import --targets firebender` to move existing `.firebender/` and `firebender.json` content into `.rulesync/`, then pick an actively maintained target.
-- **Kiro (`kiro`)** — Kiro ships as two products with diverging config formats: the **Kiro IDE** reads Markdown subagents (`.kiro/agents/*.md`) and structured JSON hooks (`.kiro/hooks/*.json`, format `{ "version": "v1", "hooks": [ ... ] }`), while the **Kiro CLI** reads JSON agent-config subagents (`.kiro/agents/*.json`). A single target cannot emit both subagent shapes faithfully, so `kiro` is split into **`kiro-cli`** and **`kiro-ide`**. The legacy `kiro` target is kept as a **deprecated alias** (its current mixed output is unchanged for backward compatibility). Shared surfaces (steering rules with `inclusion`, `.kiro/settings/mcp.json`, `.kiro/prompts/` commands, `.kiro/skills/`, `.kiroignore`, permissions) are identical between the two (the ignore ✅ / 🌏 for `kiro-cli` is conditional: Kiro's [capability matrix](https://kiro.dev/docs/kiroignore/) lists only CLI V3 for both `.kiroignore` and `~/.kiro/settings/kiroignore`); they differ only in **subagents** (`.md` vs `.json`). **Hooks** are the same for both: a single `.kiro/hooks/rulesync.json` (whose `hooks` array holds every generated hook) in both project (`.kiro/hooks/`) and global (`~/.kiro/hooks/`) scope, mapping canonical lifecycle events to Kiro's PascalCase triggers (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`) and supporting both `agent` (prompt) and `command` actions (`PermissionRequest` runs command actions only). Kiro CLI 3.0 [migrated to that format](https://kiro.dev/docs/cli/v3/hooks-migration/) and no longer reads the embedded agent hooks in `.kiro/agents/default.json`, which only the deprecated `kiro` alias still writes (including `cacheTtl` ⇄ `cache_ttl_seconds`). Global **skills** (`~/.kiro/skills/`), global **ignore** (`~/.kiro/settings/kiroignore`; Kiro's [capability matrix](https://kiro.dev/docs/kiroignore/) lists only CLI V3 for it), and global Kiro IDE **subagents** (`~/.kiro/agents/`) are also supported, as are global Kiro CLI **commands** (`~/.kiro/prompts/`) and **subagents** (`~/.kiro/agents/`). Kiro's shared MCP file preserves per-server `disabledTools`, and for every Kiro target (including the deprecated `kiro` alias) global MCP generation keeps the other top-level keys of `~/.kiro/settings/mcp.json` (such as `identityProvider`).
+- **Firebender (`firebender`, removed)** — Firebender has shut down: the [transition notice](https://firebender.com/shutdown) (first archived [2026-10-31](https://web.archive.org/web/20261031001100/https://firebender.com/shutdown)) says "Firebender's plugin coding agent product ends October 31, 2026", and no plugin release followed v1.0.12 (2026-07-17). The `firebender` target was deprecated in Rulesync 43.15.0 and is removed in Rulesync 44.0.0. `firebender` is no longer a known target: `--targets firebender` generates nothing (each feature warns that the target does not support it), while `firebender` in the `targets` of `rulesync.jsonc` (array or object form; the array form fails with a schema error that does not name the target) makes the configuration fail to load, `--retire-targets firebender` is rejected as an unknown target, and `targets: [firebender]` in frontmatter is rejected, so remove those entries before upgrading; a leftover `firebender:` section in skill frontmatter or a `firebender` block in `mcp.jsonc` / `hooks.jsonc` is ignored. Rulesync no longer writes, imports or deletes `.firebender/` and `firebender.json` (`import --targets firebender` reads nothing on 44.x, and `rulesync gitignore` drops the old `.firebender/` entries from its managed block), so `generate --delete` and `--retire-targets` leave them in place. To migrate, run the last 43.x release (`npx rulesync@43 import --targets firebender`, plus `--global` for `~/.firebender/`) to copy the content into `.rulesync/`, then delete the Firebender files by hand and pick an actively maintained target.
+- **Grok CLI (`grokcli`)** — The target for xAI's Grok Build is now named **`grokbuild`**, after the product. `grokcli` is kept as a **deprecated alias** and will be removed in a future major release. Wherever a target name is read, `grokcli` resolves to `grokbuild` with a deprecation warning, printed once per command. That covers `--targets` (including `gitignore --targets`), `--retire-targets`, `convert --from` / `--to`, `fetch --target`, `targets` and `outputRoots` in `rulesync.jsonc`, the `targets` frontmatter of rule, command, subagent, skill and check files, the per-server `targets` of `mcp.jsonc`, and the programmatic API. A tool-scoped `grokcli` block in `mcp.jsonc`, `hooks.jsonc` or `permissions.jsonc`, and a `grokcli:` section in a command, subagent or skill file's frontmatter, is read as the `grokbuild` one. When both are present, the `grokbuild` one wins and the `grokcli` one is ignored with a warning. The generated files are unchanged. `rulesync import` writes `grokbuild` keys, and when it merges into an existing `.rulesync/permissions.jsonc` it rewrites a `grokcli` block there as `grokbuild`. `rulesync doctor` reports a `grokcli` left in the `targets` or `outputRoots` of the configuration file as `config/deprecated-target`. Rename it to `grokbuild` at your convenience.
+- **Kiro (`kiro`)** — Kiro ships as two products with diverging config formats: the **Kiro IDE** reads Markdown subagents (`.kiro/agents/*.md`) and structured JSON hooks (`.kiro/hooks/*.json`, format `{ "version": "v1", "hooks": [ ... ] }`), while the **Kiro CLI** reads JSON agent-config subagents (`.kiro/agents/*.json`). A single target cannot emit both subagent shapes faithfully, so `kiro` is split into **`kiro-cli`** and **`kiro-ide`**. The legacy `kiro` target is kept as a **deprecated alias** (its current mixed output is unchanged for backward compatibility). Shared surfaces (steering rules with `inclusion`, `.kiro/settings/mcp.json`, `.kiro/prompts/` commands, `.kiro/skills/`, `.kiroignore`, permissions) are identical between the two (the ignore ✅ / 🌏 for `kiro-cli` is conditional: Kiro's [capability matrix](https://kiro.dev/docs/kiroignore/) lists only CLI V3 for both `.kiroignore` and `~/.kiro/settings/kiroignore`); they differ only in **subagents** (`.md` vs `.json`). **Hooks** are the same for both: a single `.kiro/hooks/rulesync.json` (whose `hooks` array holds every generated hook) in both project (`.kiro/hooks/`) and global (`~/.kiro/hooks/`) scope, mapping canonical lifecycle events to Kiro's PascalCase triggers (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `PreCompact`, `PostCompact`, `Stop`, and the CLI V3-only `SessionEnd` and `SubagentStop`) and supporting both `agent` (prompt) and `command` actions (`PermissionRequest` runs command actions only). Kiro CLI 3.0 [migrated to that format](https://kiro.dev/docs/cli/v3/hooks-migration/) and no longer reads the embedded agent hooks in `.kiro/agents/default.json`, which only the deprecated `kiro` alias still writes (including `cacheTtl` ⇄ `cache_ttl_seconds`). Global **skills** (`~/.kiro/skills/`), global **ignore** (`~/.kiro/settings/kiroignore`; Kiro's [capability matrix](https://kiro.dev/docs/kiroignore/) lists only CLI V3 for it), and global Kiro IDE **subagents** (`~/.kiro/agents/`) are also supported, as are global Kiro CLI **commands** (`~/.kiro/prompts/`) and **subagents** (`~/.kiro/agents/`). Kiro's shared MCP file preserves per-server `disabledTools`, and for every Kiro target (including the deprecated `kiro` alias) global MCP generation keeps the other top-level keys of `~/.kiro/settings/mcp.json` (such as `identityProvider`).
 - **Letta Code hooks (`lettacode`)** — Only the hooks feature is affected; the target itself is not deprecated. Letta Code documents its `settings.json` hooks as [deprecated](https://docs.letta.com/reference/deprecated/hooks) ("may be removed in a future release", no date given) in favor of [Mods](https://docs.letta.com/configuration/mods), which are JS/TS code modules rulesync does not generate. The hooks loader still ships (as of v0.34.24), so rulesync keeps writing `.letta/settings.json` / `~/.letta/settings.json` hooks and `generate` warns once per run when it writes any. See [File Formats > `.rulesync/hooks.jsonc`](./file-formats.md#rulesynchooksjsonc).
 - **Reasonix (`reasonix`)** — Upstream is no longer maintained: [studio-v2.61.0 / v2.61.0](https://github.com/esengine/DeepSeek-Reasonix/releases/tag/studio-v2.61.0) (2026-11-12) is announced as the last release, and the [DeepSeek-Reasonix repository](https://github.com/esengine/DeepSeek-Reasonix) is archived. The `reasonix` target is not deprecated and stays supported for every feature, so existing output keeps working for anyone running a released build (the 2.x line up to v2.61.0, and the 1.x line up to v1.39.11). Since nothing upstream will move again, no new Reasonix capabilities will be tracked; whether the target is later deprecated or frozen is decided separately.
 - **Roo Code (`roo`)** — Roo Code is end of life: its final release was **v3.54.0 (2026-05-15)** and the [Roo-Code repository](https://github.com/RooCodeInc/Roo-Code) is archived, so nothing about the target will move again. New projects should target **`zoocode`** instead — [Zoo Code](https://github.com/Zoo-Code-Org/Zoo-Code) is the community continuation named by the Roo shutdown notice, and it continues Roo's release numbering. The `roo` target stays supported because Zoo Code still reads the `.roo/` project tree and `~/.roo` global tree verbatim, so existing `roo` output keeps working; what it no longer tracks is anything Zoo Code added after the fork. The two targets write the same files, so enable one per project rather than both — see the Zoo Code note in [File formats](./file-formats.md) for the fail-open hazard a `--targets roo` generate creates in a shared `.roomodes`. **Permissions are the one exception**: the two lineages spell the command allow/deny lists differently (`roo-cline.*` vs `zoo-code.*`), so both pairs coexist in one `.vscode/settings.json` and neither target touches the other's — see the Roo Code paragraph in [File formats](./file-formats.md).

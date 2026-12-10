@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { CLAUDECODE_SETTINGS_SCHEMA_URL } from "../../constants/claudecode-paths.js";
+import { PI_MODELS_SCHEMA_URL } from "../../constants/pi-paths.js";
 import { deriveSharedFileWriters } from "../../lib/shared-file-derive.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
@@ -1427,17 +1428,20 @@ describe("SHARED_CONFIG_OWNERSHIP", () => {
 });
 
 describe("ensured keys", () => {
-  it("only the two Claude Code settings files ensure a key, and it is $schema", () => {
+  it("only the Claude Code settings files and Pi's models.json ensure a key, and it is $schema", () => {
+    const expected: Record<string, string> = {
+      [CLAUDE_SETTINGS_SHARED_FILE_KEY]: CLAUDECODE_SETTINGS_SCHEMA_URL,
+      [CLAUDE_SETTINGS_LOCAL_SHARED_FILE_KEY]: CLAUDECODE_SETTINGS_SCHEMA_URL,
+      ".pi/agent/models.json": PI_MODELS_SCHEMA_URL,
+    };
     const ensuring = Object.entries(SHARED_CONFIG_OWNERSHIP)
       .filter(([, declaration]) => declaration.ensuredKeys !== undefined)
       .map(([fileKey]) => fileKey)
       .toSorted();
-    expect(ensuring).toEqual(
-      [CLAUDE_SETTINGS_SHARED_FILE_KEY, CLAUDE_SETTINGS_LOCAL_SHARED_FILE_KEY].toSorted(),
-    );
+    expect(ensuring).toEqual(Object.keys(expected).toSorted());
     for (const fileKey of ensuring) {
       expect(SHARED_CONFIG_OWNERSHIP[fileKey]?.ensuredKeys).toEqual({
-        $schema: CLAUDECODE_SETTINGS_SCHEMA_URL,
+        $schema: expected[fileKey],
       });
     }
   });
@@ -1846,7 +1850,7 @@ describe("applySharedConfigPatch", () => {
     expect(() =>
       applySharedConfigPatch({
         fileKey: TAKT_CONFIG_SHARED_FILE_KEY,
-        feature: "rules",
+        feature: "hooks",
         existingContent: "",
         patch: {},
       }),
@@ -1884,7 +1888,7 @@ describe("diffSharedConfigOwnedKeys", () => {
         existingContent: 'model = "gpt-5"\n\n[mcp_servers.foo]\ncommand = "foo"\n',
         newContent: 'model = "gpt-5"\n',
       }),
-    ).toEqual([{ action: "delete", key: "mcp_servers" }]);
+    ).toEqual([{ action: "delete", key: "mcp_servers", keyPath: ["mcp_servers"] }]);
   });
 
   it("should report a retracted servers key in .vscode/mcp.json and mcp_servers in .vibe/config.toml as deletions", () => {
@@ -1894,14 +1898,14 @@ describe("diffSharedConfigOwnedKeys", () => {
         existingContent: JSON.stringify({ inputs: [], servers: { foo: { command: "foo" } } }),
         newContent: JSON.stringify({ inputs: [] }),
       }),
-    ).toEqual([{ action: "delete", key: "servers" }]);
+    ).toEqual([{ action: "delete", key: "servers", keyPath: ["servers"] }]);
     expect(
       diffSharedConfigOwnedKeys({
         fileKey: VIBE_CONFIG_SHARED_FILE_KEY,
         existingContent: ['active_model = "a"', "mcp_servers = []", ""].join("\n"),
         newContent: 'active_model = "a"\n',
       }),
-    ).toEqual([{ action: "delete", key: "mcp_servers" }]);
+    ).toEqual([{ action: "delete", key: "mcp_servers", keyPath: ["mcp_servers"] }]);
   });
 
   it("should report owned JSON keys added, changed and removed, sorted by key", () => {
@@ -1912,24 +1916,146 @@ describe("diffSharedConfigOwnedKeys", () => {
         newContent: JSON.stringify({
           $schema: CLAUDECODE_SETTINGS_SCHEMA_URL,
           language: "Japanese",
-          theme: "light",
+          theme: "dark",
         }),
       }),
     ).toEqual([
-      { action: "delete", key: "hooks" },
-      { action: "write", key: "language" },
+      // The gateway adds the editor pointer to a file that lacks one.
+      { action: "write", key: "$schema", keyPath: ["$schema"] },
+      { action: "delete", key: "hooks", keyPath: ["hooks"] },
+      { action: "write", key: "language", keyPath: ["language"] },
     ]);
   });
 
-  it("should not report an owned key whose value is unchanged", () => {
+  it("should not report a key whose value is unchanged", () => {
     expect(
       diffSharedConfigOwnedKeys({
         fileKey: HERMES_CONFIG_SHARED_FILE_KEY,
         existingContent: "mcp_servers:\n  foo:\n    command: foo\nmodel: a\n",
-        // Restated in flow style after another key: the same value.
-        newContent: ["model: b", "mcp_servers: {foo: {command: foo}}", ""].join("\n"),
+        // Restated in flow style after another key: the same values.
+        newContent: ["model: a", "mcp_servers: {foo: {command: foo}}", ""].join("\n"),
       }),
     ).toEqual([]);
+  });
+
+  it("should report an owned key whole even when only one entry inside it changes", () => {
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: CODEXCLI_CONFIG_SHARED_FILE_KEY,
+        existingContent: '[mcp_servers.a]\ncommand = "a"\n\n[mcp_servers.b]\ncommand = "b"\n',
+        newContent: '[mcp_servers.a]\ncommand = "a"\n',
+      }),
+    ).toEqual([{ action: "write", key: "mcp_servers", keyPath: ["mcp_servers"] }]);
+  });
+
+  it("should report keys below the top level of a merged JSON key, leaving unrelated keys out", () => {
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: CLAUDE_SETTINGS_SHARED_FILE_KEY,
+        existingContent: JSON.stringify({
+          $schema: CLAUDECODE_SETTINGS_SCHEMA_URL,
+          env: { FOO: "1" },
+          permissions: {
+            allow: ["Bash(git status)"],
+            defaultMode: "plan",
+            deny: ["Read(.env)"],
+          },
+        }),
+        newContent: JSON.stringify({
+          $schema: CLAUDECODE_SETTINGS_SCHEMA_URL,
+          env: { FOO: "1" },
+          permissions: {
+            allow: ["Bash(git diff)", "Bash(git status)"],
+            ask: ["Bash(git push)"],
+            defaultMode: "plan",
+          },
+        }),
+      }),
+    ).toEqual([
+      { action: "write", key: "permissions", keyPath: ["permissions", "allow"] },
+      { action: "write", key: "permissions", keyPath: ["permissions", "ask"] },
+      { action: "delete", key: "permissions", keyPath: ["permissions", "deny"] },
+    ]);
+  });
+
+  it("should report a removed nested TOML table by its key path", () => {
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: CODEXCLI_CONFIG_SHARED_FILE_KEY,
+        existingContent: [
+          'model = "a"',
+          "",
+          "[profiles.fast]",
+          'model = "b"',
+          "",
+          "[profiles.slow]",
+          'model = "c"',
+          "",
+        ].join("\n"),
+        newContent: ['model = "a"', "", "[profiles.slow]", 'model = "c"', ""].join("\n"),
+      }),
+    ).toEqual([{ action: "delete", key: "profiles", keyPath: ["profiles", "fast"] }]);
+  });
+
+  it("should report a merged key that is removed or added whole by its top-level key path", () => {
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: CLAUDE_SETTINGS_SHARED_FILE_KEY,
+        existingContent: JSON.stringify({ permissions: { allow: ["Bash(ls)"] } }),
+        newContent: JSON.stringify({ env: { FOO: "1" } }),
+      }),
+    ).toEqual([
+      { action: "write", key: "env", keyPath: ["env"] },
+      { action: "delete", key: "permissions", keyPath: ["permissions"] },
+    ]);
+  });
+
+  it("should report a deep-merge replace key whole and a merged YAML key beside it at depth", () => {
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: HERMES_CONFIG_SHARED_FILE_KEY,
+        existingContent: [
+          "approvals:",
+          "  mode: manual",
+          "  deny: [rm]",
+          "permissions:",
+          "  allow: [ls]",
+          "",
+        ].join("\n"),
+        newContent: [
+          "approvals:",
+          "  mode: manual",
+          "  deny: [rm, curl]",
+          "permissions:",
+          "  allow: [ls]",
+          "  deny: [rm]",
+          "",
+        ].join("\n"),
+      }),
+    ).toEqual([
+      { action: "write", key: "approvals", keyPath: ["approvals", "deny"] },
+      { action: "write", key: "permissions", keyPath: ["permissions"] },
+    ]);
+  });
+
+  it("should report a merged value that changes type as a write at its own level", () => {
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: CLAUDE_SETTINGS_SHARED_FILE_KEY,
+        existingContent: JSON.stringify({ a: { b: { c: 1 } } }),
+        newContent: JSON.stringify({ a: { b: [1] } }),
+      }).filter(({ key }) => key === "a"),
+    ).toEqual([{ action: "write", key: "a", keyPath: ["a", "b"] }]);
+  });
+
+  it("should list key paths segment by segment, so a dotted key name stays one segment", () => {
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: CLAUDE_SETTINGS_SHARED_FILE_KEY,
+        existingContent: JSON.stringify({ a: { "b.c": 1 } }),
+        newContent: JSON.stringify({ a: { "b.c": 2 } }),
+      }).filter(({ key }) => key === "a"),
+    ).toEqual([{ action: "write", key: "a", keyPath: ["a", "b.c"] }]);
   });
 
   it("should treat a file that did not exist as an empty document", () => {
@@ -1939,7 +2065,7 @@ describe("diffSharedConfigOwnedKeys", () => {
         existingContent: "",
         newContent: '[mcp_servers.foo]\ncommand = "foo"\n',
       }),
-    ).toEqual([{ action: "write", key: "mcp_servers" }]);
+    ).toEqual([{ action: "write", key: "mcp_servers", keyPath: ["mcp_servers"] }]);
   });
 
   it("should report nothing for an undeclared file or unreadable content", () => {

@@ -126,6 +126,49 @@ describe("createSharedRootSelectionWatch", () => {
     expect(watch.foldedNothing({ path, target: "zoocode" })).toBe(false);
   });
 
+  it("should count an appended localRoot body as folded content only when the last writer drops it", () => {
+    const path = join(testDir, "AGENTS.md");
+    const localRoot = new RulesyncRule({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath: "local.md",
+      frontmatter: { localRoot: true, targets: ["*"] },
+      body: "# Local",
+      validate: false,
+    });
+    const observeFold = (watch: ReturnType<typeof createSharedRootSelectionWatch>) =>
+      watch.observe({
+        toolTarget: "codexcli",
+        includeNarrowed: notNarrowed,
+        rulesyncFiles: [rule("overview.md"), localRoot],
+        toolFiles: [rootRule({ Rule: CodexcliRule, content: "# Root\n\n# Local" })],
+        appendedLocalRootBody: () => "# Local",
+      });
+
+    // The last writer keeps the localRoot body in its own local file.
+    const lossy = createSharedRootSelectionWatch({ logger: createMockLogger() });
+    observeFold(lossy);
+    lossy.observe({
+      toolTarget: "opencode",
+      includeNarrowed: notNarrowed,
+      rulesyncFiles: [rule("overview.md"), localRoot],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: ROOT_ONLY })],
+    });
+    expect(lossy.foldedNothing({ path, target: "codexcli" })).toBe(false);
+
+    // The last writer appends the same body, so nothing is lost.
+    const kept = createSharedRootSelectionWatch({ logger: createMockLogger() });
+    observeFold(kept);
+    kept.observe({
+      toolTarget: "opencode",
+      includeNarrowed: notNarrowed,
+      rulesyncFiles: [rule("overview.md"), localRoot],
+      toolFiles: [rootRule({ Rule: OpenCodeRule, content: "# Overview\n\n# Root\n\n# Local" })],
+      appendedLocalRootBody: () => "# Local",
+    });
+    expect(kept.foldedNothing({ path, target: "codexcli" })).toBe(true);
+  });
+
   it("should skip a file another warning already names", () => {
     const logger = createMockLogger();
     const watch = createSharedRootSelectionWatch({ logger });

@@ -49,14 +49,15 @@ import { CodexcliCommand } from "./codexcli-command.js";
 import { CommandcodeCommand } from "./commandcode-command.js";
 import { ContinueCommand } from "./continue-command.js";
 import { CopilotCommand } from "./copilot-command.js";
+import { CopilotcliPluginCommand } from "./copilotcli-plugin-command.js";
 import { CursorCommand } from "./cursor-command.js";
 import { DevinCommand } from "./devin-command.js";
 import { FactorydroidCommand } from "./factorydroid-command.js";
-import { FirebenderCommand } from "./firebender-command.js";
 import { GajaecodeCommand } from "./gajaecode-command.js";
 import { GitlabduoCommand } from "./gitlabduo-command.js";
+import { GitlabduoPluginCommand } from "./gitlabduo-plugin-command.js";
 import { GooseCommand } from "./goose-command.js";
-import { GrokcliCommand } from "./grokcli-command.js";
+import { GrokbuildCommand } from "./grokbuild-command.js";
 import { HermesagentCommand } from "./hermesagent-command.js";
 import { JunieCommand } from "./junie-command.js";
 import { KiloCommand } from "./kilo-command.js";
@@ -66,6 +67,7 @@ import { KiroCliCommand } from "./kiro-cli-command.js";
 import { KiroCommand } from "./kiro-command.js";
 import { KiroIdeCommand } from "./kiro-ide-command.js";
 import { LettacodeCommand } from "./lettacode-command.js";
+import { MakiCommand } from "./maki-command.js";
 import { MimocodeCommand } from "./mimocode-command.js";
 import { OmpCommand } from "./omp-command.js";
 import { OpenCodeCommand } from "./opencode-command.js";
@@ -94,7 +96,24 @@ import { TraeCommand } from "./trae-command.js";
 import { WarpCommand } from "./warp-command.js";
 import { ZcodeCommand } from "./zcode-command.js";
 import { ZcodePluginCommand } from "./zcode-plugin-command.js";
+import { ZedCommand } from "./zed-command.js";
 import { ZoocodeCommand } from "./zoocode-command.js";
+
+/** The first command of a run that writes a given tool file (`skipOutputPathCollision`). */
+type OutputPathOrigin = {
+  originalPath: string;
+  flattenedPath: string;
+  curated: boolean;
+  index: number;
+};
+
+/** Whether a rulesync command was installed from `sources` (`commands/.curated/`). */
+function isCuratedRulesyncCommand(rulesyncCommand: RulesyncCommand): boolean {
+  return rulesyncCommand
+    .getRelativeDirPath()
+    .split(/[\\/]/)
+    .includes(basename(CURATED_COMMANDS_FEATURE_SUBDIR));
+}
 
 /**
  * Factory entry for each tool command class.
@@ -165,6 +184,12 @@ type ToolCommandFactory = {
       rulesyncCommand: RulesyncCommand;
       global: boolean;
       inputRoots: readonly string[];
+      /**
+       * Every target that generates commands into the same output root in
+       * this run, for a tool whose output can collide with another target's
+       * (Zed and Antigravity both emit commands into `.agents/skills/`).
+       */
+      runToolTargets: readonly ToolTarget[];
     }): Promise<string | null> | string | null;
   };
   meta: {
@@ -210,6 +235,16 @@ type ToolCommandFactory = {
      */
     committedOutput?: boolean;
     failOnFlattenCollision?: boolean;
+    /**
+     * When true, two commands whose tool files land on the same output path
+     * although their (flattened) source paths differ — a tool that normalizes
+     * names further, like Copilot lowercasing skill names so `Deploy.md` and
+     * `deploy.md` both become `deploy/SKILL.md` — do not overwrite each other
+     * silently: one is kept and the other is skipped with a warning. A local
+     * command beats a curated (`sources`) one and, between two of the same
+     * kind, the later one (a later input root) wins.
+     */
+    skipOutputPathCollision?: boolean;
     /**
      * When true, a command from `loadAdditionalImportFiles` is treated as a
      * duplicate of an already-loaded one whose *basename* matches, not just its
@@ -463,7 +498,28 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     {
       class: CopilotCommand,
       meta: {
+        // Prompt files run only in VS Code's deprecated Local harness (removed
+        // by February 2027), so commands are emitted as skills
+        // (`.github/skills/<name>/SKILL.md`, invoked as `/<name>`). The
+        // settable path stays the legacy prompts directory, so import and the
+        // `--delete` sweep still read previously generated prompt files.
         extension: "prompt.md",
+        skipOutputPathCollision: true,
+        supportsProject: true,
+        supportsGlobal: false,
+        isSimulated: false,
+        supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "copilotcli-plugin",
+    {
+      // `<plugin>/com.github.copilot/commands/*.md` in an Agent Plugins 1.0
+      // bundle. https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
+      class: CopilotcliPluginCommand,
+      meta: {
+        extension: "md",
         supportsProject: true,
         supportsGlobal: false,
         isSimulated: false,
@@ -493,22 +549,6 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // .factory/commands/ (project) and ~/.factory/commands/ (personal/global).
         // https://docs.factory.com/harness/custom-slash-commands
         extension: "md",
-        supportsProject: true,
-        supportsGlobal: true,
-        isSimulated: false,
-        supportsSubdirectory: false,
-      },
-    },
-  ],
-  [
-    "firebender",
-    {
-      class: FirebenderCommand,
-      meta: {
-        // Firebender commands are `.mdc` files under .firebender/commands/
-        // (project) and ~/.firebender/commands/ (personal/global).
-        // https://docs.firebender.com/api-reference/commands
-        extension: "mdc",
         supportsProject: true,
         supportsGlobal: true,
         isSimulated: false,
@@ -550,9 +590,24 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     },
   ],
   [
-    "grokcli",
+    "gitlabduo-plugin",
     {
-      class: GrokcliCommand,
+      // `<plugin>/commands/*.md` in a GitLab Duo CLI plugin, scanned flat.
+      // https://docs.gitlab.com/user/gitlab_duo_cli/customize/#create-a-plugin
+      class: GitlabduoPluginCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: false,
+        isSimulated: false,
+        supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "grokbuild",
+    {
+      class: GrokbuildCommand,
       meta: {
         // `.grok/commands/*.md` (project) / `~/.grok/commands/*.md` (global).
         extension: "md",
@@ -572,7 +627,10 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
       class: HermesagentCommand,
       meta: {
         extension: "json",
-        supportsProject: false,
+        // Project scope writes the same plugin under the project's
+        // `.hermes/plugins/`, which Hermes loads only behind its project-plugin
+        // trust gate, like the subagents plugin.
+        supportsProject: true,
         supportsGlobal: true,
         isSimulated: false,
         supportsSubdirectory: false,
@@ -712,6 +770,21 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // is committed and may hold hand-written prompts: not gitignored, and
         // never swept by `--delete`.
         committedOutput: true,
+      },
+    },
+  ],
+  [
+    "maki",
+    {
+      // `.maki/commands/` (project) and `~/.config/maki/commands/` (user).
+      // https://maki.sh/docs/commands/
+      class: MakiCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
       },
     },
   ],
@@ -1050,6 +1123,27 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
       },
     },
   ],
+  [
+    "zed",
+    {
+      class: ZedCommand,
+      meta: {
+        // Zed has no command file format: every skill is a `/name` slash
+        // command, and `disable-model-invocation: true` keeps it user-invoked.
+        // Commands are emitted as `.agents/skills/<name>/SKILL.md` (project)
+        // and `~/.agents/skills/<name>/SKILL.md` (global). The skills feature
+        // owns that tree, so import and generate-delete never scan it —
+        // mirrors the Devin, Warp and Kimi Code commands targets.
+        // https://zed.dev/docs/ai/skills
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
+        skipToolFileScan: true,
+      },
+    },
+  ],
 ]);
 
 /**
@@ -1102,11 +1196,16 @@ export class CommandsProcessor extends FeatureProcessor {
   private readonly toolTarget: CommandsProcessorToolTarget;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }
   private readonly getFactory: GetFactory;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
+  private readonly runToolTargets: readonly ToolTarget[];
 
   constructor({
     outputRoot = process.cwd(),
@@ -1116,6 +1215,7 @@ export class CommandsProcessor extends FeatureProcessor {
     getFactory = defaultGetFactory,
     dryRun = false,
     flattenedCommandNaming = "basename",
+    runToolTargets = [],
     logger,
   }: {
     outputRoot?: string;
@@ -1125,6 +1225,8 @@ export class CommandsProcessor extends FeatureProcessor {
     getFactory?: GetFactory;
     dryRun?: boolean;
     flattenedCommandNaming?: FlattenedCommandNaming;
+    /** See `getWriteBlockReason`'s `runToolTargets`. */
+    runToolTargets?: readonly ToolTarget[];
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
@@ -1138,6 +1240,7 @@ export class CommandsProcessor extends FeatureProcessor {
     this.global = global;
     this.getFactory = getFactory;
     this.flattenedCommandNaming = flattenedCommandNaming;
+    this.runToolTargets = runToolTargets;
   }
 
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
@@ -1153,6 +1256,7 @@ export class CommandsProcessor extends FeatureProcessor {
       global: this.global,
     });
     const flattenedPathOrigins = new Map<string, string>();
+    const outputPathOrigins = new Map<string, OutputPathOrigin>();
 
     const toolCommands: ToolCommand[] = [];
     for (const rulesyncCommand of rulesyncCommands) {
@@ -1179,6 +1283,7 @@ export class CommandsProcessor extends FeatureProcessor {
         rulesyncCommand: commandToConvert,
         global: this.global,
         inputRoots: this.inputRoots,
+        runToolTargets: this.runToolTargets,
       });
       if (writeBlockReason !== undefined && writeBlockReason !== null) {
         // Checked before the collision bookkeeping so a name the tool refuses
@@ -1206,14 +1311,21 @@ export class CommandsProcessor extends FeatureProcessor {
           flattenedPathOrigins.set(flattenedPath, originalRelativePath);
         }
       }
-      toolCommands.push(
-        factory.class.fromRulesyncCommand({
-          outputRoot: this.outputRoot,
-          rulesyncCommand: commandToConvert,
-          global: this.global,
-          logger: this.logger,
-        }),
-      );
+      const toolCommand = factory.class.fromRulesyncCommand({
+        outputRoot: this.outputRoot,
+        rulesyncCommand: commandToConvert,
+        global: this.global,
+        logger: this.logger,
+      });
+      this.addToolCommand({
+        enabled: factory.meta.skipOutputPathCollision === true,
+        toolCommands,
+        outputPathOrigins,
+        toolCommand,
+        originalPath: originalRelativePath,
+        flattenedPath: commandToConvert.getRelativeFilePath(),
+        curated: isCuratedRulesyncCommand(rulesyncCommand),
+      });
     }
 
     const auxiliaryFiles = await factory.class.getAuxiliaryFiles?.({
@@ -1256,6 +1368,87 @@ export class CommandsProcessor extends FeatureProcessor {
     const rel = relative(basePath, fullPath);
     checkPathTraversal({ relativePath: rel, intendedRootDir: basePath });
     return rel;
+  }
+
+  /**
+   * Adds `toolCommand` to `toolCommands`, applying
+   * {@link resolveOutputPathCollision} when `enabled`.
+   */
+  private addToolCommand({
+    toolCommands,
+    ...params
+  }: Omit<Parameters<CommandsProcessor["resolveOutputPathCollision"]>[0], "index"> & {
+    toolCommands: ToolCommand[];
+  }): void {
+    const collision = this.resolveOutputPathCollision({ ...params, index: toolCommands.length });
+    if (collision === "skip") {
+      return;
+    }
+    if (typeof collision === "number") {
+      toolCommands[collision] = params.toolCommand;
+      return;
+    }
+    toolCommands.push(params.toolCommand);
+  }
+
+  /**
+   * See `skipOutputPathCollision`: what to do with `toolCommand` when an
+   * earlier command of this run (from a different flattened source path)
+   * already writes the same tool file. The higher-ranked command wins — a
+   * local command beats a curated (`sources`) one, and between two of the
+   * same kind the later one (a later input root) wins, as everywhere else.
+   * Returns `"skip"` to drop `toolCommand`, the index of the earlier tool
+   * command it replaces, or `"keep"` when there is no collision.
+   */
+  private resolveOutputPathCollision({
+    enabled,
+    outputPathOrigins,
+    toolCommand,
+    originalPath,
+    flattenedPath,
+    curated,
+    index,
+  }: {
+    enabled: boolean;
+    outputPathOrigins: Map<string, OutputPathOrigin>;
+    toolCommand: ToolCommand;
+    originalPath: string;
+    flattenedPath: string;
+    curated: boolean;
+    index: number;
+  }): "keep" | "skip" | number {
+    if (!enabled) {
+      return "keep";
+    }
+    const outputPath = toolCommand.getRelativePathFromCwd();
+    const earlier = outputPathOrigins.get(outputPath);
+    if (!earlier) {
+      outputPathOrigins.set(outputPath, { originalPath, flattenedPath, curated, index });
+      return "keep";
+    }
+    if (earlier.flattenedPath === flattenedPath) {
+      // Already reported by the flatten-collision check.
+      return "keep";
+    }
+    const replacesEarlier = !curated || earlier.curated;
+    const [kept, skipped] = replacesEarlier
+      ? [originalPath, earlier.originalPath]
+      : [earlier.originalPath, originalPath];
+    this.logger.warn(
+      `Skipping command ${quoteForLog(skipped)} for '${this.toolTarget}': ` +
+        `${quoteForLog(kept)} is written to the same ${quoteForLog(outputPath)} and takes ` +
+        `precedence; rename one of them to keep both.`,
+    );
+    if (!replacesEarlier) {
+      return "skip";
+    }
+    outputPathOrigins.set(outputPath, {
+      originalPath,
+      flattenedPath,
+      curated,
+      index: earlier.index,
+    });
+    return earlier.index;
   }
 
   /**

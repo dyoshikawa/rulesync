@@ -6,12 +6,14 @@ import { RulesyncHooks } from "../features/hooks/rulesync-hooks.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { RulesyncMcp } from "../features/mcp/rulesync-mcp.js";
+import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { serializeSharedConfig } from "../features/shared/shared-config-gateway.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
 import type { RulesyncFile, RulesyncFileParams } from "../types/rulesync-file.js";
@@ -129,6 +131,12 @@ export async function importFromTool(params: {
     strategy: IGNORE_IMPORT_STRATEGY,
   });
   const mcpCount = await runFeatureImport({ config, tool, logger, strategy: MCP_IMPORT_STRATEGY });
+  const modelsCount = await runFeatureImport({
+    config,
+    tool,
+    logger,
+    strategy: MODELS_IMPORT_STRATEGY,
+  });
   const commandsCount = await runFeatureImport({
     config,
     tool,
@@ -160,17 +168,25 @@ export async function importFromTool(params: {
     logger,
     strategy: CHECKS_IMPORT_STRATEGY,
   });
+  const workflowsCount = await runFeatureImport({
+    config,
+    tool,
+    logger,
+    strategy: WORKFLOWS_IMPORT_STRATEGY,
+  });
 
   return {
     rulesCount,
     ignoreCount,
     mcpCount,
+    modelsCount,
     commandsCount,
     subagentsCount,
     skillsCount,
     hooksCount,
     permissionsCount,
     checksCount,
+    workflowsCount,
   };
 }
 
@@ -475,6 +491,20 @@ const MCP_IMPORT_STRATEGY: ImportStrategy = {
   createdLabel: "MCP files",
 };
 
+const MODELS_IMPORT_STRATEGY: ImportStrategy = {
+  feature: "models",
+  getToolTargets: (global) => ModelsProcessor.getToolTargets({ global }),
+  createProcessor: ({ config, tool, global, logger }) =>
+    new ModelsProcessor({
+      outputRoot: getToolOutputRoot({ config, tool }),
+      toolTarget: tool,
+      global,
+      logger,
+    }),
+  missingLabel: "models files",
+  createdLabel: "models file(s)",
+};
+
 const COMMANDS_IMPORT_STRATEGY: ImportStrategy = {
   feature: "commands",
   getToolTargets: (global) => CommandsProcessor.getToolTargets({ global, includeSimulated: false }),
@@ -494,6 +524,11 @@ const SUBAGENTS_IMPORT_STRATEGY: ImportStrategy = {
   // Simulated subagents have no tool files to read back.
   getToolTargets: (global) =>
     SubagentsProcessor.getToolTargets({ global, includeSimulated: false }),
+  importable: {
+    getToolTargets: (global) =>
+      SubagentsProcessor.getToolTargets({ global, includeSimulated: false, importOnly: true }),
+    label: "subagents",
+  },
   createProcessor: ({ config, tool, global, logger }) =>
     new SubagentsProcessor({
       outputRoot: getToolOutputRoot({ config, tool }),
@@ -569,4 +604,18 @@ const CHECKS_IMPORT_STRATEGY: ImportStrategy = {
     }),
   missingLabel: "check files",
   createdLabel: "check files",
+};
+
+const WORKFLOWS_IMPORT_STRATEGY: ImportStrategy = {
+  feature: "workflows",
+  getToolTargets: (global) => WorkflowsProcessor.getToolTargets({ global }),
+  createProcessor: ({ config, tool, global, logger }) =>
+    new WorkflowsProcessor({
+      outputRoot: getToolOutputRoot({ config, tool }),
+      toolTarget: tool,
+      global,
+      logger,
+    }),
+  missingLabel: "workflow files",
+  createdLabel: "workflow file(s)",
 };

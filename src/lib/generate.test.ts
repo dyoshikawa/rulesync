@@ -12,6 +12,7 @@ import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { RulesyncSubagent } from "../features/subagents/rulesync-subagent.js";
@@ -31,6 +32,7 @@ import {
   generate,
   GENERATION_STEP_GRAPH,
   inspectInputRoots,
+  mergeSweepWrittenPaths,
   resolveExecutionOrder,
 } from "./generate.js";
 
@@ -69,6 +71,11 @@ vi.mock("../utils/file.js", async (importOriginal) => {
 });
 vi.mock("../features/shared/antigravity-plugin-manifest.js", () => ({
   ensureAntigravityPluginManifests: vi
+    .fn()
+    .mockResolvedValue({ count: 0, paths: [], hasDiff: false, sourceLoadFailed: false }),
+}));
+vi.mock("../features/shared/copilotcli-plugin-manifest.js", () => ({
+  ensureCopilotcliPluginManifests: vi
     .fn()
     .mockResolvedValue({ count: 0, paths: [], hasDiff: false, sourceLoadFailed: false }),
 }));
@@ -998,12 +1005,16 @@ describe("generate", () => {
       {
         feature: "commands",
         processorClass: CommandsProcessor,
-        extraOptions: () => ({ flattenedCommandNaming: "basename" }),
+        extraOptions: () => ({
+          flattenedCommandNaming: "basename",
+          // Both targets generate commands into both output roots.
+          runToolTargets: ["claudecode", "cursor"],
+        }),
       },
       {
         feature: "subagents",
         processorClass: SubagentsProcessor,
-        extraOptions: () => ({ deleteOrphans: true }),
+        extraOptions: () => ({}),
       },
       {
         feature: "hooks",
@@ -1731,6 +1742,45 @@ describe("generate", () => {
     });
   });
 
+  describe("Copilot CLI plugin manifest", () => {
+    it("ensures a manifest in every copilotcli-plugin output root in project mode", async () => {
+      mockConfig.getTargets.mockReturnValue(["copilotcli-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/plugins/a", "/plugins/b"]);
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      vi.mocked(ensureCopilotcliPluginManifests).mockResolvedValueOnce({
+        count: 1,
+        paths: ["plugin.json"],
+        hasDiff: true,
+        sourceLoadFailed: false,
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCopilotcliPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ outputRoots: ["/plugins/a", "/plugins/b"] }),
+      );
+      expect(ensureAntigravityPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ outputRoots: [] }),
+      );
+      expect(result.pluginManifestCount).toBe(1);
+      expect(result.pluginManifestPaths).toEqual(["plugin.json"]);
+      expect(result.hasDiff).toBe(true);
+    });
+
+    it("ensures no manifest in global mode", async () => {
+      mockConfig.getGlobal.mockReturnValue(true);
+      mockConfig.getTargets.mockReturnValue(["copilotcli-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/home/user"]);
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCopilotcliPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ outputRoots: [] }),
+      );
+    });
+  });
+
   describe("global mode", () => {
     beforeEach(() => {
       mockConfig.getGlobal.mockReturnValue(true);
@@ -2372,8 +2422,11 @@ describe("GENERATION_STEP_GRAPH", () => {
       "ignore",
       "commands",
       "skills",
+      // Workflows write no shared file, so they run as soon as nothing blocks them.
+      "workflows",
       "subagents",
       "mcp",
+      "models",
       "hooks",
       // Checks moved out of the unordered tail once Takt started writing
       // `workflow_overrides` into the config.yaml that MCP and permissions
@@ -2382,5 +2435,42 @@ describe("GENERATION_STEP_GRAPH", () => {
       "permissions",
       "rules",
     ]);
+  });
+});
+
+describe("mergeSweepWrittenPaths", () => {
+  const result = (paths: string[], hasDiff = false) => ({
+    count: paths.length,
+    paths,
+    hasDiff,
+    sourceLoadFailed: false,
+  });
+
+  it("should count and list each sweep write under its feature once", () => {
+    const map: Parameters<typeof mergeSweepWrittenPaths>[0]["resultsById"] = new Map([
+      ["commands", result(["a.md"])],
+      ["skills", result(["s/SKILL.md"])],
+      ["rules", result(["AGENTS.md"])],
+    ]);
+
+    mergeSweepWrittenPaths({
+      resultsById: map,
+      sweepWrittenPathsByFeature: new Map([
+        ["commands", ["config.yaml", "a.md", "config.yaml"]],
+        ["skills", ["s/SKILL.md"]],
+        ["unknown", ["other.json"]],
+      ]),
+    });
+
+    expect(map.get("commands")).toEqual({
+      count: 2,
+      paths: ["a.md", "config.yaml"],
+      hasDiff: true,
+      sourceLoadFailed: false,
+    });
+    // A path the step already wrote changes nothing.
+    expect(map.get("skills")).toEqual(result(["s/SKILL.md"]));
+    expect(map.get("rules")).toEqual(result(["AGENTS.md"]));
+    expect(map.has("unknown" as never)).toBe(false);
   });
 });

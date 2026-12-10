@@ -24,7 +24,9 @@
     "patches/**"
   ],
   "words": [
+    "aisdk",
     "bunx",
+    "ollama",
     "cimd",
     "codebuff",
     "Codebuff",
@@ -285,6 +287,7 @@
     "gopd",
     "Grazie",
     "grok",
+    "grokbuild",
     "grokcli",
     "hasown",
     "hermesagent",
@@ -330,6 +333,7 @@
     "LOCALAPPDATA",
     "longpattern",
     "loongarch",
+    "maki",
     "mattickx",
     "mattlewis",
     "Mcps",
@@ -473,6 +477,7 @@
     "tlsv",
     "toidentifier",
     "Toon",
+    "tontinton",
     "toon",
     "TOON",
     "toolname",

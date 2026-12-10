@@ -24,6 +24,55 @@ describe("RulesyncPermissionsFileSchema tool-scoped override enums", () => {
     });
   });
 
+  describe("codexcli config.toml keys", () => {
+    it("should accept well-typed agents, skills, project_doc_* and mcp_oauth_callback_* keys", () => {
+      const result = RulesyncPermissionsFileSchema.safeParse(
+        withOverride({
+          codexcli: {
+            agents: {
+              enabled: true,
+              max_threads: 4,
+              job_max_runtime_seconds: 3600,
+              default_subagent_reasoning_effort: "high",
+              researcher: { description: "Research role." },
+            },
+            skills: {
+              bundled: { enabled: false },
+              max_context_tokens: 4000,
+              config: [{ name: "release-notes", enabled: false }],
+            },
+            project_doc_max_bytes: 0,
+            project_doc_fallback_filenames: ["TEAM_GUIDE.md"],
+            mcp_oauth_callback_port: 65_535,
+            mcp_oauth_callback_url: "https://remote.example.com/callback",
+          },
+        }),
+      );
+      expect(result.success).toBe(true);
+    });
+
+    it.each([
+      { project_doc_max_bytes: -1 },
+      { project_doc_max_bytes: 1.5 },
+      { project_doc_fallback_filenames: [1] },
+      { mcp_oauth_callback_port: 65_536 },
+      { mcp_oauth_callback_url: 8080 },
+      { skills: { config: [{ name: "x" }] } },
+      { skills: { max_context_tokens: 0 } },
+      { agents: { enabled: "yes" } },
+      { agents: { max_concurrent_threads_per_session: -1 } },
+      { agents: { max_concurrent_threads_per_session: 0 } },
+      { agents: { max_threads: 0 } },
+      { agents: { max_threads: 4, max_concurrent_threads_per_session: 4 } },
+      { agents: { max_thread: 4 } },
+      { agents: { researcher: { description: 1 } } },
+      { mcp_oauth_callback_url: "javascript:alert(1)" },
+    ])("should reject %o", (value) => {
+      const result = RulesyncPermissionsFileSchema.safeParse(withOverride({ codexcli: value }));
+      expect(result.success).toBe(false);
+    });
+  });
+
   describe("codexcli.auto_review", () => {
     it.each([0, 90_000, 4_294_967_295])("should accept timeout_ms %s", (value) => {
       const result = RulesyncPermissionsFileSchema.safeParse(
@@ -116,6 +165,31 @@ describe("RulesyncPermissionsFileSchema tool-scoped override enums", () => {
         withOverride({ omp: { restrictedFolders: ["~/a", 42] } }),
       );
       expect(result.success).toBe(false);
+    });
+  });
+
+  describe("omp.toolInterceptor", () => {
+    it("should accept enabled and any rule shape", () => {
+      const result = RulesyncPermissionsFileSchema.safeParse(
+        withOverride({
+          omp: {
+            toolInterceptor: {
+              enabled: true,
+              rules: [{ tools: ["bash"], pattern: "^npm ", message: "Use pnpm." }, { path: "~/w" }],
+            },
+          },
+        }),
+      );
+      expect(result.success).toBe(true);
+    });
+
+    it("should reject a non-boolean enabled or non-list rules", () => {
+      for (const toolInterceptor of [{ enabled: "yes" }, { rules: "npm" }, true]) {
+        const result = RulesyncPermissionsFileSchema.safeParse(
+          withOverride({ omp: { toolInterceptor } }),
+        );
+        expect(result.success).toBe(false);
+      }
     });
   });
 

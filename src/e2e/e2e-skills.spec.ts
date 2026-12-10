@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import { openbitfunGlobalSkillsDir } from "../constants/openbitfun-paths.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
@@ -48,10 +49,6 @@ const skillsGenerateTargets = [
   {
     target: "codewhale",
     outputPath: join(".codewhale", "skills", "test-skill", "SKILL.md"),
-  },
-  {
-    target: "firebender",
-    outputPath: join(".firebender", "skills", "test-skill", "SKILL.md"),
   },
   {
     target: "commandcode",
@@ -110,6 +107,14 @@ const skillsGenerateTargets = [
     outputPath: join("skills", "test-skill", "SKILL.md"),
   },
   {
+    target: "copilotcli-plugin",
+    outputPath: join("skills", "test-skill", "SKILL.md"),
+  },
+  {
+    target: "gitlabduo-plugin",
+    outputPath: join("skills", "test-skill", "SKILL.md"),
+  },
+  {
     target: "devin-plugin",
     outputPath: join("skills", "test-skill", "SKILL.md"),
   },
@@ -134,12 +139,16 @@ const skillsGenerateTargets = [
     outputPath: join(".agents", "skills", "test-skill", "SKILL.md"),
   },
   {
-    target: "grokcli",
+    target: "grokbuild",
     outputPath: join(".grok", "skills", "test-skill", "SKILL.md"),
   },
   {
     target: "goose",
     outputPath: join(".goose", "skills", "test-skill", "SKILL.md"),
+  },
+  {
+    target: "hermesagent",
+    outputPath: join(".hermes", "skills", "test-skill", "SKILL.md"),
   },
   {
     target: "qwencode",
@@ -265,6 +274,7 @@ const skillsGenerateTargets = [
     target: "vibe",
     outputPath: join(".vibe", "skills", "test-skill", "SKILL.md"),
   },
+  { target: "maki", outputPath: join(".maki", "skills", "test-skill", "SKILL.md") },
   {
     target: "mimocode",
     outputPath: join(".mimocode", "skills", "test-skill", "SKILL.md"),
@@ -488,16 +498,13 @@ This is the test skill body content.
     { target: "cortexcode", orphanPath: join(".cortex", "skills", "orphan-skill", "SKILL.md") },
     { target: "codewhale", orphanPath: join(".codewhale", "skills", "orphan-skill", "SKILL.md") },
     {
-      target: "firebender",
-      orphanPath: join(".firebender", "skills", "orphan-skill", "SKILL.md"),
-    },
-    {
       target: "commandcode",
       orphanPath: join(".commandcode", "skills", "orphan-skill", "SKILL.md"),
     },
     { target: "qoder", orphanPath: join(".qoder", "skills", "orphan-skill", "SKILL.md") },
     { target: "xum", orphanPath: join(".xum", "skills", "orphan-skill", "SKILL.md") },
     { target: "jcode", orphanPath: join(".jcode", "skills", "orphan-skill", "SKILL.md") },
+    { target: "maki", orphanPath: join(".maki", "skills", "orphan-skill", "SKILL.md") },
     { target: "openbitfun", orphanPath: join(".openbitfun", "skills", "orphan-skill", "SKILL.md") },
     { target: "bb", orphanPath: join(".bb", "skills", "orphan-skill", "SKILL.md") },
     {
@@ -607,10 +614,6 @@ describe("E2E: skills (import)", () => {
     { target: "cortexcode", sourcePath: join(".cortex", "skills", "test-skill", "SKILL.md") },
     { target: "codewhale", sourcePath: join(".codewhale", "skills", "test-skill", "SKILL.md") },
     {
-      target: "firebender",
-      sourcePath: join(".firebender", "skills", "test-skill", "SKILL.md"),
-    },
-    {
       target: "commandcode",
       sourcePath: join(".commandcode", "skills", "test-skill", "SKILL.md"),
     },
@@ -629,9 +632,11 @@ describe("E2E: skills (import)", () => {
     { target: "codexcli", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
     { target: "lettacode", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
     { target: "gitlabduo", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
+    { target: "hermesagent", sourcePath: join(".hermes", "skills", "test-skill", "SKILL.md") },
     // GitLab Duo also reads the project-root `skills/`, imported but never written.
     { target: "gitlabduo", sourcePath: join("skills", "test-skill", "SKILL.md") },
     { target: "copilot", sourcePath: join(".github", "skills", "test-skill", "SKILL.md") },
+    { target: "maki", sourcePath: join(".maki", "skills", "test-skill", "SKILL.md") },
     { target: "mimocode", sourcePath: join(".mimocode", "skill", "test-skill", "SKILL.md") },
     { target: "omp", sourcePath: join(".omp", "skills", "test-skill", "SKILL.md") },
     { target: "gajaecode", sourcePath: join(".gjc", "skills", "test-skill", "SKILL.md") },
@@ -1308,10 +1313,6 @@ const skillsGlobalTargets = [
     outputPath: join(".codewhale", "skills", "test-skill", "SKILL.md"),
   },
   {
-    target: "firebender",
-    outputPath: join(".firebender", "skills", "test-skill", "SKILL.md"),
-  },
-  {
     target: "commandcode",
     outputPath: join(".commandcode", "skills", "test-skill", "SKILL.md"),
   },
@@ -1358,6 +1359,10 @@ const skillsGlobalTargets = [
   {
     target: "trae",
     outputPath: join(".trae", "skills", "test-skill", "SKILL.md"),
+  },
+  {
+    target: "maki",
+    outputPath: join(makiGlobalConfigDir(), "skills", "test-skill", "SKILL.md"),
   },
   {
     target: "mimocode",
@@ -1410,7 +1415,7 @@ const skillsGlobalTargets = [
     outputPath: join(".copilot", "skills", "test-skill", "SKILL.md"),
   },
   {
-    target: "grokcli",
+    target: "grokbuild",
     outputPath: join(".grok", "skills", "test-skill", "SKILL.md"),
   },
   {
@@ -1494,7 +1499,7 @@ const skillsGlobalTargets = [
     outputPath: join(".vibe", "skills", "test-skill", "SKILL.md"),
   },
   {
-    // Hermes Agent reads skills from ~/.hermes/skills/ (global only).
+    // Hermes Agent reads user skills from the profile's skills/ directory.
     target: "hermesagent",
     outputPath: join(getHermesagentGlobalDir(), "skills", "test-skill", "SKILL.md"),
   },

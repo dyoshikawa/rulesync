@@ -34,3 +34,9 @@ export const KIRO_GLOBAL_IGNORE_FILE_NAME = "kiroignore";
  * @see https://kiro.dev/docs/permissions/
  */
 export const KIRO_PERMISSIONS_FILE_NAME = "permissions.yaml";
+/**
+ * Kiro reviewer's enforced review rules, read from the repository root (at the
+ * merge base of a pull request).
+ * @see https://github.com/kirodotdev/kiro-reviewer-action#give-kiro-repository-specific-guidance
+ */
+export const KIRO_REVIEW_RULES_FILE_NAME = "REVIEW_RULES.yaml";

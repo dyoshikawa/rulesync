@@ -350,6 +350,10 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly deriveSubprojectPathFromGlobs: boolean;
   private readonly global: boolean;
 
+  protected override isGlobalScope(): boolean {
+    return this.global;
+  }
+
   protected override sweepsThroughInRootLinks(): boolean {
     return this.global;
   }
@@ -363,6 +367,11 @@ export class RulesProcessor extends FeatureProcessor {
    * rule that targets this tool.
    */
   private includeNarrowedSelection = false;
+  /**
+   * The `localRoot` body the last `convertRulesyncFilesToToolFiles` call
+   * appended to the root file (`append-to-root`), if any.
+   */
+  private appendedLocalRootBody: string | undefined;
 
   constructor({
     outputRoot = process.cwd(),
@@ -446,6 +455,7 @@ export class RulesProcessor extends FeatureProcessor {
       (file): file is RulesyncRule => file instanceof RulesyncRule,
     );
 
+    this.appendedLocalRootBody = undefined;
     const alignedRules = this.alignRulesyncRules(rulesyncRules);
     const factory = this.getFactory(this.toolTarget);
     const { meta } = factory;
@@ -484,9 +494,14 @@ export class RulesProcessor extends FeatureProcessor {
 
     this.applyLocalRootRules({ toolRules, localRootRules, factory });
 
-    const extraFiles = await this.buildMcpInstructionFiles({ toolRules, meta });
+    // Taken before the root sections run, which may append root mirrors; the
+    // registrar is called after them so each file's byte length is final
+    // (Takt's `assistant.init_files` limits are checked on it).
+    const registrableRules = [...toolRules];
 
     this.applyRootRuleSections({ toolRules, factory, convertedRules });
+
+    const extraFiles = await this.buildMcpInstructionFiles({ toolRules: registrableRules, meta });
 
     extraFiles.push(...(await this.buildLanguageSettingsFiles()));
 
@@ -587,7 +602,8 @@ export class RulesProcessor extends FeatureProcessor {
 
   /**
    * Non-root rules of some tools are not auto-loaded; the tool's MCP feature
-   * registers them in its shared config's `instructions` key. The root rule is
+   * registers them in its shared config's `instructions` key (Takt: the rules
+   * feature lists them in `assistant.init_files`). The root rule is
    * auto-loaded and never registered. Global scope opt-in via
    * `mcpInstructionsRegistrarGlobal`.
    */
@@ -601,9 +617,18 @@ export class RulesProcessor extends FeatureProcessor {
     if (!meta.mcpInstructionsRegistrar || (this.global && !meta.mcpInstructionsRegistrarGlobal)) {
       return [];
     }
-    const instructionPaths = toolRules
-      .filter((rule) => !rule.isRoot() && !rule.isExcludedFromRootReferences())
-      .map((rule) => toPosixPath(join(rule.getRelativeDirPath(), rule.getRelativeFilePath())));
+    const registeredRules = toolRules.filter(
+      (rule) => !rule.isRoot() && !rule.isExcludedFromRootReferences(),
+    );
+    const toInstructionPath = (rule: ToolRule): string =>
+      toPosixPath(join(rule.getRelativeDirPath(), rule.getRelativeFilePath()));
+    const instructionPaths = registeredRules.map(toInstructionPath);
+    const instructionByteLengths = new Map(
+      registeredRules.map((rule) => [
+        toInstructionPath(rule),
+        Buffer.byteLength(rule.getFileContent(), "utf8"),
+      ]),
+    );
     // The registrar runs even with an empty list: it owns the managed subset
     // of the `instructions` array, so deleting the LAST non-root rule must
     // still clear its stale registrations (the registrar itself avoids
@@ -611,6 +636,7 @@ export class RulesProcessor extends FeatureProcessor {
     const registered = await meta.mcpInstructionsRegistrar.fromInstructions({
       outputRoot: this.outputRoot,
       instructions: instructionPaths,
+      instructionByteLengths,
       validate: true,
       global: this.global,
       logger: this.logger,
@@ -1135,6 +1161,7 @@ export class RulesProcessor extends FeatureProcessor {
     const rootRule = toolRules.find((rule) => rule.isRoot());
     if (rootRule) {
       rootRule.setFileContent(rootRule.getFileContent() + "\n\n" + localRootBody);
+      this.appendedLocalRootBody = localRootBody;
     }
   }
 
@@ -1504,6 +1531,16 @@ As this project's AI coding tool, you must follow the additional conventions bel
     this.includeNarrowedSelection =
       rulesyncRules.filter(isTargeted).length < mergedRules.filter(isTargeted).length;
 
+    // The root rule (and a `localRoot` rule, which belongs beside it) reaches
+    // this tool through another target's file, so only non-root rules are
+    // converted and a missing root rule is not reported.
+    if (factory.meta.skipsRootRule) {
+      return rulesyncRules.filter(
+        (rule) =>
+          !rule.getFrontmatter().root && !rule.getFrontmatter().localRoot && isTargeted(rule),
+      );
+    }
+
     const rootRules = rulesyncRules.filter((rule) => rule.getFrontmatter().root);
 
     // Filter roots to those targeting this tool
@@ -1592,6 +1629,15 @@ As this project's AI coding tool, you must follow the additional conventions bel
    */
   didIncludeNarrowSelection(): boolean {
     return this.includeNarrowedSelection;
+  }
+
+  /**
+   * The `localRoot` body the last `convertRulesyncFilesToToolFiles` call
+   * appended to the root file (`append-to-root`), or `undefined` when it
+   * appended none (no `localRoot` rule, or one written to its own local file).
+   */
+  getAppendedLocalRootBody(): string | undefined {
+    return this.appendedLocalRootBody;
   }
 
   /**

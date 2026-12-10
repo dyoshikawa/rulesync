@@ -54,7 +54,9 @@ export type AmpSkillParams = {
  * `SKILL.md` carrying `name`/`description` frontmatter, scoped to the project
  * (`.agents/skills/`) and user-wide (`~/.config/agents/skills/`). Global import
  * also reads `~/.agents/skills/` and `~/.config/amp/skills/`, in that order,
- * without managing either discovery root on generation or deletion.
+ * without managing either discovery root on generation or deletion. When the
+ * Amp user settings set `amp.skills.disableGlobalAgentsSkills`, global skills
+ * go to `~/.config/amp/skills/` instead (see {@link AmpSkill.resolveSettablePaths}).
  * @see https://ampcode.com/docs/customize/skills
  */
 export class AmpSkill extends ToolSkill {
@@ -101,13 +103,18 @@ export class AmpSkill extends ToolSkill {
   }
 
   /**
-   * Warn when the user's Amp settings disable the global agent-agnostic skill
-   * roots, because the global skills rulesync writes to
-   * `~/.config/agents/skills/` would then never load. Only the user settings
-   * file is checked: a workspace `.amp/settings.json(c)` depends on where Amp
-   * is started, which global generation cannot know.
+   * Global skills follow the user's Amp settings. When
+   * `~/.config/amp/settings.json(c)` sets `amp.skills.disableGlobalAgentsSkills`
+   * to `true`, Amp skips `~/.config/agents/skills/` and `~/.agents/skills/`
+   * and reads only `~/.config/amp/skills/` (plus `amp.skills.path`), so that
+   * Amp-only root becomes the output, import and `--delete` root, and the two
+   * skipped roots are left alone: the setting exists for when another tool
+   * owns `~/.config/agents/`. Only the user settings file is checked: a
+   * workspace `.amp/settings.json(c)` depends on where Amp is started, which
+   * global generation cannot know. Project mode is unaffected.
+   * @see https://ampcode.com/docs/cli/settings
    */
-  static async getGenerationWarnings({
+  static async resolveSettablePaths({
     outputRoot,
     global,
     logger,
@@ -115,15 +122,45 @@ export class AmpSkill extends ToolSkill {
     outputRoot: string;
     global: boolean;
     logger: Logger;
-  }): Promise<string[]> {
-    if (!global) {
-      return [];
+  }): Promise<ToolSkillSettablePaths> {
+    const settingsFilePath = global
+      ? await AmpSkill.readDisableGlobalAgentsSkills({ outputRoot, logger })
+      : null;
+    if (settingsFilePath !== null) {
+      // Said once per processor (it caches the resolution) and at info
+      // level, because the root `--delete` sweeps moves with it.
+      logger.info(
+        `Using ~/${AMP_SKILLS_NATIVE_GLOBAL_DIR}/ for global Amp skills: ` +
+          `'${AMP_DISABLE_GLOBAL_AGENTS_SKILLS_KEY}' is true in ~/${join(AMP_GLOBAL_DIR, settingsFilePath)}.`,
+      );
+      return { relativeDirPath: AMP_SKILLS_NATIVE_GLOBAL_DIR };
     }
-    const { fileContent, relativeFilePath } = await resolveAmpSettingsFile(
-      join(outputRoot, AMP_GLOBAL_DIR),
-    );
+    return AmpSkill.getSettablePaths({ global });
+  }
+
+  /**
+   * The user settings file's path (relative to the Amp global directory) when
+   * it sets `amp.skills.disableGlobalAgentsSkills` to `true`, otherwise
+   * `null`. A file that cannot be read or parsed counts as not setting it,
+   * so a broken settings file never blocks generate, import or `--delete`.
+   */
+  private static async readDisableGlobalAgentsSkills({
+    outputRoot,
+    logger,
+  }: {
+    outputRoot: string;
+    logger: Logger;
+  }): Promise<string | null> {
+    let resolved: Awaited<ReturnType<typeof resolveAmpSettingsFile>>;
+    try {
+      resolved = await resolveAmpSettingsFile(join(outputRoot, AMP_GLOBAL_DIR));
+    } catch (error) {
+      logger.debug(`Skipping the Amp skills settings check: ${formatError(error)}`);
+      return null;
+    }
+    const { fileContent, relativeFilePath } = resolved;
     if (fileContent === null) {
-      return [];
+      return null;
     }
     let settings: Record<string, unknown>;
     try {
@@ -132,15 +169,9 @@ export class AmpSkill extends ToolSkill {
       logger.debug(
         `Skipping the Amp skills settings check for ${join(AMP_GLOBAL_DIR, relativeFilePath)}: ${formatError(error)}`,
       );
-      return [];
+      return null;
     }
-    if (settings[AMP_DISABLE_GLOBAL_AGENTS_SKILLS_KEY] !== true) {
-      return [];
-    }
-    return [
-      `Amp will not load the global skills rulesync writes to ~/${AMP_SKILLS_GLOBAL_DIR}/: ` +
-        `'${AMP_DISABLE_GLOBAL_AGENTS_SKILLS_KEY}' is true in ~/${join(AMP_GLOBAL_DIR, relativeFilePath)}.`,
-    ];
+    return settings[AMP_DISABLE_GLOBAL_AGENTS_SKILLS_KEY] === true ? relativeFilePath : null;
   }
 
   getFrontmatter(): AmpSkillFrontmatter {
@@ -172,8 +203,8 @@ export class AmpSkill extends ToolSkill {
     rulesyncSkill,
     validate = true,
     global = false,
+    relativeDirPath = AmpSkill.getSettablePaths({ global }).relativeDirPath,
   }: ToolSkillFromRulesyncSkillParams): AmpSkill {
-    const settablePaths = AmpSkill.getSettablePaths({ global });
     const rulesyncFrontmatter = rulesyncSkill.getFrontmatter();
 
     const ampFrontmatter: AmpSkillFrontmatter = {
@@ -186,7 +217,7 @@ export class AmpSkill extends ToolSkill {
 
     return new AmpSkill({
       outputRoot,
-      relativeDirPath: settablePaths.relativeDirPath,
+      relativeDirPath,
       dirName: rulesyncSkill.getDirName(),
       frontmatter: ampFrontmatter,
       body: rulesyncSkill.getBody(),

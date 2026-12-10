@@ -4,10 +4,12 @@ import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import { HooksProcessor } from "../features/hooks/hooks-processor.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
+import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import type { Logger } from "../utils/logger.js";
@@ -73,34 +75,40 @@ export async function convertFromTool(params: {
     rulesCount,
     ignoreCount,
     mcpCount,
+    modelsCount,
     commandsCount,
     subagentsCount,
     skillsCount,
     hooksCount,
     permissionsCount,
     checksCount,
+    workflowsCount,
   ] = [
     await runFeatureConvert(ctx, buildRulesStrategy(ctx)),
     await runFeatureConvert(ctx, buildIgnoreStrategy(ctx)),
     await runFeatureConvert(ctx, buildMcpStrategy(ctx)),
+    await runFeatureConvert(ctx, buildModelsStrategy(ctx)),
     await runFeatureConvert(ctx, buildCommandsStrategy(ctx)),
     await runFeatureConvert(ctx, buildSubagentsStrategy(ctx)),
     await runFeatureConvert(ctx, buildSkillsStrategy(ctx)),
     await runFeatureConvert(ctx, buildHooksStrategy(ctx)),
     await runFeatureConvert(ctx, buildPermissionsStrategy(ctx)),
     await runFeatureConvert(ctx, buildChecksStrategy(ctx)),
+    await runFeatureConvert(ctx, buildWorkflowsStrategy(ctx)),
   ];
 
   return {
     rulesCount,
     ignoreCount,
     mcpCount,
+    modelsCount,
     commandsCount,
     subagentsCount,
     skillsCount,
     hooksCount,
     permissionsCount,
     checksCount,
+    workflowsCount,
   };
 }
 
@@ -256,6 +264,9 @@ function buildMcpStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
         featureOptions: config.getFeatureOptions(toolTarget, "mcp"),
+        // Converting into an existing tool config keeps the servers it did
+        // not write when the option is on, as `generate` does.
+        preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
@@ -268,11 +279,42 @@ function buildMcpStrategy(ctx: ConvertContext) {
   >;
 }
 
-function buildCommandsStrategy(ctx: ConvertContext) {
+function buildModelsStrategy(ctx: ConvertContext) {
   const { config, logger } = ctx;
   const global = config.getGlobal();
   const outputRoot = getOutputRoot(config);
+  const allTargets = ModelsProcessor.getToolTargets({ global });
+
+  return {
+    feature: "models" as const,
+    itemLabel: "models file(s)",
+    allTargets,
+    createProcessor: ({ toolTarget, dryRun }) =>
+      new ModelsProcessor({
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        toolTarget,
+        global,
+        dryRun,
+        logger,
+      }),
+    loadSource: (p) => p.loadToolFiles(),
+    toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
+    fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
+    write: (p, files) => p.writeAiFiles(files),
+  } satisfies ConvertStrategy<
+    ModelsProcessor,
+    Awaited<ReturnType<ModelsProcessor["loadToolFiles"]>>[number],
+    Awaited<ReturnType<ModelsProcessor["convertToolFilesToRulesyncFiles"]>>[number]
+  >;
+}
+
+function buildCommandsStrategy(ctx: ConvertContext) {
+  const { config, logger, toTools } = ctx;
+  const global = config.getGlobal();
+  const outputRoot = getOutputRoot(config);
   const allTargets = CommandsProcessor.getToolTargets({ global, includeSimulated: false });
+  const resolvedRoot = (toolTarget: ToolTarget) =>
+    resolveToolOutputRoot({ outputRoot, toolTarget, global });
 
   return {
     feature: "commands" as const,
@@ -280,12 +322,19 @@ function buildCommandsStrategy(ctx: ConvertContext) {
     allTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new CommandsProcessor({
-        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        outputRoot: resolvedRoot(toolTarget),
         toolTarget,
         global,
         dryRun,
         logger,
         flattenedCommandNaming: config.getFlattenedCommandNaming(),
+        // The destination targets writing into the same root, so a target
+        // whose output collides with another's defers to it (mirrors
+        // `getCommandsRunToolTargets` in generate.ts).
+        runToolTargets: toTools.filter(
+          (target) =>
+            allTargets.includes(target) && resolvedRoot(target) === resolvedRoot(toolTarget),
+        ),
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
@@ -303,11 +352,17 @@ function buildSubagentsStrategy(ctx: ConvertContext) {
   const global = config.getGlobal();
   const outputRoot = getOutputRoot(config);
   const allTargets = SubagentsProcessor.getToolTargets({ global, includeSimulated: false });
+  const importableTargets = SubagentsProcessor.getToolTargets({
+    global,
+    includeSimulated: false,
+    importOnly: true,
+  });
 
   return {
     feature: "subagents" as const,
     itemLabel: "subagent file(s)",
     allTargets,
+    importableTargets,
     createProcessor: ({ toolTarget, dryRun }) =>
       new SubagentsProcessor({
         outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
@@ -375,6 +430,7 @@ function buildHooksStrategy(ctx: ConvertContext) {
         global,
         dryRun,
         logger,
+        preserveUnownedHooks: config.getPreserveUnownedHooks(),
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
@@ -444,5 +500,34 @@ function buildChecksStrategy(ctx: ConvertContext) {
     ChecksProcessor,
     Awaited<ReturnType<ChecksProcessor["loadToolFiles"]>>[number],
     Awaited<ReturnType<ChecksProcessor["convertToolFilesToRulesyncFiles"]>>[number]
+  >;
+}
+
+function buildWorkflowsStrategy(ctx: ConvertContext) {
+  const { config, logger } = ctx;
+  const global = config.getGlobal();
+  const outputRoot = getOutputRoot(config);
+  const allTargets = WorkflowsProcessor.getToolTargets({ global });
+
+  return {
+    feature: "workflows" as const,
+    itemLabel: "workflow file(s)",
+    allTargets,
+    createProcessor: ({ toolTarget, dryRun }) =>
+      new WorkflowsProcessor({
+        outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
+        toolTarget,
+        global,
+        dryRun,
+        logger,
+      }),
+    loadSource: (p) => p.loadToolFiles(),
+    toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
+    fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
+    write: (p, files) => p.writeAiFiles(files),
+  } satisfies ConvertStrategy<
+    WorkflowsProcessor,
+    Awaited<ReturnType<WorkflowsProcessor["loadToolFiles"]>>[number],
+    Awaited<ReturnType<WorkflowsProcessor["convertToolFilesToRulesyncFiles"]>>[number]
   >;
 }

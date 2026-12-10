@@ -6,6 +6,7 @@ import {
   GITLABDUO_LEGACY_SKILLS_DIR,
   GITLABDUO_SKILLS_DIR,
 } from "../../constants/gitlabduo-paths.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { fileExists } from "../../utils/file.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { ToolSkillSettablePaths } from "./tool-skill.js";
@@ -42,7 +43,7 @@ export class GitlabduoSkill extends AgentsSkillsSkill {
     };
   }
 
-  protected static override readonly toolTarget = "gitlabduo";
+  protected static override readonly toolTarget: ToolTarget = "gitlabduo";
 
   /**
    * The import-only project-root `skills/` directory is one many repositories

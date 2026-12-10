@@ -78,9 +78,11 @@ function isVibeApprovalPolicyFileName(relativeFilePath: string): boolean {
  * policy, not to the agent. A key outside this list is kept, as Vibe keeps it:
  * an agent key passes, and an unknown key (a typo such as `disabled_tool`)
  * stays so Vibe can report it — or refuse it under `strict_config`.
- * Generated from the `VibeConfigSchema` fields of v3.1.5 minus `_AGENT_KEYS`.
- * @see https://github.com/mistralai/mistral-vibe/blob/v3.1.5/vibe/core/agents/models.py
- * @see https://github.com/mistralai/mistral-vibe/blob/v3.1.5/vibe/core/config/vibe_schema.py
+ * Generated from the `VibeConfigSchema` fields of v3.2.1 minus `_AGENT_KEYS`
+ * (unchanged since v3.1.5); `installed_agents`, a field up to v3.1.5, is kept
+ * so a file written for those versions does not carry it either.
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/core/agents/models.py
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/core/config/vibe_schema.py
  */
 const VIBE_AGENT_IGNORED_KEYS: ReadonlySet<string> = new Set([
   "safety",
@@ -148,6 +150,15 @@ const VIBE_AGENT_IGNORED_KEYS: ReadonlySet<string> = new Set([
   "narrator_enabled",
   "show_thinking_nodes",
   "show_subagent_status_list",
+  // Added after v3.1.5.
+  "approval_timeout_seconds",
+  "client_cert",
+  "client_key",
+  "client_key_passphrase",
+  "enable_user_hints",
+  "experimental_enable_bash_descriptions",
+  "experimental_enable_pr_auto_fix",
+  "smart_approve_in_app_server",
   "worktree_limit",
   "auto_worktree",
   "worktree_copy_on_write",

@@ -21,6 +21,7 @@ import { parseSharedConfig, stringifySharedConfig } from "./shared-config-gatewa
 const HERMES_PROJECT_PLUGIN_NAMES = [
   "rulesync-ignore",
   "rulesync-subagents",
+  "rulesync-commands",
   "rulesync-checks",
 ] as const;
 

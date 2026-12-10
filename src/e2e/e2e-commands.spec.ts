@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
 import {
@@ -27,10 +28,16 @@ const commandsGenerateTargets = [
   { target: "augmentcode-plugin", outputPath: join("commands", "review-pr.md") },
   { target: "zcode-plugin", outputPath: join("commands", "review-pr.md") },
   { target: "kimi-code-plugin", outputPath: join("commands", "review-pr.md") },
+  { target: "gitlabduo-plugin", outputPath: join("commands", "review-pr.md") },
+  {
+    target: "copilotcli-plugin",
+    outputPath: join("com.github.copilot", "commands", "review-pr.md"),
+  },
   { target: "cursor", outputPath: join(".cursor", "commands", "review-pr.md") },
   { target: "augmentcode", outputPath: join(".augment", "commands", "review-pr.md") },
   { target: "bob", outputPath: join(".bob", "commands", "review-pr.md") },
-  { target: "copilot", outputPath: join(".github", "prompts", "review-pr.prompt.md") },
+  { target: "copilot", outputPath: join(".github", "skills", "review-pr", "SKILL.md") },
+  { target: "maki", outputPath: join(".maki", "commands", "review-pr.md") },
   { target: "mimocode", outputPath: join(".mimocode", "commands", "review-pr.md") },
   { target: "omp", outputPath: join(".omp", "commands", "review-pr.md") },
   { target: "gajaecode", outputPath: join(".gjc", "commands", "review-pr.md") },
@@ -70,15 +77,19 @@ const commandsGenerateTargets = [
   // Kimi Code registers every Skill as a slash command, too.
   { target: "kimi-code", outputPath: join(".kimi-code", "skills", "review-pr", "SKILL.md") },
   { target: "factorydroid", outputPath: join(".factory", "commands", "review-pr.md") },
-  { target: "firebender", outputPath: join(".firebender", "commands", "review-pr.mdc") },
   { target: "goose", outputPath: join(".goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".agents", "commands", "review-pr.md") },
-  { target: "grokcli", outputPath: join(".grok", "commands", "review-pr.md") },
+  { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
+  // Hermes project commands ride a project plugin that resolves its specs
+  // relative to its own installation, like the subagents plugin.
+  { target: "hermesagent", outputPath: join(".hermes", "rulesync", "commands", "review-pr.json") },
   { target: "qwencode", outputPath: join(".qwen", "commands", "review-pr.md") },
   { target: "lettacode", outputPath: join(".commands", "review-pr.md") },
   { target: "reasonix", outputPath: join(".reasonix", "commands", "review-pr.md") },
   { target: "rovodev", outputPath: join(".rovodev", "prompts", "review-pr.md") },
   { target: "zcode", outputPath: join(".zcode", "commands", "review-pr.md") },
+  // Zed exposes every skill as a slash command; commands go to `.agents/skills/`.
+  { target: "zed", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
 ] as const;
 
 const commandsGlobalTargets = [
@@ -92,6 +103,7 @@ const commandsGlobalTargets = [
   { target: "qoder", outputPath: join(".qoder", "commands", "review-pr.md") },
   { target: "qodercn", outputPath: join(".qoder-cn", "commands", "review-pr.md") },
   { target: "trae", outputPath: join(".trae", "commands", "review-pr.md") },
+  { target: "maki", outputPath: join(makiGlobalConfigDir(), "commands", "review-pr.md") },
   { target: "mimocode", outputPath: join(".config", "mimocode", "commands", "review-pr.md") },
   { target: "omp", outputPath: join(".omp", "agent", "commands", "review-pr.md") },
   { target: "gajaecode", outputPath: join(".gjc", "agent", "commands", "review-pr.md") },
@@ -123,11 +135,11 @@ const commandsGlobalTargets = [
   },
   { target: "warp", outputPath: join(".warp", "skills", "review-pr", "SKILL.md") },
   { target: "kimi-code", outputPath: join(".kimi-code", "skills", "review-pr", "SKILL.md") },
+  { target: "zed", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
   { target: "factorydroid", outputPath: join(".factory", "commands", "review-pr.md") },
-  { target: "firebender", outputPath: join(".firebender", "commands", "review-pr.mdc") },
   { target: "goose", outputPath: join(".config", "goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "commands", "review-pr.md") },
-  { target: "grokcli", outputPath: join(".grok", "commands", "review-pr.md") },
+  { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
   { target: "qwencode", outputPath: join(".qwen", "commands", "review-pr.md") },
   { target: "roo", outputPath: join(".roo", "commands", "review-pr.md") },
   { target: "zoocode", outputPath: join(".roo", "commands", "review-pr.md") },
@@ -168,10 +180,24 @@ Check the PR diff and provide feedback.
         commandContent,
       );
 
-      await runGenerate({ target, features: "commands" });
+      // Project generation can still enable a project plugin in the user's
+      // tool profile (Hermes Agent), so keep the home directory in the sandbox.
+      const homeDir = join(testDir, "home");
+      await runGenerate({ target, features: "commands", env: { HOME_DIR: homeDir } });
 
       const generatedContent = await readFileContent(join(testDir, outputPath));
       expect(generatedContent).toContain("Check the PR diff and provide feedback.");
+
+      if (target === "hermesagent") {
+        expect(
+          await readFileContent(join(homeDir, getHermesagentGlobalDir(), "config.yaml")),
+        ).toContain("rulesync-commands");
+        expect(
+          await readFileContent(
+            join(testDir, ".hermes", "plugins", "rulesync-commands", "__init__.py"),
+          ),
+        ).toContain('Path(__file__).resolve().parents[2] / "rulesync" / "commands"');
+      }
     },
   );
 
@@ -236,6 +262,7 @@ Check the PR diff and provide feedback.
     { target: "qoder", orphanPath: join(".qoder", "commands", "orphan.md") },
     { target: "trae", orphanPath: join(".trae", "commands", "orphan.md") },
     { target: "copilot", orphanPath: join(".github", "prompts", "orphan.prompt.md") },
+    { target: "maki", orphanPath: join(".maki", "commands", "orphan.md") },
     { target: "mimocode", orphanPath: join(".mimocode", "commands", "orphan.md") },
     { target: "omp", orphanPath: join(".omp", "commands", "orphan.md") },
     { target: "gajaecode", orphanPath: join(".gjc", "commands", "orphan.md") },
@@ -252,10 +279,9 @@ Check the PR diff and provide feedback.
     { target: "junie", orphanPath: join(".junie", "commands", "orphan.md") },
     { target: "pi", orphanPath: join(".pi", "prompts", "orphan.md") },
     { target: "factorydroid", orphanPath: join(".factory", "commands", "orphan.md") },
-    { target: "firebender", orphanPath: join(".firebender", "commands", "orphan.mdc") },
     { target: "goose", orphanPath: join(".goose", "recipes", "orphan.yaml") },
     { target: "gitlabduo", orphanPath: join(".agents", "commands", "orphan.md") },
-    { target: "grokcli", orphanPath: join(".grok", "commands", "orphan.md") },
+    { target: "grokbuild", orphanPath: join(".grok", "commands", "orphan.md") },
     { target: "rovodev", orphanPath: join(".rovodev", "prompts", "orphan.md") },
   ])(
     "should fail in check mode when delete would remove an orphan $target command file",
@@ -499,8 +525,147 @@ Skill body.
   });
 });
 
+describe("E2E: copilot commands on the skills surface", () => {
+  const { getTestDir } = useTestDirectory();
+
+  const writeSources = async (testDir: string) => {
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "tools", "My_Command.md"),
+      `---
+description: "My command"
+targets: ["*"]
+copilot:
+  argument-hint: "[target]"
+---
+Do the thing.
+`,
+    );
+    // A command and a skill with the same name: the skill wins.
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "shared-name.md"),
+      `---
+description: "Shadowed command"
+targets: ["*"]
+---
+Command body.
+`,
+    );
+    await writeFileContent(
+      join(testDir, ".rulesync", "skills", "shared-name", "SKILL.md"),
+      `---
+name: shared-name
+description: "Real skill"
+targets: ["*"]
+---
+Skill body.
+`,
+    );
+  };
+
+  it("should migrate generated prompt files to skills and keep them through every shared-root sweep", async () => {
+    const testDir = getTestDir();
+    await writeSources(testDir);
+    // A prompt file an earlier rulesync version generated, and an orphan skill.
+    await writeFileContent(
+      join(testDir, ".github", "prompts", "my-command.prompt.md"),
+      "---\ndescription: My command\n---\nold\n",
+    );
+    await writeFileContent(
+      join(testDir, ".github", "skills", "orphan-skill", "SKILL.md"),
+      "---\nname: orphan-skill\ndescription: stale\n---\nold\n",
+    );
+
+    // `copilotcli` sweeps the same `.github/skills/` root.
+    const target = "copilot,copilotcli";
+    await runGenerate({
+      target,
+      features: "commands,skills",
+      deleteFiles: true,
+      env: { NODE_ENV: "e2e" },
+    });
+
+    const commandSkill = await readFileContent(
+      join(testDir, ".github", "skills", "my-command", "SKILL.md"),
+    );
+    expect(commandSkill).toContain("name: my-command");
+    expect(commandSkill).toContain("disable-model-invocation: true");
+    expect(commandSkill).toContain("argument-hint:");
+    expect(commandSkill).toContain("Do the thing.");
+    expect(
+      await readFileContent(join(testDir, ".github", "skills", "shared-name", "SKILL.md")),
+    ).toContain("Skill body.");
+    expect(await fileExists(join(testDir, ".github", "prompts", "my-command.prompt.md"))).toBe(
+      false,
+    );
+    expect(await fileExists(join(testDir, ".github", "skills", "orphan-skill"))).toBe(false);
+
+    await expect(
+      runGenerate({
+        target,
+        features: "commands,skills",
+        deleteFiles: true,
+        check: true,
+        env: { NODE_ENV: "e2e" },
+      }),
+    ).resolves.toMatchObject({ stdout: expect.stringContaining("All files are up to date") });
+  });
+
+  it.each(["copilot", "copilotcli"])(
+    "should keep command skills when a skills-only %s run deletes orphan skills",
+    async (skillsTarget) => {
+      const testDir = getTestDir();
+      await writeSources(testDir);
+
+      await runGenerate({ target: "copilot", features: "commands,skills" });
+      await runGenerate({
+        target: skillsTarget,
+        features: "skills",
+        deleteFiles: true,
+        env: { NODE_ENV: "e2e" },
+      });
+
+      expect(
+        await readFileContent(join(testDir, ".github", "skills", "my-command", "SKILL.md")),
+      ).toContain("Do the thing.");
+    },
+  );
+
+  it("should not import command skills as rulesync skills", async () => {
+    const testDir = getTestDir();
+    await writeSources(testDir);
+
+    await runGenerate({ target: "copilot", features: "commands,skills" });
+    await runImport({ target: "copilotcli", features: "skills" });
+
+    expect(await fileExists(join(testDir, ".rulesync", "skills", "my-command"))).toBe(false);
+    expect(
+      await readFileContent(join(testDir, ".rulesync", "skills", "shared-name", "SKILL.md")),
+    ).toContain("Skill body.");
+  });
+});
+
 describe("E2E: commands (import)", () => {
   const { getTestDir } = useTestDirectory();
+
+  it("should import Hermes project command specs into the RuleSync source directory", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, ".hermes", "rulesync", "commands", "review-pr.json"),
+      JSON.stringify({
+        slug: "review-pr",
+        description: "Review a pull request",
+        prompt: "Check the PR diff and provide feedback.",
+      }),
+    );
+
+    await runImport({ target: "hermesagent", features: "commands" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+    );
+    expect(importedContent).toContain("Review a pull request");
+    expect(importedContent).toContain("Check the PR diff and provide feedback.");
+  });
 
   it.each([
     { target: "claudecode", sourcePath: join(".claude", "commands", "review-pr.md") },
@@ -512,6 +677,7 @@ describe("E2E: commands (import)", () => {
     { target: "qoder", sourcePath: join(".qoder", "commands", "review-pr.md") },
     { target: "trae", sourcePath: join(".trae", "commands", "review-pr.md") },
     { target: "copilot", sourcePath: join(".github", "prompts", "review-pr.prompt.md") },
+    { target: "maki", sourcePath: join(".maki", "commands", "review-pr.md") },
     { target: "mimocode", sourcePath: join(".mimocode", "commands", "review-pr.md") },
     { target: "omp", sourcePath: join(".omp", "commands", "review-pr.md") },
     { target: "gajaecode", sourcePath: join(".gjc", "commands", "review-pr.md") },
@@ -528,9 +694,8 @@ describe("E2E: commands (import)", () => {
     { target: "junie", sourcePath: join(".junie", "commands", "review-pr.md") },
     { target: "pi", sourcePath: join(".pi", "prompts", "review-pr.md") },
     { target: "factorydroid", sourcePath: join(".factory", "commands", "review-pr.md") },
-    { target: "firebender", sourcePath: join(".firebender", "commands", "review-pr.mdc") },
     { target: "gitlabduo", sourcePath: join(".agents", "commands", "review-pr.md") },
-    { target: "grokcli", sourcePath: join(".grok", "commands", "review-pr.md") },
+    { target: "grokbuild", sourcePath: join(".grok", "commands", "review-pr.md") },
     { target: "lettacode", sourcePath: join(".commands", "review-pr.md") },
     { target: "reasonix", sourcePath: join(".reasonix", "commands", "review-pr.md") },
     { target: "rovodev", sourcePath: join(".rovodev", "prompts", "review-pr.md") },

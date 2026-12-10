@@ -19,6 +19,8 @@ import { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { PROTOTYPE_POLLUTION_KEYS } from "../../utils/prototype-pollution.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
@@ -31,9 +33,25 @@ import {
 } from "./tool-hooks-converter.js";
 import {
   ToolHooks,
+  type ToolHooksFromFileParams,
   type ToolHooksFromRulesyncHooksParams,
   type ToolHooksSettablePaths,
 } from "./tool-hooks.js";
+
+/** The `[hooks]` sub-table of a Codex `config.toml` that is not a hook event. */
+const CODEXCLI_HOOKS_STATE_KEY = "state";
+
+/**
+ * Canonical events whose Codex hooks never block, so Codex ignores
+ * `onFailure` on them.
+ * @see https://github.com/openai/codex/tree/rust-v0.173.0/codex-rs/hooks/src/events
+ */
+const CODEXCLI_ON_FAILURE_IGNORED_EVENTS: ReadonlySet<string> = new Set([
+  "sessionEnd",
+  "stopCancelled",
+  "preModelInvocation",
+  "postModelInvocation",
+]);
 
 export const CODEXCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedEvents: CODEXCLI_HOOK_EVENTS,
@@ -67,6 +85,24 @@ export const CODEXCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // synchronous one (up to eight concurrent per session). Command hooks only.
   // https://learn.chatgpt.com/docs/hooks
   booleanPassthroughFields: [{ canonical: "async", tool: "async", commandOnly: true }],
+  // `onFailure: "block"` (shipped in rust-v0.173.0, PR #62831) makes a command
+  // or `mcp_tool` handler that fails to run or returns unusable output apply
+  // the event's blocking behavior; `"continue"` is the default. Codex runs
+  // `async` handlers in the background, and its `SessionEnd`, `Interrupt`
+  // (the turn is already interrupted) and model-request events cannot block,
+  // so the field is ignored there. Older Codex ignores the unknown key.
+  // https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/protocol/src/hooks.rs
+  keywordPassthroughFields: [
+    {
+      canonical: "failClosed",
+      tool: "onFailure",
+      trueValue: "block",
+      falseValue: "continue",
+      hookTypes: new Set(["command", "mcp_tool"]),
+      ignoredEvents: CODEXCLI_ON_FAILURE_IGNORED_EVENTS,
+      ignoredWhenFlags: ["async"],
+    },
+  ],
 };
 
 /**
@@ -262,6 +298,52 @@ export function codexStyleHooksToRulesyncContent({
 }
 
 /**
+ * The hook event arrays declared inline under `[hooks]` in a parsed Codex
+ * `config.toml` (`[[hooks.<Event>]]` matcher groups, the same shape as the
+ * `hooks` object of `hooks.json`). `[hooks.state]` is not an event: it holds
+ * the per-hook trust and enabled state Codex records in the user config, so it
+ * is skipped, as is any event without matcher groups.
+ * @see https://learn.chatgpt.com/docs/hooks
+ */
+function getInlineConfigTomlHooks(configToml: unknown): Record<string, unknown[]> {
+  if (!isPlainObject(configToml) || !isPlainObject(configToml.hooks)) {
+    return {};
+  }
+  const result: Record<string, unknown[]> = {};
+  for (const [eventName, groups] of Object.entries(configToml.hooks)) {
+    if (
+      eventName === CODEXCLI_HOOKS_STATE_KEY ||
+      PROTOTYPE_POLLUTION_KEYS.has(eventName) ||
+      !Array.isArray(groups) ||
+      groups.length === 0
+    ) {
+      continue;
+    }
+    result[eventName] = groups;
+  }
+  return result;
+}
+
+/**
+ * Read the inline `[hooks]` events of `.codex/config.toml`, or an empty object
+ * when the file is missing or is not valid TOML (the features that own the
+ * rest of that file report a parse error themselves).
+ */
+async function readInlineConfigTomlHooks(outputRoot: string): Promise<Record<string, unknown[]>> {
+  const content = await readFileContentOrNull(
+    join(outputRoot, CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME),
+  );
+  if (content === null) {
+    return {};
+  }
+  try {
+    return getInlineConfigTomlHooks(smolToml.parse(content));
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Build the content for `.codex/config.toml`, cleaning up the deprecated `codex_hooks` key.
  * Reads the existing file (if any), parses TOML, and returns the content without writing to
  * disk. The caller is responsible for writing via the normal write phase.
@@ -274,8 +356,10 @@ export function codexStyleHooksToRulesyncContent({
  */
 async function buildCodexConfigTomlContent({
   outputRoot,
+  logger,
 }: {
   outputRoot: string;
+  logger?: Logger;
 }): Promise<string> {
   const configPath = join(outputRoot, CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME);
   const existingContent = (await readFileContentOrNull(configPath)) ?? "";
@@ -288,6 +372,18 @@ async function buildCodexConfigTomlContent({
       {
         cause: error,
       },
+    );
+  }
+
+  // Codex also reads hooks declared inline under `[hooks]` in the same layer's
+  // `config.toml`, loads them together with `hooks.json`, and warns at
+  // startup; a hook declared in both runs twice. The inline table is the
+  // user's own content, so it is left in place and reported instead.
+  // https://learn.chatgpt.com/docs/hooks
+  const inlineEvents = Object.keys(getInlineConfigTomlHooks(configToml));
+  if (inlineEvents.length > 0) {
+    logger?.warn(
+      `${join(CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME)} declares hooks inline under [hooks] (${inlineEvents.join(", ")}). Codex loads them together with the generated ${join(CODEXCLI_DIR, CODEXCLI_HOOKS_FILE_NAME)}, warns at startup, and runs a hook declared in both places twice. Move them into .rulesync/hooks.json ("rulesync import" reads them) and remove the inline [hooks] events.`,
     );
   }
 
@@ -318,8 +414,14 @@ export class CodexcliConfigToml extends ToolFile {
     return { success: true, error: null };
   }
 
-  static async fromOutputRoot({ outputRoot }: { outputRoot: string }): Promise<CodexcliConfigToml> {
-    const fileContent = await buildCodexConfigTomlContent({ outputRoot });
+  static async fromOutputRoot({
+    outputRoot,
+    logger,
+  }: {
+    outputRoot: string;
+    logger?: Logger;
+  }): Promise<CodexcliConfigToml> {
+    const fileContent = await buildCodexConfigTomlContent({ outputRoot, logger });
     return new CodexcliConfigToml({
       outputRoot,
       relativeDirPath: CODEXCLI_DIR,
@@ -374,6 +476,52 @@ export class CodexcliHooks extends ToolHooks {
     });
   }
 
+  /**
+   * Reads `.codex/hooks.json` and appends the hooks declared inline under
+   * `[hooks]` in the same layer's `config.toml`, which Codex loads as well, so
+   * an import sees every hook Codex runs. The inline matcher groups follow the
+   * `hooks.json` ones for each event. The returned instance only feeds the
+   * import; it is never written back.
+   * @see https://learn.chatgpt.com/docs/hooks
+   */
+  static override async fromFile(params: ToolHooksFromFileParams): Promise<ToolHooks> {
+    const toolHooks = await super.fromFile(params);
+    const { outputRoot = process.cwd(), validate = true, logger } = params;
+    const inlineHooks = await readInlineConfigTomlHooks(outputRoot);
+    const inlineEvents = Object.keys(inlineHooks);
+    if (inlineEvents.length === 0) {
+      return toolHooks;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(toolHooks.getFileContent());
+    } catch {
+      // Left for toRulesyncHooks to report with the file name.
+      return toolHooks;
+    }
+    if (!isPlainObject(parsed) || (parsed.hooks !== undefined && !isPlainObject(parsed.hooks))) {
+      // Left for toRulesyncHooks to handle as it does without inline hooks.
+      return toolHooks;
+    }
+    const fileHooks = isPlainObject(parsed.hooks) ? parsed.hooks : {};
+    const mergedHooks: Record<string, unknown> = { ...fileHooks };
+    for (const [eventName, groups] of Object.entries(inlineHooks)) {
+      const existing = mergedHooks[eventName];
+      mergedHooks[eventName] = [...(Array.isArray(existing) ? existing : []), ...groups];
+    }
+    logger?.info(
+      `Imported the hooks declared inline under [hooks] in ${join(CODEXCLI_DIR, CODEXCLI_MCP_FILE_NAME)} (${inlineEvents.join(", ")}) together with ${join(CODEXCLI_DIR, CODEXCLI_HOOKS_FILE_NAME)}. "rulesync generate" writes them to ${join(CODEXCLI_DIR, CODEXCLI_HOOKS_FILE_NAME)}, so remove the inline [hooks] events afterwards or Codex runs them twice.`,
+    );
+    const paths = this.getSettablePaths({ global: params.global });
+    return this.instantiate({
+      outputRoot,
+      relativeDirPath: paths.relativeDirPath,
+      relativeFilePath: paths.relativeFilePath,
+      fileContent: JSON.stringify({ ...parsed, hooks: mergedHooks }, null, 2),
+      validate,
+    });
+  }
+
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
     const parsed: { hooks?: unknown } = this.parseFileContentOrThrow({
       displayName: "Codex CLI",
@@ -401,9 +549,9 @@ export class CodexcliHooks extends ToolHooks {
       logger?: Logger;
     } = {},
   ): Promise<ToolFile[]> {
-    const { outputRoot = process.cwd() } = params;
+    const { outputRoot = process.cwd(), logger } = params;
     return [
-      await CodexcliConfigToml.fromOutputRoot({ outputRoot }),
+      await CodexcliConfigToml.fromOutputRoot({ outputRoot, logger }),
       ...(await super.getAuxiliaryFiles(params)),
     ];
   }

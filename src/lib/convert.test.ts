@@ -51,6 +51,8 @@ describe("convertFromTool", () => {
     getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
     getLanguage: ReturnType<typeof vi.fn>;
     getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
+    getPreserveUnownedMcpServers: ReturnType<typeof vi.fn>;
+    getPreserveUnownedHooks: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -66,6 +68,8 @@ describe("convertFromTool", () => {
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getLanguage: vi.fn().mockReturnValue(undefined),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
+      getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
+      getPreserveUnownedHooks: vi.fn().mockReturnValue(false),
     };
 
     vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["cursor", "claudecode", "copilot"]);
@@ -312,6 +316,24 @@ describe("convertFromTool", () => {
 
       expect(result.mcpCount).toBe(2);
     });
+
+    it("should pass the configured preserveUnownedMcpServers to McpProcessor", async () => {
+      mockConfig.getFeatures.mockReturnValue(["mcp"]);
+      mockConfig.getPreserveUnownedMcpServers.mockReturnValue(true);
+
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "cursor",
+        toTools: ["claudecode"],
+      });
+
+      const calls = vi.mocked(McpProcessor).mock.calls;
+      expect(calls.length).toBeGreaterThan(0);
+      for (const [options] of calls) {
+        expect(options).toEqual(expect.objectContaining({ preserveUnownedMcpServers: true }));
+      }
+    });
   });
 
   describe("commands feature", () => {
@@ -345,6 +367,35 @@ describe("convertFromTool", () => {
 
       expect(CommandsProcessor).toHaveBeenCalledWith(
         expect.objectContaining({ flattenedCommandNaming: "path" }),
+      );
+    });
+
+    it("should pass the destination targets that generate commands as runToolTargets", async () => {
+      // Zed defers to an Antigravity target writing the same `.agents/skills/`
+      // file, so each destination processor must know the others.
+      mockConfig.getFeatures.mockReturnValue(["commands"]);
+      vi.mocked(CommandsProcessor.getToolTargets).mockReturnValue([
+        "cursor",
+        "zed",
+        "antigravity-ide",
+      ]);
+
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "cursor",
+        // `codexcli` is not a commands target in this mock, so it is left out.
+        toTools: ["zed", "antigravity-ide", "codexcli"],
+      });
+
+      expect(CommandsProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "zed", runToolTargets: ["zed", "antigravity-ide"] }),
+      );
+      expect(CommandsProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toolTarget: "antigravity-ide",
+          runToolTargets: ["zed", "antigravity-ide"],
+        }),
       );
     });
   });
@@ -409,6 +460,26 @@ describe("convertFromTool", () => {
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("Conversion from opencode hooks is not supported"),
       );
+    });
+
+    it("should pass the configured preserveUnownedHooks to HooksProcessor", async () => {
+      mockConfig.getFeatures.mockReturnValue(["hooks"]);
+      mockConfig.getPreserveUnownedHooks.mockReturnValue(true);
+      vi.mocked(HooksProcessor.getToolTargets).mockReturnValue(["claudecode", "codexcli"]);
+
+      const result = await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "claudecode",
+        toTools: ["codexcli"],
+      });
+
+      expect(result.hooksCount).toBe(1);
+      const calls = vi.mocked(HooksProcessor).mock.calls;
+      expect(calls.length).toBeGreaterThan(0);
+      for (const [options] of calls) {
+        expect(options).toEqual(expect.objectContaining({ preserveUnownedHooks: true }));
+      }
     });
   });
 

@@ -8,7 +8,7 @@ import {
   DEVIN_GLOBAL_IGNORE_DIR_PATH,
   DEVIN_GLOBAL_IGNORE_FILE_NAME,
 } from "../constants/devin-paths.js";
-import { GROKCLI_DIR, GROKCLI_SANDBOX_FILE_NAME } from "../constants/grokcli-paths.js";
+import { GROKBUILD_DIR, GROKBUILD_SANDBOX_FILE_NAME } from "../constants/grokbuild-paths.js";
 import { KILO_IGNORE_FILE_NAME, KILO_LEGACY_GLOBAL_DIR } from "../constants/kilo-paths.js";
 import {
   KIRO_GLOBAL_IGNORE_FILE_NAME,
@@ -35,7 +35,6 @@ import {
 
 const ignoreGenerateTargets = [
   { target: "cursor", outputPath: ".cursorignore", format: "plaintext" as const },
-  { target: "firebender", outputPath: "firebender.json", format: "json" as const },
   {
     target: "claudecode",
     outputPath: join(".claude", "settings.json"),
@@ -85,8 +84,8 @@ const ignoreGenerateTargets = [
     format: "toml" as const,
   },
   {
-    target: "grokcli",
-    outputPath: join(GROKCLI_DIR, GROKCLI_SANDBOX_FILE_NAME),
+    target: "grokbuild",
+    outputPath: join(GROKBUILD_DIR, GROKBUILD_SANDBOX_FILE_NAME),
     format: "toml" as const,
   },
 ] as const;
@@ -150,8 +149,8 @@ credentials/
             "read_file(*.secret)",
           ]),
         );
-      } else if (format === "toml" && target === "grokcli") {
-        // Grok CLI writes a deny list into the rulesync sandbox profile,
+      } else if (format === "toml" && target === "grokbuild") {
+        // Grok Build writes a deny list into the rulesync sandbox profile,
         // anchoring unanchored gitignore patterns with a leading `**`.
         const parsed = parseToml(generatedContent) as {
           profiles?: { rulesync?: { extends?: string; deny?: string[] } };
@@ -160,10 +159,6 @@ credentials/
           extends: "workspace",
           deny: ["**/tmp/**", "**/credentials/**", "**/*.secret", "**/*.secret/**"],
         });
-      } else if (format === "json" && target === "firebender") {
-        // Firebender keeps the patterns in the `ignore` key of firebender.json.
-        const parsed = JSON.parse(generatedContent);
-        expect(parsed.ignore).toEqual(["tmp/", "credentials/", "*.secret"]);
       } else if (format === "json" && target === "zed") {
         // Zed uses JSON format with private_files
         const parsed = JSON.parse(generatedContent);
@@ -242,7 +237,7 @@ credentials/
     { target: "vibe", orphanPath: ".vibeignore" },
     { target: "warp", orphanPath: ".warpindexingignore" },
     // zed ignore uses .zed/settings.json which is not deletable by rulesync,
-    // and grokcli's .grok/sandbox.toml holds the user's own sandbox profiles
+    // and grokbuild's .grok/sandbox.toml holds the user's own sandbox profiles
   ])(
     "should fail in check mode when delete would remove an orphan $target ignore file",
     async ({ target, orphanPath }) => {
@@ -340,23 +335,6 @@ credentials/
     expect(importedContent).toContain("credentials/");
   });
 
-  it("should import firebender ignore from the ignore key of firebender.json", async () => {
-    const testDir = getTestDir();
-
-    await writeFileContent(
-      join(testDir, "firebender.json"),
-      JSON.stringify({ ignore: ["tmp/", "credentials/"], useCursorRules: false }),
-    );
-
-    await runImport({ target: "firebender", features: "ignore" });
-
-    const importedContent = await readFileContent(
-      join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH),
-    );
-    expect(importedContent).toContain("tmp/");
-    expect(importedContent).toContain("credentials/");
-  });
-
   it("should import reasonix ignore from the [permissions] deny table", async () => {
     const testDir = getTestDir();
 
@@ -375,15 +353,15 @@ credentials/
     expect(importedContent).not.toContain("Bash(rm *)");
   });
 
-  it("should import grokcli ignore from the rulesync sandbox profile", async () => {
+  it("should import grokbuild ignore from the rulesync sandbox profile", async () => {
     const testDir = getTestDir();
 
     await writeFileContent(
-      join(testDir, GROKCLI_DIR, GROKCLI_SANDBOX_FILE_NAME),
+      join(testDir, GROKBUILD_DIR, GROKBUILD_SANDBOX_FILE_NAME),
       '[profiles.mine]\ndeny = ["mine-only"]\n\n[profiles.rulesync]\ndeny = ["**/tmp/**", "**/*.secret", "**/*.secret/**"]\n',
     );
 
-    await runImport({ target: "grokcli", features: "ignore" });
+    await runImport({ target: "grokbuild", features: "ignore" });
 
     const importedContent = await readFileContent(
       join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH),
@@ -414,8 +392,7 @@ describe("E2E: ignore (global mode)", () => {
       target: "zed",
       outputPath: join(getZedGlobalDir(), ZED_SETTINGS_FILE_NAME),
     },
-    { target: "grokcli", outputPath: join(GROKCLI_DIR, GROKCLI_SANDBOX_FILE_NAME) },
-    { target: "firebender", outputPath: join(".firebender", "firebender.json") },
+    { target: "grokbuild", outputPath: join(GROKBUILD_DIR, GROKBUILD_SANDBOX_FILE_NAME) },
   ] as const;
 
   it("global matrix must cover every native global ignore tool target", () => {
@@ -444,9 +421,9 @@ describe("E2E: ignore (global mode)", () => {
       });
 
       const generatedContent = await readFileContent(join(homeDir, outputPath));
-      // Grok CLI's sandbox deny globs drop the trailing `/` Grok rejects.
+      // Grok Build's sandbox deny globs drop the trailing `/` Grok rejects.
       expect(generatedContent).toContain(
-        target === "grokcli" ? "**/credentials/**" : "credentials/",
+        target === "grokbuild" ? "**/credentials/**" : "credentials/",
       );
       expect(generatedContent).toContain("*.secret");
     },

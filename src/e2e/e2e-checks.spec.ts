@@ -6,6 +6,7 @@ import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.j
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { fileExists, readFileContent, writeFileContent } from "../utils/file.js";
 import { getHermesagentGlobalDir } from "../utils/hermesagent.js";
+import { loadYaml } from "../utils/yaml.js";
 import {
   assertGenerateMatrixCoversTargets,
   runGenerate,
@@ -23,6 +24,12 @@ const checksGenerateTargets = [
     // Augment Code Review reads one YAML guidelines file of named areas.
     target: "augmentcode",
     outputPath: join(".augment", "code_review_guidelines.yaml"),
+  },
+  {
+    // Claude Code's Code Review and local `/code-review` read the root
+    // REVIEW.md, the same file the kilo target writes.
+    target: "claudecode",
+    outputPath: "REVIEW.md",
   },
   {
     // Bugbot reads one aggregated instruction file rather than per-check files.
@@ -47,6 +54,16 @@ const checksGenerateTargets = [
     // Kilo Code Reviews reads one plain-Markdown guidance file at the root.
     target: "kilo",
     outputPath: "REVIEW.md",
+  },
+  {
+    // Kiro reviewer reads one YAML file of enforced rules at the root; both
+    // Kiro targets write it.
+    target: "kiro-cli",
+    outputPath: "REVIEW_RULES.yaml",
+  },
+  {
+    target: "kiro-ide",
+    outputPath: "REVIEW_RULES.yaml",
   },
   {
     // Qwen Code's `/review` reads one plain-Markdown project rules file.
@@ -134,6 +151,15 @@ Look for injection vulnerabilities.
         expect(generatedContent).not.toContain("severity");
         return;
       }
+      if (target === "kiro-cli" || target === "kiro-ide") {
+        // One custom rule per check; `severity: high` makes it blocking.
+        expect(loadYaml(generatedContent)).toEqual({
+          "custom-rules": [
+            { id: "security", rule: "Look for injection vulnerabilities.", blocking: true },
+          ],
+        });
+        return;
+      }
       if (target === "takt") {
         // One quality gate per check, in the shared config's owned block.
         expect(generatedContent).toContain("workflow_overrides:");
@@ -146,7 +172,8 @@ Look for injection vulnerabilities.
         target === "rovodev" ||
         target === "factorydroid" ||
         target === "qwencode" ||
-        target === "kilo"
+        target === "kilo" ||
+        target === "claudecode"
       ) {
         // One marked-up section per check, keyed by the source file basename.
         expect(generatedContent).toContain("<!-- rulesync:check:security -->");
@@ -195,6 +222,42 @@ Look for injection vulnerabilities.
     expect(importedContent).toContain("Prefer small, well-named functions.");
   });
 
+  it("should round-trip claudecode checks through import", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(join(testDir, "REVIEW.md"), "Prefer small, well-named functions.\n");
+
+    await runImport({ target: "claudecode", features: "checks" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "review.md"),
+    );
+    expect(importedContent).toContain("Prefer small, well-named functions.");
+  });
+
+  it("should write one shared REVIEW.md for claudecode and kilo", async () => {
+    const testDir = getTestDir();
+
+    // A check aimed at kilo only still lands in the file both tools read.
+    await writeFileContent(
+      join(testDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "naming.md"),
+      `---
+targets: ["kilo"]
+---
+
+Enforce kebab-case file names.
+`,
+    );
+
+    await runGenerate({ target: "claudecode,kilo", features: "checks", deleteFiles: true });
+    const first = await readFileContent(join(testDir, "REVIEW.md"));
+    expect(first).toContain("<!-- rulesync:check:naming -->");
+    expect(first).toContain("Enforce kebab-case file names.");
+
+    await runGenerate({ target: "claudecode", features: "checks", deleteFiles: true });
+    expect(await readFileContent(join(testDir, "REVIEW.md"))).toBe(first);
+  });
+
   it("should round-trip qwencode checks through import", async () => {
     const testDir = getTestDir();
 
@@ -226,6 +289,24 @@ Look for injection vulnerabilities.
     );
     expect(importedContent).toContain("name: Ruby Style Guide");
     expect(importedContent).toContain("Use Ruby style.");
+  });
+
+  it("should round-trip kiro-cli checks through import", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, "REVIEW_RULES.yaml"),
+      "custom-rules:\n  - id: no-sql-concat\n    rule: Build SQL with parameters.\n    blocking: true\n    file-patterns: ['src/**/*.ts']\n",
+    );
+
+    await runImport({ target: "kiro-cli", features: "checks" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "no-sql-concat.md"),
+    );
+    expect(importedContent).toContain("id: no-sql-concat");
+    expect(importedContent).toContain("blocking: true");
+    expect(importedContent).toContain("Build SQL with parameters.");
   });
 
   it("should round-trip factorydroid checks through import", async () => {

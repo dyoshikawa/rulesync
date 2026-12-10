@@ -45,6 +45,8 @@ const mockGenerateResult: GenerateResult = {
   ignorePaths: [],
   mcpCount: 0,
   mcpPaths: [],
+  modelsCount: 0,
+  modelsPaths: [],
   commandsCount: 0,
   commandsPaths: [],
   subagentsCount: 0,
@@ -57,6 +59,8 @@ const mockGenerateResult: GenerateResult = {
   permissionsPaths: [],
   checksCount: 0,
   checksPaths: [],
+  workflowsCount: 0,
+  workflowsPaths: [],
   activationCount: 0,
   activationPaths: [],
   pluginManifestCount: 0,
@@ -73,24 +77,28 @@ const mockImportResult: ImportResult = {
   rulesCount: 1,
   ignoreCount: 0,
   mcpCount: 0,
+  modelsCount: 0,
   commandsCount: 0,
   subagentsCount: 0,
   skillsCount: 0,
   hooksCount: 0,
   permissionsCount: 0,
   checksCount: 0,
+  workflowsCount: 0,
 };
 
 const mockConvertResult: ConvertResult = {
   rulesCount: 1,
   ignoreCount: 0,
   mcpCount: 0,
+  modelsCount: 0,
   commandsCount: 0,
   subagentsCount: 0,
   skillsCount: 0,
   hooksCount: 0,
   permissionsCount: 0,
   checksCount: 0,
+  workflowsCount: 0,
 };
 
 beforeEach(() => {

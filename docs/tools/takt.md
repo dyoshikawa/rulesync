@@ -4,14 +4,14 @@
 
 ## Output mapping
 
-Each rulesync feature maps onto a dedicated Takt facet directory. The target directory is fixed per feature, except that **rules** may opt into Takt's fifth facet — `output-contracts` — via the `takt.facet` override (see below).
+Each rulesync feature maps onto a dedicated Takt facet directory. The target directory is fixed per feature, except that **rules** may opt into Takt's fifth facet — `output-contracts` — or into Takt's workflow-wide rule directory — `.takt/workflows/rules/` — via the `takt.facet` override (see below).
 
-| Rulesync feature | Takt facet directory                                                                    |
-| ---------------- | --------------------------------------------------------------------------------------- |
-| `rules`          | `.takt/facets/policies/` (default) or `.takt/facets/output-contracts/` via `takt.facet` |
-| `commands`       | `.takt/facets/instructions/`                                                            |
-| `subagents`      | `.takt/facets/personas/`                                                                |
-| `skills`         | `.takt/facets/knowledge/`                                                               |
+| Rulesync feature | Takt facet directory                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `rules`          | `.takt/facets/policies/` (default), or `.takt/facets/output-contracts/` / `.takt/workflows/rules/` via `takt.facet` |
+| `commands`       | `.takt/facets/instructions/`                                                                                        |
+| `subagents`      | `.takt/facets/personas/`                                                                                            |
+| `skills`         | `.takt/facets/knowledge/`                                                                                           |
 
 Takt-specific frontmatter knobs:
 
@@ -20,12 +20,13 @@ Takt-specific frontmatter knobs:
 takt:
   name: my-renamed-stem # rename the emitted filename stem
   extends: base # emit a leading {extends:base} facet-inheritance directive
-  facet: output-contracts # "policies" (default) or "output-contracts"
+  facet: output-contracts # "policies" (default), "output-contracts" or "workflow-rules"
 ---
 ```
 
 - `takt.name` is **optional**; the source filename stem is used by default. Unsafe values (path separators, `..` segments, etc.) raise a hard validation error at `generate` time.
 - `takt.facet` is **optional** and defaults to `policies`. Setting it to `output-contracts` redirects the rule to Takt's output-structure / report-template facet, which has no dedicated rulesync feature. Both `policies` and `output-contracts` support `{extends:...}` inheritance. The other facets (`instructions`, `personas`, `knowledge`) are owned by the commands, subagents, and skills features and are not selectable via `takt.facet`.
+- `takt.facet: workflow-rules` (Takt 0.59.0+) writes the rule to `.takt/workflows/rules/<stem>.md` (`~/.takt/workflows/rules/` in global mode) as a **workflow-wide rule file**. A workflow that lists it under `all_steps.rules` (for example `all_steps: { rules: [<stem>] }`) has Takt inject it into the prompt of every agent step; Rulesync writes the file but not that workflow YAML reference, so the rule does nothing until a workflow names it. Takt does not resolve facet inheritance (`{extends:...}`) in these files, so `takt.extends` is ignored with a warning. Takt also refuses to load a workflow whose rule file contains a required-output heading (`Required Output(s)` / `必須出力`) or a `{report:...}` reference, so such a body is rejected at `generate` time. Unlike the other non-root rules, a `workflow-rules` rule is also written in global mode.
 - Like `takt.name` and `takt.extends`, `takt.facet` is a generate-side authoring control. Because Takt facet files are plain Markdown with no frontmatter, the facet selection cannot be recovered on import (see [Importing](#importing-existing-takt-files-into-rulesync) below).
 
 Output files are **plain Markdown** — the source frontmatter is dropped entirely and the body is written verbatim:
@@ -33,10 +34,13 @@ Output files are **plain Markdown** — the source frontmatter is dropped entire
 ```
 .rulesync/rules/style.md         →  .takt/facets/policies/style.md
 .rulesync/rules/review-format.md →  .takt/facets/output-contracts/review-format.md  (with takt.facet: output-contracts)
+.rulesync/rules/findings.md      →  .takt/workflows/rules/findings.md                (with takt.facet: workflow-rules)
 .rulesync/commands/review.md     →  .takt/facets/instructions/review.md
 .rulesync/subagents/coder.md     →  .takt/facets/personas/coder.md
 .rulesync/skills/oncall/SKILL.md →  .takt/facets/knowledge/oncall.md
 ```
+
+In project mode, every rule written to the `policies` facet is also listed in `assistant.init_files` of `.takt/config.yaml` (Takt 0.42.0+). Takt reads no instruction file on its own: the listed files are the only project context its interactive assistant receives. `output-contracts` and `workflow-rules` files are not listed, and nothing is written in global mode, because Takt reads `assistant.init_files` from the project config only. Rulesync owns the entries under `.takt/facets/policies/` and rebuilds them on every generate. Entries elsewhere and other `assistant` settings such as `formal_spec` are kept. Takt refuses a list longer than 16 files, a file over 256 KiB, or more than 1 MiB in total, so a policy that would break a limit is left out with a warning. Your own entries come first and count toward the 16 files, but their sizes are not checked.
 
 ## MCP (partial — transport allowlist only)
 
@@ -48,7 +52,7 @@ Rulesync therefore emits **only** this allowlist into the shared `.takt/config.y
 
 ## Checks — quality gates
 
-`.rulesync/checks/*.md` become TAKT **quality gates** in the `workflow_overrides` block of the shared `config.yaml`. A check's body is a string gate — a completion directive TAKT injects into the agent step prompt — unless the check's `takt` frontmatter block names a `command`, which makes it a command gate TAKT runs after the step, failing the gate on a non-zero exit.
+`.rulesync/checks/*.md` become TAKT **quality gates** in the `workflow_overrides` block of the shared `config.yaml`. A check's body is a string gate — a completion directive TAKT injects into the agent step prompt — unless the check's `takt` frontmatter block names a `command`, which makes it a command gate TAKT runs after the step, failing the gate on a non-zero exit. `run_at: before_report` (TAKT 0.78.0+) runs the command gate after the work phase and before the report instead, and only such a gate may carry `covers` and `guidance`; Rulesync warns and leaves those two out of a gate without it, since TAKT would refuse to load the file.
 
 **A command gate needs no policy switch to run.** TAKT's default-deny `workflow_command_gates.custom_scripts` policy applies to gates declared in workflow YAML, not to gates coming from `workflow_overrides`, so a `takt.command` in a check runs on every step it applies to without the user having enabled anything. Read the frontmatter of any check you obtain with `rulesync fetch` before generating. Since TAKT 0.62.0 the gate runs after rule resolution and before the transition is applied, and a workflow rule carrying `command_gates: skip` applies its transition without running it — so a gate is not a guaranteed post-step check either; a `needs_fix` or `ABORT` transition can leave a step even when its gate would fail.
 
@@ -60,11 +64,11 @@ The block is owned by the checks feature: it is rewritten from `.rulesync/checks
 
 ## Scope
 
-Both project mode (`.takt/facets/...`, `.takt/config.yaml`) and global mode (`~/.takt/facets/...`, `~/.takt/config.yaml`) are supported.
+Both project mode (`.takt/facets/...`, `.takt/workflows/rules/`, `.takt/config.yaml`) and global mode (`~/.takt/facets/...`, `~/.takt/workflows/rules/`, `~/.takt/config.yaml`) are supported. In global mode the rules feature writes only the root rule (to `~/.takt/facets/policies/`) and `takt.facet: workflow-rules` rules; other non-root rules are skipped with a warning.
 
 ## `--delete` and `.takt/facets/knowledge/`
 
-Skills are written as flat files sharing one facet root instead of each getting a directory of its own, so `generate --delete` sweeps `.takt/facets/knowledge/` (or `~/.takt/facets/knowledge/` in global mode) by file name rather than by directory: a `.md` file directly under the root that no `.rulesync/skills/` source produces is deleted. That is what makes a renamed or deleted skill stop being served to TAKT. The other facets are unaffected — rules, commands, and subagents each get their own directory and are swept normally.
+Skills are written as flat files sharing one facet root instead of each getting a directory of its own, so `generate --delete` sweeps `.takt/facets/knowledge/` (or `~/.takt/facets/knowledge/` in global mode) by file name rather than by directory: a `.md` file directly under the root that no `.rulesync/skills/` source produces is deleted. That is what makes a renamed or deleted skill stop being served to TAKT. The other facets are unaffected — rules, commands, and subagents each get their own directory and are swept normally. The exception is a rule redirected by `takt.facet`: `--delete` sweeps only `.takt/facets/policies/`, so an `output-contracts` or `workflow-rules` file left behind by a renamed or deleted rule has to be deleted by hand.
 
 The root itself is never deleted, and neither is anything nested inside it: a subdirectory under `.takt/facets/knowledge/` is left alone, files and all. Symbolic links and hidden dotfiles in the root are skipped too, and so is any file whose name TAKT itself could never have written — a facet name is limited to ASCII letters, digits, `_`, `-`, and `.`, so `Design Doc.md` or `設計メモ.md` is never touched.
 

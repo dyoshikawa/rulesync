@@ -96,6 +96,8 @@ describe("Config", () => {
       expect(targets).not.toContain("claudecode-legacy");
       expect(targets).not.toContain("augmentcode-legacy");
       expect(targets).not.toContain("claudecode-plugin");
+      expect(targets).not.toContain("copilotcli-plugin");
+      expect(targets).not.toContain("gitlabduo-plugin");
       expect(targets).not.toContain("antigravity-plugin");
       expect(targets).not.toContain("augmentcode-plugin");
       expect(targets).not.toContain("zcode-plugin");
@@ -116,6 +118,8 @@ describe("Config", () => {
           t !== "augmentcode-legacy" &&
           t !== "opencodev1" &&
           t !== "claudecode-plugin" &&
+          t !== "copilotcli-plugin" &&
+          t !== "gitlabduo-plugin" &&
           t !== "antigravity-plugin" &&
           t !== "augmentcode-plugin" &&
           t !== "zcode-plugin" &&
@@ -160,6 +164,8 @@ describe("Config", () => {
         targets: [
           "*",
           "claudecode-plugin",
+          "copilotcli-plugin",
+          "gitlabduo-plugin",
           "antigravity-plugin",
           "augmentcode-plugin",
           "zcode-plugin",
@@ -171,6 +177,8 @@ describe("Config", () => {
       const targets = config.getTargets();
 
       expect(targets).toContain("claudecode-plugin");
+      expect(targets).toContain("copilotcli-plugin");
+      expect(targets).toContain("gitlabduo-plugin");
       expect(targets).toContain("antigravity-plugin");
       expect(targets).toContain("augmentcode-plugin");
       expect(targets).toContain("zcode-plugin");
@@ -321,6 +329,25 @@ describe("Config", () => {
         },
       });
       expect(config.getGitignoreDestination("claudecode", "rules")).toBe("gitattributes");
+    });
+  });
+
+  describe("deprecated target aliases", () => {
+    it("should resolve grokcli to grokbuild in array-form targets", () => {
+      const config = createConfig({
+        targets: ["grokcli", "cursor"] as unknown as ConfigParams["targets"],
+      });
+      expect(config.getTargets()).toEqual(["grokbuild", "cursor"]);
+    });
+
+    it("should resolve grokcli keys in object-form targets and outputRoots", () => {
+      const config = createConfig({
+        targets: { grokcli: ["rules", "mcp"] } as unknown as ConfigParams["targets"],
+        outputRoots: { grokcli: "./grok" } as unknown as ConfigParams["outputRoots"],
+      });
+      expect(config.getTargets()).toEqual(["grokbuild"]);
+      expect(config.getFeatures("grokbuild")).toEqual(["rules", "mcp"]);
+      expect(config.getOutputRoots("grokbuild")).toEqual(["./grok"]);
     });
   });
 

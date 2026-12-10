@@ -246,7 +246,7 @@ describe("SkillsProcessor", () => {
   describe("convertRulesyncDirsToToolDirs", () => {
     let processor: SkillsProcessor;
 
-    describe("Amp amp.skills.disableGlobalAgentsSkills warning", () => {
+    describe("Amp amp.skills.disableGlobalAgentsSkills output root", () => {
       const makeSkill = () =>
         new RulesyncSkill({
           outputRoot: testDir,
@@ -260,11 +260,9 @@ describe("SkillsProcessor", () => {
       const run = async ({
         global = true,
         settings,
-        skills = [makeSkill()],
       }: {
         global?: boolean;
         settings?: { fileName: string; content: string };
-        skills?: RulesyncSkill[];
       }) => {
         if (settings) {
           await writeFileContent(
@@ -279,24 +277,22 @@ describe("SkillsProcessor", () => {
           toolTarget: "amp",
           global,
         });
-        await ampProcessor.convertRulesyncDirsToToolDirs(skills);
-        return logger;
+        const toolDirs = await ampProcessor.convertRulesyncDirsToToolDirs([makeSkill()]);
+        return { logger, toolDirs };
       };
 
       it.each(["settings.json", "settings.jsonc"])(
-        "warns when the setting is true in %s",
+        "writes global skills to ~/.config/amp/skills/ when the setting is true in %s",
         async (fileName) => {
-          const logger = await run({
+          const { logger, toolDirs } = await run({
             settings: {
               fileName,
               content: '{\n  // c\n  "amp.skills.disableGlobalAgentsSkills": true,\n}',
             },
           });
-          expect(logger.warn).toHaveBeenCalledTimes(1);
-          expect(logger.warn.mock.calls[0]?.[0]).toContain(
-            "'amp.skills.disableGlobalAgentsSkills' is true",
-          );
-          expect(logger.warn.mock.calls[0]?.[0]).toContain(fileName);
+          expect(toolDirs).toHaveLength(1);
+          expect(toolDirs[0]?.getRelativeDirPath()).toBe(join(".config", "amp", "skills"));
+          expect(logger.warn).not.toHaveBeenCalled();
         },
       );
 
@@ -304,23 +300,67 @@ describe("SkillsProcessor", () => {
         ["false", '{ "amp.skills.disableGlobalAgentsSkills": false }'],
         ["absent", '{ "amp.tools.disable": ["Bash"] }'],
         ["malformed", "{ not json"],
-      ])("does not warn when the setting is %s", async (_label, content) => {
-        const logger = await run({ settings: { fileName: "settings.json", content } });
-        expect(logger.warn).not.toHaveBeenCalled();
+      ])(
+        "keeps writing to ~/.config/agents/skills/ when the setting is %s",
+        async (_label, content) => {
+          const { logger, toolDirs } = await run({
+            settings: { fileName: "settings.json", content },
+          });
+          expect(toolDirs[0]?.getRelativeDirPath()).toBe(join(".config", "agents", "skills"));
+          expect(logger.warn).not.toHaveBeenCalled();
+        },
+      );
+
+      it("keeps writing to ~/.config/agents/skills/ when there is no settings file", async () => {
+        const { toolDirs } = await run({});
+        expect(toolDirs[0]?.getRelativeDirPath()).toBe(join(".config", "agents", "skills"));
       });
 
-      it("does not warn when there is no settings file", async () => {
-        const logger = await run({});
-        expect(logger.warn).not.toHaveBeenCalled();
+      it("ignores the setting in project mode", async () => {
+        const { toolDirs } = await run({
+          global: false,
+          settings: {
+            fileName: "settings.json",
+            content: '{ "amp.skills.disableGlobalAgentsSkills": true }',
+          },
+        });
+        expect(toolDirs[0]?.getRelativeDirPath()).toBe(join(".agents", "skills"));
       });
 
-      it("does not warn in project mode or when no skill is generated", async () => {
-        const settings = {
-          fileName: "settings.json",
-          content: '{ "amp.skills.disableGlobalAgentsSkills": true }',
-        };
-        expect((await run({ global: false, settings })).warn).not.toHaveBeenCalled();
-        expect((await run({ settings, skills: [] })).warn).not.toHaveBeenCalled();
+      it("imports and deletes only ~/.config/amp/skills/ when the setting is true", async () => {
+        await writeFileContent(
+          join(testDir, ".config", "amp", "settings.json"),
+          '{ "amp.skills.disableGlobalAgentsSkills": true }',
+        );
+        const skillMd = (name: string) =>
+          `---\nname: ${name}\ndescription: ${name} skill\n---\nbody\n`;
+        await writeFileContent(
+          join(testDir, ".config", "amp", "skills", "native", "SKILL.md"),
+          skillMd("native"),
+        );
+        await writeFileContent(
+          join(testDir, ".config", "agents", "skills", "shared", "SKILL.md"),
+          skillMd("shared"),
+        );
+        await writeFileContent(
+          join(testDir, ".agents", "skills", "interop", "SKILL.md"),
+          skillMd("interop"),
+        );
+        const ampProcessor = new SkillsProcessor({
+          logger: createMockLogger(),
+          outputRoot: testDir,
+          toolTarget: "amp",
+          global: true,
+        });
+
+        const imported = await ampProcessor.loadToolDirs();
+        expect(imported.map((dir) => dir.getDirName())).toEqual(["native"]);
+
+        const toDelete = await ampProcessor.loadToolDirsToDelete();
+        expect(toDelete.map((dir) => dir.getRelativeDirPath())).toEqual([
+          join(".config", "amp", "skills"),
+        ]);
+        expect(toDelete.map((dir) => dir.getDirName())).toEqual(["native"]);
       });
     });
 
@@ -2637,6 +2677,71 @@ Global skill content`;
     });
   });
 
+  describe("Zed commands in the shared .agents/skills tree", () => {
+    it.each([false, true])(
+      "should neither import nor delete a directory a zed command owns (global: %s)",
+      async (global) => {
+        const inputRoot = join(testDir, ".rulesync");
+        await writeFileContent(
+          join(inputRoot, "commands", "deploy.md"),
+          "---\ntargets: ['zed']\n---\nDeploy.\n",
+        );
+        await writeFileContent(
+          join(inputRoot, "commands", "other.md"),
+          "---\ntargets: ['claudecode']\n---\nOther.\n",
+        );
+        for (const name of ["deploy", "other", "real"]) {
+          await writeFileContent(
+            join(testDir, ".agents", "skills", name, "SKILL.md"),
+            `---\nname: ${name}\ndescription: d\ndisable-model-invocation: true\n---\nbody\n`,
+          );
+        }
+
+        for (const toolTarget of ["zed", "agentsskills"] as const) {
+          const processor = new SkillsProcessor({
+            logger: createMockLogger(),
+            outputRoot: testDir,
+            inputRoots: [inputRoot],
+            toolTarget,
+            global,
+          });
+          const names = (dirs: { getDirName(): string }[]) =>
+            dirs.map((dir) => dir.getDirName()).toSorted();
+          expect(names(await processor.loadToolDirs())).toEqual(["other", "real"]);
+          expect(names(await processor.loadToolDirsToDelete())).toEqual(["other", "real"]);
+        }
+      },
+    );
+  });
+
+  it.each([false, true])(
+    "should keep a same-named skill not written by a zed command a skill (global: %s)",
+    async (global) => {
+      // A command named like a hand-written skill, kept by someone who does not
+      // use Zed: the skill lacks the `disable-model-invocation: true` a Zed
+      // command is written with, so it is still imported. The project command
+      // targets Zed only, since the project tree also holds Antigravity
+      // commands, which claim their names on their own.
+      const inputRoot = join(testDir, ".rulesync");
+      await writeFileContent(
+        join(inputRoot, "commands", "deploy.md"),
+        global ? "Deploy.\n" : "---\ntargets: ['zed']\n---\nDeploy.\n",
+      );
+      await writeFileContent(
+        join(testDir, ".agents", "skills", "deploy", "SKILL.md"),
+        "---\nname: deploy\ndescription: d\n---\nbody\n",
+      );
+      const processor = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        inputRoots: [inputRoot],
+        toolTarget: "agentsskills",
+        global,
+      });
+      expect((await processor.loadToolDirs()).map((dir) => dir.getDirName())).toEqual(["deploy"]);
+    },
+  );
+
   describe("loadToolDirsToDelete", () => {
     it("should return the same dirs as loadToolDirs", async () => {
       const processor = new SkillsProcessor({
@@ -3151,16 +3256,18 @@ Content that would fail parsing`;
           "continue",
           "copilot",
           "copilotcli",
+          "copilotcli-plugin",
           "cortexcode",
           "crush",
           "cursor",
           "deepagents",
           "factorydroid",
-          "firebender",
           "gajaecode",
           "goose",
+          "hermesagent",
           "gitlabduo",
-          "grokcli",
+          "gitlabduo-plugin",
+          "grokbuild",
           "junie",
           "kilo",
           "kimi-code",
@@ -3170,6 +3277,7 @@ Content that would fail parsing`;
           "kiro-ide",
           "lettacode",
           "musecode",
+          "maki",
           "mimocode",
           "omp",
           "opencode",
@@ -3233,16 +3341,18 @@ Content that would fail parsing`;
           "continue",
           "copilot",
           "copilotcli",
+          "copilotcli-plugin",
           "cortexcode",
           "crush",
           "cursor",
           "deepagents",
           "factorydroid",
-          "firebender",
           "gajaecode",
           "goose",
+          "hermesagent",
           "gitlabduo",
-          "grokcli",
+          "gitlabduo-plugin",
+          "grokbuild",
           "junie",
           "kilo",
           "kimi-code",
@@ -3252,6 +3362,7 @@ Content that would fail parsing`;
           "kiro-ide",
           "lettacode",
           "musecode",
+          "maki",
           "mimocode",
           "omp",
           "opencode",
@@ -3314,16 +3425,18 @@ Content that would fail parsing`;
           "continue",
           "copilot",
           "copilotcli",
+          "copilotcli-plugin",
           "cortexcode",
           "crush",
           "cursor",
           "deepagents",
           "factorydroid",
-          "firebender",
           "gajaecode",
           "goose",
+          "hermesagent",
           "gitlabduo",
-          "grokcli",
+          "gitlabduo-plugin",
+          "grokbuild",
           "junie",
           "kilo",
           "kimi-code",
@@ -3333,6 +3446,7 @@ Content that would fail parsing`;
           "kiro-ide",
           "lettacode",
           "musecode",
+          "maki",
           "mimocode",
           "omp",
           "opencode",
@@ -3407,17 +3521,17 @@ Content that would fail parsing`;
         "cursor",
         "deepagents",
         "factorydroid",
-        "firebender",
         "goose",
         "hermesagent",
         "gitlabduo",
-        "grokcli",
+        "grokbuild",
         "junie",
         "kilo",
         "lettacode",
         "kimi-code",
         "kiro-cli",
         "kiro-ide",
+        "maki",
         "mimocode",
         "musecode",
         "gajaecode",

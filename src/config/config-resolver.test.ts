@@ -41,6 +41,45 @@ describe("config-resolver", () => {
     getHomeDirectoryMock.mockClear();
   });
 
+  describe("deprecated target aliases", () => {
+    it("should resolve grokcli in object-form targets of the config file", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: { grokcli: ["rules"], cursor: ["rules"] } }),
+      );
+
+      const config = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+
+      expect(config.getTargets()).toEqual(["cursor", "grokbuild"]);
+      expect(config.getConfigFileTargets()).toEqual(["cursor", "grokbuild"]);
+    });
+
+    it("should resolve grokcli in array-form targets of the config file", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["grokcli"], features: ["rules"] }),
+      );
+
+      const config = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+
+      expect(config.getTargets()).toEqual(["grokbuild"]);
+    });
+
+    it("should resolve grokcli passed on the command line", async () => {
+      const config = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+        targets: ["grokcli"] as unknown as ["grokbuild"],
+        features: ["rules"],
+      });
+
+      expect(config.getTargets()).toEqual(["grokbuild"]);
+    });
+  });
+
   describe("global configuration", () => {
     it("should load global: true from config file", async () => {
       const configContent = JSON.stringify({
@@ -253,6 +292,15 @@ describe("config-resolver", () => {
         features: ["rules"],
       });
       expect(config.getRetireTargets()).toEqual(["cursor"]);
+    });
+
+    it("resolves a deprecated target alias in retired targets", async () => {
+      const config = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+        retireTargets: ["grokcli"] as unknown as ["grokbuild"],
+        features: ["rules"],
+      });
+      expect(config.getRetireTargets()).toEqual(["grokbuild"]);
     });
 
     it("requires --features", async () => {

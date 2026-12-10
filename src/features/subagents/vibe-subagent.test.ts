@@ -304,6 +304,8 @@ describe("VibeSubagent", () => {
           agent_type: "agent",
           safety: "yolo",
           bypass_tool_permissions: true,
+          // A VibeConfigSchema field added in v3.2.x.
+          approval_timeout_seconds: 60,
           enabled_agents: ["explore"],
           active_model: "devstral",
           base_disabled: ["bash"],
@@ -347,6 +349,7 @@ describe("VibeSubagent", () => {
     expect(logger.warn).toHaveBeenCalledTimes(1);
     const message = logger.warn.mock.calls[0]?.[0] as string;
     for (const key of [
+      "'approval_timeout_seconds'",
       "'bypass_tool_permissions'",
       "'enabled_agents'",
       "'safety'",

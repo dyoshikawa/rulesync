@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { CLAUDECODE_SETTINGS_SCHEMA_URL } from "../constants/claudecode-paths.js";
 import { openbitfunGlobalConfigDir } from "../constants/openbitfun-paths.js";
 import {
+  RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
@@ -45,8 +46,6 @@ function assertHookCommandsPreserved(parsed: { hooks?: unknown }): void {
 const hooksKeyedEventNames: Record<string, { sessionStart: string; stop: string }> = {
   // Cursor uses camelCase event names.
   cursor: { sessionStart: "sessionStart", stop: "stop" },
-  // Firebender follows Cursor's `{ version, hooks }` layout and event names.
-  firebender: { sessionStart: "sessionStart", stop: "stop" },
   // Copilot and Copilot CLI use camelCase event names and both map the
   // canonical `stop` event to `agentStop`.
   copilot: { sessionStart: "sessionStart", stop: "agentStop" },
@@ -149,21 +148,22 @@ function assertOpencodePluginHooks({
   expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
 }
 
-function isPiExtensionTarget(target: string): target is "pi" | "omp" {
-  return target === "pi" || target === "omp";
+function isPiExtensionTarget(target: string): target is "pi" | "omp" | "gajaecode" {
+  return target === "pi" || target === "omp" || target === "gajaecode";
 }
 
 /**
- * Pi and its fork oh-my-pi emit a TypeScript extension subscribing to
- * snake_case extension events (sessionStart → session_start). Pi maps stop to
- * agent_before_settle; oh-my-pi has no agent_before_settle and maps stop to
- * its own session_stop event instead.
+ * Pi, its fork oh-my-pi and oh-my-pi's descendant Gajae-Code emit a TypeScript
+ * extension subscribing to snake_case extension events (sessionStart →
+ * session_start). Pi maps stop to agent_before_settle; oh-my-pi has no
+ * agent_before_settle and maps stop to its own session_stop event instead, and
+ * Gajae-Code, which has neither, maps it to agent_end.
  */
 function assertPiExtensionHooks({
   target,
   generatedContent,
 }: {
-  target: "pi" | "omp";
+  target: "pi" | "omp" | "gajaecode";
   generatedContent: string;
 }): void {
   expect(generatedContent).toContain('pi.on("session_start"');
@@ -171,6 +171,12 @@ function assertPiExtensionHooks({
   if (target === "pi") {
     expect(generatedContent).toContain('from "@earendil-works/pi-coding-agent"');
     expect(generatedContent).toContain('pi.on("agent_before_settle"');
+    expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
+  } else if (target === "gajaecode") {
+    expect(generatedContent).toContain('from "@gajae-code/coding-agent"');
+    expect(generatedContent).not.toContain("agent_before_settle");
+    expect(generatedContent).not.toContain("session_stop");
+    expect(generatedContent).toContain('pi.on("agent_end"');
     expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
   } else {
     expect(generatedContent).toContain('from "@oh-my-pi/pi-coding-agent"');
@@ -192,7 +198,6 @@ const hooksGenerateTargets = [
   { target: "claudecode-plugin", outputPath: join("hooks", "hooks.json") },
   { target: "zcode-plugin", outputPath: join("hooks", "hooks.json") },
   { target: "cursor", outputPath: join(".cursor", "hooks.json") },
-  { target: "firebender", outputPath: join(".firebender", "hooks.json") },
   { target: "mimocode", outputPath: join(".mimocode", "plugins", "rulesync-hooks.js") },
   { target: "opencode", outputPath: join(".opencode", "plugins", "rulesync-hooks.js") },
   { target: "opencodev1", outputPath: join(".opencode", "plugins", "rulesync-hooks.js") },
@@ -209,6 +214,10 @@ const hooksGenerateTargets = [
   },
   { target: "copilot", outputPath: join(".github", "hooks", "copilot-hooks.json") },
   { target: "copilotcli", outputPath: join(".github", "hooks", "copilotcli-hooks.json") },
+  {
+    target: "copilotcli-plugin",
+    outputPath: join("com.github.copilot", "hooks", "hooks.json"),
+  },
   { target: "factorydroid", outputPath: join(".factory", "hooks.json") },
   { target: "deepagents", outputPath: join(".deepagents", "hooks.json") },
   { target: "kiro", outputPath: join(".kiro", "agents", "default.json") },
@@ -230,7 +239,7 @@ const hooksGenerateTargets = [
   { target: "qoder", outputPath: join(".qoder", "settings.json") },
   { target: "qodercn", outputPath: join(".qoder", "settings.json") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "hooks.json") },
-  { target: "grokcli", outputPath: join(".grok", "hooks", "rulesync.json") },
+  { target: "grokbuild", outputPath: join(".grok", "hooks", "rulesync.json") },
   { target: "cline", outputPath: join(".clinerules", "hooks", "rulesync-hooks.json") },
   { target: "zcode", outputPath: join(".zcode", "config.json") },
   { target: "zero", outputPath: join(".zero", "hooks.json") },
@@ -241,6 +250,7 @@ const hooksProjectStandaloneTargets = [
   "vibe",
   "vibe-plugin",
   "devin-plugin",
+  "kimi-code-plugin",
   "codewhale",
   "devin",
   "reasonix",
@@ -684,6 +694,43 @@ describe("E2E: hooks", () => {
     expect(importedContent).not.toContain("DEVIN_PLUGIN_ROOT");
   });
 
+  it("should generate kimi-code-plugin hooks into the kimi.plugin.json manifest", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: { preToolUse: [{ command: "./scripts/audit.sh", matcher: "Bash" }] },
+      }),
+    );
+    await writeFileContent(
+      join(testDir, "kimi.plugin.json"),
+      JSON.stringify({ name: "review-tools", skills: "./skills/" }),
+    );
+
+    await runGenerate({ target: "kimi-code-plugin", features: "hooks" });
+
+    // Kimi runs plugin hooks from the plugin root, so the command stays as is,
+    // and the rest of the hand-written manifest is kept.
+    expect(JSON.parse(await readFileContent(join(testDir, "kimi.plugin.json")))).toEqual({
+      name: "review-tools",
+      skills: "./skills/",
+      hooks: [{ event: "PreToolUse", command: "./scripts/audit.sh", matcher: "Bash" }],
+    });
+    expect(await fileExists(join(testDir, ".kimi-code"))).toBe(false);
+
+    await removeFile(join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH));
+    await runImport({ target: "kimi-code-plugin", features: "hooks" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.hooks).toEqual({
+      preToolUse: [{ type: "command", command: "./scripts/audit.sh", matcher: "Bash" }],
+    });
+  });
+
   it("should generate codewhale hooks into .codewhale/hooks.toml", async () => {
     const testDir = getTestDir();
 
@@ -975,7 +1022,6 @@ describe("E2E: hooks", () => {
     // claudecode, kiro use shared config files (isDeletable=false) — excluded.
     // factorydroid now writes a dedicated .factory/hooks.json (isDeletable=true).
     { target: "cursor", orphanPath: join(".cursor", "hooks.json") },
-    { target: "firebender", orphanPath: join(".firebender", "hooks.json") },
     { target: "mimocode", orphanPath: join(".mimocode", "plugins", "rulesync-hooks.js") },
     { target: "opencode", orphanPath: join(".opencode", "plugins", "rulesync-hooks.js") },
     { target: "opencodev1", orphanPath: join(".opencode", "plugins", "rulesync-hooks.js") },
@@ -1108,16 +1154,6 @@ describe("E2E: hooks (import)", () => {
         version: 1,
         hooks: {
           sessionStart: [{ type: "command", bash: "echo session started" }],
-        },
-      },
-    },
-    {
-      target: "firebender",
-      sourcePath: join(".firebender", "hooks.json"),
-      sourceContent: {
-        version: 1,
-        hooks: {
-          sessionStart: [{ command: "echo session started" }],
         },
       },
     },
@@ -1406,6 +1442,7 @@ const hooksGlobalTargets = [
   { target: "claudecode", outputPath: join(".claude", "settings.json") },
   { target: "codexcli", outputPath: join(".codex", "hooks.json") },
   { target: "openbitfun", outputPath: join(openbitfunGlobalConfigDir(), "hooks.json") },
+  { target: "openhands", outputPath: join(".openhands", "hooks.json") },
   { target: "qwencode", outputPath: join(".qwen", "settings.json") },
   {
     target: "goose",
@@ -1420,11 +1457,14 @@ const hooksGlobalTargets = [
   { target: "kilo", outputPath: join(".config", "kilo", "plugins", "rulesync-hooks.js") },
   { target: "pi", outputPath: join(".pi", "agent", "extensions", "rulesync-hooks.ts") },
   { target: "omp", outputPath: join(".omp", "agent", "extensions", "rulesync-hooks.ts") },
+  {
+    target: "gajaecode",
+    outputPath: join(".gjc", "agent", "extensions", "rulesync-hooks.ts"),
+  },
   { target: "factorydroid", outputPath: join(".factory", "hooks.json") },
   { target: "deepagents", outputPath: join(".deepagents", "hooks.json") },
   { target: "junie", outputPath: join(".junie", "config.json") },
   { target: "cursor", outputPath: join(".cursor", "hooks.json") },
-  { target: "firebender", outputPath: join(".firebender", "hooks.json") },
   { target: "copilot", outputPath: join(".copilot", "hooks", "copilot-ide-hooks.json") },
   { target: "copilotcli", outputPath: join(".copilot", "hooks", "copilot-hooks.json") },
   { target: "antigravity-ide", outputPath: join(".gemini", "config", "hooks.json") },
@@ -1443,7 +1483,7 @@ const hooksGlobalTargets = [
   { target: "kiro-ide", outputPath: join(".kiro", "hooks", "rulesync.json") },
   { target: "kiro-cli", outputPath: join(".kiro", "hooks", "rulesync.json") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "hooks.json") },
-  { target: "grokcli", outputPath: join(".grok", "hooks", "rulesync.json") },
+  { target: "grokbuild", outputPath: join(".grok", "hooks", "rulesync.json") },
   { target: "cline", outputPath: join("Documents", "Cline", "Hooks", "rulesync-hooks.json") },
   { target: "zcode", outputPath: join(".zcode", "cli", "config.json") },
   { target: "zero", outputPath: join(zeroGlobalConfigDir(), "hooks.json") },
@@ -1454,6 +1494,7 @@ const hooksGlobalTargets = [
 // enumeration matches the processor's declared set — not that a matching `it`
 // exists for each name; keep it in sync with the actual `it`s by hand.
 const hooksGlobalStandaloneTargets = [
+  "codebuff",
   "crush",
   "codewhale",
   "devin",
@@ -1612,6 +1653,43 @@ describe("E2E: hooks (global mode)", () => {
     expect(parsed.hooks.PreToolUse).toEqual([
       { matcher: "bash", command: ".rulesync/hooks/audit.sh" },
     ]);
+  });
+
+  // The user-level ~/.openhands/hooks.json is unversioned and may hold hooks
+  // written by hand, so it is neither emptied nor deleted once no OpenHands
+  // hooks remain, even with --delete.
+  it("should keep ~/.openhands/hooks.json once no OpenHands hooks remain", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const hooksPath = join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH);
+    const outputPath = join(homeDir, ".openhands", "hooks.json");
+
+    await writeFileContent(hooksPath, JSON.stringify({ hooks: { stop: [{ command: "echo" }] } }));
+    await runGenerate({
+      target: "openhands",
+      features: "hooks",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    const generated = await readFileContent(outputPath);
+    expect(JSON.parse(generated)).toEqual({
+      stop: [{ hooks: [{ type: "command", command: "echo" }] }],
+    });
+
+    await writeFileContent(
+      hooksPath,
+      JSON.stringify({ hooks: { preCompact: [{ command: "echo" }] } }),
+    );
+    for (let run = 0; run < 2; run++) {
+      await runGenerate({
+        target: "openhands",
+        features: "hooks",
+        global: true,
+        deleteFiles: true,
+        env: { HOME_DIR: homeDir },
+      });
+      expect(await readFileContent(outputPath)).toBe(generated);
+    }
   });
 
   // Covers the global import -> generate round trip, including the `stop` <-> `TurnEnd` mapping.
@@ -1898,6 +1976,124 @@ describe("E2E: hooks (global mode)", () => {
       hooks: [{ event: "turn_end", command: ".rulesync/hooks/audit.sh" }],
     });
     expect(await fileExists(join(homeDir, ".codewhale", "hooks.toml"))).toBe(false);
+  });
+
+  it("should not generate gajaecode hooks in project mode, where Gajae-Code loads none", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({ version: 1, hooks: { preToolUse: [{ command: "echo pre" }] } }),
+    );
+
+    await runGenerate({ target: "gajaecode", features: "hooks", env: { HOME_DIR: homeDir } });
+
+    expect(await fileExists(join(projectDir, ".gjc", "extensions", "rulesync-hooks.ts"))).toBe(
+      false,
+    );
+    expect(
+      await fileExists(join(homeDir, ".gjc", "agent", "extensions", "rulesync-hooks.ts")),
+    ).toBe(false);
+  });
+
+  it("should generate Codebuff hooks into ~/.agents/hooks.json, keeping Freebuff's own hooks with preserveUnownedHooks", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const hooksJsonPath = join(homeDir, ".agents", "hooks.json");
+    const desktopHook = {
+      matcher: "Write",
+      hooks: [{ type: "command", command: "desktop.sh", timeout: 30 }],
+    };
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedHooks: true }),
+    );
+    await writeFileContent(hooksJsonPath, JSON.stringify({ hooks: { PreToolUse: [desktopHook] } }));
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: {
+          preToolUse: [{ command: "guard.sh", matcher: "Bash", timeout: 90 }],
+          postToolUse: [{ command: "fmt.sh", matcher: "Edit|Write" }],
+          stop: [{ command: "notify.sh" }],
+        },
+      }),
+    );
+
+    const run = (options: { deleteFiles?: boolean } = {}) =>
+      runGenerate({
+        target: "codebuff",
+        features: "hooks",
+        global: true,
+        ...options,
+        env: { HOME_DIR: homeDir },
+      });
+
+    await run();
+    const first = await readFileContent(hooksJsonPath);
+    // Only PreToolUse/PostToolUse run in Freebuff, and the timeout is capped at 60s.
+    expect(JSON.parse(first)).toEqual({
+      hooks: {
+        PreToolUse: [
+          desktopHook,
+          { matcher: "Bash", hooks: [{ type: "command", command: "guard.sh", timeout: 60 }] },
+        ],
+        PostToolUse: [{ matcher: "Edit|Write", hooks: [{ type: "command", command: "fmt.sh" }] }],
+      },
+    });
+
+    // Generating again, and with `--delete`, keeps the file byte for byte.
+    await run();
+    expect(await readFileContent(hooksJsonPath)).toBe(first);
+    await run({ deleteFiles: true });
+    await run({ deleteFiles: true });
+    expect(await readFileContent(hooksJsonPath)).toBe(first);
+  });
+
+  it("should keep Freebuff's own Codebuff hooks by default and replace them with preserveUnownedHooks: false", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const hooksJsonPath = join(homeDir, ".agents", "hooks.json");
+    const desktopHook = {
+      matcher: "Write",
+      hooks: [{ type: "command", command: "desktop.sh", timeout: 30 }],
+    };
+    const generatedHook = { matcher: "Bash", hooks: [{ type: "command", command: "guard.sh" }] };
+
+    await writeFileContent(hooksJsonPath, JSON.stringify({ hooks: { PreToolUse: [desktopHook] } }));
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: { preToolUse: [{ command: "guard.sh", matcher: "Bash" }] },
+      }),
+    );
+    const run = () =>
+      runGenerate({
+        target: "codebuff",
+        features: "hooks",
+        global: true,
+        env: { HOME_DIR: homeDir },
+      });
+
+    // No `preserveUnownedHooks` in the config: the Desktop hook survives.
+    await run();
+    expect(JSON.parse(await readFileContent(hooksJsonPath)).hooks.PreToolUse).toEqual([
+      desktopHook,
+      generatedHook,
+    ]);
+
+    // An explicit `false` replaces the whole hook list.
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedHooks: false }),
+    );
+    await run();
+    expect(JSON.parse(await readFileContent(hooksJsonPath)).hooks.PreToolUse).toEqual([
+      generatedHook,
+    ]);
   });
 
   it("should generate jcode hooks into the [hooks] table of the user config", async () => {

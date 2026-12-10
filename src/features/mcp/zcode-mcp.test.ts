@@ -117,7 +117,7 @@ describe("ZcodeMcp", () => {
       });
     });
 
-    it("should write timeout as timeoutMs and keep cwd, protocolVersion, alwaysLoad and zcodeOauth", async () => {
+    it("should write timeout as timeoutMs and keep cwd, protocolVersion, alwaysLoad, isolation and zcodeOauth", async () => {
       const mcp = await ZcodeMcp.fromRulesyncMcp({
         outputRoot: testDir,
         rulesyncMcp: buildRulesyncMcp({
@@ -127,11 +127,13 @@ describe("ZcodeMcp", () => {
             timeout: 30000,
             protocolVersion: "legacy",
             alwaysLoad: true,
+            isolation: "workspace",
           },
           remote: {
             type: "http",
             url: "https://example.com/mcp",
             alwaysLoad: false,
+            isolation: "session",
             // A cwd only applies to stdio servers.
             cwd: "./ignored",
             zcodeOauth: { type: "authorization_code", clientId: "abc", scope: "read" },
@@ -148,11 +150,13 @@ describe("ZcodeMcp", () => {
           timeoutMs: 30000,
           protocolVersion: "legacy",
           alwaysLoad: true,
+          isolation: "workspace",
         },
         remote: {
           type: "http",
           url: "https://example.com/mcp",
           alwaysLoad: false,
+          isolation: "session",
           oauth: { type: "authorization_code", clientId: "abc", scope: "read" },
         },
         // An explicit timeoutMs wins over the canonical timeout.
@@ -189,6 +193,12 @@ describe("ZcodeMcp", () => {
             url: "https://example.com/d",
             alwaysLoad: "yes",
           },
+          "bad-isolation": { command: "srv", isolation: "global" },
+          "bad-isolation-remote": {
+            type: "sse",
+            url: "https://example.com/e",
+            isolation: true,
+          },
         }),
         logger,
       });
@@ -206,6 +216,8 @@ describe("ZcodeMcp", () => {
         "bad-protocol": { command: "srv", args: [] },
         "bad-always-load": { command: "srv", args: [] },
         "bad-always-load-remote": { type: "http", url: "https://example.com/d" },
+        "bad-isolation": { command: "srv", args: [] },
+        "bad-isolation-remote": { type: "sse", url: "https://example.com/e" },
       });
       const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
       expect(warnings).toEqual(
@@ -217,6 +229,8 @@ describe("ZcodeMcp", () => {
           expect.stringContaining('"bad-protocol": dropping protocolVersion'),
           expect.stringContaining('"bad-always-load": dropping alwaysLoad'),
           expect.stringContaining('"bad-always-load-remote": dropping alwaysLoad'),
+          expect.stringContaining('"bad-isolation": dropping isolation "global"'),
+          expect.stringContaining('"bad-isolation-remote": dropping isolation true'),
         ]),
       );
     });
@@ -370,6 +384,7 @@ describe("ZcodeMcp", () => {
                 timeoutMs: 30000,
                 protocolVersion: "auto",
                 alwaysLoad: true,
+                isolation: "workspace",
               },
               remote: { type: "http", url: "https://example.com/mcp", oauth, alwaysLoad: false },
               both: { command: "srv", timeout: 1000, timeoutMs: 5000 },
@@ -386,6 +401,7 @@ describe("ZcodeMcp", () => {
           timeout: 30000,
           protocolVersion: "auto",
           alwaysLoad: true,
+          isolation: "workspace",
         },
         remote: {
           type: "http",

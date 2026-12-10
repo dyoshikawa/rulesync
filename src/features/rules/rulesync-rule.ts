@@ -257,8 +257,11 @@ export const RulesyncRuleFrontmatterSchema = z.object({
       // Redirect the rule to a different writable Takt facet. Rules default to the
       // `policies` facet; set `facet: "output-contracts"` to author an output-contract
       // facet (output structure / report templates) instead. Both facets support
-      // `{extends:...}` inheritance. See docs/reference/file-formats.md.
-      facet: z.optional(z.enum(["policies", "output-contracts"])),
+      // `{extends:...}` inheritance. `facet: "workflow-rules"` writes a
+      // workflow-wide rule file under `.takt/workflows/rules/` (Takt 0.59.0+),
+      // which a workflow applies to every agent step via `all_steps.rules`.
+      // See docs/reference/file-formats.md.
+      facet: z.optional(z.enum(["policies", "output-contracts", "workflow-rules"])),
     }),
   ),
   factorydroid: z.optional(

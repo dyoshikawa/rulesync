@@ -314,7 +314,7 @@ describe("TraeRule", () => {
         body: "Rule body",
       }),
     });
-    expect(global.getRelativeDirPath()).toBe(join(".trae", "rules"));
+    expect(global.getRelativeDirPath()).toBe(join(".trae", "user_rules"));
   });
 
   it("should import a nested rule with its subproject and frontmatter", async () => {
@@ -376,6 +376,61 @@ describe("TraeRule", () => {
       "packages/api/.trae/rules/api.md",
       "packages/api/.trae/rules/sub/deep.md",
     ]);
+  });
+
+  describe("global scope", () => {
+    it("should place every global rule under ~/.trae/user_rules", () => {
+      expect(TraeRule.getSettablePaths({ global: true })).toEqual({
+        nonRoot: { relativeDirPath: join(".trae", "user_rules") },
+      });
+      const rule = TraeRule.fromRulesyncRule({
+        outputRoot: testDir,
+        global: true,
+        rulesyncRule: new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "overview.md",
+          frontmatter: { targets: ["*"], root: true },
+          body: "Rule body",
+        }),
+      });
+      expect(rule.getFilePath()).toBe(join(testDir, ".trae", "user_rules", "overview.md"));
+      expect(rule.getFileContent()).toBe("---\nalwaysApply: true\n---\n\nRule body");
+    });
+
+    it("should import a global rule, including one in a subfolder", async () => {
+      await writeFileContent(
+        join(testDir, ".trae", "user_rules", "sub", "rule-1.md"),
+        "---\nalwaysApply: false\nglobs: *.py\n---\nPython rule",
+      );
+      const rule = await TraeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".trae", "user_rules"),
+        relativeFilePath: join("sub", "rule-1.md"),
+        global: true,
+      });
+      expect(rule.getFilePath()).toBe(join(testDir, ".trae", "user_rules", "sub", "rule-1.md"));
+      const rulesyncRule = rule.toRulesyncRule();
+      expect(rulesyncRule.getFrontmatter()).toMatchObject({ targets: ["*"], globs: ["*.py"] });
+      expect(rulesyncRule.getFrontmatter().agentsmd).toBeUndefined();
+      expect(rulesyncRule.getBody()).toBe("Python rule");
+    });
+
+    it("should never delete global rule files, which the settings UI also writes", () => {
+      const globalRule = TraeRule.forDeletion({
+        outputRoot: testDir,
+        relativeDirPath: join(".trae", "user_rules"),
+        relativeFilePath: "rule-1700000000000.md",
+        global: true,
+      });
+      expect(globalRule.isDeletable()).toBe(false);
+      const projectRule = TraeRule.forDeletion({
+        outputRoot: testDir,
+        relativeDirPath: join(".trae", "rules"),
+        relativeFilePath: "a.md",
+      });
+      expect(projectRule.isDeletable()).toBe(true);
+    });
   });
 
   it("should build a deletion placeholder", () => {
