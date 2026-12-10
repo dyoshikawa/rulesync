@@ -76,7 +76,7 @@ import { ClaudecodePluginHooks } from "./claudecode-plugin-hooks.js";
 import { ClineHooks } from "./cline-hooks.js";
 import { CodebuddyHooks } from "./codebuddy-hooks.js";
 import { CodebuffHooks } from "./codebuff-hooks.js";
-import { CodewhaleHooks } from "./codewhale-hooks.js";
+import { CodewhaleHooks, normalizeCodewhaleOverrideEventKeys } from "./codewhale-hooks.js";
 import { CODEXCLI_CONVERTER_CONFIG, CodexcliHooks } from "./codexcli-hooks.js";
 import { COMMANDCODE_CONVERTER_CONFIG, CommandcodeHooks } from "./commandcode-hooks.js";
 import { ContinueHooks } from "./continue-hooks.js";
@@ -195,6 +195,13 @@ type ToolHooksFactory = {
    * schema level.
    */
   overrideOnlyEvents?: readonly string[];
+  /**
+   * Rewrites the keys of the tool-specific override block the way the adapter
+   * reads them (for example a native name of a mapped event read as its
+   * canonical event), so the processor's warnings see the events the adapter
+   * actually emits. Leaves the block unchanged when absent.
+   */
+  normalizeOverrideHooks?: (overrideHooks: Record<string, unknown>) => Record<string, unknown>;
   /**
    * Canonical events the tool can run but that are only written on explicit
    * opt-in through the override block, keyed to the native name to author
@@ -384,6 +391,30 @@ function warnIgnoredAliasSourceBlock({
   logger.warn(
     `The "${toolTarget}.hooks" block in ${RULESYNC_HOOKS_RELATIVE_FILE_PATH} is ignored. Author it under the "${overrideKey}.hooks" key instead (the ${toolTarget} target reads that block).`,
   );
+}
+
+/**
+ * The tool-specific override block (`config[overrideKey].hooks`; empty when
+ * it is not an object, which the hooks schema already rejects), with its keys
+ * rewritten the way the adapter reads them when the factory declares
+ * `normalizeOverrideHooks`.
+ */
+function overrideHooksOf({
+  config,
+  overrideKey,
+  factory,
+}: {
+  config: HooksConfig;
+  overrideKey: string;
+  factory: ToolHooksFactory;
+}): Record<string, unknown> {
+  const rawOverrideHooks = (config[overrideKey] as { hooks?: unknown } | undefined)?.hooks;
+  if (!isPlainObject(rawOverrideHooks)) {
+    return {};
+  }
+  return factory.normalizeOverrideHooks
+    ? factory.normalizeOverrideHooks(rawOverrideHooks)
+    : rawOverrideHooks;
 }
 
 /**
@@ -687,7 +718,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         // `[[hooks]]`; honored once the workspace is trusted and the file bytes
         // approved with `/hooks approve`) and in the `[hooks]` table of
         // `~/.codewhale/config.toml` (global, shared with every other setting).
-        // https://github.com/Hmbown/Codewhale/blob/main/docs/HOOKS.md
+        // https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/docs/HOOKS.md
         supportsProject: true,
         supportsGlobal: true,
         supportsImport: true,
@@ -698,8 +729,13 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // on events that carry a tool.
       supportsMatcher: true,
       matcherEvents: CODEWHALE_MATCHER_HOOK_EVENTS,
-      // Override-block keys are emitted verbatim when they are Codewhale's own
-      // event names (as an import files them); the adapter reports the rest.
+      // Override-block keys are emitted verbatim when they are Codewhale-only
+      // event names (as an import files them). A native name of a mapped event
+      // (such as `pre_compact` or `turn_end`) is read as its canonical event,
+      // replacing the shared hooks of that event; the same rewrite is applied
+      // here so the warnings below match. The adapter reports the rest.
+      normalizeOverrideHooks: (overrideHooks) =>
+        normalizeCodewhaleOverrideEventKeys({ overrideHooks }),
     },
   ],
   [
@@ -1776,7 +1812,7 @@ export class HooksProcessor extends FeatureProcessor {
     const sharedHooks = config.hooks;
     const overrideKey = HOOKS_OVERRIDE_KEY_ALIASES[this.toolTarget] ?? this.toolTarget;
     warnIgnoredAliasSourceBlock({ config, toolTarget: this.toolTarget, logger: this.logger });
-    const overrideHooks = (config[overrideKey] as { hooks?: unknown } | undefined)?.hooks ?? {};
+    const overrideHooks = overrideHooksOf({ config, overrideKey, factory });
     const effectiveHooks = { ...sharedHooks, ...overrideHooks };
     const skippedEvents = unsupportedEventNames({ factory, sharedHooks, effectiveHooks });
     const emittedHooks = emittedHooksOf({ factory, sharedHooks, overrideHooks });

@@ -2595,8 +2595,11 @@ export const VIBE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = {
  *
  * `stop` → `turn_end` (after each completed turn), `stopFailure` →
  * `session_error` (a turn that ends in a terminal failure), and `afterError`
- * → `on_error`.
- * @see https://github.com/Hmbown/Codewhale/blob/main/docs/HOOKS.md
+ * → `on_error`. `preCompact` → `pre_compact` needs Codewhale v0.10.5 or later:
+ * an older release rejects a hooks file naming an event it does not know and
+ * then loads none of its hooks.
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/docs/HOOKS.md
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/crates/config/src/hooks.rs
  */
 export const CANONICAL_TO_CODEWHALE_EVENT_NAMES: Record<string, string> = {
   sessionStart: "session_start",
@@ -2609,20 +2612,21 @@ export const CANONICAL_TO_CODEWHALE_EVENT_NAMES: Record<string, string> = {
   subagentStart: "subagent_spawn",
   subagentStop: "subagent_complete",
   stopFailure: "session_error",
+  preCompact: "pre_compact",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
  * Hook events supported by Codewhale.
  *
- * Codewhale fires fifteen snake_case events from `[[hooks]]` entries in
+ * Codewhale fires sixteen snake_case events from `[[hooks]]` entries in
  * `~/.codewhale/config.toml` (`[hooks]` table) and the workspace
- * `.codewhale/hooks.toml`. The ten below have a canonical counterpart; the
+ * `.codewhale/hooks.toml`. The eleven below have a canonical counterpart; the
  * rest (`mode_change`, `shell_env`, `session_idle`, `waiting_for_user`,
  * `session_busy`) have none. Only the tool-context events (`tool_call_before`,
  * `tool_call_after`, `on_error`) accept a `tool_name` condition, which is what
  * a canonical matcher becomes.
- * @see https://github.com/Hmbown/Codewhale/blob/main/docs/HOOKS.md
- * @see https://github.com/Hmbown/Codewhale/blob/main/crates/tui/src/hooks/config.rs
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/docs/HOOKS.md
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/crates/config/src/hooks.rs
  */
 export const CODEWHALE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
   CANONICAL_TO_CODEWHALE_EVENT_NAMES,

@@ -627,6 +627,31 @@ describe("HooksProcessor", () => {
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("http-type"));
     });
 
+    it("should not warn about shared hooks a native-named codewhale.hooks key replaces", async () => {
+      const config = {
+        version: 1,
+        hooks: { stop: [{ type: "prompt", prompt: "summarize" }] },
+        codewhale: { hooks: { turn_end: [{ command: "echo native" }] } },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "codewhale",
+      });
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+      expect(toolFiles[0]?.getFileContent()).toContain('event = "turn_end"');
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("prompt-type"));
+    });
+
     it("should skip the Bob Shell 2.1.0 events from the shared block and point to the bob override (issue #3074)", async () => {
       const config = {
         version: 1,
@@ -1816,6 +1841,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: CODEWHALE_MATCHER_HOOK_EVENTS,
+        normalizeOverrideHooks: expect.any(Function),
       },
     ],
     [
