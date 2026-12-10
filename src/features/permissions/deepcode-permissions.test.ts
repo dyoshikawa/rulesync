@@ -272,6 +272,32 @@ describe("convertFromDeepcodePermissions", () => {
     );
   });
 
+  it("should still fold a later wildcard into the shared all-tools key", () => {
+    for (const [permissions, tool] of [
+      [{ "*": "allow", "ba*": "deny" }, "bash"],
+      [{ "*": "ask", "web*": "deny" }, "web_fetch"],
+      [{ "*": { "*": "allow" }, "mcp__*": { "*": "deny" } }, "mcp__github__search"],
+    ] as const) {
+      const { shared, toolScoped } = convertFromDeepcodePermissions({ permissions });
+
+      // The shared `*` is what every other target reads, so it must not be
+      // looser than DeepCode for the tools the later key covers.
+      expect(shared["*"]).toEqual({ "*": "deny" });
+      const regenerated = convertToDeepcodePermissions({
+        permission: { ...shared, ...toolScoped },
+      });
+      expect(evaluateDeepcode({ permissions: regenerated, tool, argument: "a" })).toBe("deny");
+    }
+  });
+
+  it("should still fold a later wildcard of equal specificity", () => {
+    const { toolScoped } = convertFromDeepcodePermissions({
+      permissions: { "w*": "allow", "*b": "deny" },
+    });
+
+    expect(toolScoped["w*"]).toEqual({ "*": "deny" });
+  });
+
   it("should still fold a later, broader wildcard into an earlier, more specific one", () => {
     const { toolScoped } = convertFromDeepcodePermissions({
       permissions: { "web*": "allow", "w*": "deny" },

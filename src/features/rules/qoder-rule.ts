@@ -620,7 +620,15 @@ export class QoderRule extends ToolRule {
             subprojectPath,
             relativeFilePath,
           });
-    const specificGlobs = sourceGlobs.filter((glob) => !UNIVERSAL_GLOBS.has(glob));
+    // A universal glob next to specific ones still matches every file, so the
+    // rule is always on (unless a negation narrows it, which only a glob list
+    // can express).
+    const coversEverything =
+      sourceGlobs.some((glob) => UNIVERSAL_GLOBS.has(glob)) &&
+      !sourceGlobs.some((glob) => glob.startsWith("!"));
+    const specificGlobs = coversEverything
+      ? []
+      : sourceGlobs.filter((glob) => !UNIVERSAL_GLOBS.has(glob));
     let trigger = storedTrigger ?? (specificGlobs.length > 0 ? "glob" : "always_on");
     const description = section.description ?? rulesyncFrontmatter.description;
 
