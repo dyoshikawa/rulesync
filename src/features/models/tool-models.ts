@@ -50,9 +50,16 @@ export abstract class ToolModels extends ToolFile {
 
   abstract toRulesyncModels(): RulesyncModels;
 
-  protected toRulesyncModelsDefault({ json }: { json: RulesyncModelsFile }): RulesyncModels {
+  protected toRulesyncModelsDefault({
+    json,
+    outputRoot = this.outputRoot,
+  }: {
+    json: RulesyncModelsFile;
+    /** Where the imported source tree goes; defaults to the tool file's root. */
+    outputRoot?: string;
+  }): RulesyncModels {
     return new RulesyncModels({
-      outputRoot: this.outputRoot,
+      outputRoot,
       relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
       relativeFilePath: RULESYNC_MODELS_FILE_NAME,
       fileContent: JSON.stringify(json, null, 2),

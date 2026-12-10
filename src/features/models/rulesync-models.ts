@@ -95,13 +95,21 @@ const ModelsToolOverrideSchema = z.looseObject({
 });
 
 /** Tool targets that read a tool-scoped override block from the models file. */
-export const MODELS_OVERRIDE_TOOL_TARGETS = ["opencode", "opencodev1", "pi"] as const;
+export const MODELS_OVERRIDE_TOOL_TARGETS = [
+  "goose",
+  "hermesagent",
+  "opencode",
+  "opencodev1",
+  "pi",
+] as const;
 export type ModelsOverrideToolTarget = (typeof MODELS_OVERRIDE_TOOL_TARGETS)[number];
 
 export const RulesyncModelsFileSchema = z.looseObject({
   $schema: z.optional(z.string()),
   providers: z.record(z.string(), RulesyncModelProviderSchema),
   default: z.optional(ModelsDefaultSchema),
+  goose: z.optional(ModelsToolOverrideSchema),
+  hermesagent: z.optional(ModelsToolOverrideSchema),
   opencode: z.optional(ModelsToolOverrideSchema),
   opencodev1: z.optional(ModelsToolOverrideSchema),
   pi: z.optional(ModelsToolOverrideSchema),
@@ -219,4 +227,26 @@ export function forTargetModelConfig({
     ...override?.providers,
   };
   return { providers, default: override?.default ?? config.default };
+}
+
+/**
+ * The model ID a tool's default should name: a model key declared under the
+ * default provider in the source resolves to that model's `id`, and anything
+ * else (a built-in provider's model) is taken as written.
+ */
+export function resolveDefaultModelId({
+  defaultValue,
+  providers,
+}: {
+  defaultValue: ModelsDefault;
+  providers: Record<string, RulesyncModelProvider>;
+}): string {
+  const declared = Object.hasOwn(providers, defaultValue.provider)
+    ? providers[defaultValue.provider]?.models
+    : undefined;
+  const model =
+    declared && Object.hasOwn(declared, defaultValue.model)
+      ? declared[defaultValue.model]
+      : undefined;
+  return model?.id || defaultValue.model;
 }

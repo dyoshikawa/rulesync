@@ -172,6 +172,7 @@ describe("shared-file write derivation", () => {
         ".config/goose/config.yaml": [
           "commands",
           "mcp",
+          "models",
         ],
         ".config/mimocode/mimocode.json": [
           "mcp",
@@ -217,6 +218,7 @@ describe("shared-file write derivation", () => {
           "commands",
           "hooks",
           "mcp",
+          "models",
           "permissions",
           "subagents",
         ],
@@ -310,6 +312,7 @@ describe("shared-file write derivation", () => {
           "commands",
           "hooks",
           "mcp",
+          "models",
           "permissions",
           "subagents",
         ],
@@ -327,6 +330,7 @@ describe("shared-file write derivation", () => {
           "commands",
           "hooks",
           "mcp",
+          "models",
           "permissions",
           "subagents",
         ],

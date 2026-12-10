@@ -664,6 +664,10 @@ export const sharedConfigFileKey = ({
  */
 const HERMES_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "yaml",
+  // The user's primary Hermes config (model, providers, terminal, ...): refuse
+  // to read-modify-write a file that does not parse to a mapping rather than
+  // replacing it with generated output.
+  invalidRootPolicy: "error",
   features: {
     // The plugins block is recomputed from the existing file (enabled list
     // appended) before being applied, so the whole key is owned here.
@@ -680,6 +684,12 @@ const HERMES_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
     // `approvals.deny`; the `permissions` round-trip blob is an authoritative
     // snapshot and must not resurrect deleted rules.
     permissions: { kind: "deep-merge", replaceKeys: ["permissions"] },
+    // Named custom providers live in the `providers:` dict next to entries the
+    // user adds and blocks that tune built-in providers, and the default in the
+    // `model` block next to its other settings. Both are recomputed from the
+    // existing file (generated entries replaced, everything else carried over)
+    // before being applied, so the whole keys are owned here.
+    models: { kind: "replace-owned-keys", ownedKeys: ["providers", "model"] },
   },
 };
 
@@ -1696,6 +1706,12 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       // (entries pointing outside the rulesync-managed recipes directory carried
       // over) before being applied, so the whole key is owned here.
       commands: { kind: "replace-owned-keys", ownedKeys: ["slash_commands"] },
+      // The default model: `active_provider` plus that provider's entry in the
+      // `providers` map, which also holds the entries Goose writes for every
+      // other provider it has configured. The map is recomputed from the
+      // existing file (other entries, and other fields of this one, carried
+      // over) before being applied, so the whole key is owned here.
+      models: { kind: "replace-owned-keys", ownedKeys: ["active_provider", "providers"] },
     },
   },
   // Codex CLI config: hooks/mcp/permissions each own an exclusive top-level

@@ -103,8 +103,10 @@ describe("ModelsProcessor", () => {
     expect(await fileExists(join(testDir, ".rulesync", "models.jsonc"))).toBe(false);
   });
 
-  it("supports both OpenCode generations, Pi globally, and rejects other targets", () => {
+  it("supports both OpenCode generations, Goose, Hermes Agent and Pi globally, and rejects other targets", () => {
     expect(ModelsProcessor.getToolTargets({ global: true })).toEqual([
+      "goose",
+      "hermesagent",
       "opencode",
       "opencodev1",
       "pi",

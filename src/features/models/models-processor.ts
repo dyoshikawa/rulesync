@@ -10,6 +10,8 @@ import { modelsProcessorToolTargetTuple } from "../../types/tool-target-tuples.j
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
+import { GooseModels } from "./goose-models.js";
+import { HermesagentModels } from "./hermesagent-models.js";
 import { OpencodeModels } from "./opencode-models.js";
 import { Opencodev1Models } from "./opencodev1-models.js";
 import { PiModels } from "./pi-models.js";
@@ -53,6 +55,15 @@ type ToolModelsFactory = {
 };
 
 export const toolModelsFactories = new Map<ModelsProcessorToolTarget, ToolModelsFactory>([
+  // Goose reads custom providers from `~/.config/goose/custom_providers/` and
+  // its active model from `~/.config/goose/config.yaml` only.
+  ["goose", { class: GooseModels, meta: { supportsProject: false, supportsGlobal: true } }],
+  // Hermes Agent reads providers and the default model from its profile's
+  // `config.yaml` (`~/.hermes/config.yaml`) only.
+  [
+    "hermesagent",
+    { class: HermesagentModels, meta: { supportsProject: false, supportsGlobal: true } },
+  ],
   // Both OpenCode generations read their provider config at project
   // (`opencode.json(c)`) and global (`~/.config/opencode/opencode.json(c)`) scope.
   ["opencode", { class: OpencodeModels, meta: { supportsProject: true, supportsGlobal: true } }],

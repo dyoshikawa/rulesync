@@ -100,8 +100,8 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | GitHub Copilot CLI        |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | GitHub Copilot CLI plugin |       |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Crush                     |  ✅   |   ✅   | ✅  |        |          |           |   ✅   |  ✅   |     ✅      |        |           |
-| Goose                     |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
-| Hermes Agent              |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
+| Goose                     |  ✅   |        | ✅  |   ✅   |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
+| Hermes Agent              |  ✅   |   ✅   | ✅  |   ✅   |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | jcode                     |  ✅   |        | ✅  |        |          |           |   ✅   |  ✅   |             |        |           |
 | Maki                      |  ✅   |        | ✅  |        |    ✅    |           |   ✅   |       |     ✅      |        |           |
 | Grok Build                |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
