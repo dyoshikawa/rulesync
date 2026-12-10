@@ -228,8 +228,8 @@ describe("Goose models mapping", () => {
       outputRoot: testDir,
       global: true,
       rulesyncModels: rulesyncModelsFixture(testDir, {
-        providers: { groq: { api: "http://x/v1", models: { m: { id: "m" } } } },
-        default: { provider: "groq", model: "m" },
+        providers: { mistral: { api: "http://x/v1", models: { m: { id: "m" } } } },
+        default: { provider: "mistral", model: "m" },
       }),
       logger,
     });

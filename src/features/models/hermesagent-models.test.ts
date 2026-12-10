@@ -160,7 +160,10 @@ describe.skipIf(process.platform === "win32")("Hermes Agent models mapping", () 
     const logger = createMockLogger();
     await writeFileContent(join(testDir, CONFIG_PATH), "model:\n  provider: openrouter\n");
     await generate({
-      source: { providers: { nourl: { env: ["K"] } }, default: { provider: "nourl", model: "m" } },
+      source: {
+        providers: { no_url: { env: ["K"] } },
+        default: { provider: "no_url", model: "m" },
+      },
       logger,
     });
     expect(await readFileContent(join(testDir, CONFIG_PATH))).toBe(

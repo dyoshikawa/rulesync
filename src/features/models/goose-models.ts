@@ -111,6 +111,7 @@ const ENV_VAR_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * @see https://github.com/aaif-goose/goose/blob/main/crates/goose/src/providers/init.rs
  * @see https://github.com/aaif-goose/goose/tree/main/crates/oi-kit-providers/src/declarative/definitions
  */
+// cspell:disable -- upstream provider IDs
 export const GOOSE_BUILTIN_PROVIDER_IDS: ReadonlySet<string> = new Set([
   // Native providers.
   "amp-acp",
@@ -209,6 +210,7 @@ export const GOOSE_BUILTIN_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "zai_coding_plan",
   "zhipu",
 ]);
+// cspell:enable
 
 // Goose's Anthropic engine requests `v1/messages` below its `base_url`, while a
 // models.dev `api` for an Anthropic-compatible provider already ends in `/v1`
