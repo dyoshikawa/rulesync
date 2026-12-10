@@ -65,6 +65,16 @@ export function resolveTopLevelOutputStyleStem({
 }
 
 /**
+ * An imported frontmatter value quoted for a warning: serialized as JSON,
+ * stripped of control characters and capped at 80 characters, so a value
+ * from a hand-written file cannot forge a warning line of its own.
+ */
+export function quoteFrontmatterValueForWarning(value: unknown): string {
+  const shown = Array.from(stripControlCharacters(JSON.stringify(value) ?? String(value)));
+  return shown.length > 80 ? `${shown.slice(0, 80).join("")}…` : shown.join("");
+}
+
+/**
  * The output style's frontmatter: only the `name` and `description` that are set.
  */
 export function buildOutputStyleFrontmatter({

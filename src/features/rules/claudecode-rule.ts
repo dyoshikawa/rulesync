@@ -28,6 +28,7 @@ import {
   getOutputStyleRuleOptionWarnings,
   isDirectMarkdownChild,
   isOutputStyleChannel,
+  quoteFrontmatterValueForWarning,
   resolveTopLevelOutputStyleStem,
 } from "./output-style-paths.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
@@ -57,18 +58,17 @@ export type ClaudecodeRuleFrontmatter = z.infer<typeof ClaudecodeRuleFrontmatter
  * Frontmatter of a Claude Code custom output style, as rulesync writes and
  * imports it. Every field is optional. `force-for-plugin` is not part of it:
  * it applies only to a plugin's styles, and the `claudecode-plugin` target has
- * no rules feature, so import drops it with a warning.
+ * no rules feature, so import drops it with a warning. A plain type, not a
+ * schema: generate builds it from validated rulesync frontmatter, and import
+ * reads it leniently field by field (see
+ * `normalizeImportedOutputStyleFrontmatter`).
  * @see https://code.claude.com/docs/en/output-styles
  */
-const ClaudecodeOutputStyleFrontmatterSchema = z.looseObject({
-  name: z.optional(z.string()),
-  description: z.optional(z.string()),
-  "keep-coding-instructions": z.optional(z.boolean()),
-});
-
-export type ClaudecodeOutputStyleFrontmatter = z.infer<
-  typeof ClaudecodeOutputStyleFrontmatterSchema
->;
+export type ClaudecodeOutputStyleFrontmatter = {
+  name?: string;
+  description?: string;
+  "keep-coding-instructions"?: boolean;
+};
 
 /**
  * Claude Code surfaces beyond `CLAUDE.md` / `.claude/rules/` that a non-root
@@ -84,12 +84,6 @@ export type ClaudecodeRuleChannel = "loop" | "output-style";
  * directory: Claude Code reads the direct `.md` children of it.
  */
 const OUTPUT_STYLE_FILE_GLOB = "*.md";
-
-/** A frontmatter value quoted for a warning: serialized, stripped and capped. */
-function quoteValue(value: unknown): string {
-  const shown = Array.from(stripControlCharacters(JSON.stringify(value) ?? String(value)));
-  return shown.length > 80 ? `${shown.slice(0, 80).join("")}…` : shown.join("");
-}
 
 /**
  * Read an imported output style's frontmatter leniently, so one odd value
@@ -119,12 +113,12 @@ function normalizeImportedOutputStyleFrontmatter({
       result[key] = String(value);
       warnWithFallback(
         undefined,
-        `${label}: ${key} value ${quoteValue(value)} is not a string; importing it as "${String(value)}".`,
+        `${label}: ${key} value ${quoteFrontmatterValueForWarning(value)} is not a string; importing it as "${String(value)}".`,
       );
     } else {
       warnWithFallback(
         undefined,
-        `${label}: ${key} value ${quoteValue(value)} is not a string; ignoring it.`,
+        `${label}: ${key} value ${quoteFrontmatterValueForWarning(value)} is not a string; ignoring it.`,
       );
     }
   }
@@ -137,12 +131,12 @@ function normalizeImportedOutputStyleFrontmatter({
       result["keep-coding-instructions"] = normalized === "true";
       warnWithFallback(
         undefined,
-        `${label}: keep-coding-instructions value ${quoteValue(value)} is a string; importing it as ${normalized}.`,
+        `${label}: keep-coding-instructions value ${quoteFrontmatterValueForWarning(value)} is a string; importing it as ${normalized}.`,
       );
     } else {
       warnWithFallback(
         undefined,
-        `${label}: keep-coding-instructions value ${quoteValue(value)} is not true or false; ignoring it.`,
+        `${label}: keep-coding-instructions value ${quoteFrontmatterValueForWarning(value)} is not true or false; ignoring it.`,
       );
     }
   }
@@ -393,7 +387,9 @@ export class ClaudecodeRule extends ToolRule {
       (rule) =>
         this.findChannel(rule) === "loop" &&
         this.isTargetedByRulesyncRule(rule) &&
-        rule.getRelativeFilePath().toLowerCase() !== CLAUDECODE_LOOP_FILE_NAME,
+        // Any other spelling (`LOOP.md` too) is another rule file on a
+        // case-sensitive file system, so it counts as a duplicate source.
+        rule.getRelativeFilePath() !== CLAUDECODE_LOOP_FILE_NAME,
     );
     if (loopRules.length === 0) {
       return undefined;

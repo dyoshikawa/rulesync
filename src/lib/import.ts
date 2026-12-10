@@ -227,24 +227,34 @@ async function importRulesCore(params: {
     return 0;
   }
 
-  let toolFiles = loadedToolFiles;
-  // The duplication check predicts where generate writes the existing
-  // rulesync rules, so it needs generate's configuration; the import itself
-  // keeps the plain processor above. It warns, and drops a file whose import
-  // would duplicate existing rules (Claude Code's `loop.md`); a failure (e.g.
-  // a malformed rule in another input root) must not abort the import, so the
-  // files are then imported as loaded.
+  // The duplication checks predict where generate writes the existing
+  // rulesync rules, so they need generate's configuration; the import itself
+  // keeps the plain processor above. A failure (e.g. a malformed rule in
+  // another input root) must not abort the import.
+  let duplicationCheckProcessor: RulesProcessor | undefined;
   try {
-    const duplicationCheckProcessor = new RulesProcessor({
+    duplicationCheckProcessor = new RulesProcessor({
       ...baseParams,
       inputRoots: config.getInputRoots(),
       deriveSubprojectPathFromGlobs: config.getDeriveSubprojectPathFromGlobs(),
       featureOptions: getRulesFeatureOptions(config, tool),
     });
     await duplicationCheckProcessor.warnForFoldImportDuplicationRisk();
-    toolFiles = await duplicationCheckProcessor.dropImportsDuplicatingSourceRules(toolFiles);
   } catch (error) {
     logger.warn(`Skipped the ${tool} import duplication check: ${formatError(error)}`);
+  }
+  // Drops a file whose import would duplicate existing rules (Claude Code's
+  // `loop.md`). On failure every loaded file is imported unchecked.
+  let toolFiles = loadedToolFiles;
+  try {
+    if (duplicationCheckProcessor === undefined) {
+      throw new Error("the rules configuration could not be read");
+    }
+    toolFiles = await duplicationCheckProcessor.dropImportsDuplicatingSourceRules(toolFiles);
+  } catch (error) {
+    logger.warn(
+      `Skipped the ${tool} check for imported files that duplicate existing rules: ${formatError(error)}. Every file was imported unchecked, so a file generate writes from several rules (such as Claude Code's .claude/loop.md) may now duplicate their content on the next generate; review the imported rules before generating again.`,
+    );
   }
 
   const rulesyncFiles = toImportDestination({

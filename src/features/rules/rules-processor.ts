@@ -1832,14 +1832,24 @@ As this project's AI coding tool, you must follow the additional conventions bel
   /**
    * Drop the imported tool rules whose import would duplicate existing
    * rulesync rules (see `getImportSkipReasonForSourceRules`), with a warning
-   * for each. Reads the merged input roots the way generate does.
+   * for each. Reads the merged input roots and applies the rules `include`
+   * option the way generate does.
    */
   async dropImportsDuplicatingSourceRules(toolFiles: ToolFile[]): Promise<ToolFile[]> {
     const factory = this.getFactory(this.toolTarget);
     if (!factory.class.getImportSkipReasonForSourceRules) {
       return toolFiles;
     }
-    const sourceRules = await this.loadMergedRulesyncRules();
+    // Only the rules `include` selects reach the output, as in generate. An
+    // invalid selection is reported by generate; here every rule is kept,
+    // which can only skip more.
+    const loadedRules = await this.loadMergedRulesyncRules();
+    let sourceRules = loadedRules;
+    try {
+      sourceRules = this.selectIncludedRules({ rules: loadedRules, factory, warn: false });
+    } catch {
+      // Keep every rule.
+    }
     return toolFiles.filter((toolFile) => {
       if (!(toolFile instanceof ToolRule)) {
         return true;
