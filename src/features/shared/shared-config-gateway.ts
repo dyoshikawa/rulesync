@@ -1133,6 +1133,10 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     // non-mapping beats silently replacing their file with generated output.
     invalidRootPolicy: "error",
     features: {
+      // Ignore adds `Read(<pattern>)` entries to
+      // `provider_options.claude.permissions.deny` (the adapter unions them
+      // with the list already there); the deep merge keeps every sibling key.
+      ignore: { kind: "deep-merge" },
       mcp: { kind: "replace-owned-keys", ownedKeys: [TAKT_WORKFLOW_MCP_SERVERS_KEY] },
       // The whole `workflow_overrides` block is derived from `.rulesync/checks/`,
       // so it is replaced rather than merged: a gate deleted there must not

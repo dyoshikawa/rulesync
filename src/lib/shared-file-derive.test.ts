@@ -285,6 +285,7 @@ describe("shared-file write derivation", () => {
         ],
         ".takt/config.yaml": [
           "checks",
+          "ignore",
           "mcp",
           "permissions",
           "rules",

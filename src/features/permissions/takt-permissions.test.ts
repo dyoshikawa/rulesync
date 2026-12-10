@@ -519,6 +519,55 @@ describe("TaktPermissions", () => {
       ]);
     });
 
+    it("keeps the Read() entries of config.yaml when an authored list replaces it", async () => {
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "provider_options:",
+          "  claude:",
+          "    permissions:",
+          "      deny:",
+          "        - Read(credentials/**)",
+          "        - Bash(rm *)",
+        ].join("\n"),
+      );
+
+      const permissions = await TaktPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissionsJson({
+          permission: { read: { ".env": "deny" } },
+          takt: { provider_options: { claude: { permissions: { deny: ["Bash(curl *)"] } } } },
+        }),
+      });
+
+      // `Read(...)` denies (what the ignore feature writes) survive; the other
+      // hand-written entries are replaced by the authored list.
+      expect(readClaudeDeny(permissions.getFileContent())).toEqual([
+        "Bash(curl *)",
+        "Read(credentials/**)",
+        "Read(.env)",
+      ]);
+    });
+
+    it("keeps the Read() entries of config.yaml for an authored list without canonical read denies", async () => {
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        ["provider_options:", "  claude:", "    permissions:", "      deny: [Read(.env)]"].join(
+          "\n",
+        ),
+      );
+
+      const permissions = await TaktPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissionsJson({
+          permission: { bash: { "*": "allow" } },
+          takt: { provider_options: { claude: { permissions: { deny: ["Bash(curl *)"] } } } },
+        }),
+      });
+
+      expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Bash(curl *)", "Read(.env)"]);
+    });
+
     it("writes nothing for a provider that is not Claude-family", async () => {
       await writeFileContent(join(testDir, ".takt", "config.yaml"), "provider: codex\n");
 

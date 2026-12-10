@@ -62,6 +62,10 @@ Rulesync therefore emits **only** this allowlist into the shared `.takt/config.y
 
 The block is owned by the checks feature: it is rewritten from `.rulesync/checks/` on every generate, and retracted when checks remain but none target TAKT. Emptying `.rulesync/checks/` altogether leaves the gates in place — the feature has no source to generate from — so delete them by hand in that case. See [file formats](../reference/file-formats.md) for the frontmatter reference.
 
+## Ignore — Claude read denies
+
+Takt has no ignore file. In project mode the `.rulesync/.aiignore` patterns are added to `provider_options.claude.permissions.deny` in `.takt/config.yaml` as Claude Code `Read(<pattern>)` rules (Takt 0.76.0+), which Takt passes to `claude-sdk` / `claude` / `claude-headless`. Nothing is written for other providers (including `claude-terminal`), and the patterns are skipped with a warning in runtime provider mode. Rulesync only adds to that list and never removes from it, so delete a stale entry by hand. See [file formats](../reference/file-formats.md) for details.
+
 ## Scope
 
 Both project mode (`.takt/facets/...`, `.takt/workflows/rules/`, `.takt/config.yaml`) and global mode (`~/.takt/facets/...`, `~/.takt/workflows/rules/`, `~/.takt/config.yaml`) are supported. In global mode the rules feature writes only the root rule (to `~/.takt/facets/policies/`) and `takt.facet: workflow-rules` rules; other non-root rules are skipped with a warning.

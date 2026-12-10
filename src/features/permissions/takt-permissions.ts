@@ -14,6 +14,7 @@ import { isPlainObject } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
   buildReadDenyEntry,
+  isReadDenyEntry,
   mergeSharedConfigDeep,
   parseSharedConfig,
   TAKT_CONFIG_SHARED_FILE_KEY,
@@ -37,7 +38,7 @@ const TAKT_DEFAULT_PERMISSION_MODE_KEY = "default_permission_mode";
 const TAKT_STEP_PERMISSION_OVERRIDES_KEY = "step_permission_overrides";
 // Top-level, per-provider sandbox/network options table; routed through the
 // `takt` override.
-const TAKT_PROVIDER_OPTIONS_KEY = "provider_options";
+export const TAKT_PROVIDER_OPTIONS_KEY = "provider_options";
 
 // Keys of Takt's runtime provider config (`runtime.yaml`, Takt 0.56.0+). Only
 // read, never written: rulesync resolves the active provider from it and lifts
@@ -113,14 +114,14 @@ const TAKT_LEGACY_DEFAULT_PROVIDER = "claude";
 // 0.76.0+): `claude-sdk`, its `claude` alias, and `claude-headless`.
 // `claude-terminal` does not receive the rules.
 // https://github.com/nrslib/takt/blob/main/docs/configuration.md#claude-read-deny-rules
-const TAKT_CLAUDE_READ_DENY_PROVIDERS: readonly string[] = [
+export const TAKT_CLAUDE_READ_DENY_PROVIDERS: readonly string[] = [
   "claude-sdk",
   "claude",
   "claude-headless",
 ];
-const TAKT_CLAUDE_PROVIDER_OPTIONS_KEY = "claude";
-const TAKT_CLAUDE_PERMISSIONS_KEY = "permissions";
-const TAKT_CLAUDE_PERMISSIONS_DENY_KEY = "deny";
+export const TAKT_CLAUDE_PROVIDER_OPTIONS_KEY = "claude";
+export const TAKT_CLAUDE_PERMISSIONS_KEY = "permissions";
+export const TAKT_CLAUDE_PERMISSIONS_DENY_KEY = "deny";
 
 /**
  * Permissions adapter for Takt (`.takt/config.yaml`).
@@ -455,6 +456,53 @@ export class TaktPermissions extends ToolPermissions {
       fileContent: JSON.stringify(result, null, 2),
     });
   }
+}
+
+/**
+ * What decides whether `provider_options.claude.permissions.deny` in a Takt
+ * `config.yaml` reaches anything: the provider the project actually runs (with
+ * the same runtime.yaml / global-config resolution the permissions adapter
+ * uses) and whether runtime provider mode refuses `provider_options` in
+ * config.yaml. Shared with the ignore adapter, which writes the same list.
+ */
+export async function resolveTaktClaudeDenyContext({
+  outputRoot,
+  config,
+  filePath,
+  global,
+  logger,
+}: {
+  outputRoot: string;
+  config: Record<string, unknown>;
+  filePath: string;
+  global: boolean;
+  logger?: Logger | undefined;
+}): Promise<{
+  provider: string;
+  claudeFamily: boolean;
+  runtimeActive: boolean;
+  runtimeFilePaths: string[];
+  /** The deny list of the global `~/.takt/config.yaml` a project list replaces. */
+  globalDeny: string[];
+  globalFilePath: string | undefined;
+}> {
+  const runtime = await readTaktRuntimeConfig({ outputRoot, logger });
+  const globalLayer = await readGlobalTaktLayer({ global, projectFilePath: filePath, logger });
+  const provider = resolveActiveProvider({
+    config,
+    runtime: runtime.active ? runtime.config : undefined,
+    inheritedProvider: globalLayer.provider,
+  });
+  return {
+    provider,
+    claudeFamily: TAKT_CLAUDE_READ_DENY_PROVIDERS.includes(provider),
+    runtimeActive: runtime.active,
+    runtimeFilePaths: runtime.filePaths,
+    globalDeny: isPlainObject(globalLayer.providerOptions)
+      ? (readClaudeDenyList(globalLayer.providerOptions[TAKT_CLAUDE_PROVIDER_OPTIONS_KEY]) ?? [])
+      : [],
+    globalFilePath: globalLayer.filePath,
+  };
 }
 
 /**
@@ -1184,7 +1232,12 @@ function addClaudeReadDenyRules({
   filePath: string;
   logger?: Logger | undefined;
 }): Record<string, unknown> | undefined {
-  if (readDenyRules.length === 0 || !TAKT_CLAUDE_READ_DENY_PROVIDERS.includes(provider)) {
+  if (!TAKT_CLAUDE_READ_DENY_PROVIDERS.includes(provider)) {
+    return providerOptions;
+  }
+  const authoredClaude = providerOptions?.[TAKT_CLAUDE_PROVIDER_OPTIONS_KEY];
+  const authoredDeny = readClaudeDenyList(authoredClaude);
+  if (readDenyRules.length === 0 && authoredDeny === undefined) {
     return providerOptions;
   }
   if (runtimeActive) {
@@ -1200,12 +1253,18 @@ function addClaudeReadDenyRules({
     return providerOptions;
   }
 
-  const authoredClaude = providerOptions?.[TAKT_CLAUDE_PROVIDER_OPTIONS_KEY];
-  const authoredDeny = readClaudeDenyList(authoredClaude);
   const existingDeny = isPlainObject(existingProviderOptions)
     ? readClaudeDenyList(existingProviderOptions[TAKT_CLAUDE_PROVIDER_OPTIONS_KEY])
     : undefined;
-  const baseDeny = authoredDeny ?? existingDeny ?? [];
+  // An authored list replaces the one in config.yaml, except for its `Read(...)`
+  // entries: those are what the ignore feature writes there (it runs before
+  // permissions), and dropping them would silently re-open files
+  // `.rulesync/.aiignore` keeps away from Claude. A `Read(...)` deny only ever
+  // restricts, so keeping one is never a loosening.
+  const baseDeny =
+    authoredDeny === undefined
+      ? (existingDeny ?? [])
+      : [...authoredDeny, ...(existingDeny ?? []).filter((rule) => isReadDenyEntry(rule))];
   const deny = [...new Set([...baseDeny, ...readDenyRules])];
 
   const globalDeny = isPlainObject(globalProviderOptions)
@@ -1242,7 +1301,7 @@ function addClaudeReadDenyRules({
 }
 
 /** The string entries of `<claude options>.permissions.deny`, when it is a list. */
-function readClaudeDenyList(claudeOptions: unknown): string[] | undefined {
+export function readClaudeDenyList(claudeOptions: unknown): string[] | undefined {
   if (!isPlainObject(claudeOptions)) {
     return undefined;
   }
