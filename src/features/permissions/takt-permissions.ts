@@ -310,7 +310,6 @@ export class TaktPermissions extends ToolPermissions {
     const overrideProviderOptions = addClaudeReadDenyRules({
       providerOptions: trustedProviderOptions,
       readDenyRules: collectReadDenyRules(rulesyncJson),
-      readCategoryStated: rulesyncJson.permission.read !== undefined,
       existingProviderOptions: config[TAKT_PROVIDER_OPTIONS_KEY],
       globalProviderOptions: globalLayer.providerOptions,
       globalFilePath: globalLayer.filePath,
@@ -1213,24 +1212,26 @@ function collectReadDenyRules(config: PermissionsConfig): string[] {
  * `takt.provider_options.claude.permissions.deny` list and the entries the
  * ignore feature owns.
  *
- * Ownership mirrors `applyPermissions` for `.claude/settings.json`, with the
- * list split the way the ignore feature shares it:
- *   - Non-`Read` entries: an authored list replaces them (as any authored
- *     `provider_options` leaf does); without one, config.yaml's are kept.
- *   - `Read(...)` entries: when the ignore feature ran for this file in the
- *     same run, the list holds exactly the ones rulesync emits plus the ignore
- *     ones. Otherwise, once the canonical `read` category is stated or the
- *     `takt` block authors a list, every `Read(...)` entry rulesync does not
- *     emit is removed with a warning; without either, they are left alone.
+ * Without the ignore feature taking part for this file in this run (another
+ * feature set, or global scope, where it never writes), this is the handling
+ * from before ignore support: canonical `read` deny rules are added to the
+ * list in force (the authored one, else config.yaml's) and nothing is removed.
+ *
+ * When ignore takes part, ownership mirrors `applyPermissions` /
+ * `applyIgnoreReadDenies` for `.claude/settings.json`: non-`Read` entries are
+ * replaced by an authored list and kept otherwise, and the `Read(...)` entries
+ * are exactly the ones rulesync emits plus the ignore ones, so a rule dropped
+ * from either source is dropped. A missing project list is created for
+ * canonical `read` deny rules or an authored list (the ignore entries then
+ * ride along), never for the ignore entries alone: the ignore adapter declines
+ * that case, and this step warns for it when it does not create the list. A
+ * list left empty is removed (with the tables it leaves empty) rather than
+ * written as `[]`, which would mask a global list.
  *
  * At project scope the written list replaces a global `~/.takt/config.yaml`
  * deny list for this project (Takt replaces deny lists per layer). Its rules
  * usually hold personal paths, so they are not copied into the (committed)
- * project file; a warning names them instead. A missing project list is
- * created for canonical `read` deny rules or an authored list, never for the
- * ignore entries alone (the ignore adapter declines that case). A list left
- * empty is removed (with the tables it leaves empty) rather than written as
- * `[]`, which would also mask a global list.
+ * project file; a warning names them instead.
  *
  * Skipped when the active provider is not Claude-family (no other provider
  * reads the list) and, with a warning, in runtime mode, where `provider_options`
@@ -1240,7 +1241,6 @@ function collectReadDenyRules(config: PermissionsConfig): string[] {
 function addClaudeReadDenyRules({
   providerOptions,
   readDenyRules,
-  readCategoryStated,
   existingProviderOptions,
   globalProviderOptions,
   globalFilePath,
@@ -1252,7 +1252,6 @@ function addClaudeReadDenyRules({
 }: {
   providerOptions: Record<string, unknown> | undefined;
   readDenyRules: string[];
-  readCategoryStated: boolean;
   existingProviderOptions: unknown;
   globalProviderOptions?: unknown;
   globalFilePath?: string | undefined;
@@ -1267,10 +1266,87 @@ function addClaudeReadDenyRules({
     return unchanged;
   }
   const authoredDeny = readClaudeDenyList(providerOptions?.[TAKT_CLAUDE_PROVIDER_OPTIONS_KEY]);
-  const ignore = readTaktIgnoreRunEntries({ filePath, authoredDeny, readDenyRules });
+  const globalDeny = denyListOfProviderOptions(globalProviderOptions) ?? [];
+  const ignoreRun = readTaktIgnoreRun(filePath);
+  if (ignoreRun === undefined) {
+    // The ignore feature does not take part for this file (another feature
+    // set, or global scope where it never writes): behave exactly as before
+    // ignore support — add-only, in the same order.
+    return {
+      kind: "set",
+      value: addClaudeReadDenyRulesWithoutIgnore({
+        providerOptions,
+        authoredDeny,
+        readDenyRules,
+        existingProviderOptions,
+        globalDeny,
+        globalFilePath,
+        runtimeActive,
+        runtimeFilePaths,
+        filePath,
+        logger,
+      }),
+    };
+  }
+
+  return addClaudeReadDenyRulesWithIgnore({
+    providerOptions,
+    authoredDeny,
+    readDenyRules,
+    ignoreRun,
+    existingProviderOptions,
+    globalDeny,
+    globalFilePath,
+    runtimeActive,
+    runtimeFilePaths,
+    filePath,
+    logger,
+  });
+}
+
+/** {@link addClaudeReadDenyRules} when the ignore feature takes part for the file. */
+function addClaudeReadDenyRulesWithIgnore({
+  providerOptions,
+  authoredDeny,
+  readDenyRules,
+  ignoreRun,
+  existingProviderOptions,
+  globalDeny,
+  globalFilePath,
+  runtimeActive,
+  runtimeFilePaths,
+  filePath,
+  logger,
+}: {
+  providerOptions: Record<string, unknown> | undefined;
+  authoredDeny: string[] | undefined;
+  readDenyRules: string[];
+  ignoreRun: { entries: readonly string[]; declined: boolean };
+  existingProviderOptions: unknown;
+  globalDeny: string[];
+  globalFilePath: string | undefined;
+  runtimeActive: boolean;
+  runtimeFilePaths: string[];
+  filePath: string;
+  logger?: Logger | undefined;
+}): ProviderOptionsPatch {
+  const unchanged: ProviderOptionsPatch = { kind: "set", value: providerOptions };
+  const createsListAnyway = authoredDeny !== undefined || readDenyRules.length > 0;
+  if (ignoreRun.declined && !createsListAnyway) {
+    // Ignore left the creation of a missing list to this step, which has no
+    // rules of its own to create it for: the ignore entries alone never
+    // create a list that would hide the global one.
+    warnTaktIgnoreDeclined({
+      readDenies: ignoreRun.entries,
+      globalDeny,
+      globalFilePath,
+      filePath,
+      logger,
+    });
+  }
+  const ignoreEntries = ignoreRun.declined && !createsListAnyway ? [] : ignoreRun.entries;
   const existingList = denyListOfProviderOptions(existingProviderOptions);
-  const readManaged = readCategoryStated || authoredDeny !== undefined;
-  if (!readManaged && (ignore === undefined || existingList === undefined)) {
+  if (!createsListAnyway && existingList === undefined) {
     return unchanged;
   }
   if (runtimeActive) {
@@ -1278,29 +1354,112 @@ function addClaudeReadDenyRules({
     return unchanged;
   }
 
-  const globalDeny = denyListOfProviderOptions(globalProviderOptions) ?? [];
-  const deny = reconcileClaudeDenyList({
-    existingDeny: existingList ?? [],
-    authoredDeny,
-    readDenyRules,
-    readManaged,
-    ignoreEntries: ignore,
-    filePath,
-    logger,
-  });
+  // Ignore takes part: the `Read(...)` entries are exactly what the two
+  // sources state, so a rule dropped from either source is dropped here.
+  const emitted = new Set([...(authoredDeny ?? []), ...readDenyRules, ...ignoreEntries]);
+  const base =
+    authoredDeny ??
+    (existingList ?? []).filter((rule) => !isReadDenyEntry(rule) || emitted.has(rule));
+  const deny = [...new Set([...base, ...ignoreEntries, ...readDenyRules])];
   if (existingList === undefined && deny.length === 0) {
     return unchanged;
   }
   warnShadowedGlobalDeny({ deny, globalDeny, globalFilePath, filePath, logger });
 
-  const base = isPlainObject(existingProviderOptions) ? existingProviderOptions : {};
+  const baseOptions = isPlainObject(existingProviderOptions) ? existingProviderOptions : {};
   const desired = withClaudeDenyList({
-    providerOptions: mergeSharedConfigDeep({ base, patch: providerOptions ?? {} }),
+    providerOptions: mergeSharedConfigDeep({ base: baseOptions, patch: providerOptions ?? {} }),
     deny,
   });
   return desired === undefined
     ? { kind: "delete" }
-    : { kind: "set", value: toReplacementPatch({ base, desired }) };
+    : { kind: "set", value: toReplacementPatch({ base: baseOptions, desired }) };
+}
+
+/**
+ * The read-deny handling without the ignore feature, unchanged from before
+ * ignore support (#3935): canonical `read` deny rules are added to the list in
+ * force — the authored one, else config.yaml's — and nothing is removed.
+ */
+function addClaudeReadDenyRulesWithoutIgnore({
+  providerOptions,
+  authoredDeny,
+  readDenyRules,
+  existingProviderOptions,
+  globalDeny,
+  globalFilePath,
+  runtimeActive,
+  runtimeFilePaths,
+  filePath,
+  logger,
+}: {
+  providerOptions: Record<string, unknown> | undefined;
+  authoredDeny: string[] | undefined;
+  readDenyRules: string[];
+  existingProviderOptions: unknown;
+  globalDeny: string[];
+  globalFilePath: string | undefined;
+  runtimeActive: boolean;
+  runtimeFilePaths: string[];
+  filePath: string;
+  logger?: Logger | undefined;
+}): Record<string, unknown> | undefined {
+  if (readDenyRules.length === 0) {
+    return providerOptions;
+  }
+  if (runtimeActive) {
+    warnReadDeniesSkippedInRuntimeMode({ readDenyRules, runtimeFilePaths, filePath, logger });
+    return providerOptions;
+  }
+  const baseDeny = authoredDeny ?? denyListOfProviderOptions(existingProviderOptions) ?? [];
+  const deny = [...new Set([...baseDeny, ...readDenyRules])];
+  warnShadowedGlobalDeny({ deny, globalDeny, globalFilePath, filePath, logger });
+
+  const authoredClaude = providerOptions?.[TAKT_CLAUDE_PROVIDER_OPTIONS_KEY];
+  const claude = isPlainObject(authoredClaude) ? authoredClaude : {};
+  const permissions = isPlainObject(claude[TAKT_CLAUDE_PERMISSIONS_KEY])
+    ? claude[TAKT_CLAUDE_PERMISSIONS_KEY]
+    : {};
+  return {
+    ...providerOptions,
+    [TAKT_CLAUDE_PROVIDER_OPTIONS_KEY]: {
+      ...claude,
+      [TAKT_CLAUDE_PERMISSIONS_KEY]: {
+        ...permissions,
+        [TAKT_CLAUDE_PERMISSIONS_DENY_KEY]: deny,
+      },
+    },
+  };
+}
+
+/**
+ * Warn that the ignore patterns are not written because the project file has
+ * no deny list and creating one would hide the global list. Said by the
+ * ignore adapter when permissions does not run for the file, else by
+ * permissions once it knows it does not create the list itself.
+ */
+export function warnTaktIgnoreDeclined({
+  readDenies,
+  globalDeny,
+  globalFilePath,
+  filePath,
+  logger,
+}: {
+  readDenies: readonly string[];
+  globalDeny: readonly string[];
+  globalFilePath: string | undefined;
+  filePath: string;
+  logger?: Logger | undefined;
+}): void {
+  logger?.warn(
+    `Takt ignore: not writing the ignore patterns (${quoteList(readDenies)}) to ` +
+      `"${TAKT_CLAUDE_DENY_LIST_PATH}" in ${filePath}: that file has no such list yet, and ` +
+      `creating one would replace the list in ${globalFilePath ?? "the global config.yaml"} ` +
+      `for this project (Takt does not concatenate deny lists across layers), so Claude would ` +
+      `stop applying ${quoteList(globalDeny)} here. To opt in, author ` +
+      `\`takt.provider_options.claude.permissions.deny\` in .rulesync/permissions.* (copying ` +
+      `the global rules you want to keep), or add the list to ${filePath} yourself.`,
+  );
 }
 
 function warnReadDeniesSkippedInRuntimeMode({
@@ -1343,78 +1502,19 @@ export function denyListOfProviderOptions(providerOptions: unknown): string[] | 
 }
 
 /**
- * The entries the ignore feature owns in this file for this run, or
- * `undefined` when it did not run for the file — or declined to create a
- * missing list (see the ignore adapter) and the `takt` block authors none, in
- * which case permissions must not create that list with them either.
+ * What the ignore feature did for this file in this run: the entries it owns
+ * and whether it declined to create a missing list (leaving that to this
+ * step). `undefined` when it did not take part for the file.
  */
-function readTaktIgnoreRunEntries({
-  filePath,
-  authoredDeny,
-  readDenyRules,
-}: {
-  filePath: string;
-  authoredDeny: string[] | undefined;
-  readDenyRules: string[];
-}): readonly string[] | undefined {
+function readTaktIgnoreRun(
+  filePath: string,
+): { entries: readonly string[]; declined: boolean } | undefined {
   const entries = getRunSharedEntries(taktIgnoreReadDeniesKey(filePath));
-  const declined = getRunSharedEntries(taktIgnoreDeclinedKey(filePath)) !== undefined;
-  // A declined list is created here only for permissions' own entries (as
-  // before ignore support); the ignore ones then ride along, since the list
-  // exists anyway. They never create it on their own.
-  const createsListAnyway = authoredDeny !== undefined || readDenyRules.length > 0;
-  return declined && !createsListAnyway ? undefined : entries;
-}
-
-/**
- * The deny list permissions writes (see {@link addClaudeReadDenyRules} for the
- * ownership rule); warns about the `Read(...)` entries it removes when the
- * ignore feature did not run for this file.
- */
-function reconcileClaudeDenyList({
-  existingDeny,
-  authoredDeny,
-  readDenyRules,
-  readManaged,
-  ignoreEntries,
-  filePath,
-  logger,
-}: {
-  existingDeny: string[];
-  authoredDeny: string[] | undefined;
-  readDenyRules: string[];
-  readManaged: boolean;
-  ignoreEntries: readonly string[] | undefined;
-  filePath: string;
-  logger?: Logger | undefined;
-}): string[] {
-  const emitted = new Set([...(authoredDeny ?? []), ...readDenyRules]);
-  const isKeptRead = (rule: string): boolean =>
-    (!readManaged && ignoreEntries === undefined) ||
-    emitted.has(rule) ||
-    (ignoreEntries?.includes(rule) ?? false);
-  const existingRead = existingDeny.filter((rule) => isReadDenyEntry(rule));
-  const droppedRead = existingRead.filter((rule) => !isKeptRead(rule));
-  if (droppedRead.length > 0 && ignoreEntries === undefined) {
-    logger?.warn(
-      `Takt permissions: removing ${quoteList(droppedRead)} from ` +
-        `"${TAKT_CLAUDE_DENY_LIST_PATH}" in ${filePath}: the permissions feature manages the ` +
-        `Read() entries of that list once the canonical \`read\` rules or the \`takt\` block ` +
-        `state them. If they come from .rulesync/.aiignore, generate the ignore feature in the ` +
-        `same run to keep them.`,
-    );
+  if (entries === undefined) {
+    return undefined;
   }
-  const keptNonRead =
-    authoredDeny === undefined ? existingDeny.filter((rule) => !isReadDenyEntry(rule)) : [];
-  return [
-    ...new Set([
-      ...(authoredDeny ?? []),
-      ...keptNonRead,
-      ...existingRead.filter(isKeptRead),
-      ...(ignoreEntries ?? []),
-      ...readDenyRules,
-    ]),
-  ];
+  const declined = getRunSharedEntries(taktIgnoreDeclinedKey(filePath)) !== undefined;
+  return { entries, declined };
 }
 
 /**

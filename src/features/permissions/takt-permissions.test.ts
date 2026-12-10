@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
-import { recordRunFeatures } from "../../utils/warned-once.js";
+import { recordRunFeatures, recordRunSharedEntries } from "../../utils/warned-once.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
-import { TaktPermissions } from "./takt-permissions.js";
+import { TaktPermissions, taktIgnoreReadDeniesKey } from "./takt-permissions.js";
 
 const makeRulesyncPermissions = (permission: Record<string, Record<string, string>>) =>
   new RulesyncPermissions({
@@ -496,7 +496,7 @@ describe("TaktPermissions", () => {
       });
     });
 
-    it("keeps the other entries of config.yaml and replaces its Read() entries when the source states none", async () => {
+    it("adds to a deny list already in config.yaml when the source states none, as before ignore support", async () => {
       await writeFileContent(
         join(testDir, ".takt", "config.yaml"),
         [
@@ -505,7 +505,7 @@ describe("TaktPermissions", () => {
           "  claude:",
           "    permissions:",
           "      deny:",
-          "        - Read(./private/**)",
+          "        - Read(secrets/**)",
           "        - Bash(curl *)",
         ].join("\n"),
       );
@@ -517,13 +517,27 @@ describe("TaktPermissions", () => {
         logger,
       });
 
-      // Once the canonical `read` rules are stated, permissions manages the
-      // Read() entries (as for `.claude/settings.json`); others stay.
-      expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Bash(curl *)", "Read(.env)"]);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Read(./private/**)"));
+      // Byte-for-byte what main writes: nothing removed, main's order.
+      expect(permissions.getFileContent()).toBe(
+        [
+          "provider: claude-headless",
+          "provider_options:",
+          "  claude:",
+          "    permissions:",
+          "      deny:",
+          "        - Read(secrets/**)",
+          "        - Bash(curl *)",
+          "        - Read(.env)",
+          "provider_profiles:",
+          "  claude-headless:",
+          "    default_permission_mode: readonly",
+          "",
+        ].join("\n"),
+      );
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
-    it("replaces every entry it does not emit when an authored list is stated", async () => {
+    it("lets an authored list replace config.yaml's list, as before ignore support", async () => {
       await writeFileContent(
         join(testDir, ".takt", "config.yaml"),
         [
@@ -547,7 +561,7 @@ describe("TaktPermissions", () => {
       expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Bash(curl *)", "Read(.env)"]);
     });
 
-    it("removes a stale Read() entry for an authored list without canonical read rules", async () => {
+    it("lets an authored list without canonical read deny rules replace config.yaml's list", async () => {
       await writeFileContent(
         join(testDir, ".takt", "config.yaml"),
         ["provider_options:", "  claude:", "    permissions:", "      deny: [Read(.env)]"].join(
@@ -566,13 +580,31 @@ describe("TaktPermissions", () => {
       expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Bash(curl *)"]);
     });
 
-    it("removes the list instead of writing an empty one", async () => {
+    it("leaves the list alone without read deny rules outside an ignore run", async () => {
       await writeFileContent(
         join(testDir, ".takt", "config.yaml"),
         ["provider_options:", "  claude:", "    permissions:", "      deny: [Read(.env)]"].join(
           "\n",
         ),
       );
+
+      const permissions = await TaktPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions({ read: { ".env": "allow" } }),
+      });
+
+      expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Read(.env)"]);
+    });
+
+    it("removes the list instead of writing an empty one in an ignore run", async () => {
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        ["provider_options:", "  claude:", "    permissions:", "      deny: [Read(.env)]"].join(
+          "\n",
+        ),
+      );
+      // The ignore feature took part for this file and owns no entry.
+      recordRunSharedEntries(taktIgnoreReadDeniesKey(join(testDir, ".takt", "config.yaml")), []);
 
       const permissions = await TaktPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
@@ -630,7 +662,7 @@ describe("TaktPermissions", () => {
       expect(toRecord(load(permissions.getFileContent())).provider_options).toBeUndefined();
     });
 
-    it("manages the Read() entries of the global config.yaml at global scope", async () => {
+    it("adds to the global config.yaml at global scope exactly as before ignore support", async () => {
       const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
       try {
         vi.stubEnv("HOME_DIR", homeDir);
@@ -655,15 +687,24 @@ describe("TaktPermissions", () => {
           logger,
         });
 
-        // A Read() entry the source no longer states is removed (the ignore
-        // feature never writes the global file), and nothing is shadowed.
-        expect(readClaudeDeny(permissions.getFileContent())).toEqual([
-          "Bash(curl *)",
-          "Read(.env)",
-        ]);
-        expect(logger.warn).toHaveBeenCalledTimes(1);
-        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Read(~/.ssh/**)"));
-        expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("replaces the"));
+        // Byte-for-byte what main writes: the personal entry stays.
+        expect(permissions.getFileContent()).toBe(
+          [
+            "provider: claude-sdk",
+            "provider_options:",
+            "  claude:",
+            "    permissions:",
+            "      deny:",
+            "        - Read(~/.ssh/**)",
+            "        - Bash(curl *)",
+            "        - Read(.env)",
+            "provider_profiles:",
+            "  claude-sdk:",
+            "    default_permission_mode: readonly",
+            "",
+          ].join("\n"),
+        );
+        expect(logger.warn).not.toHaveBeenCalled();
       } finally {
         vi.unstubAllEnvs();
         await cleanupHome();

@@ -294,10 +294,11 @@ describe("TaktIgnore", () => {
         relativeFilePath: "permissions.json",
         fileContent: JSON.stringify(json),
       });
-    const runIgnore = async (aiignore: string): Promise<string> => {
+    const runIgnore = async (aiignore: string, logger = createMockLogger()): Promise<string> => {
       const ignore = await TaktIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
         rulesyncIgnore: makeRulesyncIgnore(aiignore),
+        logger,
       });
       await writeFileContent(configPath(), ignore.getFileContent());
       return ignore.getFileContent();
@@ -395,10 +396,10 @@ describe("TaktIgnore", () => {
       newRun(["permissions"]);
       const second = await runPermissions(SOURCE);
 
-      // Without the ignore feature in the run, permissions manages every
-      // Read() entry (as in `.claude/settings.json`) and says so.
+      // Without the ignore feature in the run, permissions behaves as before
+      // ignore support: the authored list replaces config.yaml's.
       expect(readClaudeDeny(first)).toEqual(["Bash(curl *)", "Read(.env)"]);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Read(credentials/**)"));
+      expect(logger.warn).not.toHaveBeenCalled();
       expect(second).toBe(first);
     });
 
@@ -437,18 +438,33 @@ describe("TaktIgnore", () => {
 
       it("creates no project list when only the ignore entries would fill it", async () => {
         newRun();
-        const skipped = await runIgnore("credentials/**\n");
-        const content = await runPermissions({ permission: { read: { "src/**": "allow" } } });
+        const ignoreLogger = createMockLogger();
+        const permissionsLogger = createMockLogger();
+        const skipped = await runIgnore("credentials/**\n", ignoreLogger);
+        const content = await runPermissions(
+          { permission: { read: { "src/**": "allow" } } },
+          permissionsLogger,
+        );
 
         expect(skipped).toBe("");
         expect(toRecord(load(content)).provider_options).toBeUndefined();
+        // Permissions runs for the file, so it says why the list is not created.
+        expect(ignoreLogger.warn).not.toHaveBeenCalled();
+        expect(permissionsLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("not writing the ignore patterns"),
+        );
       });
 
       it("adds the ignore entries when canonical read deny rules create the list anyway", async () => {
         newRun();
-        expect(await runIgnore("credentials/**\n")).toBe("");
+        const ignoreLogger = createMockLogger();
+        expect(await runIgnore("credentials/**\n", ignoreLogger)).toBe("");
+        expect(ignoreLogger.warn).not.toHaveBeenCalled();
         const logger = createMockLogger();
         const first = await runPermissions({ permission: { read: { ".env": "deny" } } }, logger);
+        expect(logger.warn).not.toHaveBeenCalledWith(
+          expect.stringContaining("not writing the ignore patterns"),
+        );
 
         // As before ignore support, the canonical rules create the list (with the
         // shadowed-global warning); the ignore entries ride along.
