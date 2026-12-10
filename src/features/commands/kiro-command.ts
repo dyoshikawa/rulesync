@@ -60,7 +60,7 @@ export class KiroCommand extends ToolCommand {
   }: ToolCommandFromRulesyncCommandParams): KiroCommand {
     const paths = this.getSettablePaths({ global });
 
-    return new KiroCommand({
+    return new this({
       outputRoot: outputRoot,
       fileContent: rulesyncCommand.getBody(),
       relativeDirPath: paths.relativeDirPath,
@@ -96,7 +96,7 @@ export class KiroCommand extends ToolCommand {
     const fileContent = await readFileContent(filePath);
     const { body: content } = parseFrontmatter(fileContent, filePath);
 
-    return new KiroCommand({
+    return new this({
       outputRoot: outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath,
@@ -110,7 +110,7 @@ export class KiroCommand extends ToolCommand {
     relativeDirPath,
     relativeFilePath,
   }: ToolCommandForDeletionParams): KiroCommand {
-    return new KiroCommand({
+    return new this({
       outputRoot,
       relativeDirPath,
       relativeFilePath,

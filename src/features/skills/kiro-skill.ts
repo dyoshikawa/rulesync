@@ -141,7 +141,7 @@ export class KiroSkill extends ToolSkill {
       ...resolveStandardSkillFields({ rootFrontmatter: rulesyncFrontmatter, section: kiroSection }),
     };
 
-    return new KiroSkill({
+    return new this({
       outputRoot,
       relativeDirPath: settablePaths.relativeDirPath,
       dirName: rulesyncSkill.getDirName(),
@@ -156,7 +156,7 @@ export class KiroSkill extends ToolSkill {
   protected static override readonly toolTarget: ToolTarget = "kiro";
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<KiroSkill> {
-    return new KiroSkill(
+    return new this(
       await this.loadStandardSkillParamsMatchingDirName({
         params,
         schema: KiroSkillFrontmatterSchema,
@@ -165,6 +165,6 @@ export class KiroSkill extends ToolSkill {
   }
 
   static forDeletion(params: ToolSkillForDeletionParams): KiroSkill {
-    return new KiroSkill(this.forDeletionParams(params));
+    return new this(this.forDeletionParams(params));
   }
 }

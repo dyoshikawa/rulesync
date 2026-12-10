@@ -1,8 +1,38 @@
+import { mkdir, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { KiroCliCommand } from "../features/commands/kiro-cli-command.js";
+import { KiroCommand } from "../features/commands/kiro-command.js";
+import { KiroIdeCommand } from "../features/commands/kiro-ide-command.js";
+import { RulesyncCommand } from "../features/commands/rulesync-command.js";
+import { KiroCliHooks } from "../features/hooks/kiro-cli-hooks.js";
+import { KiroIdeHooks } from "../features/hooks/kiro-ide-hooks.js";
+import { KiroCliIgnore } from "../features/ignore/kiro-cli-ignore.js";
+import { KiroIgnore } from "../features/ignore/kiro-ignore.js";
+import { RulesyncIgnore } from "../features/ignore/rulesync-ignore.js";
+import { KiroCliMcp } from "../features/mcp/kiro-cli-mcp.js";
+import { KiroMcp } from "../features/mcp/kiro-mcp.js";
+import { RulesyncMcp } from "../features/mcp/rulesync-mcp.js";
 import {
+  KiroCliCapabilityPermissions,
+  KiroCliScopedPermissions,
+  KiroScopedPermissions,
+} from "../features/permissions/kiro-capability-permissions.js";
+import { KiroCliRule } from "../features/rules/kiro-cli-rule.js";
+import { KiroIdeRule } from "../features/rules/kiro-ide-rule.js";
+import { KiroRule } from "../features/rules/kiro-rule.js";
+import { KiroCliSkill } from "../features/skills/kiro-cli-skill.js";
+import { KiroIdeSkill } from "../features/skills/kiro-ide-skill.js";
+import { KiroSkill } from "../features/skills/kiro-skill.js";
+import { KiroCliSubagent } from "../features/subagents/kiro-cli-subagent.js";
+import { KiroIdeSubagent } from "../features/subagents/kiro-ide-subagent.js";
+import { KiroSubagent } from "../features/subagents/kiro-subagent.js";
+import { setupTestDirectory } from "../test-utils/test-directories.js";
+import { writeFileContent } from "./file.js";
+import {
+  assertKiroHomeOutsideInputRoots,
   getKiroCliHome,
   getKiroRelativeDirPath,
   getKiroRulesyncOutputRoot,
@@ -16,7 +46,7 @@ describe("resolveKiroHome", () => {
 
     it("accepts an absolute path and normalizes it", () => {
       expect(resolvePosix("/work/kiro")).toBe("/work/kiro");
-      expect(resolvePosix("  /work/kiro/  ")).toBe("/work/kiro");
+      expect(resolvePosix("/work/kiro/")).toBe("/work/kiro");
       expect(resolvePosix("/work/./other/../kiro")).toBe("/work/kiro");
       expect(resolvePosix("/home/me/.kiro-work")).toBe("/home/me/.kiro-work");
       expect(resolvePosix("/home/me/profiles/work")).toBe("/home/me/profiles/work");
@@ -26,6 +56,13 @@ describe("resolveKiroHome", () => {
       expect(resolvePosix(undefined)).toBeUndefined();
       expect(resolvePosix("")).toBeUndefined();
       expect(resolvePosix("   ")).toBeUndefined();
+    });
+
+    it("does not trim, so a value with leading whitespace is relative and falls back", () => {
+      expect(resolvePosix(" /work/kiro")).toBeUndefined();
+      expect(resolvePosix("\t/work/kiro")).toBeUndefined();
+      // Trailing whitespace is part of the directory name, as for Kiro.
+      expect(resolvePosix("/work/kiro ")).toBe("/work/kiro ");
     });
 
     it("falls back for a relative path, including an unexpanded ~", () => {
@@ -47,6 +84,23 @@ describe("resolveKiroHome", () => {
     it("does not mistake a sibling sharing the home prefix for an ancestor", () => {
       expect(resolvePosix("/home/me2")).toBe("/home/me2");
       expect(resolvePosix("/home/..kiro")).toBe("/home/..kiro");
+    });
+  });
+
+  describe("macOS paths", () => {
+    const resolveDarwin = (value: string | undefined) =>
+      resolveKiroHome({ value, homeDirectory: "/Users/me", platform: "darwin" });
+
+    it("compares the home directory and its ancestors case-insensitively", () => {
+      expect(resolveDarwin("/users/ME")).toBeUndefined();
+      expect(resolveDarwin("/USERS")).toBeUndefined();
+      expect(resolveDarwin("/Users/me/kiro-work")).toBe("/Users/me/kiro-work");
+    });
+
+    it("compares case-sensitively on Linux", () => {
+      expect(
+        resolveKiroHome({ value: "/users/ME", homeDirectory: "/Users/me", platform: "linux" }),
+      ).toBe("/users/ME");
     });
   });
 
@@ -73,6 +127,13 @@ describe("resolveKiroHome", () => {
       expect(resolveWin32("\\\\server\\share\\")).toBeUndefined();
       expect(resolveWin32("C:\\Users\\me")).toBeUndefined();
       expect(resolveWin32("C:\\Users")).toBeUndefined();
+    });
+
+    it("falls back for the device namespaces", () => {
+      expect(resolveWin32("\\\\?\\C:\\kiro")).toBeUndefined();
+      expect(resolveWin32("\\\\.\\C:\\kiro")).toBeUndefined();
+      expect(resolveWin32("//?/C:/kiro")).toBeUndefined();
+      expect(resolveWin32("//./C:/kiro")).toBeUndefined();
     });
 
     it("compares the home directory case-insensitively", () => {
@@ -106,7 +167,7 @@ describe("Kiro CLI global directory", () => {
     process.env.KIRO_HOME = kiroHome;
     expect(getKiroCliHome()).toBe(kiroHome);
 
-    for (const ignored of ["relative/kiro", "~/kiro", homeDir, resolve("/"), " "]) {
+    for (const ignored of ["relative/kiro", "~/kiro", homeDir, resolve("/"), " ", ` ${kiroHome}`]) {
       process.env.KIRO_HOME = ignored;
       expect(getKiroCliHome()).toBeUndefined();
     }
@@ -165,5 +226,283 @@ describe("Kiro CLI global directory", () => {
     expect(getKiroRulesyncOutputRoot({ nativeOutputRoot: homeDir })).toBe(homeDir);
     const project = resolve("/project");
     expect(getKiroRulesyncOutputRoot({ nativeOutputRoot: project })).toBe(project);
+  });
+
+  describe("with symbolic links", () => {
+    let testDir: string;
+    let cleanup: () => Promise<void>;
+
+    beforeEach(async () => {
+      ({ testDir, cleanup } = await setupTestDirectory({ home: true }));
+    });
+
+    afterEach(async () => {
+      await cleanup();
+    });
+
+    it("falls back for a value that reaches the home directory or ~/.kiro through a link", async () => {
+      const realHome = join(testDir, "home");
+      await mkdir(join(realHome, ".kiro"), { recursive: true });
+      process.env.HOME_DIR = realHome;
+
+      const homeLink = join(testDir, "home-link");
+      const kiroLink = join(testDir, "kiro-link");
+      try {
+        await symlink(realHome, homeLink, "junction");
+        await symlink(join(realHome, ".kiro"), kiroLink, "junction");
+      } catch {
+        // Symbolic links can be unavailable (e.g. unprivileged Windows).
+        return;
+      }
+
+      process.env.KIRO_HOME = homeLink;
+      expect(getKiroCliHome()).toBeUndefined();
+      process.env.KIRO_HOME = kiroLink;
+      expect(getKiroCliHome()).toBeUndefined();
+
+      // A not-yet-existing directory beneath a link is judged by the link's
+      // target: here, a profile inside the real home is fine.
+      process.env.KIRO_HOME = join(homeLink, "kiro-work");
+      expect(getKiroCliHome()).toBe(join(homeLink, "kiro-work"));
+      process.env.KIRO_HOME = join(testDir, "kiro-work");
+      expect(getKiroCliHome()).toBe(join(testDir, "kiro-work"));
+    });
+  });
+
+  describe("assertKiroHomeOutsideInputRoots", () => {
+    it("allows an unset KIRO_HOME and one beside the sources", () => {
+      delete process.env.KIRO_HOME;
+      expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [homeDir] })).not.toThrow();
+
+      // A global run started from the home directory makes it the input root.
+      process.env.KIRO_HOME = join(homeDir, "kiro-work");
+      expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [homeDir] })).not.toThrow();
+      expect(() =>
+        assertKiroHomeOutsideInputRoots({ inputRoots: [resolve("/project")] }),
+      ).not.toThrow();
+    });
+
+    it("refuses a KIRO_HOME that equals or contains an input root, or lies in its sources", () => {
+      const project = resolve("/work/project");
+      for (const kiroHomeValue of [
+        project,
+        resolve("/work"),
+        join(project, ".rulesync"),
+        join(project, ".rulesync", "nested"),
+      ]) {
+        process.env.KIRO_HOME = kiroHomeValue;
+        expect(() =>
+          assertKiroHomeOutsideInputRoots({ inputRoots: [resolve("/other"), project] }),
+        ).toThrow("KIRO_HOME");
+      }
+    });
+  });
+});
+
+describe("Kiro adapters under KIRO_HOME", () => {
+  const originalKiroHome = process.env.KIRO_HOME;
+  const originalHomeDir = process.env.HOME_DIR;
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+  let kiroHome: string;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory({ home: true }));
+    process.env.HOME_DIR = join(resolve(testDir), "home");
+    kiroHome = join(resolve(testDir), "kiro-work");
+    process.env.KIRO_HOME = kiroHome;
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    if (originalKiroHome === undefined) delete process.env.KIRO_HOME;
+    else process.env.KIRO_HOME = originalKiroHome;
+    if (originalHomeDir === undefined) delete process.env.HOME_DIR;
+    else process.env.HOME_DIR = originalHomeDir;
+  });
+
+  type PathsOf = (options: { global: boolean }) => string;
+  const cases: Array<{ feature: string; cli: PathsOf; others: PathsOf[]; canonical: string }> = [
+    {
+      feature: "rules",
+      cli: (o) => KiroCliRule.getSettablePaths(o).nonRoot!.relativeDirPath,
+      others: [
+        (o) => KiroIdeRule.getSettablePaths(o).nonRoot!.relativeDirPath,
+        (o) => KiroRule.getSettablePaths(o).nonRoot!.relativeDirPath,
+      ],
+      canonical: join(".kiro", "steering"),
+    },
+    {
+      feature: "commands",
+      cli: (o) => KiroCliCommand.getSettablePaths(o).relativeDirPath,
+      others: [
+        (o) => KiroIdeCommand.getSettablePaths(o).relativeDirPath,
+        (o) => KiroCommand.getSettablePaths(o).relativeDirPath,
+      ],
+      canonical: join(".kiro", "prompts"),
+    },
+    {
+      feature: "skills",
+      cli: (o) => KiroCliSkill.getSettablePaths(o).relativeDirPath,
+      others: [
+        (o) => KiroIdeSkill.getSettablePaths(o).relativeDirPath,
+        (o) => KiroSkill.getSettablePaths(o).relativeDirPath,
+      ],
+      canonical: join(".kiro", "skills"),
+    },
+    {
+      feature: "subagents",
+      cli: (o) => KiroCliSubagent.getSettablePaths(o).relativeDirPath,
+      others: [
+        (o) => KiroIdeSubagent.getSettablePaths(o).relativeDirPath,
+        (o) => KiroSubagent.getSettablePaths(o).relativeDirPath,
+      ],
+      canonical: join(".kiro", "agents"),
+    },
+    {
+      feature: "hooks",
+      cli: (o) => KiroCliHooks.getSettablePaths(o).relativeDirPath,
+      others: [(o) => KiroIdeHooks.getSettablePaths(o).relativeDirPath],
+      canonical: join(".kiro", "hooks"),
+    },
+    {
+      feature: "mcp",
+      cli: (o) => KiroCliMcp.getSettablePaths(o).relativeDirPath,
+      others: [(o) => KiroMcp.getSettablePaths(o).relativeDirPath],
+      canonical: join(".kiro", "settings"),
+    },
+    {
+      feature: "ignore",
+      cli: (o) => KiroCliIgnore.getSettablePaths(o).relativeDirPath,
+      others: [(o) => KiroIgnore.getSettablePaths(o).relativeDirPath],
+      canonical: join(".kiro", "settings"),
+    },
+    {
+      feature: "permissions",
+      cli: (o) => KiroCliScopedPermissions.getSettablePaths(o).relativeDirPath,
+      others: [(o) => KiroScopedPermissions.getSettablePaths(o).relativeDirPath],
+      canonical: join(".kiro", "settings"),
+    },
+  ];
+
+  it.each(cases)(
+    "relocates only the kiro-cli global path for $feature",
+    ({ cli, others, canonical }) => {
+      expect(cli({ global: true })).toBe(canonical.slice(".kiro".length + 1));
+      for (const other of others) {
+        expect(other({ global: true })).toBe(canonical);
+      }
+    },
+  );
+
+  it("keeps project-scope paths for kiro-cli", () => {
+    expect(KiroCliRule.getSettablePaths({ global: false }).nonRoot!.relativeDirPath).toBe(
+      join(".kiro", "steering"),
+    );
+    expect(KiroCliMcp.getSettablePaths({ global: false }).relativeDirPath).toBe(
+      join(".kiro", "settings"),
+    );
+    expect(KiroCliIgnore.getSettablePaths({ global: false }).relativeDirPath).toBe(".");
+  });
+
+  it("keeps the kiro-cli subclass and relocated path through the factories", async () => {
+    const mcp = await KiroCliMcp.fromRulesyncMcp({
+      outputRoot: kiroHome,
+      rulesyncMcp: new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers: { s: { command: "node" } } }),
+      }),
+      global: true,
+    });
+    expect(mcp).toBeInstanceOf(KiroCliMcp);
+    expect(mcp.getRelativeDirPath()).toBe("settings");
+    expect(mcp.toRulesyncMcp().getOutputRoot()).toBe(process.env.HOME_DIR);
+    expect(await KiroCliMcp.fromFile({ outputRoot: kiroHome, global: true })).toBeInstanceOf(
+      KiroCliMcp,
+    );
+    expect(
+      KiroCliMcp.forDeletion({
+        outputRoot: kiroHome,
+        relativeDirPath: "settings",
+        relativeFilePath: "mcp.json",
+        global: true,
+      }),
+    ).toBeInstanceOf(KiroCliMcp);
+
+    const ignore = KiroCliIgnore.fromRulesyncIgnore({
+      outputRoot: kiroHome,
+      rulesyncIgnore: new RulesyncIgnore({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".aiignore",
+        fileContent: "secret/\n",
+      }),
+      global: true,
+    });
+    expect(ignore).toBeInstanceOf(KiroCliIgnore);
+    expect(ignore.getRelativeDirPath()).toBe("settings");
+
+    const command = KiroCliCommand.fromRulesyncCommand({
+      outputRoot: kiroHome,
+      rulesyncCommand: new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: join(".rulesync", "commands"),
+        relativeFilePath: "c.md",
+        frontmatter: { targets: ["*"], description: "" },
+        body: "Body",
+        validate: true,
+      }),
+      global: true,
+    });
+    expect(command).toBeInstanceOf(KiroCliCommand);
+    expect(command.getRelativeDirPath()).toBe("prompts");
+
+    expect(
+      KiroCliSkill.forDeletion({
+        outputRoot: kiroHome,
+        relativeDirPath: "skills",
+        dirName: "s",
+        global: true,
+      }),
+    ).toBeInstanceOf(KiroCliSkill);
+    expect(
+      KiroCliSubagent.forDeletion({
+        outputRoot: kiroHome,
+        relativeDirPath: "agents",
+        relativeFilePath: "a.json",
+      }),
+    ).toBeInstanceOf(KiroCliSubagent);
+    expect(
+      KiroCliHooks.forDeletion({
+        outputRoot: kiroHome,
+        relativeDirPath: "hooks",
+        relativeFilePath: "rulesync.json",
+      }),
+    ).toBeInstanceOf(KiroCliHooks);
+
+    const permissions = await KiroCliScopedPermissions.fromFile({
+      outputRoot: kiroHome,
+      global: true,
+    });
+    expect(permissions).toBeInstanceOf(KiroCliCapabilityPermissions);
+    expect(permissions.getRelativeDirPath()).toBe("settings");
+  });
+
+  it("does not treat a global steering file named AGENTS.md as a nested rule", async () => {
+    await writeFileContent(join(kiroHome, "steering", "AGENTS.md"), "Global steering.\n");
+
+    const rule = await KiroCliRule.fromFile({
+      outputRoot: kiroHome,
+      relativeFilePath: "AGENTS.md",
+      global: true,
+    });
+    expect(rule).toBeInstanceOf(KiroCliRule);
+    expect(rule.getRelativeDirPath()).toBe("steering");
+
+    const rulesyncRule = rule.toRulesyncRule();
+    expect(rulesyncRule.getRelativeFilePath()).toBe("AGENTS.md");
+    expect(rulesyncRule.getFrontmatter().agentsmd).toBeUndefined();
   });
 });

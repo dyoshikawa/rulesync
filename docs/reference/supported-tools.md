@@ -148,6 +148,25 @@ generate rules with the `agentsmd` target instead).
 A future Hermes release that changes its loaders, schemas, or plugin API requires
 a new compatibility validation.
 
+## Kiro CLI profile directory (`KIRO_HOME`)
+
+The `kiro-cli` target honors `KIRO_HOME`, which the Kiro CLI's V3 harness reads
+to relocate its global directory ([Kiro docs](https://kiro.dev/docs/configuration/)).
+When it names a usable directory, every global Kiro CLI file is read and written
+directly under it, without the `.kiro` segment (`$KIRO_HOME/steering/`,
+`$KIRO_HOME/settings/mcp.json`, `$KIRO_HOME/agents/`, and so on), and it takes
+precedence over `--output-roots` in global scope. A value Kiro ignores (a
+relative path, a filesystem root, the home directory or one of its ancestors)
+falls back to `~/.kiro`, as Kiro does. `kiro-ide` and the deprecated `kiro`
+alias keep `~/.kiro`. See [Tool home overrides](./cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope)
+for the full rules.
+
+Changing which directory Rulesync resolves strands whatever it generated under
+the previous one. `--delete` reconciles only the directory resolved for the
+current run, so files written to `~/.kiro` before you set `KIRO_HOME`, or to an
+earlier `KIRO_HOME`, are invisible to it and must be removed by hand once you
+are sure Kiro no longer reads them.
+
 ## AugmentCode (Auggie 1.x) compatibility
 
 Auggie 1.x, a rewrite documented at [docs.augmentcode.com/cli](https://docs.augmentcode.com/cli/whats-new),
