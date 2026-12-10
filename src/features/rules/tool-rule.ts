@@ -534,6 +534,17 @@ export abstract class ToolRule extends ToolFile {
   }
 
   /**
+   * Whether this rule's output can be concatenated with other rules that
+   * resolve to the same path: by default, when it does not start with a
+   * frontmatter block, which would end up mid-body where the tool no longer
+   * reads it. A file that never has frontmatter (Claude Code's `loop.md`)
+   * composes even when a body starts with a `---` horizontal rule.
+   */
+  composesAsPlainMarkdown(): boolean {
+    return !/^---\r?\n/.test(this.getFileContent());
+  }
+
+  /**
    * Why this imported file must not become a rulesync rule, or `undefined`
    * to import it. Checked for the files of an `importOnly` extra-file
    * directory, which also hold hand-written files: one the tool itself would

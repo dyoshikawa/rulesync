@@ -244,6 +244,16 @@ export type ToolRuleFactory = {
      */
     getRuleOptionWarnings?(rules: RulesyncRule[]): string[];
     /**
+     * Why an imported tool rule must be skipped given the rulesync rules that
+     * already exist, or `undefined` to import it: for a file generate writes
+     * from source rules under other names, whose import would duplicate their
+     * content. See {@link ClaudecodeRule.getImportSkipReasonForSourceRules}.
+     */
+    getImportSkipReasonForSourceRules?(params: {
+      toolRule: ToolRule;
+      sourceRules: RulesyncRule[];
+    }): string | undefined;
+    /**
      * Warnings about the generated tool rules that only this tool needs, printed
      * after the shared generate warnings and before the instruction budget
      * check. See {@link WarpRule.getGenerationWarnings}.

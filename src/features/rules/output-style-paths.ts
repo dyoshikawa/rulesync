@@ -93,6 +93,7 @@ export function getOutputStyleRuleOptionWarnings({
   sectionKey,
   toolTarget = sectionKey,
   outputStyleTargets = [toolTarget],
+  checkKeepCodingInstructions = false,
   isTargetedByRulesyncRule,
 }: {
   rules: RulesyncRule[];
@@ -105,6 +106,12 @@ export function getOutputStyleRuleOptionWarnings({
    * `toolTarget` alone); targeting any other tool triggers the warning.
    */
   outputStyleTargets?: readonly ToolTarget[];
+  /**
+   * Also flag `<section>.keep-coding-instructions`, which, like
+   * `<section>.name`, is read only with `channel: output-style` (for the
+   * tools whose output styles have that field).
+   */
+  checkKeepCodingInstructions?: boolean;
   isTargetedByRulesyncRule: (rule: RulesyncRule) => boolean;
 }): string[] {
   const toolLabel = TOOL_DISPLAY.find((entry) => entry.key === toolTarget)?.label ?? toolTarget;
@@ -130,5 +137,41 @@ export function getOutputStyleRuleOptionWarnings({
       );
     }
   }
+  if (checkKeepCodingInstructions) {
+    warnings.push(
+      ...getKeepCodingInstructionsWarnings({ rules, sectionKey, isTargetedByRulesyncRule }),
+    );
+  }
   return warnings;
+}
+
+/**
+ * Warnings about `<section>.keep-coding-instructions` set without
+ * `channel: output-style`, where it is ignored.
+ */
+function getKeepCodingInstructionsWarnings({
+  rules,
+  sectionKey,
+  isTargetedByRulesyncRule,
+}: {
+  rules: RulesyncRule[];
+  sectionKey: "claudecode" | "factorydroid" | "qoder" | "qwencode";
+  isTargetedByRulesyncRule: (rule: RulesyncRule) => boolean;
+}): string[] {
+  return rules
+    .filter((rule) => {
+      const frontmatter = rule.getFrontmatter();
+      const section = frontmatter[sectionKey];
+      return (
+        !frontmatter.root &&
+        section !== undefined &&
+        section.channel !== "output-style" &&
+        section["keep-coding-instructions"] !== undefined &&
+        isTargetedByRulesyncRule(rule)
+      );
+    })
+    .map(
+      (rule) =>
+        `${stripControlCharacters(rule.getRelativeFilePath())} sets ${sectionKey}.keep-coding-instructions, which is read only with ${sectionKey}.channel: output-style; ignoring it.`,
+    );
 }

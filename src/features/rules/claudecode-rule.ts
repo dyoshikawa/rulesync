@@ -21,6 +21,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import { warnWithFallback } from "../../utils/logger.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
 import {
   buildOutputStyleFrontmatter,
@@ -53,17 +54,16 @@ const ClaudecodeRuleFrontmatterSchema = z.object({
 export type ClaudecodeRuleFrontmatter = z.infer<typeof ClaudecodeRuleFrontmatterSchema>;
 
 /**
- * Frontmatter of a Claude Code custom output style. Every field is optional,
- * and Claude Code ignores unknown ones, so the schema stays loose.
- * `force-for-plugin` only applies to a plugin's styles; it is accepted here
- * so a hand-written project style still imports.
+ * Frontmatter of a Claude Code custom output style, as rulesync writes and
+ * imports it. Every field is optional. `force-for-plugin` is not part of it:
+ * it applies only to a plugin's styles, and the `claudecode-plugin` target has
+ * no rules feature, so import drops it with a warning.
  * @see https://code.claude.com/docs/en/output-styles
  */
 const ClaudecodeOutputStyleFrontmatterSchema = z.looseObject({
   name: z.optional(z.string()),
   description: z.optional(z.string()),
   "keep-coding-instructions": z.optional(z.boolean()),
-  "force-for-plugin": z.optional(z.boolean()),
 });
 
 export type ClaudecodeOutputStyleFrontmatter = z.infer<
@@ -84,6 +84,76 @@ export type ClaudecodeRuleChannel = "loop" | "output-style";
  * directory: Claude Code reads the direct `.md` children of it.
  */
 const OUTPUT_STYLE_FILE_GLOB = "*.md";
+
+/** A frontmatter value quoted for a warning: serialized, stripped and capped. */
+function quoteValue(value: unknown): string {
+  const shown = Array.from(stripControlCharacters(JSON.stringify(value) ?? String(value)));
+  return shown.length > 80 ? `${shown.slice(0, 80).join("")}…` : shown.join("");
+}
+
+/**
+ * Read an imported output style's frontmatter leniently, so one odd value
+ * does not cost the whole style: a `"true"` / `"false"` string for
+ * `keep-coding-instructions` becomes the boolean, a number or boolean
+ * `name` / `description` becomes its string, and anything else that is not
+ * the documented type is dropped. Each change is reported with a warning, as
+ * is a dropped `force-for-plugin` (plugin styles only).
+ */
+function normalizeImportedOutputStyleFrontmatter({
+  frontmatter,
+  filePath,
+}: {
+  frontmatter: Record<string, unknown>;
+  filePath: string;
+}): ClaudecodeOutputStyleFrontmatter {
+  const label = `Claude Code output style ${stripControlCharacters(filePath)}`;
+  const result: ClaudecodeOutputStyleFrontmatter = {};
+  for (const key of ["name", "description"] as const) {
+    if (!Object.hasOwn(frontmatter, key)) {
+      continue;
+    }
+    const value = frontmatter[key];
+    if (typeof value === "string") {
+      result[key] = value;
+    } else if (typeof value === "number" || typeof value === "boolean") {
+      result[key] = String(value);
+      warnWithFallback(
+        undefined,
+        `${label}: ${key} value ${quoteValue(value)} is not a string; importing it as "${String(value)}".`,
+      );
+    } else {
+      warnWithFallback(
+        undefined,
+        `${label}: ${key} value ${quoteValue(value)} is not a string; ignoring it.`,
+      );
+    }
+  }
+  if (Object.hasOwn(frontmatter, "keep-coding-instructions")) {
+    const value = frontmatter["keep-coding-instructions"];
+    const normalized = typeof value === "string" ? value.trim().toLowerCase() : value;
+    if (typeof value === "boolean") {
+      result["keep-coding-instructions"] = value;
+    } else if (normalized === "true" || normalized === "false") {
+      result["keep-coding-instructions"] = normalized === "true";
+      warnWithFallback(
+        undefined,
+        `${label}: keep-coding-instructions value ${quoteValue(value)} is a string; importing it as ${normalized}.`,
+      );
+    } else {
+      warnWithFallback(
+        undefined,
+        `${label}: keep-coding-instructions value ${quoteValue(value)} is not true or false; ignoring it.`,
+      );
+    }
+  }
+  if (Object.hasOwn(frontmatter, "force-for-plugin")) {
+    warnWithFallback(
+      undefined,
+      `${label}: force-for-plugin applies only to a plugin's output styles, which rulesync does not generate; dropping it.`,
+    );
+  }
+  return result;
+}
 
 export type ClaudecodeRuleParams = Omit<ToolRuleParams, "fileContent"> & {
   frontmatter: ClaudecodeRuleFrontmatter;
@@ -245,49 +315,93 @@ export class ClaudecodeRule extends ToolRule {
 
   /**
    * Warnings about `claudecode` channel frontmatter: see
-   * {@link getOutputStyleRuleOptionWarnings}, plus `keep-coding-instructions`
-   * without `channel: output-style`, a `loop` rule that also targets other
-   * tools, and a `loop.md` past the size Claude Code truncates at.
+   * {@link getOutputStyleRuleOptionWarnings} (including
+   * `keep-coding-instructions` without `channel: output-style`), plus a
+   * `loop` rule that also targets other tools.
    */
   static getRuleOptionWarnings(rules: RulesyncRule[]): string[] {
     const isTargeted = (rule: RulesyncRule) => this.isTargetedByRulesyncRule(rule);
     const warnings = getOutputStyleRuleOptionWarnings({
       rules,
       sectionKey: "claudecode",
+      checkKeepCodingInstructions: true,
       isTargetedByRulesyncRule: isTargeted,
     });
-    const loopBodies: string[] = [];
     for (const rule of rules) {
       const frontmatter = rule.getFrontmatter();
-      const section = frontmatter.claudecode;
-      if (frontmatter.root || !section || !isTargeted(rule)) {
+      if (
+        frontmatter.root ||
+        frontmatter.claudecode?.channel !== "loop" ||
+        !isTargeted(rule) ||
+        (frontmatter.targets ?? ["*"]).every((target) => target === "claudecode")
+      ) {
         continue;
       }
-      const fileName = stripControlCharacters(rule.getRelativeFilePath());
-      if (section.channel !== "output-style" && section["keep-coding-instructions"] !== undefined) {
-        warnings.push(
-          `${fileName} sets claudecode.keep-coding-instructions, which is read only with claudecode.channel: output-style; ignoring it.`,
-        );
-      }
-      if (section.channel === "loop") {
-        loopBodies.push(rule.getBody().trim());
-        if ((frontmatter.targets ?? ["*"]).some((target) => target !== "claudecode")) {
-          warnings.push(
-            `${fileName} sets claudecode.channel: loop but also targets other tools, which receive it as an ordinary rule. Set \`targets: ["claudecode"]\` to keep the /loop prompt to Claude Code.`,
-          );
-        }
-      }
-    }
-    const loopBytes = Buffer.byteLength(
-      loopBodies.filter((body) => body.length > 0).join("\n\n"),
-      "utf8",
-    );
-    if (loopBytes > CLAUDECODE_LOOP_MAX_BYTES) {
       warnings.push(
-        `The claudecode.channel: loop rules add up to ${loopBytes} bytes in ${CLAUDECODE_DIR}/${CLAUDECODE_LOOP_FILE_NAME}, but Claude Code truncates loop.md beyond ${CLAUDECODE_LOOP_MAX_BYTES} bytes.`,
+        `${stripControlCharacters(rule.getRelativeFilePath())} sets claudecode.channel: loop but also targets other tools, which receive it as an ordinary rule. Set \`targets: ["claudecode"]\` to keep the /loop prompt to Claude Code.`,
       );
     }
     return warnings;
+  }
+
+  /**
+   * Warn when the generated `loop.md` is larger than Claude Code reads:
+   * content beyond {@link CLAUDECODE_LOOP_MAX_BYTES} bytes is truncated.
+   * Measured on the file as written, after the loop rules are concatenated.
+   */
+  static async getGenerationWarnings({
+    toolRules,
+    global,
+  }: {
+    toolRules: ToolRule[];
+    outputRoot: string;
+    global: boolean;
+  }): Promise<string[]> {
+    const warnings: string[] = [];
+    for (const toolRule of toolRules) {
+      if (!(toolRule instanceof ClaudecodeRule) || toolRule.getChannel() !== "loop") {
+        continue;
+      }
+      const bytes = Buffer.byteLength(toolRule.getFileContent(), "utf8");
+      if (bytes > CLAUDECODE_LOOP_MAX_BYTES) {
+        const path = `${global ? "~/" : ""}${CLAUDECODE_DIR}/${CLAUDECODE_LOOP_FILE_NAME}`;
+        warnings.push(
+          `${path} is ${bytes} bytes, but Claude Code truncates loop.md beyond ${CLAUDECODE_LOOP_MAX_BYTES} bytes. Shorten the claudecode.channel: loop rules.`,
+        );
+      }
+    }
+    return warnings;
+  }
+
+  /**
+   * Skip importing `.claude/loop.md` when `.rulesync/rules/` already has
+   * `claudecode.channel: loop` rules under other names: generate wrote the
+   * file from them, so importing it as `loop.md` would add a second copy of
+   * their content, and the next generate would concatenate both.
+   */
+  static getImportSkipReasonForSourceRules({
+    toolRule,
+    sourceRules,
+  }: {
+    toolRule: ToolRule;
+    sourceRules: RulesyncRule[];
+  }): string | undefined {
+    if (!(toolRule instanceof ClaudecodeRule) || toolRule.getChannel() !== "loop") {
+      return undefined;
+    }
+    const loopRules = sourceRules.filter(
+      (rule) =>
+        this.findChannel(rule) === "loop" &&
+        this.isTargetedByRulesyncRule(rule) &&
+        rule.getRelativeFilePath().toLowerCase() !== CLAUDECODE_LOOP_FILE_NAME,
+    );
+    if (loopRules.length === 0) {
+      return undefined;
+    }
+    const names = loopRules
+      .map((rule) => stripControlCharacters(rule.getRelativeFilePath()))
+      .join(", ");
+    return `${RULESYNC_RULES_RELATIVE_DIR_PATH} already has claudecode.channel: loop rules (${names}) that generate writes to ${CLAUDECODE_LOOP_FILE_NAME}, so importing it as ${CLAUDECODE_LOOP_FILE_NAME} would duplicate their content on the next generate. Edit those rules instead, or remove them and import again.`;
   }
 
   /** Which channel, if any, a rule opts into (non-root rules only). */
@@ -378,6 +492,18 @@ export class ClaudecodeRule extends ToolRule {
 
   override getImportSkipReason(): string | undefined {
     return this.importSkipReason;
+  }
+
+  /**
+   * `loop.md` has no frontmatter, so loop rules always concatenate, even
+   * when a body starts with a `---` horizontal rule.
+   */
+  override composesAsPlainMarkdown(): boolean {
+    return this.channel === "loop" || super.composesAsPlainMarkdown();
+  }
+
+  getChannel(): ClaudecodeRuleChannel | undefined {
+    return this.channel;
   }
 
   private static generateFileContent(body: string, frontmatter: ClaudecodeRuleFrontmatter): string {
@@ -497,18 +623,13 @@ export class ClaudecodeRule extends ToolRule {
         importSkipReason: `its frontmatter does not parse (${formatError(error)}).`,
       });
     }
-    const result = ClaudecodeOutputStyleFrontmatterSchema.safeParse(parsed.frontmatter);
-    if (!result.success) {
-      return new ClaudecodeRule({
-        ...base,
-        body: parsed.body.trim(),
-        importSkipReason: `its frontmatter is invalid (${formatError(result.error)}).`,
-      });
-    }
     return new ClaudecodeRule({
       ...base,
       body: parsed.body.trim(),
-      outputStyleFrontmatter: result.data,
+      outputStyleFrontmatter: normalizeImportedOutputStyleFrontmatter({
+        frontmatter: parsed.frontmatter,
+        filePath: join(CLAUDECODE_OUTPUT_STYLES_DIR_PATH, relativeFilePath),
+      }),
     });
   }
 

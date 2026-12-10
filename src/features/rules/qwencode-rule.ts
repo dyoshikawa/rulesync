@@ -509,28 +509,12 @@ export class QwencodeRule extends ToolRule {
    * only with `channel: output-style`.
    */
   static getRuleOptionWarnings(rules: RulesyncRule[]): string[] {
-    const warnings = getOutputStyleRuleOptionWarnings({
+    return getOutputStyleRuleOptionWarnings({
       rules,
       sectionKey: "qwencode",
+      checkKeepCodingInstructions: true,
       isTargetedByRulesyncRule: (rule) => this.isTargetedByRulesyncRule(rule),
     });
-    for (const rule of rules) {
-      const frontmatter = rule.getFrontmatter();
-      const section = frontmatter.qwencode;
-      if (
-        frontmatter.root ||
-        !section ||
-        section.channel === "output-style" ||
-        section["keep-coding-instructions"] === undefined ||
-        !this.isTargetedByRulesyncRule(rule)
-      ) {
-        continue;
-      }
-      warnings.push(
-        `${stripControlCharacters(rule.getRelativeFilePath())} sets qwencode.keep-coding-instructions, which is read only with qwencode.channel: output-style; ignoring it.`,
-      );
-    }
-    return warnings;
   }
 
   static async fromFile({

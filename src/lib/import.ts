@@ -221,16 +221,19 @@ async function importRulesCore(params: {
   };
   const rulesProcessor = new RulesProcessor(baseParams);
 
-  const toolFiles = await rulesProcessor.loadToolFiles();
-  if (toolFiles.length === 0) {
+  const loadedToolFiles = await rulesProcessor.loadToolFiles();
+  if (loadedToolFiles.length === 0) {
     logger.warn(`No rule files found for ${tool}. Skipping import.`);
     return 0;
   }
 
+  let toolFiles = loadedToolFiles;
   // The duplication check predicts where generate writes the existing
   // rulesync rules, so it needs generate's configuration; the import itself
-  // keeps the plain processor above. It only warns, so a failure (e.g. a
-  // malformed rule in another input root) must not abort the import.
+  // keeps the plain processor above. It warns, and drops a file whose import
+  // would duplicate existing rules (Claude Code's `loop.md`); a failure (e.g.
+  // a malformed rule in another input root) must not abort the import, so the
+  // files are then imported as loaded.
   try {
     const duplicationCheckProcessor = new RulesProcessor({
       ...baseParams,
@@ -239,6 +242,7 @@ async function importRulesCore(params: {
       featureOptions: getRulesFeatureOptions(config, tool),
     });
     await duplicationCheckProcessor.warnForFoldImportDuplicationRisk();
+    toolFiles = await duplicationCheckProcessor.dropImportsDuplicatingSourceRules(toolFiles);
   } catch (error) {
     logger.warn(`Skipped the ${tool} import duplication check: ${formatError(error)}`);
   }

@@ -810,25 +810,135 @@ Rules for TypeScript files.`;
       expect(warnings).toEqual([
         expect.stringContaining("plain.md sets claudecode.name"),
         expect.stringContaining("shared-style.md sets claudecode.channel: output-style"),
-        expect.stringContaining("shared-loop.md sets claudecode.channel: loop"),
         expect.stringContaining("plain.md sets claudecode.keep-coding-instructions"),
+        expect.stringContaining("shared-loop.md sets claudecode.channel: loop"),
       ]);
     });
 
-    it("warns when the loop rules exceed the loop.md size limit", () => {
-      const warnings = ClaudecodeRule.getRuleOptionWarnings([
-        makeRule({
+    it("warns when the generated loop.md exceeds the size limit, naming its real path", async () => {
+      const loopRule = (global: boolean) =>
+        ClaudecodeRule.fromRulesyncRule({
+          outputRoot: testDir,
+          global,
+          rulesyncRule: makeRule({
+            relativeFilePath: "a.md",
+            frontmatter: { targets: ["claudecode"], claudecode: { channel: "loop" } },
+            body: "a".repeat(25_001),
+          }),
+        });
+      expect(
+        await ClaudecodeRule.getGenerationWarnings({
+          toolRules: [loopRule(false)],
+          outputRoot: testDir,
+          global: false,
+        }),
+      ).toEqual([expect.stringMatching(/^\.claude\/loop\.md is 25001 bytes/)]);
+      expect(
+        await ClaudecodeRule.getGenerationWarnings({
+          toolRules: [loopRule(true)],
+          outputRoot: testDir,
+          global: true,
+        }),
+      ).toEqual([expect.stringMatching(/^~\/\.claude\/loop\.md is 25001 bytes/)]);
+    });
+
+    it("does not warn for a loop.md within the size limit", async () => {
+      const rule = ClaudecodeRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRule({
           relativeFilePath: "a.md",
           frontmatter: { targets: ["claudecode"], claudecode: { channel: "loop" } },
-          body: "a".repeat(15_000),
+          body: "a".repeat(25_000),
         }),
-        makeRule({
-          relativeFilePath: "b.md",
+      });
+      expect(
+        await ClaudecodeRule.getGenerationWarnings({
+          toolRules: [rule],
+          outputRoot: testDir,
+          global: false,
+        }),
+      ).toEqual([]);
+    });
+
+    it("composes a loop rule whose body starts with a horizontal rule", () => {
+      const rule = ClaudecodeRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRule({
+          relativeFilePath: "a.md",
           frontmatter: { targets: ["claudecode"], claudecode: { channel: "loop" } },
-          body: "b".repeat(15_000),
+          body: "---\nAfter a rule.",
         }),
-      ]);
-      expect(warnings).toEqual([expect.stringContaining("truncates loop.md beyond 25000 bytes")]);
+      });
+      expect(rule.composesAsPlainMarkdown()).toBe(true);
+    });
+
+    it("skips importing loop.md when source loop rules exist under other names", async () => {
+      await writeFileContent(join(testDir, ".claude", "loop.md"), "Check CI.\n");
+      const toolRule = await ClaudecodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: ".claude",
+        relativeFilePath: "loop.md",
+      });
+      const loopCi = makeRule({
+        relativeFilePath: "loop-ci.md",
+        frontmatter: { targets: ["claudecode"], claudecode: { channel: "loop" } },
+        body: "Check CI.",
+      });
+      expect(
+        ClaudecodeRule.getImportSkipReasonForSourceRules({ toolRule, sourceRules: [loopCi] }),
+      ).toMatch(/loop-ci\.md/);
+      const sameName = makeRule({
+        relativeFilePath: "loop.md",
+        frontmatter: { targets: ["claudecode"], claudecode: { channel: "loop" } },
+        body: "Check CI.",
+      });
+      expect(
+        ClaudecodeRule.getImportSkipReasonForSourceRules({ toolRule, sourceRules: [sameName] }),
+      ).toBeUndefined();
+      const otherTarget = makeRule({
+        relativeFilePath: "loop-x.md",
+        frontmatter: { targets: ["qwencode"], claudecode: { channel: "loop" } },
+        body: "Other.",
+      });
+      expect(
+        ClaudecodeRule.getImportSkipReasonForSourceRules({ toolRule, sourceRules: [otherTarget] }),
+      ).toBeUndefined();
+    });
+
+    it("coerces imported output-style values leniently and drops force-for-plugin", async () => {
+      await writeFileContent(
+        join(testDir, ".claude", "output-styles", "odd.md"),
+        '---\nname: 42\ndescription: [a]\nkeep-coding-instructions: "TRUE"\nforce-for-plugin: true\n---\nBody\n',
+      );
+      const rule = await ClaudecodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".claude", "output-styles"),
+        relativeFilePath: "odd.md",
+      });
+      expect(rule.getImportSkipReason()).toBeUndefined();
+      const frontmatter = rule.toRulesyncRule().getFrontmatter();
+      expect(frontmatter.description).toBeUndefined();
+      expect(frontmatter.claudecode).toEqual({
+        channel: "output-style",
+        name: "42",
+        "keep-coding-instructions": true,
+      });
+      expect(rule.getFileContent()).not.toContain("force-for-plugin");
+    });
+
+    it("ignores a keep-coding-instructions value that is not true or false on import", async () => {
+      await writeFileContent(
+        join(testDir, ".claude", "output-styles", "odd.md"),
+        "---\nkeep-coding-instructions: maybe\n---\nBody\n",
+      );
+      const rule = await ClaudecodeRule.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".claude", "output-styles"),
+        relativeFilePath: "odd.md",
+      });
+      expect(rule.toRulesyncRule().getFrontmatter().claudecode).toEqual({
+        channel: "output-style",
+      });
     });
   });
 });

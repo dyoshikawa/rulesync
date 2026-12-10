@@ -969,12 +969,30 @@ Start with actionable findings, ordered by severity.
 
     await runImport({ target: "claudecode", features: "rules" });
 
+    // loop.md was written from loop-ci.md and loop-issues.md, so importing it
+    // as loop.md would duplicate them: it is skipped, and generating again
+    // writes the same loop.md.
+    expect(await fileExists(join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "loop.md"))).toBe(
+      false,
+    );
+    await runGenerate({ target: "claudecode", features: "rules" });
+    const regeneratedLoop = await readFileContent(join(testDir, ".claude", "loop.md"));
+    expect(regeneratedLoop.trim()).toBe("Check the CI status first.\n\nThen triage new issues.");
+
+    // Without those source rules, loop.md imports as a loop rule of its own
+    // and generates back unchanged.
+    await removeFile(join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "loop-ci.md"));
+    await removeFile(join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "loop-issues.md"));
+    await runImport({ target: "claudecode", features: "rules" });
     const importedLoop = await readFileContent(
       join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "loop.md"),
     );
     expect(importedLoop).toContain("channel: loop");
     expect(importedLoop).toContain("Check the CI status first.");
     expect(importedLoop).toContain("Then triage new issues.");
+    await runGenerate({ target: "claudecode", features: "rules" });
+    const roundTrippedLoop = await readFileContent(join(testDir, ".claude", "loop.md"));
+    expect(roundTrippedLoop.trim()).toBe("Check the CI status first.\n\nThen triage new issues.");
 
     const importedStyle = await readFileContent(
       join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "reviewer.md"),
@@ -983,6 +1001,48 @@ Start with actionable findings, ordered by severity.
     expect(importedStyle).toContain("name: Reviewer");
     expect(importedStyle).toContain("keep-coding-instructions: true");
     expect(importedStyle).toContain("Start with actionable findings, ordered by severity.");
+  });
+
+  it("should concatenate claudecode loop rules whose body starts with a horizontal rule", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["claudecode"]
+---
+
+# Root
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "loop-a.md"),
+      `---
+targets: ["claudecode"]
+claudecode:
+  channel: loop
+---
+First step.
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "loop-b.md"),
+      `---
+targets: ["claudecode"]
+claudecode:
+  channel: loop
+---
+---
+
+Second step.
+`,
+    );
+
+    await runGenerate({ target: "claudecode", features: "rules" });
+
+    const loopContent = await readFileContent(join(testDir, ".claude", "loop.md"));
+    expect(loopContent.trim()).toBe("First step.\n\n---\n\nSecond step.");
   });
 
   it("should nest a rule under the directory derived from its globs when deriveSubprojectPathFromGlobs is on", async () => {

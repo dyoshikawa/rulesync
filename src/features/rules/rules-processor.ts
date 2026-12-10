@@ -93,7 +93,7 @@ const decideRuleComposition = ({
   // (Amp gates non-root files on a leading `globs:` block); concatenating
   // such a fragment would bury its block mid-body where the tool no longer
   // reads it, so those groups fall through to preserve-or-reject instead.
-  const allFragmentsArePlain = contents.every((content) => !/^---\r?\n/.test(content));
+  const allFragmentsArePlain = group.every(({ toolRule }) => toolRule.composesAsPlainMarkdown());
   // A root file that an adapter always writes with the same fixed
   // frontmatter (Antigravity's plugin `rules/AGENTS.md`) composes too: the
   // block is kept once at the top and only the bodies are concatenated.
@@ -1827,6 +1827,35 @@ As this project's AI coding tool, you must follow the additional conventions bel
         `Importing ${this.toolTarget}'s ${fileNames} files outside the root file will re-add content already written from ${formatRulePaths(duplicated.map(({ rulesyncRule }) => rulesyncRule))}: each such file is imported as its own rule under a name derived from its path, so the imported copy and the original rule resolve to the same file and are concatenated the next time you run \`rulesync generate --targets ${this.toolTarget}\`. Remove one of the two copies before generating again.`,
       );
     }
+  }
+
+  /**
+   * Drop the imported tool rules whose import would duplicate existing
+   * rulesync rules (see `getImportSkipReasonForSourceRules`), with a warning
+   * for each. Reads the merged input roots the way generate does.
+   */
+  async dropImportsDuplicatingSourceRules(toolFiles: ToolFile[]): Promise<ToolFile[]> {
+    const factory = this.getFactory(this.toolTarget);
+    if (!factory.class.getImportSkipReasonForSourceRules) {
+      return toolFiles;
+    }
+    const sourceRules = await this.loadMergedRulesyncRules();
+    return toolFiles.filter((toolFile) => {
+      if (!(toolFile instanceof ToolRule)) {
+        return true;
+      }
+      const reason = factory.class.getImportSkipReasonForSourceRules?.({
+        toolRule: toolFile,
+        sourceRules,
+      });
+      if (reason === undefined) {
+        return true;
+      }
+      this.logger.warn(
+        `Skipping ${stripControlCharacters(toPosixPath(join(toolFile.getRelativeDirPath(), toolFile.getRelativeFilePath())))} on import: ${reason}`,
+      );
+      return false;
+    });
   }
 
   private toToolRuleForImportCheck({
