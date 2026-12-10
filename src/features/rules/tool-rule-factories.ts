@@ -244,6 +244,16 @@ export type ToolRuleFactory = {
      */
     getRuleOptionWarnings?(rules: RulesyncRule[]): string[];
     /**
+     * Why an imported tool rule must be skipped given the rulesync rules that
+     * already exist, or `undefined` to import it: for a file generate writes
+     * from source rules under other names, whose import would duplicate their
+     * content. See {@link ClaudecodeRule.getImportSkipReasonForSourceRules}.
+     */
+    getImportSkipReasonForSourceRules?(params: {
+      toolRule: ToolRule;
+      sourceRules: RulesyncRule[];
+    }): string | undefined;
+    /**
      * Warnings about the generated tool rules that only this tool needs, printed
      * after the shared generate warnings and before the instruction budget
      * check. See {@link WarpRule.getGenerationWarnings}.
@@ -511,6 +521,10 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         ruleDiscoveryMode: "auto",
         localRootMode: "separate-local-file",
         localRootFileName: "CLAUDE.local.md",
+        // Several `claudecode.channel: loop` rules all resolve to the one
+        // `.claude/loop.md`, so they concatenate in source order. No other
+        // two claudecode rules share an output path.
+        collisionPolicy: "compose",
       },
     },
   ],

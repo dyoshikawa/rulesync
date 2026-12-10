@@ -7658,3 +7658,112 @@ describe("RulesProcessor with preserveUnmanagedContent", () => {
     expect(await fileExists(join(testDir, "AGENTS.md"))).toBe(false);
   });
 });
+
+describe("RulesProcessor.dropImportsDuplicatingSourceRules", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.clearAllMocks();
+    vi.restoreAllMocks();
+  });
+
+  const writeRule = (fileName: string, frontmatter: string) =>
+    writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, fileName),
+      `---\n${frontmatter}\n---\nBody of ${fileName}\n`,
+    );
+
+  const loadClaudecodeLoop = async () => {
+    await writeFileContent(join(testDir, ".claude", "loop.md"), "Check CI.\n");
+    return ClaudecodeRule.fromFile({
+      outputRoot: testDir,
+      relativeDirPath: ".claude",
+      relativeFilePath: "loop.md",
+    });
+  };
+
+  const warnings = () => vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+
+  it("drops loop.md with a warning when source loop rules exist under other names", async () => {
+    await writeRule("loop-ci.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const loop = await loadClaudecodeLoop();
+    await writeFileContent(join(testDir, "CLAUDE.md"), "# Root\n");
+    const other = await ClaudecodeRule.fromFile({
+      outputRoot: testDir,
+      relativeDirPath: ".",
+      relativeFilePath: "CLAUDE.md",
+    });
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+    const kept = await processor.dropImportsDuplicatingSourceRules([loop, other]);
+
+    expect(kept).toEqual([other]);
+    const warning = warnings().find((message) => message.includes("Skipping .claude/loop.md"));
+    expect(warning).toContain("on import:");
+    expect(warning).toContain("loop-ci.md");
+  });
+
+  it("keeps loop.md when no other source loop rule exists", async () => {
+    await writeRule("loop.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const loop = await loadClaudecodeLoop();
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+
+    expect(await processor.dropImportsDuplicatingSourceRules([loop])).toEqual([loop]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("counts a LOOP.md source rule as another rule file", async () => {
+    await writeRule("LOOP.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const loop = await loadClaudecodeLoop();
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+
+    expect(await processor.dropImportsDuplicatingSourceRules([loop])).toEqual([]);
+  });
+
+  it("ignores source loop rules the include option leaves out", async () => {
+    await writeRule("overview.md", 'root: true\ntargets: ["claudecode"]');
+    await writeRule("loop-ci.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const loop = await loadClaudecodeLoop();
+
+    const processor = new RulesProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "claudecode",
+      featureOptions: { include: ["overview"] },
+    });
+
+    expect(await processor.dropImportsDuplicatingSourceRules([loop])).toEqual([loop]);
+  });
+
+  it("passes non-rule tool files through", async () => {
+    await writeRule("loop-ci.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const notARule = { getRelativeFilePath: () => "settings.json" };
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+    const files = [notARule] as unknown as Parameters<
+      typeof processor.dropImportsDuplicatingSourceRules
+    >[0];
+
+    expect(await processor.dropImportsDuplicatingSourceRules(files)).toEqual(files);
+  });
+
+  it("is a no-op for a target without the hook", async () => {
+    const files = [{ getRelativeFilePath: () => "AGENTS.md" }] as unknown as Parameters<
+      RulesProcessor["dropImportsDuplicatingSourceRules"]
+    >[0];
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+
+    // The very same array: returned before any source rule is read.
+    expect(await processor.dropImportsDuplicatingSourceRules(files)).toBe(files);
+  });
+});

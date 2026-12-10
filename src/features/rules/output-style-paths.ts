@@ -7,8 +7,8 @@ import type { RulesyncRule } from "./rulesync-rule.js";
 
 /**
  * Shared helpers for tool rule adapters that write opted-in rules as custom
- * output styles (`<tool dir>/output-styles/<name>.md`), e.g. Qoder, Factory
- * Droid and Qwen Code. The tools read only the direct `.md` children of their
+ * output styles (`<tool dir>/output-styles/<name>.md`), e.g. Claude Code,
+ * Qoder, Factory Droid and Qwen Code. The tools read only the direct `.md` children of their
  * output-styles directory, with optional `name` / `description` frontmatter.
  */
 
@@ -65,6 +65,16 @@ export function resolveTopLevelOutputStyleStem({
 }
 
 /**
+ * An imported frontmatter value quoted for a warning: serialized as JSON,
+ * stripped of control characters and capped at 80 characters, so a value
+ * from a hand-written file cannot forge a warning line of its own.
+ */
+export function quoteFrontmatterValueForWarning(value: unknown): string {
+  const shown = Array.from(stripControlCharacters(JSON.stringify(value) ?? String(value)));
+  return shown.length > 80 ? `${shown.slice(0, 80).join("")}…` : shown.join("");
+}
+
+/**
  * The output style's frontmatter: only the `name` and `description` that are set.
  */
 export function buildOutputStyleFrontmatter({
@@ -81,7 +91,7 @@ export function buildOutputStyleFrontmatter({
 }
 
 /**
- * Warnings about `factorydroid` / `qoder` / `qwencode` frontmatter that does not do what it
+ * Warnings about `claudecode` / `factorydroid` / `qoder` / `qwencode` frontmatter that does not do what it
  * looks like it does: an `output-style` rule that also targets other tools
  * reaches them as an ordinary rule (so presentation instructions end up in
  * their project rules), and `<tool>.name` is read only with
@@ -93,11 +103,12 @@ export function getOutputStyleRuleOptionWarnings({
   sectionKey,
   toolTarget = sectionKey,
   outputStyleTargets = [toolTarget],
+  checkKeepCodingInstructions = false,
   isTargetedByRulesyncRule,
 }: {
   rules: RulesyncRule[];
   /** The frontmatter section holding `channel` / `name`. */
-  sectionKey: "factorydroid" | "qoder" | "qwencode";
+  sectionKey: "claudecode" | "factorydroid" | "qoder" | "qwencode";
   /** The target being generated (defaults to `sectionKey`). */
   toolTarget?: ToolTarget;
   /**
@@ -105,6 +116,12 @@ export function getOutputStyleRuleOptionWarnings({
    * `toolTarget` alone); targeting any other tool triggers the warning.
    */
   outputStyleTargets?: readonly ToolTarget[];
+  /**
+   * Also flag `<section>.keep-coding-instructions`, which, like
+   * `<section>.name`, is read only with `channel: output-style` (for the
+   * tools whose output styles have that field).
+   */
+  checkKeepCodingInstructions?: boolean;
   isTargetedByRulesyncRule: (rule: RulesyncRule) => boolean;
 }): string[] {
   const toolLabel = TOOL_DISPLAY.find((entry) => entry.key === toolTarget)?.label ?? toolTarget;
@@ -130,5 +147,41 @@ export function getOutputStyleRuleOptionWarnings({
       );
     }
   }
+  if (checkKeepCodingInstructions) {
+    warnings.push(
+      ...getKeepCodingInstructionsWarnings({ rules, sectionKey, isTargetedByRulesyncRule }),
+    );
+  }
   return warnings;
+}
+
+/**
+ * Warnings about `<section>.keep-coding-instructions` set without
+ * `channel: output-style`, where it is ignored.
+ */
+function getKeepCodingInstructionsWarnings({
+  rules,
+  sectionKey,
+  isTargetedByRulesyncRule,
+}: {
+  rules: RulesyncRule[];
+  sectionKey: "claudecode" | "factorydroid" | "qoder" | "qwencode";
+  isTargetedByRulesyncRule: (rule: RulesyncRule) => boolean;
+}): string[] {
+  return rules
+    .filter((rule) => {
+      const frontmatter = rule.getFrontmatter();
+      const section = frontmatter[sectionKey];
+      return (
+        !frontmatter.root &&
+        section !== undefined &&
+        section.channel !== "output-style" &&
+        section["keep-coding-instructions"] !== undefined &&
+        isTargetedByRulesyncRule(rule)
+      );
+    })
+    .map(
+      (rule) =>
+        `${stripControlCharacters(rule.getRelativeFilePath())} sets ${sectionKey}.keep-coding-instructions, which is read only with ${sectionKey}.channel: output-style; ignoring it.`,
+    );
 }
