@@ -1,0 +1,154 @@
+# cspell:words winget wingetcreate pkgs cnotmatch notmatch prtitle datetimeoffset
+name: Publish WinGet
+
+on:
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: "Public stable release tag (e.g., v46.0.0)"
+        required: true
+        type: string
+    secrets:
+      WINGET_CREATE_GITHUB_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Public stable release tag to submit or retry (e.g., v46.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winget-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    name: Submit manifest update
+    if: >-
+      github.repository == 'dyoshikawa/rulesync' &&
+      (github.event_name != 'release' || github.event.release.prerelease == false)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      PACKAGE_ID: dyoshikawa.Rulesync
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Check release and existing submissions
+        id: release
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw "Expected a stable release tag, received: $env:RELEASE_TAG"
+          }
+          $version = $env:RELEASE_TAG.Substring(1)
+          $releaseJson = gh api "repos/dyoshikawa/rulesync/releases/tags/$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw "Could not retrieve release" }
+          $release = $releaseJson | ConvertFrom-Json
+          if ($release.draft -or $release.prerelease) { throw "Release must be public and stable" }
+          $asset = @($release.assets | Where-Object name -eq "rulesync-windows-x64.exe")
+          if ($asset.Count -ne 1) { throw "Release must contain the Windows x64 binary" }
+          if ($asset[0].digest -notmatch '^sha256:[0-9a-fA-F]{64}$') { throw "Missing release asset SHA256" }
+
+          $versionsJson = gh api "repos/microsoft/winget-pkgs/contents/manifests/d/dyoshikawa/Rulesync"
+          if ($LASTEXITCODE -ne 0) { throw "Could not list accepted WinGet versions" }
+          $versions = $versionsJson | ConvertFrom-Json
+          $skip = $versions.name -contains $version
+          $existingPr = $null
+          if (-not $skip) {
+            $prsJson = gh api -X GET search/issues -f "q=repo:microsoft/winget-pkgs is:pr is:open Rulesync" -f "per_page=100"
+            if ($LASTEXITCODE -ne 0) { throw "Could not check existing WinGet pull requests" }
+            $prs = $prsJson | ConvertFrom-Json
+            if ($prs.incomplete_results -or $prs.total_count -gt 100) { throw "WinGet pull request search is incomplete" }
+            foreach ($pr in $prs.items) {
+              $files = gh api --paginate "repos/microsoft/winget-pkgs/pulls/$($pr.number)/files" --jq '.[].filename'
+              if ($LASTEXITCODE -ne 0) { throw "Could not inspect WinGet pull request $($pr.number)" }
+              if (@($files | Where-Object { $_.StartsWith("manifests/d/dyoshikawa/Rulesync/$version/") }).Count -gt 0) {
+                $existingPr = $pr.html_url
+                $skip = $true
+                break
+              }
+            }
+          }
+          if ($skip) {
+            "WinGet $version is already accepted or has an open PR: $existingPr" >> $env:GITHUB_STEP_SUMMARY
+          }
+          "skip=$($skip.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "url=$($asset[0].browser_download_url)" >> $env:GITHUB_OUTPUT
+          "sha256=$($asset[0].digest.Substring(7))" >> $env:GITHUB_OUTPUT
+          "date=$(([datetimeoffset]$release.published_at).UtcDateTime.ToString('yyyy-MM-dd'))" >> $env:GITHUB_OUTPUT
+
+      - name: Check submission credentials
+        if: steps.release.outputs.skip == 'false'
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINGET_CREATE_GITHUB_TOKEN)) {
+            throw "Configure the WINGET_CREATE_GITHUB_TOKEN repository secret with a classic PAT having public_repo scope"
+          }
+
+      - name: Setup .NET
+        if: steps.release.outputs.skip == 'false'
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Download WinGet manifest creator
+        if: steps.release.outputs.skip == 'false'
+        run: |
+          Invoke-WebRequest "https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe" -OutFile wingetcreate.exe
+          $expectedHash = "63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413"
+          if ((Get-FileHash wingetcreate.exe -Algorithm SHA256).Hash -ne $expectedHash) {
+            throw "WinGet manifest creator checksum mismatch"
+          }
+          ./wingetcreate.exe info
+          if ($LASTEXITCODE -ne 0) { throw "WinGet manifest creator could not start" }
+
+      - name: Generate and validate updated manifests
+        if: steps.release.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          INSTALLER_URL: ${{ steps.release.outputs.url }}
+          EXPECTED_SHA256: ${{ steps.release.outputs.sha256 }}
+          RELEASE_DATE: ${{ steps.release.outputs.date }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+        run: |
+          # WinGetCreate downloads the binary, calculates its hash, and validates the manifest set.
+          ./wingetcreate.exe update $env:PACKAGE_ID --version $env:VERSION --urls "$env:INSTALLER_URL|x64" --release-date $env:RELEASE_DATE --release-notes-url "https://github.com/dyoshikawa/rulesync/releases/tag/$env:RELEASE_TAG" --out manifests
+          if ($LASTEXITCODE -ne 0) { throw "Manifest generation or validation failed" }
+          $manifestPath = "manifests/manifests/d/dyoshikawa/Rulesync/$env:VERSION"
+          $installer = Get-Content -LiteralPath "$manifestPath/$env:PACKAGE_ID.installer.yaml" -Raw
+          $hashMatch = [regex]::Match($installer, '(?m)^\s*InstallerSha256:\s*([0-9a-fA-F]{64})\s*$')
+          if (-not $hashMatch.Success -or $hashMatch.Groups[1].Value -ne $env:EXPECTED_SHA256) {
+            throw "Generated manifest checksum differs from the published release asset"
+          }
+          $locale = Get-Content -LiteralPath "$manifestPath/$env:PACKAGE_ID.locale.en-US.yaml" -Raw
+          if ($locale -notmatch '(?m)^PrivacyUrl:\s+https://') { throw "Generated manifest is missing the privacy policy URL" }
+
+      - name: Upload manifests for inspection
+        if: steps.release.outputs.skip == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-${{ steps.release.outputs.version }}
+          path: manifests/
+          if-no-files-found: error
+
+      - name: Submit WinGet pull request
+        if: steps.release.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_CREATE_GITHUB_TOKEN }}
+        run: |
+          ./wingetcreate.exe submit "manifests/manifests/d/dyoshikawa/Rulesync/$env:VERSION" --no-open --prtitle "Update: $env:PACKAGE_ID to $env:VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "WinGet pull request submission failed" }
+          "Submitted $env:PACKAGE_ID $env:VERSION for WinGet review." >> $env:GITHUB_STEP_SUMMARY
