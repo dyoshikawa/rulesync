@@ -6,6 +6,7 @@ import { z } from "zod/mini";
 import { CODEXCLI_AGENTS_DIR_PATH } from "../../constants/codexcli-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
@@ -58,9 +59,7 @@ export class CodexCliSubagent extends ToolSubagent {
         CodexCliSubagentTomlSchema.parse(parsed);
       } catch (error) {
         throw new Error(
-          `Invalid TOML in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          `Invalid TOML in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(error)}`,
           { cause: error },
         );
       }
@@ -89,9 +88,7 @@ export class CodexCliSubagent extends ToolSubagent {
       parsed = CodexCliSubagentTomlSchema.parse(smolToml.parse(this.body));
     } catch (error) {
       throw new Error(
-        `Failed to parse TOML in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        `Failed to parse TOML in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
         { cause: error },
       );
     }
