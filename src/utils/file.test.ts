@@ -1677,6 +1677,22 @@ describe("file utilities", () => {
         await ensureDir(join(testDir, "nested", "subdir"));
       });
 
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should reject an unreadable directory when suppressErrors is off",
+        async () => {
+          const locked = join(testDir, "locked");
+          await ensureDir(locked);
+          await chmod(locked, 0o000);
+          try {
+            await expect(
+              findFilesByGlobs("**/*.md", { cwd: locked, type: "file" }),
+            ).rejects.toMatchObject({ code: "EACCES" });
+          } finally {
+            await chmod(locked, 0o755);
+          }
+        },
+      );
+
       describe("type filtering", () => {
         it("should find only files when type is 'file'", async () => {
           const results = await findFilesByGlobs(join(testDir, "**/*"), { type: "file" });

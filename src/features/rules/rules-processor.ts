@@ -1,4 +1,4 @@
-import { basename, dirname, join, posix, relative, sep } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 
 import { encode } from "@toon-format/toon";
 import { z } from "zod/mini";
@@ -310,6 +310,37 @@ const extractFencedRule = (rulesyncRule: RulesyncRule): RulesyncRule => {
 
 const isRootRule = (rule: RulesyncRule): boolean =>
   Boolean(rule.getFrontmatter().root || rule.getFrontmatter().localRoot);
+
+/**
+ * The directory holding the `.git` entry that marks another git repository
+ * above a nested-rule candidate, or `undefined` when there is none below the
+ * project root. A workspace may hold separate clones (a `.git` directory) or
+ * worktrees and submodules (a `.git` file); their instruction files are not
+ * subprojects of the project being imported. The project root itself is exempt
+ * because it normally holds the repository's own `.git`.
+ */
+async function findNestedGitRepository({
+  directory,
+  rootDir,
+  cache,
+}: {
+  directory: string;
+  rootDir: string;
+  cache: Map<string, string | undefined>;
+}): Promise<string | undefined> {
+  if (cache.has(directory)) {
+    return cache.get(directory);
+  }
+  const parent = dirname(directory);
+  const repository =
+    directory !== rootDir && parent !== directory
+      ? (await fileExists(join(directory, ".git")))
+        ? directory
+        : await findNestedGitRepository({ directory: parent, rootDir, cache })
+      : undefined;
+  cache.set(directory, repository);
+  return repository;
+}
 
 export class RulesProcessor extends FeatureProcessor {
   private readonly toolTarget: RulesProcessorToolTarget;
@@ -2280,13 +2311,40 @@ As this project's AI coding tool, you must follow the additional conventions bel
     // the whole project tree, so a symlink committed to a repository could
     // otherwise pull a file from outside the project (a key, a dotfile) into
     // version-controlled `.rulesync/rules/`. Not following them also keeps a
-    // pair of directory symlinks from exploding the traversal.
+    // pair of directory symlinks from exploding the traversal. A directory the
+    // user cannot read, such as a Docker volume owned by root, is skipped:
+    // it holds nothing to import, and failing on it would drop every rule.
     const matchedPaths = await findFilesByGlobs(patterns.include, {
       cwd: this.outputRoot,
       type: "file",
       followSymbolicLinks: false,
       ignore: patterns.ignore,
+      suppressErrors: true,
     });
+
+    // A `.git` boundary stops the walk: a workspace folder can hold other
+    // clones, worktrees or submodules, whose instruction files are not this
+    // project's subprojects. The nearest boundary is checked first and cached,
+    // since many matches share the same ancestor directories.
+    const rootDir = resolve(this.outputRoot);
+    const repositoryCache = new Map<string, string | undefined>();
+    const skippedRepositories = new Set<string>();
+    const outsideOtherRepositories: string[] = [];
+    for (const filePath of matchedPaths) {
+      const repository = await findNestedGitRepository({
+        directory: dirname(resolve(filePath)),
+        rootDir,
+        cache: repositoryCache,
+      });
+      if (repository === undefined) {
+        outsideOtherRepositories.push(filePath);
+      } else if (!skippedRepositories.has(repository)) {
+        skippedRepositories.add(repository);
+        this.logger.info(
+          `Skipping rules in ${stripControlCharacters(toPosixPath(relative(rootDir, repository)))} on import: the directory holds its own .git.`,
+        );
+      }
+    }
 
     // The project's own statement of what is not its source. Without it a
     // vendored dependency's rule file — third-party content the user
@@ -2295,8 +2353,9 @@ As this project's AI coding tool, you must follow the additional conventions bel
     // one file would then load it unconditionally.
     const filePaths = filterOutPathsInGitIgnoredDirectories({
       rootDir: this.outputRoot,
-      filePaths: matchedPaths,
+      filePaths: outsideOtherRepositories,
       ownedDirPath: patterns.ownedDirPath,
+      suppressErrors: true,
     });
 
     return await this.buildImportRules({ factory, filePaths: filePaths });
