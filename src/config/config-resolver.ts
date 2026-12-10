@@ -18,6 +18,7 @@ import {
   validateOutputRoot,
 } from "../utils/file.js";
 import { droppedPollutionKeysError, parseJsoncReportingDroppedKeys } from "../utils/jsonc.js";
+import { assertKiroHomeOutsideInputRoots } from "../utils/kiro.js";
 import { fallbackLogger, type Logger, warnWithFallback } from "../utils/logger.js";
 import {
   assertInputRootFieldsExclusive,
@@ -738,6 +739,12 @@ export class ConfigResolver {
             },
     };
     const config = new Config(configParams);
+    if (
+      config.getGlobal() &&
+      [...config.getTargets(), ...config.getConfigFileTargets()].includes("kiro-cli")
+    ) {
+      assertKiroHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
+    }
     return config;
   }
 }

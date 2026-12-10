@@ -1627,16 +1627,14 @@ async function generateIgnoreCore(params: {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
       try {
         const processor = new IgnoreProcessor({
-          // Pass `outputRoot` verbatim. The legacy
+          // Pass `outputRoot` as the other processors receive it. The legacy
           // `outputRoot === process.cwd() ? "." : outputRoot` heuristic was a
           // leftover from before `outputRoots` was always resolved to absolute
           // paths in `ConfigResolver`; with that change it is now consistent
           // to pass the same `outputRoot` value the other processors receive.
-          // No `resolveToolOutputRoot` either: the tools with a home override
-          // (hermesagent, kimi-code, deepagents, omp — see `TOOL_HOME_ENV_VARS`)
-          // are not global ignore targets, so there is nothing to redirect.
-          // Route through it if that ever changes.
-          outputRoot,
+          // `resolveToolOutputRoot` redirects a global ignore target with a home
+          // override — today only `kiro-cli` through `KIRO_HOME`.
+          outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
           inputRoots: config.getInputRoots(),
           toolTarget,
           global,

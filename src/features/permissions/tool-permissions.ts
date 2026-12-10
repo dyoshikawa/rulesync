@@ -74,11 +74,13 @@ export abstract class ToolPermissions extends ToolFile {
 
   protected toRulesyncPermissionsDefault({
     fileContent,
+    outputRoot = this.outputRoot,
   }: {
     fileContent: string;
+    outputRoot?: string;
   }): RulesyncPermissions {
     return RulesyncPermissions.fromImportedFileContent({
-      outputRoot: this.outputRoot,
+      outputRoot,
       fileContent,
       sourcePath: this.getRelativePathFromCwd(),
     });

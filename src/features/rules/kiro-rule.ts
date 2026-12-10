@@ -9,6 +9,7 @@ import { ValidationResult } from "../../types/ai-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import { getKiroRelativeDirPath } from "../../utils/kiro.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -137,7 +138,13 @@ export class KiroRule extends ToolRule {
       global?: boolean;
     } = {},
   ): KiroRuleSettablePaths {
-    const steeringDirPath = join(KIRO_DIR, KIRO_STEERING_DIR_NAME);
+    // `KIRO_HOME` relocates the Kiro CLI's global directory, which then is the
+    // output root itself (see `getKiroRelativeDirPath`).
+    const steeringDirPath = getKiroRelativeDirPath({
+      toolTarget: this.toolTarget,
+      global: options.global,
+      relativeDirPath: join(KIRO_DIR, KIRO_STEERING_DIR_NAME),
+    });
 
     // In global scope Kiro does not read `~/AGENTS.md`, so the root rule is
     // written alongside the non-root steering files as
@@ -180,7 +187,7 @@ export class KiroRule extends ToolRule {
       overrideDirPath !== "." &&
       relativeFilePath === KIRO_NESTED_STEERING_FILE_NAME
     ) {
-      return new KiroRule({
+      return new this({
         outputRoot,
         relativeDirPath: overrideDirPath,
         relativeFilePath,
@@ -196,13 +203,16 @@ export class KiroRule extends ToolRule {
       paths.nonRoot?.relativeDirPath ?? join(KIRO_DIR, KIRO_STEERING_DIR_NAME);
     const fileContent = await readFileContent(join(outputRoot, relativeDirPath, relativeFilePath));
 
-    return new KiroRule({
+    return new this({
       outputRoot,
       relativeDirPath,
       relativeFilePath: relativeFilePath,
       fileContent,
       validate,
       root: isRoot,
+      // Read by `getSubprojectPath`: a global steering file named `AGENTS.md`
+      // is never a nested one, even when `KIRO_HOME` drops the `.kiro` prefix.
+      global,
     });
   }
 
@@ -224,7 +234,7 @@ export class KiroRule extends ToolRule {
     // The root overview index stays plain (Kiro always-loads a frontmatter-less
     // steering file). Only non-root steering files carry inclusion frontmatter.
     if (params.root) {
-      return new KiroRule(params);
+      return new this(params);
     }
 
     const frontmatter = rulesyncRule.getFrontmatter();
@@ -239,7 +249,7 @@ export class KiroRule extends ToolRule {
     // @see https://kiro.dev/docs/steering/
     const subprojectPath = frontmatter.agentsmd?.subprojectPath;
     if (!global && subprojectPath) {
-      return new KiroRule({
+      return new this({
         ...params,
         relativeDirPath: join(subprojectPath),
         relativeFilePath: KIRO_NESTED_STEERING_FILE_NAME,
@@ -252,10 +262,10 @@ export class KiroRule extends ToolRule {
     });
 
     if (!inclusion) {
-      return new KiroRule(params);
+      return new this(params);
     }
 
-    return new KiroRule({
+    return new this({
       ...params,
       fileContent: stringifyFrontmatter(rulesyncRule.getBody(), inclusion),
     });
@@ -263,10 +273,16 @@ export class KiroRule extends ToolRule {
 
   /**
    * The subproject directory a nested `AGENTS.md` scopes, or `undefined` for the
-   * root rule and for the `.kiro/steering/` files.
+   * root rule, for the `.kiro/steering/` files, and in global scope, where
+   * nesting does not apply (under `KIRO_HOME` the steering directory is plain
+   * `steering/`, so the leading-dot check below would not catch it).
    */
   private getSubprojectPath(): string | undefined {
-    if (this.isRoot() || this.getRelativeFilePath() !== KIRO_NESTED_STEERING_FILE_NAME) {
+    if (
+      this.global ||
+      this.isRoot() ||
+      this.getRelativeFilePath() !== KIRO_NESTED_STEERING_FILE_NAME
+    ) {
       return undefined;
     }
     const relativeDirPath = toPosixPath(this.getRelativeDirPath());
@@ -372,7 +388,7 @@ export class KiroRule extends ToolRule {
     relativeDirPath,
     relativeFilePath,
   }: ToolRuleForDeletionParams): KiroRule {
-    return new KiroRule({
+    return new this({
       outputRoot,
       relativeDirPath,
       relativeFilePath,

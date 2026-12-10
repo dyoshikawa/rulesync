@@ -40,7 +40,7 @@ import { HermesagentPermissions } from "./hermesagent-permissions.js";
 import { JuniePermissions } from "./junie-permissions.js";
 import { KiloPermissions } from "./kilo-permissions.js";
 import { KimiCodePermissions } from "./kimi-code-permissions.js";
-import { KiroScopedPermissions } from "./kiro-capability-permissions.js";
+import { KiroCliScopedPermissions, KiroScopedPermissions } from "./kiro-capability-permissions.js";
 import { KiroPermissions } from "./kiro-permissions.js";
 import { LettacodePermissions } from "./lettacode-permissions.js";
 import { MakiPermissions } from "./maki-permissions.js";
@@ -451,7 +451,9 @@ export const toolPermissionsFactories = new Map<
     // `~/.kiro/settings/permissions.yaml` (IDE 1.0 / CLI V3) in global scope.
     "kiro-cli",
     {
-      class: KiroScopedPermissions,
+      // `KiroCliScopedPermissions` only adds the `KIRO_HOME` relocation of the
+      // global file.
+      class: KiroCliScopedPermissions,
       meta: {
         supportsProject: true,
         supportsGlobal: true,

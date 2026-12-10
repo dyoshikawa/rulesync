@@ -29,6 +29,7 @@ import { GrokbuildIgnore } from "./grokbuild-ignore.js";
 import { HermesagentIgnore } from "./hermesagent-ignore.js";
 import { JunieIgnore } from "./junie-ignore.js";
 import { KiloIgnore } from "./kilo-ignore.js";
+import { KiroCliIgnore } from "./kiro-cli-ignore.js";
 import { KiroIgnore } from "./kiro-ignore.js";
 import { LettacodeIgnore } from "./lettacode-ignore.js";
 import { QoderIgnore } from "./qoder-ignore.js";
@@ -93,7 +94,7 @@ export const toolIgnoreFactories = new Map<IgnoreProcessorToolTarget, ToolIgnore
   ["junie", { class: JunieIgnore }],
   ["kilo", { class: KiloIgnore }],
   ["kiro", { class: KiroIgnore }],
-  ["kiro-cli", { class: KiroIgnore }],
+  ["kiro-cli", { class: KiroCliIgnore }],
   ["kiro-ide", { class: KiroIgnore }],
   // Letta Code reads `.letta/.lettaignore` from the project only.
   ["lettacode", { class: LettacodeIgnore }],
