@@ -58,6 +58,30 @@ describe("WorkbuddyRule", () => {
     expect(rule.getRelativeDirPath()).toBe(".workbuddy");
     expect(rule.getRelativeFilePath()).toBe("CODEBUDDY.md");
     expect(rule.getFileContent()).toContain("Use the project loader.");
+    expect(WorkbuddyRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(true);
+    expect(WorkbuddyAiRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(false);
+  });
+
+  it("should fold the English profile into ~/.workbuddy-ai/CODEBUDDY.md only", () => {
+    const rulesyncRule = new RulesyncRule({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath: "overview.md",
+      frontmatter: { root: true, targets: ["workbuddy-ai"] },
+      body: "English profile.",
+    });
+
+    const rule = WorkbuddyAiRule.fromRulesyncRule({
+      outputRoot: testDir,
+      rulesyncRule,
+      global: true,
+    });
+
+    expect(rule).toBeInstanceOf(WorkbuddyAiRule);
+    expect(rule.getRelativeDirPath()).toBe(".workbuddy-ai");
+    expect(rule.getRelativeFilePath()).toBe("CODEBUDDY.md");
+    expect(WorkbuddyAiRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(true);
+    expect(WorkbuddyRule.isTargetedByRulesyncRule(rulesyncRule)).toBe(false);
   });
 
   it("should read an existing global CODEBUDDY.md", async () => {
