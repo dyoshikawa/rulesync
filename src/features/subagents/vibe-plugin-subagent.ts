@@ -211,7 +211,11 @@ export class VibePluginSubagent extends ToolSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const frontmatter = rulesyncSubagent.getFrontmatter();
-    const rawSection: Record<string, unknown> = frontmatter.vibe ?? {};
+    const rawSection: Record<string, unknown> = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "vibe",
+      logger,
+    });
     const relativeFilePath = rulesyncSubagent.getRelativeFilePath().replace(/\.md$/, ".toml");
 
     const section = pickVibePluginAgentSection({ rawSection, relativeFilePath, logger });

@@ -188,9 +188,14 @@ export class CopilotcliSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const copilotCliSection = rulesyncFrontmatter.copilotcli ?? {};
+    const copilotCliSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "copilotcli",
+      logger,
+    });
 
     // Frontmatter precedence (per .claude/rules/feature-change-guidelines.md):
     //   tool-specific values override rulesync values.

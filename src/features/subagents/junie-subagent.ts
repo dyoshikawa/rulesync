@@ -215,12 +215,13 @@ export class JunieSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const junieSection = this.filterToolSpecificSection(rulesyncFrontmatter.junie ?? {}, [
-      "name",
-      "description",
-    ]);
+    const junieSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "junie", logger }),
+      ["name", "description"],
+    );
 
     const rawJunieFrontmatter = {
       name: rulesyncFrontmatter.name,

@@ -151,9 +151,14 @@ export class KimiCodeSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): KimiCodeSubagent {
     const frontmatter = rulesyncSubagent.getFrontmatter();
-    const toolSection = frontmatter["kimi-code"] ?? {};
+    const toolSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "kimi-code",
+      logger,
+    });
     const kimiCodeFrontmatter = KimiCodeSubagentFrontmatterSchema.parse({
       name: frontmatter.name,
       description: frontmatter.description,

@@ -166,7 +166,11 @@ export class AugmentcodeSubagent extends ToolSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const augmentcodeSection = rulesyncFrontmatter.augmentcode ?? {};
+    const augmentcodeSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "augmentcode",
+      logger,
+    });
 
     const augmentcodeFrontmatter = this.sanitizeFrontmatter({
       frontmatter: {

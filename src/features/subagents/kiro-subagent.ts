@@ -148,9 +148,14 @@ export class KiroSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const frontmatter = rulesyncSubagent.getFrontmatter();
-    const rawSection: Record<string, unknown> = frontmatter.kiro ?? {};
+    const rawSection: Record<string, unknown> = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "kiro",
+      logger,
+    });
     const kiroSection = this.filterToolSpecificSection(rawSection, [
       "name",
       "description",

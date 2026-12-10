@@ -254,8 +254,11 @@ export class CodewhaleSubagent extends ToolSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const frontmatter = rulesyncSubagent.getFrontmatter();
-    const rawSection: Record<string, unknown> =
-      (frontmatter.codewhale as Record<string, unknown> | undefined) ?? {};
+    const rawSection: Record<string, unknown> = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "codewhale",
+      logger,
+    });
     const relativeFilePath = rulesyncSubagent.getRelativeFilePath().replace(/\.md$/, ".toml");
 
     const sectionFields: Record<string, unknown> = {};
