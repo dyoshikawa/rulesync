@@ -64,14 +64,7 @@ const MATCHER_EVENTS: ReadonlySet<string> = new Set(CODEWHALE_MATCHER_HOOK_EVENT
  * Codewhale events with no canonical counterpart. Import files them under the
  * `codewhale.hooks` override block by their native name, and generation emits
  * them verbatim from that block so an import/generate round-trip keeps them.
- *
- * `pre_compact` (an observer event fired before context compaction) is listed
- * here rather than mapped from the canonical `preCompact`: it first appears
- * after Codewhale v0.10.4, whose hook loader rejects an unknown event and then
- * skips the whole hooks file, so emitting it from the shared `hooks` block
- * would silently disable every Codewhale hook on the released versions.
- * @see https://github.com/codewhale-hq/Codewhale/blob/main/docs/HOOKS.md
- * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.4/crates/engine/src/hooks/config.rs
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/docs/HOOKS.md
  */
 const CODEWHALE_NATIVE_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "mode_change",
@@ -79,8 +72,46 @@ const CODEWHALE_NATIVE_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "session_idle",
   "waiting_for_user",
   "session_busy",
-  "pre_compact",
 ]);
+
+/**
+ * The Codewhale name of the canonical `preCompact`, which first shipped in
+ * Codewhale v0.10.5.
+ */
+const PRE_COMPACT_EVENT = "pre_compact";
+
+/**
+ * Rewrite `codewhale.hooks` keys spelled with the Codewhale name of an event
+ * that has a canonical counterpart (for example `pre_compact`, which rulesync
+ * accepted only there before `preCompact` was mapped) to the canonical name,
+ * so such a key overrides the shared event like a canonical key does instead
+ * of emitting the event a second time. When both spellings are present their
+ * hooks are concatenated, the canonical spelling first.
+ */
+function normalizeOverrideEventKeys(
+  overrideHooks: HooksConfig["hooks"] | undefined,
+): HooksConfig["hooks"] {
+  const normalized: HooksConfig["hooks"] = {};
+  if (!overrideHooks) {
+    return normalized;
+  }
+  const entries = Object.entries(overrideHooks);
+  const isNativeAlias = (key: string): boolean =>
+    lookupOwn({ record: CODEWHALE_TO_CANONICAL_EVENT_NAMES, key }) !== undefined;
+  // Canonical spellings first, so their hooks lead when both are present.
+  const ordered = [
+    ...entries.filter(([key]) => !isNativeAlias(key)),
+    ...entries.filter(([key]) => isNativeAlias(key)),
+  ];
+  for (const [key, defs] of ordered) {
+    if (isPrototypePollutionKey(key)) {
+      continue;
+    }
+    const event = lookupOwn({ record: CODEWHALE_TO_CANONICAL_EVENT_NAMES, key }) ?? key;
+    normalized[event] = [...(lookupOwn({ record: normalized, key: event }) ?? []), ...defs];
+  }
+  return normalized;
+}
 
 /**
  * A matcher Codewhale can express: `|`-separated tool names, each of which may
@@ -208,7 +239,10 @@ function canonicalToCodewhaleHooks({
       shared[event] = defs;
     }
   }
-  const effective: HooksConfig["hooks"] = { ...shared, ...config.codewhale?.hooks };
+  const effective: HooksConfig["hooks"] = {
+    ...shared,
+    ...normalizeOverrideEventKeys(config.codewhale?.hooks),
+  };
 
   const entries: CodewhaleHookEntry[] = [];
   for (const [event, defs] of Object.entries(effective)) {
@@ -240,6 +274,11 @@ function canonicalToCodewhaleHooks({
         entries.push(entry);
       }
     }
+  }
+  if (entries.some((entry) => entry.event === PRE_COMPACT_EVENT)) {
+    logger?.info(
+      `Codewhale "${PRE_COMPACT_EVENT}" hooks need Codewhale v0.10.5 or later: an older release rejects a hooks file naming an event it does not know and then loads none of its hooks.`,
+    );
   }
   return entries;
 }

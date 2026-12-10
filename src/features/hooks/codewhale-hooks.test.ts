@@ -111,7 +111,7 @@ describe("CodewhaleHooks", () => {
         rulesyncHooks: buildRulesyncHooks({
           version: 1,
           hooks: {
-            preCompact: [{ command: "echo compact" }],
+            notification: [{ command: "echo notify" }],
             postToolUse: [
               { type: "prompt", prompt: "summarize" },
               { command: "echo after", timeout: 1.5 },
@@ -178,17 +178,38 @@ describe("CodewhaleHooks", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("bogus_event"));
     });
 
-    it("should emit pre_compact only from the override block, not from the shared preCompact", async () => {
-      const shared = await CodewhaleHooks.fromRulesyncHooks({
+    it("should map the shared preCompact to pre_compact and note the minimum version", async () => {
+      const logger = createMockLogger();
+      const hooks = await CodewhaleHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks: buildRulesyncHooks({
           version: 1,
-          hooks: { preCompact: [{ command: "echo shared" }] },
+          hooks: { preCompact: [{ command: "echo compact", matcher: "auto" }] },
         }),
+        logger,
       });
-      expect(smolToml.parse(shared.getFileContent())).toEqual({ hooks: [] });
 
-      const override = await CodewhaleHooks.fromRulesyncHooks({
+      const parsed = smolToml.parse(hooks.getFileContent()) as { hooks: ParsedEntries };
+      // Codewhale's pre_compact takes no tool_name condition, so a matcher is not emitted.
+      expect(parsed.hooks).toEqual([{ event: "pre_compact", command: "echo compact" }]);
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining("v0.10.5 or later"));
+    });
+
+    it("should not note the minimum version when no pre_compact hook is emitted", async () => {
+      const logger = createMockLogger();
+      await CodewhaleHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({
+          version: 1,
+          hooks: { sessionStart: [{ command: "echo start" }] },
+        }),
+        logger,
+      });
+      expect(logger.info).not.toHaveBeenCalled();
+    });
+
+    it("should let a native pre_compact override key replace the shared preCompact", async () => {
+      const hooks = await CodewhaleHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks: buildRulesyncHooks({
           version: 1,
@@ -196,8 +217,29 @@ describe("CodewhaleHooks", () => {
           codewhale: { hooks: { pre_compact: [{ command: "echo compact" }] } },
         }),
       });
-      const parsed = smolToml.parse(override.getFileContent()) as { hooks: ParsedEntries };
+      const parsed = smolToml.parse(hooks.getFileContent()) as { hooks: ParsedEntries };
       expect(parsed.hooks).toEqual([{ event: "pre_compact", command: "echo compact" }]);
+    });
+
+    it("should concatenate override hooks authored under both spellings of an event", async () => {
+      const hooks = await CodewhaleHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({
+          version: 1,
+          hooks: { stop: [{ command: "echo shared" }] },
+          codewhale: {
+            hooks: {
+              turn_end: [{ command: "echo native" }],
+              stop: [{ command: "echo canonical" }],
+            },
+          },
+        }),
+      });
+      const parsed = smolToml.parse(hooks.getFileContent()) as { hooks: ParsedEntries };
+      expect(parsed.hooks).toEqual([
+        { event: "turn_end", command: "echo canonical" },
+        { event: "turn_end", command: "echo native" },
+      ]);
     });
 
     it("should nest entries under [hooks] in global scope", async () => {
@@ -307,7 +349,7 @@ describe("CodewhaleHooks", () => {
       expect(Object.prototype.hasOwnProperty.call(json.hooks, "__proto__")).toBe(false);
     });
 
-    it("should import pre_compact into the override block and keep it across a regenerate", async () => {
+    it("should import pre_compact as the shared preCompact and keep it across a regenerate", async () => {
       await writeFileContent(
         join(testDir, ".codewhale", "hooks.toml"),
         '[[hooks]]\nevent = "pre_compact"\ncommand = "echo compact"\n',
@@ -315,10 +357,8 @@ describe("CodewhaleHooks", () => {
 
       const imported = (await CodewhaleHooks.fromFile({ outputRoot: testDir })).toRulesyncHooks();
       const json = imported.getJson();
-      expect(json.hooks.preCompact).toBeUndefined();
-      expect(json.codewhale?.hooks?.pre_compact).toEqual([
-        { type: "command", command: "echo compact" },
-      ]);
+      expect(json.hooks.preCompact).toEqual([{ type: "command", command: "echo compact" }]);
+      expect(json.codewhale?.hooks?.pre_compact).toBeUndefined();
 
       const regenerated = await CodewhaleHooks.fromRulesyncHooks({
         outputRoot: testDir,
