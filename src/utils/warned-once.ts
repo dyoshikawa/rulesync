@@ -130,6 +130,22 @@ export function getRunSharedEntries(key: string): readonly string[] | undefined 
   return currentState().sharedEntries.get(key);
 }
 
+const runFeaturesKey = (target: string): string => `run-features:${target}`;
+
+/**
+ * Record the features a generate or import runs for `target`, so an adapter
+ * whose file another feature of the same run also writes can tell whether that
+ * feature takes part.
+ */
+export function recordRunFeatures(target: string, features: readonly string[]): void {
+  recordRunSharedEntries(runFeaturesKey(target), features);
+}
+
+/** The features recorded for `target` in this run, or `undefined` outside one. */
+export function getRunFeatures(target: string): readonly string[] | undefined {
+  return getRunSharedEntries(runFeaturesKey(target));
+}
+
 /**
  * Also forget the once-per-scope warnings. Only the test setup calls this:
  * there the process-wide scope outlives every test.

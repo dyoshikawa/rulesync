@@ -60,7 +60,7 @@ import {
 import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
 import type { FeatureGenerateResult } from "../utils/result.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
-import { resetRunWarningState } from "../utils/warned-once.js";
+import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { withWriteLandingCache } from "../utils/write-landing-cache.js";
 import { warnCopilotcliMcpShadowing } from "./copilotcli-mcp-shadowing.js";
 import { createFoldRootOverwriteWatch } from "./fold-root-overwrite-watch.js";
@@ -991,6 +991,9 @@ async function generateInWriteLandingScope(params: {
   // the MCP server keep one process alive across many runs, and a warning that
   // still applies has to be said again.
   resetRunWarningState();
+  for (const toolTarget of config.getTargets()) {
+    recordRunFeatures(toolTarget, config.getFeatures(toolTarget));
+  }
 
   for (const toolTarget of config.getTargets()) {
     // In global mode the output root is the home directory, so the plugin root

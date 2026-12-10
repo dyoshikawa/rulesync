@@ -21,7 +21,10 @@ import {
   REASONIX_GLOBAL_PERMISSIONS_FILE_NAME,
   REASONIX_PROJECT_PERMISSIONS_FILE_NAME,
 } from "../constants/reasonix-paths.js";
-import { RULESYNC_AIIGNORE_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
+import {
+  RULESYNC_AIIGNORE_RELATIVE_FILE_PATH,
+  RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
+} from "../constants/rulesync-paths.js";
 import { TAKT_CONFIG_FILE_NAME, TAKT_DIR } from "../constants/takt-paths.js";
 import { getZedGlobalDir, ZED_SETTINGS_FILE_NAME } from "../constants/zed-paths.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
@@ -195,6 +198,40 @@ credentials/
       }
     },
   );
+
+  it("should leave a Takt full generate of ignore and permissions clean under --check", async () => {
+    const testDir = getTestDir();
+    const homeDir = join(testDir, "home");
+    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), "credentials/\n");
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: { read: { ".env": "deny" } },
+        takt: { provider_options: { claude: { permissions: { deny: ["Bash(curl *)"] } } } },
+      }),
+    );
+
+    await runGenerate({
+      target: "takt",
+      features: "ignore,permissions",
+      env: { HOME_DIR: homeDir },
+    });
+    const parsed = load(await readFileContent(join(testDir, TAKT_DIR, TAKT_CONFIG_FILE_NAME))) as {
+      provider_options?: { claude?: { permissions?: { deny?: string[] } } };
+    };
+    expect(parsed.provider_options?.claude?.permissions?.deny).toEqual([
+      "Bash(curl *)",
+      "Read(credentials/)",
+      "Read(.env)",
+    ]);
+
+    await runGenerate({
+      target: "takt",
+      features: "ignore,permissions",
+      check: true,
+      env: { HOME_DIR: homeDir },
+    });
+  });
 
   it("should check Hermes project plugin activation without writing", async () => {
     const testDir = getTestDir();

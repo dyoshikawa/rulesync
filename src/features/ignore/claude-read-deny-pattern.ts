@@ -18,6 +18,21 @@ import { quoteValueForWarning } from "../../utils/quote-value.js";
  * - Every other path (`.env`, `secrets/**`, `/path`) already means the same
  *   project files in gitignore syntax and is kept as is.
  */
+/**
+ * Whether {@link claudeReadDenyPathToIgnorePattern} turns `path` into a
+ * pattern (rather than skipping it), without warning.
+ */
+export function hasIgnorePatternForClaudeReadDenyPath(path: string): boolean {
+  if (isProjectExternalPath(path)) {
+    return false;
+  }
+  return !path.startsWith("./") || path.slice(2).replace(/^(?:\.\/)+/, "").length > 0;
+}
+
+function isProjectExternalPath(path: string): boolean {
+  return path.startsWith("//") || path === "~" || path.startsWith("~/");
+}
+
 export function claudeReadDenyPathToIgnorePattern({
   path,
   toolLabel,
@@ -27,7 +42,7 @@ export function claudeReadDenyPathToIgnorePattern({
   toolLabel: string;
   logger?: Logger;
 }): string | null {
-  if (path.startsWith("//") || path === "~" || path.startsWith("~/")) {
+  if (isProjectExternalPath(path)) {
     warnWithFallback(
       logger,
       `Skipping ${toolLabel} read deny ${quoteValueForWarning(path)} on ignore import: ` +

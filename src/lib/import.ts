@@ -32,7 +32,7 @@ import {
   type RulesyncSourceSettablePaths,
 } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
-import { resetRunWarningState } from "../utils/warned-once.js";
+import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 
 async function applyRulesyncSourcePath<T extends RulesyncFile>({
   files,
@@ -110,6 +110,7 @@ export async function importFromTool(params: {
   // and `--watch` keep one process alive across many runs, and a warning that
   // still applies has to be said again.
   resetRunWarningState();
+  recordRunFeatures(tool, config.getFeatures(tool));
 
   // Import takes exactly one tool, so a packaging target in global mode has
   // nothing left to import; reject it before the plugin root safety check
