@@ -123,7 +123,9 @@ export async function globalCommandSkillDirWriteBlockReason({
     "command; rename the command, remove the skill directory to let the command replace it, " +
     "or import the skill with 'rulesync import --global --targets copilot --features skills' " +
     "(written to the home directory's .rulesync/skills/; move it if you generate from another " +
-    "source directory), after which the rulesync skill takes precedence over the command";
+    "source directory), after which the rulesync skill takes precedence over the command. " +
+    "This blocks only command generation: a skills --delete run can still remove this directory " +
+    "as an orphan. Import the skill before running --delete to keep it";
   const unreadableReason =
     `${displayPath} in the home directory could not be read, so rulesync does not overwrite it; ` +
     "fix its permissions, or rename the command";
@@ -132,7 +134,7 @@ export async function globalCommandSkillDirWriteBlockReason({
     if (dirStat === null) {
       return null;
     }
-    const fileStat = await lstatOrNull(skillFilePath);
+    const fileStat = dirStat.isDirectory() ? await lstatOrNull(skillFilePath) : null;
     if (dirStat.isSymbolicLink() || fileStat?.isSymbolicLink()) {
       return (
         `${displayPath} in the home directory is a symbolic link, and rulesync does not write ` +
