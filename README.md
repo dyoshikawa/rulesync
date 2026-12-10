@@ -127,6 +127,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Takt                      |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |       |     ✅      |   ✅   |           |
 | Theia AI                  |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |       |             |        |           |
 | Trae                      |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
+| Trae CN                   |  ✅   |        |     |        |          |           |        |       |             |        |           |
 | Tabnine CLI ⚠️            |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Continue ⚠️               |  ✅   |   ✅   | ✅  |        |    ✅    |           |   ✅   |  ✅   |     ✅      |        |           |
 | Snowflake Cortex Code     |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
@@ -161,6 +162,8 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Gajae-Code                |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Zed                       |  ✅   |   ✅   | ✅  |        |    ✅    |           |   ✅   |       |     ✅      |        |           |
 | ZCode (Z.ai)              |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
+| WorkBuddy                 |  ✅   |        |     |        |          |           |        |       |             |        |           |
+| WorkBuddy AI              |  ✅   |        |     |        |          |           |        |       |             |        |           |
 | ZCode plugin              |       |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Zero                      |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
 | Pool (Poolside)           |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |

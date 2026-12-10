@@ -32,6 +32,10 @@ const TARGETS_WITHOUT_GITIGNORE_ENTRIES = new Set([
   "augmentcode-legacy",
   "claudecode-legacy",
   "warpcli",
+  // Global-only profile files (`~/.workbuddy/CODEBUDDY.md`,
+  // `~/.workbuddy-ai/CODEBUDDY.md`). Nothing is written into a project.
+  "workbuddy",
+  "workbuddy-ai",
 ]);
 
 describe("GITIGNORE_ENTRY_REGISTRY", () => {

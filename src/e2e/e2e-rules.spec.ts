@@ -32,6 +32,7 @@ const rulesRootTargets = [
   { target: "codebuddy", outputPath: "CODEBUDDY.md" },
   { target: "cursor", outputPath: join(".cursor", "rules", "overview.mdc") },
   { target: "trae", outputPath: join(".trae", "rules", "overview.md") },
+  { target: "traecn", outputPath: join(".trae", "rules", "overview.md") },
   { target: "aiassistant", outputPath: join(".aiassistant", "rules", "overview.md") },
   { target: "amp", outputPath: "AGENTS.md" },
   { target: "codexcli", outputPath: "AGENTS.md" },
@@ -94,6 +95,7 @@ const rulesRootTargets = [
 const rulesNonRootTargets = [
   { target: "cline", outputPath: join(".clinerules", "overview.md") },
   { target: "trae", outputPath: join(".trae", "rules", "overview.md") },
+  { target: "traecn", outputPath: join(".trae", "rules", "overview.md") },
   { target: "roo", outputPath: join(".roo", "rules", "overview.md") },
   { target: "zoocode", outputPath: join(".roo", "rules", "overview.md") },
   { target: "kiro", outputPath: join(".kiro", "steering", "overview.md") },
@@ -2752,6 +2754,9 @@ const rulesGlobalTargets = [
   { target: "kiro", outputPath: join(".kiro", "steering", "product.md") },
   // Trae has no root rule file; every global rule is its own file in ~/.trae/user_rules/.
   { target: "trae", outputPath: join(".trae", "user_rules", "overview.md") },
+  { target: "traecn", outputPath: join(".trae-cn", "user_rules", "overview.md") },
+  { target: "workbuddy", outputPath: join(".workbuddy", "CODEBUDDY.md") },
+  { target: "workbuddy-ai", outputPath: join(".workbuddy-ai", "CODEBUDDY.md") },
   { target: "kiro-cli", outputPath: join(".kiro", "steering", "product.md") },
   { target: "kiro-ide", outputPath: join(".kiro", "steering", "product.md") },
   { target: "reasonix", outputPath: join(".reasonix", "REASONIX.md") },
