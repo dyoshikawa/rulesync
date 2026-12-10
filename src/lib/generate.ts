@@ -18,6 +18,7 @@ import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
+import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
 import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
@@ -59,6 +60,7 @@ import {
 } from "../utils/plugin-root.js";
 import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
 import type { FeatureGenerateResult } from "../utils/result.js";
+import { getRulesyncSourceCandidates } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { withWriteLandingCache } from "../utils/write-landing-cache.js";
@@ -731,6 +733,21 @@ export function resolveExecutionOrder(steps: GenerationStep[]): GenerationStep[]
   return ordered;
 }
 
+/** Whether any input root holds a permissions source the permissions step can load. */
+async function hasRulesyncPermissionsSource(config: Config): Promise<boolean> {
+  const relativePaths = getRulesyncSourceCandidates({
+    paths: RulesyncPermissions.getSettablePaths(),
+  }).map((candidate) => candidate.relativeFilePath);
+  for (const root of config.getInputRoots()) {
+    for (const relativePath of relativePaths) {
+      if (await fileExists(join(root, relativePath))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 type GenerationStepMeta = Readonly<Omit<GenerationStep, "run">>;
 
 const SHARED_WRITE_STEPS = deriveSharedWriteSteps();
@@ -991,8 +1008,17 @@ async function generateInWriteLandingScope(params: {
   // the MCP server keep one process alive across many runs, and a warning that
   // still applies has to be said again.
   resetRunWarningState();
+  // A feature without a source runs nothing, so it is left out of what an
+  // adapter sharing a file with it sees as taking part (Takt ignore keeps the
+  // `Read(...)` entries a running permissions step will reconcile).
+  const permissionsSourceExists = await hasRulesyncPermissionsSource(config);
   for (const toolTarget of config.getTargets()) {
-    recordRunFeatures(toolTarget, config.getFeatures(toolTarget));
+    recordRunFeatures(
+      toolTarget,
+      config
+        .getFeatures(toolTarget)
+        .filter((feature) => feature !== "permissions" || permissionsSourceExists),
+    );
   }
 
   for (const toolTarget of config.getTargets()) {

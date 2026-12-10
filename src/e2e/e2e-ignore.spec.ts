@@ -233,6 +233,36 @@ credentials/
     });
   });
 
+  it("should remove a pattern taken out of .aiignore when permissions is enabled but has no source", async () => {
+    const testDir = getTestDir();
+    const homeDir = join(testDir, "home");
+    const configPath = join(testDir, TAKT_DIR, TAKT_CONFIG_FILE_NAME);
+    const readDeny = async (): Promise<unknown> =>
+      (
+        load(await readFileContent(configPath)) as {
+          provider_options?: { claude?: { permissions?: { deny?: string[] } } };
+        }
+      ).provider_options?.claude?.permissions?.deny;
+
+    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), "a/\nb/\n");
+    await runGenerate({
+      target: "takt",
+      features: "ignore,permissions",
+      env: { HOME_DIR: homeDir },
+    });
+    expect(await readDeny()).toEqual(["Read(a/)", "Read(b/)"]);
+
+    // No `.rulesync/permissions.*`: the permissions step runs nothing, so the
+    // ignore step must remove the stale entry itself.
+    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), "a/\n");
+    await runGenerate({
+      target: "takt",
+      features: "ignore,permissions",
+      env: { HOME_DIR: homeDir },
+    });
+    expect(await readDeny()).toEqual(["Read(a/)"]);
+  });
+
   it("should check Hermes project plugin activation without writing", async () => {
     const testDir = getTestDir();
     const homeDir = join(testDir, "home");

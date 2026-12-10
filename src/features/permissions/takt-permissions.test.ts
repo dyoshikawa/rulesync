@@ -670,7 +670,7 @@ describe("TaktPermissions", () => {
       }
     });
 
-    it("does not create a project list that would replace the global deny list", async () => {
+    it("warns at project scope that the project list replaces the global deny list", async () => {
       const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
       try {
         vi.stubEnv("HOME_DIR", homeDir);
@@ -693,14 +693,13 @@ describe("TaktPermissions", () => {
           logger,
         });
 
-        // No list is created and the personal global paths are not copied.
-        const content = permissions.getFileContent();
-        expect(toRecord(load(content)).provider_options).toBeUndefined();
-        expect(readMode(content, "claude-sdk")).toBe("readonly");
+        // As before ignore support: the list is created for the canonical rules,
+        // and the personal global path is named rather than copied.
+        expect(readClaudeDeny(permissions.getFileContent())).toEqual(["Read(.env)"]);
         expect(logger.warn).toHaveBeenCalledTimes(1);
         const message = String(vi.mocked(logger.warn).mock.calls[0]?.[0]);
         expect(message).toContain('"Read(~/.ssh/**)"');
-        expect(message).toContain("takt.provider_options.claude.permissions.deny");
+        expect(message).not.toContain('"Read(.env)"');
       } finally {
         vi.unstubAllEnvs();
         await cleanupHome();
@@ -789,10 +788,6 @@ describe("TaktPermissions", () => {
           ["provider_options:", "  claude:", "    permissions:", "      deny: [Read(.env)]"].join(
             "\n",
           ),
-        );
-        await writeFileContent(
-          join(testDir, ".takt", "config.yaml"),
-          ["provider_options:", "  claude:", "    permissions:", "      deny: []"].join("\n"),
         );
         const logger = createMockLogger();
 

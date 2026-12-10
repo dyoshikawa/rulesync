@@ -1223,12 +1223,14 @@ function collectReadDenyRules(config: PermissionsConfig): string[] {
  *     `takt` block authors a list, every `Read(...)` entry rulesync does not
  *     emit is removed with a warning; without either, they are left alone.
  *
- * A project list that does not exist yet is not created while the global
- * `~/.takt/config.yaml` has one, unless the `takt` block authors a list: Takt
- * replaces deny lists per layer, so the new list would switch off every global
- * rule for the project. The global rules are never copied into the project
- * file. A list left empty is removed (with the tables it leaves empty) rather
- * than written as `[]`, which would also mask a global list.
+ * At project scope the written list replaces a global `~/.takt/config.yaml`
+ * deny list for this project (Takt replaces deny lists per layer). Its rules
+ * usually hold personal paths, so they are not copied into the (committed)
+ * project file; a warning names them instead. A missing project list is
+ * created for canonical `read` deny rules or an authored list, never for the
+ * ignore entries alone (the ignore adapter declines that case). A list left
+ * empty is removed (with the tables it leaves empty) rather than written as
+ * `[]`, which would also mask a global list.
  *
  * Skipped when the active provider is not Claude-family (no other provider
  * reads the list) and, with a warning, in runtime mode, where `provider_options`
@@ -1265,7 +1267,7 @@ function addClaudeReadDenyRules({
     return unchanged;
   }
   const authoredDeny = readClaudeDenyList(providerOptions?.[TAKT_CLAUDE_PROVIDER_OPTIONS_KEY]);
-  const ignore = readTaktIgnoreRunEntries({ filePath, authoredDeny });
+  const ignore = readTaktIgnoreRunEntries({ filePath, authoredDeny, readDenyRules });
   const existingList = denyListOfProviderOptions(existingProviderOptions);
   const readManaged = readCategoryStated || authoredDeny !== undefined;
   if (!readManaged && (ignore === undefined || existingList === undefined)) {
@@ -1286,22 +1288,8 @@ function addClaudeReadDenyRules({
     filePath,
     logger,
   });
-  if (existingList === undefined) {
-    if (deny.length === 0) {
-      return unchanged;
-    }
-    if (authoredDeny === undefined && globalDeny.length > 0) {
-      logger?.warn(
-        `Takt permissions: not writing the read deny rules (${quoteList(deny)}) to ` +
-          `"${TAKT_CLAUDE_DENY_LIST_PATH}" in ${filePath}: that file has no such list yet, and ` +
-          `creating one would replace the list in ${globalFilePath ?? "the global config.yaml"} ` +
-          `for this project (Takt does not concatenate deny lists across layers), so Claude ` +
-          `would stop applying ${quoteList(globalDeny)} here. They still make the mode ` +
-          `readonly. To opt in, author \`takt.provider_options.claude.permissions.deny\` in ` +
-          `.rulesync/permissions.* (copying the global rules you want to keep).`,
-      );
-      return unchanged;
-    }
+  if (existingList === undefined && deny.length === 0) {
+    return unchanged;
   }
   warnShadowedGlobalDeny({ deny, globalDeny, globalFilePath, filePath, logger });
 
@@ -1363,13 +1351,19 @@ export function denyListOfProviderOptions(providerOptions: unknown): string[] | 
 function readTaktIgnoreRunEntries({
   filePath,
   authoredDeny,
+  readDenyRules,
 }: {
   filePath: string;
   authoredDeny: string[] | undefined;
+  readDenyRules: string[];
 }): readonly string[] | undefined {
   const entries = getRunSharedEntries(taktIgnoreReadDeniesKey(filePath));
   const declined = getRunSharedEntries(taktIgnoreDeclinedKey(filePath)) !== undefined;
-  return declined && authoredDeny === undefined ? undefined : entries;
+  // A declined list is created here only for permissions' own entries (as
+  // before ignore support); the ignore ones then ride along, since the list
+  // exists anyway. They never create it on their own.
+  const createsListAnyway = authoredDeny !== undefined || readDenyRules.length > 0;
+  return declined && !createsListAnyway ? undefined : entries;
 }
 
 /**

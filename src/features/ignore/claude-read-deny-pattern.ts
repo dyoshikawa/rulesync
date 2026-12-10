@@ -23,7 +23,7 @@ import { quoteValueForWarning } from "../../utils/quote-value.js";
  * pattern (rather than skipping it), without warning.
  */
 export function hasIgnorePatternForClaudeReadDenyPath(path: string): boolean {
-  if (isProjectExternalPath(path)) {
+  if (path.length === 0 || isProjectExternalPath(path)) {
     return false;
   }
   return !path.startsWith("./") || path.slice(2).replace(/^(?:\.\/)+/, "").length > 0;

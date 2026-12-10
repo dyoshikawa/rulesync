@@ -435,16 +435,29 @@ describe("TaktIgnore", () => {
         await cleanupHome();
       });
 
-      it.each([
-        { name: "a canonical read category with only allow rules", read: { "src/**": "allow" } },
-        { name: "canonical read deny rules", read: { ".env": "deny" } },
-      ])("creates no project list for $name", async ({ read }) => {
+      it("creates no project list when only the ignore entries would fill it", async () => {
         newRun();
         const skipped = await runIgnore("credentials/**\n");
-        const content = await runPermissions({ permission: { read } });
+        const content = await runPermissions({ permission: { read: { "src/**": "allow" } } });
 
         expect(skipped).toBe("");
         expect(toRecord(load(content)).provider_options).toBeUndefined();
+      });
+
+      it("adds the ignore entries when canonical read deny rules create the list anyway", async () => {
+        newRun();
+        expect(await runIgnore("credentials/**\n")).toBe("");
+        const logger = createMockLogger();
+        const first = await runPermissions({ permission: { read: { ".env": "deny" } } }, logger);
+
+        // As before ignore support, the canonical rules create the list (with the
+        // shadowed-global warning); the ignore entries ride along.
+        expect(readClaudeDeny(first)).toEqual(["Read(credentials/**)", "Read(.env)"]);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"Bash(curl *)"'));
+
+        newRun();
+        expect(await runIgnore("credentials/**\n")).toBe(first);
+        expect(await runPermissions({ permission: { read: { ".env": "deny" } } })).toBe(first);
       });
 
       it("lets permissions create the list with the ignore entries when the takt block authors one", async () => {

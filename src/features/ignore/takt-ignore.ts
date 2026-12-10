@@ -280,8 +280,8 @@ async function buildFileContent({
     // new project list would switch off every rule of a global one for this
     // project — `Bash(...)` rules included. The global rules are usually
     // personal and are never copied into the (committed) project file, so the
-    // list is not created; the permissions feature creates it (with these
-    // entries) only when the `takt` block authors one.
+    // list is not created here; the permissions feature adds these entries
+    // only when it creates the list anyway for its own rules.
     recordRunSharedEntries(taktIgnoreDeclinedKey(filePath), ["declined"]);
     logger?.warn(
       `Takt ignore: not writing the ignore patterns (${quoteList(readDenies)}) to ` +
@@ -289,9 +289,11 @@ async function buildFileContent({
         `creating one would replace the list in ` +
         `${context.globalFilePath ?? "the global config.yaml"} for this project (Takt does ` +
         `not concatenate deny lists across layers), so Claude would stop applying ` +
-        `${quoteList(context.globalDeny)} here. To opt in, author ` +
-        `\`takt.provider_options.claude.permissions.deny\` in .rulesync/permissions.* (copying ` +
-        `the global rules you want to keep), or add the list to ${filePath} yourself.`,
+        `${quoteList(context.globalDeny)} here. The permissions feature still adds them when ` +
+        `it creates that list in this run for its own rules (canonical \`read\` deny rules or ` +
+        `\`takt.provider_options.claude.permissions.deny\` in .rulesync/permissions.*); ` +
+        `otherwise, to opt in, author that \`takt\` list (copying the global rules you want ` +
+        `to keep) or add the list to ${filePath} yourself.`,
     );
     return existingContent;
   }
