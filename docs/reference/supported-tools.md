@@ -16,7 +16,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Codewhale                 | codewhale          | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | Codex CLI                 | codexcli           | ✅ 🌏 |        | ✅ 🌏 🔧 |        |    🌏    |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | Command Code              | commandcode        | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
-| GitHub Copilot            | copilot            | ✅ 🌏 |        | ✅ 🌏 🔧 |        |    ✅    |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |           |
+| GitHub Copilot            | copilot            | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |           |
 | GitHub Copilot CLI        | copilotcli         | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | GitHub Copilot CLI plugin | copilotcli-plugin  |       |        |    ✅    |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Crush                     | crush              | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |          |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |

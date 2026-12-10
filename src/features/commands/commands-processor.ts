@@ -220,6 +220,13 @@ type ToolCommandFactory = {
      */
     skipToolFileScan?: boolean;
     /**
+     * Like {@link skipToolFileScan}, but only in global scope: the project
+     * scope still scans its legacy tree (Copilot's `.github/prompts/`), while
+     * the global commands surface lives only in a tree another feature owns
+     * (Copilot's `~/.copilot/skills/`).
+     */
+    skipGlobalToolFileScan?: boolean;
+    /**
      * Whether the upstream tool reads the project commands from the
      * **committed** repository through a root too generic to ignore (Letta
      * Code's repository-root `.commands/`). The gitignore derivation skips such
@@ -503,10 +510,15 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // (`.github/skills/<name>/SKILL.md`, invoked as `/<name>`). The
         // settable path stays the legacy prompts directory, so import and the
         // `--delete` sweep still read previously generated prompt files.
+        // Global commands go to the personal skills tree
+        // (`~/.copilot/skills/<name>/SKILL.md`); prompt files never had a
+        // home-relative location, so there is no legacy global tree to scan.
+        // https://code.visualstudio.com/docs/agents/reference/agent-skills-reference
         extension: "prompt.md",
         skipOutputPathCollision: true,
+        skipGlobalToolFileScan: true,
         supportsProject: true,
-        supportsGlobal: false,
+        supportsGlobal: true,
         isSimulated: false,
         supportsSubdirectory: false,
       },
@@ -1567,7 +1579,8 @@ export class CommandsProcessor extends FeatureProcessor {
 
   /**
    * Whether {@link loadToolFiles} must not scan the tool's output tree at all.
-   * `skipToolFileScan` targets never scan it; a `committedOutput` target is not
+   * `skipToolFileScan` targets never scan it, `skipGlobalToolFileScan` targets
+   * not in global scope; a `committedOutput` target is not
    * swept at project scope, because nothing on disk tells a hand-written
    * command in such a committed root apart from one rulesync generated.
    */
@@ -1579,6 +1592,7 @@ export class CommandsProcessor extends FeatureProcessor {
     forDeletion: boolean;
   }): boolean {
     if (factory.meta.skipToolFileScan) return true;
+    if (factory.meta.skipGlobalToolFileScan && this.global) return true;
     return forDeletion && factory.meta.committedOutput === true && !this.global;
   }
 

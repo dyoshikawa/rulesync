@@ -1,6 +1,9 @@
 import { basename, join, relative } from "node:path";
 
-import { COPILOT_SKILLS_DIR_PATH } from "../../constants/copilot-paths.js";
+import {
+  COPILOT_SKILLS_DIR_PATH,
+  COPILOT_SKILLS_GLOBAL_DIR_PATH,
+} from "../../constants/copilot-paths.js";
 import {
   COMMANDS_FEATURE_SUBDIR,
   CURATED_COMMANDS_FEATURE_SUBDIR,
@@ -93,10 +96,11 @@ async function copilotCommandSkillNameExists({
 
 /**
  * Whether the skill directory `dirName` under `relativeDirPath` is one the
- * `copilot` commands feature emits: the project `.github/skills/` tree, a
- * rulesync command targeting `copilot` with that name, and no rulesync skill
- * of the same name taking precedence over it. Shared by the `copilot` and
- * `copilotcli` skills targets, which both own that tree.
+ * `copilot` commands feature emits: the skills tree of the scope (project
+ * `.github/skills/`, global `~/.copilot/skills/`), a rulesync command
+ * targeting `copilot` with that name, and no rulesync skill of the same name
+ * taking precedence over it. Shared by the `copilot` and `copilotcli` skills
+ * targets, which both own those trees.
  */
 export async function isCopilotCommandSkillDir({
   relativeDirPath,
@@ -109,7 +113,8 @@ export async function isCopilotCommandSkillDir({
   inputRoots: readonly string[];
   global: boolean;
 }): Promise<boolean> {
-  if (global || relativeDirPath !== COPILOT_SKILLS_DIR_PATH) {
+  const skillsRelativeDirPath = global ? COPILOT_SKILLS_GLOBAL_DIR_PATH : COPILOT_SKILLS_DIR_PATH;
+  if (relativeDirPath !== skillsRelativeDirPath) {
     return false;
   }
   if (!(await copilotCommandSkillNameExists({ inputRoots, dirName }))) {
@@ -118,7 +123,7 @@ export async function isCopilotCommandSkillDir({
   return !(await rulesyncSkillTakesPrecedence({
     inputRoots,
     dirName,
-    skillsRelativeDirPath: COPILOT_SKILLS_DIR_PATH,
-    global: false,
+    skillsRelativeDirPath,
+    global,
   }));
 }

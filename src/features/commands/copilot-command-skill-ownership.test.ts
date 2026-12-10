@@ -133,14 +133,34 @@ describe("copilot-command-skill-ownership", () => {
       ).resolves.toBe(false);
     });
 
-    it("does not claim anything in global scope or outside .github/skills", async () => {
-      await writeCommand("review.md", ["*"]);
+    it("claims a global ~/.copilot/skills directory named after a command targeting copilot", async () => {
+      await writeCommand("review.md", ["copilot"]);
       await expect(
         isCopilotCommandSkillDir({
           relativeDirPath: join(".copilot", "skills"),
           dirName: "review",
           inputRoots: [inputRoot],
           global: true,
+        }),
+      ).resolves.toBe(true);
+    });
+
+    it("does not claim a directory outside the skills tree of the scope", async () => {
+      await writeCommand("review.md", ["*"]);
+      await expect(
+        isCopilotCommandSkillDir({
+          relativeDirPath: skillsDir,
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: true,
+        }),
+      ).resolves.toBe(false);
+      await expect(
+        isCopilotCommandSkillDir({
+          relativeDirPath: join(".copilot", "skills"),
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: false,
         }),
       ).resolves.toBe(false);
       await expect(
@@ -165,6 +185,22 @@ describe("copilot-command-skill-ownership", () => {
           dirName: "review",
           inputRoots: [inputRoot],
           global: false,
+        }),
+      ).resolves.toBe(false);
+    });
+
+    it("leaves a global directory to a same-named rulesync skill that takes precedence", async () => {
+      await writeCommand("review.md", ["*"]);
+      await writeFileContent(
+        join(inputRoot, "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: Review skill\ntargets: ['copilotcli']\n---\nBody",
+      );
+      await expect(
+        isCopilotCommandSkillDir({
+          relativeDirPath: join(".copilot", "skills"),
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: true,
         }),
       ).resolves.toBe(false);
     });

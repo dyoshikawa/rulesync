@@ -136,6 +136,7 @@ const commandsGlobalTargets = [
   { target: "warp", outputPath: join(".warp", "skills", "review-pr", "SKILL.md") },
   { target: "kimi-code", outputPath: join(".kimi-code", "skills", "review-pr", "SKILL.md") },
   { target: "zed", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
+  { target: "copilot", outputPath: join(".copilot", "skills", "review-pr", "SKILL.md") },
   { target: "factorydroid", outputPath: join(".factory", "commands", "review-pr.md") },
   { target: "goose", outputPath: join(".config", "goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "commands", "review-pr.md") },
@@ -894,6 +895,44 @@ Check the PR diff and provide feedback.
       expect(generatedContent).toContain("Check the PR diff and provide feedback.");
     },
   );
+
+  it("should keep global copilot command skills through a shared ~/.copilot/skills sweep and import", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\nroot: true\ndescription: "Review a pull request"\ntargets: ["copilot"]\n---\nReview it.\n',
+    );
+    await writeFileContent(
+      join(homeDir, ".copilot", "skills", "orphan-skill", "SKILL.md"),
+      "---\nname: orphan-skill\ndescription: stale\n---\nold\n",
+    );
+
+    // `copilotcli` sweeps the same `~/.copilot/skills/` root.
+    await runGenerate({
+      target: "copilot,copilotcli",
+      features: "commands,skills",
+      global: true,
+      deleteFiles: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    const commandSkill = await readFileContent(
+      join(homeDir, ".copilot", "skills", "review-pr", "SKILL.md"),
+    );
+    expect(commandSkill).toContain("name: review-pr");
+    expect(commandSkill).toContain("disable-model-invocation: true");
+    expect(commandSkill).toContain("Review it.");
+    expect(await fileExists(join(homeDir, ".copilot", "skills", "orphan-skill"))).toBe(false);
+
+    await runImport({
+      target: "copilot",
+      features: "skills",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    expect(await fileExists(join(projectDir, ".rulesync", "skills", "review-pr"))).toBe(false);
+  });
 
   it("should import antigravity-ide global workflows from the 2.0 and pre-2.0 directories", async () => {
     const projectDir = getProjectDir();

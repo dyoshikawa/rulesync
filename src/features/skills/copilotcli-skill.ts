@@ -194,12 +194,13 @@ export class CopilotcliSkill extends ToolSkill {
   protected static override readonly toolTarget: ToolTarget = "copilotcli";
 
   /**
-   * Copilot commands are emitted into the project `.github/skills/` tree as
-   * `<name>/SKILL.md` (see `CopilotCommand`), so a directory there matching a
+   * Copilot commands are emitted into the project `.github/skills/` tree (and
+   * the global `~/.copilot/skills/` tree) as `<name>/SKILL.md` (see
+   * `CopilotCommand`), so a directory there matching a
    * current rulesync command that targets `copilot` is owned by the commands
    * feature: it must not be imported as a skill nor deleted as an orphan
    * skill — unless a rulesync skill of the same name takes precedence over the
-   * command. Commands are project-only, so the global tree is all skills.
+   * command.
    */
   static async isDirOwned({
     relativeDirPath,
