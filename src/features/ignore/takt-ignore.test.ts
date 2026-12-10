@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { resetRunWarningState } from "../../utils/warned-once.js";
 import { RulesyncPermissions } from "../permissions/rulesync-permissions.js";
 import { TaktPermissions } from "../permissions/takt-permissions.js";
 import { RulesyncIgnore } from "./rulesync-ignore.js";
@@ -104,7 +105,23 @@ describe("TaktIgnore", () => {
       });
     });
 
-    it("never removes an entry, even one no longer in .aiignore", async () => {
+    it("replaces the Read() entries, so a pattern removed from .aiignore is removed", async () => {
+      await writeConfig(testDir, [
+        "provider_options:",
+        "  claude:",
+        "    permissions:",
+        "      deny: [Read(old/**), Bash(curl *)]",
+      ]);
+
+      const ignore = await TaktIgnore.fromRulesyncIgnore({
+        outputRoot: testDir,
+        rulesyncIgnore: makeRulesyncIgnore(".env\n"),
+      });
+
+      expect(readClaudeDeny(ignore.getFileContent())).toEqual(["Bash(curl *)", "Read(.env)"]);
+    });
+
+    it("drops the list when no entry is left instead of writing an empty one", async () => {
       await writeConfig(testDir, [
         "provider_options:",
         "  claude:",
@@ -114,10 +131,10 @@ describe("TaktIgnore", () => {
 
       const ignore = await TaktIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
-        rulesyncIgnore: makeRulesyncIgnore(".env\n"),
+        rulesyncIgnore: makeRulesyncIgnore("# nothing\n"),
       });
 
-      expect(readClaudeDeny(ignore.getFileContent())).toEqual(["Read(old/**)", "Read(.env)"]);
+      expect(readClaudeDeny(ignore.getFileContent())).toBeUndefined();
     });
 
     it("leaves config.yaml untouched when .aiignore has no pattern", async () => {
@@ -187,7 +204,7 @@ describe("TaktIgnore", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("!secrets/public.txt"));
     });
 
-    it("warns that the project list replaces the global deny list", async () => {
+    it("does not create a project list that would replace the global deny list", async () => {
       const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
       try {
         vi.stubEnv("HOME_DIR", homeDir);
@@ -197,7 +214,43 @@ describe("TaktIgnore", () => {
           "    permissions:",
           "      deny:",
           "        - Read(~/.ssh/**)",
-          "        - Read(.env)",
+          "        - Bash(curl *)",
+        ]);
+        await writeConfig(testDir, ["provider: claude-sdk"]);
+        const logger = createMockLogger();
+
+        const ignore = await TaktIgnore.fromRulesyncIgnore({
+          outputRoot: testDir,
+          rulesyncIgnore: makeRulesyncIgnore(".env\n"),
+          logger,
+        });
+
+        // Nothing is written, and the global rules are never copied.
+        expect(ignore.getFileContent()).toBe("provider: claude-sdk");
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        const message = String(vi.mocked(logger.warn).mock.calls[0]?.[0]);
+        expect(message).toContain("Read(~/.ssh/**), Bash(curl *)");
+        expect(message).toContain("takt.provider_options.claude.permissions.deny");
+      } finally {
+        await cleanupHome();
+      }
+    });
+
+    it("writes into a project list that already exists beside a global one", async () => {
+      const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
+      try {
+        vi.stubEnv("HOME_DIR", homeDir);
+        await writeConfig(homeDir, [
+          "provider_options:",
+          "  claude:",
+          "    permissions:",
+          "      deny: [Bash(curl *)]",
+        ]);
+        await writeConfig(testDir, [
+          "provider_options:",
+          "  claude:",
+          "    permissions:",
+          "      deny: [Bash(curl *)]",
         ]);
         const logger = createMockLogger();
 
@@ -207,12 +260,8 @@ describe("TaktIgnore", () => {
           logger,
         });
 
-        // The personal global path is not copied into the project file.
-        expect(readClaudeDeny(ignore.getFileContent())).toEqual(["Read(.env)"]);
-        expect(logger.warn).toHaveBeenCalledTimes(1);
-        const message = String(vi.mocked(logger.warn).mock.calls[0]?.[0]);
-        expect(message).toContain("Read(~/.ssh/**)");
-        expect(message).not.toContain("Read(.env)");
+        expect(readClaudeDeny(ignore.getFileContent())).toEqual(["Bash(curl *)", "Read(.env)"]);
+        expect(logger.warn).not.toHaveBeenCalled();
       } finally {
         await cleanupHome();
       }
@@ -234,33 +283,164 @@ describe("TaktIgnore", () => {
         await cleanupHome();
       }
     });
+  });
 
-    it("keeps its entries when the permissions feature writes the same list afterwards", async () => {
+  describe("with the permissions feature (same .takt/config.yaml list)", () => {
+    const configPath = (): string => join(testDir, ".takt", "config.yaml");
+    const permissionsSource = (json: Record<string, unknown>) =>
+      new RulesyncPermissions({
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify(json),
+      });
+    const runIgnore = async (aiignore: string): Promise<string> => {
       const ignore = await TaktIgnore.fromRulesyncIgnore({
         outputRoot: testDir,
-        rulesyncIgnore: makeRulesyncIgnore("credentials/**\n"),
+        rulesyncIgnore: makeRulesyncIgnore(aiignore),
       });
-      await writeFileContent(join(testDir, ".takt", "config.yaml"), ignore.getFileContent());
-
-      // The `takt` block authors its own list, which replaces the hand-written
-      // part of config.yaml's list but must not drop the ignore-derived denies.
+      await writeFileContent(configPath(), ignore.getFileContent());
+      return ignore.getFileContent();
+    };
+    const runPermissions = async (
+      json: Record<string, unknown>,
+      logger = createMockLogger(),
+    ): Promise<string> => {
       const permissions = await TaktPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
-        rulesyncPermissions: new RulesyncPermissions({
-          relativeDirPath: ".rulesync",
-          relativeFilePath: "permissions.json",
-          fileContent: JSON.stringify({
-            permission: { read: { ".env": "deny" } },
-            takt: { provider_options: { claude: { permissions: { deny: ["Bash(curl *)"] } } } },
-          }),
-        }),
+        rulesyncPermissions: permissionsSource(json),
+        logger,
       });
+      await writeFileContent(configPath(), permissions.getFileContent());
+      return permissions.getFileContent();
+    };
+    const SOURCE = {
+      permission: { read: { ".env": "deny" } },
+      takt: { provider_options: { claude: { permissions: { deny: ["Bash(curl *)"] } } } },
+    };
 
-      expect(readClaudeDeny(permissions.getFileContent())).toEqual([
+    it("keeps both features' entries in one run and drops what neither states", async () => {
+      await writeConfig(testDir, [
+        "provider_options:",
+        "  claude:",
+        "    permissions:",
+        "      deny: [Read(stale/**), Bash(rm *)]",
+      ]);
+
+      await runIgnore("credentials/**\n");
+      const content = await runPermissions(SOURCE);
+
+      expect(readClaudeDeny(content)).toEqual([
         "Bash(curl *)",
         "Read(credentials/**)",
         "Read(.env)",
       ]);
+    });
+
+    it("is idempotent across repeated full runs", async () => {
+      await runIgnore("credentials/**\n");
+      const first = await runPermissions(SOURCE);
+      resetRunWarningState();
+      await runIgnore("credentials/**\n");
+      const second = await runPermissions(SOURCE);
+
+      expect(second).toBe(first);
+    });
+
+    it("propagates removals from both sources on the next full run", async () => {
+      await runIgnore("credentials/**\nbuild/\n");
+      await runPermissions({ permission: { read: { ".env": "deny", "*.pem": "deny" } } });
+      resetRunWarningState();
+
+      await runIgnore("credentials/**\n");
+      const content = await runPermissions({ permission: { read: { ".env": "deny" } } });
+
+      expect(readClaudeDeny(content)).toEqual(["Read(credentials/**)", "Read(.env)"]);
+    });
+
+    it("is idempotent across repeated permissions-only runs", async () => {
+      await runIgnore("credentials/**\n");
+      await runPermissions(SOURCE);
+      resetRunWarningState();
+
+      const logger = createMockLogger();
+      const first = await runPermissions(SOURCE, logger);
+      resetRunWarningState();
+      const second = await runPermissions(SOURCE);
+
+      // Without the ignore feature in the run, permissions manages every
+      // Read() entry (as in `.claude/settings.json`) and says so.
+      expect(readClaudeDeny(first)).toEqual(["Bash(curl *)", "Read(.env)"]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Read(credentials/**)"));
+      expect(second).toBe(first);
+    });
+
+    it("is idempotent across repeated ignore-only runs", async () => {
+      await runIgnore("credentials/**\n");
+      await runPermissions(SOURCE);
+      resetRunWarningState();
+
+      const first = await runIgnore("credentials/**\n");
+      resetRunWarningState();
+      const second = await runIgnore("credentials/**\n");
+
+      expect(second).toBe(first);
+      expect(readClaudeDeny(first)).toEqual(["Bash(curl *)", "Read(credentials/**)"]);
+    });
+
+    it("lets permissions create the list with the ignore entries when ignore had to skip it", async () => {
+      const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
+      try {
+        vi.stubEnv("HOME_DIR", homeDir);
+        await writeConfig(homeDir, [
+          "provider_options:",
+          "  claude:",
+          "    permissions:",
+          "      deny: [Bash(curl *)]",
+        ]);
+
+        // Ignore must not create the list (it would shadow the global one) ...
+        const skipped = await TaktIgnore.fromRulesyncIgnore({
+          outputRoot: testDir,
+          rulesyncIgnore: makeRulesyncIgnore("credentials/**\n"),
+        });
+        expect(skipped.getFileContent()).toBe("");
+        // ... but once the user opts in by authoring a list, the same run
+        // writes the ignore entries too, so the next run changes nothing.
+        const first = await runPermissions(SOURCE);
+        expect(readClaudeDeny(first)).toEqual([
+          "Bash(curl *)",
+          "Read(credentials/**)",
+          "Read(.env)",
+        ]);
+
+        resetRunWarningState();
+        await runIgnore("credentials/**\n");
+        const second = await runPermissions(SOURCE);
+        expect(second).toBe(first);
+      } finally {
+        await cleanupHome();
+      }
+    });
+
+    it("imports each entry once across ignore and permissions", async () => {
+      await writeConfig(testDir, [
+        "provider_options:",
+        "  claude:",
+        "    permissions:",
+        "      deny: [Read(./.env), Read(secrets/**), Bash(curl *)]",
+      ]);
+
+      const aiignore = (await TaktIgnore.fromFile({ outputRoot: testDir }))
+        .toRulesyncIgnore()
+        .getFileContent();
+      const permissions = (await TaktPermissions.fromFile({ outputRoot: testDir }))
+        .toRulesyncPermissions()
+        .getJson();
+
+      expect(aiignore).toBe("/.env\nsecrets/**");
+      expect(toRecord(permissions.takt).provider_options).toEqual({
+        claude: { permissions: { deny: ["Bash(curl *)"] } },
+      });
     });
   });
 

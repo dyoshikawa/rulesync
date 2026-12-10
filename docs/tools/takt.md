@@ -64,7 +64,9 @@ The block is owned by the checks feature: it is rewritten from `.rulesync/checks
 
 ## Ignore — Claude read denies
 
-Takt has no ignore file. In project mode the `.rulesync/.aiignore` patterns are added to `provider_options.claude.permissions.deny` in `.takt/config.yaml` as Claude Code `Read(<pattern>)` rules (Takt 0.76.0+), which Takt passes to `claude-sdk` / `claude` / `claude-headless`. Nothing is written for other providers (including `claude-terminal`), and the patterns are skipped with a warning in runtime provider mode. Rulesync only adds to that list and never removes from it, so delete a stale entry by hand. See [file formats](../reference/file-formats.md) for details.
+Takt has no ignore file. In project mode the `.rulesync/.aiignore` patterns go into `provider_options.claude.permissions.deny` in `.takt/config.yaml` as Claude Code `Read(<pattern>)` rules (Takt 0.76.0+), which Takt passes to `claude-sdk` / `claude` / `claude-headless`. As for Claude Code, the `Read(...)` entries belong to `.rulesync/.aiignore` and are rewritten on every generate, while other entries stay; generate it together with permissions, which writes the same list. Nothing is written for other providers (including `claude-terminal`), and the patterns are skipped with a warning in runtime provider mode.
+
+**Global deny lists are never switched off silently.** Takt replaces a deny list per layer, so a project list hides the global `~/.takt/config.yaml` one. When the project file has no list and the global file has one, rulesync does not create the project list from `.rulesync/.aiignore`; it warns instead. To opt in, author `takt.provider_options.claude.permissions.deny` in `.rulesync/permissions.*` (copying the global rules you still want), or add the list to `.takt/config.yaml` yourself. Higher Takt layers (a closer `provider_options` override, or `TAKT_PROVIDER_OPTIONS_CLAUDE_PERMISSIONS_DENY`) replace the list too. See [file formats](../reference/file-formats.md) for details.
 
 ## Scope
 

@@ -5,13 +5,16 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import { recordRunSharedEntries } from "../../utils/warned-once.js";
 import {
   readClaudeDenyList,
   resolveTaktClaudeDenyContext,
+  TAKT_CLAUDE_DENY_LIST_PATH,
   TAKT_CLAUDE_PERMISSIONS_DENY_KEY,
   TAKT_CLAUDE_PERMISSIONS_KEY,
   TAKT_CLAUDE_PROVIDER_OPTIONS_KEY,
   TAKT_PROVIDER_OPTIONS_KEY,
+  taktIgnoreReadDeniesKey,
 } from "../permissions/takt-permissions.js";
 import {
   applySharedConfigPatch,
@@ -34,10 +37,6 @@ import {
 
 export type TaktIgnoreParams = ToolIgnoreParams;
 
-const DENY_LIST_PATH =
-  `${TAKT_PROVIDER_OPTIONS_KEY}.${TAKT_CLAUDE_PROVIDER_OPTIONS_KEY}.` +
-  `${TAKT_CLAUDE_PERMISSIONS_KEY}.${TAKT_CLAUDE_PERMISSIONS_DENY_KEY}`;
-
 /** The Claude deny list of a parsed Takt `config.yaml`, when it has one. */
 const denyListOf = (config: Record<string, unknown>): string[] | undefined => {
   const providerOptions = config[TAKT_PROVIDER_OPTIONS_KEY];
@@ -57,11 +56,14 @@ const denyListOf = (config: Record<string, unknown>): string[] | undefined => {
  * entry the Claude Code ignore adapter writes to `.claude/settings.json`.
  * https://github.com/nrslib/takt/blob/main/docs/configuration.md#claude-read-deny-rules
  *
- * The entries are added to the list already in the file and nothing is ever
- * removed from it, so a deny the user or the permissions feature wrote is never
- * dropped (the permissions feature, which runs later, keeps these `Read(...)`
- * entries in turn). A pattern taken out of `.aiignore` therefore stays in the
- * list until it is removed by hand.
+ * Ownership mirrors the Claude Code ignore target (`applyIgnoreReadDenies`):
+ * the `Read(...)` entries of the list belong to the ignore source and are
+ * replaced as a whole on every generate, so a pattern taken out of `.aiignore`
+ * is removed; every other entry is kept. The permissions feature, which writes
+ * the same list later in the run, re-adds its own `Read(...)` entries and keeps
+ * these (they are recorded for the run). A list that does not exist yet is not
+ * created while the global `~/.takt/config.yaml` has one, because the project
+ * list would replace it.
  *
  * Nothing is written when the active provider is not Claude-family (no other
  * provider reads the list) or, with a warning, in runtime provider mode, where
@@ -222,7 +224,8 @@ async function buildFileContent({
   readDenies: string[];
   logger?: Logger | undefined;
 }): Promise<string> {
-  if (readDenies.length === 0) {
+  const existingDeny = denyListOf(config);
+  if (readDenies.length === 0 && existingDeny === undefined) {
     return existingContent;
   }
 
@@ -234,42 +237,61 @@ async function buildFileContent({
     logger,
   });
   if (!context.claudeFamily) {
-    logger?.warn(
-      `Takt ignore: not writing the ignore patterns to "${DENY_LIST_PATH}" in ${filePath} ` +
-        `because the active provider ${quoteValueForWarning(context.provider)} does not read ` +
-        `that list (only claude-sdk, claude and claude-headless do).`,
-    );
+    if (readDenies.length > 0) {
+      logger?.warn(
+        `Takt ignore: not writing the ignore patterns to "${TAKT_CLAUDE_DENY_LIST_PATH}" in ` +
+          `${filePath} because the active provider ${quoteValueForWarning(context.provider)} ` +
+          `does not read that list (only claude-sdk, claude and claude-headless do).`,
+      );
+    }
     return existingContent;
   }
   if (context.runtimeActive) {
-    logger?.warn(
-      `Takt ignore: not writing the ignore patterns to "${DENY_LIST_PATH}" in ${filePath} ` +
-        `because ${context.runtimeFilePaths.join(" + ")} puts Takt in runtime provider mode, ` +
-        `where any legacy provider setting in config.yaml makes Takt fail. To have Claude ` +
-        `enforce them, add ${readDenies.join(", ")} under ` +
-        `\`${TAKT_CLAUDE_PERMISSIONS_KEY}.${TAKT_CLAUDE_PERMISSIONS_DENY_KEY}\` in the options ` +
-        `of a Claude profile in runtime.yaml.`,
-    );
+    if (readDenies.length > 0) {
+      logger?.warn(
+        `Takt ignore: not writing the ignore patterns to "${TAKT_CLAUDE_DENY_LIST_PATH}" in ` +
+          `${filePath} because ${context.runtimeFilePaths.join(" + ")} puts Takt in runtime ` +
+          `provider mode, where any legacy provider setting in config.yaml makes Takt fail. To ` +
+          `have Claude enforce them, add ${readDenies.join(", ")} under ` +
+          `\`${TAKT_CLAUDE_PERMISSIONS_KEY}.${TAKT_CLAUDE_PERMISSIONS_DENY_KEY}\` in the options ` +
+          `of a Claude profile in runtime.yaml.`,
+      );
+    }
     return existingContent;
   }
 
-  const existingDeny = denyListOf(config) ?? [];
-  const deny = [...new Set([...existingDeny, ...readDenies])];
+  // The permissions feature runs later in the same generate and writes the
+  // same list; it keeps these entries instead of treating them as stale.
+  recordRunSharedEntries(taktIgnoreReadDeniesKey(filePath), readDenies);
 
-  // Takt replaces a deny list per layer instead of concatenating it, so the
-  // project list hides the global one. The global entries are usually personal
-  // paths and are not copied into the (committed) project file; a warning names
-  // the ones Claude stops applying here instead.
-  const shadowedGlobalDeny = context.globalDeny.filter((rule) => !deny.includes(rule));
-  if (shadowedGlobalDeny.length > 0) {
-    logger?.warn(
-      `Takt ignore: the "${DENY_LIST_PATH}" list in ${filePath} replaces the one in ` +
-        `${context.globalFilePath ?? "the global config.yaml"} for this project, because Takt ` +
-        `does not concatenate deny lists across layers. Claude will no longer apply ` +
-        `${shadowedGlobalDeny.join(", ")} here unless you add them to .rulesync/.aiignore or to ` +
-        `the project list.`,
-    );
+  if (existingDeny === undefined) {
+    // Takt replaces a deny list per layer instead of concatenating it, so a
+    // new project list would switch off every rule of a global one for this
+    // project — `Bash(...)` rules included. The global rules are usually
+    // personal and are never copied into the (committed) project file, so the
+    // list is not created at all; the user opts in by authoring one.
+    if (context.globalDeny.length > 0) {
+      logger?.warn(
+        `Takt ignore: not writing the ignore patterns (${readDenies.join(", ")}) to ` +
+          `"${TAKT_CLAUDE_DENY_LIST_PATH}" in ${filePath}: that file has no such list yet, and ` +
+          `creating one would replace the list in ` +
+          `${context.globalFilePath ?? "the global config.yaml"} for this project (Takt does ` +
+          `not concatenate deny lists across layers), so Claude would stop applying ` +
+          `${context.globalDeny.join(", ")} here. To opt in, author ` +
+          `\`takt.provider_options.claude.permissions.deny\` in .rulesync/permissions.* (copying ` +
+          `the global rules you want to keep), or add the list to ${filePath} yourself.`,
+      );
+      return existingContent;
+    }
   }
+
+  // Mirrors `applyIgnoreReadDenies`: the `Read(...)` entries are the ignore
+  // source's and are replaced as a whole, so a pattern taken out of
+  // `.rulesync/.aiignore` is removed; every other entry is kept.
+  const preserved = (existingDeny ?? []).filter(
+    (rule) => !isReadDenyEntry(rule) || readDenies.includes(rule),
+  );
+  const deny = [...new Set([...preserved, ...readDenies])];
   return applySharedConfigPatch({
     fileKey: TAKT_CONFIG_SHARED_FILE_KEY,
     feature: "ignore",
@@ -277,7 +299,10 @@ async function buildFileContent({
     patch: {
       [TAKT_PROVIDER_OPTIONS_KEY]: {
         [TAKT_CLAUDE_PROVIDER_OPTIONS_KEY]: {
-          [TAKT_CLAUDE_PERMISSIONS_KEY]: { [TAKT_CLAUDE_PERMISSIONS_DENY_KEY]: deny },
+          [TAKT_CLAUDE_PERMISSIONS_KEY]: {
+            // `undefined` drops the key; `[]` would mask a global list.
+            [TAKT_CLAUDE_PERMISSIONS_DENY_KEY]: deny.length > 0 ? deny : undefined,
+          },
         },
       },
     },
