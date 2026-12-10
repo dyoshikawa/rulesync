@@ -192,7 +192,24 @@ describe("CodewhaleHooks", () => {
       const parsed = smolToml.parse(hooks.getFileContent()) as { hooks: ParsedEntries };
       // Codewhale's pre_compact takes no tool_name condition, so a matcher is not emitted.
       expect(parsed.hooks).toEqual([{ event: "pre_compact", command: "echo compact" }]);
-      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining("v0.10.5 or later"));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("v0.10.5 or later"));
+    });
+
+    it("should warn about the minimum version for a pre_compact hook from the override block alone", async () => {
+      const logger = createMockLogger();
+      const hooks = await CodewhaleHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({
+          version: 1,
+          hooks: {},
+          codewhale: { hooks: { preCompact: [{ command: "echo compact" }] } },
+        }),
+        logger,
+      });
+
+      const parsed = smolToml.parse(hooks.getFileContent()) as { hooks: ParsedEntries };
+      expect(parsed.hooks).toEqual([{ event: "pre_compact", command: "echo compact" }]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("v0.10.5 or later"));
     });
 
     it("should not note the minimum version when no pre_compact hook is emitted", async () => {
@@ -205,7 +222,7 @@ describe("CodewhaleHooks", () => {
         }),
         logger,
       });
-      expect(logger.info).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("should let a native pre_compact override key replace the shared preCompact", async () => {
@@ -219,6 +236,28 @@ describe("CodewhaleHooks", () => {
       });
       const parsed = smolToml.parse(hooks.getFileContent()) as { hooks: ParsedEntries };
       expect(parsed.hooks).toEqual([{ event: "pre_compact", command: "echo compact" }]);
+    });
+
+    it("should emit a native mapped override key alone and warn about the rewrite", async () => {
+      const logger = createMockLogger();
+      const hooks = await CodewhaleHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({
+          version: 1,
+          hooks: {},
+          codewhale: { hooks: { turn_end: [{ command: "echo native" }] } },
+        }),
+        logger,
+      });
+
+      const parsed = smolToml.parse(hooks.getFileContent()) as { hooks: ParsedEntries };
+      expect(parsed.hooks).toEqual([{ event: "turn_end", command: "echo native" }]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'reading codewhale.hooks event "turn_end" as the canonical "stop" event',
+        ),
+      );
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("skipping"));
     });
 
     it("should concatenate override hooks authored under both spellings of an event", async () => {
