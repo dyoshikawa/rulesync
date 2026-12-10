@@ -5,6 +5,7 @@ import { z } from "zod/mini";
 import { KIRO_AGENTS_DIR_PATH } from "../../constants/kiro-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import { formatError } from "../../utils/error.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import { getKiroRelativeDirPath } from "../../utils/kiro.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
@@ -72,9 +73,7 @@ export class KiroSubagent extends ToolSubagent {
         KiroCliSubagentJsonSchema.parse(parsed);
       } catch (error) {
         throw new Error(
-          `Invalid JSON in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          `Invalid JSON in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(error)}`,
           { cause: error },
         );
       }
@@ -117,9 +116,7 @@ export class KiroSubagent extends ToolSubagent {
       parsed = JSON.parse(this.body);
     } catch (error) {
       throw new Error(
-        `Failed to parse JSON in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        `Failed to parse JSON in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
         { cause: error },
       );
     }
@@ -234,9 +231,7 @@ export class KiroSubagent extends ToolSubagent {
     if (validate) {
       const result = subagent.validate();
       if (!result.success) {
-        throw new Error(
-          `Invalid JSON in ${filePath}: ${result.error instanceof Error ? result.error.message : String(result.error)}`,
-        );
+        throw new Error(`Invalid JSON in ${filePath}: ${formatError(result.error)}`);
       }
     }
 

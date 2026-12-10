@@ -5,6 +5,7 @@ import { PI_MODELS_SCHEMA_URL } from "../../constants/pi-paths.js";
 import { deriveSharedFileWriters } from "../../lib/shared-file-derive.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
+import { formatError } from "../../utils/error.js";
 import * as sharedConfigGateway from "./shared-config-gateway.js";
 import {
   applyIgnoreReadDenies,
@@ -106,6 +107,61 @@ describe("parseSharedConfig", () => {
         filePath: ".claude/settings.json",
       }),
     ).toThrow(/Failed to parse shared config at \.claude\/settings\.json/);
+  });
+
+  describe("does not echo the file content of a syntax error", () => {
+    const secret = "sk-live-SECRET-0123456789";
+    const cases = [
+      {
+        format: "yaml",
+        filePath: ".hermes/config.yaml",
+        fileContent: `model: hermes-3\nproviders:\n  api_key: ${secret}\n    bad: [\n`,
+        line: 4,
+      },
+      {
+        format: "toml",
+        filePath: ".codex/config.toml",
+        fileContent: `model = "gpt"\napi_key = "${secret}\nnext = 1\n`,
+        line: 2,
+      },
+      {
+        format: "json",
+        filePath: ".goose/custom_providers/acme.json",
+        fileContent: `{\n  "api_key": "${secret}" x\n}`,
+        line: 2,
+      },
+      {
+        format: "json",
+        filePath: ".goose/custom_providers/acme.json",
+        fileContent: `{"api_key": ${secret}}`,
+        line: undefined,
+      },
+    ] as const;
+
+    it.each(cases)(
+      "$format: names the file and line but not the secret",
+      ({ format, filePath, fileContent, line }) => {
+        let thrown: unknown;
+        try {
+          parseSharedConfig({ format, fileContent, filePath });
+        } catch (error) {
+          thrown = error;
+        }
+        expect(thrown).toBeInstanceOf(Error);
+        const message = (thrown as Error).message;
+        // What a processor logs as its warning is `formatError` of the thrown error.
+        const warning = formatError(thrown);
+
+        for (const text of [message, warning]) {
+          expect(text).toContain(`Failed to parse shared config at ${filePath}`);
+          expect(text).not.toContain(secret);
+          expect(text).not.toContain("sk-live");
+          if (line !== undefined) {
+            expect(text).toMatch(new RegExp(`\\(line ${line}, column \\d+\\)`));
+          }
+        }
+      },
+    );
   });
 
   it("drops prototype-pollution keys recursively", () => {

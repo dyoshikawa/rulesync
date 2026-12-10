@@ -286,7 +286,7 @@ export class VibePermissions extends ToolPermissions {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? "";
-    const config = parseVibeConfig(existingContent);
+    const config = parseExistingVibeConfig({ fileContent: existingContent, filePath });
 
     // Vibe has no all-tools table: `*` restrictions reach `bash` and withhold
     // the allows they cover in the other categories. Vibe has no pattern-level
@@ -1328,6 +1328,27 @@ function resolveEnabledToolsPatch({
     return declared.length > 0 ? declared.toSorted() : undefined;
   }
   return enabledTools.size > 0 ? [...enabledTools].toSorted() : undefined;
+}
+
+/**
+ * Parse the existing Vibe config a write merges into, naming the file in
+ * the error (the parser's own message is reduced by `formatError` to its
+ * reason and position, so a credential in the file is not echoed).
+ */
+function parseExistingVibeConfig({
+  fileContent,
+  filePath,
+}: {
+  fileContent: string;
+  filePath: string;
+}): VibeConfig {
+  try {
+    return parseVibeConfig(fileContent);
+  } catch (error) {
+    throw new Error(`Failed to parse existing Vibe config at ${filePath}: ${formatError(error)}`, {
+      cause: error,
+    });
+  }
 }
 
 function parseVibeConfig(fileContent: string): VibeConfig {
