@@ -213,37 +213,144 @@ function readHermesDefault(config: Record<string, unknown>): ModelsDefault | und
   if (!isRecord(model)) return undefined;
   const { provider, default: modelId } = model;
   if (typeof provider !== "string" || typeof modelId !== "string") return undefined;
-  const providerId = provider.toLowerCase().startsWith(HERMES_CUSTOM_PREFIX)
-    ? provider.slice(HERMES_CUSTOM_PREFIX.length)
-    : provider;
+  let providerId = provider;
+  if (provider.toLowerCase().startsWith(HERMES_CUSTOM_PREFIX)) {
+    // `custom:<slug>` names the `providers:` entry whose key has that slug.
+    const slug = toHermesCustomProviderSlug(provider);
+    const providers = isRecord(config.providers) ? config.providers : {};
+    providerId =
+      Object.keys(providers).find((key) => toHermesCustomProviderSlug(key) === slug) ??
+      provider.slice(HERMES_CUSTOM_PREFIX.length);
+  }
   // Bare `custom` names no provider entry, so there is nothing to point at.
   if (providerId === "" || providerId === "custom" || providerId === "auto") return undefined;
   const candidate = { provider: providerId, model: modelId };
   return ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
 }
 
+// The entry fields Rulesync writes (and the aliases Hermes reads for them);
+// every other field of an existing entry, such as `api_key`, `key_cmd`,
+// `extra_headers` or `ssl_verify`, is kept.
+const HERMES_MAPPED_PROVIDER_FIELDS = [
+  "name",
+  "api",
+  "url",
+  "base_url",
+  "key_env",
+  "api_key_env",
+  "transport",
+  "api_mode",
+  "models",
+] as const;
+
+function withoutKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
+}
+
 /**
- * Warns about `providers:` entries a write replaces: Rulesync writes each
- * entry it generates as a whole, so fields it has no slot for (such as
- * `extra_headers`, `api_key` or `key_cmd`) do not survive.
+ * The generated entry merged over an existing entry with the same key: the
+ * fields Rulesync maps are replaced, and every other field (credentials
+ * included) is kept, as is every other field of a model listed in both.
  */
-function warnReplacedHermesProviders({
+export function mergeHermesProvider({
   existing,
   generated,
+}: {
+  existing: unknown;
+  generated: HermesProvider;
+}): HermesProvider {
+  if (!isRecord(existing)) return generated;
+  const existingModels = isRecord(existing.models) ? existing.models : {};
+  const generatedModels = isRecord(generated.models) ? generated.models : undefined;
+  const models =
+    generatedModels &&
+    Object.fromEntries(
+      Object.entries(generatedModels).map(([id, model]) => {
+        const previous = Object.hasOwn(existingModels, id) ? existingModels[id] : undefined;
+        return [
+          id,
+          isRecord(previous) && isRecord(model)
+            ? { ...withoutKeys(previous, ["context_length"]), ...model }
+            : model,
+        ];
+      }),
+    );
+  return {
+    ...withoutKeys(existing, HERMES_MAPPED_PROVIDER_FIELDS),
+    ...generated,
+    ...(models && { models }),
+  };
+}
+
+/**
+ * Warns about `providers:` entries a write changes, so an update of a
+ * hand-written entry is never silent.
+ */
+function warnChangedHermesProviders({
+  existing,
+  merged,
   logger,
 }: {
   existing: Record<string, unknown>;
-  generated: Record<string, HermesProvider>;
+  merged: Record<string, HermesProvider>;
   logger?: Logger;
 }): void {
-  const changed = Object.keys(generated).filter(
-    (id) => Object.hasOwn(existing, id) && !isDeepStrictEqual(existing[id], generated[id]),
+  const changed = Object.keys(merged).filter(
+    (id) => Object.hasOwn(existing, id) && !isDeepStrictEqual(existing[id], merged[id]),
   );
   if (changed.length > 0) {
     logger?.warn(
-      `Hermes Agent models: replacing provider(s) in config.yaml with the generated entries (fields Rulesync has no slot for are dropped): ${changed.join(", ")}.`,
+      `Hermes Agent models: updating provider(s) in config.yaml with the generated entries (fields Rulesync has no slot for, such as credentials and headers, are kept): ${changed.join(", ")}.`,
     );
   }
+}
+
+function toHermesProviders({
+  providers,
+  logger,
+}: {
+  providers: Record<string, RulesyncModelProvider>;
+  logger?: Logger;
+}): Record<string, HermesProvider> {
+  const generated: Record<string, HermesProvider> = {};
+  for (const [id, provider] of Object.entries(providers)) {
+    if (isPrototypePollutionKey(id)) continue;
+    const entry = toHermesProvider({ id, provider, logger });
+    if (entry) generated[id] = entry;
+  }
+  return generated;
+}
+
+/**
+ * The default to write, if any. A default that names a provider the file
+ * declares but that is skipped (with a warning of its own) would point Hermes
+ * at an entry that does not exist, or at a built-in provider of the same name.
+ */
+function hermesDefaultToWrite({
+  defaultValue,
+  providers,
+  generated,
+  logger,
+}: {
+  defaultValue: ModelsDefault | undefined;
+  providers: Record<string, RulesyncModelProvider>;
+  generated: Record<string, HermesProvider>;
+  logger?: Logger;
+}): ModelsDefault | undefined {
+  if (defaultValue === undefined) return undefined;
+  if (
+    Object.hasOwn(providers, defaultValue.provider) &&
+    !Object.hasOwn(generated, defaultValue.provider)
+  ) {
+    logger?.warn(
+      `Hermes Agent models: not writing the default model: its provider "${defaultValue.provider}" is skipped.`,
+    );
+    return undefined;
+  }
+  return defaultValue;
 }
 
 /**
@@ -333,19 +440,22 @@ export class HermesagentModels extends ToolModels {
       toolTarget: "hermesagent",
     });
 
-    const generated: Record<string, HermesProvider> = {};
-    for (const [id, provider] of Object.entries(providers)) {
-      if (isPrototypePollutionKey(id)) continue;
-      const entry = toHermesProvider({ id, provider, logger });
-      if (entry) generated[id] = entry;
-    }
+    const generated = toHermesProviders({ providers, logger });
+    const defaultToWrite = hermesDefaultToWrite({ defaultValue, providers, generated, logger });
 
     let fileContent = existingContent;
-    if (Object.keys(generated).length > 0 || defaultValue) {
+    if (Object.keys(generated).length > 0 || defaultToWrite) {
       const fileKey = getHermesagentConfigSharedFileKey({ global: true });
       const config = parseSharedConfigFile({ fileKey, fileContent: existingContent, filePath });
       const existingProviders = isRecord(config.providers) ? config.providers : {};
-      warnReplacedHermesProviders({ existing: existingProviders, generated, logger });
+      const merged: Record<string, HermesProvider> = {};
+      for (const [id, entry] of Object.entries(generated)) {
+        merged[id] = mergeHermesProvider({
+          existing: Object.hasOwn(existingProviders, id) ? existingProviders[id] : undefined,
+          generated: entry,
+        });
+      }
+      warnChangedHermesProviders({ existing: existingProviders, merged, logger });
       const existingModel = isRecord(config.model) ? config.model : {};
       fileContent = applySharedConfigPatch({
         fileKey,
@@ -355,18 +465,18 @@ export class HermesagentModels extends ToolModels {
           // Entries the file does not declare (other custom providers, and
           // blocks that tune a built-in provider) are kept.
           ...(Object.keys(generated).length > 0 && {
-            providers: { ...existingProviders, ...generated },
+            providers: { ...existingProviders, ...merged },
           }),
           // The rest of the `model` block (base_url, context_length, ...) is
           // kept; Hermes uses its `base_url` only for the provider it was set
           // with, and a named provider routes to its own `api`.
-          ...(defaultValue && {
+          ...(defaultToWrite && {
             model: {
               ...existingModel,
-              provider: Object.hasOwn(generated, defaultValue.provider)
-                ? toHermesCustomProviderSlug(defaultValue.provider)
-                : defaultValue.provider,
-              default: resolveDefaultModelId({ defaultValue, providers }),
+              provider: Object.hasOwn(generated, defaultToWrite.provider)
+                ? toHermesCustomProviderSlug(defaultToWrite.provider)
+                : defaultToWrite.provider,
+              default: resolveDefaultModelId({ defaultValue: defaultToWrite, providers }),
             },
           }),
         },

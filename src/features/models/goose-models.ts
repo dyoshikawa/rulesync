@@ -103,6 +103,131 @@ const GOOSE_PROVIDER_ID_PATTERN = /^[a-z0-9_][a-z0-9_-]*$/;
 
 const ENV_VAR_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/**
+ * Provider IDs Goose ships: its native providers and the declarative providers
+ * bundled with it. Goose registers custom providers after these, so a custom
+ * provider file with one of these IDs replaces the provider Goose ships.
+ *
+ * @see https://github.com/aaif-goose/goose/blob/main/crates/goose/src/providers/init.rs
+ * @see https://github.com/aaif-goose/goose/tree/main/crates/oi-kit-providers/src/declarative/definitions
+ */
+export const GOOSE_BUILTIN_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  // Native providers.
+  "amp-acp",
+  "anthropic",
+  "avian",
+  "aws_bedrock",
+  "azure_foundry",
+  "azure_openai",
+  "chatgpt_codex",
+  "claude-acp",
+  "claude-code",
+  "codex",
+  "codex-acp",
+  "copilot-acp",
+  "cursor-agent",
+  "custom_anthropic",
+  "databricks",
+  "databricks_v2",
+  "gcp_vertex_ai",
+  "gemini-cli",
+  "gemini_oauth",
+  "github_copilot",
+  "gondola",
+  "google",
+  "huggingface",
+  "kimi_code",
+  "litellm",
+  "local",
+  "muse_code",
+  "nano-gpt",
+  "ollama",
+  "openai",
+  "openrouter",
+  "pi-acp",
+  "sagemaker_tgi",
+  "snowflake",
+  "tetrate",
+  "xai",
+  "xai_oauth",
+  // Bundled declarative providers.
+  "aigateway",
+  "aihubmix",
+  "aimlapi",
+  "alibaba",
+  "amazeeai",
+  "atomic_chat",
+  "celeris",
+  "cerebras",
+  "cortecs",
+  "custom_deepseek",
+  "custom_tensorix",
+  "empiriolabs",
+  "eurouter",
+  "fireworks-ai",
+  "friendli",
+  "futurmix",
+  "groq",
+  "iflytek",
+  "iflytek_astron",
+  "inception",
+  "ionet",
+  "lemonade",
+  "llama_swap",
+  "llmman",
+  "lmstudio",
+  "lynkr",
+  "meta",
+  "minimax",
+  "mistral",
+  "moonshot",
+  "nearai",
+  "novita",
+  "nvidia",
+  "ollama_cloud",
+  "omlx",
+  "onysoft",
+  "opencode_go",
+  "opencode_zen",
+  "opper",
+  "orcarouter",
+  "ovhcloud",
+  "perplexity",
+  "pleumrouter",
+  "routerplex",
+  "routstr",
+  "sakana",
+  "saladcloud",
+  "saygm",
+  "scaleway",
+  "tanzu_ai",
+  "together",
+  "trustedrouter",
+  "venice",
+  "vercel_ai_gateway",
+  "zai",
+  "zai_coding_plan",
+  "zhipu",
+]);
+
+// Goose's Anthropic engine requests `v1/messages` below its `base_url`, while a
+// models.dev `api` for an Anthropic-compatible provider already ends in `/v1`
+// (as `@ai-sdk/anthropic`'s `baseURL` does).
+// @see https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/anthropic.rs
+// @see https://github.com/aaif-goose/goose/blob/main/crates/oi-kit-providers/src/api_client.rs
+const ANTHROPIC_VERSION_SUFFIX_PATTERN = /\/v1\/?$/;
+
+function toGooseBaseUrl({ engine, api }: { engine: string; api: string }): string {
+  return engine === "anthropic" ? api.replace(ANTHROPIC_VERSION_SUFFIX_PATTERN, "") : api;
+}
+
+function fromGooseBaseUrl({ npm, baseUrl }: { npm: string; baseUrl: string }): string {
+  if (npm !== "@ai-sdk/anthropic" || ANTHROPIC_VERSION_SUFFIX_PATTERN.test(baseUrl)) {
+    return baseUrl;
+  }
+  return `${baseUrl.replace(/\/+$/, "")}/v1`;
+}
+
 // models.dev prices are USD per million tokens; Goose's are USD per token.
 const TOKENS_PER_PRICE_UNIT = 1_000_000;
 
@@ -183,6 +308,12 @@ export function toGooseProvider({
     );
     return undefined;
   }
+  if (GOOSE_BUILTIN_PROVIDER_IDS.has(id)) {
+    logger?.warn(
+      `Goose models: skipping provider "${id}": Goose ships a provider with this ID, and a custom provider file would replace it. Give the provider another ID in .rulesync/models.jsonc.`,
+    );
+    return undefined;
+  }
   if (provider.api === undefined || provider.api === "") {
     logger?.warn(
       `Goose models: skipping provider "${id}": it has no base URL (\`api\`), which a Goose custom provider requires.`,
@@ -216,7 +347,7 @@ export function toGooseProvider({
     // Goose reads the key from this environment variable (or its keyring);
     // without one, it sends no credential.
     api_key_env: apiKeyEnv ?? "",
-    base_url: provider.api,
+    base_url: toGooseBaseUrl({ engine, api: provider.api }),
     models,
     requires_auth: apiKeyEnv !== undefined,
   };
@@ -281,11 +412,79 @@ function fromGooseProvider({
   return {
     ...(provider.display_name !== undefined &&
       provider.display_name !== id && { name: provider.display_name }),
-    api: provider.base_url,
+    api: fromGooseBaseUrl({ npm, baseUrl: provider.base_url }),
     ...(env !== undefined && { env }),
     npm,
     ...(Object.keys(models).length > 0 && { models }),
   };
+}
+
+// The provider and model fields Rulesync writes; every other field of an
+// existing file (such as `headers`, `timeout_seconds`, `auth` or a model's
+// `request_params`) is kept.
+const GOOSE_MAPPED_MODEL_FIELDS = [
+  "name",
+  "context_limit",
+  "reasoning",
+  "supports_vision",
+  "input_token_cost",
+  "output_token_cost",
+  "cache_read_token_cost",
+  "cache_write_token_cost",
+] as const;
+
+function withoutKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
+}
+
+/**
+ * The generated provider merged over an existing custom provider file with the
+ * same ID: the fields Rulesync maps are replaced, and every other field of the
+ * file and of its models is kept. An `auth` command in the file is kept as the
+ * credential, because Goose refuses a provider that also sets `api_key_env`.
+ */
+export function mergeGooseProvider({
+  relativePath,
+  existingContent,
+  generated,
+  logger,
+}: {
+  relativePath: string;
+  existingContent: string | null;
+  generated: GooseProvider;
+  logger?: Logger;
+}): Record<string, unknown> {
+  if (existingContent === null || existingContent.trim() === "") return generated;
+  let existing: unknown;
+  try {
+    existing = JSON.parse(existingContent);
+  } catch {
+    logger?.warn(`Goose models: replacing ${relativePath}, which is not valid JSON.`);
+    return generated;
+  }
+  if (!isRecord(existing)) return generated;
+
+  const existingModels = Array.isArray(existing.models) ? existing.models.filter(isRecord) : [];
+  const models = (generated.models ?? []).map((model) => {
+    const previous = existingModels.find((candidate) => candidate.name === model.name);
+    return previous ? { ...withoutKeys(previous, GOOSE_MAPPED_MODEL_FIELDS), ...model } : model;
+  });
+  const merged: Record<string, unknown> = { ...existing, ...generated, models };
+  if (existing.auth !== undefined && generated.api_key_env) {
+    logger?.warn(
+      `Goose models: ${relativePath} authenticates with \`auth.command\`, which Goose does not allow next to \`api_key_env\`, so the file keeps its command and the \`env\` name is not written.`,
+    );
+    merged.api_key_env = "";
+  }
+  if (!isDeepStrictEqual(existing, merged)) {
+    logger?.warn(
+      `Goose models: updating ${relativePath} with the generated provider (fields Rulesync has no slot for are kept).`,
+    );
+  }
+  return merged;
 }
 
 const gooseConfigPaths = (): ToolModelsSettablePaths => ({
@@ -390,18 +589,29 @@ export class GooseModels extends ToolModels {
     for (const fileName of fileNames.toSorted()) {
       const content = await readFileContentOrNull(join(dirPath, fileName));
       if (content === null) continue;
-      let parsed: GooseProvider;
+      const relativePath = join(GOOSE_CUSTOM_PROVIDERS_DIR_PATH, fileName);
+      let raw: unknown;
       try {
-        const result = GooseProviderSchema.safeParse(JSON.parse(content));
-        if (!result.success) throw result.error;
-        parsed = result.data;
-      } catch (error) {
-        logger?.warn(
-          `Goose models: skipping ${join(GOOSE_CUSTOM_PROVIDERS_DIR_PATH, fileName)}: ${formatError(error)}`,
-        );
+        raw = JSON.parse(content);
+      } catch {
+        // The parser's message quotes part of the input, which may hold a key.
+        logger?.warn(`Goose models: skipping ${relativePath}: it is not valid JSON.`);
         continue;
       }
-      const id = parsed.name || fileName.slice(0, -".json".length);
+      const result = GooseProviderSchema.safeParse(raw);
+      if (!result.success) {
+        logger?.warn(`Goose models: skipping ${relativePath}: ${formatError(result.error)}`);
+        continue;
+      }
+      const parsed = result.data;
+      const fileId = fileName.slice(0, -".json".length);
+      // Goose registers a custom provider under its `name`, not its file name.
+      const id = parsed.name || fileId;
+      if (id !== fileId) {
+        logger?.warn(
+          `Goose models: ${relativePath} declares the provider "${id}"; it is imported under that ID, which is the one Goose uses.`,
+        );
+      }
       if (isPrototypePollutionKey(id) || Object.hasOwn(out, id)) continue;
       out[id] = parsed;
     }
@@ -449,7 +659,23 @@ export class GooseModels extends ToolModels {
       toolTarget: "goose",
     });
     let fileContent = existingContent;
-    if (defaultValue) {
+    const defaultProvider =
+      defaultValue && Object.hasOwn(providers, defaultValue.provider)
+        ? providers[defaultValue.provider]
+        : undefined;
+    // A default that names a provider the file declares but Goose cannot load
+    // (skipped with a warning of its own) would point Goose at nothing, or at
+    // the provider Goose ships under that ID.
+    const defaultIsSkipped =
+      defaultValue !== undefined &&
+      defaultProvider !== undefined &&
+      toGooseProvider({ id: defaultValue.provider, provider: defaultProvider }) === undefined;
+    if (defaultValue && defaultIsSkipped) {
+      logger?.warn(
+        `Goose models: not writing the default model: its provider "${defaultValue.provider}" is skipped.`,
+      );
+    }
+    if (defaultValue && !defaultIsSkipped) {
       const fileKey = sharedConfigFileKey(paths);
       const config = parseSharedConfigFile({ fileKey, fileContent: existingContent, filePath });
       const existingProviders = isRecord(config.providers) ? config.providers : {};
@@ -512,28 +738,21 @@ export class GooseModels extends ToolModels {
       const entry = toGooseProvider({ id, provider, logger });
       if (!entry) continue;
       const relativeFilePath = `${id}.json`;
-      const existing = await readFileContentOrNull(
+      const existingContent = await readFileContentOrNull(
         join(outputRoot, GOOSE_CUSTOM_PROVIDERS_DIR_PATH, relativeFilePath),
       );
-      if (existing !== null && existing.trim() !== "") {
-        let unchanged = false;
-        try {
-          unchanged = isDeepStrictEqual(JSON.parse(existing), entry);
-        } catch {
-          unchanged = false;
-        }
-        if (!unchanged) {
-          logger?.warn(
-            `Goose models: replacing ${join(GOOSE_CUSTOM_PROVIDERS_DIR_PATH, relativeFilePath)} with the generated provider (fields Rulesync has no slot for, such as \`headers\` or \`auth\`, are dropped).`,
-          );
-        }
-      }
+      const merged = mergeGooseProvider({
+        relativePath: join(GOOSE_CUSTOM_PROVIDERS_DIR_PATH, relativeFilePath),
+        existingContent,
+        generated: entry,
+        logger,
+      });
       files.push(
         new GooseCustomProvider({
           outputRoot,
           relativeDirPath: GOOSE_CUSTOM_PROVIDERS_DIR_PATH,
           relativeFilePath,
-          fileContent: JSON.stringify(entry, null, 2),
+          fileContent: JSON.stringify(merged, null, 2),
           global,
         }),
       );

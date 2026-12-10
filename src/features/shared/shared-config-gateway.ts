@@ -664,6 +664,10 @@ export const sharedConfigFileKey = ({
  */
 const HERMES_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "yaml",
+  // The user's primary Hermes config (model, providers, terminal, ...): refuse
+  // to read-modify-write a file that does not parse to a mapping rather than
+  // replacing it with generated output.
+  invalidRootPolicy: "error",
   features: {
     // The plugins block is recomputed from the existing file (enabled list
     // appended) before being applied, so the whole key is owned here.

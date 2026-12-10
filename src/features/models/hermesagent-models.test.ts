@@ -110,14 +110,88 @@ describe.skipIf(process.platform === "win32")("Hermes Agent models mapping", () 
     expect(written).toContain("request_timeout_seconds: 300");
     expect(written).toContain("command: npx");
     expect(written).toContain("context_length: 64000");
-    expect(written).not.toContain("extra_headers");
+    // Fields Rulesync has no slot for are kept on the updated entry.
+    expect(written).toContain("extra_headers");
+    expect(written).not.toContain("http://old/v1");
     expect(written).toContain("provider: custom:local");
     expect(written).toContain("default: ollama/qwen3-coder:30b");
     expect(hermes.toRulesyncModels().getJson().default).toEqual({
       provider: "local",
       model: "ollama/qwen3-coder:30b",
     });
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("replacing provider(s)"));
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("updating provider(s)"));
+  });
+
+  it("keeps a provider's credentials through import and generate", async () => {
+    await writeFileContent(
+      join(testDir, CONFIG_PATH),
+      [
+        "providers:",
+        "  work:",
+        "    api: https://gpu.example.com/v1",
+        "    key_cmd: my-auth-cli print-token",
+        "    extra_headers:",
+        "      x-team: core",
+        "    models:",
+        "      llama3:",
+        "        context_length: 65536",
+        "        supports_vision: true",
+        "  keyed:",
+        "    base_url: http://keyed/v1",
+        "    api_key: sk-literal",
+        "",
+      ].join("\n"),
+    );
+    const imported = (
+      await HermesagentModels.fromFile({ outputRoot: testDir, global: true })
+    ).toRulesyncModels();
+    await generate({ source: imported.getJson() });
+
+    const hermes = await HermesagentModels.fromFile({ outputRoot: testDir, global: true });
+    const written = await readFileContent(join(testDir, CONFIG_PATH));
+    expect(written).toContain("key_cmd: my-auth-cli print-token");
+    expect(written).toContain("x-team: core");
+    expect(written).toContain("api_key: sk-literal");
+    expect(written).toContain("supports_vision: true");
+    expect(hermes.toRulesyncModels().getJson()).toEqual(imported.getJson());
+  });
+
+  it("does not write a default whose provider is skipped", async () => {
+    const logger = createMockLogger();
+    await writeFileContent(join(testDir, CONFIG_PATH), "model:\n  provider: openrouter\n");
+    await generate({
+      source: { providers: { nourl: { env: ["K"] } }, default: { provider: "nourl", model: "m" } },
+      logger,
+    });
+    expect(await readFileContent(join(testDir, CONFIG_PATH))).toBe(
+      "model:\n  provider: openrouter\n",
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("not writing the default model"),
+    );
+  });
+
+  it("resolves a custom:<slug> default to the provider key with that slug", async () => {
+    await writeFileContent(
+      join(testDir, CONFIG_PATH),
+      "model:\n  provider: custom:local-box\n  default: m\nproviders:\n  Local Box:\n    api: http://x/v1\n",
+    );
+    const hermes = await HermesagentModels.fromFile({ outputRoot: testDir, global: true });
+    expect(hermes.toRulesyncModels().getJson().default).toEqual({
+      provider: "Local Box",
+      model: "m",
+    });
+  });
+
+  it("refuses to rewrite a config.yaml whose root is not a mapping", async () => {
+    await writeFileContent(join(testDir, CONFIG_PATH), "- just\n- a list\n");
+    await expect(
+      HermesagentModels.fromRulesyncModels({
+        outputRoot: testDir,
+        global: true,
+        rulesyncModels: rulesyncModelsFixture(testDir),
+      }),
+    ).rejects.toThrow();
   });
 
   it("writes a built-in default provider as is", async () => {
@@ -190,5 +264,41 @@ describe.skipIf(process.platform === "win32")("Hermes Agent models mapping", () 
   it("is global-only", () => {
     expect(ModelsProcessor.getToolTargets()).not.toContain("hermesagent");
     expect(ModelsProcessor.getToolTargets({ global: true })).toContain("hermesagent");
+  });
+});
+
+describe("Hermes Agent models paths", () => {
+  const originalHermesHome = process.env.HERMES_HOME;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (originalHermesHome === undefined) delete process.env.HERMES_HOME;
+    else process.env.HERMES_HOME = originalHermesHome;
+  });
+
+  it("writes the platform profile's config.yaml when HERMES_HOME is unset", () => {
+    delete process.env.HERMES_HOME;
+    expect(HermesagentModels.getSettablePaths()).toEqual({
+      relativeDirPath:
+        process.platform === "win32" ? join("AppData", "Local", "hermes") : ".hermes",
+      relativeFilePath: "config.yaml",
+    });
+  });
+
+  it("writes %LOCALAPPDATA%\\hermes on Windows", () => {
+    delete process.env.HERMES_HOME;
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    expect(HermesagentModels.getSettablePaths()).toEqual({
+      relativeDirPath: join("AppData", "Local", "hermes"),
+      relativeFilePath: "config.yaml",
+    });
+  });
+
+  it("writes config.yaml at the profile root when HERMES_HOME names it", () => {
+    process.env.HERMES_HOME = "/custom-hermes";
+    expect(HermesagentModels.getSettablePaths()).toEqual({
+      relativeDirPath: ".",
+      relativeFilePath: "config.yaml",
+    });
   });
 });
