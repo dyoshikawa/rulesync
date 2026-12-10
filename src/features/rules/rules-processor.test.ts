@@ -2124,6 +2124,7 @@ Start with findings.`,
       await writeFileContent(join(testDir, "clones", "worktree", "AGENTS.md"), "# Worktree");
       await writeFileContent(join(testDir, "packages", "api", "AGENTS.md"), "# API");
 
+      logger.info.mockClear();
       const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
       const paths = (await processor.loadToolFiles()).map((file) =>
         join(file.getRelativeDirPath(), file.getRelativeFilePath()),
@@ -2132,6 +2133,10 @@ Start with findings.`,
       expect(paths).toContain(join("packages", "api", "AGENTS.md"));
       expect(paths).not.toContain(join("clones", "app", "AGENTS.md"));
       expect(paths).not.toContain(join("clones", "worktree", "AGENTS.md"));
+      expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
+        expect.stringContaining("clones/app"),
+        expect.stringContaining("clones/worktree"),
+      ]);
     });
 
     it("should import nested AGENTS.md when the project root has .git", async () => {

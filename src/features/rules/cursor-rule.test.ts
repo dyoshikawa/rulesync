@@ -527,6 +527,24 @@ Test content`;
     });
   });
 
+  describe("parseCursorFrontmatter", () => {
+    it("should leave a YAML block list with a brace glob as an array", () => {
+      const parsed = CursorRule.parseCursorFrontmatter(
+        "---\nglobs:\n  - src/**/*.{ts,tsx}\n  - docs/**\n---\nBody\n",
+      );
+
+      expect(parsed.frontmatter.globs).toEqual(["src/**/*.{ts,tsx}", "docs/**"]);
+    });
+
+    it("should leave a YAML flow list as an array", () => {
+      const parsed = CursorRule.parseCursorFrontmatter(
+        '---\nglobs: ["src/**", "test/**"]\n---\nBody\n',
+      );
+
+      expect(parsed.frontmatter.globs).toEqual(["src/**", "test/**"]);
+    });
+  });
+
   describe("fromFile", () => {
     it("should read and parse a cursor rule file", async () => {
       const filePath = join(testDir, ".cursor/rules", "test.mdc");
@@ -603,6 +621,83 @@ This is the rule content
         "**/deprecations/**",
         "src/**/*.{ts,tsx}",
       ]);
+    });
+
+    it("should import a flow list as separate globs", async () => {
+      const filePath = join(testDir, ".cursor/rules", "flow.mdc");
+      await writeFileContent(
+        filePath,
+        '---\ndescription: Flow list\nglobs: ["src/**", "test/**"]\nalwaysApply: false\n---\nBody\n',
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "flow.mdc",
+      });
+
+      expect(rule.getFrontmatter().globs).toBe("src/**,test/**");
+      expect(rule.toRulesyncRule().getFrontmatter().globs).toEqual(["src/**", "test/**"]);
+    });
+
+    it("should import an empty flow list as no globs", async () => {
+      const filePath = join(testDir, ".cursor/rules", "empty-list.mdc");
+      await writeFileContent(
+        filePath,
+        "---\ndescription: Empty list\nglobs: []\nalwaysApply: false\n---\nBody\n",
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "empty-list.mdc",
+      });
+
+      expect(rule.getFrontmatter().globs).toBe("");
+      expect(rule.toRulesyncRule().getFrontmatter().globs).toEqual([]);
+    });
+
+    it("should leave a null globs value to YAML", async () => {
+      const filePath = join(testDir, ".cursor/rules", "null-globs.mdc");
+      await writeFileContent(
+        filePath,
+        "---\ndescription: Null globs\nglobs: null\nalwaysApply: false\n---\nBody\n",
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "null-globs.mdc",
+      });
+
+      expect(rule.getFrontmatter().globs).toBeUndefined();
+    });
+
+    it("should leave a tilde globs value to YAML", async () => {
+      const filePath = join(testDir, ".cursor/rules", "tilde-globs.mdc");
+      await writeFileContent(
+        filePath,
+        "---\ndescription: Tilde globs\nglobs: ~\nalwaysApply: false\n---\nBody\n",
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "tilde-globs.mdc",
+      });
+
+      expect(rule.getFrontmatter().globs).toBeUndefined();
+    });
+
+    it("should keep a plain scalar continued on the next indented line", async () => {
+      const filePath = join(testDir, ".cursor/rules", "continued.mdc");
+      await writeFileContent(
+        filePath,
+        "---\ndescription: first line\n  continued here\nalwaysApply: false\n---\nBody\n",
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "continued.mdc",
+      });
+
+      expect(rule.getFrontmatter().description).toBe("first line continued here");
     });
 
     it("should name the file's full path when its frontmatter is invalid", async () => {

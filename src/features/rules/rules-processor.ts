@@ -312,33 +312,34 @@ const isRootRule = (rule: RulesyncRule): boolean =>
   Boolean(rule.getFrontmatter().root || rule.getFrontmatter().localRoot);
 
 /**
- * Whether a nested-rule candidate lives inside another git repository. A
- * workspace may hold separate clones (a `.git` directory) or worktrees and
- * submodules (a `.git` file); their instruction files are not subprojects of
- * the project being imported. The project root itself is exempt because it
- * normally holds the repository's own `.git`.
+ * The directory holding the `.git` entry that marks another git repository
+ * above a nested-rule candidate, or `undefined` when there is none below the
+ * project root. A workspace may hold separate clones (a `.git` directory) or
+ * worktrees and submodules (a `.git` file); their instruction files are not
+ * subprojects of the project being imported. The project root itself is exempt
+ * because it normally holds the repository's own `.git`.
  */
-async function isInsideNestedGitRepository({
+async function findNestedGitRepository({
   directory,
   rootDir,
   cache,
 }: {
   directory: string;
   rootDir: string;
-  cache: Map<string, boolean>;
-}): Promise<boolean> {
-  const cached = cache.get(directory);
-  if (cached !== undefined) {
-    return cached;
+  cache: Map<string, string | undefined>;
+}): Promise<string | undefined> {
+  if (cache.has(directory)) {
+    return cache.get(directory);
   }
   const parent = dirname(directory);
-  const nested =
-    directory !== rootDir &&
-    parent !== directory &&
-    ((await fileExists(join(directory, ".git"))) ||
-      (await isInsideNestedGitRepository({ directory: parent, rootDir, cache })));
-  cache.set(directory, nested);
-  return nested;
+  const repository =
+    directory !== rootDir && parent !== directory
+      ? (await fileExists(join(directory, ".git")))
+        ? directory
+        : await findNestedGitRepository({ directory: parent, rootDir, cache })
+      : undefined;
+  cache.set(directory, repository);
+  return repository;
 }
 
 export class RulesProcessor extends FeatureProcessor {
@@ -2326,17 +2327,22 @@ As this project's AI coding tool, you must follow the additional conventions bel
     // project's subprojects. The nearest boundary is checked first and cached,
     // since many matches share the same ancestor directories.
     const rootDir = resolve(this.outputRoot);
-    const repositoryCache = new Map<string, boolean>();
+    const repositoryCache = new Map<string, string | undefined>();
+    const skippedRepositories = new Set<string>();
     const outsideOtherRepositories: string[] = [];
     for (const filePath of matchedPaths) {
-      if (
-        !(await isInsideNestedGitRepository({
-          directory: dirname(resolve(filePath)),
-          rootDir,
-          cache: repositoryCache,
-        }))
-      ) {
+      const repository = await findNestedGitRepository({
+        directory: dirname(resolve(filePath)),
+        rootDir,
+        cache: repositoryCache,
+      });
+      if (repository === undefined) {
         outsideOtherRepositories.push(filePath);
+      } else if (!skippedRepositories.has(repository)) {
+        skippedRepositories.add(repository);
+        this.logger.info(
+          `Skipping rules in ${stripControlCharacters(toPosixPath(relative(rootDir, repository)))} on import: the directory holds its own .git.`,
+        );
       }
     }
 

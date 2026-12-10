@@ -1367,12 +1367,13 @@ export async function findFilesByGlobs(
      */
     dot?: boolean;
     /**
-     * Skip directories the walk cannot read (`EACCES`, `EPERM`) instead of
-     * failing, passed to fast-glob's `suppressErrors`. For walks over a tree
-     * the user does not control, such as a whole project folder that holds a
-     * Docker volume owned by root: nothing in an unreadable directory could be
-     * imported anyway. Off by default so a scan of a tool's own directory still
-     * reports a permission problem.
+     * Skip every directory the walk cannot read, not only ones rejected with
+     * `EACCES` / `EPERM`, by passing `suppressErrors` to fast-glob: errors such
+     * as `EMFILE`, `ELOOP` and `ENAMETOOLONG` are swallowed too. For walks over
+     * a tree the user does not control, such as a whole project folder that
+     * holds a Docker volume owned by root, nothing in an unreadable directory
+     * could be imported anyway. Off by default so a scan of a tool's own
+     * directory still reports a permission problem.
      */
     suppressErrors?: boolean;
   } = {},
