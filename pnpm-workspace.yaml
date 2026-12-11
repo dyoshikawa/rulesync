@@ -14,13 +14,13 @@ overrides:
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vitest: 5.1.2
-  vite-plus: 1.9.0
+  vite-plus: 1.10.0
   "@vitest/coverage-v8": 5.1.2
   # `vp` resolves oxfmt and oxlint from the working directory before its own
   # copies, and scripts/run-oxfmt.ts calls the root `oxfmt` directly, so both
   # stay direct dependencies here.
-  oxfmt: 0.81.0
-  oxlint: 1.96.0
+  oxfmt: 0.82.0
+  oxlint: 1.97.0
 # Vitest and its mocker declare peer ranges on upstream Vite; the aliased
 # Vite+ core satisfies them. Scoped so VitePress's peers are still checked.
 peerDependencyRules:
