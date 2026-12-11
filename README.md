@@ -165,7 +165,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Zero                      |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
 | Pool (Poolside)           |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | DeepSeek Harness          |  ✅   |        | ✅  |        |          |           |   ✅   |       |             |        |           |
-| DeepCode                  |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |       |     ✅      |        |           |
+| DeepCode                  |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 
 <!-- SUPPORTED_TOOLS_AI:END -->
 

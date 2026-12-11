@@ -799,6 +799,40 @@ export const CORTEXCODE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = inver
   CANONICAL_TO_CORTEXCODE_EVENT_NAMES,
 );
 
+export const CANONICAL_TO_DEEPCODE_EVENT_NAMES: Record<string, string> = {
+  preToolUse: "PreToolUse",
+  permissionRequest: "PermissionRequest",
+  postToolUse: "PostToolUse",
+  preCompact: "PreCompact",
+  postCompact: "PostCompact",
+  sessionStart: "SessionStart",
+  sessionEnd: "SessionEnd",
+  beforeSubmitPrompt: "UserPromptSubmit",
+  subagentStart: "SubagentStart",
+  subagentStop: "SubagentStop",
+  stop: "Stop",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/**
+ * Hook events supported by DeepCode (HKUDS).
+ *
+ * DeepCode reads `~/.deepcode/hooks.json` (user) in the Claude-Code-shaped
+ * layout: `{ "hooks": { "<Event>": [{ "matcher"?, "hooks": [{ "type":
+ * "command", "command", "timeout"?, "statusMessage"?, "async"? }] }] } }`,
+ * with the eleven events of `HOOK_EVENT_NAMES`; unknown event keys are
+ * ignored.
+ *
+ * @see https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/events.py
+ * @see https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
+ */
+export const DEEPCODE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_DEEPCODE_EVENT_NAMES,
+);
+
+export const DEEPCODE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
+  CANONICAL_TO_DEEPCODE_EVENT_NAMES,
+);
+
 export const CANONICAL_TO_TRAE_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
   beforeSubmitPrompt: "UserPromptSubmit",
@@ -1302,6 +1336,7 @@ export const HooksConfigSchema = z.looseObject({
   openhands: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   goose: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   deepagents: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
+  deepcode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   kiro: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   "kiro-cli": z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   "kiro-ide": z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
