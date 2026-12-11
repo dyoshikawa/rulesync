@@ -22,17 +22,36 @@ const found = await agent('List every .ts file under src/routes/.')
 return found
 `;
 
+// ZCode saves a workflow as `<name>.dwf.ts` behind a YAML metadata block.
+const ZCODE_WORKFLOW_FILE = `/* zcode-workflow
+description: Audit every route handler for missing auth checks
+*/
+${WORKFLOW_SCRIPT}`;
+
 const workflowsGenerateTargets = [
-  { target: "claudecode", outputPath: join(".claude", "workflows", "audit-routes.js") },
-  { target: "claudecode-plugin", outputPath: join("workflows", "audit-routes.js") },
+  {
+    target: "claudecode",
+    outputPath: join(".claude", "workflows", "audit-routes.js"),
+    expected: WORKFLOW_SCRIPT,
+  },
+  {
+    target: "claudecode-plugin",
+    outputPath: join("workflows", "audit-routes.js"),
+    expected: WORKFLOW_SCRIPT,
+  },
+  {
+    target: "zcode",
+    outputPath: join(".zcode", "workflows", "audit-routes.dwf.ts"),
+    expected: ZCODE_WORKFLOW_FILE,
+  },
 ] as const;
 
 describe("e2e: workflows", () => {
   const { getTestDir } = useTestDirectory();
 
   it.each(workflowsGenerateTargets)(
-    "copies .rulesync/workflows scripts verbatim for $target",
-    async ({ target, outputPath }) => {
+    "writes .rulesync/workflows scripts for $target",
+    async ({ target, outputPath, expected }) => {
       const testDir = getTestDir();
       await writeFileContent(
         join(testDir, RULESYNC_WORKFLOWS_RELATIVE_DIR_PATH, "audit-routes.js"),
@@ -41,7 +60,7 @@ describe("e2e: workflows", () => {
 
       await runGenerate({ target, features: "workflows" });
 
-      expect(await readFileContent(join(testDir, outputPath))).toBe(WORKFLOW_SCRIPT);
+      expect(await readFileContent(join(testDir, outputPath))).toBe(expected);
     },
   );
 
@@ -67,6 +86,20 @@ describe("e2e: workflows", () => {
     );
 
     await runImport({ target: "claudecode", features: "workflows" });
+
+    expect(
+      await readFileContent(join(testDir, RULESYNC_WORKFLOWS_RELATIVE_DIR_PATH, "audit-routes.js")),
+    ).toBe(WORKFLOW_SCRIPT);
+  });
+
+  it("imports .zcode/workflows files into .rulesync/workflows", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, ".zcode", "workflows", "audit-routes.dwf.ts"),
+      ZCODE_WORKFLOW_FILE,
+    );
+
+    await runImport({ target: "zcode", features: "workflows" });
 
     expect(
       await readFileContent(join(testDir, RULESYNC_WORKFLOWS_RELATIVE_DIR_PATH, "audit-routes.js")),
@@ -100,6 +133,25 @@ describe("e2e: workflows (global mode)", () => {
 
     expect(await readFileContent(join(homeDir, ".claude", "workflows", "audit-routes.js"))).toBe(
       WORKFLOW_SCRIPT,
+    );
+  });
+
+  it("writes ~/.zcode/workflows for zcode", async () => {
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(getProjectDir(), RULESYNC_WORKFLOWS_RELATIVE_DIR_PATH, "audit-routes.js"),
+      WORKFLOW_SCRIPT,
+    );
+
+    await runGenerate({
+      target: "zcode",
+      features: "workflows",
+      global: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    expect(await readFileContent(join(homeDir, ".zcode", "workflows", "audit-routes.dwf.ts"))).toBe(
+      ZCODE_WORKFLOW_FILE,
     );
   });
 });

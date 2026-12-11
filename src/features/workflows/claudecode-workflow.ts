@@ -2,7 +2,9 @@ import { join } from "node:path";
 
 import { CLAUDECODE_WORKFLOWS_DIR_PATH } from "../../constants/claudecode-paths.js";
 import { readFileContent } from "../../utils/file.js";
+import { WORKFLOW_FILE_EXTENSION } from "./rulesync-workflow.js";
 import {
+  replaceWorkflowFileExtension,
   ToolWorkflow,
   type ToolWorkflowForDeletionParams,
   type ToolWorkflowFromFileParams,
@@ -29,7 +31,11 @@ export class ClaudecodeWorkflow extends ToolWorkflow {
     return new this({
       outputRoot,
       relativeDirPath: this.getSettablePaths({ global }).relativeDirPath,
-      relativeFilePath: rulesyncWorkflow.getRelativeFilePath(),
+      relativeFilePath: replaceWorkflowFileExtension({
+        fileName: rulesyncWorkflow.getRelativeFilePath(),
+        from: WORKFLOW_FILE_EXTENSION,
+        to: this.getFileExtension(),
+      }),
       fileContent: rulesyncWorkflow.getFileContent(),
       global,
     });

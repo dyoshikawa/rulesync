@@ -542,7 +542,11 @@ export const modelsProcessorToolTargetTuple = [
   "pi",
 ] as const;
 
-export const workflowsProcessorToolTargetTuple = ["claudecode", "claudecode-plugin"] as const;
+export const workflowsProcessorToolTargetTuple = [
+  "claudecode",
+  "claudecode-plugin",
+  "zcode",
+] as const;
 
 export const ALL_TOOL_TARGET_TUPLES = [
   rulesProcessorToolTargetTuple,

@@ -2075,7 +2075,7 @@ Supported targets:
 
 ## `.rulesync/workflows/*.js`
 
-`.rulesync/workflows/` holds [Claude Code dynamic workflows](https://code.claude.com/docs/en/workflows) (Claude Code v2.1.154 and later): saved, self-contained JavaScript scripts that run as a slash command. A workflow has no frontmatter. Rulesync copies each `*.js` file in the directory byte for byte, so the file name in `.rulesync/workflows/` is the file name it is written under. Other files in the directory are ignored, and subdirectories are not read.
+`.rulesync/workflows/` holds [Claude Code dynamic workflows](https://code.claude.com/docs/en/workflows) (Claude Code v2.1.154 and later), which [ZCode](https://zcode.z.ai/en/docs/workflow) also runs: saved, self-contained JavaScript scripts that run as a slash command. A workflow has no frontmatter. Rulesync copies each `*.js` file in the directory byte for byte to Claude Code, so the file name in `.rulesync/workflows/` is the file name it is written under; ZCode gets the same script under its own extension and metadata block (see below). Other files in the directory are ignored, and subdirectories are not read.
 
 Example (`.rulesync/workflows/audit-routes.js`):
 
@@ -2091,13 +2091,37 @@ return found;
 
 Claude Code names the command after `meta.name` (`/audit-routes`), not after the file name, and expects `export const meta` to be the first statement of the script, with literal values only. Rulesync warns when a script has no `export const meta` block. The script body runs in Claude Code's workflow runtime, which rejects `import()`, so a workflow cannot load other files.
 
-Only Claude Code reads workflows:
+Claude Code and ZCode read workflows:
 
 - **`claudecode`, project scope:** `.claude/workflows/<name>.js`, shared with everyone who clones the repository.
 - **`claudecode`, global scope** (`--global`): `~/.claude/workflows/<name>.js`. Claude Code reads the `workflows/` directory under `CLAUDE_CONFIG_DIR` when that variable is set; Rulesync writes to `~/.claude/workflows/`.
 - **`claudecode-plugin`:** `workflows/<name>.js` at the plugin root, the directory Claude Code discovers without a `workflows` field in `plugin.json`. Plugin workflows run as `/<plugin>:<meta.name>`.
+- **`zcode`, project scope:** `.zcode/workflows/<name>.dwf.ts`. **Global scope** (`--global`): `~/.zcode/workflows/<name>.dwf.ts`. When both scopes hold a workflow of the same name, ZCode uses the project one.
 
 Every workflow goes to every workflows target in the run. `rulesync import --targets claudecode --features workflows` copies `.claude/workflows/*.js` (or `~/.claude/workflows/*.js` with `--global`) back into `.rulesync/workflows/`. With `--delete`, `generate` removes `*.js` files in the output directory that no `.rulesync/workflows/` script produced, including a workflow saved there from Claude Code's `/workflows` menu (with `--global`, that is `~/.claude/workflows/`, Claude Code's personal save location), so keep the scripts you want in `.rulesync/workflows/`. The derived `.gitignore` covers `.claude/workflows/` but not a plugin's `workflows/`, whose glob would also match `.github/workflows/`. In a monorepo, Claude Code also loads `.claude/workflows/` from each directory between the working directory and the repository root; Rulesync writes the one under each output root.
+
+ZCode names a saved workflow after its file and expects the file to start with a `/* zcode-workflow` block of YAML metadata, followed by the script itself:
+
+```ts
+/* zcode-workflow
+description: Audit every route handler for missing auth checks
+*/
+export const meta = {
+  name: "audit-routes",
+  description: "Audit every route handler for missing auth checks",
+};
+
+const found = await agent("List every .ts file under src/routes/.");
+return found;
+```
+
+Rulesync writes that block from the script's `meta`: `description` and, when present, `whenToUse`, both of which must be plain string literals. ZCode checks `meta` strictly, so the `zcode` target skips a workflow, with a warning, when:
+
+- its file name (without `.js`) is not 1 to 64 letters, digits, `-`, `_` and `.`, or is dots only;
+- it has no `export const meta = {...}` object literal, or `meta` declares a key other than `name`, `description`, `phases` and `whenToUse` (Claude Code may accept such a key, ZCode rejects the script);
+- `meta.description` is missing, empty or not a plain string literal.
+
+`rulesync import --targets zcode --features workflows` reads `.zcode/workflows/*.dwf.ts` (or `~/.zcode/workflows/*.dwf.ts` with `--global`) back into `.rulesync/workflows/<name>.js` and drops the metadata block. `args` declared in the block have no place in a rulesync script, so they are not imported, with a warning. With `--delete`, `generate` removes `*.dwf.ts` files in the output directory that no `.rulesync/workflows/` script produced, including a workflow saved there from ZCode itself, so keep the scripts you want in `.rulesync/workflows/`.
 
 ## `.rulesync/.aiignore` or `.rulesyncignore` (deprecated)
 

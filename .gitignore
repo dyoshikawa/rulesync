@@ -565,5 +565,6 @@ rulesync.local.jsonc
 **/.agents/checks/
 **/.hermes/plugins/rulesync-checks/checks/
 **/.claude/workflows/
+**/.zcode/workflows/
 !.rulesync/.aiignore
 # End of Rulesync
