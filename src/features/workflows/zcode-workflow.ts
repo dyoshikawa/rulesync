@@ -122,8 +122,21 @@ export class ZcodeWorkflow extends ClaudecodeWorkflow {
     if (unsupportedKeys.length > 0) {
       return `ZCode accepts only ${ZCODE_WORKFLOW_META_KEYS.join(", ")} in \`meta\`, and this script also declares ${unsupportedKeys.join(", ")}.`;
     }
-    if (buildMetadata(content) === undefined) {
+    const nameEntry = entries.find((entry) => entry.key === "name");
+    if (nameEntry === undefined || nameEntry.value?.trim() === "") {
+      return "ZCode needs a non-empty `meta.name`.";
+    }
+    if (entries.find((entry) => entry.key === "whenToUse")?.value === "") {
+      return "ZCode rejects an empty `meta.whenToUse`; remove it or give it a value.";
+    }
+    const metadata = buildMetadata(content);
+    if (metadata === undefined) {
       return "ZCode needs a non-empty `meta.description` written as a plain string literal.";
+    }
+    if (
+      Object.values(metadata).some((value) => value.includes(ZCODE_WORKFLOW_METADATA_BLOCK_END))
+    ) {
+      return `\`meta.description\` and \`meta.whenToUse\` are copied into ZCode's \`${ZCODE_WORKFLOW_METADATA_BLOCK_START} ... ${ZCODE_WORKFLOW_METADATA_BLOCK_END}\` comment block, so they cannot contain \`${ZCODE_WORKFLOW_METADATA_BLOCK_END}\`.`;
     }
     return undefined;
   }
@@ -156,11 +169,10 @@ export class ZcodeWorkflow extends ClaudecodeWorkflow {
   }
 
   override getImportLossWarning(): string | undefined {
-    const split = splitSavedWorkflow(this.fileContent);
-    if (split === undefined) {
-      return `it does not start with a \`${ZCODE_WORKFLOW_METADATA_BLOCK_START}\` metadata block, so ZCode does not list it; it is imported as is.`;
-    }
-    const { metadata } = split;
+    // A file without a metadata block is imported as is: nothing is lost.
+    // That is also the shape `rulesync fetch` writes to its temp tree, where a
+    // warning would only name a temporary path.
+    const metadata = splitSavedWorkflow(this.fileContent)?.metadata;
     if (typeof metadata === "object" && metadata !== null && "args" in metadata) {
       return "its `args` declarations live only in the ZCode metadata block, which is not imported; the script is imported without them.";
     }

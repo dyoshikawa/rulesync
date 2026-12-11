@@ -2119,7 +2119,9 @@ Rulesync writes that block from the script's `meta`: `description` and, when pre
 
 - its file name (without `.js`) is not 1 to 64 letters, digits, `-`, `_` and `.`, or is dots only;
 - it has no `export const meta = {...}` object literal, or `meta` declares a key other than `name`, `description`, `phases` and `whenToUse` (Claude Code may accept such a key, ZCode rejects the script);
-- `meta.description` is missing, empty or not a plain string literal.
+- `meta.name` is missing or an empty string, or `meta.whenToUse` is an empty string;
+- `meta.description` is missing, empty or not a plain string literal;
+- `meta.description` or `meta.whenToUse` contains `*/`, which would end the metadata block early.
 
 `rulesync import --targets zcode --features workflows` reads `.zcode/workflows/*.dwf.ts` (or `~/.zcode/workflows/*.dwf.ts` with `--global`) back into `.rulesync/workflows/<name>.js` and drops the metadata block. `args` declared in the block have no place in a rulesync script, so they are not imported, with a warning. With `--delete`, `generate` removes `*.dwf.ts` files in the output directory that no `.rulesync/workflows/` script produced, including a workflow saved there from ZCode itself, so keep the scripts you want in `.rulesync/workflows/`.
 

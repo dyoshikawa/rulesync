@@ -111,6 +111,11 @@ return await agent('go')
     );
   });
 
+  it("accepts a name it cannot read as a plain string", () => {
+    const content = "export const meta = { name: NAME, description: 'd' }\n";
+    expect(ZcodeWorkflow.getUnsupportedReason(rulesyncWorkflow({ content }))).toBeUndefined();
+  });
+
   it("accepts a 64-character name with dots, dashes and underscores", () => {
     const fileName = `${"a".repeat(60)}.b-_.js`;
     const content = "export const meta = { name: 'a', description: 'd' }\n";
@@ -126,19 +131,33 @@ return await agent('go')
       match: /also declares model/,
     },
     { content: "export const meta = { name: 'a' }\n", match: /meta\.description/ },
+    { content: "export const meta = { description: 'd' }\n", match: /meta\.name/ },
+    { content: "export const meta = { name: '', description: 'd' }\n", match: /meta\.name/ },
+    {
+      content: "export const meta = { name: 'a', description: 'd', whenToUse: '' }\n",
+      match: /meta\.whenToUse/,
+    },
+    {
+      content: "export const meta = { name: 'a', description: 'ends */ here' }\n",
+      match: /cannot contain/,
+    },
+    {
+      content: "export const meta = { name: 'a', description: 'd', whenToUse: 'x\\n*/' }\n",
+      match: /cannot contain/,
+    },
     { content: "export const meta = { name: 'a', description: D }\n", match: /meta\.description/ },
   ])("rejects a script ZCode cannot load: $content", ({ content, match }) => {
     expect(ZcodeWorkflow.getUnsupportedReason(rulesyncWorkflow({ content }))).toMatch(match);
   });
 
-  it("imports a file without a metadata block as is, with a warning", () => {
+  it("imports a file without a metadata block as is, without a warning", () => {
     const workflow = new ZcodeWorkflow({
       outputRoot: "/project",
       relativeDirPath: ZCODE_WORKFLOWS_DIR_PATH,
       relativeFilePath: "bare.dwf.ts",
       fileContent: "export const meta = { name: 'a', description: 'd' }\n",
     });
-    expect(workflow.getImportLossWarning()).toMatch(/metadata block/);
+    expect(workflow.getImportLossWarning()).toBeUndefined();
     expect(workflow.toRulesyncWorkflow().getFileContent()).toBe(
       "export const meta = { name: 'a', description: 'd' }\n",
     );
