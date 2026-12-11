@@ -82,7 +82,7 @@
     "typecheck": "tsgo --noEmit"
   },
   "dependencies": {
-    "@inquirer/checkbox": "5.3.1",
+    "@inquirer/checkbox": "6.0.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@octokit/request-error": "7.1.2",
     "@octokit/rest": "22.0.1",
