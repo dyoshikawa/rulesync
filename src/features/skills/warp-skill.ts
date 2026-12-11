@@ -1,9 +1,14 @@
+import { join } from "node:path";
+
 import { z } from "zod/mini";
 
 import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { WARP_SKILLS_DIR_PATH } from "../../constants/warp-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import { firstNonHeadingParagraph } from "../../utils/markdown-paragraph.js";
+import { truncateText } from "../../utils/truncate.js";
+import { isRecord } from "../../utils/type-guards.js";
 import { rulesyncCommandSlugExists } from "../commands/command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -14,14 +19,37 @@ import {
   ToolSkillSettablePaths,
 } from "./tool-skill.js";
 
+/** Warp truncates a body-derived skill description to this many characters. */
+const WARP_DERIVED_DESCRIPTION_MAX_LENGTH = 512;
+
+function deriveDescriptionFromBody(body: string): string | undefined {
+  const paragraph = firstNonHeadingParagraph(body);
+  if (paragraph === "") return undefined;
+  return truncateText({
+    text: paragraph,
+    maxLength: WARP_DERIVED_DESCRIPTION_MAX_LENGTH,
+    suffix: "",
+  });
+}
+
+function isMissingText(value: unknown): boolean {
+  return (
+    value === undefined || value === null || (typeof value === "string" && value.trim() === "")
+  );
+}
+
 /**
- * Warp Agent Skills require at least `name` and `description` in the SKILL.md
- * frontmatter. Extra keys are tolerated (looseObject) because Warp's skill
- * schema may grow over time.
+ * Warp Agent Skills allow optional `name` and `description` in the SKILL.md
+ * frontmatter. When importing, a missing `name` falls back to the skill
+ * directory name and a missing `description` falls back to the first
+ * non-heading paragraph of the body (up to 512 characters). Extra keys are
+ * tolerated (looseObject) because Warp's skill schema may grow over time.
+ *
+ * @see https://docs.warp.dev/agents/capabilities/skills/
  */
 export const WarpSkillFrontmatterSchema = z.looseObject({
-  name: z.string(),
-  description: z.string(),
+  name: z.optional(z.string()),
+  description: z.optional(z.string()),
 });
 
 export type WarpSkillFrontmatter = z.infer<typeof WarpSkillFrontmatterSchema>;
@@ -108,8 +136,14 @@ export class WarpSkill extends ToolSkill {
   toRulesyncSkill(): RulesyncSkill {
     const frontmatter = this.getFrontmatter();
     const rulesyncFrontmatter: RulesyncSkillFrontmatterInput = {
-      name: frontmatter.name,
-      description: frontmatter.description,
+      name:
+        frontmatter.name !== undefined && frontmatter.name.trim() !== ""
+          ? frontmatter.name
+          : this.getDirName(),
+      description:
+        frontmatter.description !== undefined && frontmatter.description.trim() !== ""
+          ? frontmatter.description
+          : (deriveDescriptionFromBody(this.getBody()) ?? ""),
       targets: ["*"],
     };
 
@@ -170,9 +204,60 @@ export class WarpSkill extends ToolSkill {
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<WarpSkill> {
-    return new WarpSkill(
-      await this.loadStandardSkillParams({ params, schema: WarpSkillFrontmatterSchema }),
-    );
+    const loaded = await this.loadSkillDirContent({
+      ...params,
+      getSettablePaths: WarpSkill.getSettablePaths,
+    });
+
+    // Warp treats `SKILL.md` frontmatter as optional: a missing `name` falls
+    // back to the skill's parent directory name, and a missing `description`
+    // falls back to the first non-heading paragraph of the body (up to 512
+    // characters). Fill them in before returning so imported skills stay valid
+    // in `.rulesync/skills/`, while keeping generate explicit.
+    // @see https://docs.warp.dev/agents/capabilities/skills/
+    let rawFrontmatter = loaded.frontmatter;
+    if (isRecord(rawFrontmatter)) {
+      const normalized: Record<string, unknown> = { ...rawFrontmatter };
+      if (isMissingText(normalized.name)) {
+        normalized.name = loaded.dirName;
+      }
+      if (isMissingText(normalized.description)) {
+        delete normalized.description;
+      }
+      rawFrontmatter = normalized;
+    }
+
+    const parsedFrontmatter = this.parseLoadedFrontmatter({
+      schema: WarpSkillFrontmatterSchema,
+      loaded: { ...loaded, frontmatter: rawFrontmatter },
+    });
+
+    let frontmatter: WarpSkillFrontmatter = parsedFrontmatter;
+    if (frontmatter.description === undefined) {
+      const derived = deriveDescriptionFromBody(loaded.body);
+      if (derived === undefined) {
+        // Warp drops a skill with no description and no derivable body
+        // paragraph. Throwing here — with `lenientImport` set for `warp` —
+        // skips only this skill with a warning instead of aborting the import.
+        throw new Error(
+          `Cannot import ${join(loaded.outputRoot, loaded.relativeDirPath, loaded.dirName, SKILL_FILE_NAME)}: ` +
+            `it has no description and its body has no paragraph to derive one from, so Warp ` +
+            `cannot load it either. Add a description to the frontmatter.`,
+        );
+      }
+      frontmatter = { ...parsedFrontmatter, description: derived };
+    }
+
+    return new WarpSkill({
+      outputRoot: loaded.outputRoot,
+      relativeDirPath: loaded.relativeDirPath,
+      dirName: loaded.dirName,
+      frontmatter,
+      body: loaded.body,
+      otherFiles: loaded.otherFiles,
+      validate: true,
+      global: loaded.global,
+    });
   }
 
   static forDeletion(params: ToolSkillForDeletionParams): WarpSkill {
