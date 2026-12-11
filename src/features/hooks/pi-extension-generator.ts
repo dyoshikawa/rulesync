@@ -459,7 +459,14 @@ export const GAJAECODE_EXTENSION_DIALECT: PiExtensionDialect = {
   pathResolverLines: GAJAECODE_PATH_RESOLVER_LINES,
   usesWin32Path: true,
   hasPatchEditInput: true,
-  extraEventNames: {},
+  // Canonical SessionStart also fires after a context clear. Gajae-Code keeps
+  // the session id on a clear and emits `session_context_clear` (v0.22.4+)
+  // rather than `session_start`, once the clear has taken effect; it is not
+  // cancellable, and the runner contains handler failures and slow handlers.
+  // Older hosts never emit it, so the extra subscription is harmless there.
+  // https://github.com/Yeachan-Heo/gajae-code/blob/v0.22.5/docs/session-operations-export-share-fork-resume.md
+  // https://github.com/Yeachan-Heo/gajae-code/blob/v0.22.5/packages/coding-agent/src/extensibility/extensions/types.ts
+  extraEventNames: { sessionStart: ["session_context_clear"] },
 };
 
 /**

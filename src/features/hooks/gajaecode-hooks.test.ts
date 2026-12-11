@@ -201,13 +201,23 @@ describe("GajaecodeHooks", () => {
   });
 
   describe("generated extension", () => {
-    it("should subscribe sessionStart to session_start only", async () => {
-      const { registeredEvents } = await loadGajaecodeExtension({
+    it("should also run sessionStart commands on session_context_clear", async () => {
+      const markerPath = join(testDir, "marker.txt");
+      const { registeredEvents, handlerFor } = await loadGajaecodeExtension({
         testDir,
-        config: { version: 1, hooks: { sessionStart: [{ command: "echo start" }] } },
+        config: {
+          version: 1,
+          hooks: { sessionStart: [{ command: `echo started >> ${JSON.stringify(markerPath)}` }] },
+        },
       });
 
-      expect(registeredEvents).toEqual(["session_start", "session_shutdown"]);
+      expect(registeredEvents).toEqual([
+        "session_start",
+        "session_context_clear",
+        "session_shutdown",
+      ]);
+      await handlerFor("session_context_clear")({ type: "session_context_clear" });
+      expect(await readFileContent(markerPath)).toBe("started\n");
     });
 
     it("should block a tool call matching the canonical tool name", async () => {
