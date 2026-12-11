@@ -2632,6 +2632,35 @@ Fix issue $ARGUMENTS.`,
       );
     });
 
+    it("should import Warp skills with optional frontmatter and skip one with no derivable description", async () => {
+      const logger = createMockLogger();
+      const warpProcessor = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "warp",
+      });
+      const skillsDir = join(testDir, ".warp", "skills");
+      await ensureDir(join(skillsDir, "ok"));
+      await ensureDir(join(skillsDir, "no-fm"));
+      await ensureDir(join(skillsDir, "headings-only"));
+      await writeFileContent(
+        join(skillsDir, "ok", "SKILL.md"),
+        "---\nname: ok\ndescription: Explicit skill\n---\n\nValid body.",
+      );
+      await writeFileContent(
+        join(skillsDir, "no-fm", "SKILL.md"),
+        "# Deploy\n\nDeploys the project.",
+      );
+      await writeFileContent(join(skillsDir, "headings-only", "SKILL.md"), "# Only a heading\n");
+
+      const toolDirs = await warpProcessor.loadToolDirs();
+
+      expect(toolDirs.map((dir) => dir.getDirName()).toSorted()).toEqual(["no-fm", "ok"]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(join(".warp", "skills", "headings-only")),
+      );
+    });
+
     describe("global mode", () => {
       it("should use global paths when global=true", async () => {
         const globalProcessor = new SkillsProcessor({
