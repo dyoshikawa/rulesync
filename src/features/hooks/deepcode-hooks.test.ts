@@ -247,6 +247,43 @@ describe("DeepcodeHooks", () => {
     expect(parsed.hooks.PostCompact[0].hooks[0].command).toBe("only-deepcode.sh");
   });
 
+  it.each([
+    ["Write", "write|apply_patch", "Write"],
+    ["Edit|Write", "edit|apply_patch|write", "Edit|Write"],
+    ["MultiEdit", "edit|apply_patch", "Edit"],
+    ["^(Write|Read)$", "^((?:write|apply_patch)|read)$", "^(Write|Read)$"],
+    ["^Edit$", "^(?:edit|apply_patch)$", "^Edit$"],
+  ])(
+    "should round-trip the %s matcher without widening it",
+    async (matcher, written, imported) => {
+      const { hooks, parsed } = await generate(testDir, {
+        version: 1,
+        hooks: { preToolUse: [{ command: "guard.sh", matcher }] },
+      });
+
+      expect(parsed.hooks.PreToolUse[0].matcher).toBe(written);
+      expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe(imported);
+    },
+  );
+
+  it("should import apply_patch alone as Edit", () => {
+    const hooks = new DeepcodeHooks({
+      outputRoot: testDir,
+      relativeDirPath: ".deepcode",
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            { matcher: "apply_patch|bash", hooks: [{ type: "command", command: "a.sh" }] },
+          ],
+        },
+      }),
+      validate: false,
+    });
+
+    expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe("Edit|Bash");
+  });
+
   it("should round-trip through generate and import", async () => {
     const { hooks } = await generate(testDir, {
       version: 1,

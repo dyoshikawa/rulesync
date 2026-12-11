@@ -138,11 +138,30 @@ function canonicalToDeepcodeMatcher({
   return translated;
 }
 
+const APPLY_PATCH_TOOL = "apply_patch";
+
+/**
+ * Map a DeepCode matcher back to canonical tool names, undoing the
+ * `apply_patch` expansion of generate so `Write` does not come back as
+ * `Write|Edit`: in an exact matcher `apply_patch` is dropped when `write` or
+ * `edit` is also listed (and read as `Edit` alone), and in a regex the
+ * groups generate writes, `(?:write|apply_patch)` and `(?:edit|apply_patch)`,
+ * collapse back to the one name.
+ */
 function deepcodeToCanonicalMatcher(matcher: string): string {
   const canonical = Object.fromEntries(
     Object.entries(DEEPCODE_TO_CANONICAL_TOOL_NAMES).map(([tool, name]) => [tool, [name]]),
   );
-  return rewriteMatcherNames({ matcher, names: canonical });
+  if (isExactMatcher(matcher)) {
+    const names = matcher.split("|");
+    const coveredByFileTool = names.includes("write") || names.includes("edit");
+    const kept = coveredByFileTool ? names.filter((name) => name !== APPLY_PATCH_TOOL) : names;
+    return rewriteMatcherNames({ matcher: kept.join("|"), names: canonical });
+  }
+  const collapsed = matcher
+    .replaceAll(`(?:write|${APPLY_PATCH_TOOL})`, "write")
+    .replaceAll(`(?:edit|${APPLY_PATCH_TOOL})`, "edit");
+  return rewriteMatcherNames({ matcher: collapsed, names: canonical });
 }
 
 // Only `command` handlers run; `timeout` is in seconds (the canonical unit).
