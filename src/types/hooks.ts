@@ -1884,11 +1884,14 @@ export const OMP_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_OMP_E
 /**
  * Map canonical camelCase event names to Gajae-Code extension event names.
  * Gajae-Code, a descendant of oh-my-pi, keeps oh-my-pi's names for the events
- * listed here, but it has neither `session_stop` nor `session_before_compact`
- * nor `session_clear`: `stop` maps to `agent_end`, the once-per-agent-loop
- * event Gajae-Code's own hook model treats as the stop overlap (observe-only,
- * so a stop command cannot continue the agent), and `preCompact` is not
- * mapped (`session.compacting` customizes the compaction prompt instead).
+ * listed here, but it has neither `session_stop` nor `session_before_compact`:
+ * `stop` maps to `agent_end`, the once-per-agent-loop event Gajae-Code's own
+ * hook model treats as the stop overlap (observe-only, so a stop command cannot
+ * continue the agent), and `preCompact` is not mapped (`session.compacting`
+ * customizes the compaction prompt instead). `sessionStart` handlers also
+ * subscribe to `session_context_clear` (Gajae-Code v0.22.4+, see
+ * `GAJAECODE_EXTENSION_DIALECT.extraEventNames`), since Gajae-Code keeps the
+ * session id on `/clear` and does not emit `session_start`.
  * Gajae-Code runs `tool_call` handlers without a timeout (a thrown error
  * blocks the tool), gives `session_shutdown` handlers 60 seconds and every
  * other handler 30 seconds.
