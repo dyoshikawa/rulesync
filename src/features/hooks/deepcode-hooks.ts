@@ -4,9 +4,14 @@ import {
   DEEPCODE_HOOK_EVENTS,
   DEEPCODE_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
-import { invertRecord } from "../../utils/own-lookup.js";
+import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
-import { capitalizedMatcherNames, replaceMatcherNames } from "./hook-matcher-tool-names.js";
+import { isPlainObject } from "../../utils/type-guards.js";
+import {
+  capitalizedMatcherNames,
+  isMatcherName,
+  MATCHER_TOKEN_PATTERN,
+} from "./hook-matcher-tool-names.js";
 import { SettingsJsonHooks, type SettingsJsonHooksSpec } from "./settings-json-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
 import type { ToolHooksSettablePaths } from "./tool-hooks.js";
@@ -34,24 +39,80 @@ const DEEPCODE_TOOL_MATCHER_EVENTS: ReadonlySet<string> = new Set([
 // DeepCode matches `matcher` case-sensitively against its own lowercase tool
 // names, while canonical matchers use Claude Code's capitalized names. An
 // exact matcher (word characters and `|`) is compared by equality, so `Bash`
-// never matches DeepCode's `bash`. `web_search` and `notebook_edit` are
-// built-in tools in DeepCode releases after 2.4.0; MCP tools keep the
-// canonical `mcp__<server>__<tool>` spelling.
+// never matches DeepCode's `bash`. A canonical name with several DeepCode
+// counterparts expands to all of them: DeepCode 2.4.0 registers `apply_patch`
+// by default, which edits and creates files, so a guard on `Edit`, `Write` or
+// `MultiEdit` also covers it. `web_search` and `notebook_edit` are built-in
+// tools in DeepCode releases after 2.4.0; MCP tools keep the canonical
+// `mcp__<server>__<tool>` spelling. `Task` is Claude Code's former name of the
+// subagent tool and is accepted on generate only.
+// https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/tools/__init__.py
 // https://github.com/HKUDS/DeepCode/blob/main/core/harness/tools/__init__.py
 // https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/mcp/naming.py
-const CANONICAL_TO_DEEPCODE_TOOL_NAMES: Readonly<Record<string, string>> = {
-  Bash: "bash",
-  Read: "read",
-  Write: "write",
-  Edit: "edit",
-  Grep: "grep",
-  Glob: "glob",
-  WebFetch: "web_fetch",
-  WebSearch: "web_search",
-  NotebookEdit: "notebook_edit",
-  Agent: "spawn_agent",
+const CANONICAL_TO_DEEPCODE_TOOL_NAMES: Readonly<Record<string, readonly string[]>> = {
+  Bash: ["bash"],
+  Read: ["read"],
+  Write: ["write", "apply_patch"],
+  Edit: ["edit", "apply_patch"],
+  MultiEdit: ["edit", "apply_patch"],
+  Grep: ["grep"],
+  Glob: ["glob"],
+  WebFetch: ["web_fetch"],
+  WebSearch: ["web_search"],
+  NotebookEdit: ["notebook_edit"],
+  Agent: ["spawn_agent"],
+  Task: ["spawn_agent"],
 };
-const DEEPCODE_TO_CANONICAL_TOOL_NAMES = invertRecord(CANONICAL_TO_DEEPCODE_TOOL_NAMES);
+
+/** DeepCode tool names mapped back to the canonical name, for import. */
+const DEEPCODE_TO_CANONICAL_TOOL_NAMES: Readonly<Record<string, string>> = {
+  bash: "Bash",
+  read: "Read",
+  write: "Write",
+  edit: "Edit",
+  apply_patch: "Edit",
+  grep: "Grep",
+  glob: "Glob",
+  web_fetch: "WebFetch",
+  web_search: "WebSearch",
+  notebook_edit: "NotebookEdit",
+  spawn_agent: "Agent",
+};
+
+/** DeepCode's exact-matcher form: alternatives compared by equality. */
+function isExactMatcher(matcher: string): boolean {
+  return /^[A-Za-z0-9_|]+$/.test(matcher);
+}
+
+function uniqueAlternation(names: string[]): string {
+  return [...new Set(names)].join("|");
+}
+
+/**
+ * Rewrite the tool names of a matcher through a one-to-many map. An exact
+ * matcher stays exact (`Edit|Write` → `edit|apply_patch|write`); in a regex,
+ * a name with several counterparts becomes a non-capturing group, so the
+ * alternation stays inside the surrounding expression (`^Edit$` →
+ * `^(?:edit|apply_patch)$`).
+ */
+function rewriteMatcherNames({
+  matcher,
+  names,
+}: {
+  matcher: string;
+  names: Readonly<Record<string, readonly string[]>>;
+}): string {
+  const lookup = (name: string): readonly string[] =>
+    Object.hasOwn(names, name) ? (names[name] ?? [name]) : [name];
+  if (isExactMatcher(matcher)) {
+    return uniqueAlternation(matcher.split("|").flatMap((name) => [...lookup(name)]));
+  }
+  return matcher.replace(MATCHER_TOKEN_PATTERN, (token) => {
+    if (!isMatcherName(token)) return token;
+    const mapped = lookup(token);
+    return mapped.length === 1 ? (mapped[0] ?? token) : `(?:${mapped.join("|")})`;
+  });
+}
 
 function canonicalToDeepcodeMatcher({
   matcher,
@@ -63,7 +124,7 @@ function canonicalToDeepcodeMatcher({
   warn: (message: string) => void;
 }): string {
   if (!DEEPCODE_TOOL_MATCHER_EVENTS.has(eventName)) return matcher;
-  const translated = replaceMatcherNames(matcher, CANONICAL_TO_DEEPCODE_TOOL_NAMES);
+  const translated = rewriteMatcherNames({ matcher, names: CANONICAL_TO_DEEPCODE_TOOL_NAMES });
   const unmatched = capitalizedMatcherNames(translated);
   if (unmatched.length > 0) {
     warn(
@@ -78,7 +139,10 @@ function canonicalToDeepcodeMatcher({
 }
 
 function deepcodeToCanonicalMatcher(matcher: string): string {
-  return replaceMatcherNames(matcher, DEEPCODE_TO_CANONICAL_TOOL_NAMES);
+  const canonical = Object.fromEntries(
+    Object.entries(DEEPCODE_TO_CANONICAL_TOOL_NAMES).map(([tool, name]) => [tool, [name]]),
+  );
+  return rewriteMatcherNames({ matcher, names: canonical });
 }
 
 // Only `command` handlers run; `timeout` is in seconds (the canonical unit).
@@ -86,7 +150,7 @@ function deepcodeToCanonicalMatcher(matcher: string): string {
 // working directory as cwd and documents no project-directory variable, so
 // commands are written verbatim. `statusMessage` is read on command hooks.
 // `async: true` runs fire-and-forget in DeepCode releases after 2.4.0; 2.4.0
-// skips such a hook with a warning.
+// skips such a hook, which generate warns about (see `adjustGeneratedHooks`).
 // https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
 // https://github.com/HKUDS/DeepCode/blob/main/core/harness/hooks/discovery.py
 const DEEPCODE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
@@ -135,5 +199,31 @@ export class DeepcodeHooks extends SettingsJsonHooks {
   static override getSettablePaths(_options: { global?: boolean } = {}): ToolHooksSettablePaths {
     // Global-only: the processor supplies the home directory as outputRoot.
     return { relativeDirPath: DEEPCODE_DIR, relativeFilePath: DEEPCODE_HOOKS_FILE_NAME };
+  }
+
+  /** Warn about `async` hooks, which DeepCode 2.4.0 skips. The map is unchanged. */
+  static override adjustGeneratedHooks({
+    hooks,
+    logger,
+  }: {
+    hooks: Record<string, unknown[]>;
+    logger?: Logger;
+  }): Record<string, unknown[]> {
+    const asyncEvents = Object.entries(hooks)
+      .filter(([, groups]) =>
+        groups.some(
+          (group) =>
+            isPlainObject(group) &&
+            Array.isArray(group.hooks) &&
+            group.hooks.some((hook) => isPlainObject(hook) && hook.async === true),
+        ),
+      )
+      .map(([eventName]) => eventName);
+    if (asyncEvents.length > 0) {
+      logger?.warn(
+        `DeepCode hooks: the async hook(s) on ${asyncEvents.map((name) => quoteValueForWarning(name)).join(", ")} run fire-and-forget only in DeepCode releases after 2.4.0; DeepCode 2.4.0 skips them.`,
+      );
+    }
+    return hooks;
   }
 }

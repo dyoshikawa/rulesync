@@ -104,10 +104,37 @@ describe("DeepcodeHooks", () => {
       },
     });
 
-    expect(parsed.hooks.PreToolUse[0].matcher).toBe("bash|edit|write|mcp__srv__Bash");
+    expect(parsed.hooks.PreToolUse[0].matcher).toBe("bash|edit|apply_patch|write|mcp__srv__Bash");
     expect(parsed.hooks.PostToolUse[0].matcher).toBe("web_fetch|web_search|notebook_edit");
     expect(parsed.hooks.PermissionRequest[0].matcher).toBe("spawn_agent");
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it("should cover apply_patch for Edit, Write and MultiEdit, grouping it inside a regex", async () => {
+    const { parsed } = await generate(testDir, {
+      version: 1,
+      hooks: {
+        preToolUse: [
+          { command: "exact.sh", matcher: "MultiEdit" },
+          { command: "regex.sh", matcher: "^(Write|Read)$" },
+        ],
+      },
+    });
+
+    expect(parsed.hooks.PreToolUse.map((g: { matcher: string }) => g.matcher)).toEqual([
+      "edit|apply_patch",
+      "^((?:write|apply_patch)|read)$",
+    ]);
+  });
+
+  it("should accept Task as a generate-only alias of the subagent tool", async () => {
+    const { hooks, parsed } = await generate(testDir, {
+      version: 1,
+      hooks: { preToolUse: [{ command: "guard.sh", matcher: "Task" }] },
+    });
+
+    expect(parsed.hooks.PreToolUse[0].matcher).toBe("spawn_agent");
+    expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe("Agent");
   });
 
   it("should warn about a capitalized tool name DeepCode has no tool for", async () => {
@@ -148,7 +175,7 @@ describe("DeepcodeHooks", () => {
   });
 
   it("should write commands verbatim and pass statusMessage and async through", async () => {
-    const { parsed } = await generate(testDir, {
+    const { parsed, warnSpy } = await generate(testDir, {
       version: 1,
       hooks: {
         postToolUse: [
@@ -161,6 +188,7 @@ describe("DeepcodeHooks", () => {
     expect(parsed.hooks.PostToolUse.flatMap((g: { hooks: unknown[] }) => g.hooks)).toEqual([
       { type: "command", command: "./run.sh", statusMessage: "Checking", async: true },
     ]);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("DeepCode 2.4.0 skips them"));
   });
 
   it("should keep other top-level keys of an existing file and replace hooks", async () => {
@@ -189,7 +217,7 @@ describe("DeepcodeHooks", () => {
         hooks: {
           PreToolUse: [
             {
-              matcher: "bash|web_search|notebook_edit",
+              matcher: "bash|apply_patch|edit|web_search|notebook_edit",
               hooks: [{ type: "command", command: "guard.sh", timeout: 10 }],
             },
           ],
@@ -202,7 +230,7 @@ describe("DeepcodeHooks", () => {
     const json = hooks.toRulesyncHooks().getJson();
     expect(json.hooks.preToolUse?.[0]).toMatchObject({
       command: "guard.sh",
-      matcher: "Bash|WebSearch|NotebookEdit",
+      matcher: "Bash|Edit|WebSearch|NotebookEdit",
       timeout: 10,
     });
     expect(json.hooks.subagentStart?.[0]).toMatchObject({ command: "sub.sh" });
