@@ -157,7 +157,8 @@ function isPiExtensionTarget(target: string): target is "pi" | "omp" | "gajaecod
  * extension subscribing to snake_case extension events (sessionStart →
  * session_start). Pi maps stop to agent_before_settle; oh-my-pi has no
  * agent_before_settle and maps stop to its own session_stop event instead, and
- * Gajae-Code, which has neither, maps it to agent_end.
+ * Gajae-Code, which has neither, maps it to agent_end. Gajae-Code also runs
+ * sessionStart commands on session_context_clear.
  */
 function assertPiExtensionHooks({
   target,
@@ -177,6 +178,7 @@ function assertPiExtensionHooks({
     expect(generatedContent).not.toContain("agent_before_settle");
     expect(generatedContent).not.toContain("session_stop");
     expect(generatedContent).toContain('pi.on("agent_end"');
+    expect(generatedContent).toContain('pi.on("session_context_clear"');
     expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
   } else {
     expect(generatedContent).toContain('from "@oh-my-pi/pi-coding-agent"');
