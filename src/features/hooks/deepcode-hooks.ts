@@ -1,0 +1,139 @@
+import { DEEPCODE_DIR, DEEPCODE_HOOKS_FILE_NAME } from "../../constants/deepcode-paths.js";
+import {
+  CANONICAL_TO_DEEPCODE_EVENT_NAMES,
+  DEEPCODE_HOOK_EVENTS,
+  DEEPCODE_TO_CANONICAL_EVENT_NAMES,
+} from "../../types/hooks.js";
+import { invertRecord } from "../../utils/own-lookup.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
+import { capitalizedMatcherNames, replaceMatcherNames } from "./hook-matcher-tool-names.js";
+import { SettingsJsonHooks, type SettingsJsonHooksSpec } from "./settings-json-hooks.js";
+import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
+import type { ToolHooksSettablePaths } from "./tool-hooks.js";
+
+// DeepCode ignores `matcher` on UserPromptSubmit and Stop, and dispatches
+// SubagentStop with no matcher input, so any matcher there other than a
+// match-all would make the hook never fire.
+// https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/events.py
+// https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/engine.py
+const DEEPCODE_NO_MATCHER_EVENTS: ReadonlySet<string> = new Set([
+  "beforeSubmitPrompt",
+  "stop",
+  "subagentStop",
+]);
+
+// Events whose matcher DeepCode compares with the tool name. The others match
+// a lifecycle value (SessionStart / SubagentStart source, SessionEnd reason,
+// PreCompact / PostCompact trigger), which has no tool names to translate.
+const DEEPCODE_TOOL_MATCHER_EVENTS: ReadonlySet<string> = new Set([
+  "preToolUse",
+  "postToolUse",
+  "permissionRequest",
+]);
+
+// DeepCode matches `matcher` case-sensitively against its own lowercase tool
+// names, while canonical matchers use Claude Code's capitalized names. An
+// exact matcher (word characters and `|`) is compared by equality, so `Bash`
+// never matches DeepCode's `bash`. `web_search` and `notebook_edit` are
+// built-in tools in DeepCode releases after 2.4.0; MCP tools keep the
+// canonical `mcp__<server>__<tool>` spelling.
+// https://github.com/HKUDS/DeepCode/blob/main/core/harness/tools/__init__.py
+// https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/mcp/naming.py
+const CANONICAL_TO_DEEPCODE_TOOL_NAMES: Readonly<Record<string, string>> = {
+  Bash: "bash",
+  Read: "read",
+  Write: "write",
+  Edit: "edit",
+  Grep: "grep",
+  Glob: "glob",
+  WebFetch: "web_fetch",
+  WebSearch: "web_search",
+  NotebookEdit: "notebook_edit",
+  Agent: "spawn_agent",
+};
+const DEEPCODE_TO_CANONICAL_TOOL_NAMES = invertRecord(CANONICAL_TO_DEEPCODE_TOOL_NAMES);
+
+function canonicalToDeepcodeMatcher({
+  matcher,
+  eventName,
+  warn,
+}: {
+  matcher: string;
+  eventName: string;
+  warn: (message: string) => void;
+}): string {
+  if (!DEEPCODE_TOOL_MATCHER_EVENTS.has(eventName)) return matcher;
+  const translated = replaceMatcherNames(matcher, CANONICAL_TO_DEEPCODE_TOOL_NAMES);
+  const unmatched = capitalizedMatcherNames(translated);
+  if (unmatched.length > 0) {
+    warn(
+      `DeepCode matches hook matchers case-sensitively against lowercase tool names, ` +
+        `and ${unmatched.map((name) => quoteValueForWarning(name)).join(", ")} in the ` +
+        `"${eventName}" matcher ${quoteValueForWarning(matcher)} has no DeepCode tool ` +
+        `rulesync knows, so it is written as-is and will likely never match. ` +
+        `Replace it with the lowercase name DeepCode uses for that tool, if it has one.`,
+    );
+  }
+  return translated;
+}
+
+function deepcodeToCanonicalMatcher(matcher: string): string {
+  return replaceMatcherNames(matcher, DEEPCODE_TO_CANONICAL_TOOL_NAMES);
+}
+
+// Only `command` handlers run; `timeout` is in seconds (the canonical unit).
+// DeepCode runs hook commands through the user's shell with the session's
+// working directory as cwd and documents no project-directory variable, so
+// commands are written verbatim. `statusMessage` is read on command hooks.
+// `async: true` runs fire-and-forget in DeepCode releases after 2.4.0; 2.4.0
+// skips such a hook with a warning.
+// https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
+// https://github.com/HKUDS/DeepCode/blob/main/core/harness/hooks/discovery.py
+const DEEPCODE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
+  supportedEvents: DEEPCODE_HOOK_EVENTS,
+  canonicalToToolEventNames: CANONICAL_TO_DEEPCODE_EVENT_NAMES,
+  toolToCanonicalEventNames: DEEPCODE_TO_CANONICAL_EVENT_NAMES,
+  projectDirVar: "",
+  noMatcherEvents: DEEPCODE_NO_MATCHER_EVENTS,
+  supportedHookTypes: new Set(["command"]),
+  booleanPassthroughFields: [{ canonical: "async", tool: "async", commandOnly: true }],
+  stringPassthroughFields: [
+    { canonical: "statusMessage", tool: "statusMessage", commandOnly: true },
+  ],
+  matcherTranslation: {
+    toTool: canonicalToDeepcodeMatcher,
+    toCanonical: deepcodeToCanonicalMatcher,
+  },
+};
+
+const DEEPCODE_SPEC: SettingsJsonHooksSpec = {
+  displayName: "DeepCode",
+  overrideKey: "deepcode",
+  converterConfig: DEEPCODE_CONVERTER_CONFIG,
+};
+
+/**
+ * DeepCode (HKUDS) user hooks.
+ *
+ * Hooks live under the top-level `hooks` key of `~/.deepcode/hooks.json`, in
+ * the Claude-Code shape. DeepCode always runs the user's hooks. Rulesync
+ * writes this file only (global mode): DeepCode's project hooks
+ * (`.deepcode/hooks.json` and `.claude/settings.json`) run only once approved,
+ * and the `claudecode` target already writes `.claude/settings.json`, so a
+ * second project file would run every hook twice. Generation merges the
+ * `hooks` key into the file (see `SHARED_CONFIG_OWNERSHIP`) instead of
+ * overwriting it.
+ *
+ * @see https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
+ * @see https://github.com/HKUDS/DeepCode/blob/main/docs/guide/security.md
+ */
+export class DeepcodeHooks extends SettingsJsonHooks {
+  static override getSpec(): SettingsJsonHooksSpec {
+    return DEEPCODE_SPEC;
+  }
+
+  static override getSettablePaths(_options: { global?: boolean } = {}): ToolHooksSettablePaths {
+    // Global-only: the processor supplies the home directory as outputRoot.
+    return { relativeDirPath: DEEPCODE_DIR, relativeFilePath: DEEPCODE_HOOKS_FILE_NAME };
+  }
+}

@@ -1463,6 +1463,7 @@ const hooksGlobalTargets = [
   },
   { target: "factorydroid", outputPath: join(".factory", "hooks.json") },
   { target: "deepagents", outputPath: join(".deepagents", "hooks.json") },
+  { target: "deepcode", outputPath: join(".deepcode", "hooks.json") },
   { target: "junie", outputPath: join(".junie", "config.json") },
   { target: "cursor", outputPath: join(".cursor", "hooks.json") },
   { target: "copilot", outputPath: join(".copilot", "hooks", "copilot-ide-hooks.json") },

@@ -87,6 +87,7 @@ import { CortexcodeHooks } from "./cortexcode-hooks.js";
 import { CrushHooks } from "./crush-hooks.js";
 import { CursorHooks } from "./cursor-hooks.js";
 import { DeepagentsHooks } from "./deepagents-hooks.js";
+import { DeepcodeHooks } from "./deepcode-hooks.js";
 import { DEVIN_CONVERTER_CONFIG, DevinHooks } from "./devin-hooks.js";
 import { DevinPluginHooks } from "./devin-plugin-hooks.js";
 import { FACTORYDROID_CONVERTER_CONFIG, FactorydroidHooks } from "./factorydroid-hooks.js";
@@ -1135,6 +1136,35 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // The adapter only emits its own native events; unknown override-block
       // keys are dropped, so report them.
       dropsUnknownOverrideEvents: true,
+    },
+  ],
+  [
+    "deepcode",
+    {
+      class: DeepcodeHooks,
+      meta: {
+        // DeepCode always runs the user hooks in `~/.deepcode/hooks.json`
+        // (Claude-Code shape, command hooks only). Its project hooks
+        // (`.deepcode/hooks.json`, `.claude/settings.json`) need approval and
+        // the `claudecode` target already writes `.claude/settings.json`, so
+        // rulesync treats DeepCode hooks as global-only.
+        // https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsImport: true,
+      },
+      ...converterCapabilities(DeepcodeHooks.getConverterConfig()),
+      supportsMatcher: true,
+      matcherEvents: [
+        "preToolUse",
+        "postToolUse",
+        "permissionRequest",
+        "sessionStart",
+        "sessionEnd",
+        "preCompact",
+        "postCompact",
+        "subagentStart",
+      ],
     },
   ],
   [

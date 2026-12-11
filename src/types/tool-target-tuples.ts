@@ -435,6 +435,7 @@ export const hooksProcessorToolTargetTuple = [
   "jcode",
   "kimi-code",
   "deepagents",
+  "deepcode",
   "kiro",
   "kiro-cli",
   "kiro-ide",
