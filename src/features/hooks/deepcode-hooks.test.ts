@@ -59,13 +59,13 @@ describe("DeepcodeHooks", () => {
         preToolUse: [{ command: "pre.sh" }],
         permissionRequest: [{ command: "perm.sh" }],
         postToolUse: [{ command: "post.sh" }],
-        preCompact: [{ command: "precompact.sh", matcher: "auto" }],
-        postCompact: [{ command: "postcompact.sh" }],
+        preCompact: [{ command: "pre-compact.sh", matcher: "auto" }],
+        postCompact: [{ command: "post-compact.sh" }],
         sessionStart: [{ command: "start.sh", matcher: "startup" }],
         sessionEnd: [{ command: "end.sh", matcher: "other" }],
         beforeSubmitPrompt: [{ command: "prompt.sh" }],
-        subagentStart: [{ command: "substart.sh" }],
-        subagentStop: [{ command: "substop.sh" }],
+        subagentStart: [{ command: "subagent-start.sh" }],
+        subagentStop: [{ command: "subagent-stop.sh" }],
         stop: [{ command: "stop.sh", timeout: 60 }],
         notification: [{ command: "notify.sh" }],
       },
@@ -135,7 +135,7 @@ describe("DeepcodeHooks", () => {
       hooks: {
         beforeSubmitPrompt: [{ command: "prompt.sh", matcher: "x" }],
         stop: [{ command: "stop.sh", matcher: "x" }],
-        subagentStop: [{ command: "substop.sh", matcher: "x" }],
+        subagentStop: [{ command: "subagent-stop.sh", matcher: "x" }],
       },
     });
 
