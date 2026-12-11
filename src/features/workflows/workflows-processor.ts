@@ -30,6 +30,7 @@ import {
   type ToolWorkflowFromRulesyncWorkflowParams,
   type ToolWorkflowSettablePaths,
 } from "./tool-workflow.js";
+import { ZcodeWorkflow } from "./zcode-workflow.js";
 
 export type WorkflowsProcessorToolTarget = (typeof workflowsProcessorToolTargetTuple)[number];
 
@@ -38,6 +39,8 @@ export const WorkflowsProcessorToolTargetSchema = z.enum(workflowsProcessorToolT
 type ToolWorkflowFactory = {
   class: {
     getSettablePaths(options?: { global?: boolean }): ToolWorkflowSettablePaths;
+    getFileExtension(): string;
+    getUnsupportedReason(rulesyncWorkflow: RulesyncWorkflow): string | undefined;
     fromRulesyncWorkflow(params: ToolWorkflowFromRulesyncWorkflowParams): ToolWorkflow;
     fromFile(params: ToolWorkflowFromFileParams): Promise<ToolWorkflow>;
     forDeletion(params: ToolWorkflowForDeletionParams): ToolWorkflow;
@@ -70,14 +73,17 @@ export const toolWorkflowFactories = new Map<WorkflowsProcessorToolTarget, ToolW
       meta: { supportsProject: true, supportsGlobal: false, skipGitignore: true },
     },
   ],
+  // Saved workflows load from `.zcode/workflows/<name>.dwf.ts` and
+  // `~/.zcode/workflows/<name>.dwf.ts`.
+  // https://zcode.z.ai/en/docs/workflow
+  ["zcode", { class: ZcodeWorkflow, meta: { supportsProject: true, supportsGlobal: true } }],
 ]);
 
-const WORKFLOW_FILE_GLOB = `*${WORKFLOW_FILE_EXTENSION}`;
-
 /**
- * Generates and imports Claude Code dynamic workflows. A workflow is a single
- * plain-JavaScript file, copied verbatim from `.rulesync/workflows/<name>.js`
- * to every workflows target of the run.
+ * Generates and imports dynamic workflows (Claude Code, ZCode). A workflow is a
+ * single plain-JavaScript file, copied verbatim from
+ * `.rulesync/workflows/<name>.js` to every workflows target of the run, under
+ * the file extension the target uses.
  */
 export class WorkflowsProcessor extends FeatureProcessor {
   private readonly toolTarget: WorkflowsProcessorToolTarget;
@@ -127,6 +133,14 @@ export class WorkflowsProcessor extends FeatureProcessor {
     const factory = this.getFactory();
     return rulesyncFiles
       .filter((file): file is RulesyncWorkflow => file instanceof RulesyncWorkflow)
+      .filter((rulesyncWorkflow) => {
+        const reason = factory.class.getUnsupportedReason(rulesyncWorkflow);
+        if (reason === undefined) return true;
+        this.logger.warn(
+          `Skipping workflow ${rulesyncWorkflow.getRelativePathFromCwd()} for ${this.toolTarget}: ${reason}`,
+        );
+        return false;
+      })
       .map((rulesyncWorkflow) =>
         factory.class.fromRulesyncWorkflow({
           outputRoot: this.outputRoot,
@@ -139,7 +153,13 @@ export class WorkflowsProcessor extends FeatureProcessor {
   async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
     return toolFiles
       .filter((file): file is ToolWorkflow => file instanceof ToolWorkflow)
-      .map((toolWorkflow) => toolWorkflow.toRulesyncWorkflow());
+      .map((toolWorkflow) => {
+        const lossWarning = toolWorkflow.getImportLossWarning();
+        if (lossWarning !== undefined) {
+          this.logger.warn(`Workflow ${toolWorkflow.getRelativePathFromCwd()}: ${lossWarning}`);
+        }
+        return toolWorkflow.toRulesyncWorkflow();
+      });
   }
 
   private async loadRulesyncFilesForRoot(sourceTree: string): Promise<RulesyncWorkflow[]> {
@@ -210,7 +230,7 @@ export class WorkflowsProcessor extends FeatureProcessor {
     const factory = this.getFactory();
     const paths = factory.class.getSettablePaths({ global: this.global });
     const baseDir = join(this.outputRoot, paths.relativeDirPath);
-    const filePaths = await findFilesByGlobs(WORKFLOW_FILE_GLOB, {
+    const filePaths = await findFilesByGlobs(`*${factory.class.getFileExtension()}`, {
       cwd: baseDir,
       followSymbolicLinks: !forDeletion,
     });
