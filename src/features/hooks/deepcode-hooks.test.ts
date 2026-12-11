@@ -253,18 +253,15 @@ describe("DeepcodeHooks", () => {
     ["MultiEdit", "edit|apply_patch", "Edit"],
     ["^(Write|Read)$", "^((?:write|apply_patch)|read)$", "^(Write|Read)$"],
     ["^Edit$", "^(?:edit|apply_patch)$", "^Edit$"],
-  ])(
-    "should round-trip the %s matcher without widening it",
-    async (matcher, written, imported) => {
-      const { hooks, parsed } = await generate(testDir, {
-        version: 1,
-        hooks: { preToolUse: [{ command: "guard.sh", matcher }] },
-      });
+  ])("should round-trip the %s matcher without widening it", async (matcher, written, imported) => {
+    const { hooks, parsed } = await generate(testDir, {
+      version: 1,
+      hooks: { preToolUse: [{ command: "guard.sh", matcher }] },
+    });
 
-      expect(parsed.hooks.PreToolUse[0].matcher).toBe(written);
-      expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe(imported);
-    },
-  );
+    expect(parsed.hooks.PreToolUse[0].matcher).toBe(written);
+    expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse?.[0]?.matcher).toBe(imported);
+  });
 
   it("should import apply_patch alone as Edit", () => {
     const hooks = new DeepcodeHooks({
