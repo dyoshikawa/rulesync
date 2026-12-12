@@ -700,6 +700,15 @@ export const BOB_MATCHER_HOOK_EVENTS: readonly HookEvent[] = BOB_HOOK_EVENTS.fil
  * Canonical events that Bob Shell 2.1.0 (`@ibm/bob` on npm, 2026-11-09) can
  * fire under the native name given here, next to the override-only
  * `PermissionResolved`. They are not on the lifecycle-hooks pages yet.
+ * `SessionEnd` is documented in the Bob Shell 2.1.0 changelog entry (its
+ * `matcher` tests `reason`: `prompt_input_exit`, `clear`, `resume` or
+ * `other`). Neither `PermissionRequest` nor `Notification` is documented for
+ * Bob Shell: for the Shell, both are known only from the 2.1.0 npm bundle.
+ * Bob IDE 2.3.0's changelog lists `PermissionRequest` and
+ * `PermissionResolved`. Neither Bob IDE's docs nor its changelog
+ * mention `SessionEnd`, so it is not known whether Bob IDE, which reads the
+ * same settings file, accepts it. Revisit mapping `sessionEnd` from the shared
+ * block once the lifecycle-hooks pages or the IDE changelog list it.
  *
  * They are deliberately not emitted from the shared `hooks` block: Bob Shell
  * before 2.1.0 validates the `hooks` object strictly against the seven
@@ -708,6 +717,8 @@ export const BOB_MATCHER_HOOK_EVENTS: readonly HookEvent[] = BOB_HOOK_EVENTS.fil
  * therefore be an explicit opt-in under the `bob.hooks` override block, by
  * their native name, which is emitted verbatim and imported back there.
  *
+ * @see https://bob.ibm.com/docs/shell/changelog
+ * @see https://bob.ibm.com/docs/ide/changelog
  * @see https://registry.npmjs.org/@ibm/bob/-/bob-2.1.0.tgz
  */
 export const BOB_OPT_IN_HOOK_EVENTS: Readonly<Partial<Record<HookEvent, string>>> = {
