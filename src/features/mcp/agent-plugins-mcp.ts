@@ -19,11 +19,71 @@ import {
 
 /**
  * Variables an Agent Plugins client sets on every plugin stdio server; the
- * spec makes a server whose `env` defines them invalid.
+ * spec makes a server whose `env` defines them invalid. Compared without
+ * case, since environment variable names are case-insensitive on Windows (so
+ * `plugin_root` overrides `PLUGIN_ROOT` there, and Codex rejects it).
  *
  * @see https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.0.0.md
  */
 const RESERVED_ENV: ReadonlySet<string> = new Set(["PLUGIN_ROOT", "PLUGIN_DATA"]);
+
+function isReservedEnv(key: string): boolean {
+  return RESERVED_ENV.has(key.toUpperCase());
+}
+
+/**
+ * HTTP headers Codex sets itself and strips from a plugin server's `headers`.
+ *
+ * @see https://github.com/openai/codex/blob/640a5d9e2442628656617620ff45059c2c2aacc2/codex-rs/codex-mcp/src/agent_plugin_config.rs
+ */
+const CLIENT_OWNED_HTTP_HEADERS: ReadonlySet<string> = new Set([
+  "accept",
+  "authorization",
+  "connection",
+  "content-encoding",
+  "content-length",
+  "content-type",
+  "host",
+  "last-event-id",
+  "mcp-protocol-version",
+  "mcp-session-id",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "user-agent",
+]);
+
+/**
+ * Why a client with strict remote endpoint rules refuses `url`, or
+ * `undefined` when it accepts it: the URL must be absolute HTTP or HTTPS with
+ * a host, carry no user information or fragment, and use HTTPS unless the
+ * host is loopback (`localhost`, `127.0.0.0/8`, `::1`).
+ */
+function describeRejectedRemoteUrl(url: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "it is not an absolute URL";
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.hostname === "") {
+    return "it is not an absolute HTTP or HTTPS URL";
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return "it contains user information";
+  }
+  if (parsed.hash !== "" || url.includes("#")) {
+    return "it contains a fragment";
+  }
+  const host = parsed.hostname;
+  const isLoopback = host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host);
+  if (parsed.protocol === "http:" && !isLoopback) {
+    return "a non-loopback endpoint must use HTTPS";
+  }
+  return undefined;
+}
 
 /**
  * Canonical keys the Agent Plugins server shapes have a slot for. Each shape
@@ -69,6 +129,12 @@ export type AgentPluginsMcpDialect = {
    * `cwd` and refuses it in `command`, where `./` means the plugin root.
    */
   rewritesPluginRootCommand?: boolean;
+  /**
+   * Apply Codex's remote endpoint rules: skip a server whose `url` the client
+   * refuses (not absolute HTTP(S), user information, a fragment, or plain HTTP
+   * to a non-loopback host), and drop the client-owned `headers` it strips.
+   */
+  enforcesRemoteEndpointRules?: boolean;
 };
 
 const PLUGIN_ROOT_COMMAND_PREFIX = "${PLUGIN_ROOT}/";
@@ -165,7 +231,7 @@ function toStdioServer({
   }
   const env = Object.fromEntries(
     Object.entries(server.env ?? {}).filter(([key]) => {
-      if (!RESERVED_ENV.has(key)) return true;
+      if (!isReservedEnv(key)) return true;
       logger?.warn(
         `${dialect.target} MCP server "${name}": dropping env ${key}, which ${dialect.tool} ` +
           `reserves for plugin servers.`,
@@ -181,6 +247,75 @@ function toStdioServer({
     ...(Object.keys(env).length > 0 && { env }),
     ...(server.cwd !== undefined && { cwd: server.cwd }),
   };
+}
+
+/**
+ * Drop the client-owned headers a client with strict remote endpoint rules
+ * strips, with a warning; `undefined` when none is left.
+ */
+function dropClientOwnedHeaders({
+  name,
+  headers,
+  dialect,
+  logger,
+}: {
+  name: string;
+  headers: Record<string, string>;
+  dialect: AgentPluginsMcpDialect;
+  logger?: Logger;
+}): Record<string, string> | undefined {
+  const owned = Object.keys(headers).filter((key) =>
+    CLIENT_OWNED_HTTP_HEADERS.has(key.toLowerCase()),
+  );
+  if (owned.length === 0) return headers;
+  logger?.warn(
+    `${dialect.target} MCP server "${name}": dropping headers ${owned.join(", ")}, ` +
+      `which ${dialect.tool} sets itself and strips from a plugin server.`,
+  );
+  const kept = Object.entries(headers).filter(([key]) => !owned.includes(key));
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
+function toRemoteServer({
+  name,
+  server,
+  type,
+  dialect,
+  logger,
+}: {
+  name: string;
+  server: McpServer;
+  type: "streamable-http" | "sse";
+  dialect: AgentPluginsMcpDialect;
+  logger?: Logger;
+}): AgentPluginsMcpServer | undefined {
+  const url = server.url ?? server.httpUrl;
+  if (url === undefined) {
+    logger?.warn(`Skipping ${dialect.target} MCP server "${name}": a remote server needs a url.`);
+    return undefined;
+  }
+  let headers = server.headers;
+  if (dialect.enforcesRemoteEndpointRules === true) {
+    const rejection = describeRejectedRemoteUrl(url);
+    if (rejection !== undefined) {
+      logger?.warn(
+        `Skipping ${dialect.target} MCP server "${name}": ${dialect.tool} rejects the url ` +
+          `${JSON.stringify(url)} because ${rejection}.`,
+      );
+      return undefined;
+    }
+    if (headers !== undefined) {
+      headers = dropClientOwnedHeaders({ name, headers, dialect, logger });
+    }
+  }
+  warnDroppedFields({
+    name,
+    server: { ...server, disabled: undefined },
+    supported: REMOTE_FIELDS,
+    dialect,
+    logger,
+  });
+  return { type, url, ...(headers !== undefined && { headers }) };
 }
 
 /**
@@ -231,25 +366,8 @@ export function toAgentPluginsMcpServers({
           ? "sse"
           : undefined;
     if (remoteType !== undefined) {
-      const url = server.url ?? server.httpUrl;
-      if (url === undefined) {
-        logger?.warn(
-          `Skipping ${dialect.target} MCP server "${name}": a remote server needs a url.`,
-        );
-        continue;
-      }
-      warnDroppedFields({
-        name,
-        server: { ...server, disabled: undefined },
-        supported: REMOTE_FIELDS,
-        dialect,
-        logger,
-      });
-      result[name] = {
-        type: remoteType,
-        url,
-        ...(server.headers !== undefined && { headers: server.headers }),
-      };
+      const converted = toRemoteServer({ name, server, type: remoteType, dialect, logger });
+      if (converted) result[name] = converted;
       continue;
     }
     const supportedTransports = dialect.supportsSse

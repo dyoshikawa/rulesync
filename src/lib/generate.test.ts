@@ -1857,6 +1857,31 @@ describe("generate", () => {
       expect(result.hasDiff).toBe(true);
     });
 
+    it("passes the hooks files this run generates when hooks are enabled", async () => {
+      mockConfig.getTargets.mockReturnValue(["codexcli-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/plugins/a"]);
+      mockConfig.getFeatures.mockReturnValue(["hooks"]);
+      vi.mocked(HooksProcessor.getToolTargets).mockReturnValue(["codexcli-plugin"]);
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCodexcliPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ generatedHooksFilePaths: ["/path/to/file"] }),
+      );
+    });
+
+    it("passes no generated hooks files when hooks are not enabled", async () => {
+      mockConfig.getTargets.mockReturnValue(["codexcli-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/plugins/a"]);
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCodexcliPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ generatedHooksFilePaths: undefined }),
+      );
+    });
+
     it("ensures no manifest in global mode", async () => {
       mockConfig.getGlobal.mockReturnValue(true);
       mockConfig.getTargets.mockReturnValue(["codexcli-plugin"]);

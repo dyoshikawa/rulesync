@@ -39,14 +39,20 @@ describe("ensureCodexcliPluginManifests", () => {
     }
   });
 
-  it("declares hooks/hooks.json in the com.openai extension when the plugin has hooks", async () => {
+  it("declares hooks/hooks.json in the com.openai extension when this run generates it", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {
       const pluginRoot = join(testDir, "review-tools");
-      await writeFileContent(join(pluginRoot, "hooks", "hooks.json"), '{"hooks":{}}');
+      await ensureDir(pluginRoot);
       const logger = createMockLogger();
 
-      await ensureCodexcliPluginManifests({ outputRoots: [pluginRoot], dryRun: false, logger });
+      // Nothing is on disk yet, as under --dry-run or --check.
+      await ensureCodexcliPluginManifests({
+        outputRoots: [pluginRoot],
+        generatedHooksFilePaths: [join(pluginRoot, "hooks", "hooks.json")],
+        dryRun: false,
+        logger,
+      });
 
       expect(JSON.parse(await readFileContent(join(pluginRoot, "plugin.json")))).toEqual({
         $schema: PLUGIN_SCHEMA,
@@ -58,44 +64,134 @@ describe("ensureCodexcliPluginManifests", () => {
     }
   });
 
-  it("leaves an existing manifest that declares hooks untouched without warnings", async () => {
+  it("does not declare a hooks file this run does not generate, even when one is on disk", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {
-      await writeFileContent(join(testDir, "hooks", "hooks.json"), '{"hooks":{}}');
-      const content = JSON.stringify({
-        $schema: PLUGIN_SCHEMA,
-        name: "x",
-        extensions: { "com.openai": { hooks: ["./hooks/hooks.json"] } },
-      });
-      await writeFileContent(join(testDir, "plugin.json"), content);
+      const pluginRoot = join(testDir, "review-tools");
+      await writeFileContent(join(pluginRoot, "hooks", "hooks.json"), '{"hooks":{}}');
       const logger = createMockLogger();
 
-      const result = await ensureCodexcliPluginManifests({
-        outputRoots: [testDir],
+      await ensureCodexcliPluginManifests({
+        outputRoots: [pluginRoot],
+        generatedHooksFilePaths: [join(testDir, "other", "hooks", "hooks.json")],
         dryRun: false,
         logger,
       });
 
-      expect(result.count).toBe(0);
-      expect(await readFileContent(join(testDir, "plugin.json"))).toBe(content);
-      expect(logger.warn).not.toHaveBeenCalled();
+      expect(JSON.parse(await readFileContent(join(pluginRoot, "plugin.json")))).toEqual({
+        $schema: PLUGIN_SCHEMA,
+        name: "review-tools",
+      });
     } finally {
       await cleanup();
     }
   });
 
-  it("warns when an existing manifest does not declare the generated hooks", async () => {
+  it("falls back to the hooks file on disk when the run does not generate hooks", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {
-      await writeFileContent(join(testDir, "hooks", "hooks.json"), '{"hooks":{}}');
-      const content = JSON.stringify({ $schema: PLUGIN_SCHEMA, name: "x" });
+      const pluginRoot = join(testDir, "review-tools");
+      await writeFileContent(join(pluginRoot, "hooks", "hooks.json"), '{"hooks":{}}');
+      const logger = createMockLogger();
+
+      await ensureCodexcliPluginManifests({ outputRoots: [pluginRoot], dryRun: false, logger });
+
+      expect(JSON.parse(await readFileContent(join(pluginRoot, "plugin.json"))).extensions).toEqual(
+        { "com.openai": { hooks: "./hooks/hooks.json" } },
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([
+    ["the path", "./hooks/hooks.json"],
+    ["an array holding the path", ["./hooks/other.json", "./hooks/hooks.json"]],
+  ])(
+    "leaves an existing manifest that declares %s untouched without warnings",
+    async (_label, hooks) => {
+      const { testDir, cleanup } = await setupTestDirectory();
+      try {
+        const content = JSON.stringify({
+          $schema: PLUGIN_SCHEMA,
+          name: "x",
+          extensions: { "com.openai": { hooks } },
+        });
+        await writeFileContent(join(testDir, "plugin.json"), content);
+        const logger = createMockLogger();
+
+        const result = await ensureCodexcliPluginManifests({
+          outputRoots: [testDir],
+          generatedHooksFilePaths: [join(testDir, "hooks", "hooks.json")],
+          dryRun: false,
+          logger,
+        });
+
+        expect(result.count).toBe(0);
+        expect(await readFileContent(join(testDir, "plugin.json"))).toBe(content);
+        expect(logger.warn).not.toHaveBeenCalled();
+      } finally {
+        await cleanup();
+      }
+    },
+  );
+
+  it.each([
+    ["no extension", undefined],
+    ["a path without ./", "hooks/hooks.json"],
+    ["another path", "./other/hooks.json"],
+    ["an empty array", []],
+    ["an inline hooks object", { hooks: { SessionStart: [] } }],
+  ])(
+    "warns when an existing manifest declares %s instead of the generated hooks",
+    async (_label, hooks) => {
+      const { testDir, cleanup } = await setupTestDirectory();
+      try {
+        const content = JSON.stringify({
+          $schema: PLUGIN_SCHEMA,
+          name: "x",
+          ...(hooks !== undefined && { extensions: { "com.openai": { hooks } } }),
+        });
+        await writeFileContent(join(testDir, "plugin.json"), content);
+        const logger = createMockLogger();
+
+        await ensureCodexcliPluginManifests({
+          outputRoots: [testDir],
+          generatedHooksFilePaths: [join(testDir, "hooks", "hooks.json")],
+          dryRun: false,
+          logger,
+        });
+
+        expect(await readFileContent(join(testDir, "plugin.json"))).toBe(content);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("so Codex does not run"));
+      } finally {
+        await cleanup();
+      }
+    },
+  );
+
+  it("warns when an existing manifest declares hooks the run no longer generates", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const content = JSON.stringify({
+        $schema: PLUGIN_SCHEMA,
+        name: "x",
+        extensions: { "com.openai": { hooks: "./hooks/hooks.json" } },
+      });
       await writeFileContent(join(testDir, "plugin.json"), content);
       const logger = createMockLogger();
 
-      await ensureCodexcliPluginManifests({ outputRoots: [testDir], dryRun: false, logger });
+      await ensureCodexcliPluginManifests({
+        outputRoots: [testDir],
+        generatedHooksFilePaths: [],
+        dryRun: false,
+        logger,
+      });
 
       expect(await readFileContent(join(testDir, "plugin.json"))).toBe(content);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("so Codex does not run"));
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("but the plugin has no hooks file there"),
+      );
     } finally {
       await cleanup();
     }

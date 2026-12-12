@@ -8,7 +8,10 @@ import type { ToolMcpSettablePaths } from "./tool-mcp.js";
  * the legacy `sse` one. A stdio `command` must be a bare program name or a
  * `./` path inside the plugin, and `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` expand
  * only in `args`, `env` values and `cwd`, so a `${PLUGIN_ROOT}/<path>` command
- * is rewritten to `./<path>`. Codex accepts only the Agent Plugins 1.0.0 MCP
+ * is rewritten to `./<path>`. A remote server whose `url` Codex refuses (not
+ * absolute HTTP(S), user information, a fragment, or plain HTTP to a
+ * non-loopback host) is skipped, and the headers Codex sets itself
+ * (`authorization`, `content-type`, ...) are dropped. Codex accepts only the Agent Plugins 1.0.0 MCP
  * `$schema`, so the file always carries it.
  *
  * @see https://developers.openai.com/plugins/build/plugins
@@ -21,6 +24,7 @@ export class CodexcliPluginMcp extends AgentPluginsToolMcp {
       tool: "Codex",
       supportsSse: false,
       rewritesPluginRootCommand: true,
+      enforcesRemoteEndpointRules: true,
     };
   }
 

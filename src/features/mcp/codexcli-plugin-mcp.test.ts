@@ -73,6 +73,111 @@ describe("CodexcliPluginMcp", () => {
     }
   });
 
+  it.each([
+    ["plain HTTP to a non-loopback host", "http://example.com/mcp", "must use HTTPS"],
+    ["user information", "https://user@example.com/mcp", "user information"],
+    ["a fragment", "https://example.com/mcp#frag", "a fragment"],
+    ["a non-HTTP scheme", "ws://example.com/mcp", "not an absolute HTTP or HTTPS URL"],
+    ["no scheme", "example.com/mcp", "not an absolute URL"],
+  ])("skips a remote server whose url has %s", async (_label, url, reason) => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      const mcp = await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({ remote: { type: "http", url } }),
+        logger,
+      });
+
+      expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({});
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(reason));
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each(["http://localhost:3000/mcp", "http://127.0.0.1:3000/mcp", "http://[::1]:3000/mcp"])(
+    "keeps plain HTTP to the loopback host in %s",
+    async (url) => {
+      const { testDir, cleanup } = await setupTestDirectory();
+      try {
+        const logger = createMockLogger();
+        const mcp = await CodexcliPluginMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp({ local: { type: "http", url } }),
+          logger,
+        });
+
+        expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+          local: { type: "streamable-http", url },
+        });
+        expect(logger.warn).not.toHaveBeenCalled();
+      } finally {
+        await cleanup();
+      }
+    },
+  );
+
+  it("drops the headers Codex sets itself, case-insensitively", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      const mcp = await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          remote: {
+            type: "http",
+            url: "https://example.com/mcp",
+            headers: { Authorization: "Bearer x", "User-Agent": "y", "X-Team": "z" },
+          },
+          onlyOwned: {
+            type: "http",
+            url: "https://example.com/other",
+            headers: { "content-type": "application/json" },
+          },
+        }),
+        logger,
+      });
+
+      expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+        remote: {
+          type: "streamable-http",
+          url: "https://example.com/mcp",
+          headers: { "X-Team": "z" },
+        },
+        onlyOwned: { type: "streamable-http", url: "https://example.com/other" },
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("dropping headers Authorization, User-Agent"),
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("drops PLUGIN_ROOT / PLUGIN_DATA from env in any letter case", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      const mcp = await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          local: {
+            command: "node",
+            env: { plugin_root: "/x", Plugin_Data: "/y", KEEP: "1" },
+          },
+        }),
+        logger,
+      });
+
+      expect(JSON.parse(mcp.getFileContent()).mcpServers.local.env).toEqual({ KEEP: "1" });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("dropping env plugin_root"));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("dropping env Plugin_Data"));
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("imports mcp.json back into Rulesync servers", () => {
     const mcp = new CodexcliPluginMcp({
       outputRoot: ".",
