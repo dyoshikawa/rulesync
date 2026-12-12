@@ -1547,7 +1547,7 @@ describe("config-resolver", () => {
           targets: ["claudecode"],
           global: true,
         }),
-      ).rejects.toThrow(/configuration file .*rulesync\.jsonc/);
+      ).rejects.toThrow(/configuration files \(.*rulesync\.jsonc" \/ ".*rulesync\.local\.jsonc"\)/);
       await expect(
         ConfigResolver.resolve({
           configPath: join(testDir, "rulesync.jsonc"),

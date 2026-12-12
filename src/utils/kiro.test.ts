@@ -1,7 +1,7 @@
 import { mkdir, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { KiroCliCommand } from "../features/commands/kiro-cli-command.js";
 import { KiroCommand } from "../features/commands/kiro-command.js";
@@ -39,6 +39,25 @@ import {
   getKiroRulesyncOutputRoot,
   resolveKiroHome,
 } from "./kiro.js";
+
+// `realpathSync.native` is wrapped so a test can make link resolution fail; it
+// delegates to the real implementation otherwise.
+const realpathNative = vi.hoisted(() => ({
+  mock: vi.fn<(path: string) => string>(),
+  actual: undefined as unknown as (path: string) => string,
+}));
+vi.mock("node:fs", async () => {
+  const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+  realpathNative.actual = (path) => actual.realpathSync.native(path);
+  realpathNative.mock.mockImplementation(realpathNative.actual);
+  return {
+    ...actual,
+    realpathSync: Object.assign(
+      (...args: Parameters<typeof actual.realpathSync>) => actual.realpathSync(...args),
+      { native: realpathNative.mock },
+    ),
+  };
+});
 
 describe("resolveKiroHome", () => {
   describe("POSIX paths", () => {
@@ -301,6 +320,20 @@ describe("Kiro CLI global directory", () => {
       expect(getKiroCliHomeWarning()).toBeUndefined();
     });
 
+    it("warns when the links of KIRO_HOME cannot be resolved", () => {
+      process.env.HOME_DIR = join(testDir, "home");
+      process.env.KIRO_HOME = join(testDir, "kiro-work");
+      realpathNative.mock.mockImplementation(() => {
+        throw new Error("EINVAL");
+      });
+      try {
+        expect(getKiroCliHome()).toBeUndefined();
+        expect(getKiroCliHomeWarning()).toContain("could not be resolved");
+      } finally {
+        realpathNative.mock.mockImplementation(realpathNative.actual);
+      }
+    });
+
     it("refuses a KIRO_HOME that reaches an input root only through a link", async () => {
       process.env.HOME_DIR = join(testDir, "home");
       const project = join(testDir, "project");
@@ -319,6 +352,15 @@ describe("Kiro CLI global directory", () => {
           "KIRO_HOME",
         );
       }
+      // A dangling link is judged by where it points, so a link to a directory
+      // inside the sources that does not exist yet is refused too.
+      const danglingLink = join(testDir, "dangling-link");
+      await symlink(join(sourceDir, "not-yet"), danglingLink);
+      process.env.KIRO_HOME = danglingLink;
+      expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [sourceDir] })).toThrow(
+        "KIRO_HOME",
+      );
+
       // The input root spelled through the link is caught the same way.
       process.env.KIRO_HOME = join(sourceDir, "nested");
       expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [sourceLink] })).toThrow(
@@ -364,10 +406,13 @@ describe("Kiro CLI global directory", () => {
     it("names the configuration file when kiro-cli comes only from it", () => {
       const sourceDir = resolve("/work/project/.rulesync");
       process.env.KIRO_HOME = sourceDir;
-      const configFilePath = resolve("/work/project/rulesync.jsonc");
+      const configFilePaths = [
+        resolve("/work/project/rulesync.jsonc"),
+        resolve("/work/project/rulesync.local.jsonc"),
+      ];
       expect(() =>
-        assertKiroHomeOutsideInputRoots({ inputRoots: [sourceDir], configFilePath }),
-      ).toThrow(JSON.stringify(configFilePath));
+        assertKiroHomeOutsideInputRoots({ inputRoots: [sourceDir], configFilePaths }),
+      ).toThrow(configFilePaths.map((filePath) => JSON.stringify(filePath)).join(" / "));
       // Without it, the error does not mention a configuration file.
       expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [sourceDir] })).toThrow(
         /^(?![\s\S]*configuration file)/,

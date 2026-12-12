@@ -1073,7 +1073,7 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
       severity: "error",
       code: "config/resolve-failed",
       file: toDisplayPath(validatedConfigPath),
-      message: `The configuration does not resolve, so 'generate' would fail and the generated-output checks were skipped: ${formatError(resolution.error)}`,
+      message: `The configuration does not resolve, so 'generate' would fail and the generated-output checks were skipped: ${resolution.error instanceof Error ? stripControlCharacters(resolution.error.message) : formatError(resolution.error)}`,
     });
   }
   const config = resolution !== undefined && "config" in resolution ? resolution.config : undefined;

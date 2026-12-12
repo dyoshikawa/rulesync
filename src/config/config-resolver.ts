@@ -766,10 +766,15 @@ function assertToolHomesOutsideInputRoots({
     if (kiroHomeWarning !== undefined) warnWithFallback(logger, kiroHomeWarning);
     assertKiroHomeOutsideInputRoots({
       inputRoots: config.getInputRoots(),
-      // Name the file when only its targets bring kiro-cli into the check.
+      // Name the files when only their targets bring kiro-cli into the check.
       ...(config.getTargets().includes("kiro-cli")
         ? {}
-        : { configFilePath: config.getConfigFilePath() }),
+        : {
+            configFilePaths: [
+              config.getConfigFilePath(),
+              join(dirname(config.getConfigFilePath()), RULESYNC_LOCAL_CONFIG_RELATIVE_FILE_PATH),
+            ],
+          }),
     });
   }
   if (

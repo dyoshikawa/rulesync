@@ -177,16 +177,16 @@ export function getKiroCliHomeWarning(): string | undefined {
  * would mix the two locations. Failing before anything is written is the safe
  * choice.
  *
- * `configFilePath` names the configuration file when `kiro-cli` is not in the
- * run's own targets but only in that file's, so the error says where it came
- * from.
+ * `configFilePaths` names the configuration files (`rulesync.jsonc` and
+ * `rulesync.local.jsonc`) when `kiro-cli` is not in the run's own targets but
+ * only in theirs, so the error says where it came from.
  */
 export function assertKiroHomeOutsideInputRoots({
   inputRoots,
-  configFilePath,
+  configFilePaths,
 }: {
   inputRoots: readonly string[];
-  configFilePath?: string;
+  configFilePaths?: readonly string[];
 }): void {
   const kiroHome = getKiroCliHome();
   if (kiroHome === undefined) return;
@@ -197,9 +197,9 @@ export function assertKiroHomeOutsideInputRoots({
       isSameOrAncestorIncludingLinks({ ancestor: root, descendant: kiroHome })
     ) {
       const origin =
-        configFilePath === undefined
+        configFilePaths === undefined
           ? ""
-          : ` kiro-cli comes from the targets of the configuration file ${JSON.stringify(configFilePath)}, not from this run's own targets.`;
+          : ` kiro-cli comes from the targets of the configuration files (${configFilePaths.map((filePath) => JSON.stringify(filePath)).join(" / ")}), not from this run's own targets.`;
       throw new Error(
         `${KIRO_HOME_ENV} ${JSON.stringify(kiroHome)} overlaps the rulesync input root ${JSON.stringify(root)}, so the kiro-cli global output would land among its own sources.${origin} Point ${KIRO_HOME_ENV} at a directory outside the input roots, or unset it.`,
       );
