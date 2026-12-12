@@ -559,6 +559,7 @@ export const modelsProcessorToolTargetTuple = [
   "opencode",
   "opencodev1",
   "pi",
+  "qwencode",
 ] as const;
 
 export const workflowsProcessorToolTargetTuple = [

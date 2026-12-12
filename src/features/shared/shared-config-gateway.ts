@@ -1350,6 +1350,15 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
         kind: "replace-owned-keys",
         ownedKeys: ["permissions", "tools", "security", "skills", "general"],
       },
+      // Models owns the `modelProviders` catalog and `providerProtocol`
+      // (merged by provider ID, so buckets the source does not declare
+      // survive), and, only when the source declares a default, `model` and
+      // `security`, both recomputed from the existing file so only
+      // `model.name` / `model.baseUrl` and `security.auth.selectedType` change.
+      models: {
+        kind: "replace-owned-keys",
+        ownedKeys: ["modelProviders", "providerProtocol", "model", "security"],
+      },
     },
   },
   // AugmentCode settings: `toolPermissions` is recomputed from the existing
