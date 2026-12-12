@@ -33,7 +33,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | OpenClaw                  | openclaw           | ✅ 🌏 |        |  🌏 🔧   |        |          |           | ✅ 🌏  |       |             |        |           |
 | OpenBitFun                | openbitfun         |       |        |          |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |             |        |           |
 | OpenHands                 | openhands          |  ✅   |        |    🌏    |        |          |   ✅ 🌏   |        | ✅ 🌏 |             |        |           |
-| AiderDesk                 | aiderdesk          |  ✅   |        |  ✅ 🌏   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |             |        |           |
+| AiderDesk                 | aiderdesk          | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  |       |             |        |           |
 | MiMo Code                 | mimocode           | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | GitLab Duo CLI            | gitlabduo          | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  | ✅ 🌏 |     🌏      |   ✅   |           |
 | GitLab Duo CLI plugin     | gitlabduo-plugin   |       |        |    ✅    |        |    ✅    |           |   ✅   |       |             |        |           |

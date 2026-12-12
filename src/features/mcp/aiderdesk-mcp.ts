@@ -67,6 +67,13 @@ function toAiderdeskServer({
     return null;
   }
 
+  if (command !== undefined && url !== undefined) {
+    warnWithFallback(
+      logger,
+      `AiderDesk MCP: the server "${name}" sets both a command and a url; AiderDesk starts the command, so the url${server.headers !== undefined ? " and headers are" : " is"} dropped.`,
+    );
+  }
+
   const result: Record<string, unknown> = {};
   if (command !== undefined) {
     result.command = command;

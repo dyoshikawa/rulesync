@@ -1,7 +1,13 @@
 import { join } from "node:path";
 
-import { AIDERDESK_RULES_DIR_PATH } from "../../constants/aiderdesk-paths.js";
-import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import {
+  AIDERDESK_GLOBAL_ROOT_RULE_FILE_NAME,
+  AIDERDESK_RULES_DIR_PATH,
+} from "../../constants/aiderdesk-paths.js";
+import {
+  RULESYNC_OVERVIEW_FILE_NAME,
+  RULESYNC_RULES_RELATIVE_DIR_PATH,
+} from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -11,9 +17,16 @@ import {
   ToolRuleFromFileParams,
   ToolRuleFromRulesyncRuleParams,
   ToolRuleSettablePaths,
+  ToolRuleSettablePathsGlobal,
 } from "./tool-rule.js";
 
 export type AiderdeskRuleSettablePaths = Omit<ToolRuleSettablePaths, "root"> & {
+  nonRoot: {
+    relativeDirPath: string;
+  };
+};
+
+export type AiderdeskRuleSettablePathsGlobal = ToolRuleSettablePathsGlobal & {
   nonRoot: {
     relativeDirPath: string;
   };
@@ -25,39 +38,53 @@ function isNested(relativeFilePath: string): boolean {
 }
 
 /**
- * Rule generator for **AiderDesk**: each non-root rule becomes a plain
- * Markdown file `.aider-desk/rules/<name>.md`. AiderDesk adds every top-level
- * `*.md` there to the agent's context as is (there is no frontmatter and no
- * conditional loading), so every rule is always loaded.
+ * Rule generator for **AiderDesk**: each rule becomes a plain Markdown file in
+ * `.aider-desk/rules/` (project) or `~/.aider-desk/rules/` (global). AiderDesk
+ * adds every top-level `*.md` there to the agent's context as is (there is no
+ * frontmatter and no conditional loading), so every rule is always loaded.
  *
- * The root rule is not written: AiderDesk also adds the project-root
- * `AGENTS.md` to the context, which the `agentsmd` target writes (the
- * factory's `skipsRootRule`), so writing it here too would load it twice.
+ * In a project the root rule is not written: AiderDesk also adds the
+ * project-root `AGENTS.md` to the context, which the `agentsmd` target writes
+ * (the factory's `skipsRootRule`), so writing it here too would load it twice.
+ * AiderDesk reads no global `AGENTS.md`, so in global mode the root rule is
+ * written beside the other rules as `~/.aider-desk/rules/AGENTS.md`.
  *
  * @see https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/configuration/project-specific-rules.md
  * @see https://github.com/magiksoft/aider-desk/blob/main/src/main/task/task.ts
  */
 export class AiderdeskRule extends ToolRule {
-  static getSettablePaths(_options: { global?: boolean } = {}): AiderdeskRuleSettablePaths {
-    return {
-      nonRoot: {
-        relativeDirPath: AIDERDESK_RULES_DIR_PATH,
-      },
-    };
+  static getSettablePaths({ global = false }: { global?: boolean } = {}):
+    | AiderdeskRuleSettablePaths
+    | AiderdeskRuleSettablePathsGlobal {
+    const nonRoot = { relativeDirPath: AIDERDESK_RULES_DIR_PATH };
+    if (global) {
+      return {
+        root: {
+          relativeDirPath: AIDERDESK_RULES_DIR_PATH,
+          relativeFilePath: AIDERDESK_GLOBAL_ROOT_RULE_FILE_NAME,
+        },
+        nonRoot,
+      };
+    }
+    return { nonRoot };
   }
 
   static fromRulesyncRule({
     outputRoot = process.cwd(),
     rulesyncRule,
     validate = true,
+    global = false,
   }: ToolRuleFromRulesyncRuleParams): AiderdeskRule {
+    const root = global && (rulesyncRule.getFrontmatter().root ?? false);
     return new AiderdeskRule({
       outputRoot,
-      relativeDirPath: this.getSettablePaths().nonRoot.relativeDirPath,
-      relativeFilePath: rulesyncRule.getRelativeFilePath(),
+      relativeDirPath: AIDERDESK_RULES_DIR_PATH,
+      relativeFilePath: root
+        ? AIDERDESK_GLOBAL_ROOT_RULE_FILE_NAME
+        : rulesyncRule.getRelativeFilePath(),
       fileContent: rulesyncRule.getBody(),
       validate,
-      root: false,
+      root,
     });
   }
 
@@ -65,17 +92,19 @@ export class AiderdeskRule extends ToolRule {
     outputRoot = process.cwd(),
     relativeFilePath,
     validate = true,
+    global = false,
   }: ToolRuleFromFileParams): Promise<AiderdeskRule> {
-    const relativeDirPath = this.getSettablePaths().nonRoot.relativeDirPath;
-    const fileContent = await readFileContent(join(outputRoot, relativeDirPath, relativeFilePath));
+    const fileContent = await readFileContent(
+      join(outputRoot, AIDERDESK_RULES_DIR_PATH, relativeFilePath),
+    );
 
     return new AiderdeskRule({
       outputRoot,
-      relativeDirPath,
+      relativeDirPath: AIDERDESK_RULES_DIR_PATH,
       relativeFilePath,
       fileContent: fileContent.trim(),
       validate,
-      root: false,
+      root: global && relativeFilePath === AIDERDESK_GLOBAL_ROOT_RULE_FILE_NAME,
     });
   }
 
@@ -83,6 +112,7 @@ export class AiderdeskRule extends ToolRule {
     outputRoot = process.cwd(),
     relativeDirPath,
     relativeFilePath,
+    global = false,
   }: ToolRuleForDeletionParams): AiderdeskRule {
     return new AiderdeskRule({
       outputRoot,
@@ -90,7 +120,7 @@ export class AiderdeskRule extends ToolRule {
       relativeFilePath,
       fileContent: "",
       validate: false,
-      root: false,
+      root: global && relativeFilePath === AIDERDESK_GLOBAL_ROOT_RULE_FILE_NAME,
     });
   }
 
@@ -122,9 +152,9 @@ export class AiderdeskRule extends ToolRule {
     return new RulesyncRule({
       outputRoot: process.cwd(),
       relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
-      relativeFilePath: this.getRelativeFilePath(),
+      relativeFilePath: this.isRoot() ? RULESYNC_OVERVIEW_FILE_NAME : this.getRelativeFilePath(),
       frontmatter: {
-        root: false,
+        root: this.isRoot(),
         targets: ["*"],
         globs: ["**/*"],
       },

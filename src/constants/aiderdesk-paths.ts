@@ -21,6 +21,9 @@ export const AIDERDESK_DIR = ".aider-desk";
 // @see https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/configuration/project-specific-rules.md
 // @see https://github.com/magiksoft/aider-desk/blob/main/src/main/task/task.ts
 export const AIDERDESK_RULES_DIR_PATH = join(AIDERDESK_DIR, "rules");
+// AiderDesk reads no global `AGENTS.md`, so the global root rule is written
+// into `~/.aider-desk/rules/` under this name.
+export const AIDERDESK_GLOBAL_ROOT_RULE_FILE_NAME = "AGENTS.md";
 
 // MCP servers: `{ "mcpServers": { ... } }` in `.aider-desk/mcp-servers.json`
 // (project) and `~/.aider-desk/mcp-servers.json` (user).

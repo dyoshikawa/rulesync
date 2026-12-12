@@ -2801,6 +2801,7 @@ const rulesGlobalTargets = [
   { target: "dsh", outputPath: join(".dsh", "AGENTS.md") },
   { target: "deepcode", outputPath: join(".deepcode", "AGENTS.md") },
   { target: "bb", outputPath: join(".bb", "AGENTS.md") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "rules", "AGENTS.md") },
 ] as const;
 
 describe("E2E: rules (global mode)", () => {
@@ -2851,6 +2852,49 @@ This is a global test rule for E2E testing.
       expect(generatedContent).toContain("Global Test Rule");
     },
   );
+
+  // AiderDesk reads no global AGENTS.md, so the global root rule sits beside
+  // the non-root rules in ~/.aider-desk/rules/.
+  it("should write AiderDesk global rules into ~/.aider-desk/rules and import them back", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const env = { HOME_DIR: homeDir };
+    const rulesDir = join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+    const outputDir = join(homeDir, ".aider-desk", "rules");
+    await writeFileContent(
+      join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME),
+      "---\nroot: true\ntargets: ['*']\n---\n\n# Global root\n",
+    );
+    await writeFileContent(
+      join(rulesDir, "style.md"),
+      "---\ntargets: ['*']\nglobs: ['**/*']\n---\n\nUse tabs.\n",
+    );
+    await writeFileContent(join(outputDir, "orphan.md"), "Old.\n");
+
+    await runGenerate({
+      target: "aiderdesk",
+      features: "rules",
+      global: true,
+      deleteFiles: true,
+      env,
+    });
+
+    expect(await readFileContent(join(outputDir, "AGENTS.md"))).toBe("# Global root\n");
+    expect(await readFileContent(join(outputDir, "style.md"))).toBe("Use tabs.\n");
+    expect(await fileExists(join(outputDir, "orphan.md"))).toBe(false);
+
+    await removeFile(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    await removeFile(join(rulesDir, "style.md"));
+    await runImport({ target: "aiderdesk", features: "rules", global: true, env });
+
+    const root = await readFileContent(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    expect(root).toContain("root: true");
+    expect(root).toContain("# Global root");
+    const style = await readFileContent(join(rulesDir, "style.md"));
+    expect(style).toContain("root: false");
+    expect(style).toContain("Use tabs.");
+    expect(await fileExists(join(rulesDir, "AGENTS.md"))).toBe(false);
+  });
 
   it.each([
     {

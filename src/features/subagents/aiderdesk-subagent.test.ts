@@ -1,10 +1,11 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import type { Logger } from "../../utils/logger.js";
 import { AiderdeskSubagent } from "./aiderdesk-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 
@@ -56,6 +57,7 @@ describe("AiderdeskSubagent", () => {
       id: "code-reviewer",
       name: "Code Reviewer",
       usePowerTools: true,
+      projectDir: resolve(testDir),
       subagent: {
         enabled: true,
         invocationMode: "automatic",
@@ -87,6 +89,7 @@ describe("AiderdeskSubagent", () => {
       provider: "openai",
       model: "gpt-5",
       toolApprovals: { "power---bash": "never" },
+      projectDir: resolve(testDir),
       subagent: {
         enabled: true,
         invocationMode: "on-demand",
@@ -103,12 +106,23 @@ describe("AiderdeskSubagent", () => {
       JSON.stringify({
         id: "explorer",
         name: "Explorer",
+        provider: "anthropic",
         model: "claude-opus-5",
+        projectDir: "/somewhere/else",
+        maxIterations: 0,
+        minTimeBetweenToolCalls: 0,
+        enabledServers: [],
+        customInstructions: "",
+        toolApprovals: {},
+        toolSettings: {},
+        usePowerTools: true,
         subagent: {
           enabled: true,
           description: "Explores the codebase",
           systemPrompt: "You explore.",
-          color: "#3368a8",
+          invocationMode: "automatic",
+          contextMemory: "off",
+          color: "#ef4444",
         },
       }),
     );
@@ -124,27 +138,69 @@ describe("AiderdeskSubagent", () => {
       targets: ["*"],
       name: "Explorer",
       description: "Explores the codebase",
-      aiderdesk: { model: "claude-opus-5", subagent: { color: "#3368a8" } },
+      aiderdesk: {
+        provider: "anthropic",
+        model: "claude-opus-5",
+        subagent: { color: "#ef4444" },
+      },
     });
     expect(rulesyncSubagent.getBody()).toBe("You explore.");
   });
 
-  it("should keep a different id and a disabled subagent flag on import", async () => {
+  it("should keep a different id and a missing usePowerTools on import", async () => {
     await writeFileContent(
-      join(testDir, ".aider-desk", "agents", "Coder", "config.json"),
-      JSON.stringify({ id: "coder", name: "Coder", subagent: { enabled: false } }),
+      join(testDir, ".aider-desk", "agents", "Planner", "config.json"),
+      JSON.stringify({ id: "planner", name: "Planner", subagent: { enabled: true } }),
     );
 
     const subagent = await AiderdeskSubagent.fromFile({
       outputRoot: testDir,
-      relativeFilePath: join("Coder", "config.json"),
+      relativeFilePath: join("Planner", "config.json"),
     });
 
     expect(subagent.toRulesyncSubagent().getFrontmatter()).toEqual({
       targets: ["*"],
-      name: "Coder",
-      aiderdesk: { id: "coder", subagent: { enabled: false } },
+      name: "Planner",
+      aiderdesk: { usePowerTools: false, id: "planner" },
     });
+  });
+
+  it("should reject a profile that is not enabled as a subagent", async () => {
+    for (const subagent of [undefined, { enabled: false }]) {
+      await writeFileContent(
+        join(testDir, ".aider-desk", "agents", "mine", "config.json"),
+        JSON.stringify({ id: "mine", name: "Mine", ...(subagent && { subagent }) }),
+      );
+
+      await expect(
+        AiderdeskSubagent.fromFile({
+          outputRoot: testDir,
+          relativeFilePath: join("mine", "config.json"),
+        }),
+      ).rejects.toThrow(/not enabled as a subagent/);
+    }
+  });
+
+  it("should warn when the id is one of AiderDesk's built-in profile ids", () => {
+    const warn = vi.fn();
+    const logger = { warn } as unknown as Logger;
+    for (const id of ["default", "aider", "explorer", "reviewer"]) {
+      AiderdeskSubagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        relativeDirPath: join(".aider-desk", "agents"),
+        rulesyncSubagent: makeRulesyncSubagent({ aiderdesk: { id } }),
+        logger,
+      });
+    }
+    AiderdeskSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: join(".aider-desk", "agents"),
+      rulesyncSubagent: makeRulesyncSubagent(),
+      logger,
+    });
+
+    expect(warn).toHaveBeenCalledTimes(4);
+    expect(warn.mock.calls[0]?.[0]).toContain('"default"');
   });
 
   it("should reject a profile that is not valid JSON", async () => {

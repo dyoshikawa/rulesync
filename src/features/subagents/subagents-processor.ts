@@ -331,6 +331,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsSimulated: false,
         supportsGlobal: false,
         filePattern: "*/config.json",
+        // Profiles that are not enabled as subagents are the user's own: left
+        // out of import and of the orphan sweep.
+        skipInvalidFiles: true,
       },
     },
   ],

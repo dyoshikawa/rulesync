@@ -99,6 +99,21 @@ describe("AiderdeskMcp", () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
+  it("should warn when a server sets both a command and a url", async () => {
+    const { logger, warn } = makeLogger();
+    const mcp = await AiderdeskMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      logger,
+      rulesyncMcp: makeRulesyncMcp({
+        both: { command: "node", url: "https://example.com/mcp", headers: { a: "b" } },
+      }),
+    });
+
+    expect(mcp.getJson()).toEqual({ mcpServers: { both: { command: "node" } } });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("both a command and a url");
+  });
+
   it("should keep other top-level keys of an existing file", async () => {
     await writeFileContent(
       join(testDir, ".aider-desk", "mcp-servers.json"),

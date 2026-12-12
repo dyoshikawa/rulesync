@@ -97,6 +97,41 @@ describe("AiderdeskCommand", () => {
     expect(rulesyncCommand.getBody()).toBe("Review $ARGUMENTS and {{1}}.\n!`git diff HEAD`");
   });
 
+  it("should escape lines AiderDesk would otherwise run as shell commands", () => {
+    const body = [
+      "![diagram](docs/flow.png)",
+      "!`git diff` is the summary",
+      "!`git status`",
+      "Keep !`inline` text.",
+    ].join("\n");
+
+    const translated = translateRulesyncBodyToAiderdesk(body);
+
+    expect(translated).toBe(
+      [
+        "\\![diagram](docs/flow.png)",
+        "\\!`git diff` is the summary",
+        "!git status",
+        "Keep !`inline` text.",
+      ].join("\n"),
+    );
+    // AiderDesk trims the whole template, so the escape must survive on line 1.
+    expect(translated.trim().startsWith("!")).toBe(false);
+    expect(translateAiderdeskBodyToRulesync(translated)).toBe(body);
+  });
+
+  it("should leave a Markdown image and a backtick line alone on import", () => {
+    expect(translateAiderdeskBodyToRulesync("![x](y.png)\n!echo `a`")).toBe(
+      "![x](y.png)\n!echo `a`",
+    );
+  });
+
+  it("should keep CRLF line endings", () => {
+    expect(translateRulesyncBodyToAiderdesk("!`ls`\r\nDo $ARGUMENTS\r\n")).toBe(
+      "!ls\r\nDo {{ARGUMENTS}}\r\n",
+    );
+  });
+
   it("should round-trip the body translation", () => {
     const body = "Do $ARGUMENTS\n!`echo $ARGUMENTS`\ntext !`inline` here";
     expect(translateAiderdeskBodyToRulesync(translateRulesyncBodyToAiderdesk(body))).toBe(body);

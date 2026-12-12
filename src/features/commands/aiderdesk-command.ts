@@ -12,10 +12,12 @@ import type {
 /**
  * AiderDesk custom commands are Markdown files with YAML frontmatter under
  * `.aider-desk/commands/` (project) and `~/.aider-desk/commands/` (user), read
- * recursively. Besides `description`, the frontmatter accepts `arguments`
- * (`description`, `required`), `includeContext`, `skills` (comma-separated),
- * `autoApprove` and `autonomyMode`; they round-trip through the `aiderdesk:`
- * section of the rulesync command.
+ * recursively. Besides `description`, AiderDesk reads `arguments`
+ * (`description`, `required`), `includeContext`, `skills` (comma-separated)
+ * and `autonomyMode` (`manual` / `guided` / `autonomous`); every key
+ * round-trips through the `aiderdesk:` section of the rulesync command. The
+ * `autoApprove` key the docs show is not read by the command loader (use
+ * `autonomyMode`), but it is passed through as written.
  *
  * @see https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/core/commands.md
  * @see https://github.com/magiksoft/aider-desk/blob/main/src/main/custom-commands/custom-command-manager.ts
@@ -28,25 +30,51 @@ export const AiderdeskCommandFrontmatterSchema = z.looseObject({
 export type AiderdeskCommandFrontmatter = z.infer<typeof AiderdeskCommandFrontmatterSchema>;
 
 // A line that is only a universal inline shell expansion, `` !`cmd` ``.
-const UNIVERSAL_SHELL_LINE = /^!`([^`\n]+)`[ \t]*$/gm;
-// A line AiderDesk runs as a shell command: it starts with `!`. Only lines
-// without a backtick are rewritten, so the universal form is never matched.
-const AIDERDESK_SHELL_LINE = /^!([^`\n]+?)[ \t]*$/gm;
+const UNIVERSAL_SHELL_LINE = /^!`([^`\n]+)`[ \t]*$/;
+// A line AiderDesk runs as a shell command (it starts with `!`) that has a
+// universal form: no backtick, and not a Markdown image (`![alt](src)`).
+const AIDERDESK_SHELL_LINE = /^!(?!\[)([^`\n]+?)[ \t]*$/;
+
+function mapLines(body: string, map: (line: string) => string): string {
+  return body
+    .split("\n")
+    .map((line) => {
+      // Keep a trailing `\r` of a CRLF body out of the match.
+      const crlf = line.endsWith("\r");
+      const mapped = map(crlf ? line.slice(0, -1) : line);
+      return crlf ? `${mapped}\r` : mapped;
+    })
+    .join("\n");
+}
 
 /**
  * Translate rulesync's universal command syntax into AiderDesk's:
  * - `$ARGUMENTS` → `{{ARGUMENTS}}` (all arguments joined by spaces).
  * - A line holding only `` !`cmd` `` → `!cmd`: AiderDesk runs every line that
- *   starts with `!` and replaces it with the output. An inline `` !`cmd` ``
- *   inside other text has no AiderDesk counterpart and stays literal.
+ *   starts with `!` and replaces it with the output.
+ * - Any other line that starts with `!` (an inline `` !`cmd` `` followed by
+ *   text, a Markdown image `![alt](src)`, ...) is escaped as `\!`, so
+ *   AiderDesk keeps it as text instead of running it as a shell command. A
+ *   Markdown backslash escape is used rather than a leading space because
+ *   AiderDesk trims the whole template, which would strip a space from the
+ *   first line.
  */
 export function translateRulesyncBodyToAiderdesk(body: string): string {
-  return body.replace(UNIVERSAL_SHELL_LINE, "!$1").replace(/\$ARGUMENTS\b/g, "{{ARGUMENTS}}");
+  return mapLines(body, (line) => {
+    const shell = UNIVERSAL_SHELL_LINE.exec(line);
+    if (shell) return `!${shell[1]}`;
+    return line.startsWith("!") ? `\\${line}` : line;
+  }).replace(/\$ARGUMENTS\b/g, "{{ARGUMENTS}}");
 }
 
 /** Inverse of {@link translateRulesyncBodyToAiderdesk}, used on import. */
 export function translateAiderdeskBodyToRulesync(body: string): string {
-  return body.replace(/\{\{ARGUMENTS\}\}/g, "$ARGUMENTS").replace(AIDERDESK_SHELL_LINE, "!`$1`");
+  return mapLines(body.replace(/\{\{ARGUMENTS\}\}/g, "$ARGUMENTS"), (line) => {
+    // Undo the escape generation adds to a text line that starts with `!`.
+    if (line.startsWith("\\!")) return line.slice(1);
+    const shell = AIDERDESK_SHELL_LINE.exec(line);
+    return shell ? `!\`${shell[1]}\`` : line;
+  });
 }
 
 export class AiderdeskCommand extends FrontmatterMarkdownToolCommand<AiderdeskCommandFrontmatter> {
