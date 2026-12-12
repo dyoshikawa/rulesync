@@ -1514,7 +1514,8 @@ const TaktPermissionsOverrideSchema = z.looseObject({
  *   rules of the same action (the plugin is first-match-wins, and every
  *   `reject` precedes every `ask` and `allow`). `delegate` and `context`
  *   entries are still accepted (import lifts them from an old settings file)
- *   but the plugin cannot enforce them, so they are skipped with a warning.
+ *   and handled fail-closed: `delegate` is enforced as `ask`, and `context` is
+ *   dropped from a `reject`/`ask` rule (an `allow` rule is skipped instead).
  * - `mcpPermissions` — Amp's `amp.mcpPermissions` array (`{ matches, action }`),
  *   written only in global mode: Amp ignores it in workspace settings
  *   (https://ampcode.com/docs/cli/settings), so project mode skips it with a

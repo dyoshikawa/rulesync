@@ -18,7 +18,11 @@ import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { parseAmpSettings, resolveAmpSettingsFile } from "../shared/amp-settings.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
-import { createAmpPermissionsPluginFile } from "./amp-permissions-plugin.js";
+import {
+  AMP_SHELL_TOOL_NAMES,
+  createAmpPermissionsPluginFile,
+  formatEntry,
+} from "./amp-permissions-plugin.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { isStricterAction } from "./single-action-collapse.js";
@@ -63,7 +67,7 @@ const AMP_PERMISSIONS_KEY = "amp.permissions";
 /**
  * Actions rulesync owns and regenerates wholesale in the plugin rules.
  * `delegate` (an import-only legacy action) has no canonical or plugin
- * equivalent, so an authored `delegate` entry is skipped with a warning.
+ * equivalent, so an authored `delegate` entry is enforced as `ask`.
  */
 type AmpManagedAction = "allow" | "reject" | "ask";
 type AmpAction = AmpManagedAction | "delegate";
@@ -212,24 +216,11 @@ export class AmpPermissions extends ToolPermissions {
     global,
     logger,
   }: ToolPermissionsAuxiliaryFilesParams): ToolFile[] {
-    const { disable, permissions } = convertRulesyncToAmp(config);
-    // Whole-tool denials are repeated in the plugin: `amp.tools.disable` only
-    // matches Amp's exact tool names, while the plugin also maps a `bash`
-    // category onto whichever shell tool the running Amp uses.
-    const generated = sortAmpPermissions([
-      ...permissions,
-      ...disable.map((tool): AmpPermissionEntry => ({ tool, action: "reject" })),
-    ]);
-    const authored = config.amp?.permissions ? toPermissionsList(config.amp.permissions) : [];
-    // Merge fail-closed: every `reject` leads, then `ask`, then `allow`. The
-    // plugin is first-match-wins, so an authored `reject` must not sit behind
-    // a generated catch-all `allow`. The sort is stable, so generated entries
-    // keep their order and authored entries keep author order within each
-    // action class.
+    warnPatternsOutsideShell({ config, logger });
     return [
       createAmpPermissionsPluginFile({
         outputRoot,
-        entries: mergeAmpPermissions([...generated, ...authored]),
+        entries: buildAmpPluginEntries(config),
         global,
         logger,
       }),
@@ -289,9 +280,12 @@ export class AmpPermissions extends ToolPermissions {
     // generated plugin (see `getAuxiliaryFiles`), so the stale key rulesync
     // used to own is retracted.
     if (json[AMP_PERMISSIONS_KEY] !== undefined) {
-      logger?.warn(
-        `Amp no longer reads "${AMP_PERMISSIONS_KEY}", so rulesync removed it from ${settingsPath}; the rules from .rulesync/permissions are now enforced by the ${AMP_PERMISSIONS_PLUGIN_FILE_NAME} plugin. Add any hand-written entry you still need to .rulesync/permissions.jsonc (the "permissions" list of its "amp" block takes non-"cmd" matchers). See https://ampcode.com/docs/tools#permissions.`,
-      );
+      warnRetractedAmpPermissions({
+        existing: json[AMP_PERMISSIONS_KEY],
+        planned: buildAmpPluginEntries(config),
+        settingsPath,
+        logger,
+      });
     }
 
     const patch: Record<string, unknown> = {
@@ -387,6 +381,85 @@ export class AmpPermissions extends ToolPermissions {
 }
 
 /**
+ * The ordered rule candidates of the generated plugin: the canonical rules
+ * (whole-tool denials included) followed by the entries authored in the `amp`
+ * override.
+ *
+ * Whole-tool denials are repeated in the plugin: `amp.tools.disable` only
+ * matches Amp's exact tool names, while the plugin also maps a `bash` category
+ * onto whichever shell tool the running Amp uses. The merge is fail-closed:
+ * every `reject` leads, then `ask`, then `allow`, so an authored `reject`
+ * cannot sit behind a generated catch-all `allow` under first-match-wins. The
+ * sort is stable, so generated entries keep their order and authored entries
+ * keep author order within each action class.
+ */
+function buildAmpPluginEntries(config: PermissionsConfig): AmpPermissionEntry[] {
+  const { disable, permissions } = convertRulesyncToAmp(config);
+  const generated = sortAmpPermissions([
+    ...permissions,
+    ...disable.map((tool): AmpPermissionEntry => ({ tool, action: "reject" })),
+  ]);
+  const authored = config.amp?.permissions ? toPermissionsList(config.amp.permissions) : [];
+  return mergeAmpPermissions([...generated, ...authored]);
+}
+
+/**
+ * Warn about canonical patterns on a category that is not a shell tool. The
+ * pattern becomes a `cmd` matcher, and Amp only has a command line to match
+ * for shell calls, so such a rule never fires.
+ */
+function warnPatternsOutsideShell({
+  config,
+  logger,
+}: {
+  config: PermissionsConfig;
+  logger?: Logger;
+}): void {
+  for (const [category, rules] of Object.entries(config.permission)) {
+    if (category === "*" || AMP_SHELL_TOOL_NAMES.has(category.toLowerCase())) continue;
+    const patterns = Object.keys(rules).filter((pattern) => pattern !== "*");
+    if (patterns.length === 0) continue;
+    logger?.warn(
+      `Amp only matches command patterns against shell commands, so the ${patterns.map((pattern) => JSON.stringify(pattern)).join(", ")} rule(s) of "${category}" never fire. Use "*" for the whole tool, or an entry with a matcher on the tool's own argument (e.g. "path") in the "permissions" list of the "amp" block.`,
+    );
+  }
+}
+
+/** Identity of a legacy entry, for telling which ones the plugin reproduces. */
+function ampEntryKey(entry: Record<string, unknown>): string {
+  return formatEntry([entry.tool, entry.action, entry.matches ?? null, entry.message ?? null]);
+}
+
+/**
+ * Warn that the stale `amp.permissions` key was removed, naming the entries
+ * the plugin will not reproduce (hand-written `delegate` entries, say), so
+ * that data is not lost silently.
+ */
+function warnRetractedAmpPermissions({
+  existing,
+  planned,
+  settingsPath,
+  logger,
+}: {
+  existing: unknown;
+  planned: AmpPermissionEntry[];
+  settingsPath: string;
+  logger?: Logger;
+}): void {
+  const plannedKeys = new Set(planned.map(ampEntryKey));
+  const dropped = (Array.isArray(existing) ? existing : []).filter(
+    (entry) => !isPlainObject(entry) || !plannedKeys.has(ampEntryKey(entry)),
+  );
+  const droppedNote =
+    dropped.length > 0
+      ? ` These entries are not in .rulesync/permissions and are not reproduced: ${dropped.map(formatEntry).join(", ")}. Add the ones you still need to .rulesync/permissions.jsonc ("permission", or the "permissions" list of the "amp" block).`
+      : "";
+  logger?.warn(
+    `Amp no longer reads "${AMP_PERMISSIONS_KEY}", so rulesync removed it from ${settingsPath}; the rules from .rulesync/permissions are now enforced by the ${AMP_PERMISSIONS_PLUGIN_FILE_NAME} plugin.${droppedNote} See https://ampcode.com/docs/tools#permissions.`,
+  );
+}
+
+/**
  * Author the sibling settings that have no canonical category onto `patch`.
  * When not authored they are absent from the patch, so existing values
  * survive.
@@ -452,13 +525,14 @@ const ACTION_PRIORITY: Record<AmpManagedAction, number> = {
 /**
  * Fail-closed action priority for merging the full plugin rule list
  * (generated + authored). `reject` leads so no `allow` can shadow it under
- * first-match-wins; `delegate` (skipped when the plugin is built) trails.
+ * first-match-wins; `delegate` ranks with `ask`, because the plugin enforces it
+ * as `ask`.
  */
 const MERGE_ACTION_PRIORITY: Record<AmpAction, number> = {
   reject: 0,
   ask: 1,
+  delegate: 1,
   allow: 2,
-  delegate: 3,
 };
 
 /**

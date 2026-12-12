@@ -978,9 +978,9 @@ const THEIA_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
  * Amp settings (`settings.json`, or a hand-authored `settings.jsonc` twin the
  * writers probe for — both resolve to this declaration via the settable
  * paths), shared by the project and global spellings. Keys are Amp's literal
- * dotted names. `amp.permissions` is recomputed from the existing file
- * (fail-closed first-match-wins ordering, authored/delegate entries folded in)
- * before being applied, and is retracted when the merge yields no entries.
+ * dotted names. `amp.permissions`, which Amp removed on 2026-12-04, stays an
+ * owned key only so the permissions writer can retract it; its rules are now
+ * written to the generated `rulesync-permissions.ts` plugin instead.
  * Amp's writers have always refused to write over a file they could not fully
  * parse, hence the strict policies.
  */

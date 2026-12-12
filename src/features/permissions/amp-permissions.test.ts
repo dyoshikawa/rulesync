@@ -1,5 +1,7 @@
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
+import { tsImport } from "tsx/esm/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -33,7 +35,7 @@ const makeRulesyncPermissionsJson = (testDir: string, json: unknown): RulesyncPe
  * `[]` for the empty plugin.
  */
 const pluginRules = (content: string): unknown[] => {
-  const match = /const RULES: Rule\[\] = ([\s\S]*?);\n\nconst SHELL_TOOLS/.exec(content);
+  const match = /const RULES: Rule\[\] = ([\s\S]*?);\n\ntype CompiledRule/.exec(content);
   return match?.[1] ? JSON.parse(match[1]) : [];
 };
 
@@ -172,6 +174,31 @@ describe("AmpPermissions", () => {
       expect(json["amp.mcpServers"]).toEqual({ srv: { command: "x" } });
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn.mock.calls[0]?.[0]).toContain("rulesync-permissions.ts");
+      // The removed entry is not in the source, so the warning names it.
+      expect(logger.warn.mock.calls[0]?.[0]).toContain('"cmd":"old *"');
+    });
+
+    it("names only the removed entries the plugin does not reproduce", async () => {
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "bash", action: "allow", matches: { cmd: "git *" } },
+            { tool: "bash", action: "delegate", to: "approve.sh" },
+          ],
+        }),
+      );
+      const logger = createMockLogger();
+
+      await AmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions(testDir, { bash: { "git *": "allow" } }),
+        logger,
+      });
+
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain('"action":"delegate"');
+      expect(message).not.toContain('"cmd":"git *"');
     });
 
     it("does not warn when the settings file has no amp.permissions key", async () => {
@@ -263,7 +290,7 @@ describe("AmpPermissions", () => {
       ]);
     });
 
-    it("merges authored override rules fail-closed and skips delegate/context entries with a warning", () => {
+    it("merges authored override rules fail-closed and widens restrictive rules it cannot express exactly", () => {
       const logger = createMockLogger();
       const content = generatePlugin(
         testDir,
@@ -273,8 +300,14 @@ describe("AmpPermissions", () => {
             permissions: [
               { tool: "Read", action: "reject", matches: { path: ["*.env", "/secrets/"] } },
               { tool: "Read", action: "reject", message: "blocked", matches: { path: "/etc/*" } },
-              { tool: "Bash", action: "delegate", to: "approve.sh" },
+              // `delegate` has no plugin equivalent: enforced as `ask`.
+              { tool: "Bash", action: "delegate", to: "approve.sh", matches: { cmd: "deploy *" } },
+              // `context` cannot be told apart: dropped for a reject.
+              { tool: "Grep", action: "reject", context: "subagent" },
+              // ...but an allow is skipped rather than widened.
               { tool: "Grep", action: "allow", context: "subagent" },
+              // A non-string matcher is dropped for a restrictive rule.
+              { tool: "edit_file", action: "ask", matches: { path: 42 } },
             ],
           },
         },
@@ -284,27 +317,198 @@ describe("AmpPermissions", () => {
       expect(pluginRules(content)).toEqual([
         { tool: "Read", action: "reject", matches: { path: ["*.env", "/secrets/"] } },
         { tool: "Read", action: "reject", matches: { path: ["/etc/*"] }, message: "blocked" },
+        { tool: "Grep", action: "reject" },
+        { tool: "Bash", action: "ask", matches: { cmd: ["deploy *"] } },
+        { tool: "edit_file", action: "ask" },
         { tool: "bash", action: "allow" },
       ]);
       const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
-      expect(warnings).toHaveLength(2);
-      expect(warnings.some((warning) => warning.includes('"delegate"'))).toBe(true);
-      expect(warnings.some((warning) => warning.includes('"context"'))).toBe(true);
+      expect(warnings).toHaveLength(4);
+      expect(warnings.some((warning) => warning.includes('enforced as "ask"'))).toBe(true);
+      expect(warnings.some((warning) => warning.includes("applies in every context"))).toBe(true);
+      expect(warnings.some((warning) => warning.includes('the "allow" rule is skipped'))).toBe(
+        true,
+      );
+      expect(warnings.some((warning) => warning.includes('"path" matcher'))).toBe(true);
     });
 
-    it("skips a rule whose regular expression does not compile", () => {
+    it("fails generation when a restrictive rule's regular expression does not compile", () => {
+      expect(() =>
+        generatePlugin(testDir, {
+          permission: {},
+          amp: { permissions: [{ tool: "Read", action: "reject", matches: { path: "/[/" } }] },
+        }),
+      ).toThrow(/does not compile/);
+    });
+
+    it("skips an allow rule whose regular expression does not compile", () => {
       const logger = createMockLogger();
       const content = generatePlugin(
         testDir,
         {
           permission: {},
-          amp: { permissions: [{ tool: "Read", action: "reject", matches: { path: "/[/" } }] },
+          amp: { permissions: [{ tool: "Read", action: "allow", matches: { path: "/[/" } }] },
         },
         { logger },
       ).getFileContent();
 
       expect(pluginRules(content)).toEqual([]);
       expect(logger.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("warns that a pattern on a non-shell category never fires", () => {
+      const logger = createMockLogger();
+      generatePlugin(
+        testDir,
+        { permission: { read: { ".env": "deny", "*": "allow" }, bash: { "rm *": "deny" } } },
+        { logger },
+      );
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain('".env"');
+      expect(message).toContain('"read"');
+    });
+  });
+
+  describe("generated plugin at run time", () => {
+    type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
+
+    const loadHandler = async (json: unknown): Promise<Handler> => {
+      const file = generatePlugin(testDir, json);
+      const filePath = join(testDir, ".amp", "plugins", "rulesync-permissions.ts");
+      await writeFileContent(filePath, file.getFileContent());
+      const module = await tsImport(pathToFileURL(filePath).href, import.meta.url);
+      const on = vi.fn();
+      module.default({
+        on,
+        helpers: {
+          // Mirrors Amp's helper: shell tools carry their command line in `cmd` or `command`.
+          shellCommandFromToolCall: (event: { tool: string; input: Record<string, unknown> }) =>
+            event.tool === "shell_command" || event.tool === "Bash"
+              ? { command: String(event.input.command ?? event.input.cmd) }
+              : null,
+        },
+      });
+      expect(on).toHaveBeenCalledWith("tool.call", expect.any(Function));
+      return on.mock.calls[0]![1] as Handler;
+    };
+
+    const shellCall = (command: string) => ({ tool: "shell_command", input: { command } });
+    const ctxWith = (confirm: () => Promise<boolean>) => ({ ui: { confirm: vi.fn(confirm) } });
+    const noUi = () => ctxWith(() => Promise.reject(new Error("UI not available")));
+    const allow = { action: "allow" };
+
+    it("allows, rejects and asks, matching the bash category against shell_command", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "sudo *": "ask" } },
+      });
+
+      await expect(handler(shellCall("git status"), noUi())).resolves.toEqual(allow);
+      await expect(handler(shellCall("rm -rf /"), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "A rulesync permission rule blocks this shell_command call.",
+      });
+      // No rule matches: Amp's default (allow).
+      await expect(handler(shellCall("ls"), noUi())).resolves.toEqual(allow);
+
+      const confirmed = ctxWith(() => Promise.resolve(true));
+      await expect(handler(shellCall("sudo ls"), confirmed)).resolves.toEqual(allow);
+      expect(confirmed.ui.confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Allow shell_command?",
+          message: "```\nsudo ls\n```",
+          requireHuman: true,
+        }),
+      );
+      await expect(
+        handler(
+          shellCall("sudo ls"),
+          ctxWith(() => Promise.resolve(false)),
+        ),
+      ).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "The user did not allow this shell_command call.",
+      });
+      // The dialog cannot be shown: refused (fail-closed).
+      await expect(handler(shellCall("sudo ls"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+    });
+
+    it("rejects a denied command chained or nested after an allowed one", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      });
+
+      for (const command of [
+        "true && rm -rf /",
+        "git status; rm -rf /",
+        "false || rm -rf /",
+        "echo x | rm -rf /",
+        "echo ok\nrm -rf /",
+        "echo $(rm -rf /)",
+        "echo `rm -rf /`",
+        "sleep 1 & rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toMatchObject({
+          action: "reject-and-continue",
+        });
+      }
+      await expect(handler(shellCall("git log | head"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("matches glob metacharacters literally and only * as a wildcard", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "cat a.(b)+[c]?": "deny" } },
+      });
+
+      // Parentheses split the command, so test the literal metacharacters without them.
+      const literal = await loadHandler({ permission: { bash: { "cat a.b+[c]?": "deny" } } });
+      await expect(literal(shellCall("cat a.b+[c]?"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+      await expect(literal(shellCall("cat axb+[c]?"), noUi())).resolves.toEqual(allow);
+      await expect(literal(shellCall("cat a.bb[c]x"), noUi())).resolves.toEqual(allow);
+      await expect(handler(shellCall("cat a.(b)+[c]?"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+    });
+
+    it("applies override rules on tool arguments, including regular expressions", async () => {
+      const handler = await loadHandler({
+        permission: { Read: { "*": "allow" } },
+        amp: {
+          permissions: [
+            {
+              tool: "Read",
+              action: "reject",
+              message: "No secrets.",
+              matches: { path: ["*.env", "/^\\/secret\\//"] },
+            },
+          ],
+        },
+      });
+      const read = (path: string) => ({ tool: "Read", input: { path } });
+
+      await expect(handler(read("app/.env"), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "No secrets.",
+      });
+      await expect(handler(read("/secret/key"), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "No secrets.",
+      });
+      await expect(handler(read("src/index.ts"), noUi())).resolves.toEqual(allow);
+      // The argument is missing: the matcher cannot match.
+      await expect(handler({ tool: "Read", input: {} }, noUi())).resolves.toEqual(allow);
+    });
+
+    it("rejects a whole tool denied in the canonical rules", async () => {
+      const handler = await loadHandler({ permission: { edit_file: { "*": "deny" } } });
+      await expect(
+        handler({ tool: "edit_file", input: { path: "a.ts" } }, noUi()),
+      ).resolves.toMatchObject({ action: "reject-and-continue" });
     });
   });
 
