@@ -310,6 +310,104 @@ describe("Qwen Code models mapping", () => {
     expect((await QwencodeModels.fromFile({ outputRoot: testDir })).hasModelsContent()).toBe(false);
   });
 
+  it("keeps an existing wireApi unless the package decides it, and reports a change", () => {
+    const logger = createMockLogger();
+    const { modelProviders } = toQwenModelProviders({
+      providers: {
+        oci: { models: { a: { id: "chat" }, b: { id: "resp" } } },
+        oa: { npm: "@ai-sdk/openai", models: { m: { id: "gpt" } } },
+        an: { npm: "@ai-sdk/anthropic", models: { m: { id: "claude" } } },
+      },
+      existing: {
+        modelProviders: {
+          oci: [{ id: "chat" }, { id: "resp", wireApi: "responses" }],
+          oa: [{ id: "gpt", wireApi: "chat-completions" }],
+          an: [{ id: "claude", wireApi: "responses" }],
+        },
+      },
+      logger,
+    });
+    expect(modelProviders.oci).toEqual([{ id: "chat" }, { id: "resp", wireApi: "responses" }]);
+    expect(modelProviders.oa).toEqual([{ id: "gpt", wireApi: "responses" }]);
+    expect(modelProviders.an).toEqual([{ id: "claude" }]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('replacing the `wireApi` "chat-completions" of model "gpt"'),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('removing the `wireApi` "responses" of model "claude"'),
+    );
+  });
+
+  it("writes a legacy openai-responses provider without a mapping or a per-model wireApi", async () => {
+    const existing = {
+      modelProviders: { "openai-responses": [{ id: "gpt-5", envKey: "OPENAI_API_KEY" }] },
+      model: { name: "gpt-5" },
+      security: { auth: { selectedType: "openai-responses" } },
+    };
+    await writeFileContent(join(testDir, SETTINGS_PATH), JSON.stringify(existing));
+    const imported = (await QwencodeModels.fromFile({ outputRoot: testDir }))
+      .toRulesyncModels()
+      .getJson();
+    expect(imported.providers["openai-responses"]?.npm).toBe("@ai-sdk/openai");
+    expect(imported.default).toEqual({ provider: "openai-responses", model: "gpt-5" });
+
+    const logger = createMockLogger();
+    const generated = await QwencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, imported),
+      logger,
+    });
+    expect(JSON.parse(generated.getFileContent())).toEqual(existing);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("warns when an imported OpenAI provider mixes Chat Completions and Responses models", async () => {
+    const logger = createMockLogger();
+    await writeFileContent(
+      join(testDir, SETTINGS_PATH),
+      JSON.stringify({
+        modelProviders: { openai: [{ id: "chat" }, { id: "resp", wireApi: "responses" }] },
+      }),
+    );
+    const json = (await QwencodeModels.fromFile({ outputRoot: testDir, logger }))
+      .toRulesyncModels()
+      .getJson();
+    expect(json.providers.openai?.npm).toBe("@ai-sdk/openai-compatible");
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("mixes models"));
+  });
+
+  it("skips a qwen-subscription provider but accepts it as a default", async () => {
+    const logger = createMockLogger();
+    const generated = await QwencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, {
+        providers: { "qwen-subscription": { models: { m: { id: "m" } } } },
+        default: { provider: "qwen-subscription", model: "qwen3.8-max" },
+      }),
+      logger,
+    });
+    const parsed = JSON.parse(generated.getFileContent());
+    expect(parsed.modelProviders).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"qwen-subscription"'));
+  });
+
+  it("warns when security.auth.enforcedType differs from the default's auth type", async () => {
+    const logger = createMockLogger();
+    await writeFileContent(
+      join(testDir, SETTINGS_PATH),
+      JSON.stringify({ security: { auth: { enforcedType: "qwen-oauth" } } }),
+    );
+    const generated = await QwencodeModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      logger,
+    });
+    expect(JSON.parse(generated.getFileContent()).security).toEqual({
+      auth: { enforcedType: "qwen-oauth", selectedType: "openai" },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("enforcedType"));
+  });
+
   it("is registered for both scopes", () => {
     expect(ModelsProcessor.getToolTargets()).toContain("qwencode");
     expect(ModelsProcessor.getToolTargets({ global: true })).toContain("qwencode");

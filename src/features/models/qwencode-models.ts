@@ -67,10 +67,14 @@ const isQwenProtocol = (value: unknown): value is QwenProtocol =>
   typeof value === "string" && (QWEN_PROTOCOLS as readonly string[]).includes(value);
 
 /**
- * Qwen Code's legacy free Qwen OAuth models are hard-coded and "cannot be
- * overridden", so a provider with this ID is never written.
+ * Qwen Code's own sign-in auth types: the legacy free Qwen OAuth models are
+ * hard-coded and "cannot be overridden", and Qwen Account with Subscription
+ * serves the models of the subscription with no `modelProviders` entry, so a
+ * provider with either ID is never written. Either may still name a default.
  */
-const QWEN_RESERVED_PROVIDER_IDS: ReadonlySet<string> = new Set(["qwen-oauth"]);
+const QWEN_ACCOUNT_AUTH_TYPES = ["qwen-oauth", "qwen-subscription"] as const;
+const isQwenAccountAuthType = (value: string): boolean =>
+  (QWEN_ACCOUNT_AUTH_TYPES as readonly string[]).includes(value);
 
 /**
  * The Qwen Code protocol (and, for OpenAI's own API, the Responses wire) for
@@ -109,6 +113,73 @@ const nonEmptyString = (value: unknown): string | undefined =>
 
 type QwenProviderRoute = { protocol: Exclude<QwenProtocol, "openai-responses">; wireApi?: string };
 
+/**
+ * How one provider is written under its `modelProviders` ID: the
+ * `providerProtocol` mapping it needs (none when the ID already routes to the
+ * protocol), the `wireApi` its models must state, and the auth type that
+ * selects it as the default.
+ */
+type QwenBucketRoute = {
+  protocol: QwenProviderRoute["protocol"];
+  mapping: string | undefined;
+  wireApi: string | undefined;
+  selectedType: string;
+};
+
+function toQwenBucketRoute({
+  id,
+  route,
+}: {
+  id: string;
+  route: QwenProviderRoute;
+}): QwenBucketRoute {
+  // The legacy `openai-responses` bucket (Qwen Code v0.23.3) already routes to
+  // the Responses API, so it needs neither a mapping nor a per-model `wireApi`.
+  if (id === "openai-responses" && route.protocol === "openai" && route.wireApi === "responses") {
+    return {
+      protocol: route.protocol,
+      mapping: undefined,
+      wireApi: undefined,
+      selectedType: "openai-responses",
+    };
+  }
+  return {
+    protocol: route.protocol,
+    mapping: id === route.protocol ? undefined : route.protocol,
+    wireApi: route.wireApi,
+    selectedType: route.protocol,
+  };
+}
+
+/**
+ * The `wireApi` a generated model states. `@ai-sdk/openai` decides it
+ * (`responses`); otherwise an OpenAI-compatible model keeps the one it already
+ * has, because `.rulesync/models.jsonc` has no per-model slot for it. A
+ * non-OpenAI protocol rejects `wireApi`, so it is removed there. Changing or
+ * removing an existing value is reported.
+ */
+function toQwenWireApi({
+  providerId,
+  modelId,
+  route,
+  existing,
+  logger,
+}: {
+  providerId: string;
+  modelId: string;
+  route: QwenBucketRoute;
+  existing: unknown;
+  logger?: Logger;
+}): unknown {
+  const wireApi = route.wireApi ?? (route.protocol === "openai" ? existing : undefined);
+  if (existing !== undefined && existing !== wireApi) {
+    logger?.warn(
+      `Qwen Code models: ${wireApi === undefined ? "removing" : "replacing"} the \`wireApi\` ${JSON.stringify(existing)} of model "${modelId}" of provider "${providerId}"${wireApi === undefined ? "" : ` with ${JSON.stringify(wireApi)}`}, which changes the API the model is called with.`,
+    );
+  }
+  return wireApi;
+}
+
 function toQwenRoute({
   providerId,
   npm,
@@ -144,23 +215,34 @@ function toQwenModalities(input: RulesyncModel["modalities"]): Record<string, bo
  * of `generationConfig`, ...); the mapped fields always follow the source.
  */
 function toQwenModel({
+  providerId,
   model,
   provider,
   route,
   existing,
+  logger,
 }: {
+  providerId: string;
   model: RulesyncModel;
   provider: RulesyncModelProvider;
-  route: QwenProviderRoute;
+  route: QwenBucketRoute;
   existing: Record<string, unknown> | undefined;
+  logger?: Logger;
 }): Record<string, unknown> {
   const {
     name: _name,
     envKey: _envKey,
     baseUrl: _baseUrl,
-    wireApi: _wireApi,
+    wireApi: existingWireApi,
     ...kept
   } = existing ?? {};
+  const wireApi = toQwenWireApi({
+    providerId,
+    modelId: model.id,
+    route,
+    existing: existingWireApi,
+    logger,
+  });
   const generationConfig: Record<string, unknown> = isPlainObject(kept.generationConfig)
     ? { ...kept.generationConfig }
     : {};
@@ -179,7 +261,7 @@ function toQwenModel({
   return {
     ...kept,
     id: model.id,
-    ...(route.wireApi !== undefined && { wireApi: route.wireApi }),
+    ...(wireApi !== undefined && { wireApi }),
     ...(name !== undefined && { name }),
     ...(envKey !== undefined && { envKey }),
     ...(baseUrl !== undefined && { baseUrl }),
@@ -210,7 +292,7 @@ function toQwenBucket({
 }: {
   id: string;
   provider: RulesyncModelProvider;
-  route: QwenProviderRoute;
+  route: QwenBucketRoute;
   existingBucket: unknown;
   logger?: Logger;
 }): Record<string, unknown>[] | undefined {
@@ -234,7 +316,16 @@ function toQwenBucket({
       continue;
     }
     seen.add(model.id);
-    models.push(toQwenModel({ model, provider, route, existing: existingById.get(model.id) }));
+    models.push(
+      toQwenModel({
+        providerId: id,
+        model,
+        provider,
+        route,
+        existing: existingById.get(model.id),
+        logger,
+      }),
+    );
   }
   if (models.length === 0) {
     logger?.warn(
@@ -254,8 +345,8 @@ function toQwenBucket({
 type GeneratedQwenProviders = {
   modelProviders: Record<string, unknown>;
   providerProtocol: Record<string, unknown> | undefined;
-  /** Provider IDs written, with the protocol each speaks. */
-  written: Map<string, QwenProviderRoute>;
+  /** Provider IDs written, with how each is routed. */
+  written: Map<string, QwenBucketRoute>;
 };
 
 /**
@@ -279,18 +370,19 @@ export function toQwenModelProviders({
     ? existing.providerProtocol
     : undefined;
   const providerProtocol: Record<string, unknown> = { ...existingProtocol };
-  const written = new Map<string, QwenProviderRoute>();
+  const written = new Map<string, QwenBucketRoute>();
 
   for (const [id, provider] of Object.entries(providers)) {
     if (isPrototypePollutionKey(id)) continue;
-    if (QWEN_RESERVED_PROVIDER_IDS.has(id)) {
+    if (isQwenAccountAuthType(id)) {
       logger?.warn(
-        `Qwen Code models: skipping provider "${id}": Qwen Code's built-in Qwen OAuth models cannot be overridden.`,
+        `Qwen Code models: skipping provider "${id}": it is Qwen Code's own sign-in, whose models are built in.`,
       );
       continue;
     }
-    const route = toQwenRoute({ providerId: id, npm: provider.npm, logger });
-    if (route === undefined) continue;
+    const providerRoute = toQwenRoute({ providerId: id, npm: provider.npm, logger });
+    if (providerRoute === undefined) continue;
+    const route = toQwenBucketRoute({ id, route: providerRoute });
 
     const models = toQwenBucket({
       id,
@@ -302,11 +394,11 @@ export function toQwenModelProviders({
     if (models === undefined) continue;
     modelProviders[id] = models;
     // An explicit mapping wins over a built-in provider ID, so one that names
-    // another protocol is removed when the ID is its own protocol.
-    if (id === route.protocol) {
+    // another protocol is removed when the ID routes by itself.
+    if (route.mapping === undefined) {
       delete providerProtocol[id];
     } else {
-      providerProtocol[id] = route.protocol;
+      providerProtocol[id] = route.mapping;
     }
     written.set(id, route);
   }
@@ -336,7 +428,7 @@ function toQwenDefaultPatch({
 }: {
   defaultValue: ModelsDefault;
   providers: Record<string, RulesyncModelProvider>;
-  written: Map<string, QwenProviderRoute>;
+  written: Map<string, QwenBucketRoute>;
   existing: QwenSettings;
   logger?: Logger;
 }): Record<string, unknown> | undefined {
@@ -351,13 +443,16 @@ function toQwenDefaultPatch({
       );
       return undefined;
     }
-    selectedType = route.protocol;
+    selectedType = route.selectedType;
     baseUrl = nonEmptyString(providers[defaultValue.provider]?.api);
-  } else if (isQwenProtocol(defaultValue.provider) || defaultValue.provider === "qwen-oauth") {
+  } else if (
+    isQwenProtocol(defaultValue.provider) ||
+    isQwenAccountAuthType(defaultValue.provider)
+  ) {
     selectedType = defaultValue.provider;
   } else {
     logger?.warn(
-      `Qwen Code models: the default model is not written, because its provider "${defaultValue.provider}" is neither declared in .rulesync/models.jsonc nor a Qwen Code protocol (${QWEN_PROTOCOLS.join(", ")}).`,
+      `Qwen Code models: the default model is not written, because its provider "${defaultValue.provider}" is neither declared in .rulesync/models.jsonc nor a Qwen Code auth type (${[...QWEN_PROTOCOLS, ...QWEN_ACCOUNT_AUTH_TYPES].join(", ")}).`,
     );
     return undefined;
   }
@@ -377,6 +472,11 @@ function toQwenDefaultPatch({
   const auth: Record<string, unknown> = isPlainObject(security.auth) ? { ...security.auth } : {};
   auth.selectedType = selectedType;
   security.auth = auth;
+  if (typeof auth.enforcedType === "string" && auth.enforcedType !== selectedType) {
+    logger?.warn(
+      `Qwen Code models: \`security.auth.enforcedType\` is "${auth.enforcedType}", so Qwen Code will not accept the default's auth type "${selectedType}".`,
+    );
+  }
   return { model, security };
 }
 
@@ -420,6 +520,38 @@ function resolveImportProtocol({
   return isQwenProtocol(protocol) ? protocol : undefined;
 }
 
+/**
+ * The models.dev package for an imported provider's protocol: an `openai`
+ * provider whose models all use the Responses API is `@ai-sdk/openai`.
+ */
+function fromQwenProtocol({
+  id,
+  entries,
+  protocol,
+  logger,
+}: {
+  id: string;
+  entries: QwenModel[];
+  protocol: QwenProtocol;
+  logger?: Logger;
+}): string {
+  // A Rulesync provider has one `npm` package, so a provider whose models call
+  // both OpenAI APIs cannot be represented; regenerating keeps each existing
+  // model's own `wireApi`.
+  const isResponses = (entry: QwenModel) =>
+    entry.wireApi === "responses" ||
+    (protocol === "openai-responses" && entry.wireApi === undefined);
+  const responsesCount = entries.filter(isResponses).length;
+  if (protocol.startsWith("openai") && responsesCount > 0 && responsesCount < entries.length) {
+    logger?.warn(
+      `Qwen Code models: provider "${id}" mixes models on the Chat Completions and Responses APIs (\`wireApi\`), which .rulesync/models.jsonc cannot express; it is imported as ${protocol === "openai" ? "@ai-sdk/openai-compatible" : "@ai-sdk/openai"}, and generate keeps each existing model's \`wireApi\`.`,
+    );
+  }
+  return protocol === "openai" && responsesCount === entries.length
+    ? NPM_BY_QWEN_PROTOCOL["openai-responses"]
+    : NPM_BY_QWEN_PROTOCOL[protocol];
+}
+
 function fromQwenProvider({
   id,
   bucket,
@@ -459,11 +591,7 @@ function fromQwenProvider({
     );
   }
 
-  const isResponses = (entry: QwenModel) => entry.wireApi === "responses";
-  const npm =
-    protocol === "openai" && entries.every(isResponses)
-      ? NPM_BY_QWEN_PROTOCOL["openai-responses"]
-      : NPM_BY_QWEN_PROTOCOL[protocol];
+  const npm = fromQwenProtocol({ id, entries, protocol, logger });
 
   const models: Record<string, RulesyncModel> = {};
   for (const entry of entries) {
