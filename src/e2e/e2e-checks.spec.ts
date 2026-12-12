@@ -240,6 +240,42 @@ Look for injection vulnerabilities.
     expect(importedContent).toContain("Prefer small, well-named functions.");
   });
 
+  it("should write, import and sweep a takt machine check", async () => {
+    const testDir = getTestDir();
+    const definitionPath = join(testDir, ".takt", "checks", "rulesync", "lint.yaml");
+    const checkPath = join(testDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "lint.md");
+
+    await writeFileContent(
+      checkPath,
+      "---\ntargets: ['takt']\ntakt:\n  machine_check: true\n  command: ./scripts/lint.sh\n---\n",
+    );
+
+    await runGenerate({ target: "takt", features: "checks", deleteFiles: true });
+    expect(loadYaml(await readFileContent(definitionPath))).toEqual({
+      name: "rulesync/lint",
+      executor: { type: "command", command: "./scripts/lint.sh" },
+      applicability: {},
+      defaults: { scope: "task_diff" },
+    });
+    expect(await readFileContent(join(testDir, ".takt", "config.yaml"))).toContain(
+      "uses: rulesync/lint",
+    );
+
+    await removeFile(checkPath);
+    await runImport({ target: "takt", features: "checks" });
+    const imported = await readFileContent(checkPath);
+    expect(imported).toContain("machine_check: true");
+    expect(imported).toContain("command: ./scripts/lint.sh");
+
+    // Back to a plain gate: --delete sweeps the definition nothing produces now.
+    await writeFileContent(checkPath, "---\ntargets: ['takt']\n---\nLint passes.\n");
+    await runGenerate({ target: "takt", features: "checks", deleteFiles: true });
+    expect(await fileExists(definitionPath)).toBe(false);
+    const config = await readFileContent(join(testDir, ".takt", "config.yaml"));
+    expect(config).toContain("Lint passes.");
+    expect(config).not.toContain("machine_checks");
+  });
+
   it("should keep the codexcli review section across rules and checks generates", async () => {
     const testDir = getTestDir();
     const agentsMd = join(testDir, "AGENTS.md");

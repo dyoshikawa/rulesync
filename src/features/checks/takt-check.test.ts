@@ -10,6 +10,7 @@ import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { RulesyncCheck } from "./rulesync-check.js";
 import { TaktCheck } from "./takt-check.js";
+import { TaktMachineCheckDefinition } from "./takt-machine-check.js";
 
 function rulesyncCheck({
   name,
@@ -582,6 +583,591 @@ describe("TaktCheck", () => {
         command: "./check.sh",
         steps: ["review"],
       });
+    });
+  });
+
+  describe("machine checks", () => {
+    async function generateAll(
+      checks: RulesyncCheck[],
+      {
+        global = false,
+        logger,
+      }: { global?: boolean; logger?: ReturnType<typeof createMockLogger> } = {},
+    ): Promise<{ config: string; definitions: Record<string, unknown> }> {
+      const [config, ...rest] = await TaktCheck.fromRulesyncChecks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
+        rulesyncChecks: checks,
+        global,
+        logger,
+      });
+      if (!config) throw new Error("expected the config file");
+      const definitions: Record<string, unknown> = {};
+      for (const file of rest) {
+        expect(file).toBeInstanceOf(TaktMachineCheckDefinition);
+        definitions[file.getRelativeFilePath().replaceAll("\\", "/")] = load(file.getFileContent());
+      }
+      return { config: config.getFileContent(), definitions };
+    }
+
+    async function writeAll(checks: RulesyncCheck[]): Promise<void> {
+      const files = await TaktCheck.fromRulesyncChecks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
+        rulesyncChecks: checks,
+      });
+      for (const file of files) {
+        await writeFileContent(file.getFilePath(), file.getFileContent());
+      }
+    }
+
+    it("writes a definition under the rulesync namespace and binds it by ID", async () => {
+      const { config, definitions } = await generateAll([
+        rulesyncCheck({
+          name: "Lint",
+          frontmatter: {
+            takt: {
+              machine_check: true,
+              command: "./scripts/lint.sh",
+              cwd: ".",
+              timeout_ms: 300000,
+              max_attempts: 2,
+              on_exhausted: "continue",
+              applicability: { changed_files: { any: ["**/*.ts"] }, tools: { all: ["node"] } },
+            },
+          },
+        }),
+      ]);
+
+      expect(workflowOverridesOf(config)).toEqual({ machine_checks: [{ uses: "rulesync/lint" }] });
+      expect(definitions).toEqual({
+        "checks/rulesync/lint.yaml": {
+          name: "rulesync/lint",
+          executor: { type: "command", command: "./scripts/lint.sh", cwd: ".", timeout_ms: 300000 },
+          applicability: { changed_files: { any: ["**/*.ts"] }, tools: { all: ["node"] } },
+          defaults: { scope: "task_diff", max_attempts: 2, on_exhausted: "continue" },
+        },
+      });
+    });
+
+    it("uses the rulesync-global namespace in global mode, so the scopes never share an ID", async () => {
+      const { config, definitions } = await generateAll(
+        [
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: { takt: { machine_check: true, command: "lint" } },
+          }),
+        ],
+        { global: true },
+      );
+
+      expect(workflowOverridesOf(config)).toEqual({
+        machine_checks: [{ uses: "rulesync-global/lint" }],
+      });
+      expect(Object.keys(definitions)).toEqual(["checks/rulesync-global/lint.yaml"]);
+      expect(definitions["checks/rulesync-global/lint.yaml"]).toMatchObject({
+        name: "rulesync-global/lint",
+        applicability: {},
+      });
+    });
+
+    it("derives the enforcement from severity unless the takt block states one", async () => {
+      const logger = createMockLogger();
+      const { definitions } = await generateAll(
+        [
+          rulesyncCheck({
+            name: "low",
+            frontmatter: {
+              severity: "low",
+              takt: { machine_check: true, command: "a", max_attempts: 2 },
+            },
+          }),
+          rulesyncCheck({
+            name: "critical",
+            frontmatter: { severity: "critical", takt: { machine_check: true, command: "b" } },
+          }),
+          rulesyncCheck({
+            name: "explicit",
+            frontmatter: {
+              severity: "low",
+              takt: { machine_check: true, command: "c", enforcement: "required" },
+            },
+          }),
+          rulesyncCheck({
+            name: "unset",
+            frontmatter: { takt: { machine_check: true, command: "d" } },
+          }),
+        ],
+        { logger },
+      );
+
+      const defaultsOf = (name: string): unknown =>
+        (definitions[`checks/rulesync/${name}.yaml`] as { defaults: unknown }).defaults;
+      // Advisory checks never retry, and Takt refuses max_attempts on one.
+      expect(defaultsOf("low")).toEqual({ scope: "task_diff", enforcement: "advisory" });
+      expect(defaultsOf("critical")).toEqual({ scope: "task_diff", enforcement: "required" });
+      expect(defaultsOf("explicit")).toEqual({ scope: "task_diff", enforcement: "required" });
+      expect(defaultsOf("unset")).toEqual({ scope: "task_diff" });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("advisory machine check"));
+    });
+
+    it("binds a step-scoped machine check under its steps, beside that step's gates", async () => {
+      const { config } = await generateAll([
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: {
+            takt: { machine_check: true, command: "lint", steps: ["implement", "implement"] },
+          },
+        }),
+        rulesyncCheck({
+          name: "gate",
+          body: "No TODOs.",
+          frontmatter: { takt: { steps: ["implement"] } },
+        }),
+      ]);
+
+      expect(workflowOverridesOf(config)).toEqual({
+        steps: {
+          implement: {
+            quality_gates: ["No TODOs."],
+            machine_checks: [{ uses: "rulesync/lint" }],
+          },
+        },
+      });
+    });
+
+    it("turns on machine_checks_edit_only when any machine check asks for it", async () => {
+      const { config } = await generateAll([
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: {
+            takt: { machine_check: true, command: "lint", machine_checks_edit_only: true },
+          },
+        }),
+      ]);
+
+      expect(workflowOverridesOf(config)).toEqual({
+        machine_checks: [{ uses: "rulesync/lint" }],
+        machine_checks_edit_only: true,
+      });
+    });
+
+    it("falls back to a command gate for a persona-scoped machine check, which Takt has no axis for", async () => {
+      const logger = createMockLogger();
+      const { config, definitions } = await generateAll(
+        [
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: { takt: { machine_check: true, command: "lint", personas: ["coder"] } },
+          }),
+        ],
+        { logger },
+      );
+
+      expect(definitions).toEqual({});
+      expect(workflowOverridesOf(config)).toEqual({
+        personas: {
+          coder: { quality_gates: [{ type: "command", name: "lint", command: "lint" }] },
+        },
+      });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("persona-level"));
+    });
+
+    it("falls back to a string gate for machine_check without a command", async () => {
+      const logger = createMockLogger();
+      const { config, definitions } = await generateAll(
+        [
+          rulesyncCheck({
+            name: "lint",
+            body: "Lint passes.",
+            frontmatter: { takt: { machine_check: true } },
+          }),
+        ],
+        { logger },
+      );
+
+      expect(definitions).toEqual({});
+      expect(workflowOverridesOf(config)).toEqual({ quality_gates: ["Lint passes."] });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("without a `command`"));
+    });
+
+    it("warns about machine-check keys on a gate and gate keys on a machine check", async () => {
+      const logger = createMockLogger();
+      const { config, definitions } = await generateAll(
+        [
+          rulesyncCheck({
+            name: "gate",
+            frontmatter: { takt: { command: "a", enforcement: "advisory" } },
+          }),
+          rulesyncCheck({
+            name: "machine",
+            frontmatter: {
+              takt: {
+                machine_check: true,
+                command: "b",
+                run_at: "before_report",
+                guidance: "Fix it.",
+              },
+            },
+          }),
+        ],
+        { logger },
+      );
+
+      expect(workflowOverridesOf(config)).toEqual({
+        quality_gates: [{ type: "command", name: "gate", command: "a" }],
+        machine_checks: [{ uses: "rulesync/machine" }],
+      });
+      expect(definitions["checks/rulesync/machine.yaml"]).toMatchObject({
+        executor: { type: "command", command: "b" },
+      });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("`enforcement` without"));
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("`run_at`, `guidance` on a machine check"),
+      );
+    });
+
+    it("keeps two checks that slugify the same on separate IDs", async () => {
+      const { definitions } = await generateAll([
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: { takt: { machine_check: true, command: "a" } },
+        }),
+        rulesyncCheck({
+          name: "other",
+          frontmatter: { takt: { machine_check: true, command: "b", name: "Lint" } },
+        }),
+      ]);
+
+      expect(Object.keys(definitions)).toEqual([
+        "checks/rulesync/lint.yaml",
+        "checks/rulesync/lint-2.yaml",
+      ]);
+    });
+
+    it("rejects an applicability glob Takt would refuse", async () => {
+      await expect(
+        generateAll([
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: {
+              takt: {
+                machine_check: true,
+                command: "lint",
+                applicability: { changed_files: { any: ["../outside/**"] } },
+              },
+            },
+          }),
+        ]),
+      ).rejects.toThrow("repository-relative");
+    });
+
+    it.each(["{src,..}/x.ts", "src/{a,../b}/*.ts", "{a,{b,..}}/x", "{src,/abs}/x"])(
+      "rejects %s, whose brace alternatives Takt would refuse",
+      async (glob) => {
+        await expect(
+          generateAll([
+            rulesyncCheck({
+              name: "lint",
+              frontmatter: {
+                takt: {
+                  machine_check: true,
+                  command: "lint",
+                  applicability: { changed_files: { any: [glob] } },
+                },
+              },
+            }),
+          ]),
+        ).rejects.toThrow("repository-relative");
+      },
+    );
+
+    it("accepts brace alternatives and ranges that stay inside the repository", async () => {
+      const { definitions } = await generateAll([
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: {
+            takt: {
+              machine_check: true,
+              command: "lint",
+              applicability: { changed_files: { any: ["{src,lib}/**/*.{ts,tsx}", "v{1..3}/x"] } },
+            },
+          },
+        }),
+      ]);
+      expect(definitions["checks/rulesync/lint.yaml"]).toMatchObject({
+        applicability: { changed_files: { any: ["{src,lib}/**/*.{ts,tsx}", "v{1..3}/x"] } },
+      });
+    });
+
+    it("rejects a timeout_ms past Takt's Node.js timer limit", async () => {
+      await expect(
+        generateAll([
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: {
+              takt: { machine_check: true, command: "lint", timeout_ms: 2_147_483_648 },
+            },
+          }),
+        ]),
+      ).rejects.toThrow("Invalid `takt` block");
+      await expect(
+        generateAll([
+          rulesyncCheck({
+            name: "gate",
+            frontmatter: { takt: { command: "x", timeout_ms: 2_147_483_648 } },
+          }),
+        ]),
+      ).rejects.toThrow("Invalid `takt` block");
+    });
+
+    it("warns when the user's kept machine_checks_edit_only also narrows rulesync's unscoped checks", async () => {
+      await ensureDir(join(testDir, ".takt"));
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "workflow_overrides:",
+          "  machine_checks:",
+          "    - uses: project/lint",
+          "  machine_checks_edit_only: true",
+          "",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      const { config } = await generateAll(
+        [
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: { takt: { machine_check: true, command: "lint" } },
+          }),
+        ],
+        { logger },
+      );
+
+      expect(workflowOverridesOf(config).machine_checks_edit_only).toBe(true);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("sets `machine_checks_edit_only: true` for its own"),
+      );
+    });
+
+    it("stays quiet about the kept machine_checks_edit_only when rulesync's checks are all step-scoped", async () => {
+      await ensureDir(join(testDir, ".takt"));
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        "workflow_overrides:\n  machine_checks:\n    - uses: project/lint\n  machine_checks_edit_only: true\n",
+      );
+      const logger = createMockLogger();
+
+      await generateAll(
+        [
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: { takt: { machine_check: true, command: "lint", steps: ["implement"] } },
+          }),
+        ],
+        { logger },
+      );
+
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("carries over bindings to definitions outside rulesync's namespace", async () => {
+      await ensureDir(join(testDir, ".takt"));
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "workflow_overrides:",
+          "  machine_checks:",
+          "    - uses: ai-antipattern/redundant-optional-call",
+          "      enforcement: required",
+          "    - uses: rulesync/stale",
+          "  machine_checks_edit_only: true",
+          "  steps:",
+          "    implement:",
+          "      machine_checks:",
+          "        - uses: project/existing-script",
+          "      quality_gates:",
+          '        - "Old gate"',
+          "",
+        ].join("\n"),
+      );
+
+      const { config } = await generateAll([
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: { takt: { machine_check: true, command: "lint" } },
+        }),
+      ]);
+
+      expect(workflowOverridesOf(config)).toEqual({
+        machine_checks: [
+          { uses: "ai-antipattern/redundant-optional-call", enforcement: "required" },
+          { uses: "rulesync/lint" },
+        ],
+        machine_checks_edit_only: true,
+        steps: { implement: { machine_checks: [{ uses: "project/existing-script" }] } },
+      });
+    });
+
+    it("keeps foreign bindings when it retracts the block because no check targets Takt", async () => {
+      await ensureDir(join(testDir, ".takt"));
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "workflow_overrides:",
+          "  quality_gates:",
+          '    - "Old gate"',
+          "  machine_checks:",
+          "    - uses: rulesync/lint",
+          "    - uses: project/lint",
+          "",
+        ].join("\n"),
+      );
+
+      const [config] = await TaktCheck.fromRulesyncChecks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
+        rulesyncChecks: [],
+      });
+
+      expect(workflowOverridesOf(config?.getFileContent() ?? "")).toEqual({
+        machine_checks: [{ uses: "project/lint" }],
+      });
+    });
+
+    it("round-trips machine checks through generate, import and generate", async () => {
+      const source = [
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: {
+            severity: "high",
+            takt: {
+              machine_check: true,
+              command: "./lint.sh",
+              timeout_ms: 1000,
+              max_attempts: 2,
+              applicability: { project_files: { any: ["package.json"] } },
+              steps: ["implement", "fix"],
+            },
+          },
+        }),
+        rulesyncCheck({ name: "tests", body: "All tests pass." }),
+      ];
+      await writeAll(source);
+
+      const loaded = await TaktCheck.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "config.yaml",
+      });
+      const imported = loaded.toRulesyncChecks();
+      expect(imported.map((check) => check.getRelativeFilePath())).toEqual([
+        "all-tests-pass-1.md",
+        "lint.md",
+      ]);
+      expect(imported[1]?.getFrontmatter()).toEqual({
+        targets: ["takt"],
+        takt: {
+          machine_check: true,
+          command: "./lint.sh",
+          timeout_ms: 1000,
+          applicability: { project_files: { any: ["package.json"] } },
+          enforcement: "required",
+          max_attempts: 2,
+          steps: ["fix", "implement"],
+        },
+      });
+
+      const first = await generateAll(source);
+      const second = await generateAll(imported);
+      expect(second.definitions).toEqual(first.definitions);
+      expect(workflowOverridesOf(second.config)).toEqual(workflowOverridesOf(first.config));
+    });
+
+    it("keeps the first binding's settings and warns when bindings of one check disagree", async () => {
+      await writeAll([
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: { takt: { machine_check: true, command: "a" } },
+        }),
+      ]);
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "workflow_overrides:",
+          "  machine_checks:",
+          "    - uses: rulesync/lint",
+          "      max_attempts: 2",
+          "  steps:",
+          "    implement:",
+          "      machine_checks:",
+          "        - uses: rulesync/lint",
+          "          max_attempts: 5",
+          "",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      const loaded = await TaktCheck.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "config.yaml",
+      });
+      const [check] = loaded.toRulesyncChecks({ logger });
+
+      expect(check?.getFrontmatter().takt).toMatchObject({ max_attempts: 2 });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "keeps the first binding's (max_attempts: 2) and drops step \"implement\"'s (max_attempts: 5)",
+        ),
+      );
+    });
+
+    it("leaves a binding in config.yaml when its definition is missing or renamed", async () => {
+      await writeAll([
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: { takt: { machine_check: true, command: "a" } },
+        }),
+        rulesyncCheck({
+          name: "gone",
+          frontmatter: { takt: { machine_check: true, command: "b" } },
+        }),
+      ]);
+      await writeFileContent(
+        join(testDir, ".takt", "checks", "rulesync", "lint.yaml"),
+        "name: rulesync/other\nexecutor: {type: command, command: a}\napplicability: {}\ndefaults: {scope: task_diff}\n",
+      );
+      await writeFileContent(join(testDir, ".takt", "checks", "rulesync", "gone.yaml"), "");
+
+      const loaded = await TaktCheck.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "config.yaml",
+      });
+      expect(loaded.toRulesyncChecks()).toEqual([]);
+    });
+
+    it("loads an owned definition path as a deletable definition of its own scope only", async () => {
+      const project = TaktCheck.forDeletion({
+        outputRoot: testDir,
+        relativeDirPath: ".takt",
+        relativeFilePath: join("checks", "rulesync", "lint.yaml"),
+      });
+      const otherScope = TaktCheck.forDeletion({
+        outputRoot: testDir,
+        relativeDirPath: ".takt",
+        relativeFilePath: join("checks", "rulesync-global", "lint.yaml"),
+      });
+
+      expect(project).toBeInstanceOf(TaktMachineCheckDefinition);
+      expect(project.isDeletable()).toBe(true);
+      expect(otherScope.isDeletable()).toBe(false);
+      expect(project.toRulesyncChecks()).toEqual([]);
+      expect(
+        TaktCheck.forDeletion({
+          relativeDirPath: ".takt",
+          relativeFilePath: "config.yaml",
+        }).isDeletable(),
+      ).toBe(false);
     });
   });
 });
