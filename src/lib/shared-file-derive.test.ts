@@ -328,6 +328,10 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
+        "AGENTS.md": [
+          "checks",
+          "rules",
+        ],
         "AppData/Local/hermes/config.yaml": [
           "commands",
           "hooks",

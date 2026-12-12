@@ -37,10 +37,11 @@ export const SHARED_WRITE_FEATURE_ORDER = [
   // decision either.
   "models",
   "hooks",
-  // `checks` only reaches a shared file for Takt, where it owns
-  // `workflow_overrides` outright — no other feature writes that key — so its
-  // position here is not a conflict decision. It sits next to the other
-  // blocks that shape how the agent runs rather than at either end.
+  // `checks` reaches two shared files. In Takt's `.takt/config.yaml` it owns
+  // `workflow_overrides` outright — no other feature writes that key. In the
+  // root `AGENTS.md` it owns only the marked Codex review section, and it has
+  // to write before `rules`: `rules` rewrites the whole file and keeps the
+  // section it finds there, so a full generate ends with both.
   "checks",
   "permissions",
   "rules",

@@ -38,6 +38,7 @@ import {
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { CommandsProcessor } from "../commands/commands-processor.js";
+import { removeCodexReviewSection } from "../shared/codex-review-section.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { SkillsProcessor } from "../skills/skills-processor.js";
 import { SubagentsProcessor } from "../subagents/subagents-processor.js";
@@ -305,6 +306,36 @@ const extractFencedRule = (rulesyncRule: RulesyncRule): RulesyncRule => {
     relativeFilePath: rulesyncRule.getRelativeFilePath(),
     frontmatter: rulesyncRule.getFrontmatter(),
     body: fenced.trim(),
+    validate: false,
+  });
+};
+
+/**
+ * Drop the Codex review section the `checks` feature keeps in the root
+ * `AGENTS.md` (`codex-review-section.ts`), so importing the file as a rule does
+ * not copy the checks into the rule body, where the next `generate` would write
+ * them a second time. The section is imported as checks instead.
+ */
+const withoutCodexReviewSection = ({
+  toolRule,
+  rulesyncRule,
+}: {
+  toolRule: ToolRule;
+  rulesyncRule: RulesyncRule;
+}): RulesyncRule => {
+  if (!toolRule.mayHoldCodexReviewSection()) {
+    return rulesyncRule;
+  }
+  const rest = removeCodexReviewSection(rulesyncRule.getBody());
+  if (rest === undefined) {
+    return rulesyncRule;
+  }
+  return new RulesyncRule({
+    outputRoot: rulesyncRule.getOutputRoot(),
+    relativeDirPath: rulesyncRule.getRelativeDirPath(),
+    relativeFilePath: rulesyncRule.getRelativeFilePath(),
+    frontmatter: rulesyncRule.getFrontmatter(),
+    body: rest.trim(),
     validate: false,
   });
 };
@@ -1298,7 +1329,9 @@ As this project's AI coding tool, you must follow the additional conventions bel
       }
       return this.withoutLanguageBlock({
         toolRule,
-        rulesyncRule: this.withoutUnmanagedContent(toolRule.toRulesyncRule()),
+        rulesyncRule: this.withoutUnmanagedContent(
+          withoutCodexReviewSection({ toolRule, rulesyncRule: toolRule.toRulesyncRule() }),
+        ),
       });
     });
 

@@ -24,9 +24,11 @@ import {
   listDirectoryEntryNames,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { CODEX_REVIEW_SECTION_FILE_NAME } from "../shared/codex-review-section.js";
 import { AmpCheck } from "./amp-check.js";
 import { AugmentcodeCheck } from "./augmentcode-check.js";
 import { ClaudecodeCheck } from "./claudecode-check.js";
+import { CodexcliCheck } from "./codexcli-check.js";
 import { CursorCheck } from "./cursor-check.js";
 import { FactorydroidCheck } from "./factorydroid-check.js";
 import { GitlabduoCheck } from "./gitlabduo-check.js";
@@ -157,6 +159,25 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
       meta: {
         supportsGlobal: false,
         filePattern: ROOT_REVIEW_MD_FILE_NAME,
+        committedOutput: true,
+      },
+    },
+  ],
+  [
+    "codexcli",
+    {
+      // Codex cloud GitHub code review follows the `## Code Review Rules`
+      // section of the repository-root `AGENTS.md`. The file is the rules
+      // feature's, so every check targeting Codex collapses into one marked
+      // section of it, which the rules writer keeps when it rewrites the file
+      // (see `codex-review-section.ts`).
+      // https://learn.chatgpt.com/docs/third-party/github.md
+      class: CodexcliCheck,
+      // `committedOutput`: the reviewer reads AGENTS.md from the repository,
+      // so the derived .gitignore must not ignore it on the checks' account.
+      meta: {
+        supportsGlobal: false,
+        filePattern: CODEX_REVIEW_SECTION_FILE_NAME,
         committedOutput: true,
       },
     },

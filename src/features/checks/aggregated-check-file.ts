@@ -96,9 +96,18 @@ function toInstruction(rulesyncCheck: RulesyncCheck): string {
   return rulesyncCheck.getFrontmatter().description?.trim() ?? "";
 }
 
-function renderCheckSection(rulesyncCheck: RulesyncCheck): string {
+/**
+ * The heading level each check's section opens with. `2` for the files that
+ * are nothing but check sections; `3` where the sections sit under a heading
+ * of their own (the `## Code Review Rules` section of Codex's `AGENTS.md`).
+ */
+export type CheckHeadingLevel = 2 | 3;
+
+const headingPrefix = (level: CheckHeadingLevel): string => "#".repeat(level);
+
+function renderCheckSection(rulesyncCheck: RulesyncCheck, headingLevel: CheckHeadingLevel): string {
   const name = checkStem(rulesyncCheck);
-  const heading = `## ${name}`;
+  const heading = `${headingPrefix(headingLevel)} ${name}`;
   const instruction = toInstruction(rulesyncCheck);
   const lines = [renderCheckMarker(name), heading];
   if (instruction.length > 0) {
@@ -107,14 +116,25 @@ function renderCheckSection(rulesyncCheck: RulesyncCheck): string {
   return lines.join("\n");
 }
 
-export function renderCheckFile(rulesyncChecks: RulesyncCheck[]): string {
-  return `${rulesyncChecks.map(renderCheckSection).join("\n\n")}\n`;
+export function renderCheckFile(
+  rulesyncChecks: RulesyncCheck[],
+  { headingLevel = 2 }: { headingLevel?: CheckHeadingLevel } = {},
+): string {
+  return `${rulesyncChecks.map((check) => renderCheckSection(check, headingLevel)).join("\n\n")}\n`;
 }
 
 /** Drop the heading generate writes, so a round trip does not stack headings. */
-function stripGeneratedHeading(section: string, name: string): string {
+function stripGeneratedHeading({
+  section,
+  name,
+  headingLevel,
+}: {
+  section: string;
+  name: string;
+  headingLevel: CheckHeadingLevel;
+}): string {
   const [firstLine, ...rest] = section.split("\n");
-  if (firstLine?.trim() === `## ${name}`) {
+  if (firstLine?.trim() === `${headingPrefix(headingLevel)} ${name}`) {
     return rest.join("\n").trim();
   }
   return section.trim();
@@ -130,9 +150,11 @@ function stripGeneratedHeading(section: string, name: string): string {
 export function splitCheckFile({
   fileContent,
   fallbackName,
+  headingLevel = 2,
 }: {
   fileContent: string;
   fallbackName: string;
+  headingLevel?: CheckHeadingLevel;
 }): RulesyncCheck[] {
   const sections: { name: string; content: string }[] = [];
   const markers = findCheckMarkers(fileContent);
@@ -153,10 +175,11 @@ export function splitCheckFile({
     // Matched against the marker name rather than the slug, because that is
     // what generate put in the heading — a check named `No_Console` would
     // otherwise keep its heading and stack a second one on the next generate.
-    const content = stripGeneratedHeading(
-      fileContent.slice(marker.end, sectionEnd).trim(),
-      markerName,
-    );
+    const content = stripGeneratedHeading({
+      section: fileContent.slice(marker.end, sectionEnd).trim(),
+      name: markerName,
+      headingLevel,
+    });
     sections.push({ name, content: unescapeCheckMarkers(content) });
   }
 

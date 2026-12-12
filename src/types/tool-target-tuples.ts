@@ -538,6 +538,7 @@ export const checksProcessorToolTargetTuple = [
   "amp",
   "augmentcode",
   "claudecode",
+  "codexcli",
   "cursor",
   "factorydroid",
   "gitlabduo",

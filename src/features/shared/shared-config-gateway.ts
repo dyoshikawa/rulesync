@@ -1079,6 +1079,29 @@ const DEEPCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
+ * The Markdown files several features write. The gateway does not parse them:
+ * each feature owns a part of the file named here, and the writers keep each
+ * other's parts through their own `composeWrittenContent` and
+ * `composeContentAfterRemoval`. Declared next to {@link SHARED_CONFIG_OWNERSHIP}
+ * so a test keeps the feature sets in lock-step with the processor registry
+ * the same way, and a new shared Markdown file needs an ownership decision too.
+ */
+export const SHARED_MARKDOWN_OWNERSHIP: Readonly<
+  Record<string, { readonly features: Partial<Record<Feature, string>> }>
+> = {
+  // The repository-root AGENTS.md, written whole by the rules feature for
+  // about 35 targets; the codexcli checks target owns the marked
+  // `## Code Review Rules` section Codex review reads
+  // (`codex-review-section.ts`), which the rules writer keeps.
+  "AGENTS.md": {
+    features: {
+      checks: "the marked Codex `## Code Review Rules` section",
+      rules: "everything outside that section",
+    },
+  },
+};
+
+/**
  * What the two Claude Code settings files have in common: both are plain JSON,
  * and both validate against the one published schema, which the gateway
  * points every file it writes at. `.claude/settings.local.json` is the same
