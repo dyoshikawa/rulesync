@@ -97,7 +97,7 @@ describe("Qwen Code models mapping", () => {
           ],
           openai: [{ id: "gpt-4o", envKey: "OPENAI_API_KEY" }],
         },
-        providerProtocol: { idealab: "openai", local: "anthropic" },
+        providerProtocol: { acme: "openai", local: "anthropic" },
       },
       logger,
     });
@@ -114,7 +114,7 @@ describe("Qwen Code models mapping", () => {
       ],
       openai: [{ id: "gpt-4o", envKey: "OPENAI_API_KEY" }],
     });
-    expect(providerProtocol).toEqual({ idealab: "openai", local: "openai" });
+    expect(providerProtocol).toEqual({ acme: "openai", local: "openai" });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("removing gone"));
   });
 

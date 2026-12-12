@@ -364,7 +364,7 @@ function toQwenDefaultPatch({
 
   const model: Record<string, unknown> = isPlainObject(existing.model) ? { ...existing.model } : {};
   model.name = resolveDefaultModelId({ defaultValue, providers });
-  // A stale disambiguator left by the model picker would point the name at
+  // A stale `model.baseUrl` left by the model picker would point the name at
   // another provider's endpoint.
   if (baseUrl === undefined) {
     delete model.baseUrl;
