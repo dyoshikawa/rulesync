@@ -155,8 +155,10 @@ type RooPermissionsParams = AiFileParams & {
  * Roo Code has no policy file in its `.roo/` tree: the committable command
  * allow/deny lists are VS Code workspace settings
  * (`roo-cline.allowedCommands` / `roo-cline.deniedCommands` in
- * `.vscode/settings.json`), which `ClineProvider.mergeCommandLists()` unions
- * into the lists the auto-approval decision reads. That file is a
+ * `.vscode/settings.json`), which the Roo lineage's
+ * `ClineProvider.mergeCommandLists()` unions into the lists the auto-approval
+ * decision reads (Zoo Code replaced it after v3.100.0 with the gated,
+ * layer-aware reads in `commandScope.ts`; see `zoocode-permissions.ts`). That file is a
  * general-purpose workspace settings file with many unrelated keys, so reads
  * and writes merge into the existing JSONC (touching only the two managed keys)
  * and the file is never deleted.
@@ -167,7 +169,8 @@ type RooPermissionsParams = AiFileParams & {
  * The two lineages spell the same settings differently — the `roo-cline.*`
  * namespace here is what the archived Roo Code releases read, while the
  * continuation project renamed it to `zoo-code.*` in v3.74.0 — so the subclass
- * overrides nothing but the three name hooks below. Emitting the other
+ * overrides the three name hooks below, plus `reportWrittenCommandLists` for
+ * the fork's workspace-list gate. Emitting the other
  * lineage's keys would write settings the targeted extension never reads, and
  * a project that enables both targets gets all four keys in one file.
  *
@@ -193,6 +196,18 @@ export class RooPermissions extends ToolPermissions {
   protected static getToolLabel(): string {
     return "Roo Code";
   }
+
+  /**
+   * Called once per generate with the command lists about to be written, when
+   * the canonical config states the `bash` category. Roo Code reads the
+   * workspace lists unconditionally, so it has nothing to report; the fork
+   * overrides it to report a gate the lists depend on.
+   */
+  protected static reportWrittenCommandLists(_params: {
+    allowed: string[];
+    denied: string[] | undefined;
+    logger?: Logger | undefined;
+  }): void {}
 
   /**
    * Whether this instance was produced from a canonical config that states the
@@ -288,6 +303,7 @@ export class RooPermissions extends ToolPermissions {
       });
       patch[this.getAllowedCommandsKey()] = allowed;
       patch[this.getDeniedCommandsKey()] = denied;
+      this.reportWrittenCommandLists({ allowed, denied, logger });
     }
 
     return new this({

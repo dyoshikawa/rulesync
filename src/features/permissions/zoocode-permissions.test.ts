@@ -2,8 +2,10 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { RooPermissions } from "./roo-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { ZoocodePermissions } from "./zoocode-permissions.js";
 
@@ -27,11 +29,12 @@ async function writeSettings(testDir: string, settings: Record<string, unknown>)
 }
 
 /**
- * `ZoocodePermissions` extends `RooPermissions` and changes nothing but the two
- * setting keys and the tool label, because the fork changed nothing else. The
- * shared behavior — prefix semantics, empty-list writes, glob warnings, JSONC
- * merging, fail-closed parsing — is covered once in `roo-permissions.test.ts`;
- * what is asserted here is the part that must NOT be inherited: the namespace.
+ * `ZoocodePermissions` extends `RooPermissions` and changes only the two
+ * setting keys, the tool label and the generate-time report of the user-level
+ * gate the fork added for workspace command lists. The shared behavior — prefix
+ * semantics, empty-list writes, glob warnings, JSONC merging, fail-closed
+ * parsing — is covered once in `roo-permissions.test.ts`; what is asserted here
+ * is the part that must NOT be inherited: the namespace and the gate report.
  */
 describe("ZoocodePermissions", () => {
   let testDir: string;
@@ -154,6 +157,74 @@ describe("ZoocodePermissions", () => {
       expect(() => permissions.toRulesyncPermissions()).toThrow(
         /Failed to parse Zoo Code VS Code settings/,
       );
+    });
+  });
+
+  describe("workspace command lists gate warning", () => {
+    const GATE = "zoo-code.workspaceCommandListsEnabled";
+
+    it("warns that a non-empty deny list needs the user-level gate", async () => {
+      const logger = createMockLogger();
+      await ZoocodePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({ bash: { "rm -rf": "deny" } }),
+        logger,
+      });
+
+      const messages = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+      const gateWarnings = messages.filter((message) => message.includes(GATE));
+      expect(gateWarnings).toHaveLength(1);
+      expect(gateWarnings[0]).toContain("1 denied command(s)");
+      expect(gateWarnings[0]).toContain("user-level entries decide");
+    });
+
+    it("warns for a non-empty allow list without a deny note", async () => {
+      const logger = createMockLogger();
+      await ZoocodePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({ bash: { "git ": "allow" } }),
+        logger,
+      });
+
+      const gateWarnings = vi
+        .mocked(logger.warn)
+        .mock.calls.map(([message]) => String(message))
+        .filter((message) => message.includes(GATE));
+      expect(gateWarnings).toHaveLength(1);
+      expect(gateWarnings[0]).not.toContain("denied command(s)");
+    });
+
+    it("does not warn when both written lists are empty", async () => {
+      const logger = createMockLogger();
+      await ZoocodePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({ bash: { "npm ": "ask" } }),
+        logger,
+      });
+
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining(GATE));
+    });
+
+    it("does not warn when the bash category is not stated", async () => {
+      const logger = createMockLogger();
+      await ZoocodePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({ read: { "*": "allow" } }),
+        logger,
+      });
+
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining(GATE));
+    });
+
+    it("is not inherited by the roo target, whose lineage reads the lists unconditionally", async () => {
+      const logger = createMockLogger();
+      await RooPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: createRulesyncPermissions({ bash: { "rm -rf": "deny" } }),
+        logger,
+      });
+
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining(GATE));
     });
   });
 
