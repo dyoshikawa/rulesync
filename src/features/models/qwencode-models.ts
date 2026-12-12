@@ -123,6 +123,8 @@ type QwenBucketRoute = {
   protocol: QwenProviderRoute["protocol"];
   mapping: string | undefined;
   wireApi: string | undefined;
+  /** The only `wireApi` an existing model may keep, when the ID implies one. */
+  impliedWireApi?: string;
   selectedType: string;
 };
 
@@ -140,6 +142,7 @@ function toQwenBucketRoute({
       protocol: route.protocol,
       mapping: undefined,
       wireApi: undefined,
+      impliedWireApi: "responses",
       selectedType: "openai-responses",
     };
   }
@@ -154,7 +157,8 @@ function toQwenBucketRoute({
 /**
  * The `wireApi` a generated model states. `@ai-sdk/openai` decides it
  * (`responses`); otherwise an OpenAI-compatible model keeps the one it already
- * has, because `.rulesync/models.jsonc` has no per-model slot for it. A
+ * has, because `.rulesync/models.jsonc` has no per-model slot for it, unless
+ * it contradicts the API a legacy `openai-responses` ID implies. A
  * non-OpenAI protocol rejects `wireApi`, so it is removed there. Changing or
  * removing an existing value is reported.
  */
@@ -171,7 +175,10 @@ function toQwenWireApi({
   existing: unknown;
   logger?: Logger;
 }): unknown {
-  const wireApi = route.wireApi ?? (route.protocol === "openai" ? existing : undefined);
+  const keepsExisting =
+    route.protocol === "openai" &&
+    (route.impliedWireApi === undefined || existing === route.impliedWireApi);
+  const wireApi = route.wireApi ?? (keepsExisting ? existing : undefined);
   if (existing !== undefined && existing !== wireApi) {
     logger?.warn(
       `Qwen Code models: ${wireApi === undefined ? "removing" : "replacing"} the \`wireApi\` ${JSON.stringify(existing)} of model "${modelId}" of provider "${providerId}"${wireApi === undefined ? "" : ` with ${JSON.stringify(wireApi)}`}, which changes the API the model is called with.`,
@@ -435,7 +442,11 @@ function toQwenDefaultPatch({
   const declared = Object.hasOwn(providers, defaultValue.provider);
   let selectedType: string;
   let baseUrl: string | undefined;
-  if (declared) {
+  // Qwen Code's own sign-ins are never written as providers, but still name a
+  // default even when the source declares one of them.
+  if (isQwenAccountAuthType(defaultValue.provider)) {
+    selectedType = defaultValue.provider;
+  } else if (declared) {
     const route = written.get(defaultValue.provider);
     if (route === undefined) {
       logger?.warn(
@@ -445,10 +456,7 @@ function toQwenDefaultPatch({
     }
     selectedType = route.selectedType;
     baseUrl = nonEmptyString(providers[defaultValue.provider]?.api);
-  } else if (
-    isQwenProtocol(defaultValue.provider) ||
-    isQwenAccountAuthType(defaultValue.provider)
-  ) {
+  } else if (isQwenProtocol(defaultValue.provider)) {
     selectedType = defaultValue.provider;
   } else {
     logger?.warn(
@@ -474,7 +482,7 @@ function toQwenDefaultPatch({
   security.auth = auth;
   if (typeof auth.enforcedType === "string" && auth.enforcedType !== selectedType) {
     logger?.warn(
-      `Qwen Code models: \`security.auth.enforcedType\` is "${auth.enforcedType}", so Qwen Code will not accept the default's auth type "${selectedType}".`,
+      `Qwen Code models: \`security.auth.enforcedType\` is "${auth.enforcedType}", which differs from the default's auth type "${selectedType}", so Qwen Code will ask to re-authenticate.`,
     );
   }
   return { model, security };

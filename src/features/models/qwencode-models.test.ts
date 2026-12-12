@@ -361,6 +361,34 @@ describe("Qwen Code models mapping", () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it("removes a wireApi that contradicts a legacy openai-responses provider", () => {
+    const logger = createMockLogger();
+    const { modelProviders } = toQwenModelProviders({
+      providers: {
+        "openai-responses": {
+          npm: "@ai-sdk/openai",
+          models: { a: { id: "a" }, b: { id: "b" } },
+        },
+      },
+      existing: {
+        modelProviders: {
+          "openai-responses": [
+            { id: "a", wireApi: "chat-completions" },
+            { id: "b", wireApi: "responses" },
+          ],
+        },
+      },
+      logger,
+    });
+    expect(modelProviders["openai-responses"]).toEqual([
+      { id: "a" },
+      { id: "b", wireApi: "responses" },
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('removing the `wireApi` "chat-completions" of model "a"'),
+    );
+  });
+
   it("warns when an imported OpenAI provider mixes Chat Completions and Responses models", async () => {
     const logger = createMockLogger();
     await writeFileContent(
@@ -388,6 +416,8 @@ describe("Qwen Code models mapping", () => {
     });
     const parsed = JSON.parse(generated.getFileContent());
     expect(parsed.modelProviders).toBeUndefined();
+    expect(parsed.model).toEqual({ name: "qwen3.8-max" });
+    expect(parsed.security).toEqual({ auth: { selectedType: "qwen-subscription" } });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"qwen-subscription"'));
   });
 
