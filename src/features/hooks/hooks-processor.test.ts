@@ -2374,6 +2374,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: QWENCODE_HOOK_EVENTS,
         supportedHookTypes: ["command", "prompt", "http", "function"],
         supportsMatcher: true,
+        supportsPerHookIf: true,
       },
     ],
     [
