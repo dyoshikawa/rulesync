@@ -1965,13 +1965,12 @@ Broken YAML`,
     });
 
     it.skipIf(process.platform === "win32")(
-      "should report a nested skills directory the scan cannot name",
+      "should report a nested skills directory whose name holds a backslash",
       async () => {
-        // The nested scan is a recursive glob, and globby reads a backslash as
-        // a path separator: the directory below `back\\slash` comes back as
-        // `back/slash/...`, which nothing on disk answers to. The import cannot
-        // recover the root from that, but it says so rather than dropping the
-        // skills in it without a word.
+        // globby 17 reports `back\\slash` under its own name, but Rulesync reads a
+        // backslash as a path separator when it derives the skill's `paths`, which
+        // would scope it to `back/slash`. The import refuses the root, and says
+        // so rather than dropping the skills in it without a word.
         const logger = createMockLogger();
         const nestedDir = join(testDir, "back\\slash", ".claude", "skills", "deploy");
         await writeFileContent(
@@ -1989,18 +1988,18 @@ Broken YAML`,
           "deploy",
         );
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining("could not be read under the path the scan reports"),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory whose reported path leaves the project",
+      "should not leave the project through a directory name that spells a way out",
       async () => {
-        // The same rewrite can also land somewhere real: a directory named
-        // `x\\..\\..\\outside` is reported at `x/../../outside`, which resolves
-        // through a real sibling `x/` and out of the project entirely.
-        // Following it would import somebody else's skills.
+        // A directory named `x\\..\\..\\outside` reads as `x/../../outside` once
+        // its backslashes are taken as separators, which climbs through a real
+        // sibling `x/` and out of the project. Following that spelling would
+        // import somebody else's skills; the name is refused instead.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "x"));
@@ -2019,22 +2018,21 @@ Broken YAML`,
           toolTarget: "claudecode",
         }).loadToolDirs();
 
-        expect(toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName())).not.toContain(
-          "leaked",
-        );
+        const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
+        expect(dirNames).not.toContain("leaked");
+        expect(dirNames).not.toContain("nested-skill");
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining("it resolves outside the project"),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should still import a directory the scan reports under a rewritten spelling",
+      "should still import a sibling whose name a backslash name spells",
       async () => {
-        // `x\\..\\y` is reported at `x/../y`, which resolves to the real `y`
-        // inside the project -- and the scan reports `y` under that spelling
-        // *instead of* its own, so refusing the path would lose `y`'s own
-        // skills. What is unreachable either way is `x\\..\\y` itself.
+        // `x\\..\\y` reads as `x/../y`, which folds onto the real `y`. The
+        // backslash name is refused, and `y` is still imported under its own
+        // name, once.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "x"));
@@ -2054,19 +2052,21 @@ Broken YAML`,
         }).loadToolDirs();
 
         const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
-        expect(dirNames).toContain("sibling");
+        expect(dirNames.filter((name) => name === "sibling")).toHaveLength(1);
         expect(dirNames).not.toContain("shadowed");
-        expect(logger.warn).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
+        );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should still import a directory the rewritten spelling reaches through no real name",
+      "should still import a sibling a backslash name spells through no real name",
       async () => {
-        // The same substitution, with nothing named `x` on disk: `x/../y` then
-        // answers to nothing, so asking whether the path is there would refuse
-        // it -- and `y`, which the scan reports under no other spelling, would
-        // go with it. Folding the `..` away first is what keeps `y`.
+        // The same layout with nothing named `x` on disk: `y` is still reported
+        // under its own name and imported, and only the backslash name is
+        // refused.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await writeFileContent(
@@ -2084,18 +2084,20 @@ Broken YAML`,
           toolTarget: "claudecode",
         }).loadToolDirs();
 
-        expect(toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName())).toContain("sibling");
-        expect(logger.warn).not.toHaveBeenCalled();
+        const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
+        expect(dirNames).toContain("sibling");
+        expect(dirNames).not.toContain("shadowed");
+        expect(logger.warn).toHaveBeenCalledTimes(1);
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory the scan reports at a link out of the project",
+      "should not reach a link out of the project through a backslash name",
       async () => {
-        // The rewrite needs no `..` to move the path. A directory named `a\\b` is
-        // reported at `a/b`, every segment of which is a name a directory can
-        // have, and `a/b` here is a symbolic link out of the project. The scan
-        // sets `followSymbolicLinks: false`, so it never meant to reach it.
+        // A directory named `a\\b` reads as `a/b`, and `a/b` here is a symbolic
+        // link out of the project. The scan sets `followSymbolicLinks: false`, so
+        // it never reports the link, and the backslash name is refused rather
+        // than read under the spelling that leads through it.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "a"));
@@ -2116,22 +2118,22 @@ Broken YAML`,
           toolTarget: "claudecode",
         }).loadToolDirs();
 
-        expect(toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName())).not.toContain(
-          "private-skill",
-        );
+        const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
+        expect(dirNames).not.toContain("private-skill");
+        expect(dirNames).not.toContain("decoy");
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining("it resolves outside the project"),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory the scan reports inside an excluded tree",
+      "should not reach an excluded tree through a backslash name",
       async () => {
         // The exclusions are glob `ignore` patterns, matched against the path the
-        // scan reports. `x\\..\\node_modules` is reported at `x/../node_modules`,
-        // which matches none of them and then resolves to the dependency tree
-        // they name -- somebody else's project.
+        // scan reports. `x\\..\\node_modules` matches none of them, yet reads as
+        // `x/../node_modules` -- the dependency tree they name. The name is
+        // refused, and the excluded trees stay out of the import.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "x"));
@@ -2163,23 +2165,19 @@ Broken YAML`,
         const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
         expect(dirNames).not.toContain("dep-skill");
         expect(dirNames).not.toContain("built-skill");
+        expect(logger.warn).toHaveBeenCalledTimes(2);
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining(
-            'it resolves inside "node_modules", which the nested scan excludes',
-          ),
-        );
-        expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining('it resolves inside "dist", which the nested scan excludes'),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory that reaches an excluded tree through a link",
+      "should not reach an excluded tree through a link a backslash name spells",
       async () => {
-        // No `..` is needed to reach the dependency tree: `a\\b` is reported at
-        // `a/b`, and `a/b` here is a link into `node_modules`. Folding the path
-        // is not enough -- the exclusion has to be judged on what it resolves to.
+        // No `..` is needed to reach the dependency tree: `a\\b` reads as `a/b`,
+        // and `a/b` here is a link into `node_modules`, which the scan does not
+        // follow.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "a"));
@@ -2203,9 +2201,7 @@ Broken YAML`,
           "dep-skill",
         );
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining(
-            'it resolves inside "node_modules", which the nested scan excludes',
-          ),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
@@ -2315,13 +2311,11 @@ Broken YAML`,
     );
 
     it.skipIf(process.platform === "win32")(
-      "should record a nested root reached through a link under the spelling the scan reports",
+      "should not record a nested root through a link or a backslash name",
       async () => {
-        // `a\\b` is reported at `a/b`, which here is a link to a directory whose
-        // own name the scan cannot report either. The root is judged by where it
-        // resolves, but recorded -- and its `paths` derived -- under the spelling
-        // that is read: the location the skill was found at is the one it is
-        // scoped to, not the one it resolves to.
+        // `a\\b` reads as `a/b`, which here is a link to `real\\c`. The scan
+        // follows no link, and both backslash names are refused, so no nested
+        // root is recorded and neither skill is imported.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await writeFileContent(
@@ -2342,27 +2336,21 @@ Broken YAML`,
           toolTarget: "claudecode",
         }).loadToolDirs();
 
-        expect(roots.map((root) => root.relativeDirPath)).toEqual([
-          join("a", "b", ".claude", "skills"),
-        ]);
-        const linked = toolDirs.find((dir) => (dir as ClaudecodeSkill).getDirName() === "linked");
-        expect((linked as ClaudecodeSkill).toRulesyncSkill().getFrontmatter().claudecode).toEqual({
-          paths: ["a/b/**"],
-        });
-        // The directory's own spelling is still reported, and still refused.
+        expect(roots).toEqual([]);
+        const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
+        expect(dirNames).not.toContain("linked");
+        expect(dirNames).not.toContain("decoy");
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining("could not be read under the path the scan reports"),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory that resolves to no skills directory at all",
+      "should not reach a linked skills directory through a backslash name",
       async () => {
-        // `a\\b` is reported at `a/b`, and `a/b/.claude/skills` here is a link
-        // into the dependency tree. What it resolves to no longer ends with the
-        // `.claude/skills` tail, so the segments above that tail -- the ones the
-        // exclusion rules judge -- are not the ones a fixed-length strip takes.
+        // `a\\b` reads as `a/b`, and `a/b/.claude/skills` here is a link into the
+        // dependency tree that the scan does not follow.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await writeFileContent(
@@ -2389,19 +2377,17 @@ Broken YAML`,
           "evil-skill",
         );
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining(
-            'it resolves to "node_modules/skills", which is not a .claude/skills directory',
-          ),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory that resolves onto the project root",
+      "should not reach a skills link onto the project root through a backslash name",
       async () => {
-        // The shallowest shape of the same link: the project root's own relative
-        // path is empty, so it escapes nothing, and reading it as a skills tree
-        // would hand every directory in the project to the importer as a skill.
+        // The shallowest shape of the same link: read as a skills tree, the
+        // project root would hand every directory in it to the importer as a
+        // skill.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await writeFileContent(join(outputRoot, "some-dir", "notes.md"), "Not a skill at all");
@@ -2422,9 +2408,7 @@ Broken YAML`,
           "some-dir",
         );
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining(
-            "it resolves to the project root, which is not a .claude/skills directory",
-          ),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );

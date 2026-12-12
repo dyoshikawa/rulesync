@@ -67,16 +67,15 @@ const CLAUDECODE_SKILLS_DIR_POSIX_PATH = CLAUDECODE_SKILLS_DIR_SEGMENTS.join("/"
  * than the `.claude` being matched -- and the two have to be kept in step.
  *
  * Saying them twice is what a second pass costs. globby matches its patterns
- * against the path it reports, before the `..` a rewritten directory name
- * carries is folded away and before a link in the path is resolved. A root
- * reported at `x/../node_modules/.claude/skills` matches none of the patterns
- * and then leads to the dependency tree they name, so the decision has to be
- * taken again on the path that is really read.
+ * against the path it reports, before a `..` in it is folded away and before a
+ * link in the path is resolved. A root reported at
+ * `x/../node_modules/.claude/skills` would match none of the patterns and then
+ * lead to the dependency tree they name, so the decision is taken again on the
+ * path that is really read.
  *
  * The segments passed are the ones above the `.claude/skills` tail, taken from
- * the resolved path: a directory name may hold a backslash -- the whole reason a
- * path can arrive here misspelled -- so the split that produced them has to be on
- * `/`, the one separator no name can contain. The tail itself is the part the
+ * the resolved path, so the split that produced them is on `/`, the one
+ * separator no name can contain. The tail itself is the part the
  * glob matched and is not judged; `.claude` is hidden by definition and every
  * root the scan reports ends with it.
  */
@@ -95,45 +94,46 @@ function excludedNestedScanSegment(segments: string[]): string | undefined {
  * project, which the caller uses to tell two spellings of one root apart.
  *
  * A recursive glob cannot be swapped for a walk the way a flat one can, so the
- * path it hands back is checked instead. globby reads a backslash as a path
- * separator and rewrites it, so a root below a directory really named
- * `back\\slash` is reported at `back/slash`. Where that leads decides what to
- * do with it, and the spelling alone does not say: `back/slash` usually answers
- * to nothing, but `x\\..\\..\\outside` is reported at `x/../../outside`, which
- * climbs out of the project through the real sibling `x/`, and `a\\b` at `a/b`,
- * which may be a symbolic link out of the project that the scan — it passes
- * `followSymbolicLinks: false` — never meant to reach. Both are refused by
- * resolving the path rather than reading it.
+ * path it hands back is checked instead, by resolving it rather than reading it.
  *
- * What is deliberately not refused is a rewritten path that stays inside the
- * project, such as `x\\..\\y` reported at `x/../y`. It names a real directory
- * `y`, and the scan reports that directory under this spelling *instead of* its
- * own, so refusing it would lose `y`'s skills rather than protect anything. The
- * skills under the directory that was really named are unreachable either way:
- * no path the scan can report leads back to a name holding a backslash.
+ * A directory name holding a backslash is refused first. globby up to 16 read
+ * such a name as a path separator and reported `back\\slash` at `back/slash`;
+ * globby 17 reports the name as it is, but Rulesync itself still reads a
+ * backslash as a separator wherever it turns a path into POSIX form -- the
+ * `paths` glob `deriveNestedSkillPaths` derives would scope `back\\slash`'s
+ * skills to `back/slash`, and `x\\..\\y` to `y`. Refusing the name keeps the
+ * import from scoping skills to a location they were never found at; the skills
+ * under it are reported rather than dropped without a word. Only on platforms
+ * whose separator is `/`: elsewhere a backslash is the separator and no name can
+ * hold one.
  *
- * That last shape is the one case the scan cannot warn about. `a\\b` reported
- * at `a/b`, where `a/b` is itself a real directory, is indistinguishable from
- * the ordinary root `a/b` -- both are spelled the same and both are there -- so
- * the skills under `a\\b` are dropped without a word. Nothing in the path says
- * a second directory was ever involved.
+ * The resolution checks guard what the reported path leads to: out of the
+ * project (through a `..` or a symbolic link the scan, which passes
+ * `followSymbolicLinks: false`, never meant to reach), into a tree the scan
+ * excludes, or onto something that is no `.claude/skills` directory at all.
+ * With globby 17 the scan only reports real, unfollowed names, so none of these
+ * is expected to fire; they stay because the decision to read a directory into
+ * version-controlled `.rulesync/` should not rest on how the scan spells paths.
  */
-async function checkNestedSkillsRoot({
+export async function checkNestedSkillsRoot({
   outputRoot,
   dirPath,
 }: {
   outputRoot: string;
   dirPath: string;
 }): Promise<{ reason: string } | { realRelativeDirPath: string }> {
-  if (!(await directoryExists(dirPath))) {
+  if (sep === "/" && relative(outputRoot, dirPath).includes("\\")) {
     return {
       reason:
-        "it could not be read under the path the scan reports, most often because a " +
-        "directory name above it contains a backslash.",
+        "a directory name in its path contains a backslash, which Rulesync reads as a " +
+        "path separator.",
     };
   }
-  // Resolved once, and every question below asked of that one answer: a `..` the
-  // rewrite left in can climb out through a real sibling, a name that carries no
+  if (!(await directoryExists(dirPath))) {
+    return { reason: "it could not be read under the path the scan reports." };
+  }
+  // Resolved once, and every question below asked of that one answer: a `..` in
+  // the path can climb out through a real sibling, a name that carries no
   // `..` at all can still be a link that leads out, and a link inside an otherwise
   // ordinary name reaches an excluded tree without any `..` either. All three look
   // contained to a lexical test, and resolving separately per question would leave
@@ -511,14 +511,14 @@ export class ClaudecodeSkill extends ToolSkill {
       filePaths: dirPaths,
     }).toSorted();
     const roots: Array<{ outputRoot: string; relativeDirPath: string }> = [];
-    // A rewritten spelling, the directory's own, and a link to it can all name the
-    // same root, so the roots are told apart by where they resolve rather than by
+    // Several spellings of one directory -- its own, and one through a link -- can
+    // name the same root, so the roots are told apart by where they resolve rather than by
     // how they are spelled -- otherwise one root is scanned several times and every
     // skill under it is reported as a duplicate name. The tool's own root is seeded
     // here for the same reason: the glob cannot match it -- it requires a segment
-    // above the tail -- but a name like `x\..` resolves onto it, and scanning it
-    // again as a nested root would report every skill under it as a duplicate name.
-    // It is seeded under both of its spellings:
+    // above the tail -- but a path that resolves onto it, scanned again as a nested
+    // root, would report every skill under it as a duplicate name. It is seeded
+    // under both of its spellings:
     // the literal one, and where it really resolves to when it is itself a link into
     // the project, since a nested root reaching the same place is told apart by
     // that resolved spelling alone. When it cannot be resolved -- because it is
@@ -536,10 +536,8 @@ export class ClaudecodeSkill extends ToolSkill {
     ]);
     for (const dirPath of filteredDirPaths) {
       // Normalized before anything is asked of it, so the path that is checked is
-      // the one that is later read. A `..` the rewrite left in has to be folded
-      // away either way -- `relative` folds it silently when the root is recorded,
-      // and `x/../y` answers to nothing when `x` itself does not exist, though the
-      // `y` it names may be a real root the scan reports under no other spelling.
+      // the one that is later read: `relative` folds a `..` silently when the root
+      // is recorded, so it has to be folded before the checks too.
       const scannedDirPath = resolve(dirPath);
       const check = await checkNestedSkillsRoot({
         outputRoot,
