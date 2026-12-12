@@ -21,6 +21,7 @@ import {
   honorAllToolsRestrictions,
   RESTATED_ABSENT_CATEGORIES,
   restatesAsCategoryRule,
+  urlPatternsOverlap,
   withholdAllowsShadowedByAsks,
 } from "./shadowed-allows.js";
 import {
@@ -43,6 +44,7 @@ type VibeToolConfig = Record<string, unknown> & {
   allowlist?: string[];
   allowlist_extra?: string[];
   denylist?: string[];
+  denied_domains?: string[];
   sensitive_patterns?: string[];
 };
 
@@ -71,26 +73,40 @@ const moduleLogger: Logger = fallbackLogger;
  * create-only since v2.14.0 — so the canonical `edit` and `write` categories
  * must not collapse onto one name.
  *
- * `grep`, `agent`, `webfetch` and `websearch` have no table here: since
- * v3.0.0 every session runs on the Unified Harness, which reads `[tools.*]`
- * only for its Rust builtins (`RUST_BUILTIN_TOOL_SOURCES`). There is no grep
- * tool any more — searching goes through the shell — and subagents are
- * spawned by the built-in `agents.spawn` tool, which the `enable_subagents`
- * switch governs instead of a `[tools.task]` table. `web_fetch` and
- * `web_search` are in Vibe's `RETIRED_TOOL_NAMES`: pages are fetched and the
- * web searched by the `connector_web_search_open_url` /
- * `connector_web_search_web_search` connector tools. See
- * {@link VIBE_RETIRED_TOOL_TABLES}.
+ * `webfetch` and `websearch` map to the native `web_fetch` / `web_search`
+ * tools Vibe v3.2.3 brought back (v3.0.x–v3.2.2 had retired both names in
+ * favour of connector tools). `web_fetch` does not read the generic
+ * `denylist`: its deny surface is `denied_domains`, see
+ * {@link translateVibeWebToolRules}.
+ *
+ * `grep` and `agent` have no table here: since v3.0.0 every session runs on
+ * the Unified Harness. There is no grep tool any more — searching goes
+ * through the shell — and subagents are spawned by the built-in
+ * `agents.spawn` tool, which the `enable_subagents` switch governs instead of
+ * a `[tools.task]` table. See {@link VIBE_RETIRED_TOOL_TABLES}.
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.0.2/vibe/app_server/_unified_permissions.py
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.0.2/vibe/app_server/_ignored_tool_settings.py
- * @see https://github.com/mistralai/mistral-vibe/blob/v3.1.3/vibe/core/config/_setting_keys.py
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/core/config/_setting_keys.py
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/core/tools/builtins/web_fetch.py
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/core/tools/builtins/web_search.py
  */
 const CANONICAL_TO_VIBE_TOOL_NAMES: Record<string, string> = {
   bash: "bash",
   read: "read_file",
   edit: "edit",
   write: "write_file",
+  webfetch: "web_fetch",
+  websearch: "web_search",
 };
+
+/** The canonical category Vibe's native `web_fetch` expresses. */
+const WEBFETCH_PERMISSION_CATEGORY = "webfetch";
+
+/** Vibe's native web fetch tool (v3.2.3+), whose deny surface is `denied_domains`. */
+const VIBE_WEB_FETCH_TOOL = "web_fetch";
+
+/** Vibe's native web search tool (v3.2.3+), which has a base permission only. */
+const VIBE_WEB_SEARCH_TOOL = "web_search";
 
 /**
  * The tables earlier rulesync versions wrote for canonical categories that
@@ -98,9 +114,7 @@ const CANONICAL_TO_VIBE_TOOL_NAMES: Record<string, string> = {
  * effect"), `[tools.task]` for the subagent tool v3.0.0 renamed to
  * `agents.*`, and `[tools.external_directory]` — Vibe has no such tool, and
  * its unused-settings check skips unknown tool names as custom/MCP tools, so
- * that deny was silently inert. `[tools.web_fetch]` / `[tools.web_search]`
- * are inert for the same reason: Vibe 3.x retired both tools, and v3.1.3 warns
- * about a tool filter naming them. A regenerate that configures the category
+ * that deny was silently inert. A regenerate that configures the category
  * removes them — and the matching `disabled_tools` entry — instead of leaving
  * an inert table.
  * Import still reads them (see {@link VIBE_TO_CANONICAL_TOOL_NAMES}), so a
@@ -110,21 +124,6 @@ const VIBE_RETIRED_TOOL_TABLES: Readonly<Record<string, string>> = {
   grep: "grep",
   agent: "task",
   external_directory: "external_directory",
-  webfetch: "web_fetch",
-  websearch: "web_search",
-};
-
-/**
- * The connector tools that replaced Vibe's retired web builtins, by canonical
- * category, so the skip warning can say where to write the rule instead.
- * rulesync does not write them itself: whether their `allowlist` / `denylist`
- * keys carry the old tools' semantics is not documented upstream.
- * @see https://github.com/mistralai/mistral-vibe/blob/v3.1.3/vibe/core/config/_setting_keys.py
- * @see https://github.com/mistralai/mistral-vibe/blob/v3.1.3/vibe/plugins/builtins/vibe/skills/vibe/SKILL.md
- */
-const VIBE_WEB_CONNECTOR_TOOLS: Readonly<Record<string, { retired: string; connector: string }>> = {
-  webfetch: { retired: "web_fetch", connector: "connector_web_search_open_url" },
-  websearch: { retired: "web_search", connector: "connector_web_search_web_search" },
 };
 
 /** The canonical category Vibe's `enable_subagents` switch expresses. */
@@ -412,7 +411,7 @@ export class VibePermissions extends ToolPermissions {
       applyCategoryRules({
         vibeToolNames,
         category,
-        rules,
+        rules: translateVibeWebToolRules({ vibeToolNames, category, rules, global, logger }),
         tools,
         enabledTools,
         disabledTools,
@@ -548,7 +547,7 @@ export class VibePermissions extends ToolPermissions {
         // `read` MCP table both canonicalize to `read`. The patterns are just as
         // binding as the blanket deny and dropping them would lose a restriction
         // the file states outright, which is the broadening direction.
-        for (const pattern of readVibeToolPatterns({ toolConfig, kind: "deny" })) {
+        for (const pattern of readImportedDenyPatterns({ vibeToolName, toolConfig })) {
           denied[pattern] = "deny";
         }
         continue;
@@ -561,7 +560,7 @@ export class VibePermissions extends ToolPermissions {
       for (const pattern of readImportedAllowPatterns({ toolConfig, usage: allowKeyUsage })) {
         rules[pattern] = "allow";
       }
-      for (const pattern of readVibeToolPatterns({ toolConfig, kind: "deny" })) {
+      for (const pattern of readImportedDenyPatterns({ vibeToolName, toolConfig })) {
         rules[pattern] = "deny";
       }
 
@@ -701,9 +700,9 @@ function retireLegacyToolTables({
   if (removed.length > 0) {
     logger?.warn(
       `Removed ${removed.join(", ")} from the Vibe config: Vibe 3.x does not read ` +
-        `[tools.grep], the former 'task' subagent tool, an 'external_directory' tool ` +
-        `(the 'external_directory' category is written to outside_workdir instead) or the ` +
-        `retired 'web_fetch' / 'web_search' tools, so those entries had no effect.`,
+        `[tools.grep], the former 'task' subagent tool or an 'external_directory' tool ` +
+        `(the 'external_directory' category is written to outside_workdir instead), so those ` +
+        `entries had no effect.`,
     );
   }
 }
@@ -733,16 +732,6 @@ function warnOnUnmappedCategory({
       `Vibe has no grep tool (searching goes through the shell, so 'rg' and 'grep' follow ` +
         `[tools.bash]); skipping ${ruleCount} 'grep' rule(s). Author a 'bash' rule such as ` +
         `"grep *" or "rg *" to restrict searching on Vibe.`,
-    );
-    return;
-  }
-  const webTool = lookupOwn({ record: VIBE_WEB_CONNECTOR_TOOLS, key: category });
-  if (webTool !== undefined) {
-    logger?.warn(
-      `Vibe 3.x retired its '${webTool.retired}' tool (web access goes through the ` +
-        `'${webTool.connector}' connector tool); skipping ${ruleCount} '${category}' rule(s) ` +
-        `instead of emitting an inert [tools.${webTool.retired}] table. Author a ` +
-        `'${webTool.connector}' rule (a '*' deny adds it to disabled_tools) to restrict it on Vibe.`,
     );
     return;
   }
@@ -945,6 +934,191 @@ function applyVibeSensitivePatterns({
 }
 
 /**
+ * Rewrite the rules of a category that lands on Vibe's native web tools
+ * (v3.2.3+) into the spellings those tools read, before the generic per-tool
+ * pass writes them. Every other category is returned unchanged.
+ *
+ * - `web_search` has a base permission only (`WebSearchConfig.permission`,
+ *   default `always`), so its pattern rules are skipped with a warning.
+ * - `web_fetch` matches `allowlist` entries against the request's exact origin
+ *   (`_origin_in_allowlist`), and never reads the generic `denylist`: a deny goes
+ *   to `denied_domains` (exact host, `*.sub` or `**.apex-and-sub`), which "always
+ *   wins over allowed_domains and allowlist". An allow that names less than one
+ *   whole origin, or more than one, is skipped (writing its origin would widen it);
+ *   a deny scoped to a port or path is widened to its whole host, the safe
+ *   direction, and both are reported.
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/core/tools/builtins/web_fetch.py
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/core/tools/builtins/web_search.py
+ */
+function translateVibeWebToolRules({
+  vibeToolNames,
+  category,
+  rules,
+  global,
+  logger,
+}: {
+  vibeToolNames: readonly string[];
+  category: string;
+  rules: Record<string, PermissionAction>;
+  global: boolean;
+  logger?: Logger;
+}): Record<string, PermissionAction> {
+  const [primaryToolName] = vibeToolNames;
+  if (primaryToolName === VIBE_WEB_SEARCH_TOOL) {
+    return translateWebSearchRules({ category, rules, logger });
+  }
+  if (primaryToolName === VIBE_WEB_FETCH_TOOL) {
+    return translateWebFetchRules({ category, rules, global, logger });
+  }
+  return rules;
+}
+
+function translateWebSearchRules({
+  category,
+  rules,
+  logger,
+}: {
+  category: string;
+  rules: Record<string, PermissionAction>;
+  logger?: Logger;
+}): Record<string, PermissionAction> {
+  const translated: Record<string, PermissionAction> = Object.create(null);
+  const skipped: string[] = [];
+  for (const [pattern, action] of Object.entries(rules)) {
+    if (pattern === CATCH_ALL_PATTERN) {
+      translated[pattern] = action;
+    } else {
+      skipped.push(pattern);
+    }
+  }
+  if (skipped.length > 0) {
+    logger?.warn(
+      `Vibe's web_search tool has a base permission only, so it cannot restrict single ` +
+        `queries; skipping ${skipped.length} '${category}' pattern rule(s): ` +
+        `${displayVibeEntries(skipped)}. Use a '*' rule to set [tools.web_search] permission.`,
+    );
+  }
+  return translated;
+}
+
+function translateWebFetchRules({
+  category,
+  rules,
+  global,
+  logger,
+}: {
+  category: string;
+  rules: Record<string, PermissionAction>;
+  global: boolean;
+  logger?: Logger;
+}): Record<string, PermissionAction> {
+  const translated: Record<string, PermissionAction> = Object.create(null);
+  const skippedAllows: string[] = [];
+  const skippedDenies: string[] = [];
+  const widenedDenies: string[] = [];
+  for (const [pattern, action] of Object.entries(rules)) {
+    // A catch-all is the base permission, and a pattern-level ask is skipped
+    // (and reported) by the generic pass, as for every other tool.
+    if (pattern === CATCH_ALL_PATTERN || action === "ask") {
+      translated[pattern] = action;
+      continue;
+    }
+    if (action === "allow") {
+      const origin = toVibeWebFetchOrigin(pattern);
+      if (origin === undefined) {
+        skippedAllows.push(pattern);
+      } else {
+        translated[origin] = "allow";
+      }
+      continue;
+    }
+    const domain = toVibeDeniedDomain(pattern);
+    if (domain === undefined) {
+      skippedDenies.push(pattern);
+      continue;
+    }
+    if (domain.widened) {
+      widenedDenies.push(pattern);
+    }
+    translated[domain.pattern] = "deny";
+  }
+
+  if (skippedAllows.length > 0) {
+    logger?.warn(
+      `Vibe's web_fetch allowlist matches exact origins (scheme://host[:port]) only; ` +
+        `skipping ${skippedAllows.length} '${category}' allow rule(s) that do not name one ` +
+        `whole origin: ${displayVibeEntries(skippedAllows)}.`,
+    );
+  }
+  if (skippedDenies.length > 0) {
+    logger?.warn(
+      `Vibe's web_fetch denied_domains accepts an exact host, '*.sub' or '**.apex-and-sub' ` +
+        `only; skipping ${skippedDenies.length} '${category}' deny rule(s) that cannot be ` +
+        `written that way: ${displayVibeEntries(skippedDenies)}. Restrict them in ` +
+        `[tools.web_fetch] by hand.`,
+    );
+  }
+  if (widenedDenies.length > 0) {
+    logger?.warn(
+      `Vibe's web_fetch denied_domains blocks whole hosts, so the '${category}' deny ` +
+        `rule(s) ${displayVibeEntries(widenedDenies)} now block every port and path of ` +
+        `their host.`,
+    );
+  }
+  const grantsAccess = Object.values(translated).includes("allow");
+  if (!global && grantsAccess) {
+    logger?.warn(
+      `Vibe merges a project [tools.web_fetch] over the user config tighten-only: a project ` +
+        `permission applies only when it is stricter, and a project allowlist keeps only ` +
+        `origins the user config already allows. The '${category}' allow rule(s) cannot ` +
+        `widen web_fetch beyond ~/.vibe/config.toml; generate them with --global for that.`,
+    );
+  }
+  return translated;
+}
+
+/**
+ * The origin a canonical `webfetch` allow names, in the `scheme://host[:port]`
+ * form Vibe's `web_fetch` allowlist matches: a URL with no path, or with a
+ * path that covers the whole origin (`/`, `/*`, `/**`). Any other pattern
+ * (a narrower path, a wildcard host, a bare domain) would be widened or
+ * reinterpreted by an origin entry, so it yields `undefined`.
+ */
+function toVibeWebFetchOrigin(pattern: string): string | undefined {
+  const match = /^(https?):\/\/([a-z0-9_.-]+)(:\d+)?(?:\/(?:\*\*?)?)?$/i.exec(pattern.trim());
+  if (!match) {
+    return undefined;
+  }
+  const [, scheme = "", host = "", port = ""] = match;
+  if (!/^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/i.test(host)) {
+    return undefined;
+  }
+  return `${scheme.toLowerCase()}://${host.toLowerCase()}${port}`;
+}
+
+/**
+ * The `denied_domains` entry a canonical `webfetch` deny reduces to: its host,
+ * in Vibe's domain-pattern syntax (exact, `*.sub` or `**.apex-and-sub`), with
+ * any scheme dropped. A port or a path narrower than the whole host is
+ * dropped too — `widened` reports it — because `denied_domains` blocks whole
+ * hosts. A host Vibe's syntax cannot express (`*example.com`, `api.*.com`)
+ * yields `undefined`.
+ */
+function toVibeDeniedDomain(pattern: string): { pattern: string; widened: boolean } | undefined {
+  const withoutScheme = pattern.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  const slash = withoutScheme.indexOf("/");
+  const authority = slash === -1 ? withoutScheme : withoutScheme.slice(0, slash);
+  const path = slash === -1 ? "" : withoutScheme.slice(slash);
+  const portMatch = /:[\d*]+$/.exec(authority);
+  const host = portMatch ? authority.slice(0, portMatch.index) : authority;
+  if (!/^(\*\*?\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?$/i.test(host)) {
+    return undefined;
+  }
+  const widened = portMatch !== null || !["", "/", "/*", "/**"].includes(path);
+  return { pattern: host.toLowerCase(), widened };
+}
+
+/**
  * Translate one canonical category's rules into the tool's `[tools.<name>]`
  * table and the top-level `disabled_tools` filter, mutating `tools` and the
  * filter sets in place.
@@ -1108,7 +1282,15 @@ function applyCategoryRulesToTool({
   const existingTool = readVibeToolConfig({ tools, vibeToolName });
   const nextTool: VibeToolConfig = { ...existingTool };
   const allow = new Set(readVibeToolPatterns({ toolConfig: existingTool, kind: "allow" }));
-  const deny = new Set(readVibeToolPatterns({ toolConfig: existingTool, kind: "deny" }));
+  // Native `web_fetch` never consults `denylist`; its deny surface is
+  // `denied_domains` (see `translateVibeWebToolRules`), so that is the list the
+  // deny patterns merge into, and the inert generic keys are left as authored.
+  const denyKey = vibeToolName === VIBE_WEB_FETCH_TOOL ? "denied_domains" : "denylist";
+  const deny = new Set(
+    denyKey === "denied_domains"
+      ? toStringArray(existingTool.denied_domains)
+      : readVibeToolPatterns({ toolConfig: existingTool, kind: "deny" }),
+  );
   // `allowlist_extra` (Vibe v3.2.0+) adds to the tool's defaults instead of
   // replacing them. In "extend" mode it is the key rulesync writes, so what is
   // already there joins the merge. In "replace" mode it is left as authored (it
@@ -1162,15 +1344,17 @@ function applyCategoryRulesToTool({
   // consulted. Emit the canonical keys and drop any legacy keys carried over
   // from the existing file so a server is never left with both.
   delete nextTool.allow;
-  delete nextTool.deny;
+  if (denyKey === "denylist") {
+    delete nextTool.deny;
+  }
   // An empty list states nothing, so it is dropped rather than carried over from
   // the existing file — otherwise the fan-out mirrors the empty key onto every
   // shell as pure noise.
   writeAllowPatterns({ nextTool, existingTool, allow, extend, vibeToolName, logger });
   if (deny.size > 0) {
-    nextTool.denylist = [...deny].toSorted();
+    nextTool[denyKey] = [...deny].toSorted();
   } else {
-    delete nextTool.denylist;
+    delete nextTool[denyKey];
   }
 
   // A category with no expressible rule (`{}`, or only skipped `ask` patterns)
@@ -1278,7 +1462,13 @@ function retireWithheldAllows({
       ...allToolsRestrictions,
     ].map(([pattern]) => ({ pattern, fromAllToolsCategory: false }));
     const globShadowed = createShadowingRestrictionsTest(restrictions);
-    const shadowed = (pattern: string): boolean => globShadowed(pattern).length > 0;
+    // `webfetch` patterns are URLs or domains, so they are compared as URLs
+    // (`evil.com` covers an on-disk `https://evil.com/x` allowlist entry).
+    const shadowed =
+      category === WEBFETCH_PERMISSION_CATEGORY
+        ? (pattern: string): boolean =>
+            restrictions.some((restriction) => urlPatternsOverlap(restriction.pattern, pattern))
+        : (pattern: string): boolean => globShadowed(pattern).length > 0;
     const retires = (pattern: string): boolean =>
       withheld.has(pattern) ||
       (restrictions.length > 0 && honored[pattern] !== "allow" && shadowed(pattern));
@@ -2599,6 +2789,27 @@ function readVibeToolPatterns({
       ? [toolConfig.allow, toolConfig.allowlist]
       : [toolConfig.deny, toolConfig.denylist];
   return [...new Set([...toStringArray(legacy), ...toStringArray(canonical)])];
+}
+
+/**
+ * A tool table's deny patterns for import. Native `web_fetch` (v3.2.3+) keeps
+ * its denies in `denied_domains`, which come across as `webfetch` denies in
+ * Vibe's domain-pattern syntax; its `allowed_domains` is a restriction on
+ * where the tool may go rather than a grant, so it has no canonical rule and
+ * stays in the file as authored.
+ */
+function readImportedDenyPatterns({
+  vibeToolName,
+  toolConfig,
+}: {
+  vibeToolName: string;
+  toolConfig: VibeToolConfig;
+}): string[] {
+  const patterns = readVibeToolPatterns({ toolConfig, kind: "deny" });
+  if (vibeToolName !== VIBE_WEB_FETCH_TOOL) {
+    return patterns;
+  }
+  return [...new Set([...patterns, ...toStringArray(toolConfig.denied_domains)])];
 }
 
 /**
