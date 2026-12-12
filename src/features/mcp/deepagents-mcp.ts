@@ -188,6 +188,96 @@ function isSlackOauthServer(server: Record<string, unknown>): boolean {
   return host === "slack.com" || host.endsWith(".slack.com");
 }
 
+const MILLISECONDS_PER_SECOND = 1000;
+
+/**
+ * Bounds of dcode's per-server `startupTimeout` (seconds, both inclusive):
+ * `MCP_STARTUP_TIMEOUT_FLOOR` / `MCP_STARTUP_TIMEOUT_CEILING` in
+ * `config_manifest.py`.
+ *
+ * @see https://github.com/langchain-ai/deepagents/blob/main/libs/code/deepagents_code/config_manifest.py
+ */
+const DEEPAGENTS_STARTUP_TIMEOUT_MIN_SECONDS = 1;
+const DEEPAGENTS_STARTUP_TIMEOUT_MAX_SECONDS = 600;
+
+/**
+ * Mirrors `_validate_startup_timeout`: a finite number (booleans excluded)
+ * within `[1, 600]` seconds. dcode drops a server that fails it.
+ */
+function isDeepagentsStartupTimeout(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= DEEPAGENTS_STARTUP_TIMEOUT_MIN_SECONDS &&
+    value <= DEEPAGENTS_STARTUP_TIMEOUT_MAX_SECONDS
+  );
+}
+
+/**
+ * Resolve the per-server `startupTimeout` (seconds) dcode should receive, or
+ * `undefined` when none is usable.
+ *
+ * Since deepagents-code 0.2.17 a server may override how long it gets to
+ * connect and list its tools; that is what canonical `networkTimeout`
+ * (milliseconds, "initialize + list-tools") describes, so it is converted to
+ * seconds. An explicit `startupTimeout` on the server wins. A value dcode would
+ * reject is dropped with a warning instead of being written, because an
+ * invalid `startupTimeout` makes dcode drop the whole server; without the key
+ * the server falls back to the global `[mcp].startup_timeout` default.
+ *
+ * @see https://github.com/langchain-ai/deepagents/pull/8075
+ */
+function toDeepagentsStartupTimeout({
+  name,
+  startupTimeout,
+  networkTimeout,
+  logger,
+}: {
+  name: string;
+  startupTimeout: unknown;
+  networkTimeout: unknown;
+  logger?: Logger;
+}): number | undefined {
+  const range = `${DEEPAGENTS_STARTUP_TIMEOUT_MIN_SECONDS}–${DEEPAGENTS_STARTUP_TIMEOUT_MAX_SECONDS} seconds`;
+  if (startupTimeout !== undefined) {
+    if (isDeepagentsStartupTimeout(startupTimeout)) {
+      return startupTimeout;
+    }
+    logger?.warn(
+      `${TOOL_NAME} MCP: dropping startupTimeout on "${name}"; deepagents requires a number of ` +
+        `seconds within ${range} and skips a server with any other value.`,
+    );
+  }
+  if (networkTimeout === undefined) {
+    return undefined;
+  }
+  const seconds =
+    typeof networkTimeout === "number" ? networkTimeout / MILLISECONDS_PER_SECOND : Number.NaN;
+  if (isDeepagentsStartupTimeout(seconds)) {
+    return seconds;
+  }
+  logger?.warn(
+    `${TOOL_NAME} MCP: dropping networkTimeout on "${name}"; deepagents' startupTimeout accepts ` +
+      `only ${range} (${DEEPAGENTS_STARTUP_TIMEOUT_MIN_SECONDS * MILLISECONDS_PER_SECOND}–` +
+      `${DEEPAGENTS_STARTUP_TIMEOUT_MAX_SECONDS * MILLISECONDS_PER_SECOND} ms), so the server ` +
+      `keeps the global default.`,
+  );
+  return undefined;
+}
+
+/** Write the resolved `startupTimeout` onto `converted`, when there is one. */
+function applyDeepagentsStartupTimeout({
+  converted,
+  ...params
+}: Parameters<typeof toDeepagentsStartupTimeout>[0] & {
+  converted: Record<string, unknown>;
+}): void {
+  const startupTimeout = toDeepagentsStartupTimeout(params);
+  if (startupTimeout !== undefined) {
+    converted.startupTimeout = startupTimeout;
+  }
+}
+
 /**
  * Translate one canonical server into dcode's `.mcp.json` shape, or `null` to
  * skip it.
@@ -238,9 +328,13 @@ function toDeepagentsServer({
     disabled: _disabled,
     httpUrl,
     oauth,
+    networkTimeout,
+    startupTimeout,
     ...rest
   } = server;
   const converted: Record<string, unknown> = { ...rest };
+
+  applyDeepagentsStartupTimeout({ name, startupTimeout, networkTimeout, converted, logger });
 
   if (!applyDeepagentsCommand({ name, server, converted, logger })) {
     return null;
@@ -339,6 +433,16 @@ function toRulesyncServer(server: Record<string, unknown>): Record<string, unkno
 
   if (Array.isArray(allowedTools)) {
     converted.enabledTools = allowedTools;
+  }
+
+  // dcode's `startupTimeout` (seconds) is the canonical `networkTimeout`
+  // (milliseconds). Lifting it back keeps the dcode-only key from leaking into
+  // every other target's output. A value that is not a finite number is left
+  // under its dcode name rather than guessed at.
+  const { startupTimeout } = converted;
+  if (typeof startupTimeout === "number" && Number.isFinite(startupTimeout)) {
+    delete converted.startupTimeout;
+    converted.networkTimeout = startupTimeout * MILLISECONDS_PER_SECOND;
   }
 
   // dcode's `client_id` is the canonical (Claude Code) `clientId`; renaming it

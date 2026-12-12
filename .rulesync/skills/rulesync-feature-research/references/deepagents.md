@@ -44,6 +44,16 @@ permissions override: `[extensions].enabled` and `[extensions].trust`
 class as `[startup].mode`. `[extensions].extra_paths` is deliberately left out —
 it names machine-local paths and only widens what loads.
 
+`mcp` servers carry a per-server **`startupTimeout`** since deepagents-code
+0.2.17 (langchain-ai/deepagents#8075): seconds to connect and list tools,
+validated by `_validate_startup_timeout` in `mcp_tools.py` as a finite
+non-boolean number within `MCP_STARTUP_TIMEOUT_FLOOR` / `_CEILING`
+(`config_manifest.py`, 1–600, inclusive); a failing server is dropped.
+`deepagents-mcp.ts` derives it from canonical `networkTimeout` (ms ÷ 1000), lets
+an explicit `startupTimeout` win, drops out-of-range values with a warning, and
+lifts it back to `networkTimeout` on import. The global `[mcp].startup_timeout`
+/ `[mcp].tool_timeout` in `config.toml` are machine-wide knobs and not authored.
+
 ## Client Anchors
 
 Common adapter paths: `rulesync-source-map.md`.
