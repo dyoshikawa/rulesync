@@ -43,7 +43,8 @@ describe("FxHooks", () => {
     expect(FX_MATCHER_HOOK_EVENTS).toContain("sessionStart");
     expect(FX_MATCHER_HOOK_EVENTS).not.toContain("stop");
     expect(FX_MATCHER_HOOK_EVENTS).not.toContain("beforeSubmitPrompt");
-    expect(FX_HOOK_EVENTS).toHaveLength(22);
+    expect(FX_HOOK_EVENTS).toHaveLength(23);
+    expect(FX_MATCHER_HOOK_EVENTS).not.toContain("stopCancelled");
   });
 
   it("should emit Claude-shaped command hooks with fx event names", async () => {
@@ -60,7 +61,7 @@ describe("FxHooks", () => {
         // fx has no worktree events.
         worktreeCreate: [{ command: "worktree.sh" }],
       },
-      fx: { hooks: { TurnEnd: [{ command: "turn.sh" }] } },
+      fx: { hooks: { Interrupt: [{ command: "interrupt.sh" }] } },
     });
 
     const hooks = await FxHooks.fromRulesyncHooks({
@@ -71,10 +72,10 @@ describe("FxHooks", () => {
     const parsed = JSON.parse(hooks.getFileContent());
 
     expect(Object.keys(parsed.hooks).toSorted()).toEqual([
+      "Interrupt",
       "PreModelRequest",
       "PreToolUse",
       "Stop",
-      "TurnEnd",
       "UserPromptSubmit",
     ]);
     expect(parsed.hooks.PreToolUse).toEqual([
@@ -91,7 +92,7 @@ describe("FxHooks", () => {
       },
     ]);
     expect(parsed.hooks.Stop).toEqual([{ hooks: [{ type: "command", command: "stop.sh" }] }]);
-    expect(parsed.hooks.TurnEnd[0].hooks[0].command).toBe("turn.sh");
+    expect(parsed.hooks.Interrupt[0].hooks[0].command).toBe("interrupt.sh");
   });
 
   it("should keep the keys of an existing hooks file it does not own", async () => {
@@ -147,6 +148,89 @@ describe("FxHooks", () => {
       failClosed: true,
     });
     expect(json.hooks.postModelInvocation?.[0]?.command).toBe("after.sh");
-    expect(json.fx?.hooks?.Interrupt).toHaveLength(1);
+    expect(json.hooks.stopCancelled?.[0]?.command).toBe("interrupt.sh");
+    expect(json.fx).toBeUndefined();
+  });
+
+  it("should round-trip canonical stopCancelled as fx's Interrupt without a matcher", async () => {
+    const rulesyncHooks = buildRulesyncHooks(testDir, {
+      version: 1,
+      hooks: { stopCancelled: [{ matcher: "ignored", command: "cancelled.sh" }] },
+    });
+
+    const hooks = await FxHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: false,
+    });
+    const parsed = JSON.parse(hooks.getFileContent());
+    expect(parsed.hooks).toEqual({
+      Interrupt: [{ hooks: [{ type: "command", command: "cancelled.sh" }] }],
+    });
+
+    const imported = new FxHooks({
+      outputRoot: testDir,
+      relativeDirPath: ".fx",
+      relativeFilePath: "hooks.json",
+      fileContent: hooks.getFileContent(),
+      validate: false,
+    })
+      .toRulesyncHooks()
+      .getJson();
+    expect(imported.hooks.stopCancelled?.[0]?.command).toBe("cancelled.sh");
+  });
+
+  it("should write exec-form commands as authored, since fx runs them without a shell", async () => {
+    const rulesyncHooks = buildRulesyncHooks(testDir, {
+      version: 1,
+      hooks: {
+        preToolUse: [
+          { matcher: "Bash", command: "./guard.sh", args: ["--strict"] },
+          { matcher: "Bash", command: "./shell-guard.sh" },
+        ],
+      },
+    });
+
+    const hooks = await FxHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: false,
+    });
+    const handlers = JSON.parse(hooks.getFileContent()).hooks.PreToolUse.flatMap(
+      (group: { hooks: unknown[] }) => group.hooks,
+    );
+
+    expect(handlers).toEqual([
+      { type: "command", command: "./guard.sh", args: ["--strict"] },
+      { type: "command", command: '"$FX_PROJECT_DIR"/shell-guard.sh' },
+    ]);
+
+    const imported = hooks.toRulesyncHooks().getJson();
+    expect(imported.hooks.preToolUse?.[0]).toMatchObject({
+      command: "./guard.sh",
+      args: ["--strict"],
+    });
+  });
+
+  it("should write the user hooks file owner-only and leave the project file's mode alone", async () => {
+    const rulesyncHooks = buildRulesyncHooks(testDir, {
+      version: 1,
+      hooks: { stop: [{ command: "stop.sh" }] },
+    });
+
+    const global = await FxHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: false,
+      global: true,
+    });
+    const project = await FxHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: false,
+    });
+
+    expect(global.getFileMode()).toBe(0o600);
+    expect(project.getFileMode()).toBeUndefined();
   });
 });

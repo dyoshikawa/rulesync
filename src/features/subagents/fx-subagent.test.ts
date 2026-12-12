@@ -74,12 +74,16 @@ describe("FxSubagent", () => {
     expect(files[1]!.getFileContent()).toBe("Review the diff carefully.\n");
   });
 
-  it("should leave prompt.md out for an empty body", () => {
+  it("should write an empty prompt.md for an empty body, so a stale prompt cannot survive", () => {
     const files = FxSubagent.fromRulesyncSubagents({
       outputRoot: testDir,
       rulesyncSubagents: [makeRulesyncSubagent({ body: "" })],
     });
-    expect(files).toHaveLength(1);
+    expect(files.map((file) => file.getRelativeFilePath())).toEqual([
+      join("reviewer", "profile.json"),
+      join("reviewer", "prompt.md"),
+    ]);
+    expect(files[1]!.getFileContent()).toBe("");
   });
 
   it("should drop permission_mode in project scope and keep it in global scope", () => {

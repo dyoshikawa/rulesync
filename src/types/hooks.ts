@@ -956,6 +956,8 @@ export const CANONICAL_TO_FX_EVENT_NAMES: Record<string, string> = {
   postToolBatch: "PostToolBatch",
   stop: "Stop",
   stopFailure: "StopFailure",
+  // fx's `Interrupt` runs after the user stops a turn, like Codex CLI's.
+  stopCancelled: "Interrupt",
   subagentStart: "SubagentStart",
   subagentStop: "SubagentStop",
   preCompact: "PreCompact",
@@ -971,9 +973,9 @@ export const CANONICAL_TO_FX_EVENT_NAMES: Record<string, string> = {
  *
  * fx reads hooks from `.fx/hooks.json` (project, only in a trusted folder) and
  * `~/.fx/hooks.json` (user) in the Claude-Code shape: PascalCase event names,
- * a `matcher` per group, and `command` hooks with a `timeout` in seconds. Its
- * `Interrupt` and `TurnEnd` events have no canonical counterpart and are
- * written from the `fx.hooks` override block.
+ * a `matcher` per group, and `command` hooks with a `timeout` in seconds. These
+ * cover all 23 of fx's user events (`user_events`); its internal `TurnEnd`
+ * event is rejected in a hooks file, so it is not mapped.
  *
  * @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/event.zig
  * @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/config.zig

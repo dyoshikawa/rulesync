@@ -79,11 +79,14 @@ function profileDirName(rulesyncSubagent: RulesyncSubagent): string {
  *   one), with the `fx:` section merged on top, so `tools`, `mcp_servers`,
  *   `model`, `effort`, `prompt` and `permission_mode` can be set there;
  * - `prompt.md`: the body, which fx appends to its system prompt (or uses in
- *   its place with `prompt: "replace"`). It is left out for an empty body.
+ *   its place with `prompt: "replace"`). It is written even for an empty
+ *   body, so instructions from an earlier generation never linger.
  *
  * Project profiles live in `.fx/agents/<name>/` and user profiles in
  * `~/.fx/agents/<name>/`. fx ignores `permission_mode` in a project profile, so
- * it is dropped there with a warning.
+ * it is dropped there with a warning. Rulesync treats every profile folder in
+ * those directories as its own: `--delete` removes the `profile.json` and
+ * `prompt.md` of any profile it did not generate, hand-written ones included.
  *
  * @see https://fx.sh/docs/configure-fx/agent-profiles.md
  */
@@ -189,8 +192,8 @@ export class FxSubagent extends ToolSubagent {
   }
 
   /**
-   * Emits each profile's `profile.json` plus its `prompt.md` when the body is
-   * not empty. A subagent whose file name is not a valid fx profile name, or
+   * Emits each profile's `profile.json` plus its `prompt.md` (empty for an
+   * empty body). A subagent whose file name is not a valid fx profile name, or
    * is `main` (always fx's own profile), is skipped with a warning.
    */
   static fromRulesyncSubagents({
@@ -232,16 +235,13 @@ export class FxSubagent extends ToolSubagent {
         logger,
       });
       const body = rulesyncSubagent.getBody();
-      if (body.trim() === "") {
-        return [profileFile];
-      }
       return [
         profileFile,
         new FxSubagent({
           outputRoot,
           relativeDirPath: FxSubagent.getSettablePaths({ global }).relativeDirPath,
           relativeFilePath: join(name, FX_AGENT_PROMPT_FILE_NAME),
-          fileContent: body.endsWith("\n") ? body : `${body}\n`,
+          fileContent: body === "" || body.endsWith("\n") ? body : `${body}\n`,
           validate: false,
           global,
         }),

@@ -317,6 +317,13 @@ export type ToolHooksConverterConfig = {
    */
   prefixDotRelativeCommandsOnly?: boolean;
   /**
+   * When true, an exec-form hook (`args` present) keeps its `command` as
+   * written. For a tool that spawns the exec form with no shell and no
+   * variable expansion (fx), where a `${VAR}` placeholder would stay literal
+   * and the hook would fail to start.
+   */
+  leavesExecFormCommandsVerbatim?: boolean;
+  /**
    * When true, prompt/agent hooks emit the canonical `model` field. Only tools
    * that document a per-hook model selector (Claude Code) should opt in —
    * other prompt-capable tools (Factory Droid, Devin) do not document the
@@ -574,6 +581,9 @@ function applyCommandPrefix({
       win32.isAbsolute(unquotedCommand) ||
       unquotedCommand.startsWith("~/"));
   const isExecForm = isExecFormHook({ args: def.args, converterConfig });
+  if (isExecForm && converterConfig.leavesExecFormCommandsVerbatim) {
+    return def.command;
+  }
   const startsWithVariable = unquotedCommand?.startsWith("$") ?? false;
   const shouldPrefix =
     converterConfig.projectDirVar !== "" &&

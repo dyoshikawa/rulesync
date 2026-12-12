@@ -5,9 +5,10 @@ import {
   FX_MATCHER_HOOK_EVENTS,
   FX_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
+import type { Logger } from "../../utils/logger.js";
 import { SettingsJsonHooks, type SettingsJsonHooksSpec } from "./settings-json-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
-import type { ToolHooksSettablePaths } from "./tool-hooks.js";
+import type { ToolHooksFromRulesyncHooksParams, ToolHooksSettablePaths } from "./tool-hooks.js";
 
 const FX_NO_MATCHER_EVENTS: ReadonlySet<string> = new Set(
   FX_HOOK_EVENTS.filter((event) => !FX_MATCHER_HOOK_EVENTS.includes(event)),
@@ -21,7 +22,10 @@ const FX_NO_MATCHER_EVENTS: ReadonlySet<string> = new Set(
  * `http`, `prompt`, `agent` and `mcp_tool` hooks as not supported yet. Of the
  * handler fields fx reads, `timeout` (seconds), `args` (exec form) and
  * `onFailure` round-trip; `async` is not forwarded because fx still waits for
- * such a hook and reports it.
+ * such a hook and reports it. An exec-form command (`args` present) is spawned
+ * as is, with no shell and no variable expansion, from the session's working
+ * directory, so it is written as authored rather than anchored with a
+ * `${FX_PROJECT_DIR}` placeholder fx would never substitute.
  *
  * @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/config.zig
  * @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/match.zig
@@ -33,6 +37,7 @@ const FX_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   toolToCanonicalEventNames: FX_TO_CANONICAL_EVENT_NAMES,
   projectDirVar: "$FX_PROJECT_DIR",
   prefixDotRelativeCommandsOnly: true,
+  leavesExecFormCommandsVerbatim: true,
   noMatcherEvents: FX_NO_MATCHER_EVENTS,
   supportedHookTypes: new Set(["command"]),
   keywordPassthroughFields: [
@@ -63,6 +68,8 @@ const FX_SPEC: SettingsJsonHooksSpec = {
  * a folder trusted with `fx hook trust`. The user file may also hold
  * `workspaces` and `claude_settings`, so generation merges the `hooks` key
  * into either file (see `SHARED_CONFIG_OWNERSHIP`) instead of overwriting it.
+ * fx ignores a user file that the group or others can write, so the user file
+ * is written with mode 0600.
  *
  * fx has no hooks page on fx.sh yet, so this follows the hook loader shipped
  * in the stable v0.0.19 and v0.0.20 releases.
@@ -71,6 +78,9 @@ const FX_SPEC: SettingsJsonHooksSpec = {
  * @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/config.zig
  */
 export class FxHooks extends SettingsJsonHooks {
+  /** Set for the user file, which fx refuses when the group or others can write it. */
+  private ownerOnly = false;
+
   static override getSpec(): SettingsJsonHooksSpec {
     return FX_SPEC;
   }
@@ -79,5 +89,21 @@ export class FxHooks extends SettingsJsonHooks {
     // The same relative path is used for both scopes; the processor supplies
     // the home directory as outputRoot in global mode.
     return { relativeDirPath: FX_DIR, relativeFilePath: FX_HOOKS_FILE_NAME };
+  }
+
+  static override async fromRulesyncHooks(
+    params: ToolHooksFromRulesyncHooksParams & { global?: boolean; logger?: Logger },
+  ): Promise<FxHooks> {
+    const hooks = (await super.fromRulesyncHooks(params)) as FxHooks;
+    hooks.ownerOnly = params.global === true;
+    return hooks;
+  }
+
+  /**
+   * fx refuses a user hooks file that the group or others can write.
+   * @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/hooks_host/loader.zig
+   */
+  override getFileMode(): number | undefined {
+    return this.ownerOnly ? 0o600 : undefined;
   }
 }
