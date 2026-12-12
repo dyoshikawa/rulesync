@@ -450,7 +450,7 @@ export class ChecksProcessor extends FeatureProcessor {
   async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
     const toolChecks = toolFiles.filter((file): file is ToolCheck => file instanceof ToolCheck);
 
-    return toolChecks.flatMap((toolCheck) => toolCheck.toRulesyncChecks());
+    return toolChecks.flatMap((toolCheck) => toolCheck.toRulesyncChecks({ logger: this.logger }));
   }
 
   /**

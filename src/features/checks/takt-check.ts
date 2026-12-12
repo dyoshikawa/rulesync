@@ -30,6 +30,7 @@ import {
   parseMachineCheckDefinition,
   TAKT_MACHINE_CHECK_ENFORCEMENTS,
   TAKT_MACHINE_CHECK_ON_EXHAUSTED,
+  TAKT_MAX_TIMEOUT_MS,
   TaktMachineCheckApplicabilitySchema,
   TaktMachineCheckDefinition,
   type TaktMachineCheckDefinitionData,
@@ -56,7 +57,8 @@ const TaktCommandGateSchema = z.object({
   command: z.string().check(z.minLength(1)),
   name: z.optional(z.string().check(z.minLength(1))),
   cwd: z.optional(z.string().check(z.minLength(1))),
-  timeout_ms: z.optional(z.number().check(z.positive(), z.int())),
+  // Takt caps timeouts at the Node.js timer limit and refuses the file past it.
+  timeout_ms: z.optional(z.number().check(z.positive(), z.int(), z.maximum(TAKT_MAX_TIMEOUT_MS))),
   /**
    * Takt 0.78.0+: run the gate after the work phase and before report
    * generation and rule judgment, so a failure buys the step another work
@@ -479,19 +481,26 @@ function groupMachineChecks({
       pushTo(steps, step, binding);
     }
   }
-  const editOnly =
-    blockEditOnly({
-      entries: entries.map(({ override }) => ({
-        override,
-        unscoped: (override.steps ?? []).length === 0,
-      })),
-      key: "machine_checks_edit_only",
-      noun: { block: "machine-check", entry: "machine check", scopes: "`steps`" },
-      logger,
-    }) ||
-    // A switch the user set for their own shared bindings stays with them.
-    (foreign.editOnly && foreign.shared.length > 0);
-  return { topLevel, steps, editOnly };
+  const ownEditOnly = blockEditOnly({
+    entries: entries.map(({ override }) => ({
+      override,
+      unscoped: (override.steps ?? []).length === 0,
+    })),
+    key: "machine_checks_edit_only",
+    noun: { block: "machine-check", entry: "machine check", scopes: "`steps`" },
+    logger,
+  });
+  // A switch the user set for their own shared bindings stays with them —
+  // and, being block-level, reaches rulesync's unscoped machine checks too.
+  const inheritedEditOnly = !ownEditOnly && foreign.editOnly && foreign.shared.length > 0;
+  if (inheritedEditOnly && entries.some(({ override }) => (override.steps ?? []).length === 0)) {
+    logger?.warn(
+      `Takt checks: config.yaml sets \`machine_checks_edit_only: true\` for its own machine-check ` +
+        `bindings, and it is kept. Being a property of the whole block, it also makes rulesync's ` +
+        `machine checks without a \`steps\` scope run only on steps that may edit files.`,
+    );
+  }
+  return { topLevel, steps, editOnly: ownEditOnly || inheritedEditOnly };
 }
 
 /** A name-sorted object of `{ [name]: block }` from per-name lists. */
@@ -622,11 +631,29 @@ const TaktMachineCheckBindingOverridesSchema = z.object({
   on_exhausted: z.optional(z.enum(TAKT_MACHINE_CHECK_ON_EXHAUSTED)),
 });
 
+type TaktMachineCheckBindingOverrides = z.infer<typeof TaktMachineCheckBindingOverridesSchema>;
+
+const BINDING_OVERRIDE_KEYS = ["enforcement", "max_attempts", "on_exhausted"] as const;
+
+function haveSameBindingOverrides(
+  a: TaktMachineCheckBindingOverrides,
+  b: TaktMachineCheckBindingOverrides,
+): boolean {
+  return BINDING_OVERRIDE_KEYS.every((key) => a[key] === b[key]);
+}
+
+function describeBindingOverrides(overrides: TaktMachineCheckBindingOverrides): string {
+  const stated = BINDING_OVERRIDE_KEYS.filter((key) => overrides[key] !== undefined).map(
+    (key) => `${key}: ${String(overrides[key])}`,
+  );
+  return stated.length > 0 ? stated.join(", ") : "the definition's defaults";
+}
+
 /** Where an owned machine check is bound in `workflow_overrides`. */
 type MachineCheckPlacement = {
   shared: boolean;
   steps: string[];
-  bindingOverrides: z.infer<typeof TaktMachineCheckBindingOverridesSchema>;
+  bindingOverrides: TaktMachineCheckBindingOverrides;
 };
 
 /**
@@ -973,7 +1000,7 @@ export class TaktCheck extends SingleFileToolCheck {
     return first;
   }
 
-  override toRulesyncChecks(): RulesyncCheck[] {
+  override toRulesyncChecks({ logger }: { logger?: Logger } = {}): RulesyncCheck[] {
     const config = parseSharedConfig({
       format: "yaml",
       fileContent: this.getFileContent(),
@@ -1016,7 +1043,7 @@ export class TaktCheck extends SingleFileToolCheck {
       }
     }
 
-    return [...checks, ...this.machineChecksToRulesyncChecks({ overrides, checks })];
+    return [...checks, ...this.machineChecksToRulesyncChecks({ overrides, checks, logger })];
   }
 
   /**
@@ -1027,9 +1054,11 @@ export class TaktCheck extends SingleFileToolCheck {
   private machineChecksToRulesyncChecks({
     overrides,
     checks,
+    logger,
   }: {
     overrides: Record<string, unknown>;
     checks: RulesyncCheck[];
+    logger?: Logger;
   }): RulesyncCheck[] {
     const placements = new Map<string, MachineCheckPlacement>();
     const place = (bindings: unknown, step?: string): void => {
@@ -1048,7 +1077,22 @@ export class TaktCheck extends SingleFileToolCheck {
         if (!bindingOverrides.success) {
           continue;
         }
-        const placement = placements.get(id) ?? {
+        const existing = placements.get(id);
+        if (
+          existing &&
+          !haveSameBindingOverrides(existing.bindingOverrides, bindingOverrides.data)
+        ) {
+          // One check carries one set of retry settings, so the first binding
+          // (shared before steps, steps in file order) decides.
+          logger?.warn(
+            `Takt checks: the machine check "${id}" is bound more than once with different ` +
+              `\`enforcement\` / \`max_attempts\` / \`on_exhausted\` values. The import keeps the ` +
+              `first binding's (${describeBindingOverrides(existing.bindingOverrides)}) and drops ` +
+              `${step === undefined ? "the shared one's" : `step "${step}"'s`} ` +
+              `(${describeBindingOverrides(bindingOverrides.data)}).`,
+          );
+        }
+        const placement = existing ?? {
           shared: false,
           steps: [],
           bindingOverrides: bindingOverrides.data,

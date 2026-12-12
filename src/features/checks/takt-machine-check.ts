@@ -23,16 +23,101 @@ export type TaktMachineCheckEnforcement = (typeof TAKT_MACHINE_CHECK_ENFORCEMENT
 export const TAKT_MACHINE_CHECK_ON_EXHAUSTED = ["abort", "continue"] as const;
 
 /**
- * Takt rejects absolute paths (UNC and drive-relative ones included) and `..`
- * segments in applicability globs, and refuses the whole definition when one
- * appears — so the check runs here, at generate time, instead of at Takt's load.
+ * The largest `timeout_ms` Takt accepts: Node.js timers overflow past it.
+ * @see https://github.com/nrslib/takt/blob/main/src/core/workflow/machine-checks/definition-schema.ts
  */
-function isRepositoryRelativeGlob(pattern: string): boolean {
+export const TAKT_MAX_TIMEOUT_MS = 2_147_483_647;
+
+/** Past this many alternatives a pattern is not expanded further. */
+const MAX_BRACE_ALTERNATIVES = 1024;
+
+/**
+ * The index of the `}` closing the `{` at `open`, when the group holds a
+ * top-level comma (a `{a,b}` alternation rather than a literal or a `{1..3}`
+ * range); otherwise `undefined`.
+ */
+function alternationEndOf(pattern: string, open: number): number | undefined {
+  let depth = 0;
+  let hasComma = false;
+  for (let index = open; index < pattern.length; index += 1) {
+    const char = pattern[index];
+    if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return hasComma ? index : undefined;
+    } else if (char === "," && depth === 1) hasComma = true;
+  }
+  return undefined;
+}
+
+/** Split a group body at its top-level commas. */
+function splitTopLevel(body: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index];
+    if (char === "{") depth += 1;
+    else if (char === "}") depth -= 1;
+    else if (char === "," && depth === 0) {
+      parts.push(body.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  return parts;
+}
+
+/**
+ * Expand `{a,b}` alternations, nested ones included, the way a glob matcher
+ * does before matching. Only alternations matter here: they are what can hide
+ * a `..` segment (`{src,..}/x.ts`). The output is capped, and a pattern past
+ * the cap is returned with its remaining braces unexpanded.
+ */
+export function expandBraceAlternatives(pattern: string): string[] {
+  const results: string[] = [];
+  const pending = [pattern];
+  while (pending.length > 0) {
+    const current = pending.pop() ?? "";
+    let open = current.indexOf("{");
+    let close: number | undefined;
+    while (open !== -1 && (close = alternationEndOf(current, open)) === undefined) {
+      open = current.indexOf("{", open + 1);
+    }
+    if (
+      open === -1 ||
+      close === undefined ||
+      results.length + pending.length >= MAX_BRACE_ALTERNATIVES
+    ) {
+      results.push(current);
+      continue;
+    }
+    const prefix = current.slice(0, open);
+    const suffix = current.slice(close + 1);
+    for (const alternative of splitTopLevel(current.slice(open + 1, close))) {
+      pending.push(`${prefix}${alternative}${suffix}`);
+    }
+  }
+  return results;
+}
+
+function isRepositoryRelativeAlternative(pattern: string): boolean {
+  return (
+    !pattern.startsWith("/") && !/^[A-Za-z]:/.test(pattern) && !pattern.split("/").includes("..")
+  );
+}
+
+/**
+ * Takt rejects absolute paths (UNC and drive-relative ones included) and `..`
+ * segments in applicability globs, checking every brace-expanded alternative
+ * too, and refuses the whole definition when one appears — so the check runs
+ * here, at generate time, instead of at Takt's load.
+ */
+export function isRepositoryRelativeGlob(pattern: string): boolean {
   const normalized = pattern.replaceAll("\\", "/");
   return (
-    !normalized.startsWith("/") &&
-    !/^[A-Za-z]:/.test(normalized) &&
-    !normalized.split("/").includes("..")
+    isRepositoryRelativeAlternative(normalized) &&
+    expandBraceAlternatives(normalized).every(isRepositoryRelativeAlternative)
   );
 }
 
@@ -92,7 +177,7 @@ const TaktMachineCheckDefinitionSchema = z.object({
     type: z.literal("command"),
     command: z.string().check(z.trim(), z.minLength(1)),
     cwd: z.optional(z.string().check(z.trim(), z.minLength(1))),
-    timeout_ms: z.optional(z.number().check(z.int(), z.positive())),
+    timeout_ms: z.optional(z.number().check(z.int(), z.positive(), z.maximum(TAKT_MAX_TIMEOUT_MS))),
   }),
   applicability: TaktMachineCheckApplicabilitySchema,
   defaults: z.object({

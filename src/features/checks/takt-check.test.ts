@@ -862,6 +862,116 @@ describe("TaktCheck", () => {
       ).rejects.toThrow("repository-relative");
     });
 
+    it.each(["{src,..}/x.ts", "src/{a,../b}/*.ts", "{a,{b,..}}/x", "{src,/abs}/x"])(
+      "rejects %s, whose brace alternatives Takt would refuse",
+      async (glob) => {
+        await expect(
+          generateAll([
+            rulesyncCheck({
+              name: "lint",
+              frontmatter: {
+                takt: {
+                  machine_check: true,
+                  command: "lint",
+                  applicability: { changed_files: { any: [glob] } },
+                },
+              },
+            }),
+          ]),
+        ).rejects.toThrow("repository-relative");
+      },
+    );
+
+    it("accepts brace alternatives and ranges that stay inside the repository", async () => {
+      const { definitions } = await generateAll([
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: {
+            takt: {
+              machine_check: true,
+              command: "lint",
+              applicability: { changed_files: { any: ["{src,lib}/**/*.{ts,tsx}", "v{1..3}/x"] } },
+            },
+          },
+        }),
+      ]);
+      expect(definitions["checks/rulesync/lint.yaml"]).toMatchObject({
+        applicability: { changed_files: { any: ["{src,lib}/**/*.{ts,tsx}", "v{1..3}/x"] } },
+      });
+    });
+
+    it("rejects a timeout_ms past Takt's Node.js timer limit", async () => {
+      await expect(
+        generateAll([
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: {
+              takt: { machine_check: true, command: "lint", timeout_ms: 2_147_483_648 },
+            },
+          }),
+        ]),
+      ).rejects.toThrow("Invalid `takt` block");
+      await expect(
+        generateAll([
+          rulesyncCheck({
+            name: "gate",
+            frontmatter: { takt: { command: "x", timeout_ms: 2_147_483_648 } },
+          }),
+        ]),
+      ).rejects.toThrow("Invalid `takt` block");
+    });
+
+    it("warns when the user's kept machine_checks_edit_only also narrows rulesync's unscoped checks", async () => {
+      await ensureDir(join(testDir, ".takt"));
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "workflow_overrides:",
+          "  machine_checks:",
+          "    - uses: project/lint",
+          "  machine_checks_edit_only: true",
+          "",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      const { config } = await generateAll(
+        [
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: { takt: { machine_check: true, command: "lint" } },
+          }),
+        ],
+        { logger },
+      );
+
+      expect(workflowOverridesOf(config).machine_checks_edit_only).toBe(true);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("sets `machine_checks_edit_only: true` for its own"),
+      );
+    });
+
+    it("stays quiet about the kept machine_checks_edit_only when rulesync's checks are all step-scoped", async () => {
+      await ensureDir(join(testDir, ".takt"));
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        "workflow_overrides:\n  machine_checks:\n    - uses: project/lint\n  machine_checks_edit_only: true\n",
+      );
+      const logger = createMockLogger();
+
+      await generateAll(
+        [
+          rulesyncCheck({
+            name: "lint",
+            frontmatter: { takt: { machine_check: true, command: "lint", steps: ["implement"] } },
+          }),
+        ],
+        { logger },
+      );
+
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("carries over bindings to definitions outside rulesync's namespace", async () => {
       await ensureDir(join(testDir, ".takt"));
       await writeFileContent(
@@ -972,6 +1082,44 @@ describe("TaktCheck", () => {
       const second = await generateAll(imported);
       expect(second.definitions).toEqual(first.definitions);
       expect(workflowOverridesOf(second.config)).toEqual(workflowOverridesOf(first.config));
+    });
+
+    it("keeps the first binding's settings and warns when bindings of one check disagree", async () => {
+      await writeAll([
+        rulesyncCheck({
+          name: "lint",
+          frontmatter: { takt: { machine_check: true, command: "a" } },
+        }),
+      ]);
+      await writeFileContent(
+        join(testDir, ".takt", "config.yaml"),
+        [
+          "workflow_overrides:",
+          "  machine_checks:",
+          "    - uses: rulesync/lint",
+          "      max_attempts: 2",
+          "  steps:",
+          "    implement:",
+          "      machine_checks:",
+          "        - uses: rulesync/lint",
+          "          max_attempts: 5",
+          "",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      const loaded = await TaktCheck.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "config.yaml",
+      });
+      const [check] = loaded.toRulesyncChecks({ logger });
+
+      expect(check?.getFrontmatter().takt).toMatchObject({ max_attempts: 2 });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "keeps the first binding's (max_attempts: 2) and drops step \"implement\"'s (max_attempts: 5)",
+        ),
+      );
     });
 
     it("leaves a binding in config.yaml when its definition is missing or renamed", async () => {
