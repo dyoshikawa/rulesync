@@ -6508,6 +6508,21 @@ targets: ["factorydroid"]
       expect(scan).toHaveBeenCalledTimes(1);
     });
 
+    it("should not fail generate when the legacy .qoder/rules scan throws", async () => {
+      vi.spyOn(QoderRule, "getGenerateWarnings").mockRejectedValue(
+        Object.assign(new Error("EACCES: permission denied, scandir 'locked'"), {
+          code: "EACCES",
+        }),
+      );
+      await expect(
+        new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "qoder" }).warnForGenerate(
+          new Map(),
+        ),
+      ).resolves.toBeUndefined();
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining("EACCES"));
+    });
+
     it("should warn about qoder output-style options that leak to other tools or are ignored", async () => {
       const rules = [
         new RulesyncRule({

@@ -442,10 +442,23 @@ export class RulesProcessor extends FeatureProcessor {
     if (byOutputRoot.has(key)) {
       return;
     }
-    const scan = hook.call(this.getFactory(this.toolTarget).class, {
-      outputRoot: this.outputRoot,
-      global: this.global,
-    });
+    const toolRuleClass = this.getFactory(this.toolTarget).class;
+    // These warnings are advisory: a scan that fails (an unreadable directory
+    // makes the glob walk throw) must not fail the generate, so it is logged
+    // at debug level and treated as finding nothing.
+    const scan = (async () => {
+      try {
+        return await hook.call(toolRuleClass, {
+          outputRoot: this.outputRoot,
+          global: this.global,
+        });
+      } catch (error) {
+        this.logger.debug(
+          `Skipped the ${this.toolTarget} generate-time file scan under ${this.outputRoot}: ${formatError(error)}`,
+        );
+        return [];
+      }
+    })();
     byOutputRoot.set(key, scan);
     for (const warning of await scan) {
       this.logger.warn(warning);
