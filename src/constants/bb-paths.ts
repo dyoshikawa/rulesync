@@ -14,3 +14,15 @@ export const BB_RULE_FILE_NAME = "AGENTS.md";
 
 /** Skills (`<name>/SKILL.md`) bb injects into every provider. */
 export const BB_SKILLS_DIR_PATH = join(BB_DIR, "skills");
+
+/**
+ * MCP servers bb forwards to every ACP agent it runs: the thread folder's
+ * `.mcp.json` in Claude Code's format (project only; bb does not read parent
+ * folders and has no file-based user-level MCP config).
+ *
+ * @see https://github.com/get-bb/bb/blob/main/docs/configuration.md#custom-acp-agents
+ */
+export const BB_MCP_FILE_NAME = ".mcp.json";
+
+/** The MCP server name bb reserves for its own bridge and skips in `.mcp.json`. */
+export const BB_RESERVED_MCP_SERVER_NAME = "bb-bridge";

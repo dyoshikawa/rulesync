@@ -36,7 +36,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | MiMo Code                 | mimocode           | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | GitLab Duo CLI            | gitlabduo          | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |    ✅     | ✅ 🌏  | ✅ 🌏 |     🌏      |   ✅   |           |
 | GitLab Duo CLI plugin     | gitlabduo-plugin   |       |        |    ✅    |        |    ✅    |           |   ✅   |       |             |        |           |
-| bb                        | bb                 | ✅ 🌏 |        |          |        |          |           | ✅ 🌏  |       |             |        |           |
+| bb                        | bb                 | ✅ 🌏 |        |    ✅    |        |          |           | ✅ 🌏  |       |             |        |           |
 | Cline                     | cline              | ✅ 🌏 |   ✅   |    🌏    |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |           |
 | Kilo Code                 | kilo               | ✅ 🌏 | ✅ 🌏  | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
 | Kimi Code                 | kimi-code          | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |    ✅ 🌏    |        |           |

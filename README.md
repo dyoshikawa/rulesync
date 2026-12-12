@@ -116,7 +116,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | MiMo Code                 |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | GitLab Duo CLI            |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | GitLab Duo CLI plugin     |       |        | ✅  |        |    ✅    |           |   ✅   |       |             |        |           |
-| bb                        |  ✅   |        |     |        |          |           |   ✅   |       |             |        |           |
+| bb                        |  ✅   |        | ✅  |        |          |           |   ✅   |       |             |        |           |
 | Cline                     |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Kilo Code                 |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | Kimi Code                 |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
