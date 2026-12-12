@@ -69,7 +69,6 @@ export type JunieRuleSettablePaths = {
  * and marked clearly).
  *
  * @see https://junie.jetbrains.com/docs/guidelines-and-memory.html
- * @see https://junie.jetbrains.com/docs/guidelines-and-memory.html
  */
 export class JunieRule extends ToolRule {
   static getSettablePaths({

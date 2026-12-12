@@ -132,7 +132,14 @@ describe("Junie models mapping", () => {
       JSON.stringify({ effort: "high", hooks: { SessionStart: [] } }),
     );
     const rulesyncModels = rulesyncModelsFixture(testDir);
-    const junie = await JunieModels.fromRulesyncModels({ outputRoot: testDir, rulesyncModels });
+    const logger = createMockLogger();
+    const junie = await JunieModels.fromRulesyncModels({
+      outputRoot: testDir,
+      rulesyncModels,
+      logger,
+    });
+    // `effort` is kept, but it may not fit the new custom model profile.
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("`effort`"));
     expect(JSON.parse(junie.getFileContent())).toEqual({
       effort: "high",
       hooks: { SessionStart: [] },
@@ -253,6 +260,64 @@ describe("Junie models mapping", () => {
     expect(messages.some((m) => m.includes("`auth`"))).toBe(true);
     expect(messages.some((m) => m.includes("`apiKey`"))).toBe(true);
     expect(messages.every((m) => !m.includes("literal-key"))).toBe(true);
+  });
+
+  it("leaves an existing profile that is not a JSON object alone instead of overwriting it", async () => {
+    for (const existingContent of ["{", "[1]"]) {
+      const logger = createMockLogger();
+      expect(
+        mergeJunieProfile({
+          relativePath: "p.json",
+          existingContent,
+          generated: { id: "m", baseUrl: "http://x/chat/completions", apiType: "OpenAICompletion" },
+          logger,
+        }),
+      ).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("not writing p.json"));
+    }
+
+    await writeFileContent(join(testDir, PROFILES_DIR, "local--qwen3-coder.json"), "{");
+    const files = await JunieModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir),
+      logger: createMockLogger(),
+    });
+    expect(files).toEqual([]);
+  });
+
+  it("does not import a profile whose baseUrl lacks its API type's endpoint path", async () => {
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "bare.json"),
+      JSON.stringify({ id: "m", baseUrl: "http://x/v1", apiType: "OpenAICompletion" }),
+    );
+    const logger = createMockLogger();
+    const junie = await JunieModels.fromFile({ outputRoot: testDir, logger });
+    expect(junie.toRulesyncModels().getJson().providers).toEqual({});
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"/chat/completions"'));
+  });
+
+  it("keeps a hand-written profile's file name and default through import and generate", async () => {
+    const original = {
+      id: "qwen3-coder:latest",
+      baseUrl: "http://localhost:11434/v1/chat/completions",
+      apiType: "OpenAICompletion",
+      auth: { command: "token" },
+    };
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "local-ollama.json"),
+      JSON.stringify(original, null, 2),
+    );
+    const config = JSON.stringify({ model: "custom:local-ollama" }, null, 2);
+    await writeFileContent(join(testDir, CONFIG_PATH), config);
+
+    const imported = (await JunieModels.fromFile({ outputRoot: testDir })).toRulesyncModels();
+    const rulesyncModels = rulesyncModelsFixture(testDir, imported.getJson());
+
+    const junie = await JunieModels.fromRulesyncModels({ outputRoot: testDir, rulesyncModels });
+    expect(JSON.parse(junie.getFileContent())).toEqual({ model: "custom:local-ollama" });
+    const files = await JunieModels.getAuxiliaryFiles({ outputRoot: testDir, rulesyncModels });
+    expect(files.map((file) => file.getRelativeFilePath())).toEqual(["local-ollama.json"]);
+    expect(JSON.parse(files[0]!.getFileContent())).toEqual(original);
   });
 
   it("reads nothing from an unrelated config.json", async () => {
