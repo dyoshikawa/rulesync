@@ -1116,7 +1116,9 @@ function translateWebFetchRules({
  * - A `*` deny writes `source = "off"`, which exposes neither route. It is the
  *   one `source` value a project config can set: the project-over-user merge
  *   keeps the user's `source` unless the project's is `"off"`.
- * - Any other restriction (a `*` ask, a deny pattern) needs `source = "local"`.
+ * - A deny pattern needs `source = "local"`. A `*` ask does not: the
+ *   connector's `open_url` already defaults to ask (it is in neither
+ *   `_ALLOWED_BY_DEFAULT` nor `_PINNED_ALLOWED` in `_unified_permissions.py`).
  *   In global mode it is written over an unset or `"auto"` source; in project
  *   mode it would be ignored, so a warning asks for it in the user config. An
  *   explicit `"connector"` is left alone and warned about; `"local"` and
@@ -1150,20 +1152,24 @@ function applyWebFetchSource({
     return;
   }
   if (source === "off") {
-    if (catchAll === "allow" || Object.values(rules).includes("allow")) {
+    // An earlier `*` deny wrote it, or the author did; either way a category
+    // that no longer denies everything is left switched off, so say so.
+    if (catchAll !== undefined || Object.values(rules).includes("allow")) {
       logger?.warn(
         `[tools.web_fetch] has source = "off", so Vibe exposes no web fetch tool and the ` +
-          `'webfetch' allow rule(s) have no effect. Remove the source key (rulesync writes it ` +
-          `for a '*' deny but never removes it) to turn web fetching back on.`,
+          `'webfetch' rules other than a '*' deny have no effect. Remove the source key ` +
+          `(rulesync writes it for a '*' deny but never removes it) to turn web fetching ` +
+          `back on.`,
       );
     }
     return;
   }
-  const restricts =
-    catchAll === "ask" ||
-    Object.entries(rules).some(
-      ([pattern, action]) => pattern !== CATCH_ALL_PATTERN && action === "deny",
-    );
+  // Only a deny pattern needs the local route. A `*` ask does not: the
+  // connector's open_url asks by default too (it is not allowed by default
+  // upstream), so switching the route for it would change more than was asked.
+  const restricts = Object.entries(rules).some(
+    ([pattern, action]) => pattern !== CATCH_ALL_PATTERN && action === "deny",
+  );
   if (!restricts || source === "local") {
     return;
   }
@@ -1173,7 +1179,7 @@ function applyWebFetchSource({
   if (source === "connector") {
     logger?.warn(
       `[tools.web_fetch] has source = "connector": ${bypass}, so the 'webfetch' ` +
-        `restrictions do not apply. Set source = "local" to enforce them.`,
+        `deny rules do not apply. Set source = "local" to enforce them.`,
     );
     return;
   }
@@ -1182,13 +1188,13 @@ function applyWebFetchSource({
     tools[VIBE_WEB_FETCH_TOOL] = tool;
     logger?.warn(
       `Wrote source = "local" to [tools.web_fetch]: with source unset or "auto", ${bypass}, ` +
-        `so the 'webfetch' restrictions would not apply.`,
+        `so the 'webfetch' deny rules would not apply.`,
     );
     return;
   }
   logger?.warn(
     `With [tools.web_fetch] source unset or "auto", ${bypass}, so the 'webfetch' ` +
-      `restrictions apply only when the connector is unavailable. A project config cannot ` +
+      `deny rules apply only when the connector is unavailable. A project config cannot ` +
       `change that (Vibe keeps the user config's source unless the project sets "off"): set ` +
       `source = "local" under [tools.web_fetch] in ~/.vibe/config.toml, or generate with --global.`,
   );
@@ -2948,6 +2954,7 @@ function capImportedWebFetch({
   if (vibeToolName !== VIBE_WEB_FETCH_TOOL) {
     return;
   }
+  dropAllowsOutsideAllowedDomains({ toolConfig, rules });
   const unimported = VIBE_WEB_FETCH_UNIMPORTED_KEYS.filter((key) => Object.hasOwn(toolConfig, key));
   if (unimported.length === 0) {
     return;
@@ -2968,6 +2975,85 @@ function capImportedWebFetch({
           `because those keys confined where Vibe fetches unprompted.`
         : "."),
   );
+}
+
+/**
+ * Drop the imported `webfetch` allows that Vibe's `allowed_domains` blocks.
+ * Upstream checks `allowed_domains` before the `allowlist` (`_policy_denial_reason`
+ * runs first in `resolve_permission`), so an allowlist origin whose host matches
+ * no `allowed_domains` pattern is never fetched; imported as an allow it would
+ * grant on every other target what Vibe refuses.
+ */
+function dropAllowsOutsideAllowedDomains({
+  toolConfig,
+  rules,
+}: {
+  toolConfig: VibeToolConfig;
+  rules: Record<string, PermissionAction>;
+}): void {
+  const allowedDomains = toStringArray(toolConfig.allowed_domains);
+  if (allowedDomains.length === 0) {
+    return;
+  }
+  const dropped: string[] = [];
+  for (const [pattern, action] of Object.entries(rules)) {
+    if (action !== "allow" || pattern === CATCH_ALL_PATTERN) {
+      continue;
+    }
+    const host = toUrlHost(pattern);
+    const reachable =
+      host !== undefined &&
+      allowedDomains.some((domain) => hostMatchesVibeDomainPattern({ host, pattern: domain }));
+    if (!reachable) {
+      delete rules[pattern];
+      dropped.push(pattern);
+    }
+  }
+  if (dropped.length > 0) {
+    moduleLogger.warn(
+      `[tools.web_fetch] allowlist entries ${displayVibeEntries(dropped)} match no ` +
+        `allowed_domains pattern, so Vibe never fetches them; they are not imported as ` +
+        `'webfetch' allows.`,
+    );
+  }
+}
+
+/** The lowercased host of a URL, or `undefined` when it does not parse as one. */
+function toUrlHost(value: string): string | undefined {
+  try {
+    const host = new URL(value.trim()).hostname.toLowerCase();
+    return host === "" ? undefined : host;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Vibe's `host_matches_domain_pattern`: `example.com` matches that host only,
+ * `*.example.com` its subdomains only, `**.example.com` the apex and its
+ * subdomains. (Upstream also IDNA-encodes both sides; `URL` already returns
+ * the host punycoded, and a non-ASCII pattern simply matches nothing here,
+ * which drops the allow — the safe direction.)
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/core/tools/builtins/web_fetch.py
+ */
+function hostMatchesVibeDomainPattern({
+  host,
+  pattern,
+}: {
+  host: string;
+  pattern: string;
+}): boolean {
+  const raw = pattern.trim().replace(/\.+$/, "").toLowerCase();
+  const normalizedHost = host.replace(/\.+$/, "");
+  if (raw.startsWith("**.")) {
+    const base = raw.slice(3);
+    return base !== "" && (normalizedHost === base || normalizedHost.endsWith(`.${base}`));
+  }
+  if (raw.startsWith("*.")) {
+    const base = raw.slice(2);
+    return base !== "" && normalizedHost !== base && normalizedHost.endsWith(`.${base}`);
+  }
+  return raw !== "" && normalizedHost === raw;
 }
 
 /**
