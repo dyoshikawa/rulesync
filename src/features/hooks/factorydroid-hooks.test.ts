@@ -475,6 +475,99 @@ describe("FactorydroidHooks", () => {
       expect(editEntry.hooks).toHaveLength(1);
     });
 
+    it("should translate Claude Code names in regex matchers to Droid names (issue #4202)", async () => {
+      // A regex is "tested against the Droid name only", and the Droid name of
+      // an MCP tool is `<server>___<tool>`; exact-name lists accept the Claude
+      // Code names and are left as written.
+      // https://docs.factory.com/harness/hooks
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: {
+            preToolUse: [
+              { matcher: "mcp__github__.*", command: "mcp.sh" },
+              { matcher: "^Bash$", command: "bash.sh" },
+              { matcher: "^(Write|WebFetch|Agent|Read)$", command: "tools.sh" },
+              { matcher: "mcp__my_server__create_.*", command: "underscored.sh" },
+              { matcher: "Bash", command: "exact.sh" },
+              { matcher: "Write|mcp__github__create_issue", command: "list.sh" },
+              { matcher: "*", command: "all.sh" },
+            ],
+            sessionStart: [{ matcher: "^Bash$", command: "session.sh" }],
+          },
+        }),
+        validate: false,
+      });
+
+      const factorydroidHooks = await FactorydroidHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      const parsed = JSON.parse(factorydroidHooks.getFileContent());
+      expect(
+        parsed.PreToolUse.map((entry: { matcher: string; hooks: Array<{ command: string }> }) => [
+          entry.matcher,
+          entry.hooks[0]?.command,
+        ]),
+      ).toEqual([
+        ["github___.*", "mcp.sh"],
+        ["^Execute$", "bash.sh"],
+        ["^(Create|FetchUrl|Task|Read)$", "tools.sh"],
+        ["my_server___create_.*", "underscored.sh"],
+        ["Bash", "exact.sh"],
+        ["Write|mcp__github__create_issue", "list.sh"],
+        ["*", "all.sh"],
+      ]);
+      // Only tool events select a tool by name.
+      expect(parsed.SessionStart[0].matcher).toBe("^Bash$");
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should warn about MCP matchers Droid can never match (issue #4202)", async () => {
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: {
+            preToolUse: [
+              { matcher: "Bash|mcp__memory", command: "bare.sh" },
+              { matcher: "mcp__.*", command: "any.sh" },
+            ],
+          },
+        }),
+        validate: false,
+      });
+
+      const factorydroidHooks = await FactorydroidHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      const parsed = JSON.parse(factorydroidHooks.getFileContent());
+      expect(parsed.PreToolUse.map((entry: { matcher: string }) => entry.matcher)).toEqual([
+        "Bash|mcp__memory",
+        "mcp__.*",
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("names an MCP server with no tool part, which matches nothing"),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("it will never match an MCP tool"),
+      );
+    });
+
     it("should emit commandRegex on the matcher group, next to matcher", async () => {
       await ensureDir(join(testDir, ".factory"));
       await writeFileContent(join(testDir, ".factory", "settings.json"), JSON.stringify({}));
@@ -1093,6 +1186,37 @@ describe("FactorydroidHooks", () => {
       const json = rulesyncHooks.getJson();
       expect(json.hooks.preToolUse).toHaveLength(1);
       expect(json.hooks.preToolUse?.[0]?.matcher).toBe("Write|Edit");
+    });
+
+    it("should map Droid names in regex matchers back to the canonical spelling (issue #4202)", () => {
+      const factorydroidHooks = new FactorydroidHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".factory",
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          PreToolUse: [
+            { matcher: "github___.*", hooks: [{ type: "command", command: "mcp.sh" }] },
+            { matcher: "^Execute$", hooks: [{ type: "command", command: "bash.sh" }] },
+            {
+              matcher: "^(Create|FetchUrl|Task|Read)$",
+              hooks: [{ type: "command", command: "tools.sh" }],
+            },
+            { matcher: "Execute|Create", hooks: [{ type: "command", command: "list.sh" }] },
+            { matcher: "*", hooks: [{ type: "command", command: "all.sh" }] },
+          ],
+        }),
+        validate: false,
+      });
+
+      const json = factorydroidHooks.toRulesyncHooks().getJson();
+      expect(json.hooks.preToolUse?.map((hook) => [hook.matcher, hook.command])).toEqual([
+        ["mcp__github__.*", "mcp.sh"],
+        ["^Bash$", "bash.sh"],
+        ["^(Write|WebFetch|Agent|Read)$", "tools.sh"],
+        // Droid reads an exact-name list as is, so it is kept as written.
+        ["Execute|Create", "list.sh"],
+        ["*", "all.sh"],
+      ]);
     });
 
     it("should handle empty hooks object", () => {
