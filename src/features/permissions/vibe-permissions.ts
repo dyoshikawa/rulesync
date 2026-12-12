@@ -3032,7 +3032,7 @@ function toUrlHost(value: string): string | undefined {
  * Vibe's `host_matches_domain_pattern`: `example.com` matches that host only,
  * `*.example.com` its subdomains only, `**.example.com` the apex and its
  * subdomains. (Upstream also IDNA-encodes both sides; `URL` already returns
- * the host punycoded, and a non-ASCII pattern simply matches nothing here,
+ * the host in ASCII (IDNA) form, and a non-ASCII pattern simply matches nothing here,
  * which drops the allow — the safe direction.)
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/core/tools/builtins/web_fetch.py
  */
