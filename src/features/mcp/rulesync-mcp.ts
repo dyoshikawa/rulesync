@@ -978,19 +978,20 @@ type McpTargetResolution = {
  * - `qodercn` reads the `qoder` block at both scopes (Qoder CN writes Qoder's
  *   shape; its project file is Qoder's `.mcp.json`).
  * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode`, `qoder`
- *   (with `qodercn`) and `bb` share the root `.mcp.json` in PROJECT mode only
- *   (their global files differ: `~/.claude.json`, `~/.codebuddy/.mcp.json`,
- *   `~/.commandcode/mcp.json` and `~/.qoder/settings.json`; `bb` has no
+ *   (with `qodercn`), `bb` and `copilot` share the root `.mcp.json` in PROJECT
+ *   mode only (their global files differ: `~/.claude.json`,
+ *   `~/.codebuddy/.mcp.json`, `~/.commandcode/mcp.json`,
+ *   `~/.qoder/settings.json` and `~/.copilot/mcp-config.json`; `bb` has no
  *   global MCP file), so in project mode they all apply the `claudecode`,
- *   `codebuddy`, `commandcode`, `qoder` and `bb` blocks in that fixed order (a
- *   later block wins per server on conflict); in global mode each reads its
- *   own block.
+ *   `codebuddy`, `commandcode`, `qoder`, `bb` and `copilot` blocks in that
+ *   fixed order (a later block wins per server on conflict); in global mode
+ *   each reads its own block.
  * - `copilot` and `copilotcli` share `~/.copilot/mcp-config.json` (and the
  *   `disabledMcpServers` toggle in `~/.copilot/settings.json`) in GLOBAL mode
- *   only (their project files differ: `.vscode/mcp.json` and
- *   `.github/mcp.json`), so in global mode both apply the `copilot` and
- *   `copilotcli` blocks in that fixed order (the CLI block wins per server on
- *   conflict); in project mode each reads its own block.
+ *   only (their project files differ: `.mcp.json` and `.github/mcp.json`), so
+ *   in global mode both apply the `copilot` and `copilotcli` blocks in that
+ *   fixed order (the CLI block wins per server on conflict); in project mode
+ *   `copilotcli` reads its own block.
  */
 function resolveMcpTarget({
   toolTarget,
@@ -1007,10 +1008,11 @@ function resolveMcpTarget({
       toolTarget === "codebuddy" ||
       toolTarget === "commandcode" ||
       isQoder ||
-      toolTarget === "bb")
+      toolTarget === "bb" ||
+      toolTarget === "copilot")
   ) {
     return {
-      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder", "bb"],
+      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder", "bb", "copilot"],
       acceptedTargetNames: new Set([
         "claudecode",
         "claudecode-legacy",
@@ -1019,6 +1021,7 @@ function resolveMcpTarget({
         "qoder",
         "qodercn",
         "bb",
+        "copilot",
       ]),
     };
   }

@@ -495,7 +495,6 @@ rulesync.local.jsonc
 **/.agents/mcp.json
 **/.codewhale/mcp.json
 **/.continue/mcpServers/mcp.json
-**/.vscode/mcp.json
 **/.github/mcp.json
 **/.cursor/mcp.json
 **/.deepagents/.mcp.json

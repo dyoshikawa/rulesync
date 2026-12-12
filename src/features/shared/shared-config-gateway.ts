@@ -1251,8 +1251,8 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // keys listed below (the `chat.tools.*.autoApprove` maps, `chat.permissions.default`,
   // `chat.defaultConfiguration` and the `chat.agent.sandbox.*` leaves; VS Code stores dotted setting keys
   // flat at the top level); every unrelated editor setting is preserved by the
-  // shallow merge. The Copilot MCP feature writes a SEPARATE file
-  // (`.vscode/mcp.json`, declared just below).
+  // shallow merge. The Copilot MCP feature writes a SEPARATE file (the
+  // workspace-root `.mcp.json`).
   //
   // Three targets reach this file through the same `permissions` feature —
   // `copilot` (the `chat.tools.*` keys, `chat.permissions.default`,
@@ -1296,26 +1296,6 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
           "roo-cline.deniedCommands",
         ],
       },
-    },
-  },
-  // VS Code MCP config (`.vscode/mcp.json`): a JSONC file VS Code recommends
-  // committing. It has three documented top-level sections — `servers` (the one
-  // rulesync owns), `inputs` (secret prompts referenced as `${input:id}`) and
-  // `sandbox` (filesystem/network rules for sandboxed servers). Dropping an
-  // `inputs` entry would leave `${input:…}` unresolvable and the affected
-  // servers would fail to start, so everything but `servers` is preserved.
-  // VS Code's own "MCP: Add Server" scaffold starts with a comment line, hence
-  // the `jsonc` format.
-  // https://code.visualstudio.com/docs/agents/reference/mcp-configuration
-  ".vscode/mcp.json": {
-    format: "jsonc",
-    // Fail-closed like `.vscode/settings.json`: never read-modify-write a file
-    // we could not fully parse, so a partial parse cannot silently drop the
-    // user's `inputs` / `sandbox` on the write-back.
-    invalidRootPolicy: "error",
-    jsoncParseErrors: "error",
-    features: {
-      mcp: { kind: "replace-owned-keys", ownedKeys: ["servers"] },
     },
   },
   // Xum MCP config (`.xum/mcp.jsonc` in a repo, `~/.xum/mcp.jsonc` for the
