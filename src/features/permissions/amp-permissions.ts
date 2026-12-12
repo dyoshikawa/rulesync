@@ -2,9 +2,15 @@ import { join } from "node:path";
 
 import { uniq } from "es-toolkit";
 
-import { AMP_DIR, AMP_GLOBAL_DIR, AMP_SETTINGS_FILE_NAME } from "../../constants/amp-paths.js";
+import {
+  AMP_DIR,
+  AMP_GLOBAL_DIR,
+  AMP_PERMISSIONS_PLUGIN_FILE_NAME,
+  AMP_SETTINGS_FILE_NAME,
+} from "../../constants/amp-paths.js";
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import type { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
@@ -12,11 +18,13 @@ import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { parseAmpSettings, resolveAmpSettingsFile } from "../shared/amp-settings.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import { createAmpPermissionsPluginFile } from "./amp-permissions-plugin.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { isStricterAction } from "./single-action-collapse.js";
 import {
   ToolPermissions,
+  type ToolPermissionsAuxiliaryFilesParams,
   type ToolPermissionsFromFileParams,
   type ToolPermissionsFromRulesyncPermissionsParams,
   type ToolPermissionsSettablePaths,
@@ -33,20 +41,19 @@ import {
 const AMP_TOOLS_DISABLE_KEY = "amp.tools.disable";
 
 /**
- * Amp's `"amp.permissions"` setting is an ordered array of per-tool rules with
+ * Amp's `"amp.permissions"` setting was an ordered array of per-tool rules with
  * argument-level matching. Each entry is
  * `{ tool: string, action: "allow" | "reject" | "ask" | "delegate", matches?: { cmd?: string } }`.
  * Tool names support globs (`*`, `mcp__*`); `matches.cmd` is a per-argument
- * glob. Rules are evaluated **first-match-wins**. It lives in the same shared
- * Amp settings file as `amp.tools.disable`.
+ * glob. Rules are evaluated **first-match-wins**.
  *
- * `amp.permissions` is Amp's legacy/backwards-compat surface — it remains
- * functional in the shipped CLI and is the only place to express `allow`/`ask`
- * and argument-specific `reject` rules (the simpler `amp.tools.disable` array
- * can only disable whole tools). The web docs no longer describe it (the
- * permissions section only points at custom plugins), but the shipped CLI
- * still lists it in its built-in settings reference (`amp --help`) and
- * evaluates it through `amp permissions list|test`.
+ * Amp deprecated it, together with `amp.guardedFiles.allowlist` and
+ * `amp.dangerouslyAllowAll: false`, and removed them on 2026-12-04: tool use is
+ * now controlled only through a plugin `tool.call` handler. rulesync therefore
+ * no longer writes the key (it retracts it on generate) and enforces the same
+ * rules through the generated `rulesync-permissions.ts` plugin instead (see
+ * `amp-permissions-plugin.ts`). It is still read on import so existing setups
+ * can migrate.
  *
  * Reference: https://ampcode.com/docs/tools#permissions and
  * https://ampcode.com/docs/customize/plugins#example-plugin-permissions.
@@ -54,9 +61,9 @@ const AMP_TOOLS_DISABLE_KEY = "amp.tools.disable";
 const AMP_PERMISSIONS_KEY = "amp.permissions";
 
 /**
- * Actions rulesync owns and regenerates wholesale in `amp.permissions`.
- * `delegate` is intentionally excluded: it has no canonical equivalent, so any
- * existing `delegate` entry is preserved verbatim rather than regenerated.
+ * Actions rulesync owns and regenerates wholesale in the plugin rules.
+ * `delegate` (an import-only legacy action) has no canonical or plugin
+ * equivalent, so an authored `delegate` entry is skipped with a warning.
  */
 type AmpManagedAction = "allow" | "reject" | "ask";
 type AmpAction = AmpManagedAction | "delegate";
@@ -72,10 +79,10 @@ type AmpPermissionEntry = {
  * The `amp.guardedFiles.allowlist` array (file globs allowed without
  * confirmation), `amp.dangerouslyAllowAll` boolean (disable all confirmation),
  * and `amp.mcpPermissions` array — sibling settings authored through the `amp`
- * permissions override. Only `amp.mcpPermissions` is still on the web docs
- * (https://ampcode.com/docs/cli/settings); the other two, like
- * `amp.permissions`, survive only in the CLI's built-in settings reference
- * (see `AMP_PERMISSIONS_KEY`).
+ * permissions override. Only `amp.mcpPermissions` is still in Amp's settings
+ * (https://ampcode.com/docs/cli/settings); the other two were deprecated with
+ * `amp.permissions` (see `AMP_PERMISSIONS_KEY`), so rulesync no longer writes
+ * them and only reads them on import.
  */
 const AMP_GUARDED_FILES_ALLOWLIST_KEY = "amp.guardedFiles.allowlist";
 const AMP_DANGEROUSLY_ALLOW_ALL_KEY = "amp.dangerouslyAllowAll";
@@ -154,19 +161,23 @@ function toPermissionsList(value: unknown): AmpPermissionEntry[] {
 /**
  * Permissions generator for Amp (ampcode).
  *
- * Amp exposes two permission surfaces in the same shared settings file:
+ * Amp controls tool use through two surfaces:
  *
- * - `amp.tools.disable` — a bare list of tool names to disable. This can only
- *   express "disable the whole tool", which maps cleanly to a rulesync
- *   whole-tool `deny` (`{ "*": "deny" }`).
- * - `amp.permissions` — an ordered, first-match-wins array of
- *   `{ tool, action, matches?: { cmd } }` rules that can express `allow`,
- *   `reject` (deny), and `ask` with optional per-argument (`cmd`) matching.
+ * - `amp.tools.disable` in the shared settings file — a bare list of tool
+ *   names to disable. This can only express "disable the whole tool", which
+ *   maps cleanly to a rulesync whole-tool `deny` (`{ "*": "deny" }`).
+ * - A plugin `tool.call` handler — the only way left to allow, ask about, or
+ *   reject a single call since Amp removed `amp.permissions` (2026-12-04).
+ *   rulesync writes the rules as the rulesync-owned `rulesync-permissions.ts`
+ *   plugin in `.amp/plugins/` (project) or `~/.config/amp/plugins/` (global),
+ *   produced by {@link AmpPermissions.getAuxiliaryFiles}.
  *
- * Export strategy (resolves issue #2000): a whole-tool `deny` (pattern `*`)
- * stays in `amp.tools.disable` for backwards compatibility, while every lossy
- * case — argument-specific `deny`, and all `allow`/`ask` rules — is emitted as
- * `amp.permissions` entries instead of being silently dropped.
+ * Export strategy: a whole-tool `deny` (pattern `*`) goes to
+ * `amp.tools.disable` and is repeated in the plugin, and every other rule —
+ * argument-specific `deny`, and all `allow`/`ask` rules — goes to the plugin
+ * in the same fail-closed first-match-wins order rulesync used for
+ * `amp.permissions`. A stale `amp.permissions` key is retracted from the
+ * settings file.
  *
  * The settings file is shared with the MCP feature (`amp.mcpServers`), so reads
  * and writes merge into the existing JSON rather than overwriting it, and the
@@ -174,13 +185,12 @@ function toPermissionsList(value: unknown): AmpPermissionEntry[] {
  *
  * Amp shapes with no canonical category are authored and round-tripped through
  * the `amp` permissions override (see `AmpPermissionsOverrideSchema`): extra
- * `amp.permissions` entries with non-`cmd` matchers / `context` / `delegate` /
- * `reject`+`message` (appended after the generated canonical entries), plus the
- * sibling `amp.mcpPermissions`, `amp.guardedFiles.allowlist`, and
- * `amp.dangerouslyAllowAll` settings. `amp.mcpPermissions` and
- * `amp.dangerouslyAllowAll` are written only in global mode, because Amp
- * ignores them in workspace settings
- * (https://ampcode.com/docs/cli/settings).
+ * rules with non-`cmd` matchers or `reject`+`message` (placed after the
+ * generated canonical rules within each action class), plus the sibling
+ * `amp.mcpPermissions` setting, written only in global mode because Amp
+ * ignores it in workspace settings (https://ampcode.com/docs/cli/settings).
+ * The deprecated `amp.guardedFiles.allowlist` and `amp.dangerouslyAllowAll`
+ * are still imported but no longer written.
  */
 export class AmpPermissions extends ToolPermissions {
   constructor(params: AiFileParams) {
@@ -188,6 +198,42 @@ export class AmpPermissions extends ToolPermissions {
       ...params,
       fileContent: params.fileContent ?? "{}",
     });
+  }
+
+  /**
+   * The rulesync-owned `rulesync-permissions.ts` plugin that enforces the
+   * allow/ask/deny rules through a `tool.call` handler. It is written on every
+   * generate, as an empty plugin when there are no rules, so rules dropped from
+   * the source are dropped from Amp as well.
+   */
+  static getAuxiliaryFiles({
+    outputRoot,
+    config,
+    global,
+    logger,
+  }: ToolPermissionsAuxiliaryFilesParams): ToolFile[] {
+    const { disable, permissions } = convertRulesyncToAmp(config);
+    // Whole-tool denials are repeated in the plugin: `amp.tools.disable` only
+    // matches Amp's exact tool names, while the plugin also maps a `bash`
+    // category onto whichever shell tool the running Amp uses.
+    const generated = sortAmpPermissions([
+      ...permissions,
+      ...disable.map((tool): AmpPermissionEntry => ({ tool, action: "reject" })),
+    ]);
+    const authored = config.amp?.permissions ? toPermissionsList(config.amp.permissions) : [];
+    // Merge fail-closed: every `reject` leads, then `ask`, then `allow`. The
+    // plugin is first-match-wins, so an authored `reject` must not sit behind
+    // a generated catch-all `allow`. The sort is stable, so generated entries
+    // keep their order and authored entries keep author order within each
+    // action class.
+    return [
+      createAmpPermissionsPluginFile({
+        outputRoot,
+        entries: mergeAmpPermissions([...generated, ...authored]),
+        global,
+        logger,
+      }),
+    ];
   }
 
   static getSettablePaths({
@@ -235,46 +281,25 @@ export class AmpPermissions extends ToolPermissions {
     const json = fileContent ? parseAmpSettings({ fileContent }) : {};
 
     const config = rulesyncPermissions.getJson();
-    const { disable, permissions } = convertRulesyncToAmp(config);
+    const { disable } = convertRulesyncToAmp(config);
     const override = config.amp;
+    const settingsPath = join(basePaths.relativeDirPath, relativeFilePath);
 
-    // Extra `amp.permissions` entries the canonical model can't express are
-    // authored through the `amp` override (non-`cmd` matchers, `context`,
-    // `delegate`, `reject`+`message`) and merged with the rulesync-generated
-    // entries. When the override authors these it becomes the source of truth;
-    // otherwise fall back to preserving any hand-authored `delegate` entries
-    // from the existing file (legacy behavior). rulesync OWNS and
-    // wholesale-replaces the canonical allow/ask/reject entries either way.
-    const authoredExtras = override?.permissions ? toPermissionsList(override.permissions) : [];
-    const preservedDelegates = override?.permissions
-      ? []
-      : toPermissionsList(json[AMP_PERMISSIONS_KEY]).filter((entry) => entry.action === "delegate");
-
-    // Merge fail-closed: every `reject` leads, then `ask`, then `allow`, with
-    // `delegate` as the final fallback. Because Amp is first-match-wins, an
-    // authored `reject` must not sit behind a generated catch-all `allow` (or it
-    // would be shadowed). The sort is stable, so generated entries (already
-    // action-ordered) keep their order and authored entries keep author order
-    // within each action class.
-    const mergedPermissions = mergeAmpPermissions([
-      ...permissions,
-      ...authoredExtras,
-      ...preservedDelegates,
-    ]);
+    // Amp removed `amp.permissions` on 2026-12-04; the rules now live in the
+    // generated plugin (see `getAuxiliaryFiles`), so the stale key rulesync
+    // used to own is retracted.
+    if (json[AMP_PERMISSIONS_KEY] !== undefined) {
+      logger?.warn(
+        `Amp no longer reads "${AMP_PERMISSIONS_KEY}", so rulesync removed it from ${settingsPath}; the rules from .rulesync/permissions are now enforced by the ${AMP_PERMISSIONS_PLUGIN_FILE_NAME} plugin. Add any hand-written entry you still need to .rulesync/permissions.jsonc (the "permissions" list of its "amp" block takes non-"cmd" matchers). See https://ampcode.com/docs/tools#permissions.`,
+      );
+    }
 
     const patch: Record<string, unknown> = {
       [AMP_TOOLS_DISABLE_KEY]: disable,
-      // Retract the owned key when the merge yields no entries.
-      [AMP_PERMISSIONS_KEY]: mergedPermissions.length > 0 ? mergedPermissions : undefined,
+      [AMP_PERMISSIONS_KEY]: undefined,
     };
 
-    applyAmpSiblingSettings({
-      patch,
-      override,
-      global,
-      settingsPath: join(basePaths.relativeDirPath, relativeFilePath),
-      logger,
-    });
+    applyAmpSiblingSettings({ patch, override, global, settingsPath, logger });
 
     return new AmpPermissions({
       outputRoot,
@@ -366,10 +391,15 @@ export class AmpPermissions extends ToolPermissions {
  * When not authored they are absent from the patch, so existing values
  * survive.
  *
- * Amp ignores `amp.dangerouslyAllowAll` and `amp.mcpPermissions` in workspace
- * settings (https://ampcode.com/docs/cli/settings), so in project mode they are
- * not written (an existing value is left untouched) and the user is pointed at
- * `--global`.
+ * Amp ignores `amp.mcpPermissions` in workspace settings
+ * (https://ampcode.com/docs/cli/settings), so in project mode it is not written
+ * (an existing value is left untouched) and the user is pointed at `--global`.
+ *
+ * `amp.guardedFiles.allowlist` and `amp.dangerouslyAllowAll` were deprecated
+ * with `amp.permissions`, so an authored value is no longer written. An
+ * allowlist rulesync wrote from the same authored value is retracted (Amp no
+ * longer reads the key); `amp.dangerouslyAllowAll` is left as it is in the
+ * file, because `true` is still a user-level setting Amp honours.
  */
 function applyAmpSiblingSettings({
   patch,
@@ -384,33 +414,32 @@ function applyAmpSiblingSettings({
   settingsPath: string;
   logger?: Logger;
 }): void {
+  const deprecated: string[] = [];
   if (override?.guardedFiles?.allowlist !== undefined) {
-    patch[AMP_GUARDED_FILES_ALLOWLIST_KEY] = override.guardedFiles.allowlist;
+    patch[AMP_GUARDED_FILES_ALLOWLIST_KEY] = undefined;
+    deprecated.push("guardedFiles");
+  }
+  if (override?.dangerouslyAllowAll !== undefined) {
+    deprecated.push("dangerouslyAllowAll");
+  }
+  if (deprecated.length > 0) {
+    logger?.warn(
+      `Amp deprecated its permission rules, so rulesync no longer writes ${deprecated.map((key) => `"amp.${key}"`).join(" or ")} to ${settingsPath}. Remove ${deprecated.map((key) => `"${key}"`).join(" and ")} from the "amp" block of .rulesync/permissions.jsonc and express the rules in "permission" instead; they are enforced by the ${AMP_PERMISSIONS_PLUGIN_FILE_NAME} plugin. See https://ampcode.com/docs/tools#permissions.`,
+    );
   }
 
-  const userOnly: Array<[string, unknown]> = [
-    [AMP_DANGEROUSLY_ALLOW_ALL_KEY, override?.dangerouslyAllowAll],
-    [AMP_MCP_PERMISSIONS_KEY, override?.mcpPermissions],
-  ];
-  const skipped: string[] = [];
-  for (const [key, value] of userOnly) {
-    if (value === undefined) continue;
-    if (global) {
-      patch[key] = value;
-    } else {
-      skipped.push(key);
-    }
+  if (override?.mcpPermissions === undefined) return;
+  if (global) {
+    patch[AMP_MCP_PERMISSIONS_KEY] = override.mcpPermissions;
+    return;
   }
-  if (skipped.length === 0) return;
-
-  const pronoun = skipped.length === 1 ? "it" : "them";
   logger?.warn(
-    `Amp ignores ${skipped.map((key) => `"${key}"`).join(" and ")} in workspace settings, so rulesync did not write ${pronoun} to ${settingsPath}. Generate with --global to write ${pronoun} to ~/.config/amp/settings.json instead. See https://ampcode.com/docs/cli/settings.`,
+    `Amp ignores "${AMP_MCP_PERMISSIONS_KEY}" in workspace settings, so rulesync did not write it to ${settingsPath}. Generate with --global to write it to ~/.config/amp/settings.json instead. See https://ampcode.com/docs/cli/settings.`,
   );
 }
 
 /**
- * Fail-closed action priority used to order generated `amp.permissions` entries
+ * Fail-closed action priority used to order generated plugin rules
  * for the same tool. Because Amp is first-match-wins, a more restrictive action
  * must appear before a more permissive one: `reject` < `ask` < `allow`.
  */
@@ -421,10 +450,9 @@ const ACTION_PRIORITY: Record<AmpManagedAction, number> = {
 };
 
 /**
- * Fail-closed action priority for merging the full `amp.permissions` list
- * (generated + authored/preserved). `reject` leads so no `allow` can shadow it
- * under first-match-wins; `delegate` (which defers to an external approver, so
- * it never auto-allows) trails as the final fallback.
+ * Fail-closed action priority for merging the full plugin rule list
+ * (generated + authored). `reject` leads so no `allow` can shadow it under
+ * first-match-wins; `delegate` (skipped when the plugin is built) trails.
  */
 const MERGE_ACTION_PRIORITY: Record<AmpAction, number> = {
   reject: 0,
@@ -434,7 +462,7 @@ const MERGE_ACTION_PRIORITY: Record<AmpAction, number> = {
 };
 
 /**
- * Stable fail-closed merge of generated and authored `amp.permissions` entries:
+ * Stable fail-closed merge of generated and authored plugin rules:
  * order by {@link MERGE_ACTION_PRIORITY} only, preserving each source's relative
  * order within an action class. Guarantees an authored `reject` cannot be
  * shadowed by a generated catch-all `allow`.
@@ -456,13 +484,13 @@ function mergeAmpPermissions(entries: AmpPermissionEntry[]): AmpPermissionEntry[
  * For each `(category, pattern, action)` — where the category name IS the Amp
  * tool name:
  * - `deny` + pattern `*` → push `category` onto `amp.tools.disable` (whole-tool
- *   disable; legacy-compatible).
- * - `deny` + pattern `!== "*"` → `amp.permissions` `{ tool, action: "reject",
+ *   disable).
+ * - `deny` + pattern `!== "*"` → plugin rule `{ tool, action: "reject",
  *   matches: { cmd: pattern } }` (argument-specific deny keeps its specificity).
- * - `allow` / `ask` → `amp.permissions` `{ tool, action, matches?: { cmd } }`
+ * - `allow` / `ask` → plugin rule `{ tool, action, matches?: { cmd } }`
  *   (`matches` omitted for the `*` catch-all).
  *
- * Generated `amp.permissions` entries are ordered deterministically so the
+ * Generated plugin rules are ordered deterministically so the
  * first-match-wins evaluation is fail-closed and stable: sorted by `tool`, then
  * by entries WITH `matches.cmd` (more specific) before catch-alls, then by
  * action priority (`reject` < `ask` < `allow`), then by `cmd`.
@@ -485,7 +513,7 @@ function convertRulesyncToAmp(config: PermissionsConfig): {
 
       if (action === "deny") {
         if (pattern === "*") {
-          // Whole-tool disable stays on the legacy `amp.tools.disable` surface.
+          // Whole-tool disable goes to `amp.tools.disable`.
           disable.push(category);
         } else {
           permissions.push({
@@ -497,7 +525,7 @@ function convertRulesyncToAmp(config: PermissionsConfig): {
         continue;
       }
 
-      // allow / ask → amp.permissions (omit `matches` for the catch-all).
+      // allow / ask → plugin rules (omit `matches` for the catch-all).
       const ampAction: AmpManagedAction = action === "allow" ? "allow" : "ask";
       permissions.push({
         tool: category,
@@ -514,7 +542,7 @@ function convertRulesyncToAmp(config: PermissionsConfig): {
 }
 
 /**
- * Stable, deterministic ordering for generated `amp.permissions` entries.
+ * Stable, deterministic ordering for generated plugin rules.
  * Order: fail-closed action priority (`reject` < `ask` < `allow`) FIRST — so the
  * ordering is globally fail-closed even across glob tool names — then specific
  * (has `matches.cmd`) before catch-all, then tool name, then `cmd`.

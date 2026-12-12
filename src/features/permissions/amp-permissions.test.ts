@@ -28,6 +28,30 @@ const makeRulesyncPermissionsJson = (testDir: string, json: unknown): RulesyncPe
     fileContent: JSON.stringify(json),
   });
 
+/**
+ * The rule list embedded in the generated `rulesync-permissions.ts` plugin, or
+ * `[]` for the empty plugin.
+ */
+const pluginRules = (content: string): unknown[] => {
+  const match = /const RULES: Rule\[\] = ([\s\S]*?);\n\nconst SHELL_TOOLS/.exec(content);
+  return match?.[1] ? JSON.parse(match[1]) : [];
+};
+
+const generatePlugin = (
+  testDir: string,
+  json: unknown,
+  options: { global?: boolean; logger?: ReturnType<typeof createMockLogger> } = {},
+) => {
+  const files = AmpPermissions.getAuxiliaryFiles({
+    outputRoot: testDir,
+    config: makeRulesyncPermissionsJson(testDir, json).getJson(),
+    global: options.global ?? false,
+    logger: options.logger ?? createMockLogger(),
+  });
+  expect(files).toHaveLength(1);
+  return files[0]!;
+};
+
 describe("AmpPermissions", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
@@ -56,7 +80,7 @@ describe("AmpPermissions", () => {
   });
 
   describe("fromRulesyncPermissions", () => {
-    it("keeps whole-tool deny in amp.tools.disable and emits allow/ask as amp.permissions", async () => {
+    it("keeps whole-tool deny in amp.tools.disable and does not write amp.permissions", async () => {
       const rulesyncPermissions = makeRulesyncPermissions(testDir, {
         edit_file: { "*": "deny" },
         read_file: { "*": "allow" },
@@ -69,80 +93,9 @@ describe("AmpPermissions", () => {
       });
       const json = JSON.parse(instance.getFileContent());
 
-      // Whole-tool deny stays on the legacy disable surface.
       expect(json["amp.tools.disable"]).toEqual(["edit_file"]);
-      // allow/ask are no longer dropped: they become amp.permissions entries.
-      // Ordering is globally fail-closed (ask before allow).
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "web", action: "ask" },
-        { tool: "read_file", action: "allow" },
-      ]);
-    });
-
-    it("emits an argument-specific deny as a reject entry with matches.cmd", async () => {
-      const rulesyncPermissions = makeRulesyncPermissions(testDir, {
-        bash: { "*": "deny", "git *": "deny" },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const json = JSON.parse(instance.getFileContent());
-
-      // The whole-tool deny stays in disable; the argument-specific deny becomes reject.
-      expect(json["amp.tools.disable"]).toEqual(["bash"]);
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "bash", action: "reject", matches: { cmd: "git *" } },
-      ]);
-    });
-
-    it("orders amp.permissions specific-before-catch-all and reject<ask<allow per tool", async () => {
-      const rulesyncPermissions = makeRulesyncPermissions(testDir, {
-        bash: {
-          "*": "allow",
-          "rm *": "deny",
-          "sudo *": "ask",
-          "git *": "allow",
-        },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const json = JSON.parse(instance.getFileContent());
-
-      expect(json["amp.tools.disable"]).toEqual([]);
-      // Entries with matches.cmd come first (sorted reject<ask<allow then cmd),
-      // and the catch-all allow comes last.
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "bash", action: "reject", matches: { cmd: "rm *" } },
-        { tool: "bash", action: "ask", matches: { cmd: "sudo *" } },
-        { tool: "bash", action: "allow", matches: { cmd: "git *" } },
-        { tool: "bash", action: "allow" },
-      ]);
-    });
-
-    it("emits every reject before any allow so a glob-tool allow cannot shadow a specific reject", async () => {
-      // `mcp__*` is a glob tool whose catch-all allow would, under Amp's
-      // first-match-wins, shadow the specific `mcp__github` reject if emitted
-      // first. Global fail-closed ordering puts all rejects ahead.
-      const rulesyncPermissions = makeRulesyncPermissions(testDir, {
-        "mcp__*": { "*": "allow" },
-        mcp__github: { "deploy *": "deny" },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const json = JSON.parse(instance.getFileContent());
-
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "mcp__github", action: "reject", matches: { cmd: "deploy *" } },
-        { tool: "mcp__*", action: "allow" },
-      ]);
+      // Amp removed `amp.permissions`; allow/ask go to the plugin instead.
+      expect("amp.permissions" in json).toBe(false);
     });
 
     it("preserves builtin: prefixes and the * glob verbatim, sorted and deduped", async () => {
@@ -194,54 +147,164 @@ describe("AmpPermissions", () => {
       expect(instance.getRelativeFilePath()).toBe("settings.jsonc");
     });
 
-    it("preserves a pre-existing delegate entry, placing it after generated entries", async () => {
-      await writeFileContent(
-        join(testDir, ".amp", "settings.json"),
-        JSON.stringify({
-          "amp.permissions": [
-            { tool: "bash", action: "delegate", matches: { cmd: "deploy *" } },
-            // A user-authored allow that rulesync owns and should regenerate (wholesale-replace).
-            { tool: "bash", action: "allow", matches: { cmd: "stale *" } },
-          ],
-        }),
-      );
-      const rulesyncPermissions = makeRulesyncPermissions(testDir, {
-        bash: { "git *": "allow" },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const json = JSON.parse(instance.getFileContent());
-
-      expect(json["amp.permissions"]).toEqual([
-        // Regenerated rulesync entry first.
-        { tool: "bash", action: "allow", matches: { cmd: "git *" } },
-        // Pre-existing delegate survives, placed after generated entries.
-        { tool: "bash", action: "delegate", matches: { cmd: "deploy *" } },
-      ]);
-    });
-
-    it("removes amp.permissions when nothing is generated and no delegate is preserved", async () => {
+    it("retracts a stale amp.permissions key and warns", async () => {
       await writeFileContent(
         join(testDir, ".amp", "settings.json"),
         JSON.stringify({
           "amp.permissions": [{ tool: "bash", action: "allow", matches: { cmd: "old *" } }],
+          "amp.mcpServers": { srv: { command: "x" } },
         }),
       );
       const rulesyncPermissions = makeRulesyncPermissions(testDir, {
         edit_file: { "*": "deny" },
       });
+      const logger = createMockLogger();
 
       const instance = await AmpPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions,
+        logger,
       });
       const json = JSON.parse(instance.getFileContent());
 
       expect(json["amp.tools.disable"]).toEqual(["edit_file"]);
       expect("amp.permissions" in json).toBe(false);
+      expect(json["amp.mcpServers"]).toEqual({ srv: { command: "x" } });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls[0]?.[0]).toContain("rulesync-permissions.ts");
+    });
+
+    it("does not warn when the settings file has no amp.permissions key", async () => {
+      const logger = createMockLogger();
+      await AmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions(testDir, { bash: { "git *": "allow" } }),
+        logger,
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("getAuxiliaryFiles (rulesync-permissions.ts plugin)", () => {
+    it("writes the plugin to .amp/plugins in project mode and ~/.config/amp/plugins in global mode", () => {
+      const project = generatePlugin(testDir, { permission: { bash: { "git *": "allow" } } });
+      expect(project.getRelativeDirPath()).toBe(join(".amp", "plugins"));
+      expect(project.getRelativeFilePath()).toBe("rulesync-permissions.ts");
+
+      const global = generatePlugin(
+        testDir,
+        { permission: { bash: { "git *": "allow" } } },
+        { global: true },
+      );
+      expect(global.getRelativeDirPath()).toBe(join(".config", "amp", "plugins"));
+    });
+
+    it("writes an empty plugin when there are no rules", () => {
+      const file = generatePlugin(testDir, { permission: {} });
+      expect(file.getFileContent()).toBe(
+        "// Generated by rulesync. Do not edit manually.\nexport default function () {}\n",
+      );
+    });
+
+    it("registers a tool.call handler that allows, asks and rejects", () => {
+      const content = generatePlugin(testDir, {
+        permission: { bash: { "git *": "allow", "rm *": "deny", "sudo *": "ask" } },
+      }).getFileContent();
+
+      expect(content).toContain(
+        'import type { PluginAPI, ShellCommand, ToolCall } from "@ampcode/plugin";',
+      );
+      expect(content).toContain('amp.on("tool.call", async (event, ctx) => {');
+      expect(content).toContain("amp.helpers.shellCommandFromToolCall(event)");
+      expect(content).toContain("ctx.ui.confirm({");
+      expect(content).toContain("requireHuman: true");
+      expect(content).toContain('action: "reject-and-continue"');
+    });
+
+    it("emits whole-tool deny, allow and ask rules in fail-closed order", () => {
+      const content = generatePlugin(testDir, {
+        permission: {
+          edit_file: { "*": "deny" },
+          read_file: { "*": "allow" },
+          web: { "*": "ask" },
+        },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        { tool: "edit_file", action: "reject" },
+        { tool: "web", action: "ask" },
+        { tool: "read_file", action: "allow" },
+      ]);
+    });
+
+    it("orders rules specific-before-catch-all and reject<ask<allow", () => {
+      const content = generatePlugin(testDir, {
+        permission: {
+          bash: { "*": "allow", "rm *": "deny", "sudo *": "ask", "git *": "allow" },
+        },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        { tool: "bash", action: "reject", matches: { cmd: ["rm *"] } },
+        { tool: "bash", action: "ask", matches: { cmd: ["sudo *"] } },
+        { tool: "bash", action: "allow", matches: { cmd: ["git *"] } },
+        { tool: "bash", action: "allow" },
+      ]);
+    });
+
+    it("emits every reject before any allow so a glob-tool allow cannot shadow a specific reject", () => {
+      const content = generatePlugin(testDir, {
+        permission: { "mcp__*": { "*": "allow" }, mcp__github: { "deploy *": "deny" } },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        { tool: "mcp__github", action: "reject", matches: { cmd: ["deploy *"] } },
+        { tool: "mcp__*", action: "allow" },
+      ]);
+    });
+
+    it("merges authored override rules fail-closed and skips delegate/context entries with a warning", () => {
+      const logger = createMockLogger();
+      const content = generatePlugin(
+        testDir,
+        {
+          permission: { bash: { "*": "allow" } },
+          amp: {
+            permissions: [
+              { tool: "Read", action: "reject", matches: { path: ["*.env", "/secrets/"] } },
+              { tool: "Read", action: "reject", message: "blocked", matches: { path: "/etc/*" } },
+              { tool: "Bash", action: "delegate", to: "approve.sh" },
+              { tool: "Grep", action: "allow", context: "subagent" },
+            ],
+          },
+        },
+        { logger },
+      ).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        { tool: "Read", action: "reject", matches: { path: ["*.env", "/secrets/"] } },
+        { tool: "Read", action: "reject", matches: { path: ["/etc/*"] }, message: "blocked" },
+        { tool: "bash", action: "allow" },
+      ]);
+      const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+      expect(warnings).toHaveLength(2);
+      expect(warnings.some((warning) => warning.includes('"delegate"'))).toBe(true);
+      expect(warnings.some((warning) => warning.includes('"context"'))).toBe(true);
+    });
+
+    it("skips a rule whose regular expression does not compile", () => {
+      const logger = createMockLogger();
+      const content = generatePlugin(
+        testDir,
+        {
+          permission: {},
+          amp: { permissions: [{ tool: "Read", action: "reject", matches: { path: "/[/" } }] },
+        },
+        { logger },
+      ).getFileContent();
+
+      expect(pluginRules(content)).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -396,44 +459,47 @@ describe("AmpPermissions", () => {
   });
 
   describe("amp override (non-cmd matchers / guardedFiles / dangerouslyAllowAll / mcpPermissions)", () => {
-    it("authors sibling settings and appends override permissions after generated entries", async () => {
+    it("writes amp.mcpPermissions in global mode and no longer writes the deprecated keys", async () => {
+      await writeFileContent(
+        join(testDir, ".config", "amp", "settings.json"),
+        JSON.stringify({
+          "amp.guardedFiles.allowlist": ["old/**"],
+          "amp.dangerouslyAllowAll": true,
+        }),
+      );
       const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
         permission: { bash: { "git *": "allow" } },
         amp: {
           dangerouslyAllowAll: false,
           guardedFiles: { allowlist: ["docs/**", "README.md"] },
           mcpPermissions: [{ matches: { command: "playwright" }, action: "allow" }],
-          permissions: [
-            { tool: "Bash", action: "delegate", to: "approve.sh", matches: { path: "/etc/**" } },
-            { tool: "Read", action: "reject", message: "blocked", context: "subagent" },
-          ],
         },
       });
+      const logger = createMockLogger();
 
       const instance = await AmpPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions,
         global: true,
+        logger,
       });
       const json = JSON.parse(instance.getFileContent());
 
-      expect(json["amp.dangerouslyAllowAll"]).toBe(false);
-      expect(json["amp.guardedFiles.allowlist"]).toEqual(["docs/**", "README.md"]);
       expect(json["amp.mcpPermissions"]).toEqual([
         { matches: { command: "playwright" }, action: "allow" },
       ]);
-      // Fail-closed merge: the authored reject leads (so it can't be shadowed by
-      // the generated catch-all allow), then the generated allow, then delegate
-      // as the final fallback.
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "Read", action: "reject", message: "blocked", context: "subagent" },
-        { tool: "bash", action: "allow", matches: { cmd: "git *" } },
-        { tool: "Bash", action: "delegate", to: "approve.sh", matches: { path: "/etc/**" } },
-      ]);
+      // The allowlist rulesync used to write is retracted; a user-level
+      // `amp.dangerouslyAllowAll` is left as it is.
+      expect("amp.guardedFiles.allowlist" in json).toBe(false);
+      expect(json["amp.dangerouslyAllowAll"]).toBe(true);
+      expect("amp.permissions" in json).toBe(false);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = logger.warn.mock.calls[0]?.[0];
+      expect(message).toContain('"amp.guardedFiles" or "amp.dangerouslyAllowAll"');
     });
 
-    it("does not write amp.dangerouslyAllowAll or amp.mcpPermissions in project mode and warns", async () => {
-      // Amp ignores both keys in workspace settings
+    it("does not write amp.mcpPermissions in project mode and warns", async () => {
+      // Amp ignores the key in workspace settings
       // (https://ampcode.com/docs/cli/settings), so a project-level value
       // would silently have no effect. A hand-written value is left untouched.
       await writeFileContent(
@@ -445,8 +511,6 @@ describe("AmpPermissions", () => {
       const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
         permission: { bash: { "git *": "allow" } },
         amp: {
-          dangerouslyAllowAll: true,
-          guardedFiles: { allowlist: ["docs/**"] },
           mcpPermissions: [{ matches: { command: "playwright" }, action: "allow" }],
         },
       });
@@ -459,24 +523,19 @@ describe("AmpPermissions", () => {
       });
       const json = JSON.parse(instance.getFileContent());
 
-      expect(json["amp.dangerouslyAllowAll"]).toBeUndefined();
       expect(json["amp.mcpPermissions"]).toEqual([
         { matches: { url: "https://x" }, action: "reject" },
       ]);
-      expect(json["amp.guardedFiles.allowlist"]).toEqual(["docs/**"]);
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "bash", action: "allow", matches: { cmd: "git *" } },
-      ]);
       expect(logger.warn).toHaveBeenCalledTimes(1);
       const message = logger.warn.mock.calls[0]?.[0];
-      expect(message).toContain('"amp.dangerouslyAllowAll" and "amp.mcpPermissions"');
+      expect(message).toContain('"amp.mcpPermissions"');
       expect(message).toContain("--global");
     });
 
-    it("does not warn in project mode when neither user-only key is authored", async () => {
+    it("does not warn in project mode when no sibling key is authored", async () => {
       const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
         permission: { bash: { "git *": "allow" } },
-        amp: { guardedFiles: { allowlist: ["docs/**"] } },
+        amp: { permissions: [{ tool: "Read", action: "reject", matches: { path: "*.env" } }] },
       });
       const logger = createMockLogger();
 
@@ -487,28 +546,6 @@ describe("AmpPermissions", () => {
       });
 
       expect(logger.warn).not.toHaveBeenCalled();
-    });
-
-    it("orders an authored reject before a generated catch-all allow on the same tool (fail-closed)", async () => {
-      const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
-        permission: { bash: { "*": "allow" } },
-        amp: {
-          permissions: [{ tool: "bash", action: "reject", matches: { path: "/etc/**" } }],
-        },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const entries = JSON.parse(instance.getFileContent())["amp.permissions"];
-
-      // The authored reject must precede the generated catch-all allow, or Amp's
-      // first-match-wins would let the allow shadow it.
-      expect(entries).toEqual([
-        { tool: "bash", action: "reject", matches: { path: "/etc/**" } },
-        { tool: "bash", action: "allow" },
-      ]);
     });
 
     it("round-trips the override through import", async () => {
@@ -553,11 +590,10 @@ describe("AmpPermissions", () => {
   });
 
   describe("round-trip", () => {
-    it("round-trips allow/ask/reject and whole-tool deny through Amp and back", async () => {
+    it("round-trips whole-tool deny through amp.tools.disable", async () => {
       const original = {
-        bash: { "*": "deny", "git *": "allow", "rm *": "deny", "sudo *": "ask" },
+        bash: { "*": "deny", "git *": "allow" },
         read_file: { "*": "allow" },
-        web: { "*": "ask" },
       };
       const rulesyncPermissions = makeRulesyncPermissions(testDir, original);
 
@@ -565,19 +601,13 @@ describe("AmpPermissions", () => {
         outputRoot: testDir,
         rulesyncPermissions,
       });
-      // Re-read the generated settings file shape into a fresh instance.
       await writeFileContent(join(testDir, ".amp", "settings.json"), exported.getFileContent());
       const reimported = await AmpPermissions.fromFile({ outputRoot: testDir });
       const config = JSON.parse(reimported.toRulesyncPermissions().getFileContent());
 
-      expect(config.permission.bash).toEqual({
-        "*": "deny",
-        "git *": "allow",
-        "rm *": "deny",
-        "sudo *": "ask",
-      });
-      expect(config.permission.read_file).toEqual({ "*": "allow" });
-      expect(config.permission.web).toEqual({ "*": "ask" });
+      // The generated plugin cannot be imported, so only the settings-file
+      // surface comes back.
+      expect(config.permission).toEqual({ bash: { "*": "deny" } });
     });
   });
 

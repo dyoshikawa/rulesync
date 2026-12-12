@@ -108,9 +108,10 @@ export const toolPermissionsFactories = new Map<
     {
       class: AmpPermissions,
       meta: {
-        // Amp maps `deny` rules onto `amp.tools.disable` in the shared settings
-        // file: `.amp/settings.json` (project) and
-        // `~/.config/amp/settings.json` (global).
+        // Amp maps whole-tool `deny` rules onto `amp.tools.disable` in the
+        // shared settings file (`.amp/settings.json` / `~/.config/amp/settings.json`)
+        // and every rule onto the generated `rulesync-permissions.ts` plugin
+        // (`.amp/plugins/` / `~/.config/amp/plugins/`).
         supportsProject: true,
         supportsGlobal: true,
       },
