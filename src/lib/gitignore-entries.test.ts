@@ -244,6 +244,8 @@ describe("registry derivation", () => {
       "takt::general::**/.takt/make/",
       "takt::general::**/.takt/config.yaml",
       "takt::rules::**/.takt/workflows/rules/",
+      // Machine-check definitions under rulesync's own `.takt/checks/` namespace.
+      "takt::checks::**/.takt/checks/rulesync/",
       // Muse Code's `--subagent-worktree-isolation` worktrees, which the
       // runtime removes only when they are clean (issue #2727).
       "musecode::general::**/.muse/worktrees/",

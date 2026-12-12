@@ -257,6 +257,7 @@ rulesync.local.jsonc
 **/.takt/make/
 **/.takt/config.yaml
 **/.takt/workflows/rules/
+**/.takt/checks/rulesync/
 **/.muse/worktrees/
 **/.vibe/plugin-data/
 **/.augment-guidelines

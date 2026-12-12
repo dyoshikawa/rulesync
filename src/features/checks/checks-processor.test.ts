@@ -178,6 +178,27 @@ Look for issues.
     expect(toolFiles[0]?.getRelativeFilePath()).toBe("literal.md");
   });
 
+  it("should list Takt machine-check definitions in rulesync's namespace for --delete", async () => {
+    await writeFileContent(join(testDir, ".takt", "config.yaml"), "provider: claude\n");
+    await writeFileContent(join(testDir, ".takt", "checks", "rulesync", "stale.yaml"), "");
+    // Someone else's namespace is never rulesync's to sweep.
+    await writeFileContent(join(testDir, ".takt", "checks", "project", "mine.yaml"), "");
+
+    const processor = new ChecksProcessor({
+      outputRoot: testDir,
+      inputRoots: [join(testDir, RULESYNC_RELATIVE_DIR_PATH)],
+      toolTarget: "takt",
+      logger,
+    });
+
+    const toolFiles = await processor.loadToolFiles({ forDeletion: true });
+
+    // config.yaml is never deletable, so only the stale definition is listed.
+    expect(toolFiles.map((file) => file.getRelativeFilePath())).toEqual([
+      join("checks", "rulesync", "stale.yaml"),
+    ]);
+  });
+
   // `*` is not a legal filename character on Windows.
   it.skipIf(process.platform === "win32")(
     "should not reach a sibling project when the output root ends in a wildcard",

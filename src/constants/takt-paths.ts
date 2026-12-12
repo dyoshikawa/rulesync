@@ -58,3 +58,21 @@ export const TAKT_WORKFLOW_MCP_SERVERS_KEY = "workflow_mcp_servers";
  * @see https://github.com/nrslib/takt/blob/main/docs/workflows.md
  */
 export const TAKT_WORKFLOW_OVERRIDES_KEY = "workflow_overrides";
+
+/**
+ * Takt's external machine-check definition directory (Takt 0.80.0+), resolved
+ * from project `.takt/checks/` and global `~/.takt/checks/` (plus Takt's
+ * bundled `builtins/checks/`). A definition lives at `<namespace>/<name>.yaml`
+ * and is identified by `<namespace>/<name>`.
+ * @see https://github.com/nrslib/takt/blob/main/docs/workflows.md#external-machine-checks-machine_checks
+ */
+export const TAKT_CHECKS_SUBDIR = "checks";
+
+/**
+ * The definition namespaces rulesync owns: one per scope. Takt fails workflow
+ * loading when the same check ID exists in two sources, so a check generated
+ * in both scopes must not land under one ID in `~/.takt/checks/` and
+ * `.takt/checks/` alike.
+ */
+export const TAKT_MACHINE_CHECK_NAMESPACE = "rulesync";
+export const TAKT_GLOBAL_MACHINE_CHECK_NAMESPACE = "rulesync-global";

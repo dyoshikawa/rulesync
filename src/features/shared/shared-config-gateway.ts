@@ -1185,6 +1185,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
           "workflow_runtime_prepare",
           "workflow_command_gates",
           "workflow_system_commands",
+          "workflow_machine_checks",
           "sync_conflict_resolver",
           "allow_git_hooks",
           "allow_git_filters",

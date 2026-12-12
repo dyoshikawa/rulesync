@@ -41,6 +41,7 @@ import { ROOT_REVIEW_MD_FILE_NAME } from "./root-review-md-check.js";
 import { RovodevCheck } from "./rovodev-check.js";
 import { RulesyncCheck } from "./rulesync-check.js";
 import { TaktCheck } from "./takt-check.js";
+import { TAKT_MACHINE_CHECK_FILE_PATTERNS } from "./takt-machine-check.js";
 import {
   ToolCheck,
   ToolCheckForDeletionParams,
@@ -79,8 +80,8 @@ type ToolCheckFactory = {
      * `.agents/checks/`, written by `amp`) sets `false` and is global-only.
      */
     supportsProject?: boolean;
-    /** File pattern for import (e.g., "*.md") */
-    filePattern: string;
+    /** File pattern(s) for import (e.g., "*.md") */
+    filePattern: string | string[];
     /**
      * Whether the upstream reviewer reads this output from the **committed**
      * repository (Cursor Bugbot, Rovo Dev's code reviewer). The gitignore
@@ -328,7 +329,13 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
       // shared `.takt/config.yaml`, so every check collapses into that one file.
       // https://github.com/nrslib/takt/blob/main/docs/workflows.md
       class: TaktCheck,
-      meta: { supportsGlobal: true, filePattern: TAKT_CONFIG_FILE_NAME },
+      // Machine checks (Takt 0.80.0+) add one definition file each under
+      // rulesync's own `checks/<namespace>/`, listed so `--delete` can sweep
+      // the ones no check produces any more.
+      meta: {
+        supportsGlobal: true,
+        filePattern: [TAKT_CONFIG_FILE_NAME, ...TAKT_MACHINE_CHECK_FILE_PATTERNS],
+      },
     },
   ],
 ]);

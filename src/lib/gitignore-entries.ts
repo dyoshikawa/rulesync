@@ -205,6 +205,10 @@ export const HAND_MAINTAINED_GITIGNORE_ENTRIES: ReadonlyArray<GitignoreEntryTag>
   // Workflow-wide rule files written by `takt.facet: workflow-rules`, which
   // `getSettablePaths` does not report (it lists only the policies facet).
   { target: "takt", feature: "rules", entry: "**/.takt/workflows/rules/" },
+  // Machine-check definitions written by `takt.machine_check: true`, which
+  // `getSettablePaths` does not report (it names only config.yaml). Only
+  // rulesync's own namespace: other `.takt/checks/` definitions are the user's.
+  { target: "takt", feature: "checks", entry: "**/.takt/checks/rulesync/" },
   // Meta Muse Code's subagent worktrees: `--subagent-worktree-isolation` checks
   // each child agent out into a repo-relative `.muse/worktrees/<child>` git
   // worktree, and the documented `cleanup_policy: remove_if_clean` removes one

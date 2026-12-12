@@ -92,6 +92,11 @@ const TAKT_SECURITY_POLICIES: Record<string, readonly string[] | null> = {
   // Takt 0.74.0: admits `system_inputs` entries of `type: command`. Independent
   // of `workflow_command_gates.custom_scripts`.
   workflow_system_commands: ["custom_scripts"],
+  // Takt 0.80.0: admits the `type: command` executors of global/project
+  // machine-check definitions (`.takt/checks/`), including the ones the checks
+  // feature writes for `machine_check: true`. Independent of
+  // `workflow_command_gates.custom_scripts`.
+  workflow_machine_checks: ["custom_scripts"],
   sync_conflict_resolver: ["auto_approve_tools"],
   allow_git_hooks: null,
   allow_git_filters: null,
