@@ -98,6 +98,7 @@ const ModelsToolOverrideSchema = z.looseObject({
 export const MODELS_OVERRIDE_TOOL_TARGETS = [
   "goose",
   "hermesagent",
+  "junie",
   "opencode",
   "opencodev1",
   "pi",
@@ -110,6 +111,7 @@ export const RulesyncModelsFileSchema = z.looseObject({
   default: z.optional(ModelsDefaultSchema),
   goose: z.optional(ModelsToolOverrideSchema),
   hermesagent: z.optional(ModelsToolOverrideSchema),
+  junie: z.optional(ModelsToolOverrideSchema),
   opencode: z.optional(ModelsToolOverrideSchema),
   opencodev1: z.optional(ModelsToolOverrideSchema),
   pi: z.optional(ModelsToolOverrideSchema),

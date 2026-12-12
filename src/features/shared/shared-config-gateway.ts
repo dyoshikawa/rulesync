@@ -1177,6 +1177,19 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // The global file at the root of an agent directory relocated by
   // `OMP_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`.
   "config.yml": OMP_CONFIG_DECLARATION,
+  // Junie CLI config (`.junie/config.json` in a trusted project,
+  // `~/.junie/config.json` for the user): the user's own Junie settings sit
+  // beside the keys rulesync writes. Models owns the default `model`, which it
+  // writes only when the source declares a default; hooks owns the `hooks`
+  // block of the user file (Junie ignores project hooks).
+  ".junie/config.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+      models: { kind: "replace-owned-keys", ownedKeys: ["model"] },
+    },
+  },
   ".pi/settings.json": PI_SETTINGS_DECLARATION,
   ".pi/agent/settings.json": PI_AGENT_SETTINGS_DECLARATION,
   ".pi/agent/models.json": PI_MODELS_DECLARATION,

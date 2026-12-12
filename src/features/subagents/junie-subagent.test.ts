@@ -221,6 +221,29 @@ describe("JunieSubagent", () => {
     });
   });
 
+  describe("effort alias", () => {
+    it.each([
+      { label: "only effort", extra: { effort: "high" } },
+      {
+        label: "both, effort winning as Junie does",
+        extra: { reasoningLevel: "low", effort: "high" },
+      },
+    ])("folds effort into reasoningLevel on import ($label)", ({ extra }) => {
+      const frontmatter: JunieSubagentFrontmatter = { name: "a", description: "d", ...extra };
+      const subagent = new JunieSubagent({
+        outputRoot: testDir,
+        relativeDirPath: ".junie/agents",
+        relativeFilePath: "a.md",
+        frontmatter,
+        body: "b",
+        fileContent: stringifyFrontmatter("b", frontmatter),
+      });
+      expect(subagent.toRulesyncSubagent().getFrontmatter().junie).toEqual({
+        reasoningLevel: "high",
+      });
+    });
+  });
+
   describe("fromRulesyncSubagent", () => {
     it("should convert from RulesyncSubagent", () => {
       const rulesyncFrontmatter: RulesyncSubagentFrontmatter = {

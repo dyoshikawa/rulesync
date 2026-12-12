@@ -1,0 +1,825 @@
+// JetBrains Junie mapping for the `models` feature: each model of the
+// models.dev-shaped source becomes one Junie custom model profile
+// (`.junie/models/<provider>--<model>.json`, or `~/.junie/models/` in global
+// mode), and the default becomes `model: "custom:<profile-id>"` in Junie's
+// `config.json`. Junie reads both at project scope (in a trusted project) and
+// at user scope. A credential is only ever an environment variable reference
+// (`${VAR}`), never a literal key.
+//
+// @see https://junie.jetbrains.com/docs/custom-llm-models.html
+// @see https://junie.jetbrains.com/docs/junie-cli-configuration.html
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+import { z } from "zod/mini";
+
+import {
+  JUNIE_CONFIG_FILE_NAME,
+  JUNIE_DIR,
+  JUNIE_MODELS_DIR_PATH,
+} from "../../constants/junie-paths.js";
+import type { ValidationResult } from "../../types/ai-file.js";
+import { ToolFile } from "../../types/tool-file.js";
+import { formatError } from "../../utils/error.js";
+import { directoryExists, listFileNames, readFileContentOrNull } from "../../utils/file.js";
+import type { Logger } from "../../utils/logger.js";
+import { withoutKeys } from "../../utils/object.js";
+import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
+import { isRecord } from "../../utils/type-guards.js";
+import {
+  applySharedConfigPatch,
+  parseSharedConfigFile,
+  sharedConfigFileKey,
+} from "../shared/shared-config-gateway.js";
+import {
+  forTargetModelConfig,
+  type ModelsDefault,
+  ModelsDefaultSchema,
+  type RulesyncModel,
+  type RulesyncModelProvider,
+  type RulesyncModels,
+} from "./rulesync-models.js";
+import {
+  ToolModels,
+  type ToolModelsForDeletionParams,
+  type ToolModelsFromFileParams,
+  type ToolModelsFromRulesyncModelsParams,
+  type ToolModelsSettablePaths,
+} from "./tool-models.js";
+
+const JunieProfileSchema = z.looseObject({
+  id: z.optional(z.string()),
+  baseUrl: z.optional(z.string()),
+  apiType: z.optional(z.string()),
+  displayName: z.optional(z.string()),
+  providerName: z.optional(z.string()),
+  apiKey: z.optional(z.string()),
+  maxContextLength: z.optional(z.number()),
+});
+
+type JunieProfile = z.infer<typeof JunieProfileSchema>;
+
+/**
+ * The Junie `apiType` for each models.dev `npm` package whose protocol Junie
+ * speaks with only an endpoint and a key.
+ */
+const JUNIE_API_TYPE_BY_NPM: Readonly<Record<string, string>> = {
+  "@ai-sdk/openai-compatible": "OpenAICompletion",
+  "@ai-sdk/openai": "OpenAIResponses",
+  "@ai-sdk/anthropic": "Anthropic",
+  "@ai-sdk/google": "Google",
+};
+
+const NPM_BY_JUNIE_API_TYPE: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(JUNIE_API_TYPE_BY_NPM).map(([npm, apiType]) => [apiType, npm]),
+);
+
+// A models.dev `api` is an OpenAI-compatible base URL, so a provider without a
+// package is written with Junie's Chat Completions API type.
+const JUNIE_DEFAULT_API_TYPE = "OpenAICompletion";
+
+/**
+ * Junie uses `baseUrl` as the complete endpoint URL and appends no path, while
+ * a models.dev `api` is the base URL the AI SDK appends its path to. These are
+ * the paths each API type's endpoint adds to that base URL.
+ */
+function endpointSuffix({ apiType, modelId }: { apiType: string; modelId: string }): string {
+  switch (apiType) {
+    case "OpenAIResponses":
+      return "/responses";
+    case "Anthropic":
+      return "/messages";
+    case "Google":
+      return `/models/${modelId}:generateContent`;
+    default:
+      return "/chat/completions";
+  }
+}
+
+function toJunieBaseUrl({
+  apiType,
+  api,
+  modelId,
+}: {
+  apiType: string;
+  api: string;
+  modelId: string;
+}): string {
+  const suffix = endpointSuffix({ apiType, modelId });
+  const trimmed = api.replace(/\/+$/, "");
+  return trimmed.endsWith(suffix) ? trimmed : `${trimmed}${suffix}`;
+}
+
+/**
+ * The models.dev base URL of a Junie endpoint, or `undefined` when the
+ * endpoint does not end with the path its API type adds: generate would append
+ * that path to it again, so such a URL cannot round-trip.
+ */
+function fromJunieBaseUrl({
+  apiType,
+  baseUrl,
+  modelId,
+}: {
+  apiType: string;
+  baseUrl: string;
+  modelId: string;
+}): string | undefined {
+  const suffix = endpointSuffix({ apiType, modelId });
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  if (!trimmed.endsWith(suffix) || trimmed.length === suffix.length) return undefined;
+  return trimmed.slice(0, -suffix.length);
+}
+
+// The profile ID is also the file name, so each part keeps to characters that
+// are safe in a file name on every platform and cannot name a path outside the
+// directory.
+const JUNIE_PROFILE_ID_PART_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+
+// Joins the provider ID and the model key in a profile ID. A provider ID never
+// contains it, so import splits a profile ID back at its first occurrence.
+const JUNIE_PROFILE_ID_SEPARATOR = "--";
+
+const JUNIE_CUSTOM_MODEL_PREFIX = "custom:";
+
+const ENV_REFERENCE_PATTERN = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+
+// Profile fields the models feature has no slot for, reported on import.
+const JUNIE_UNMAPPED_PROFILE_FIELDS = [
+  "auth",
+  "extraHeaders",
+  "extraBody",
+  "temperature",
+  "efforts",
+  "defaultEffort",
+  "primaryModel",
+  "fasterModel",
+] as const;
+
+// The profile fields Rulesync writes; every other field of an existing profile
+// (such as `auth`, `extraHeaders`, `efforts` or `fasterModel`) is kept.
+const JUNIE_MAPPED_PROFILE_FIELDS = [
+  "id",
+  "baseUrl",
+  "apiType",
+  "displayName",
+  "providerName",
+  "apiKey",
+  "maxContextLength",
+] as const;
+
+const isPositiveInteger = (value: number | undefined): value is number =>
+  value !== undefined && Number.isSafeInteger(value) && value > 0;
+
+function isValidProviderId(id: string): boolean {
+  return (
+    JUNIE_PROFILE_ID_PART_PATTERN.test(id) &&
+    !id.includes(JUNIE_PROFILE_ID_SEPARATOR) &&
+    !id.endsWith("-")
+  );
+}
+
+/**
+ * The profile ID of a model: `<provider>--<model-key>`, or the provider ID
+ * alone when the provider's only model has the provider's own ID as its key.
+ * That second form is how a hand-written profile without the separator is
+ * imported (see {@link fromJunieProfileId}), so it keeps its file name and
+ * the default that points at it.
+ */
+export function toJunieProfileId({
+  providerId,
+  modelKey,
+  modelCount,
+}: {
+  providerId: string;
+  modelKey: string;
+  modelCount: number;
+}): string {
+  if (providerId === modelKey && modelCount === 1) return providerId;
+  return `${providerId}${JUNIE_PROFILE_ID_SEPARATOR}${modelKey}`;
+}
+
+/**
+ * The provider ID and model key a profile ID stands for. A profile ID without
+ * the separator (a hand-written profile) stands for itself on both sides, the
+ * inverse of the single-model form of {@link toJunieProfileId}.
+ */
+function fromJunieProfileId(profileId: string): { providerId: string; modelKey: string } {
+  const index = profileId.indexOf(JUNIE_PROFILE_ID_SEPARATOR);
+  if (index <= 0 || index + JUNIE_PROFILE_ID_SEPARATOR.length >= profileId.length) {
+    return { providerId: profileId, modelKey: profileId };
+  }
+  return {
+    providerId: profileId.slice(0, index),
+    modelKey: profileId.slice(index + JUNIE_PROFILE_ID_SEPARATOR.length),
+  };
+}
+
+/**
+ * The API type and base URL of a provider Junie can load, or why it is
+ * skipped.
+ */
+function checkJunieProvider({
+  id,
+  provider,
+}: {
+  id: string;
+  provider: RulesyncModelProvider;
+}): { apiType: string; api: string } | { skip: string } {
+  if (!isValidProviderId(id)) {
+    return {
+      skip: `Junie models: skipping provider "${id}": a provider ID becomes part of a profile file name, so it uses only letters, digits, ".", "_" and "-", does not start with "." or "-", does not end with "-", and does not contain "--".`,
+    };
+  }
+  const api = provider.api === "" ? undefined : provider.api;
+  if (api === undefined) {
+    return {
+      skip: `Junie models: skipping provider "${id}": it has no base URL (\`api\`), which a Junie custom model profile requires.`,
+    };
+  }
+  const apiType =
+    provider.npm === undefined ? JUNIE_DEFAULT_API_TYPE : JUNIE_API_TYPE_BY_NPM[provider.npm];
+  if (apiType === undefined) {
+    return {
+      skip: `Junie models: skipping provider "${id}": its package "${provider.npm}" has no Junie \`apiType\` (Junie speaks the OpenAI Chat Completions, OpenAI Responses, Anthropic and Google APIs).`,
+    };
+  }
+  return { apiType, api };
+}
+
+/** One model of a provider as a Junie profile, or `undefined` when it is skipped. */
+function toJunieProfile({
+  providerId,
+  provider,
+  apiType,
+  api,
+  modelKey,
+  model,
+  logger,
+}: {
+  providerId: string;
+  provider: RulesyncModelProvider;
+  apiType: string;
+  api: string;
+  modelKey: string;
+  model: RulesyncModel;
+  logger?: Logger;
+}): JunieProfile | undefined {
+  if (!JUNIE_PROFILE_ID_PART_PATTERN.test(modelKey)) {
+    logger?.warn(
+      `Junie models: skipping model "${modelKey}" of provider "${providerId}": a model key becomes part of a profile file name, so it uses only letters, digits, ".", "_" and "-" and does not start with "." or "-". The model's \`id\` may hold any value.`,
+    );
+    return undefined;
+  }
+  if (model.id === "") {
+    logger?.warn(
+      `Junie models: skipping model "${modelKey}" of provider "${providerId}": its id is empty.`,
+    );
+    return undefined;
+  }
+  const apiKeyEnv = provider.env?.[0];
+  return {
+    id: model.id,
+    baseUrl: toJunieBaseUrl({ apiType, api, modelId: model.id }),
+    apiType,
+    ...(model.name !== undefined && model.name !== "" && { displayName: model.name }),
+    ...(provider.name !== undefined && provider.name !== "" && { providerName: provider.name }),
+    ...(apiKeyEnv !== undefined && { apiKey: `\${${apiKeyEnv}}` }),
+    ...(isPositiveInteger(model.limit?.context) && { maxContextLength: model.limit.context }),
+  };
+}
+
+/** Every profile the source yields for Junie, keyed by profile ID. */
+export function toJunieProfiles({
+  providers,
+  logger,
+}: {
+  providers: Record<string, RulesyncModelProvider>;
+  logger?: Logger;
+}): Record<string, JunieProfile> {
+  const out: Record<string, JunieProfile> = {};
+  for (const [providerId, provider] of Object.entries(providers)) {
+    if (isPrototypePollutionKey(providerId)) continue;
+    const checked = checkJunieProvider({ id: providerId, provider });
+    if ("skip" in checked) {
+      logger?.warn(checked.skip);
+      continue;
+    }
+    const models = Object.entries(provider.models ?? {});
+    if (models.length === 0) {
+      logger?.warn(
+        `Junie models: provider "${providerId}" declares no models, so no profile is written for it (a Junie profile holds one model).`,
+      );
+      continue;
+    }
+    for (const [modelKey, model] of models) {
+      if (isPrototypePollutionKey(modelKey)) continue;
+      const profile = toJunieProfile({
+        providerId,
+        provider,
+        apiType: checked.apiType,
+        api: checked.api,
+        modelKey,
+        model,
+        logger,
+      });
+      if (profile) {
+        out[toJunieProfileId({ providerId, modelKey, modelCount: models.length })] = profile;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The generated profile merged over an existing profile file with the same
+ * ID: the fields Rulesync maps are replaced, and every other field is kept. A
+ * hand-set `apiKey` is kept as well when the source names no `env`, since
+ * Rulesync has nothing to put in its place. An existing file that is not a
+ * JSON object is left alone (`undefined`) rather than overwritten.
+ */
+export function mergeJunieProfile({
+  relativePath,
+  existingContent,
+  generated,
+  logger,
+}: {
+  relativePath: string;
+  existingContent: string | null;
+  generated: JunieProfile;
+  logger?: Logger;
+}): Record<string, unknown> | undefined {
+  if (existingContent === null || existingContent.trim() === "") return generated;
+  let existing: unknown;
+  try {
+    existing = JSON.parse(existingContent);
+  } catch {
+    // The parser's message quotes part of the input, which may hold a key.
+    logger?.warn(
+      `Junie models: not writing ${relativePath}: the existing file is not valid JSON. Fix or remove it, then generate again.`,
+    );
+    return undefined;
+  }
+  if (!isRecord(existing)) {
+    logger?.warn(
+      `Junie models: not writing ${relativePath}: the existing file is not a JSON object. Fix or remove it, then generate again.`,
+    );
+    return undefined;
+  }
+  const merged: Record<string, unknown> = {
+    ...withoutKeys(existing, JUNIE_MAPPED_PROFILE_FIELDS),
+    ...(generated.apiKey === undefined &&
+      typeof existing.apiKey === "string" && { apiKey: existing.apiKey }),
+    ...generated,
+  };
+  if (!isDeepStrictEqual(existing, merged)) {
+    logger?.warn(
+      `Junie models: updating ${relativePath} with the generated profile (fields Rulesync has no slot for are kept).`,
+    );
+  }
+  return merged;
+}
+
+/**
+ * The profile ID the source's default names, or `undefined` (with a warning)
+ * when it names no profile Rulesync writes. The default's model may be a model
+ * key or a model `id` of the default provider.
+ */
+function toJunieDefaultProfileId({
+  defaultValue,
+  providers,
+  profiles,
+  logger,
+}: {
+  defaultValue: ModelsDefault;
+  providers: Record<string, RulesyncModelProvider>;
+  profiles: Record<string, JunieProfile>;
+  logger?: Logger;
+}): string | undefined {
+  const providerId = defaultValue.provider;
+  const models = Object.hasOwn(providers, providerId)
+    ? (providers[providerId]?.models ?? {})
+    : undefined;
+  const modelKey =
+    models === undefined
+      ? undefined
+      : Object.hasOwn(models, defaultValue.model)
+        ? defaultValue.model
+        : Object.entries(models).find(([, model]) => model.id === defaultValue.model)?.[0];
+  const profileId =
+    modelKey === undefined || models === undefined
+      ? undefined
+      : toJunieProfileId({ providerId, modelKey, modelCount: Object.keys(models).length });
+  if (profileId === undefined || !Object.hasOwn(profiles, profileId)) {
+    logger?.warn(
+      `Junie models: not writing the default model: "${providerId}/${defaultValue.model}" is not a model Rulesync writes a Junie profile for.`,
+    );
+    return undefined;
+  }
+  return profileId;
+}
+
+function fromJunieDefault(config: Record<string, unknown>): ModelsDefault | undefined {
+  const { model } = config;
+  if (typeof model !== "string" || !model.startsWith(JUNIE_CUSTOM_MODEL_PREFIX)) {
+    return undefined;
+  }
+  const profileId = model.slice(JUNIE_CUSTOM_MODEL_PREFIX.length);
+  if (profileId === "") return undefined;
+  const { providerId, modelKey } = fromJunieProfileId(profileId);
+  const candidate = { provider: providerId, model: modelKey };
+  return ModelsDefaultSchema.safeParse(candidate).success ? candidate : undefined;
+}
+
+type ImportedProfile = { profileId: string; profile: JunieProfile };
+
+function fromJunieApiKey({
+  profileId,
+  apiKey,
+  logger,
+}: {
+  profileId: string;
+  apiKey: string | undefined;
+  logger?: Logger;
+}): string[] | undefined {
+  if (apiKey === undefined) return undefined;
+  const name = ENV_REFERENCE_PATTERN.exec(apiKey.trim())?.[1];
+  if (name === undefined) {
+    logger?.warn(
+      `Junie models: the \`apiKey\` of profile "${profileId}" is not a \`\${VAR}\` reference, so it is not imported. Set it as an \`env\` name in .rulesync/models.jsonc.`,
+    );
+    return undefined;
+  }
+  return [name];
+}
+
+/** The provider fields a profile implies, or `undefined` when it is skipped. */
+function fromJunieProfile({
+  profileId,
+  profile,
+  logger,
+}: ImportedProfile & { logger?: Logger }):
+  | { provider: Omit<RulesyncModelProvider, "models">; modelId: string; model: RulesyncModel }
+  | undefined {
+  const { id, baseUrl, apiType } = profile;
+  if (!id || !baseUrl || !apiType) {
+    logger?.warn(
+      `Junie models: profile "${profileId}" lacks one of \`id\`, \`baseUrl\` and \`apiType\`, so it is not imported.`,
+    );
+    return undefined;
+  }
+  const npm = NPM_BY_JUNIE_API_TYPE[apiType];
+  if (npm === undefined) {
+    logger?.warn(
+      `Junie models: profile "${profileId}" uses the \`apiType\` "${apiType}", which has no models.dev package, so it is not imported.`,
+    );
+    return undefined;
+  }
+  const api = fromJunieBaseUrl({ apiType, baseUrl, modelId: id });
+  if (api === undefined) {
+    logger?.warn(
+      `Junie models: profile "${profileId}" has a \`baseUrl\` that does not end with the "${endpointSuffix({ apiType, modelId: id })}" path of its \`apiType\` "${apiType}", so it is not imported (generate would append that path to it again).`,
+    );
+    return undefined;
+  }
+  const unmapped = JUNIE_UNMAPPED_PROFILE_FIELDS.filter((field) => Object.hasOwn(profile, field));
+  if (unmapped.length > 0) {
+    logger?.warn(
+      `Junie models: profile "${profileId}" sets ${unmapped.map((field) => `\`${field}\``).join(", ")}, which .rulesync/models.jsonc has no slot for, so ${unmapped.length === 1 ? "it is" : "they are"} not imported.`,
+    );
+  }
+  const env = fromJunieApiKey({ profileId, apiKey: profile.apiKey, logger });
+  return {
+    provider: {
+      ...(profile.providerName !== undefined && { name: profile.providerName }),
+      api,
+      ...(env !== undefined && { env }),
+      npm,
+    },
+    modelId: id,
+    model: {
+      id,
+      ...(profile.displayName !== undefined && { name: profile.displayName }),
+      ...(isPositiveInteger(profile.maxContextLength) && {
+        limit: { context: profile.maxContextLength },
+      }),
+    },
+  };
+}
+
+/**
+ * Profiles grouped back into providers by the provider ID their profile ID
+ * names. Profiles of one provider that disagree on a provider field keep the
+ * first profile's value.
+ */
+function fromJunieProfiles({
+  profiles,
+  logger,
+}: {
+  profiles: ImportedProfile[];
+  logger?: Logger;
+}): Record<string, RulesyncModelProvider> {
+  const out: Record<string, RulesyncModelProvider> = {};
+  for (const imported of profiles) {
+    const entry = fromJunieProfile({ ...imported, logger });
+    if (!entry) continue;
+    const { providerId, modelKey } = fromJunieProfileId(imported.profileId);
+    if (isPrototypePollutionKey(providerId) || isPrototypePollutionKey(modelKey)) continue;
+    const existing = Object.hasOwn(out, providerId) ? out[providerId] : undefined;
+    if (existing === undefined) {
+      out[providerId] = { ...entry.provider, models: { [modelKey]: entry.model } };
+      continue;
+    }
+    const { models, ...existingProvider } = existing;
+    if (!isDeepStrictEqual(existingProvider, entry.provider)) {
+      logger?.warn(
+        `Junie models: profile "${imported.profileId}" disagrees with another profile of provider "${providerId}" on its endpoint, API type, key or provider name; the provider keeps the first profile's values.`,
+      );
+    }
+    out[providerId] = { ...existing, models: { ...models, [modelKey]: entry.model } };
+  }
+  return out;
+}
+
+/**
+ * Warns about `provider` and `effort` keys beside the `model` a default
+ * rewrites: Rulesync does not own them, but `provider` names a bring-your-own-key provider
+ * for a built-in model and `effort` must be one the new profile supports, so
+ * either may no longer fit a `custom:` model.
+ */
+function warnStaleJunieModelKeys({
+  existingContent,
+  filePath,
+  logger,
+}: {
+  existingContent: string;
+  filePath: string;
+  logger?: Logger;
+}): void {
+  if (!logger || existingContent.trim() === "") return;
+  let config: Record<string, unknown>;
+  try {
+    config = parseSharedConfigFile({
+      fileKey: sharedConfigFileKey(junieConfigPaths()),
+      fileContent: existingContent,
+      filePath,
+    });
+  } catch {
+    // The gateway reports an unparseable file itself.
+    return;
+  }
+  const stale = (["provider", "effort"] as const).filter((key) => config[key] !== undefined);
+  if (stale.length > 0) {
+    logger.warn(
+      `Junie models: ${filePath} also sets ${stale.map((key) => `\`${key}\``).join(" and ")} beside the default \`model\` Rulesync writes; Rulesync leaves ${stale.length === 1 ? "it" : "them"} as is, so check that ${stale.length === 1 ? "it fits" : "they fit"} the custom model profile.`,
+    );
+  }
+}
+
+const junieConfigPaths = (): ToolModelsSettablePaths => ({
+  relativeDirPath: JUNIE_DIR,
+  relativeFilePath: JUNIE_CONFIG_FILE_NAME,
+});
+
+/**
+ * One Junie custom model profile. Rulesync writes it, and never deletes it:
+ * the directory also holds profiles users write by hand, so a profile that is
+ * no longer generated may be the user's.
+ */
+export class JunieModelProfile extends ToolFile {
+  override isDeletable(): boolean {
+    return false;
+  }
+
+  validate(): ValidationResult {
+    return { success: true, error: null };
+  }
+}
+
+/**
+ * Models generator for **JetBrains Junie**. Its main file is Junie's
+ * `config.json`, which carries the default (`model`); each model is an
+ * auxiliary custom model profile.
+ */
+export class JunieModels extends ToolModels {
+  private readonly profiles: ImportedProfile[];
+  private readonly defaultValue: ModelsDefault | undefined;
+  private readonly logger: Logger | undefined;
+
+  constructor(
+    params: ConstructorParameters<typeof ToolModels>[0] & {
+      profiles?: ImportedProfile[];
+      logger?: Logger;
+    },
+  ) {
+    super(params);
+    this.profiles = params.profiles ?? [];
+    this.logger = params.logger;
+    let config: Record<string, unknown> = {};
+    try {
+      config = parseSharedConfigFile({
+        fileKey: sharedConfigFileKey(junieConfigPaths()),
+        fileContent: this.fileContent ?? "",
+      });
+    } catch {
+      // Import of an unreadable config reads no default; a write refuses it in
+      // the gateway instead.
+    }
+    this.defaultValue = fromJunieDefault(config);
+  }
+
+  /** config.json carries every other Junie setting, hooks included. */
+  override isDeletable(): boolean {
+    return false;
+  }
+
+  /** Without a default, nothing is written to config.json; never create it empty. */
+  override shouldSkipCreationWhenPayloadEmpty(): boolean {
+    return true;
+  }
+
+  static getSettablePaths(_options: { global?: boolean } = {}): ToolModelsSettablePaths {
+    return junieConfigPaths();
+  }
+
+  private static async readProfiles({
+    outputRoot,
+    logger,
+  }: {
+    outputRoot: string;
+    logger?: Logger;
+  }): Promise<ImportedProfile[]> {
+    const dirPath = join(outputRoot, JUNIE_MODELS_DIR_PATH);
+    const out: ImportedProfile[] = [];
+    if (!(await directoryExists(dirPath))) return out;
+    const fileNames = await listFileNames(dirPath, { nameFilter: (n) => n.endsWith(".json") });
+    for (const fileName of fileNames.toSorted()) {
+      const profileId = fileName.slice(0, -".json".length);
+      if (profileId === "" || isPrototypePollutionKey(profileId)) continue;
+      const content = await readFileContentOrNull(join(dirPath, fileName));
+      if (content === null) continue;
+      const relativePath = join(JUNIE_MODELS_DIR_PATH, fileName);
+      let raw: unknown;
+      try {
+        raw = JSON.parse(content);
+      } catch {
+        // The parser's message quotes part of the input, which may hold a key.
+        logger?.warn(`Junie models: skipping ${relativePath}: it is not valid JSON.`);
+        continue;
+      }
+      const result = JunieProfileSchema.safeParse(raw);
+      if (!result.success) {
+        logger?.warn(`Junie models: skipping ${relativePath}: ${formatError(result.error)}`);
+        continue;
+      }
+      out.push({ profileId, profile: result.data });
+    }
+    return out;
+  }
+
+  static async fromFile({
+    outputRoot = process.cwd(),
+    validate = true,
+    global = false,
+    logger,
+  }: ToolModelsFromFileParams): Promise<JunieModels> {
+    const paths = this.getSettablePaths({ global });
+    const fileContent = await readFileContentOrNull(
+      join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
+    );
+    return new JunieModels({
+      outputRoot,
+      relativeDirPath: paths.relativeDirPath,
+      relativeFilePath: paths.relativeFilePath,
+      fileContent: fileContent ?? "",
+      validate,
+      global,
+      profiles: await this.readProfiles({ outputRoot, logger }),
+      logger,
+    });
+  }
+
+  /**
+   * config.json with the default applied when the source declares one: Junie
+   * users set `model` there by hand too, so a file without a `default` leaves
+   * it alone.
+   */
+  static async fromRulesyncModels({
+    outputRoot = process.cwd(),
+    rulesyncModels,
+    validate = true,
+    global = false,
+    logger,
+  }: ToolModelsFromRulesyncModelsParams): Promise<JunieModels> {
+    const paths = this.getSettablePaths({ global });
+    const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
+    const existingContent = (await readFileContentOrNull(filePath)) ?? "";
+    const { providers, default: defaultValue } = forTargetModelConfig({
+      config: rulesyncModels.getJson(),
+      toolTarget: "junie",
+    });
+    let fileContent = existingContent;
+    if (defaultValue) {
+      // Profiles are recomputed silently here; their warnings come from
+      // `getAuxiliaryFiles`, which writes them.
+      const profileId = toJunieDefaultProfileId({
+        defaultValue,
+        providers,
+        profiles: toJunieProfiles({ providers }),
+        logger,
+      });
+      if (profileId !== undefined) {
+        warnStaleJunieModelKeys({ existingContent, filePath, logger });
+        fileContent = applySharedConfigPatch({
+          fileKey: sharedConfigFileKey(paths),
+          feature: "models",
+          existingContent,
+          patch: { model: `${JUNIE_CUSTOM_MODEL_PREFIX}${profileId}` },
+          filePath,
+          logger,
+        });
+      }
+    }
+    return new JunieModels({
+      outputRoot,
+      relativeDirPath: paths.relativeDirPath,
+      relativeFilePath: paths.relativeFilePath,
+      fileContent,
+      validate,
+      global,
+      logger,
+    });
+  }
+
+  /** One custom model profile per model Junie can load. */
+  static override async getAuxiliaryFiles({
+    outputRoot = process.cwd(),
+    global = false,
+    rulesyncModels,
+    logger,
+  }: {
+    outputRoot?: string;
+    global?: boolean;
+    rulesyncModels: RulesyncModels;
+    logger?: Logger;
+  }): Promise<ToolFile[]> {
+    const { providers } = forTargetModelConfig({
+      config: rulesyncModels.getJson(),
+      toolTarget: "junie",
+    });
+    const files: ToolFile[] = [];
+    for (const [profileId, profile] of Object.entries(toJunieProfiles({ providers, logger }))) {
+      const relativeFilePath = `${profileId}.json`;
+      const relativePath = join(JUNIE_MODELS_DIR_PATH, relativeFilePath);
+      const merged = mergeJunieProfile({
+        relativePath,
+        existingContent: await readFileContentOrNull(join(outputRoot, relativePath)),
+        generated: profile,
+        logger,
+      });
+      if (merged === undefined) continue;
+      files.push(
+        new JunieModelProfile({
+          outputRoot,
+          relativeDirPath: JUNIE_MODELS_DIR_PATH,
+          relativeFilePath,
+          fileContent: JSON.stringify(merged, null, 2),
+          global,
+        }),
+      );
+    }
+    return files;
+  }
+
+  hasModelsContent(): boolean {
+    return this.profiles.length > 0 || this.defaultValue !== undefined;
+  }
+
+  toRulesyncModels(): RulesyncModels {
+    return this.toRulesyncModelsDefault({
+      json: {
+        providers: fromJunieProfiles({ profiles: this.profiles, logger: this.logger }),
+        ...(this.defaultValue !== undefined && { default: this.defaultValue }),
+      },
+    });
+  }
+
+  validate(): ValidationResult {
+    return { success: true, error: null };
+  }
+
+  static forDeletion({
+    outputRoot = process.cwd(),
+    relativeDirPath,
+    relativeFilePath,
+    global = false,
+  }: ToolModelsForDeletionParams): JunieModels {
+    return new JunieModels({
+      outputRoot,
+      relativeDirPath,
+      relativeFilePath,
+      fileContent: "",
+      validate: false,
+      global,
+    });
+  }
+}
