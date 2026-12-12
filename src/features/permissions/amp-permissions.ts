@@ -282,7 +282,7 @@ export class AmpPermissions extends ToolPermissions {
     if (json[AMP_PERMISSIONS_KEY] !== undefined) {
       warnRetractedAmpPermissions({
         existing: json[AMP_PERMISSIONS_KEY],
-        planned: buildAmpPluginEntries(config),
+        planned: buildAmpPluginEntries(config).map(({ entry }) => entry),
         settingsPath,
         logger,
       });
@@ -383,7 +383,8 @@ export class AmpPermissions extends ToolPermissions {
 /**
  * The ordered rule candidates of the generated plugin: the canonical rules
  * (whole-tool denials included) followed by the entries authored in the `amp`
- * override.
+ * override, each flagged with whether it may use `/regex/` patterns (authored
+ * entries only).
  *
  * Whole-tool denials are repeated in the plugin: `amp.tools.disable` only
  * matches Amp's exact tool names, while the plugin also maps a `bash` category
@@ -393,14 +394,22 @@ export class AmpPermissions extends ToolPermissions {
  * sort is stable, so generated entries keep their order and authored entries
  * keep author order within each action class.
  */
-function buildAmpPluginEntries(config: PermissionsConfig): AmpPermissionEntry[] {
+function buildAmpPluginEntries(
+  config: PermissionsConfig,
+): Array<{ entry: AmpPermissionEntry; regex: boolean }> {
   const { disable, permissions } = convertRulesyncToAmp(config);
   const generated = sortAmpPermissions([
     ...permissions,
     ...disable.map((tool): AmpPermissionEntry => ({ tool, action: "reject" })),
   ]);
   const authored = config.amp?.permissions ? toPermissionsList(config.amp.permissions) : [];
-  return mergeAmpPermissions([...generated, ...authored]);
+  // Only entries authored in the `amp` override may use `/regex/` patterns;
+  // canonical patterns are always globs.
+  const authoredSet = new Set<AmpPermissionEntry>(authored);
+  return mergeAmpPermissions([...generated, ...authored]).map((entry) => ({
+    entry,
+    regex: authoredSet.has(entry),
+  }));
 }
 
 /**

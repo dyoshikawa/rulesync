@@ -18,16 +18,21 @@ import { isPlainObject } from "../../utils/type-guards.js";
  * - `tool` — an Amp tool name, where `*` matches any run of characters. A rule
  *   whose tool is `Bash` or `shell_command` (any case) matches every shell
  *   command call, whichever of the two names the running Amp uses.
- * - `matches` — per-argument patterns (glob with `*`, or `/regex/`), all of
- *   which must match. The `cmd` key matches the shell command line of a shell
- *   tool call; any other key matches the string argument of that name.
+ * - `matches` — per-argument patterns, all of which must match. The `cmd` key
+ *   matches the shell command line of a shell tool call; any other key matches
+ *   the string argument of that name.
  * - `message` — the text returned to the agent when a `reject` rule fires.
+ * - `regex` — set only on rules authored in the `amp` override: their tool and
+ *   patterns may be `/regex/`. Every other pattern, including any pattern
+ *   generated from the canonical rules, is a `*` glob, so a canonical
+ *   `"/etc/"` stays a literal path glob.
  */
 export type AmpPluginRule = {
   tool: string;
   action: "allow" | "ask" | "reject";
   matches?: Record<string, string[]>;
   message?: string;
+  regex?: true;
 };
 
 /** Tool names (lowercased) that stand for "any shell command call". */
@@ -38,12 +43,12 @@ function isRegexPattern(pattern: string): boolean {
 }
 
 /**
- * Whether `pattern` is usable in the generated plugin. A `/.../` pattern is a
- * regular expression and must compile; any other string is a `*` glob and is
- * always valid.
+ * Whether `pattern` is usable in the generated plugin. When regular
+ * expressions are allowed, a `/.../` pattern is one and must compile; any
+ * other string is a `*` glob and is always valid.
  */
-function isUsablePattern(pattern: string): boolean {
-  if (!isRegexPattern(pattern)) return true;
+function isUsablePattern(pattern: string, regex: boolean): boolean {
+  if (!regex || !isRegexPattern(pattern)) return true;
   try {
     new RegExp(pattern.slice(1, -1));
     return true;
@@ -80,9 +85,11 @@ function normalizeMatches({
   restrictive,
   warnings,
   invalidRegex,
+  regex,
 }: {
   matches: unknown;
   restrictive: boolean;
+  regex: boolean;
   warnings: string[];
   invalidRegex: (pattern: string) => Error;
 }): { matches?: Record<string, string[]>; skipReason?: string } {
@@ -101,7 +108,7 @@ function normalizeMatches({
       warnings.push(`${reason}, so it is left out and the rule matches more calls`);
       continue;
     }
-    const invalid = patterns.find((pattern) => !isUsablePattern(pattern));
+    const invalid = patterns.find((pattern) => !isUsablePattern(pattern, regex));
     if (invalid !== undefined) {
       if (!restrictive) {
         return { skipReason: `the "${key}" pattern ${JSON.stringify(invalid)} does not compile` };
@@ -122,8 +129,17 @@ function normalizeMatches({
  * is dropped, an unusable matcher is dropped, `delegate` becomes `ask`), while
  * an `allow` rule is skipped instead of widened. A regular expression in a
  * `reject`/`ask` rule that does not compile throws, failing the generate.
+ *
+ * `regex` is true only for entries authored in the `amp` override; for
+ * canonical entries every pattern is a glob, so they never throw.
  */
-export function toAmpPluginRule(entry: Record<string, unknown>): AmpPluginRuleConversion {
+export function toAmpPluginRule({
+  entry,
+  regex,
+}: {
+  entry: Record<string, unknown>;
+  regex: boolean;
+}): AmpPluginRuleConversion {
   const { tool, matches, message, context } = entry;
   const warnings: string[] = [];
   if (typeof tool !== "string") return { warnings: ["it has no tool name, so it is skipped"] };
@@ -153,16 +169,17 @@ export function toAmpPluginRule(entry: Record<string, unknown>): AmpPluginRuleCo
     if (!restrictive) return skip('a plugin cannot tell "context" apart');
     warnings.push(`a plugin cannot tell "context" apart, so the rule applies in every context`);
   }
-  if (!isUsablePattern(tool)) {
+  if (!isUsablePattern(tool, regex)) {
     if (!restrictive) return skip(`the tool pattern ${JSON.stringify(tool)} does not compile`);
     throw invalidRegex(tool);
   }
 
   const rule: AmpPluginRule = { tool, action };
-  const normalized = normalizeMatches({ matches, restrictive, warnings, invalidRegex });
+  const normalized = normalizeMatches({ matches, restrictive, warnings, invalidRegex, regex });
   if (normalized.skipReason !== undefined) return skip(normalized.skipReason);
   if (normalized.matches !== undefined) rule.matches = normalized.matches;
   if (action === "reject" && typeof message === "string") rule.message = message;
+  if (regex) rule.regex = true;
   return { rule, warnings };
 }
 
@@ -171,29 +188,49 @@ export function toAmpPluginRule(entry: Record<string, unknown>): AmpPluginRuleCo
  * plain source text (no `${...}` and no backtick, which `\x60` stands for), so
  * it can sit in this raw template unchanged.
  *
- * - Patterns are compiled once, when the plugin loads.
+ * - Patterns are compiled once, when the plugin loads. A rule whose pattern
+ *   fails to compile matches every call when it is `reject`/`ask` and none
+ *   when it is `allow`, so one bad pattern cannot stop the plugin loading.
  * - For a `reject`/`ask` rule on `cmd`, every command chained or nested in the
  *   command line (split on `;`, `&`, `|`, newlines, parentheses and
  *   backticks, so `&&`, `||` and `$(...)` too) is tested as well as the whole
- *   line, so `true && rm -rf /` still hits a `rm *` rule. An `allow` rule is
- *   tested against the whole line only.
+ *   line, also with leading shell keywords, `{`, `!`, wrappers (`time`,
+ *   `exec`, `command`, `builtin`, `nohup`, `sudo`, `env`) and `VAR=value`
+ *   assignments stripped, so `true && rm -rf /` and `if x; then rm -rf /; fi`
+ *   still hit a `rm *` rule. An `allow` rule is tested against the whole line
+ *   only.
+ * - A value longer than 10,000 characters is not tested (bounding the cost of
+ *   a slow regular expression): it counts as a match for a `reject`/`ask` rule
+ *   and as no match for an `allow` rule.
  * - An error while matching counts as a match for a `reject`/`ask` rule and as
  *   no match for an `allow` rule (fail-closed).
  */
 const PLUGIN_RUNTIME = String.raw`type CompiledRule = {
   rule: Rule;
+  // Set when a pattern failed to compile: the rule then matches every call
+  // when it is reject/ask and none when it is allow.
+  broken: boolean;
   tool: RegExp;
   matchers: Array<[string, RegExp[]]>;
 };
 
 const SHELL_TOOLS = new Set(["bash", "shell_command"]);
 
+// Longest value tested against a pattern, to bound the cost of a slow regular
+// expression. A longer value counts as a match for a reject/ask rule.
+const MAX_VALUE_LENGTH = 10000;
+
 // Split points of a shell command line: ; & | newlines, parentheses and
 // backticks, which also covers &&, || and $(...).
 const SEPARATORS = /[;&|\n\r()\x60]/;
 
-function compile(pattern: string): RegExp {
-  if (pattern.length > 2 && pattern.startsWith("/") && pattern.endsWith("/")) {
+// Leading words that run the command after them: shell keywords, grouping,
+// negation, wrappers and variable assignments.
+const PREFIX =
+  /^(?:if|then|do|else|elif|while|until|\{|!|time|exec|command|builtin|nohup|sudo|env|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+/;
+
+function compile(pattern: string, regex: boolean): RegExp {
+  if (regex && pattern.length > 2 && pattern.startsWith("/") && pattern.endsWith("/")) {
     return new RegExp(pattern.slice(1, -1));
   }
   const source = pattern
@@ -203,13 +240,35 @@ function compile(pattern: string): RegExp {
   return new RegExp("^" + source + "$", "s");
 }
 
-const COMPILED: CompiledRule[] = RULES.map((rule) => ({
-  rule,
-  tool: compile(rule.tool),
-  matchers: Object.entries(rule.matches ?? {}).map(
-    ([key, patterns]): [string, RegExp[]] => [key, patterns.map(compile)],
-  ),
-}));
+const NEVER = /$^/;
+
+const COMPILED: CompiledRule[] = RULES.map((rule) => {
+  const regex = rule.regex === true;
+  try {
+    return {
+      rule,
+      broken: false,
+      tool: compile(rule.tool, regex),
+      matchers: Object.entries(rule.matches ?? {}).map(
+        ([key, patterns]): [string, RegExp[]] => [
+          key,
+          patterns.map((pattern) => compile(pattern, regex)),
+        ],
+      ),
+    };
+  } catch {
+    return { rule, broken: true, tool: NEVER, matchers: [] };
+  }
+});
+
+function stripPrefixes(segment: string): string {
+  let current = segment;
+  for (;;) {
+    const next = current.replace(PREFIX, "");
+    if (next === current) return current;
+    current = next;
+  }
+}
 
 function candidates(
   rule: Rule,
@@ -223,23 +282,28 @@ function candidates(
       .split(SEPARATORS)
       .map((segment) => segment.trim())
       .filter((segment) => segment.length > 0);
-    return [shell.command.trim(), ...segments];
+    const stripped = segments.map(stripPrefixes).filter((segment) => segment.length > 0);
+    return [shell.command.trim(), ...segments, ...stripped];
   }
   const value = event.input[key];
   return typeof value === "string" ? [value] : [];
 }
 
+function valueMatches(rule: Rule, patterns: RegExp[], value: string): boolean {
+  if (value.length > MAX_VALUE_LENGTH) return rule.action !== "allow";
+  return patterns.some((pattern) => pattern.test(value));
+}
+
 function ruleMatches(compiled: CompiledRule, event: ToolCall, shell: ShellCommand | null): boolean {
   const { rule } = compiled;
+  if (compiled.broken) return rule.action !== "allow";
   try {
     const toolMatches =
       compiled.tool.test(event.tool) ||
       (shell !== null && SHELL_TOOLS.has(rule.tool.toLowerCase()));
     if (!toolMatches) return false;
     return compiled.matchers.every(([key, patterns]) =>
-      candidates(rule, key, event, shell).some((value) =>
-        patterns.some((pattern) => pattern.test(value)),
-      ),
+      candidates(rule, key, event, shell).some((value) => valueMatches(rule, patterns, value)),
     );
   } catch {
     return rule.action !== "allow";
@@ -309,6 +373,7 @@ export function generateAmpPermissionsPluginCode(rules: AmpPluginRule[]): string
     '  action: "allow" | "ask" | "reject";\n',
     "  matches?: Record<string, string[]>;\n",
     "  message?: string;\n",
+    "  regex?: true;\n",
     "};\n",
     "\n",
     `const RULES: Rule[] = ${JSON.stringify(rules, null, 2)};\n`,
@@ -335,15 +400,15 @@ export function createAmpPermissionsPluginFile({
   logger,
 }: {
   outputRoot?: string;
-  entries: Array<Record<string, unknown>>;
+  entries: Array<{ entry: Record<string, unknown>; regex: boolean }>;
   global: boolean;
   logger?: Logger;
 }): AmpPermissionsPluginFile {
   const relativeDirPath = global ? AMP_PLUGINS_GLOBAL_DIR : AMP_PLUGINS_PROJECT_DIR;
   const pluginPath = join(relativeDirPath, AMP_PERMISSIONS_PLUGIN_FILE_NAME);
   const rules: AmpPluginRule[] = [];
-  for (const entry of entries) {
-    const { rule, warnings } = toAmpPluginRule(entry);
+  for (const { entry, regex } of entries) {
+    const { rule, warnings } = toAmpPluginRule({ entry, regex });
     for (const warning of warnings) {
       logger?.warn(`Amp permission rule ${formatEntry(entry)} in ${pluginPath}: ${warning}.`);
     }

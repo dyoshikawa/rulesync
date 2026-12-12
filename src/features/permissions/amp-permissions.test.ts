@@ -314,12 +314,24 @@ describe("AmpPermissions", () => {
         { logger },
       ).getFileContent();
 
+      // Authored entries carry `regex: true`; generated ones never do.
       expect(pluginRules(content)).toEqual([
-        { tool: "Read", action: "reject", matches: { path: ["*.env", "/secrets/"] } },
-        { tool: "Read", action: "reject", matches: { path: ["/etc/*"] }, message: "blocked" },
-        { tool: "Grep", action: "reject" },
-        { tool: "Bash", action: "ask", matches: { cmd: ["deploy *"] } },
-        { tool: "edit_file", action: "ask" },
+        {
+          tool: "Read",
+          action: "reject",
+          matches: { path: ["*.env", "/secrets/"] },
+          regex: true,
+        },
+        {
+          tool: "Read",
+          action: "reject",
+          matches: { path: ["/etc/*"] },
+          message: "blocked",
+          regex: true,
+        },
+        { tool: "Grep", action: "reject", regex: true },
+        { tool: "Bash", action: "ask", matches: { cmd: ["deploy *"] }, regex: true },
+        { tool: "edit_file", action: "ask", regex: true },
         { tool: "bash", action: "allow" },
       ]);
       const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
@@ -339,6 +351,18 @@ describe("AmpPermissions", () => {
           amp: { permissions: [{ tool: "Read", action: "reject", matches: { path: "/[/" } }] },
         }),
       ).toThrow(/does not compile/);
+    });
+
+    it("treats slash-delimited canonical patterns as globs and never fails on them", () => {
+      const content = generatePlugin(testDir, {
+        permission: { bash: { "/src/**/": "deny", "/tmp/(x/": "deny", "/etc/": "ask" } },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        { tool: "bash", action: "reject", matches: { cmd: ["/src/**/"] } },
+        { tool: "bash", action: "reject", matches: { cmd: ["/tmp/(x/"] } },
+        { tool: "bash", action: "ask", matches: { cmd: ["/etc/"] } },
+      ]);
     });
 
     it("skips an allow rule whose regular expression does not compile", () => {
@@ -374,10 +398,16 @@ describe("AmpPermissions", () => {
   describe("generated plugin at run time", () => {
     type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
 
-    const loadHandler = async (json: unknown): Promise<Handler> => {
+    let loadCount = 0;
+    const loadHandler = async (
+      json: unknown,
+      transform: (content: string) => string = (content) => content,
+    ): Promise<Handler> => {
       const file = generatePlugin(testDir, json);
-      const filePath = join(testDir, ".amp", "plugins", "rulesync-permissions.ts");
-      await writeFileContent(filePath, file.getFileContent());
+      // A fresh file name per load, so each test gets its own module instance.
+      loadCount += 1;
+      const filePath = join(testDir, ".amp", "plugins", `rulesync-permissions-${loadCount}.ts`);
+      await writeFileContent(filePath, transform(file.getFileContent()));
       const module = await tsImport(pathToFileURL(filePath).href, import.meta.url);
       const on = vi.fn();
       module.default({
@@ -456,6 +486,88 @@ describe("AmpPermissions", () => {
         });
       }
       await expect(handler(shellCall("git log | head"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("rejects a denied command behind shell keywords, wrappers and assignments", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      });
+
+      for (const command of [
+        "if true; then rm -rf /; fi",
+        "if rm -rf /; then :; fi",
+        "for f in a; do rm -rf /; done",
+        "{ rm -rf /; }",
+        "! rm -rf /",
+        "time rm -rf /",
+        "exec rm -rf /",
+        "command rm -rf /",
+        "VAR=1 rm -rf /",
+        "A=1 B=2 nohup rm -rf /",
+        "sudo rm -rf /",
+        "git status && env FOO=1 rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toMatchObject({
+          action: "reject-and-continue",
+        });
+      }
+      await expect(handler(shellCall("time git log"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("matches slash-delimited canonical patterns as literal globs", async () => {
+      const handler = await loadHandler({ permission: { bash: { "/etc/": "deny" } } });
+
+      await expect(handler(shellCall("/etc/"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+      // Not an unanchored regular expression.
+      await expect(handler(shellCall("cat /etc/passwd"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("still loads when a pattern does not compile, failing closed for that rule", async () => {
+      const json = {
+        permission: {},
+        amp: {
+          permissions: [
+            { tool: "Read", action: "allow", matches: { path: "/^allowed$/" } },
+            { tool: "Read", action: "reject", matches: { path: "/^denied$/" } },
+          ],
+        },
+      };
+      const read = (path: string) => ({ tool: "Read", input: { path } });
+
+      const brokenReject = await loadHandler(json, (content) =>
+        content.replace('"/^denied$/"', '"/[/"'),
+      );
+      // The broken reject matches every call.
+      await expect(brokenReject(read("anything"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+      await expect(brokenReject({ tool: "edit_file", input: {} }, noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+
+      const brokenAllow = await loadHandler(json, (content) =>
+        content.replace('"/^allowed$/"', '"/[/"'),
+      );
+      // The broken allow matches nothing; the working reject still applies.
+      await expect(brokenAllow(read("denied"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+      await expect(brokenAllow(read("allowed"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("counts an over-long value as a match for a reject rule", async () => {
+      const handler = await loadHandler({
+        permission: {},
+        amp: { permissions: [{ tool: "Read", action: "reject", matches: { path: "*.env" } }] },
+      });
+      const read = (path: string) => ({ tool: "Read", input: { path } });
+
+      await expect(handler(read("a".repeat(10_001)), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+      await expect(handler(read("a".repeat(10_000)), noUi())).resolves.toEqual(allow);
     });
 
     it("matches glob metacharacters literally and only * as a wildcard", async () => {
