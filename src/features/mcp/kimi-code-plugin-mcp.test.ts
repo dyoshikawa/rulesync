@@ -137,6 +137,26 @@ describe("KimiCodePluginMcp", () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"outside"'));
   });
 
+  it("skips a server without connection fields with a warning, since a plugin has no user server to override", async () => {
+    const logger = createMockLogger();
+
+    const mcp = await KimiCodePluginMcp.fromRulesyncMcp({
+      outputRoot: pluginRoot,
+      rulesyncMcp: buildRulesyncMcp({
+        github: { disabled: true },
+        finance: { command: "uvx", args: ["kimi-finance-mcp"] },
+      }),
+      logger,
+    });
+
+    expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+      finance: { transport: "stdio", command: "uvx", args: ["kimi-finance-mcp"] },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Kimi Code MCP: skipping "github" because it has no command or url; an entry without connection fields is only accepted as a partial override in a project-level mcp.json.',
+    );
+  });
+
   it("imports the manifest's mcpServers", async () => {
     await writeFileContent(
       join(pluginRoot, "kimi.plugin.json"),
