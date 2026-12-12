@@ -473,8 +473,11 @@ function removeTypeField(config: CopilotcliMcpConfig): McpServers {
     // failure — carrying a string through would reject the WHOLE imported MCP
     // file rather than one key.
     // Copilot CLI's flat OAuth fields are folded back into the canonical
-    // `oauth` object first (see `nestOauthFromCopilotcli`).
-    const { tools, ...withoutTools } = nestOauthFromCopilotcli(server);
+    // `oauth` object first (see `nestOauthFromCopilotcli`). Only a remote
+    // server (one with a url) is folded, matching generate, which writes
+    // OAuth for remote servers only; a local entry is left as it is.
+    const { tools, ...withoutTools } =
+      server.url !== undefined ? nestOauthFromCopilotcli(server) : server;
     const restored = (
       isStringArray(tools)
         ? { ...withoutTools, enabledTools: tools }

@@ -1094,6 +1094,14 @@ describe("CopilotcliMcp", () => {
       });
     });
 
+    it("should not fold OAuth fields on a local server", () => {
+      expect(
+        importServers({
+          local: { type: "stdio", command: "node", oauthClientId: "client-1" },
+        }),
+      ).toEqual({ local: { command: "node", oauthClientId: "client-1" } });
+    });
+
     it("should merge a legacy nested oauth object with the flat fields winning", () => {
       expect(
         importServers({
