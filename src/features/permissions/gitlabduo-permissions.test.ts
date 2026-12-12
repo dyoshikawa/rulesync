@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import { RulesyncPermissionsFileSchema } from "../../types/permissions.js";
 import { readFileContentOrNull, writeFileContent } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import { GitlabduoPermissions, toGitlabduoCommandResource } from "./gitlabduo-permissions.js";
+import { mergeGitlabduoSandbox } from "./gitlabduo-sandbox.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 
 function rulesyncPermissions(config: Record<string, unknown>): RulesyncPermissions {
@@ -256,6 +258,231 @@ describe("GitlabduoPermissions", () => {
         permission: { bash: { "git status": "ask", "rm *": "deny" } },
       });
     });
+  });
+});
+
+describe("GitlabduoPermissions sandbox policy", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    // An empty value is not an absolute path, so Duo (and rulesync) ignore it.
+    vi.stubEnv("XDG_CONFIG_HOME", "");
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  const sandboxPath = () => join(testDir, ".gitlab", "duo", "sandbox.json");
+
+  const auxiliaryFiles = async ({
+    config,
+    global = true,
+    logger = createMockLogger(),
+  }: {
+    config: Record<string, unknown>;
+    global?: boolean;
+    logger?: ReturnType<typeof createMockLogger>;
+  }) =>
+    GitlabduoPermissions.getAuxiliaryFiles({
+      outputRoot: testDir,
+      config: rulesyncPermissions(config).getJson(),
+      global,
+      logger,
+    });
+
+  it("writes the gitlabduo.sandbox override to ~/.gitlab/duo/sandbox.json", async () => {
+    const files = await auxiliaryFiles({
+      config: {
+        permission: {},
+        gitlabduo: {
+          sandbox: {
+            filesystem: { denyRead: ["~/.ssh"], allowWrite: ["~/cache"] },
+            network: { allowedDomains: ["registry.npmjs.org"] },
+          },
+        },
+      },
+    });
+    expect(files).toHaveLength(1);
+    expect(files[0]?.getFilePath()).toBe(sandboxPath());
+    expect(JSON.parse(files[0]?.getFileContent() ?? "")).toEqual({
+      filesystem: { denyRead: ["~/.ssh"], allowWrite: ["~/cache"] },
+      network: { allowedDomains: ["registry.npmjs.org"] },
+    });
+  });
+
+  it("writes nothing without the override, in project scope, or for an empty override", async () => {
+    const sandbox = { filesystem: { denyRead: ["~/.ssh"] } };
+    expect(await auxiliaryFiles({ config: { permission: {} } })).toEqual([]);
+    expect(
+      await auxiliaryFiles({ config: { permission: {}, gitlabduo: { sandbox } }, global: false }),
+    ).toEqual([]);
+    expect(
+      await auxiliaryFiles({ config: { permission: {}, gitlabduo: { sandbox: {} } } }),
+    ).toEqual([]);
+  });
+
+  it("keeps keys the override does not name and removes keys set to an empty list", async () => {
+    await writeFileContent(
+      sandboxPath(),
+      JSON.stringify({
+        filesystem: { denyRead: ["~/.aws"], allowRead: ["~/docs"] },
+        network: { deniedDomains: ["example.com"] },
+        srt: { enableWeakerNestedSandbox: true },
+      }),
+    );
+    const files = await auxiliaryFiles({
+      config: {
+        permission: {},
+        gitlabduo: {
+          sandbox: { filesystem: { denyRead: ["~/.ssh"] }, network: { deniedDomains: [] } },
+        },
+      },
+    });
+    expect(JSON.parse(files[0]?.getFileContent() ?? "")).toEqual({
+      filesystem: { denyRead: ["~/.ssh"], allowRead: ["~/docs"] },
+      srt: { enableWeakerNestedSandbox: true },
+    });
+  });
+
+  it("refuses to rewrite a policy file it cannot parse", async () => {
+    await writeFileContent(sandboxPath(), "{ not json");
+    await expect(
+      auxiliaryFiles({
+        config: { permission: {}, gitlabduo: { sandbox: { filesystem: { denyRead: ["x"] } } } },
+      }),
+    ).rejects.toThrow(/Failed to parse/);
+  });
+
+  it("warns about entries GitLab Duo drops", async () => {
+    const logger = createMockLogger();
+    await auxiliaryFiles({
+      config: {
+        permission: {},
+        gitlabduo: {
+          sandbox: {
+            filesystem: { denyWrite: ["/tmp/**", "~/.ssh", "/"] },
+            network: { deniedDomains: ["gitlab.com", "example.com"] },
+          },
+        },
+      },
+      logger,
+    });
+    const messages = logger.warn.mock.calls.map((call) => String(call[0]));
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toContain("/tmp/**, /");
+    expect(messages[0]).not.toContain("~/.ssh");
+    expect(messages[1]).toContain("gitlab.com");
+    expect(messages[1]).not.toContain("example.com");
+  });
+
+  it("rejects an unknown sandbox key on the rulesync source", () => {
+    const parse = (sandbox: unknown) =>
+      RulesyncPermissionsFileSchema.safeParse({ permission: {}, gitlabduo: { sandbox } }).success;
+    expect(parse({ filesystem: { denyReads: ["~/.ssh"] } })).toBe(false);
+    expect(parse({ proxy: {} })).toBe(false);
+    expect(parse({ network: { allowLocalBinding: "yes" } })).toBe(false);
+    expect(parse({ srt: { ignoreViolations: { "npm *": ["/a"] } } })).toBe(true);
+  });
+
+  it("imports the policy into gitlabduo.sandbox", async () => {
+    await writeFileContent(
+      sandboxPath(),
+      JSON.stringify({
+        filesystem: { denyRead: ["~/.ssh"] },
+        network: { allowLocalBinding: true },
+      }),
+    );
+    const permissions = await GitlabduoPermissions.fromFile({ outputRoot: testDir, global: true });
+    expect(permissions.toRulesyncPermissions().getJson()).toEqual({
+      permission: {},
+      gitlabduo: {
+        sandbox: { filesystem: { denyRead: ["~/.ssh"] }, network: { allowLocalBinding: true } },
+      },
+    });
+  });
+
+  it("imports Duo's default policy (all lists empty) as no override", async () => {
+    await writeFileContent(
+      sandboxPath(),
+      JSON.stringify({
+        filesystem: { allowRead: [], denyRead: [], allowWrite: [], denyWrite: [] },
+        network: { allowedDomains: [], deniedDomains: [] },
+        srt: { ignoreViolations: {} },
+      }),
+    );
+    const permissions = await GitlabduoPermissions.fromFile({ outputRoot: testDir, global: true });
+    expect(permissions.toRulesyncPermissions().getJson()).toEqual({ permission: {} });
+  });
+
+  it("imports only the non-empty entries of a policy", async () => {
+    await writeFileContent(
+      sandboxPath(),
+      JSON.stringify({
+        filesystem: { allowRead: [], denyRead: ["~/.ssh"] },
+        network: { allowedDomains: [] },
+      }),
+    );
+    const permissions = await GitlabduoPermissions.fromFile({ outputRoot: testDir, global: true });
+    expect(permissions.toRulesyncPermissions().getJson()).toEqual({
+      permission: {},
+      gitlabduo: { sandbox: { filesystem: { denyRead: ["~/.ssh"] } } },
+    });
+  });
+
+  it("warns when the merged policy holds a key Duo rejects, and keeps it", async () => {
+    const logger = createMockLogger();
+    await writeFileContent(sandboxPath(), JSON.stringify({ filesystem: { denyReads: ["x"] } }));
+    const files = await auxiliaryFiles({
+      config: { permission: {}, gitlabduo: { sandbox: { filesystem: { denyRead: ["~/.ssh"] } } } },
+      logger,
+    });
+    expect(JSON.parse(files[0]?.getFileContent() ?? "")).toEqual({
+      filesystem: { denyReads: ["x"], denyRead: ["~/.ssh"] },
+    });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(String(logger.warn.mock.calls[0]?.[0])).toContain("Duo rejects");
+  });
+
+  it("warns that Duo reads another file when XDG_CONFIG_HOME is set", async () => {
+    vi.stubEnv("XDG_CONFIG_HOME", join(testDir, "xdg"));
+    const logger = createMockLogger();
+    await auxiliaryFiles({
+      config: { permission: {}, gitlabduo: { sandbox: { filesystem: { denyRead: ["~/.ssh"] } } } },
+      logger,
+    });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(String(logger.warn.mock.calls[0]?.[0])).toContain(
+      join(testDir, "xdg", "gitlab", "duo", "sandbox.json"),
+    );
+  });
+
+  it("does not import a policy GitLab Duo would reject", async () => {
+    const logger = createMockLogger();
+    await writeFileContent(sandboxPath(), JSON.stringify({ filesystem: { denyReads: ["x"] } }));
+    const permissions = await GitlabduoPermissions.fromFile({
+      outputRoot: testDir,
+      global: true,
+      logger,
+    });
+    expect(permissions.toRulesyncPermissions().getJson()).toEqual({ permission: {} });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("mergeGitlabduoSandbox", () => {
+  it("replaces a map key wholesale and drops a section left empty", () => {
+    expect(
+      mergeGitlabduoSandbox({
+        existing: { srt: { ignoreViolations: { "npm *": ["/a"] } }, other: 1 },
+        sandbox: { srt: { ignoreViolations: {} } },
+      }),
+    ).toEqual({ other: 1 });
   });
 });
 

@@ -88,6 +88,53 @@ const CanonicalPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
 });
 
+/**
+ * The GitLab Duo CLI local sandbox policy, `~/.gitlab/duo/sandbox.json`
+ * (generally available in Duo CLI 10.8.0). The file is user-only — there is no
+ * project-level policy file — and Duo rejects any unknown key: an invalid file
+ * makes sandboxed workflows and stdio MCP servers refuse to start, so every
+ * level here is strict, surfacing a typo on the rulesync source instead.
+ *
+ * @see https://docs.gitlab.com/editor_extensions/local_sandbox/
+ * @see https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/blob/main/docs/developer/sandbox-user-config.md
+ */
+export const GitlabduoSandboxSchema = z.strictObject({
+  filesystem: z.optional(
+    z.strictObject({
+      allowRead: z.optional(z.array(z.string())),
+      denyRead: z.optional(z.array(z.string())),
+      allowWrite: z.optional(z.array(z.string())),
+      denyWrite: z.optional(z.array(z.string())),
+    }),
+  ),
+  network: z.optional(
+    z.strictObject({
+      allowedDomains: z.optional(z.array(z.string())),
+      deniedDomains: z.optional(z.array(z.string())),
+      // Read by Duo CLI 10.3.0 and later (macOS only).
+      allowLocalBinding: z.optional(z.boolean()),
+    }),
+  ),
+  srt: z.optional(
+    z.strictObject({
+      enableWeakerNestedSandbox: z.optional(z.boolean()),
+      ignoreViolations: z.optional(z.record(z.string(), z.array(z.string()))),
+    }),
+  ),
+});
+export type GitlabduoSandbox = z.infer<typeof GitlabduoSandboxSchema>;
+
+/**
+ * Tool-scoped override block for GitLab Duo CLI: the canonical tool-scoped
+ * `permission` block plus `sandbox`, the local sandbox policy written to
+ * `~/.gitlab/duo/sandbox.json` by `--global` generate (see
+ * {@link GitlabduoSandboxSchema}).
+ */
+const GitlabduoPermissionsOverrideSchema = z.looseObject({
+  permission: z.optional(ToolScopedPermissionSchema),
+  sandbox: z.optional(GitlabduoSandboxSchema),
+});
+
 /** The most domains Grok accepts in `[toolset.web_search] allowed_domains`. */
 export const GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX = 5;
 
@@ -2251,7 +2298,7 @@ export const PermissionsConfigSchema = z.looseObject({
   commandcode: z.optional(CommandcodePermissionsOverrideSchema),
   lettacode: z.optional(CanonicalPermissionsOverrideSchema),
   crush: z.optional(CanonicalPermissionsOverrideSchema),
-  gitlabduo: z.optional(CanonicalPermissionsOverrideSchema),
+  gitlabduo: z.optional(GitlabduoPermissionsOverrideSchema),
   goose: z.optional(CanonicalPermissionsOverrideSchema),
   omp: z.optional(OmpPermissionsOverrideSchema),
   pool: z.optional(CanonicalPermissionsOverrideSchema),

@@ -65,3 +65,13 @@ export const GITLABDUO_GLOBAL_SKILLS_DIR = join(GITLABDUO_DIR, "skills");
  * @see https://docs.gitlab.com/user/duo_agent_platform/customize/workspace_subagents/
  */
 export const GITLABDUO_SUBAGENTS_DIR = AGENTSMD_SUBAGENTS_DIR_PATH;
+
+/**
+ * The local sandbox policy (generally available in Duo CLI 10.8.0). User-only:
+ * Duo reads it from `~/.gitlab/duo/sandbox.json` (or
+ * `$XDG_CONFIG_HOME/gitlab/duo/sandbox.json`), and there is no project-level
+ * file.
+ *
+ * @see https://docs.gitlab.com/editor_extensions/local_sandbox/
+ */
+export const GITLABDUO_SANDBOX_FILE_NAME = "sandbox.json";

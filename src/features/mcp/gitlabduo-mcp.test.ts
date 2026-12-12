@@ -203,6 +203,47 @@ describe("GitlabduoMcp", () => {
     ]);
   });
 
+  it("should keep only sandbox.denyRead in project scope and warn about the rest", () => {
+    const warn = vi.fn();
+    const mcp = GitlabduoMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: makeRulesyncMcp({
+        mcpServers: {
+          mixed: {
+            command: "glab",
+            sandbox: { sandboxEnabled: false, allowRead: ["~/.config"], denyRead: ["~/.ssh"] },
+          },
+          widenOnly: { command: "node", sandbox: { allowWrite: ["~/cache"] } },
+          denyOnly: { command: "node", sandbox: { denyRead: ["~/.aws"] } },
+        },
+      }),
+      logger: { warn } as never,
+    });
+
+    expect(mcp.getJson().mcpServers).toEqual({
+      mixed: { type: "stdio", command: "glab", sandbox: { denyRead: ["~/.ssh"] } },
+      widenOnly: { type: "stdio", command: "node" },
+      denyOnly: { type: "stdio", command: "node", sandbox: { denyRead: ["~/.aws"] } },
+    });
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[0]?.[0]).toContain("sandboxEnabled, allowRead");
+    expect(warn.mock.calls[1]?.[0]).toContain('"widenOnly"');
+  });
+
+  it("should keep the whole sandbox block in global scope", () => {
+    const warn = vi.fn();
+    const sandbox = { sandboxEnabled: false, allowRead: ["~/.config"], denyRead: ["~/.ssh"] };
+    const mcp = GitlabduoMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: makeRulesyncMcp({ mcpServers: { s: { command: "glab", sandbox } } }),
+      global: true,
+      logger: { warn } as never,
+    });
+
+    expect(mcp.getJson().mcpServers).toEqual({ s: { type: "stdio", command: "glab", sandbox } });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("should import mcp.json into the rulesync shape", async () => {
     await writeFileContent(
       join(testDir, ".gitlab", "duo", "mcp.json"),
