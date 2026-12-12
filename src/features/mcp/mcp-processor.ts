@@ -17,6 +17,7 @@ import { AntigravityIdeMcp } from "./antigravity-ide-mcp.js";
 import { AntigravityPluginMcp } from "./antigravity-plugin-mcp.js";
 import { AugmentcodeMcp } from "./augmentcode-mcp.js";
 import { AugmentcodePluginMcp } from "./augmentcode-plugin-mcp.js";
+import { BbMcp } from "./bb-mcp.js";
 import { BobMcp } from "./bob-mcp.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import { ClaudecodePluginMcp } from "./claudecode-plugin-mcp.js";
@@ -254,6 +255,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       meta: {
         supportsProject: true,
         supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "bb",
+    {
+      // bb (0.51.0+) forwards the servers of the thread folder's `.mcp.json`
+      // (Claude Code's format, shared with `claudecode`) to every ACP agent it
+      // runs. It has no file-based user-level MCP config, so project only.
+      // https://github.com/get-bb/bb/blob/main/docs/configuration.md#custom-acp-agents
+      class: BbMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
       },

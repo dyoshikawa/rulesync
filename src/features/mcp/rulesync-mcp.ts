@@ -975,13 +975,14 @@ type McpTargetResolution = {
  *   per server on conflict).
  * - `qodercn` reads the `qoder` block at both scopes (Qoder CN writes Qoder's
  *   shape; its project file is Qoder's `.mcp.json`).
- * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode` and `qoder`
- *   (with `qodercn`) share the root `.mcp.json` in PROJECT mode only (their global files
- *   differ: `~/.claude.json`, `~/.codebuddy/.mcp.json`,
- *   `~/.commandcode/mcp.json` and `~/.qoder/settings.json`), so in project
- *   mode the five apply the `claudecode`, `codebuddy`, `commandcode` and
- *   `qoder` blocks in that fixed order (a later block wins per server on
- *   conflict); in global mode each reads its own block.
+ * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode`, `qoder`
+ *   (with `qodercn`) and `bb` share the root `.mcp.json` in PROJECT mode only
+ *   (their global files differ: `~/.claude.json`, `~/.codebuddy/.mcp.json`,
+ *   `~/.commandcode/mcp.json` and `~/.qoder/settings.json`; `bb` has no
+ *   global MCP file), so in project mode they all apply the `claudecode`,
+ *   `codebuddy`, `commandcode`, `qoder` and `bb` blocks in that fixed order (a
+ *   later block wins per server on conflict); in global mode each reads its
+ *   own block.
  * - `copilot` and `copilotcli` share `~/.copilot/mcp-config.json` (and the
  *   `disabledMcpServers` toggle in `~/.copilot/settings.json`) in GLOBAL mode
  *   only (their project files differ: `.vscode/mcp.json` and
@@ -1000,10 +1001,14 @@ function resolveMcpTarget({
   const isQoder = toolTarget === "qoder" || toolTarget === "qodercn";
   if (
     !global &&
-    (isClaudecode || toolTarget === "codebuddy" || toolTarget === "commandcode" || isQoder)
+    (isClaudecode ||
+      toolTarget === "codebuddy" ||
+      toolTarget === "commandcode" ||
+      isQoder ||
+      toolTarget === "bb")
   ) {
     return {
-      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder"],
+      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder", "bb"],
       acceptedTargetNames: new Set([
         "claudecode",
         "claudecode-legacy",
@@ -1011,6 +1016,7 @@ function resolveMcpTarget({
         "commandcode",
         "qoder",
         "qodercn",
+        "bb",
       ]),
     };
   }

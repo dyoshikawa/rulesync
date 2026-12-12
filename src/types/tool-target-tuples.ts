@@ -120,6 +120,7 @@ export const mcpProcessorToolTargetTuple = [
   "antigravity-plugin",
   "augmentcode",
   "augmentcode-plugin",
+  "bb",
   "bob",
   "claudecode",
   "claudecode-plugin",
