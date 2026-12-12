@@ -557,6 +557,25 @@ function runsInPosixShell({
 }
 
 /**
+ * Whether generate writes the hook's `command` exactly as authored: always for
+ * a tool that only strips its project directory variable on import, and for
+ * the exec form of a tool that spawns it with no variable expansion.
+ */
+function keepsCommandVerbatim({
+  def,
+  converterConfig,
+}: {
+  def: HooksConfig["hooks"][string][number];
+  converterConfig: ToolHooksConverterConfig;
+}): boolean {
+  if (converterConfig.stripsProjectDirVarOnImportOnly) return true;
+  return (
+    (converterConfig.leavesExecFormCommandsVerbatim ?? false) &&
+    isExecFormHook({ args: def.args, converterConfig })
+  );
+}
+
+/**
  * Apply the optional project directory variable prefix to a command string.
  */
 function applyCommandPrefix({
@@ -566,7 +585,7 @@ function applyCommandPrefix({
   def: HooksConfig["hooks"][string][number];
   converterConfig: ToolHooksConverterConfig;
 }): unknown {
-  if (converterConfig.stripsProjectDirVarOnImportOnly) {
+  if (keepsCommandVerbatim({ def, converterConfig })) {
     return def.command;
   }
   const commandText = def.command;
@@ -581,9 +600,6 @@ function applyCommandPrefix({
       win32.isAbsolute(unquotedCommand) ||
       unquotedCommand.startsWith("~/"));
   const isExecForm = isExecFormHook({ args: def.args, converterConfig });
-  if (isExecForm && converterConfig.leavesExecFormCommandsVerbatim) {
-    return def.command;
-  }
   const startsWithVariable = unquotedCommand?.startsWith("$") ?? false;
   const shouldPrefix =
     converterConfig.projectDirVar !== "" &&
