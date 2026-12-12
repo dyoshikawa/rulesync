@@ -604,7 +604,7 @@ describe("CodewhaleSubagent", () => {
       const dir = join(".codewhale", "agents");
       await writeFileContent(
         join(testDir, dir, "reviewer.md"),
-        "---\nNAME: reviewer\nDescription: Reviews\nskills: x\npermissionMode: plan\n---\nReview.\n",
+        "---\nNAME: reviewer\nDescription: Reviews\nskills: x\nHooks: plan\n---\nReview.\n",
       );
       const logger = createMockLogger();
 
@@ -618,7 +618,7 @@ describe("CodewhaleSubagent", () => {
       ).toBe(true);
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("frontmatter keys permissionmode, skills"),
+        expect.stringContaining("frontmatter keys hooks, skills"),
       );
     });
 
