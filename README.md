@@ -138,7 +138,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Vibe Code plugin          |       |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
 | Qoder                     |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Qoder CN                  |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
-| Qwen Code                 |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
+| Qwen Code                 |  ✅   |   ✅   | ✅  |   ✅   |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | Meta Muse Code            |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |       |             |        |           |
 | Reasonix                  |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Codebuff (Freebuff)       |  ✅   |   ✅   | ✅  |        |          |           |        |  ✅   |             |        |           |

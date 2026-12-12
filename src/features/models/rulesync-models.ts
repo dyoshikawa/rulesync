@@ -102,6 +102,7 @@ export const MODELS_OVERRIDE_TOOL_TARGETS = [
   "opencode",
   "opencodev1",
   "pi",
+  "qwencode",
 ] as const;
 export type ModelsOverrideToolTarget = (typeof MODELS_OVERRIDE_TOOL_TARGETS)[number];
 
@@ -115,6 +116,7 @@ export const RulesyncModelsFileSchema = z.looseObject({
   opencode: z.optional(ModelsToolOverrideSchema),
   opencodev1: z.optional(ModelsToolOverrideSchema),
   pi: z.optional(ModelsToolOverrideSchema),
+  qwencode: z.optional(ModelsToolOverrideSchema),
 });
 
 export type RulesyncModel = z.infer<typeof RulesyncModelSchema>;

@@ -16,6 +16,7 @@ import { JunieModels } from "./junie-models.js";
 import { OpencodeModels } from "./opencode-models.js";
 import { Opencodev1Models } from "./opencodev1-models.js";
 import { PiModels } from "./pi-models.js";
+import { QwencodeModels } from "./qwencode-models.js";
 import { RulesyncModels } from "./rulesync-models.js";
 import {
   ToolModels,
@@ -78,6 +79,9 @@ export const toolModelsFactories = new Map<ModelsProcessorToolTarget, ToolModels
   ],
   // Pi reads custom providers from `~/.pi/agent/models.json` only.
   ["pi", { class: PiModels, meta: { supportsProject: false, supportsGlobal: true } }],
+  // Qwen Code reads `modelProviders` from `.qwen/settings.json` and
+  // `~/.qwen/settings.json` (project settings override user settings).
+  ["qwencode", { class: QwencodeModels, meta: { supportsProject: true, supportsGlobal: true } }],
 ]);
 
 export class ModelsProcessor extends FeatureProcessor {
