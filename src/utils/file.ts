@@ -368,6 +368,28 @@ export async function ensureDir(dirPath: string): Promise<void> {
 }
 
 /**
+ * Whether the part of `filePath` below `rootDir` holds a name containing a
+ * backslash, on a platform whose separator is `/` (elsewhere a backslash is the
+ * separator and no name can hold one).
+ *
+ * The project-wide nested scans (nested rule files, nested skills directories)
+ * refuse such paths. Since globby 17 a glob reports the name as it is on disk,
+ * but Rulesync still reads a backslash as a separator wherever it turns a path
+ * into POSIX form (`toPosixPath`), so `b\\ack/AGENTS.md` would be imported as the
+ * subproject `b/ack` and written back there by the next generate: content
+ * scoped to a location it was never found at.
+ */
+export function relativePathHoldsBackslashName({
+  rootDir,
+  filePath,
+}: {
+  rootDir: string;
+  filePath: string;
+}): boolean {
+  return sep === "/" && relative(rootDir, filePath).includes("\\");
+}
+
+/**
  * Drop paths that sit inside a directory the project's git ignore rules exclude.
  *
  * Deliberately tests the **directories** above each file rather than the file

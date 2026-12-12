@@ -16,6 +16,7 @@ import {
   findFilesByGlobs,
   isHiddenPathSegment,
   posixRelativePathEscapesRoot,
+  relativePathHoldsBackslashName,
   resolvedRelativePath,
   toPosixPath,
 } from "../../utils/file.js";
@@ -122,7 +123,7 @@ export async function checkNestedSkillsRoot({
   outputRoot: string;
   dirPath: string;
 }): Promise<{ reason: string } | { realRelativeDirPath: string }> {
-  if (sep === "/" && relative(outputRoot, dirPath).includes("\\")) {
+  if (relativePathHoldsBackslashName({ rootDir: outputRoot, filePath: dirPath })) {
     return {
       reason:
         "a directory name in its path contains a backslash, which Rulesync reads as a " +

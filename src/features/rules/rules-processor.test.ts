@@ -2107,6 +2107,38 @@ Start with findings.`,
       expect(paths).not.toContain(join("services", "api", "vendor", "dep", "AGENTS.md"));
     });
 
+    it.skipIf(process.platform === "win32").each([
+      { toolTarget: "agentsmd", segments: ["AGENTS.md"] },
+      { toolTarget: "reasonix", segments: ["REASONIX.md"] },
+      { toolTarget: "trae", segments: [".trae", "rules", "scoped.md"] },
+    ] as const)(
+      "should refuse a nested $toolTarget file below a name holding a backslash",
+      async ({ toolTarget, segments }) => {
+        // globby 17 reports `back\\slash` under its own name, but Rulesync reads
+        // a backslash as a separator when it derives the subproject path, so the
+        // file would be imported as the subproject `back/slash` and written back
+        // there by the next generate.
+        const nestedLogger = createMockLogger();
+        await writeFileContent(join(testDir, "packages", "api", ...segments), "# API");
+        await writeFileContent(join(testDir, "back\\slash", ...segments), "# Backslash");
+
+        const processor = new RulesProcessor({
+          logger: nestedLogger,
+          outputRoot: testDir,
+          toolTarget,
+        });
+        const paths = (await processor.loadToolFiles()).map((file) =>
+          join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+        );
+
+        expect(paths).toContain(join("packages", "api", ...segments));
+        expect(paths.some((path) => path.includes("slash"))).toBe(false);
+        expect(nestedLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
+        );
+      },
+    );
+
     it("should still find nested files when .gitignore excludes the generated file name", async () => {
       // `rulesync gitignore` writes `**/AGENTS.md` for its own output, so a
       // file-level ignore test would silently disable the whole scan.
