@@ -27,6 +27,7 @@ import {
   nestedScanExclusionGlobs,
 } from "../rules/nested-scan-exclusions.js";
 import { ClaudecodeArgumentHintSchema } from "../shared/claudecode-argument-hint.js";
+import { warnOnOversizedClaudecodeFrontmatter } from "../shared/claudecode-frontmatter-size.js";
 import { warnOnClaudecodeReservedName } from "../shared/claudecode-reserved-names.js";
 import {
   RulesyncSkill,
@@ -636,6 +637,13 @@ export class ClaudecodeSkill extends ToolSkill {
       rulesyncFrontmatter,
       resolvedDisableModelInvocation,
       resolvedUserInvocable,
+    });
+    warnOnOversizedClaudecodeFrontmatter({
+      kind: "skill",
+      name: rulesyncSkill.getDirName(),
+      frontmatter: claudecodeFrontmatter,
+      global,
+      logger,
     });
 
     const settablePaths = this.getSettablePaths({ global });

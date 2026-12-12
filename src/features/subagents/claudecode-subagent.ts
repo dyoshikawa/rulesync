@@ -14,6 +14,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
+import { warnOnOversizedClaudecodeFrontmatter } from "../shared/claudecode-frontmatter-size.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -193,6 +194,13 @@ export class ClaudecodeSubagent extends ToolSubagent {
     // Generate proper file content with Claude Code specific frontmatter
     const body = rulesyncSubagent.getBody();
     const fileContent = stringifyFrontmatter(body, claudecodeFrontmatter);
+    warnOnOversizedClaudecodeFrontmatter({
+      kind: "agent",
+      name: rulesyncSubagent.getRelativeFilePath(),
+      frontmatter: claudecodeFrontmatter,
+      global,
+      logger,
+    });
 
     const paths = this.getSettablePaths({ global });
 

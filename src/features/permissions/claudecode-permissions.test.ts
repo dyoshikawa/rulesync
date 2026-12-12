@@ -1360,6 +1360,8 @@ describe("ClaudecodePermissions", () => {
         prStatusFooterEnabled: "~/.claude.json",
         disableRemotePreviewScripts: "managed settings",
         enforceAnthropicSignIn: "managed settings",
+        allowedAdminConsoleOrgUUIDs: "managed settings",
+        disableWindowsBashCommandSplit: "managed settings",
       };
       const rulesyncPermissions = new RulesyncPermissions({
         relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
@@ -1384,6 +1386,8 @@ describe("ClaudecodePermissions", () => {
             prStatusFooterEnabled: false,
             disableRemotePreviewScripts: true,
             enforceAnthropicSignIn: true,
+            allowedAdminConsoleOrgUUIDs: ["00000000-0000-4000-8000-000000000000"],
+            disableWindowsBashCommandSplit: true,
           },
         }),
       });
@@ -1647,6 +1651,7 @@ describe("ClaudecodePermissions", () => {
       "apiKeyHelper",
       "awsAuthRefresh",
       "awsCredentialExport",
+      "customHeadersHelper",
       "fileSuggestion",
       "gcpAuthRefresh",
       "otelHeadersHelper",
@@ -2131,6 +2136,48 @@ describe("ClaudecodePermissions", () => {
         );
       },
     );
+
+    it("drops a project-scoped 'sandbox.credentials.preset' and warns on a --global 'none' (issue #2664)", async () => {
+      const generate = async ({ global, preset }: { global: boolean; preset: string }) => {
+        const mockLogger = createMockLogger();
+        const warnSpy = vi.spyOn(mockLogger, "warn");
+        const instance = await ClaudecodePermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({
+              permission: { bash: { "git *": "allow" } },
+              claudecode: { sandbox: { enabled: true, credentials: { preset } } },
+            }),
+          }),
+          global,
+          logger: mockLogger,
+        });
+        return { content: JSON.parse(instance.getFileContent()), warnSpy };
+      };
+
+      // Claude Code reads the key only from user or managed settings.
+      const project = await generate({ global: false, preset: "none" });
+      expect(project.content.sandbox).toEqual({ enabled: true });
+      expect(project.warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("'sandbox.credentials.preset'"),
+      );
+
+      // Under --global `none` is honored and loosens the sandbox, so it warns.
+      const globalNone = await generate({ global: true, preset: "none" });
+      expect(globalNone.content.sandbox.credentials).toEqual({ preset: "none" });
+      expect(globalNone.warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("'sandbox.credentials.preset' —"),
+      );
+
+      // The default `standard` keeps the locations hidden, so it stays quiet.
+      const globalStandard = await generate({ global: true, preset: "standard" });
+      expect(globalStandard.content.sandbox.credentials).toEqual({ preset: "standard" });
+      expect(globalStandard.warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining("'sandbox.credentials.preset' —"),
+      );
+    });
 
     it("keeps a project-scoped 'sandbox.allowNestedUserNamespaces: false', which every file honors", async () => {
       const mockLogger = createMockLogger();

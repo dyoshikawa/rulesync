@@ -183,6 +183,13 @@ describe("Claude Code event naming", () => {
     expect(CLAUDE_TO_CANONICAL_EVENT_NAMES.PreSkillShellCommand).toBe("preSkillShellCommand");
     expect(CLAUDE_HOOK_EVENTS).toContain("preSkillShellCommand");
   });
+
+  it("should map stopCancelled onto Claude Code's Interrupt event", () => {
+    // Verified against https://code.claude.com/docs/en/hooks#interrupt (added in v2.1.335)
+    expect(CANONICAL_TO_CLAUDE_EVENT_NAMES.stopCancelled).toBe("Interrupt");
+    expect(CLAUDE_TO_CANONICAL_EVENT_NAMES.Interrupt).toBe("stopCancelled");
+    expect(CLAUDE_HOOK_EVENTS).toContain("stopCancelled");
+  });
 });
 
 describe("Qwen Code event naming", () => {

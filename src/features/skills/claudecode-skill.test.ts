@@ -951,6 +951,26 @@ describe("ClaudecodeSkill", () => {
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
+    it("warns when the generated frontmatter is over Claude Code's 64 KB load limit", () => {
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      const rulesyncSkill = new RulesyncSkill({
+        dirName: "huge",
+        frontmatter: { name: "huge", description: "x".repeat(70_000) },
+        body: "b",
+      });
+
+      const claudecodeSkill = ClaudecodeSkill.fromRulesyncSkill({ rulesyncSkill, logger });
+      ClaudecodeSkill.fromRulesyncSkill({ rulesyncSkill, global: true, logger });
+
+      expect(claudecodeSkill.getDirName()).toBe("huge");
+      // Only the project-scope copy warns; user-scope files are not limited.
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Claude Code skill "huge": its frontmatter is'),
+      );
+    });
+
     it("should convert from RulesyncSkill without claudecode config", () => {
       const rulesyncFrontmatter: RulesyncSkillFrontmatterInput = {
         name: "test-skill",

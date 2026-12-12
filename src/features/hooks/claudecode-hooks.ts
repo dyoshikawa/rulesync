@@ -68,6 +68,7 @@ const CLAUDE_EVENT_HOOK_TYPES: Readonly<Partial<Record<HookEvent, ReadonlySet<Ho
   preModelSwitch: CLAUDE_TOOL_HOOK_TYPES,
   preSkillShellCommand: CLAUDE_TOOL_HOOK_TYPES,
   sessionEnd: CLAUDE_TOOL_HOOK_TYPES,
+  stopCancelled: CLAUDE_TOOL_HOOK_TYPES,
   stopFailure: CLAUDE_TOOL_HOOK_TYPES,
   subagentStart: CLAUDE_TOOL_HOOK_TYPES,
   worktreeCreate: CLAUDE_TOOL_HOOK_TYPES,
