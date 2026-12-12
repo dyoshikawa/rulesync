@@ -1522,6 +1522,11 @@ export const CANONICAL_TO_CLAUDE_EVENT_NAMES: Record<string, string> = {
   // conversation's turn; the matcher tests the interrupt `source` (`user`,
   // `session`, `system`). It cannot block, so output and exit code are ignored
   // except `terminalSequence`. Same shape as Codex CLI's `Interrupt`.
+  // Shared `stopCancelled` hooks therefore also reach Claude Code now; they
+  // need v2.1.335 or later (older versions show an "Unknown hook event"
+  // dialog), and users who do not want that can move the hook into a
+  // tool-specific `<tool>.hooks` override or leave `claudecode` out of their
+  // targets.
   // https://code.claude.com/docs/en/hooks#interrupt
   stopCancelled: "Interrupt",
 } satisfies Partial<Record<HookEvent, string>>;

@@ -13,6 +13,18 @@ import type { Logger } from "../../utils/logger.js";
 export const CLAUDECODE_MAX_FRONTMATTER_BYTES = 64 * 1024;
 
 /**
+ * The UTF-8 size of the YAML rulesync writes between the `---` fences for this
+ * frontmatter, without the fence lines and the newline that ends the block.
+ * An empty frontmatter writes no block and measures 0.
+ */
+export function measureClaudecodeFrontmatterBytes(frontmatter: Record<string, unknown>): number {
+  // Serialized the same way the file is written, with an empty body, so the
+  // output is exactly `---\n<yaml>\n---\n\n`.
+  const match = /^---\n([\s\S]*)\n---\n\n$/.exec(stringifyFrontmatter("", frontmatter));
+  return match?.[1] === undefined ? 0 : Buffer.byteLength(match[1], "utf8");
+}
+
+/**
  * Warn when the frontmatter rulesync writes for a project or plugin skill,
  * command or agent is over Claude Code's 64 KB load limit. User-scope files
  * (`--global`) are not covered by the limit, so they never warn.
@@ -31,9 +43,7 @@ export function warnOnOversizedClaudecodeFrontmatter({
   logger?: Logger;
 }): void {
   if (global || !logger) return;
-  // Serialize the frontmatter alone, the same way the file is written; the
-  // `---` fences add a few bytes, which is negligible next to the limit.
-  const bytes = Buffer.byteLength(stringifyFrontmatter("", frontmatter), "utf8");
+  const bytes = measureClaudecodeFrontmatterBytes(frontmatter);
   if (bytes <= CLAUDECODE_MAX_FRONTMATTER_BYTES) return;
   logger.warn(
     `Claude Code ${kind} ${quoteForLog(name)}: its frontmatter is ${bytes} bytes, over the ${CLAUDECODE_MAX_FRONTMATTER_BYTES}-byte limit, ` +

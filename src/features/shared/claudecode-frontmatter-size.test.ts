@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import {
   CLAUDECODE_MAX_FRONTMATTER_BYTES,
+  measureClaudecodeFrontmatterBytes,
   warnOnOversizedClaudecodeFrontmatter,
 } from "./claudecode-frontmatter-size.js";
 
@@ -49,6 +50,41 @@ describe("warnOnOversizedClaudecodeFrontmatter", () => {
     });
 
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it("measures only the YAML between the fences, warning above exactly 65,536 bytes", () => {
+    const logger = createMockLogger();
+    const warnSpy = vi.spyOn(logger, "warn");
+    // A long string is written as `description: >-\n  xxx…`; that prefix is 18
+    // bytes, so this YAML is exactly at the limit.
+    const prefixBytes = Buffer.byteLength("description: >-\n  ", "utf8");
+    const atLimit = { description: "x".repeat(CLAUDECODE_MAX_FRONTMATTER_BYTES - prefixBytes) };
+    const overLimit = {
+      description: "x".repeat(CLAUDECODE_MAX_FRONTMATTER_BYTES - prefixBytes + 1),
+    };
+
+    expect(measureClaudecodeFrontmatterBytes(atLimit)).toBe(CLAUDECODE_MAX_FRONTMATTER_BYTES);
+    expect(measureClaudecodeFrontmatterBytes(overLimit)).toBe(CLAUDECODE_MAX_FRONTMATTER_BYTES + 1);
+    expect(measureClaudecodeFrontmatterBytes({})).toBe(0);
+
+    warnOnOversizedClaudecodeFrontmatter({
+      kind: "skill",
+      name: "at",
+      frontmatter: atLimit,
+      logger,
+    });
+    expect(warnSpy).not.toHaveBeenCalled();
+
+    warnOnOversizedClaudecodeFrontmatter({
+      kind: "skill",
+      name: "over",
+      frontmatter: overLimit,
+      logger,
+    });
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining(`its frontmatter is ${CLAUDECODE_MAX_FRONTMATTER_BYTES + 1} bytes`),
+    );
   });
 
   it("counts multi-byte characters by their UTF-8 size", () => {
