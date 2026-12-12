@@ -702,9 +702,10 @@ export const BOB_MATCHER_HOOK_EVENTS: readonly HookEvent[] = BOB_HOOK_EVENTS.fil
  * `PermissionResolved`. They are not on the lifecycle-hooks pages yet.
  * `SessionEnd` is documented in the Bob Shell 2.1.0 changelog entry (its
  * `matcher` tests `reason`: `prompt_input_exit`, `clear`, `resume` or
- * `other`); `PermissionRequest` and `Notification` are known only from the
- * 2.1.0 npm bundle (Bob IDE 2.3.0's changelog also lists `PermissionRequest`
- * and `PermissionResolved`). Neither Bob IDE's docs nor its changelog
+ * `other`). Neither `PermissionRequest` nor `Notification` is documented for
+ * Bob Shell: for the Shell, both are known only from the 2.1.0 npm bundle.
+ * Bob IDE 2.3.0's changelog lists `PermissionRequest` and
+ * `PermissionResolved`. Neither Bob IDE's docs nor its changelog
  * mention `SessionEnd`, so it is not known whether Bob IDE, which reads the
  * same settings file, accepts it. Revisit mapping `sessionEnd` from the shared
  * block once the lifecycle-hooks pages or the IDE changelog list it.
