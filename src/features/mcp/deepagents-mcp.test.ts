@@ -492,6 +492,8 @@ describe("DeepagentsMcp", () => {
             slow: { ...remote, startupTimeout: 60 },
             fraction: { ...remote, startupTimeout: 1.5 },
             text: { ...remote, startupTimeout: "60" },
+            noisy: { ...remote, startupTimeout: 1.1 },
+            both: { ...remote, startupTimeout: 45, networkTimeout: 10000 },
           },
         }),
       });
@@ -500,7 +502,27 @@ describe("DeepagentsMcp", () => {
         slow: { ...remote, networkTimeout: 60000 },
         fraction: { ...remote, networkTimeout: 1500 },
         text: { ...remote, startupTimeout: "60" },
+        noisy: { ...remote, networkTimeout: 1100 },
+        // dcode reads only startupTimeout, so it wins over a stray networkTimeout.
+        both: { ...remote, networkTimeout: 45000 },
       });
+    });
+
+    it("should not warn about the timeout of a server that is skipped", async () => {
+      const { mcp, logger } = await generate({
+        both: {
+          ...remote,
+          networkTimeout: 1,
+          enabledTools: ["a"],
+          disabledTools: ["b"],
+        },
+        emptyAllow: { ...remote, networkTimeout: 1, enabledTools: [] },
+        emptyCommand: { command: [], networkTimeout: 1 },
+      });
+
+      expect(mcp.getJson().mcpServers).toEqual({});
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("networkTimeout on"));
     });
   });
 

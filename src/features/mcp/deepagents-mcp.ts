@@ -334,8 +334,6 @@ function toDeepagentsServer({
   } = server;
   const converted: Record<string, unknown> = { ...rest };
 
-  applyDeepagentsStartupTimeout({ name, startupTimeout, networkTimeout, converted, logger });
-
   if (!applyDeepagentsCommand({ name, server, converted, logger })) {
     return null;
   }
@@ -417,6 +415,9 @@ function toDeepagentsServer({
     }
   }
 
+  // Applied after every skip above, so a skipped server warns only once.
+  applyDeepagentsStartupTimeout({ name, startupTimeout, networkTimeout, converted, logger });
+
   return converted;
 }
 
@@ -438,11 +439,13 @@ function toRulesyncServer(server: Record<string, unknown>): Record<string, unkno
   // dcode's `startupTimeout` (seconds) is the canonical `networkTimeout`
   // (milliseconds). Lifting it back keeps the dcode-only key from leaking into
   // every other target's output. A value that is not a finite number is left
-  // under its dcode name rather than guessed at.
+  // under its dcode name rather than guessed at. When the file also carries a
+  // stray `networkTimeout`, `startupTimeout` wins, since it is the key dcode
+  // actually reads. Rounding absorbs float noise such as `1.1 * 1000`.
   const { startupTimeout } = converted;
   if (typeof startupTimeout === "number" && Number.isFinite(startupTimeout)) {
     delete converted.startupTimeout;
-    converted.networkTimeout = startupTimeout * MILLISECONDS_PER_SECOND;
+    converted.networkTimeout = Math.round(startupTimeout * MILLISECONDS_PER_SECOND);
   }
 
   // dcode's `client_id` is the canonical (Claude Code) `clientId`; renaming it
