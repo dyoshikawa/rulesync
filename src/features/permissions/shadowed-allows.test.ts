@@ -1089,8 +1089,8 @@ describe("translators never leave an allow that covers a restriction they cannot
         generator: VibePermissions,
         permission: { webfetch: { "evil.com": "deny" } },
       });
-      expect(content).not.toContain("https://evil.com/x");
-      expect(content).toContain("https://good.com/x");
+      // The covered entry is retired; the other one stays.
+      expect(content).toMatch(/^allowlist = \[ "https:\/\/good\.com\/x" \]$/m);
       expect(content).toContain('denied_domains = [ "evil.com" ]');
     });
 

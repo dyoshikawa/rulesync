@@ -797,27 +797,20 @@ describe("VibePermissions", () => {
     });
     expect(parsed.disabled_tools).toBeUndefined();
     const messages = logger.warn.mock.calls.map(([message]) => String(message));
-    expect(
-      messages.some(
-        (message) =>
-          message.includes("matches exact origins") &&
-          message.includes("https://example.org/docs/*"),
-      ),
-    ).toBe(true);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/matches exact origins[\s\S]*https:\/\/example\.org\/docs\/\*/),
+    );
     expect(
       messages.some(
         (message) => message.includes("cannot be written that way") && message.includes("*evil*"),
       ),
     ).toBe(true);
-    expect(
-      messages.some(
-        (message) =>
-          message.includes("blocks whole hosts") &&
-          message.includes("https://api.example.com:8443/private/*") &&
-          // A scheme is dropped too: denied_domains covers every scheme.
-          message.includes("https://evil.example/*"),
+    // A scheme is dropped too: denied_domains covers every scheme.
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /blocks whole hosts[\s\S]*https:\/\/evil\.example\/\*, https:\/\/api\.example\.com:8443\/private\/\*/,
       ),
-    ).toBe(true);
+    );
     expect(messages.some((message) => message.includes("tighten-only"))).toBe(true);
     expect(messages.some((message) => message.includes("Removed"))).toBe(false);
   });
@@ -1177,13 +1170,11 @@ describe("VibePermissions", () => {
       "*": "ask",
       "https://docs.example.com": "allow",
     });
-    expect(
-      warn.mock.calls.some(
-        ([message]) =>
-          String(message).includes("match no allowed_domains pattern") &&
-          String(message).includes("https://other.test"),
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /entries https:\/\/example\.com, https:\/\/other\.test match no allowed_domains pattern/,
       ),
-    ).toBe(true);
+    );
   });
 
   it("should round-trip a web_fetch table with a catch-all ask and allows without adding source", async () => {
