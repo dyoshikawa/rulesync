@@ -1221,8 +1221,7 @@ function toVibeDeniedDomain(pattern: string): { pattern: string; widened: boolea
   if (!/^(\*\*?\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?$/i.test(host)) {
     return undefined;
   }
-  const widened =
-    namesScheme || portMatch !== null || !["", "/", "/*", "/**"].includes(path);
+  const widened = namesScheme || portMatch !== null || !["", "/", "/*", "/**"].includes(path);
   return { pattern: host.toLowerCase(), widened };
 }
 
