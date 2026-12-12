@@ -433,6 +433,14 @@ export class RulesProcessor extends FeatureProcessor {
     for (const warning of factory.class.getRuleOptionWarnings?.(alignedRules) ?? []) {
       this.logger.warn(warning);
     }
+    const generateWarnings =
+      (await factory.class.getGenerateWarnings?.({
+        outputRoot: this.outputRoot,
+        global: this.global,
+      })) ?? [];
+    for (const warning of generateWarnings) {
+      warnOnceWithFallback(this.logger, warning);
+    }
     const emittedRules = this.omitsRootFiles()
       ? await this.dropRootRules(alignedRules)
       : alignedRules;

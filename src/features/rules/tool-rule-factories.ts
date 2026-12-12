@@ -244,6 +244,13 @@ export type ToolRuleFactory = {
      */
     getRuleOptionWarnings?(rules: RulesyncRule[]): string[];
     /**
+     * Warnings generate prints after looking at the project's files for this
+     * tool, such as tool files a previous rulesync version wrote that the tool
+     * no longer reads. Printed once per run. See
+     * {@link QoderRule.getGenerateWarnings}.
+     */
+    getGenerateWarnings?(params: { outputRoot?: string; global?: boolean }): Promise<string[]>;
+    /**
      * Why an imported tool rule must be skipped given the rulesync rules that
      * already exist, or `undefined` to import it: for a file generate writes
      * from source rules under other names, whose import would duplicate their

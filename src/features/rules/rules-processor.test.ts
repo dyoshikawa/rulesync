@@ -12,6 +12,7 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
+import { withWarnOnceScope } from "../../utils/warned-once.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AugmentcodeLegacyRule } from "./augmentcode-legacy-rule.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
@@ -6461,6 +6462,34 @@ targets: ["factorydroid"]
         toolTarget: "claudecode",
       }).convertRulesyncFilesToToolFiles(rules);
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("factorydroid"));
+    });
+
+    it("should warn once per run about legacy subdirectory .qoder/rules files for qoder and qodercn", async () => {
+      await writeFileContent(
+        join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
+        "Body\n",
+      );
+      const rules = [
+        new RulesyncRule({
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "topic.md",
+          frontmatter: { root: false, targets: ["*"] },
+          body: "Topic",
+        }),
+      ];
+      await withWarnOnceScope(async () => {
+        for (const toolTarget of ["qoder", "qodercn"] as const) {
+          await new RulesProcessor({
+            logger,
+            outputRoot: testDir,
+            toolTarget,
+          }).convertRulesyncFilesToToolFiles(rules);
+        }
+      });
+      const legacyWarnings = logger.warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) => message.includes("packages/app/.qoder/rules/app.md"));
+      expect(legacyWarnings).toHaveLength(1);
     });
 
     it("should warn about qoder output-style options that leak to other tools or are ignored", async () => {

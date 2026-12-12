@@ -264,16 +264,18 @@ describe("QoderRule", () => {
   });
 
   describe("injection limits", () => {
-    it("should warn when a topic rule is over 8 KiB", () => {
+    it("should warn when a topic rule file, frontmatter included, is over 8 KiB", () => {
       const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      // "---\ntrigger: always_on\n---\n" + body + "\n"
+      const overhead = "---\ntrigger: always_on\n---\n\n".length;
       QoderRule.fromRulesyncRule({
         outputRoot: testDir,
-        rulesyncRule: makeRulesyncRule({}, "a".repeat(8 * 1024)),
+        rulesyncRule: makeRulesyncRule({}, "a".repeat(8 * 1024 - overhead)),
       });
       expect(warn).not.toHaveBeenCalled();
       QoderRule.fromRulesyncRule({
         outputRoot: testDir,
-        rulesyncRule: makeRulesyncRule({}, "a".repeat(8 * 1024 + 1)),
+        rulesyncRule: makeRulesyncRule({}, "a".repeat(8 * 1024 - overhead + 1)),
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("8 KiB per-file limit"));
     });
@@ -348,6 +350,51 @@ describe("QoderRule", () => {
         expect(rule.getFrontmatter().trigger).toBe("glob");
         expect(rule.getFrontmatter().glob?.[0]).toBe("packages/app/**");
       }
+    });
+
+    it("should scope a list of only negations to the subproject", () => {
+      const rule = QoderRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: makeRulesyncRule({
+          globs: ["!packages/app/dist/**"],
+          agentsmd: { subprojectPath: "packages/app" },
+        }),
+      });
+      expect(rule.getFrontmatter()).toEqual({
+        trigger: "glob",
+        glob: ["packages/app/**", "!packages/app/dist/**"],
+      });
+    });
+
+    it("should ignore a subprojectPath that leaves the project, with a warning", () => {
+      const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      for (const subprojectPath of ["../outside", "packages/../../outside", "/abs"]) {
+        const rule = QoderRule.fromRulesyncRule({
+          outputRoot: testDir,
+          rulesyncRule: makeRulesyncRule({ agentsmd: { subprojectPath } }),
+        });
+        expect(rule.getRelativeDirPath()).toBe(join(".qoder", "rules"));
+        expect(rule.getRelativeFilePath()).toBe("topic.md");
+        expect(rule.getFrontmatter().trigger).toBe("always_on");
+      }
+      expect(warn).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaves the project"));
+    });
+
+    it("should report legacy subdirectory .qoder/rules files at generate time", async () => {
+      expect(await QoderRule.getGenerateWarnings({ outputRoot: testDir })).toEqual([]);
+      await writeFileContent(join(testDir, ".qoder", "rules", "root.md"), "Body\n");
+      await writeFileContent(
+        join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
+        "Body\n",
+      );
+      const warnings = await QoderRule.getGenerateWarnings({ outputRoot: testDir });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("packages/app/.qoder/rules/app.md");
+      expect(warnings[0]).not.toContain("root.md");
+      expect(await QoderRule.getGenerateWarnings({ outputRoot: testDir, global: true })).toEqual(
+        [],
+      );
     });
 
     it("should write qoder.glob verbatim and keep an explicit trigger", () => {

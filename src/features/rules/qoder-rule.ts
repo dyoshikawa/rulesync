@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { z } from "zod/mini";
 
@@ -8,7 +8,12 @@ import { ValidationResult } from "../../types/ai-file.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent, toPosixPath } from "../../utils/file.js";
+import {
+  filterOutPathsInGitIgnoredDirectories,
+  findFilesByGlobs,
+  readFileContent,
+  toPosixPath,
+} from "../../utils/file.js";
 import {
   parseFrontmatter,
   stringifyFrontmatter,
@@ -113,6 +118,14 @@ function normalizeSubprojectPath(value: string | undefined): string | undefined 
     .replace(/^(\.\/)+/, "")
     .replace(/\/+$/, "");
   return normalized === "" || normalized === "." ? undefined : normalized;
+}
+
+/**
+ * Whether a normalized subproject path climbs out of the project with a `..`
+ * segment (or is absolute), which cannot become a folder of `.qoder/rules/`.
+ */
+function isUnsafeSubprojectPath(subprojectPath: string): boolean {
+  return subprojectPath.startsWith("/") || subprojectPath.split("/").includes("..");
 }
 
 /**
@@ -533,24 +546,21 @@ export class QoderRule extends ToolRule {
       });
     }
 
-    this.warnIfOverLimit({
-      content: body,
-      limit: QODER_RULE_MAX_BYTES,
-      label: `Rule ${rulesyncRule.getRelativeFilePath()}`,
-    });
-
     // Qoder reads project rules only from the root `.qoder/rules/` (recursively),
     // so a directory-scoped rule goes to a subfolder named after its directory
     // there. Project scope only: there is no workspace tree in global scope.
     const subprojectPath = global
       ? undefined
-      : normalizeSubprojectPath(rulesyncFrontmatter.agentsmd?.subprojectPath);
+      : this.resolveSubprojectPath({
+          subprojectPath: rulesyncFrontmatter.agentsmd?.subprojectPath,
+          relativeFilePath: rulesyncRule.getRelativeFilePath(),
+        });
     const relativeFilePath =
       subprojectPath !== undefined
         ? join(subprojectPath, rulesyncRule.getRelativeFilePath())
         : rulesyncRule.getRelativeFilePath();
 
-    return new this({
+    const rule = new this({
       outputRoot,
       relativeDirPath: paths.nonRoot.relativeDirPath,
       relativeFilePath,
@@ -563,6 +573,14 @@ export class QoderRule extends ToolRule {
       validate,
       root: false,
     });
+    // Measured on the whole written file, frontmatter included, so it may warn
+    // slightly before Qoder actually truncates the rule.
+    this.warnIfOverLimit({
+      content: rule.getFileContent(),
+      limit: QODER_RULE_MAX_BYTES,
+      label: `Rule ${rulesyncRule.getRelativeFilePath()}`,
+    });
+    return rule;
   }
 
   /**
@@ -687,7 +705,32 @@ export class QoderRule extends ToolRule {
         : glob,
     );
     const unique = [...new Set(scoped)];
-    return unique.length > 0 ? unique : [directoryGlob];
+    // Negations only narrow a match, so a list of nothing but negations would
+    // match no file; scope it to the directory first.
+    return unique.every((glob) => glob.startsWith("!")) ? [directoryGlob, ...unique] : unique;
+  }
+
+  /**
+   * The normalized `agentsmd.subprojectPath` of a rule, or `undefined` for none.
+   * A path with a `..` segment would put the rule outside `.qoder/rules/`, so
+   * it is ignored with a warning and the rule is written as a project-wide one.
+   */
+  private static resolveSubprojectPath({
+    subprojectPath,
+    relativeFilePath,
+  }: {
+    subprojectPath: string | undefined;
+    relativeFilePath: string;
+  }): string | undefined {
+    const normalized = normalizeSubprojectPath(subprojectPath);
+    if (normalized !== undefined && isUnsafeSubprojectPath(normalized)) {
+      warnWithFallback(
+        undefined,
+        `Rule ${relativeFilePath} sets agentsmd.subprojectPath "${subprojectPath}", which leaves the project, so it is ignored and the rule is written to .qoder/rules/ without a directory scope.`,
+      );
+      return undefined;
+    }
+    return normalized;
   }
 
   toRulesyncRule(): RulesyncRule {
@@ -838,6 +881,45 @@ export class QoderRule extends ToolRule {
         `${label} is ${size} bytes, over Qoder's ${limit / 1024} KiB per-file limit; Qoder truncates it and the model has to read the rest on demand. Split it into smaller rules.`,
       );
     }
+  }
+
+  /**
+   * Generate-time warning about legacy `<dir>/.qoder/rules/` files: Qoder no
+   * longer loads them and `generate --delete` does not sweep them (they sit
+   * outside the rulesync-owned root `.qoder/rules/`). Found with the same scan
+   * import uses; project scope only. The message names no target, so `qoder`
+   * and `qodercn` print it once per run.
+   */
+  static async getGenerateWarnings({
+    outputRoot = process.cwd(),
+    global = false,
+  }: {
+    outputRoot?: string;
+    global?: boolean;
+  }): Promise<string[]> {
+    if (global) {
+      return [];
+    }
+    const patterns = this.getNestedFilePatterns();
+    const matched = await findFilesByGlobs(patterns.include, {
+      cwd: outputRoot,
+      type: "file",
+      followSymbolicLinks: false,
+      ignore: patterns.ignore,
+    });
+    const filePaths = filterOutPathsInGitIgnoredDirectories({
+      rootDir: outputRoot,
+      filePaths: matched,
+      ownedDirPath: patterns.ownedDirPath,
+    })
+      .map((filePath) => toPosixPath(relative(outputRoot, filePath)))
+      .toSorted();
+    if (filePaths.length === 0) {
+      return [];
+    }
+    return [
+      `Qoder no longer loads rules from subdirectory .qoder/rules/ folders (only the project-root .qoder/rules/), so these files are ignored: ${filePaths.join(", ")}. Import them with "rulesync import --targets qoder --features rules" to move them under the root .qoder/rules/, then delete them; generate --delete does not remove them.`,
+    ];
   }
 
   /**
