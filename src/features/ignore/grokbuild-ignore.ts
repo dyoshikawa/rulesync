@@ -133,16 +133,15 @@ const DESCENDANTS_SUFFIX = "/**";
  *   paired with its `<glob>/**` descendants. A directory-only pattern (trailing
  *   `/`, which Grok rejects as an empty segment on a glob) keeps only the
  *   descendants. An exact entry needs neither: Grok denies an existing
- *   directory as a subpath.
+ *   directory as a subpath. The pairing trades Linux headroom for macOS
+ *   coverage: Linux expands each glob to its matches at launch and refuses to
+ *   start past a match limit, so a large directory is best denied by an
+ *   anchored pattern.
  * - A directory-only pattern that becomes an exact entry keeps its trailing
  *   `/` (`/build/` → `build/`). On Linux, Grok 1.0.109+ leaves a read-only
  *   placeholder at a denied path that does not exist yet: an empty folder for
  *   an entry ending in `/`, but an empty file otherwise, which would stop a
  *   tool from creating that folder later.
- *
- * The pairing trades Linux headroom for macOS coverage: Linux
- *   expands each glob to its matches at launch and refuses to start past a
- *   match limit, so a large directory is best denied by an anchored pattern.
  */
 export const toGrokbuildDenyEntries = (
   pattern: string,
