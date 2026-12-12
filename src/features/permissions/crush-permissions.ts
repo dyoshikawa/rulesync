@@ -69,33 +69,72 @@ const CRUSH_TO_CANONICAL_TOOL_NAMES: Record<string, string> = invertRecord(
   CANONICAL_TO_CRUSH_TOOL_NAMES,
 );
 
-// The name Crush registers an MCP tool under (`mcp_<server>_<tool>`) for the
-// canonical per-tool MCP category (`mcp__<server>__<tool>`).
+// The prefix every Crush MCP tool name starts with: the current
+// `mcp__<server>__<tool>` (Crush v0.105.0+) and the legacy
+// `mcp_<server>_<tool>` spelling alike.
 const MCP_CRUSH_PREFIX = "mcp_";
 
+// Since v0.105.0 Crush registers an MCP tool as `mcp__<server>__<tool>`, the
+// canonical per-tool MCP category spelled exactly, as long as each segment is
+// already made of `[a-zA-Z0-9_-]` without leading, trailing or doubled
+// underscores, the server is at most 32 characters and the whole name at most
+// 64. Otherwise Crush cleans the segments and appends a `__<hash>` suffix
+// rulesync does not reproduce, so the written entry would match nothing.
+// https://github.com/charmbracelet/crush/blob/v1.0.0/internal/mcpname/mcpname.go
+const CRUSH_MCP_NAME_MAX_LENGTH = 64;
+const CRUSH_MCP_SERVER_MAX_LENGTH = 32;
+const CRUSH_MCP_SEGMENT_PATTERN = /^[a-zA-Z0-9-]+(?:_[a-zA-Z0-9-]+)*$/;
+
+function isCrushPlainMcpName(name: string): boolean {
+  if (!name.startsWith(MCP_CATEGORY_PREFIX) || name.length > CRUSH_MCP_NAME_MAX_LENGTH) {
+    return false;
+  }
+  const rest = name.slice(MCP_CATEGORY_PREFIX.length);
+  const separator = rest.indexOf("__");
+  if (separator <= 0) {
+    return false;
+  }
+  const server = rest.slice(0, separator);
+  const tool = rest.slice(separator + 2);
+  return (
+    server.length <= CRUSH_MCP_SERVER_MAX_LENGTH &&
+    CRUSH_MCP_SEGMENT_PATTERN.test(server) &&
+    CRUSH_MCP_SEGMENT_PATTERN.test(tool)
+  );
+}
+
+function isCanonicalMcpCategory(category: string): boolean {
+  return category.startsWith(MCP_CATEGORY_PREFIX) && category.length > MCP_CATEGORY_PREFIX.length;
+}
+
+// The pre-v0.105.0 spelling (`mcp_<server>_<tool>`) of a canonical MCP
+// category, which earlier rulesync releases wrote. Crush only keeps it working
+// through a load-time upgrade shim, so a generate replaces it with the current
+// name, except for a name Crush hashes, where the legacy entry is the only one
+// that matches (through that shim) and is written next to the current name.
+function toLegacyCrushMcpName(canonical: string): string {
+  return `${MCP_CRUSH_PREFIX}${canonical.slice(MCP_CATEGORY_PREFIX.length).replaceAll("__", "_")}`;
+}
+
 // Own-property lookups only: a `constructor` category would otherwise resolve
-// to the `Object` function through the prototype chain.
+// to the `Object` function through the prototype chain. A canonical
+// `mcp__<server>__<tool>` category is already the name Crush v0.105.0+ gives
+// that MCP tool, so it passes through verbatim like any other category.
 function toCrushToolName(canonical: string): string {
-  const crushName = lookupOwn({ record: CANONICAL_TO_CRUSH_TOOL_NAMES, key: canonical });
-  if (crushName !== undefined) {
-    return crushName;
-  }
-  if (canonical.startsWith(MCP_CATEGORY_PREFIX) && canonical.length > MCP_CATEGORY_PREFIX.length) {
-    // `mcp__server__tool` -> `mcp_server_tool`, the name Crush's permission
-    // service sees for that MCP tool.
-    return `${MCP_CRUSH_PREFIX}${canonical.slice(MCP_CATEGORY_PREFIX.length).replaceAll("__", "_")}`;
-  }
-  return canonical;
+  return lookupOwn({ record: CANONICAL_TO_CRUSH_TOOL_NAMES, key: canonical }) ?? canonical;
 }
 
 // A Crush tool name maps back to the canonical category of the same built-in;
-// anything else (including `mcp_<server>_<tool>`, whose server/tool split is
-// ambiguous once the double underscore is gone) is kept verbatim, which
-// regenerates unchanged.
+// anything else is kept verbatim, which regenerates unchanged. A current
+// `mcp__<server>__<tool>` name is the canonical MCP category as is; a legacy
+// `mcp_<server>_<tool>` one stays as written, since its server/tool split is
+// ambiguous once the double underscore is gone.
 function toCanonicalToolName(crushName: string): string {
   return lookupOwn({ record: CRUSH_TO_CANONICAL_TOOL_NAMES, key: crushName }) ?? crushName;
 }
 
+// Both the current (`mcp__server__tool`) and the legacy (`mcp_server_tool`)
+// spelling.
 function isMcpToolName(crushName: string): boolean {
   return crushName.startsWith(MCP_CRUSH_PREFIX) && crushName.length > MCP_CRUSH_PREFIX.length;
 }
@@ -291,8 +330,10 @@ function listOrUndefined(values: string[]): string[] | undefined {
  *   - `ask` -> nothing (prompting is Crush's default).
  *   - Tool name: `bash` -> `bash`, `read` -> `view`, `edit` -> `edit`,
  *     `write` -> `write`, `grep` -> `grep`, `glob` -> `glob`,
- *     `webfetch` -> `fetch`, `mcp__<server>__<tool>` -> `mcp_<server>_<tool>`;
- *     any other category passes through verbatim.
+ *     `webfetch` -> `fetch`; any other category, including
+ *     `mcp__<server>__<tool>` (the name Crush v0.105.0+ registers an MCP tool
+ *     under), passes through verbatim. A legacy `mcp_<server>_<tool>` entry
+ *     an earlier rulesync wrote for a managed MCP category is replaced.
  *
  * Crush v0.100.0+ also carries two command lists, which the `bash` category's
  * pattern rules map onto (see `convertBashCommandRules`):
@@ -588,7 +629,15 @@ function managedCrushToolNames(config: PermissionsConfig): Set<string> {
         (category) =>
           category !== ALL_TOOLS_PERMISSION_CATEGORY && !isPrototypePollutionKey(category),
       )
-      .map((category) => toCrushToolName(category)),
+      // A canonical MCP category also manages the legacy spelling an earlier
+      // rulesync wrote for it, so that entry is rebuilt (as the current name)
+      // rather than kept next to it, where Crush's upgrade shim would keep
+      // approving a tool the canonical config no longer allows.
+      .flatMap((category) =>
+        isCanonicalMcpCategory(category)
+          ? [toCrushToolName(category), toLegacyCrushMcpName(category)]
+          : [toCrushToolName(category)],
+      ),
   );
 }
 
@@ -736,6 +785,21 @@ function convertRulesyncToCrushLists({
     actionByTool.set(toolName, catchAllAction);
     if (catchAllAction === "allow") {
       lists.allowed.push(toolName);
+      if (isCanonicalMcpCategory(category) && !isCrushPlainMcpName(toolName)) {
+        // Crush registers this tool under a hashed name rulesync does not
+        // reproduce, so the current spelling alone would match nothing. The
+        // legacy spelling is written too: Crush's load-time upgrade turns it
+        // into the hashed name, as long as the server is configured in `mcp`.
+        const legacyName = toLegacyCrushMcpName(category);
+        lists.allowed.push(legacyName);
+        logger?.warn(
+          `Crush permissions: Crush v0.105.0+ registers the MCP tool ${quoteValueForWarning(toolName)} ` +
+            `under a name with a hash suffix, because its server or tool name has characters outside ` +
+            `[a-zA-Z0-9_-] (or a doubled, leading or trailing underscore, or is too long). The legacy ` +
+            `spelling ${quoteValueForWarning(legacyName)} is written next to it, which Crush upgrades to ` +
+            `the hashed name only when the server is configured under its "mcp" key.`,
+        );
+      }
     } else if (catchAllAction === "deny") {
       lists.disabled.push(toolName);
     }
@@ -903,10 +967,21 @@ function convertCrushListsToRulesync({
     }
     setBashRule(line, "allow");
   }
+  // A legacy spelling next to its current MCP name in the same list is part of
+  // that name's rule, not a rule of its own: importing it as a separate
+  // category would keep it allowed (and upgraded by Crush) after the current
+  // name's rule is switched to `ask`. The generate replaces it (plain names)
+  // or writes it back (names Crush hashes).
+  const pairedLegacyMcpNames = new Set(
+    allowed
+      .filter((entry) => isCanonicalMcpCategory(entry))
+      .map((entry) => toLegacyCrushMcpName(entry)),
+  );
   for (const entry of allowed) {
     if (
       entry === "" ||
       entry.includes(":") ||
+      pairedLegacyMcpNames.has(entry) ||
       skipsReservedPermissionName({ toolLabel: "Crush", category: entry, logger })
     ) {
       continue;
