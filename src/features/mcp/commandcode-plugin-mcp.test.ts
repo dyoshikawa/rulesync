@@ -98,6 +98,26 @@ describe("CommandcodePluginMcp", () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["an empty path", "${PLUGIN_ROOT}/"],
+    ["a .. segment", "${PLUGIN_ROOT}/../evil"],
+    ["a nested .. segment", "${PLUGIN_ROOT}/bin/../../evil"],
+  ])("keeps a ${PLUGIN_ROOT} command with %s and warns about it", async (_label, command) => {
+    const logger = createMockLogger();
+    const mcp = await CommandcodePluginMcp.fromRulesyncMcp({
+      outputRoot: ".",
+      rulesyncMcp: buildRulesyncMcp({ escape: { command } }),
+      logger,
+    });
+
+    expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+      escape: { type: "stdio", command },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('commandcode-plugin MCP server "escape": Command Code accepts'),
+    );
+  });
+
   it("warns about other path commands and drops reserved env", async () => {
     const logger = createMockLogger();
     const mcp = await CommandcodePluginMcp.fromRulesyncMcp({

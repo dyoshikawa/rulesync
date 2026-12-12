@@ -90,7 +90,6 @@ export const KIMI_CODE_PLUGIN_ALT_MANIFEST_FILE_NAME = "plugin.json";
 // Copilot-specific components under the `com.github.copilot/` extension
 // directory.
 // @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference
-export const COPILOTCLI_PLUGIN_MANIFEST_FILE_NAME = "plugin.json";
 export const COPILOTCLI_PLUGIN_SKILLS_DIR = "skills";
 export const COPILOTCLI_PLUGIN_MCP_FILE_NAME = "mcp.json";
 export const COPILOTCLI_PLUGIN_EXTENSION_DIR = "com.github.copilot";
