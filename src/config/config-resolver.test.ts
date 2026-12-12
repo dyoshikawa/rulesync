@@ -1534,6 +1534,29 @@ describe("config-resolver", () => {
       ).rejects.toThrow("KIRO_HOME");
     });
 
+    it("names the configuration file when only its targets include kiro-cli", async () => {
+      process.env.KIRO_HOME = join(resolve(testDir), ".rulesync");
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["kiro-cli", "claudecode"] }),
+      );
+
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["claudecode"],
+          global: true,
+        }),
+      ).rejects.toThrow(/configuration files \(.*rulesync\.jsonc" \/ ".*rulesync\.local\.jsonc"\)/);
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["kiro-cli"],
+          global: true,
+        }),
+      ).rejects.toThrow(/^(?![\s\S]*configuration file)[\s\S]*KIRO_HOME/);
+    });
+
     it("leaves project runs, other targets and a KIRO_HOME beside the sources alone", async () => {
       process.env.KIRO_HOME = join(resolve(testDir), ".rulesync");
       await expect(

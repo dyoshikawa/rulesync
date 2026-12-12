@@ -1,4 +1,13 @@
-import { constants, existsSync, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
+import {
+  constants,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  type Stats,
+} from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import {
   cp,
@@ -2011,16 +2020,80 @@ export function isSameOrAncestor({
 
 /**
  * The real path of `target`: its nearest existing ancestor with symbolic links
- * resolved, joined with the part that does not exist yet.
+ * resolved, joined with the part that does not exist yet. A dangling symbolic
+ * link on the way is followed to where it points, so a link into a directory
+ * that does not exist yet is judged by its destination, not by its own name.
  */
 export function realpathOfNearestExisting(target: string): string {
+  return resolveNearestExisting({ target, linksFollowed: 0 });
+}
+
+// The same bound most systems put on a chain of symbolic links (ELOOP).
+const MAX_DANGLING_LINKS_FOLLOWED = 40;
+
+function resolveNearestExisting({
+  target,
+  linksFollowed,
+}: {
+  target: string;
+  linksFollowed: number;
+}): string {
   const missing: string[] = [];
   let current = target;
   while (!existsSync(current)) {
+    const linkTarget = readDanglingLink(current);
+    if (linkTarget !== undefined) {
+      if (linksFollowed >= MAX_DANGLING_LINKS_FOLLOWED) {
+        throw new Error(`Too many symbolic links while resolving ${target}`);
+      }
+      return resolveNearestExisting({
+        target: join(resolve(dirname(current), linkTarget), ...missing),
+        linksFollowed: linksFollowed + 1,
+      });
+    }
     const parent = dirname(current);
     if (parent === current) break;
     missing.unshift(basename(current));
     current = parent;
   }
   return join(realpathSync.native(current), ...missing);
+}
+
+function readDanglingLink(path: string): string | undefined {
+  try {
+    return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether `ancestor` is `descendant` itself or one of its ancestors, compared
+ * both as spelled and with symbolic links resolved (for the parts that exist),
+ * so a link cannot disguise the relationship. The comparison uses the current
+ * platform's path rules and ignores case on macOS and Windows. A path whose
+ * links cannot be resolved is judged as spelled only.
+ */
+export function isSameOrAncestorIncludingLinks({
+  ancestor,
+  descendant,
+}: {
+  ancestor: string;
+  descendant: string;
+}): boolean {
+  const path = process.platform === "win32" ? win32 : posix;
+  const caseInsensitive = process.platform === "darwin" || process.platform === "win32";
+  if (isSameOrAncestor({ path, ancestor, descendant, caseInsensitive })) {
+    return true;
+  }
+  try {
+    return isSameOrAncestor({
+      path,
+      ancestor: realpathOfNearestExisting(ancestor),
+      descendant: realpathOfNearestExisting(descendant),
+      caseInsensitive,
+    });
+  } catch {
+    return false;
+  }
 }

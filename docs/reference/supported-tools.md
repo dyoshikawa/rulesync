@@ -160,7 +160,9 @@ directly under it, without the `.kiro` segment (`$KIRO_HOME/steering/`,
 `$KIRO_HOME/settings/mcp.json`, `$KIRO_HOME/agents/`, and so on), and it takes
 precedence over `--output-roots` in global scope. A value Kiro ignores (a
 relative path, a filesystem root, the home directory or one of its ancestors)
-falls back to `~/.kiro`, as Kiro does. `kiro-ide` and the deprecated `kiro`
+falls back to `~/.kiro`, as Kiro does. Rulesync also falls back, and warns,
+for a value that reaches the home directory only through a symbolic link, or
+whose links cannot be resolved, which Kiro would still use. `kiro-ide` and the deprecated `kiro`
 alias keep `~/.kiro`. See [Tool home overrides](./cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope)
 for the full rules.
 
