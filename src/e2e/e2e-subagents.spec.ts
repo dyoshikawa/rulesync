@@ -958,7 +958,7 @@ Review the code for security issues.
     expect(importedContent).toContain("Break down tasks into steps.");
   });
 
-  it("should import codewhale Markdown agent profiles and skip plain Markdown notes", async () => {
+  it("should import codewhale Markdown agent profiles and skip notes and unreadable files", async () => {
     const testDir = getTestDir();
 
     await writeFileContent(
@@ -974,8 +974,25 @@ Review the code for security issues.
       ].join("\n"),
     );
     await writeFileContent(join(testDir, ".codewhale", "agents", "README.md"), "# Agents\n");
+    // An unreadable Markdown profile is skipped with a warning; it must not
+    // abort the import of the other profiles.
+    await writeFileContent(
+      join(testDir, ".codewhale", "agents", "broken.md"),
+      "---\nname: broken\nno closing fence\n",
+    );
+    await writeFileContent(
+      join(testDir, ".codewhale", "agents", "planner.toml"),
+      'id = "planner"\n\n[instructions]\ntext = "Plan."\n',
+    );
 
     await runImport({ target: "codewhale", features: "subagents" });
+
+    expect(
+      await readFileContent(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md")),
+    ).toContain("Plan.");
+    expect(await fileExists(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "broken.md"))).toBe(
+      false,
+    );
 
     const importedContent = await readFileContent(
       join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),

@@ -147,14 +147,6 @@ type ToolSubagentFactory = {
       logger?: Logger;
     }): Promise<ToolSubagent[]>;
     /**
-     * Optional content-aware ownership filter for tools whose subagent files
-     * share a directory with another feature's output (e.g. Reasonix subagent
-     * profiles living in `.reasonix/skills/` next to regular skills). When
-     * present, {@link SubagentsProcessor.loadToolFiles} calls it for every
-     * discovered file — for both import and orphan-deletion enumeration — and
-     * skips files it returns false for.
-     */
-    /**
      * Optional generation-time check for files already beside the generated
      * ones that the tool would read as conflicting agents (e.g. a hand-written
      * Codewhale Markdown profile sharing an id with a generated TOML profile).
@@ -164,6 +156,14 @@ type ToolSubagentFactory = {
       toolSubagents: readonly ToolSubagent[];
       logger?: Logger;
     }): Promise<void>;
+    /**
+     * Optional content-aware ownership filter for tools whose subagent files
+     * share a directory with another feature's output (e.g. Reasonix subagent
+     * profiles living in `.reasonix/skills/` next to regular skills). When
+     * present, {@link SubagentsProcessor.loadToolFiles} calls it for every
+     * discovered file — for both import and orphan-deletion enumeration — and
+     * skips files it returns false for.
+     */
     isFileOwned?(params: {
       outputRoot: string;
       relativeDirPath: string;
