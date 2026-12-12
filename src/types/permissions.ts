@@ -1502,37 +1502,38 @@ const TaktPermissionsOverrideSchema = z.looseObject({
 });
 
 /**
- * Tool-scoped override block for Amp. Amp's `amp.permissions` array and sibling
- * settings carry shapes the canonical per-command allow/ask/deny model can't
- * express, so they are authored here and merged into the shared Amp settings
- * file, while the shared `permission` block continues to drive the canonical
- * `amp.permissions` (allow/ask/reject) + `amp.tools.disable` entries:
- * - `permissions` — extra `amp.permissions` entries with non-`cmd` matchers
- *   (`path`/`url`/`query`/…), regex/array match values, `context`
- *   (`thread`/`subagent`), `delegate` (+`to`), or `reject` (+`message`). These
- *   are appended AFTER the canonical-generated entries (Amp is first-match-wins,
- *   so generated allow/ask/reject rules take precedence; authored entries act as
- *   later fallbacks), preserving author order.
- * - `mcpPermissions` — Amp's `amp.mcpPermissions` array (`{ matches, action }`).
- * - `guardedFiles` — `amp.guardedFiles.allowlist` (globs allowed without
- *   confirmation).
- * - `dangerouslyAllowAll` — `amp.dangerouslyAllowAll` (disable all confirmation).
- * Kept `looseObject` (verbatim passthrough). Both project and global scope are
- * supported, except that `mcpPermissions` and `dangerouslyAllowAll` are written
- * only in global mode: Amp ignores both in workspace settings
- * (https://ampcode.com/docs/cli/settings), so project mode skips them with a
- * warning.
+ * Tool-scoped override block for Amp. It carries shapes the canonical
+ * per-command allow/ask/deny model can't express. The shared `permission`
+ * block drives `amp.tools.disable` and the rules of the generated
+ * `rulesync-permissions.ts` plugin (Amp removed its declarative
+ * `amp.permissions` setting on 2026-12-04, so tool use is controlled through a
+ * plugin `tool.call` handler):
+ * - `permissions` — extra rules in the legacy `amp.permissions` entry shape
+ *   with non-`cmd` matchers (`path`/`url`/`query`/…), regex/array match values,
+ *   or `reject` (+`message`). They are added to the plugin after the generated
+ *   rules of the same action (the plugin is first-match-wins, and every
+ *   `reject` precedes every `ask` and `allow`). `delegate` and `context`
+ *   entries are still accepted (import lifts them from an old settings file)
+ *   and handled fail-closed: `delegate` is enforced as `ask`, and `context` is
+ *   dropped from a `reject`/`ask` rule (an `allow` rule is skipped instead).
+ * - `mcpPermissions` — Amp's `amp.mcpPermissions` array (`{ matches, action }`),
+ *   written only in global mode: Amp ignores it in workspace settings
+ *   (https://ampcode.com/docs/cli/settings), so project mode skips it with a
+ *   warning.
+ * - `guardedFiles` / `dangerouslyAllowAll` — the deprecated
+ *   `amp.guardedFiles.allowlist` / `amp.dangerouslyAllowAll` settings. Import
+ *   still lifts them here so existing setups can migrate, but generate no
+ *   longer writes them and warns instead.
+ * Kept `looseObject` (verbatim passthrough).
  *
  * @example
- * { "dangerouslyAllowAll": false, "guardedFiles": { "allowlist": ["docs/**"] },
- *   "permissions": [{ "tool": "Bash", "action": "delegate", "to": "approve.sh" }] }
+ * { "permissions": [{ "tool": "Read", "action": "reject", "matches": { "path": "*.env" } }],
+ *   "mcpPermissions": [{ "matches": { "command": "npx" }, "action": "allow" }] }
  */
 const AmpPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
-  // Gone from the web docs: the legacy permissions appendix now redirects to
-  // https://ampcode.com/docs/tools#permissions, which only points at custom
-  // plugins. The shipped CLI still reads the key and lists it in its built-in
-  // settings reference (`amp --help`).
+  // The legacy `amp.permissions` entry shape, enforced through the generated
+  // plugin since Amp removed the setting (https://ampcode.com/docs/tools#permissions).
   permissions: z.optional(
     z.array(
       z.looseObject({

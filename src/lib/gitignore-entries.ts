@@ -1,3 +1,4 @@
+import { AMP_DIR, AMP_PERMISSIONS_PLUGIN_FILE_NAME } from "../constants/amp-paths.js";
 import {
   AUGMENTCODE_DIR,
   AUGMENTCODE_SETTINGS_LOCAL_FILE_NAME,
@@ -320,6 +321,16 @@ export const HAND_MAINTAINED_GITIGNORE_ENTRIES: ReadonlyArray<GitignoreEntryTag>
 
   // codexcli has no ignore processor; its `.codexignore` is a ghost entry.
   { target: "codexcli", feature: "ignore", entry: "**/.codexignore" },
+
+  // Amp's `rulesync-permissions.ts` plugin is produced via
+  // `AmpPermissions.getAuxiliaryFiles`, not `getSettablePaths` (which points at
+  // the shared settings file), so it needs a hand-maintained entry. Only the
+  // rulesync-owned file is ignored, so hand-written plugins stay tracked.
+  {
+    target: "amp",
+    feature: "permissions",
+    entry: `**/${AMP_DIR}/plugins/${AMP_PERMISSIONS_PLUGIN_FILE_NAME}`,
+  },
 
   // Codex CLI's `rulesync.rules` bash-permission file is produced by
   // `createCodexcliBashRulesFile` in codexcli-permissions.ts. That file is
