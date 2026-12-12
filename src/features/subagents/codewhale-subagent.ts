@@ -535,6 +535,11 @@ export class CodewhaleSubagent extends ToolSubagent {
     if (profile === undefined) {
       return false;
     }
+    if (profile.problems.length > 0) {
+      logger?.warn(
+        `Codewhale refuses the Markdown agent profile ${filePath}: ${profile.problems.join("; ")}; importing it as read.`,
+      );
+    }
     const unsupportedKeys = unsupportedMarkdownProfileKeys(profile);
     if (unsupportedKeys.length > 0) {
       logger?.warn(

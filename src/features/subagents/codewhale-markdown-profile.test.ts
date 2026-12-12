@@ -72,6 +72,73 @@ describe("parseCodewhaleMarkdownProfile", () => {
     expect(profile?.metadata.get("note")).toBe("wrapped value: here");
   });
 
+  it("should read unindented description continuation lines like Codewhale's lenient pre-pass", () => {
+    const profile = parseCodewhaleMarkdownProfile(
+      [
+        "---",
+        "name: reviewer",
+        "description: Use this agent when",
+        "the user asks.",
+        "# a comment",
+        "<example>Context: foo</example>",
+        "tools: Read",
+        "---",
+        "Body",
+      ].join("\n"),
+    );
+
+    expect(Object.fromEntries(profile?.metadata ?? [])).toEqual({
+      name: "reviewer",
+      description: "Use this agent when\nthe user asks.\n<example>Context: foo</example>",
+      tools: "Read",
+    });
+    expect(profile && unsupportedMarkdownProfileKeys(profile)).toEqual([]);
+  });
+
+  it("should end an unindented description at an identifier key with a value", () => {
+    const profile = parseCodewhaleMarkdownProfile(
+      ["---", 'description: "First"', "more text", "custom_key: x", "---", ""].join("\n"),
+    );
+
+    expect(profile?.metadata.get("description")).toBe("First\nmore text");
+    expect(profile?.metadata.get("custom_key")).toBe("x");
+  });
+
+  it("should leave a description alone when it is a block scalar or has no unindented continuation", () => {
+    const profile = parseCodewhaleMarkdownProfile(
+      ["---", "description: one", "  two", "name: a", "---", ""].join("\n"),
+    );
+
+    expect(profile?.metadata.get("description")).toBe("one two");
+  });
+
+  it("should strip only the first content line's indent from block scalar lines", () => {
+    const profile = parseCodewhaleMarkdownProfile(
+      ["---", "description: |", "    deep", "  shallow", "      deeper", "---", ""].join("\n"),
+    );
+
+    expect(profile?.metadata.get("description")).toBe("deep\nshallow\n  deeper");
+  });
+
+  it("should ignore a trailing comment after a flow sequence", () => {
+    const profile = parseCodewhaleMarkdownProfile(
+      ["---", "tools: [Read] # c", "---", ""].join("\n"),
+    );
+
+    expect(profile?.metadata.get("tools")).toBe("Read");
+    expect(profile?.problems).toEqual([]);
+  });
+
+  it.each([
+    ["[Read, Grep", "is not a closed flow sequence"],
+    ["[Read, 1]", "sequence items must be strings"],
+    ["[Read, true]", "sequence items must be strings"],
+  ])("should report %j as a problem Codewhale refuses", (value, problem) => {
+    const profile = parseCodewhaleMarkdownProfile(["---", `tools: ${value}`, "---", ""].join("\n"));
+
+    expect(profile?.problems).toEqual([expect.stringContaining(problem)]);
+  });
+
   it("should keep nested keys under their parent path", () => {
     const profile = parseCodewhaleMarkdownProfile(
       ["---", "metadata:", "  name: nested", "name: top", "---", ""].join("\n"),

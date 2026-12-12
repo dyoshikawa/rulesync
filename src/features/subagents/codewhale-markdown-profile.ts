@@ -34,6 +34,11 @@ export type CodewhaleMarkdownProfile = {
   /** Lowercased keys (nested ones as `parent.child`) mapped to string values. */
   metadata: ReadonlyMap<string, string>;
   body: string;
+  /**
+   * Values Codewhale cannot read, which make it refuse the profile (an
+   * unclosed flow sequence, a sequence item that is not a string).
+   */
+  problems: readonly string[];
 };
 
 const indentationOf = (line: string): number => line.length - line.trimStart().length;
@@ -102,8 +107,13 @@ function readBlockScalar({
     block.push(line);
     next += 1;
   }
-  const contentIndent = Math.min(...block.filter((line) => line.trim() !== "").map(indentationOf));
-  const stripped = block.map((line) => (line.trim() === "" ? "" : line.slice(contentIndent)));
+  // The content indent is the first non-empty line's; only that much is
+  // stripped from each line, so deeper relative indentation survives.
+  const firstContent = block.find((line) => line.trim() !== "");
+  const contentIndent = firstContent === undefined ? indent : indentationOf(firstContent);
+  const stripped = block.map((line) =>
+    line.trim() === "" ? "" : line.slice(Math.min(indentationOf(line), contentIndent)),
+  );
   if (!indicator.endsWith("+")) {
     while (stripped.at(-1) === "") {
       stripped.pop();
@@ -135,14 +145,35 @@ function readBlockSequence({
   return { value: items.join(", "), next };
 }
 
-/** A flow sequence (`[a, "b"]`) also becomes one comma-separated value. */
-function readFlowSequence(value: string): string {
-  return value
-    .replace(/^\[|\]$/g, "")
+/** A YAML scalar that does not load as a string (a number, boolean or null). */
+const NON_STRING_SCALAR =
+  /^(?:[-+]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|0x[\da-fA-F]+|0o[0-7]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)|true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
+
+/**
+ * A flow sequence (`[a, "b"]`) also becomes one comma-separated value.
+ * Codewhale loads it as YAML, so a trailing ` # comment` is ignored, while an
+ * unclosed sequence or an item that is not a string is an error that makes
+ * it refuse the profile; such a problem is reported alongside the value.
+ */
+function readFlowSequence({ key, value }: { key: string; value: string }): {
+  value: string;
+  problem?: string;
+} {
+  const closed = /^\[(.*)\](?:\s+#.*)?$/.exec(value);
+  const inner = closed?.[1] ?? value.slice(1);
+  const rawItems = inner
     .split(",")
-    .map((item) => unquote(item.trim()))
-    .filter((item) => item !== "")
-    .join(", ");
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+  const items = rawItems.map(unquote);
+  const joined = items.join(", ");
+  if (closed === null) {
+    return { value: joined, problem: `frontmatter \`${key}\` is not a closed flow sequence` };
+  }
+  if (rawItems.some((item) => NON_STRING_SCALAR.test(item) || /^[[{]/.test(item))) {
+    return { value: joined, problem: `frontmatter \`${key}\` sequence items must be strings` };
+  }
+  return { value: joined };
 }
 
 /** A scalar; an unquoted one continues on deeper-indented lines. */
@@ -179,8 +210,12 @@ function readScalar({
  * Reads the frontmatter lines into lowercased keys (nested ones as
  * `parent.child`) mapped to string values.
  */
-function readFrontmatterLines(lines: readonly string[]): Map<string, string> {
+function readFrontmatterLines(lines: readonly string[]): {
+  metadata: Map<string, string>;
+  problems: string[];
+} {
   const metadata = new Map<string, string>();
+  const problems: string[] = [];
   const maps: Array<{ indent: number; key: string }> = [];
   let i = 0;
   while (i < lines.length) {
@@ -209,18 +244,115 @@ function readFrontmatterLines(lines: readonly string[]): Map<string, string> {
       read = { value: "", next: i };
       maps.push({ indent, key });
     } else if (value.startsWith("[")) {
-      read = { value: readFlowSequence(value), next: i };
+      const flow = readFlowSequence({ key, value });
+      if (flow.problem !== undefined) {
+        problems.push(flow.problem);
+      }
+      read = { value: flow.value, next: i };
     } else {
       read = readScalar({ lines, start: i, indent, value });
     }
     metadata.set(key, read.value);
     i = read.next;
   }
-  return metadata;
+  return { metadata, problems };
 }
 
 /**
- * Reads a Markdown profile the way Codewhale's `parse_frontmatter` does.
+ * Frontmatter keys of a Claude Code agent, which end an unindented
+ * description (`CLAUDE_AGENT_KEYS` in `fleet/profile.rs`).
+ */
+const CLAUDE_AGENT_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "description",
+  "tools",
+  "disallowedtools",
+  "model",
+  "permissionmode",
+  "skills",
+  "hooks",
+  "color",
+  "mcpservers",
+  "maxturns",
+  "memory",
+  "background",
+  "isolation",
+  "effort",
+  "initialprompt",
+]);
+
+/**
+ * Whether a frontmatter line starts a new key after an unindented description
+ * (`is_claude_agent_key_line`): an unindented known Claude key, or an
+ * identifier key with a value.
+ */
+function isClaudeAgentKeyLine(line: string): boolean {
+  if (/^[ \t]/.test(line)) {
+    return false;
+  }
+  const colon = line.indexOf(":");
+  if (colon === -1) {
+    return false;
+  }
+  const key = line.slice(0, colon);
+  if (CLAUDE_AGENT_KEYS.has(key.trim().toLowerCase())) {
+    return true;
+  }
+  return /^[A-Za-z][A-Za-z0-9_-]*$/.test(key) && line.slice(colon + 1).trim() !== "";
+}
+
+/**
+ * Port of Codewhale's `lenient_claude_description` (v0.10.5,
+ * `crates/engine/src/fleet/profile.rs`), which runs before the frontmatter is
+ * read. Claude Code agents often continue `description:` on unindented lines
+ * (`<example>Context: ...</example>` and the like), which a line reader would
+ * cut off or read as keys, so those lines, up to the next key line, are
+ * rewritten into a `|-` block scalar. Comment lines among them are dropped.
+ *
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/crates/engine/src/fleet/profile.rs
+ */
+function lenientDescription(lines: readonly string[]): readonly string[] {
+  const description = lines.findIndex(
+    (line) =>
+      !/^[ \t]/.test(line) &&
+      line.includes(":") &&
+      line.slice(0, line.indexOf(":")).trim().toLowerCase() === "description",
+  );
+  if (description === -1) {
+    return lines;
+  }
+  const descriptionLine = lines[description] ?? "";
+  const value = descriptionLine.slice(descriptionLine.indexOf(":") + 1).trim();
+  if (value.startsWith("|") || value.startsWith(">")) {
+    return lines;
+  }
+  const keyLine = lines.findIndex(
+    (line, index) => index > description && isClaudeAgentKeyLine(line),
+  );
+  const end = keyLine === -1 ? lines.length : keyLine;
+  const continuation = lines.slice(description + 1, end);
+  if (
+    !continuation.some(
+      (line) => line.trim() !== "" && !/^[ \t]/.test(line) && !line.trimStart().startsWith("#"),
+    )
+  ) {
+    return lines;
+  }
+  const unquoted = unquote(value);
+  return [
+    ...lines.slice(0, description),
+    "description: |-",
+    ...(unquoted === "" ? [] : [`  ${unquoted}`]),
+    ...continuation
+      .filter((line) => !line.trimStart().startsWith("#"))
+      .map((line) => (line.trim() === "" ? "" : `  ${line.trimEnd()}`)),
+    ...lines.slice(end),
+  ];
+}
+
+/**
+ * Reads a Markdown profile the way Codewhale's `parse_markdown_agent` does:
+ * the `lenient_claude_description` pre-pass, then `parse_frontmatter`.
  * Returns `undefined` for plain Markdown without a frontmatter fence, and
  * throws when the closing fence is missing (Codewhale reports that file as a
  * load error).
@@ -239,10 +371,8 @@ export function parseCodewhaleMarkdownProfile(
   if (close === -1) {
     throw new Error("missing frontmatter closing delimiter");
   }
-  return {
-    metadata: readFrontmatterLines(lines.slice(1, close)),
-    body: lines.slice(close + 1).join("\n"),
-  };
+  const { metadata, problems } = readFrontmatterLines(lenientDescription(lines.slice(1, close)));
+  return { metadata, body: lines.slice(close + 1).join("\n"), problems };
 }
 
 /** Frontmatter keys of a profile that Codewhale refuses (it then skips the profile). */

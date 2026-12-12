@@ -622,6 +622,63 @@ describe("CodewhaleSubagent", () => {
       );
     });
 
+    it("should warn about a value Codewhale cannot read and still import the profile", async () => {
+      const dir = join(".codewhale", "agents");
+      await writeFileContent(
+        join(testDir, dir, "reviewer.md"),
+        "---\nname: reviewer\ntools: [Read, 1]\n---\nReview.\n",
+      );
+      const logger = createMockLogger();
+
+      expect(
+        await CodewhaleSubagent.isFileOwned({
+          outputRoot: testDir,
+          relativeDirPath: dir,
+          relativeFilePath: "reviewer.md",
+          logger,
+        }),
+      ).toBe(true);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("frontmatter `tools` sequence items must be strings"),
+      );
+    });
+
+    it("should import a Claude-style multi-line description without a false key warning", async () => {
+      const dir = join(".codewhale", "agents");
+      await writeFileContent(
+        join(testDir, dir, "reviewer.md"),
+        [
+          "---",
+          "description: Use this agent when",
+          "the user asks.",
+          "<example>Context: foo</example>",
+          "tools: Read",
+          "---",
+          "Review.",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      expect(
+        await CodewhaleSubagent.isFileOwned({
+          outputRoot: testDir,
+          relativeDirPath: dir,
+          relativeFilePath: "reviewer.md",
+          logger,
+        }),
+      ).toBe(true);
+      expect(logger.warn).not.toHaveBeenCalled();
+      const subagent = await CodewhaleSubagent.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "reviewer.md",
+      });
+      expect(subagent.toRulesyncSubagent().getFrontmatter()).toMatchObject({
+        description: "Use this agent when\nthe user asks.\n<example>Context: foo</example>",
+        codewhale: { base_role: "explore" },
+      });
+    });
+
     it("should leave out a Markdown profile without a closing fence, with a warning", async () => {
       const dir = join(".codewhale", "agents");
       await writeFileContent(join(testDir, dir, "broken.md"), "---\nname: broken\nBody.\n");
