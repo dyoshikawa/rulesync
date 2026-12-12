@@ -67,31 +67,74 @@ function safeParseErrorParts(error: unknown): { name: string; text: string } | u
 }
 
 /**
- * Rewrites, in place, every YAML, TOML or JSON parser error in `error` and its
- * `cause` chain so that it no longer carries the input it was parsing: the
- * message and the first line of the stack become the safe text of
- * `formatParseErrorSafely`, js-yaml's `mark.buffer` (the whole document) and
- * `mark.snippet` and smol-toml's `codeblock` are removed.
+ * Rewrites, in place, every YAML, TOML or JSON parser error in `error`, its
+ * `cause` chain and the `errors` of an `AggregateError` so that it no longer
+ * carries the input it was parsing: the message and the head of the stack
+ * become the safe text of `formatParseErrorSafely`, and js-yaml's
+ * `mark.buffer` (the whole document) and `mark.snippet` and smol-toml's
+ * `codeblock` are removed.
  *
  * A wrapped parser error is the `cause` of the error rulesync throws, and
  * `console.error(error)` or `util.inspect` prints the cause expanded, own
- * properties included. The public API and the CLI top level call this before
- * an error leaves rulesync. The error's class, `reason`, line and column stay,
- * so `formatParseErrorSafely` still recognizes a redacted error.
+ * properties included. The public API (`generate`, `importFromTool`,
+ * `convertFromTool`) calls this before an error leaves it; the CLI does not
+ * need to, since it prints only the safe text and never the `cause`.
+ *
+ * The error's class stays. A redacted YAML or TOML error keeps its `reason`,
+ * line and column and is still recognized by `formatParseErrorSafely`; a
+ * redacted JSON error is not (its message no longer has a `JSON.parse` shape),
+ * but `formatError` reports it with the same text either way. An error that
+ * cannot be written to (frozen, or with a read-only property) is left as it
+ * is rather than letting the redaction throw in place of the original error.
  */
 export function redactParseErrors(error: unknown): void {
   const seen = new Set<unknown>();
-  let current: unknown = error;
-  while (current instanceof Error && !seen.has(current)) {
+  const queue: unknown[] = [error];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!(current instanceof Error) || seen.has(current)) continue;
     seen.add(current);
-    redactParseError(current);
-    current = current.cause;
+    try {
+      redactParseError(current);
+    } catch {
+      // Not writable: skip it, the caller still rethrows its own error.
+    }
+    queue.push(current.cause);
+    const errors: unknown = "errors" in current ? current.errors : undefined;
+    if (Array.isArray(errors)) queue.push(...errors);
   }
+}
+
+/**
+ * A V8 stack frame line: `    at fn (file:1:2)`, `    at file:1:2`,
+ * `    at new Promise (<anonymous>)`, `    at JSON.parse (<anonymous>)`.
+ */
+const STACK_FRAME_PATTERN = /^ {4}at (?:.+ \((?:.+:\d+:\d+|<anonymous>|native)\)|.+:\d+:\d+)$/;
+
+/**
+ * The frames of `stack` without its header. The header (`Name: message`) can
+ * span several lines, and V8 copies input into it, newlines included, so a
+ * line of the input can look like a frame: the header is cut off by its known
+ * text, or else everything before the first line shaped like a frame goes.
+ */
+function stackFrames({ stack, header }: { stack: string; header: string }): string[] {
+  if (stack.startsWith(header)) {
+    return stack
+      .slice(header.length)
+      .split("\n")
+      .filter((line) => line !== "");
+  }
+  const lines = stack.split("\n");
+  const first = lines.findIndex((line) => STACK_FRAME_PATTERN.test(line));
+  return first === -1 ? [] : lines.slice(first);
 }
 
 function redactParseError(error: Error): void {
   const parts = safeParseErrorParts(error);
   if (parts === undefined) return;
+
+  const header = `${error.name}: ${error.message}`;
+  const frames = stackFrames({ stack: error.stack ?? "", header });
 
   if (isYamlExceptionLike(error)) {
     if (error.mark) {
@@ -110,7 +153,6 @@ function redactParseError(error: Error): void {
     error.message = parts.text;
   }
 
-  const frames = (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line));
   error.stack = [`${parts.name}: ${parts.text}`, ...frames].join("\n");
 }
 
@@ -171,6 +213,7 @@ const FIXED_YAML_REASONS: ReadonlySet<string> = new Set([
   "bad explicit indentation width of a block scalar; it cannot be less than one",
   "bad indentation of a mapping entry",
   "bad indentation of a sequence entry",
+  "binary keys are not supported",
   "can not read a block mapping entry; a multiline key may not be an implicit key",
   "can not read a document",
   "can not read an implicit mapping pair; a colon is missed",
@@ -381,8 +424,9 @@ function jsonReason(message: string): string {
 const GENERIC_JSON_REASON = "Invalid JSON";
 
 /**
- * The fixed reasons of JavaScriptCore's JSON parser (`LiteralParser.cpp`), plus
- * Bun's own `Unable to parse JSON string`. The quoted character in `Expected
+ * The fixed reasons of JavaScriptCore's JSON parser (`LiteralParser.cpp`, and
+ * `Unable to parse JSON string`, the fallback in `LiteralParser.h` when no
+ * more specific reason was recorded). The quoted character in `Expected
  * '}'` or `Unexpected token ','` is a token kind named by the sentence, not a
  * character copied from the input.
  */

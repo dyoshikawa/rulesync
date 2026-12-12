@@ -114,6 +114,12 @@ describe("formatParseErrorSafely", () => {
       expect(text).toMatch(/^YAMLException: unidentified alias \(line 2, column \d+\)$/);
     });
 
+    it("keeps js-yaml 5's binary-keys reason", () => {
+      const error = new YAMLException("binary keys are not supported");
+
+      expect(formatParseErrorSafely(error)).toBe("YAMLException: binary keys are not supported");
+    });
+
     it("reports a reason it does not know generically", () => {
       const error = new YAMLException(`some future reason quoting ${SECRET}`);
 
@@ -241,6 +247,52 @@ describe("redactParseErrors", () => {
     // The stack keeps its frames.
     expect((cause as Error).stack).toMatch(/\n\s+at /);
     expect(formatError(cause)).toBe(before);
+  });
+
+  it("does not keep a line of the input that looks like a stack frame", () => {
+    // V8 copies the input, newline included, into the message and so into the
+    // head of the stack, where `    at sk-PW…` would pass for a frame.
+    const cause = thrownBy(() => JSON.parse('{"k": x\n    at sk-PW'));
+    expect((cause as Error).stack).toContain("sk-PW");
+
+    redactParseErrors(wrap(cause));
+
+    const stack = String((cause as Error).stack);
+    expect(stack).not.toContain("sk-PW");
+    expect(stack.split("\n")[0]).toBe("SyntaxError: Unexpected token in JSON");
+    expect(stack).toMatch(/\n {4}at JSON\.parse \(<anonymous>\)/);
+  });
+
+  it("drops everything before the first frame when the stack does not start with the message", () => {
+    const cause = thrownBy(() => JSON.parse('{"k": x\n    at sk-PW'));
+    const error = cause as Error;
+    error.stack = `Prefixed ${String(error.stack)}`;
+
+    redactParseErrors(error);
+
+    expect(String(error.stack)).not.toContain("sk-PW");
+    expect(String(error.stack)).toMatch(/\n {4}at JSON\.parse \(<anonymous>\)/);
+  });
+
+  it("skips an error it cannot write and goes on with the rest of the chain", () => {
+    const inner = thrownBy(() => parseToml(`api_key = "${SECRET}"\nbad = = 1\n`));
+    const frozen = Object.freeze(
+      Object.assign(thrownBy(() => JSON.parse('{"k": hunter2}')) as Error, { cause: inner }),
+    );
+
+    expect(() => redactParseErrors(wrap(frozen))).not.toThrow();
+
+    expect(frozen.message).toContain("hunter2");
+    expect(inspect(inner, { depth: 10 })).not.toContain(SECRET);
+  });
+
+  it("walks the errors of an AggregateError", () => {
+    const cause = thrownBy(() => parseToml(`api_key = "${SECRET}"\nbad = = 1\n`));
+    const error = new AggregateError([new Error("other"), cause], "several failures");
+
+    redactParseErrors(wrap(error));
+
+    expect(inspect(error, { depth: 10 })).not.toContain(SECRET);
   });
 
   it("replaces a YAML reason that quotes the file", () => {
