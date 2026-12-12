@@ -1494,6 +1494,7 @@ async function generateRulesCore(params: {
     : new Map<string, ToolTarget>();
 
   const skippedRootFileCheck = createSkippedRootFileCheck({ rootFileOwner });
+  const generateWarningScans = new Map<unknown, Map<string, Promise<string[]>>>();
 
   for (const toolTarget of toolTargets) {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -1510,6 +1511,7 @@ async function generateRulesCore(params: {
       });
 
       const rulesyncFiles = await processor.loadRulesyncFiles();
+      await processor.warnForGenerate(generateWarningScans);
 
       const skipFilePaths = new Set<string>();
       if (isCheck) {

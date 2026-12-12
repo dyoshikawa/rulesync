@@ -244,9 +244,10 @@ export type ToolRuleFactory = {
      */
     getRuleOptionWarnings?(rules: RulesyncRule[]): string[];
     /**
-     * Warnings generate prints after looking at the project's files for this
-     * tool, such as tool files a previous rulesync version wrote that the tool
-     * no longer reads. Printed once per run. See
+     * Warnings `generate` (only) prints after looking at the project's files
+     * for this tool, such as tool files a previous rulesync version wrote that
+     * the tool no longer reads. Run once per output root and run, shared by
+     * targets with the same hook. See `RulesProcessor.warnForGenerate` and
      * {@link QoderRule.getGenerateWarnings}.
      */
     getGenerateWarnings?(params: { outputRoot?: string; global?: boolean }): Promise<string[]>;

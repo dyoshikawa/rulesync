@@ -368,7 +368,13 @@ describe("QoderRule", () => {
 
     it("should ignore a subprojectPath that leaves the project, with a warning", () => {
       const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
-      for (const subprojectPath of ["../outside", "packages/../../outside", "/abs"]) {
+      for (const subprojectPath of [
+        "../outside",
+        "packages/../../outside",
+        "/abs",
+        "C:\\outside",
+        "d:/outside",
+      ]) {
         const rule = QoderRule.fromRulesyncRule({
           outputRoot: testDir,
           rulesyncRule: makeRulesyncRule({ agentsmd: { subprojectPath } }),
@@ -377,7 +383,7 @@ describe("QoderRule", () => {
         expect(rule.getRelativeFilePath()).toBe("topic.md");
         expect(rule.getFrontmatter().trigger).toBe("always_on");
       }
-      expect(warn).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledTimes(5);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("leaves the project"));
     });
 

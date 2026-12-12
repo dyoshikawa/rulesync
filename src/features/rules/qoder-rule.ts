@@ -122,10 +122,15 @@ function normalizeSubprojectPath(value: string | undefined): string | undefined 
 
 /**
  * Whether a normalized subproject path climbs out of the project with a `..`
- * segment (or is absolute), which cannot become a folder of `.qoder/rules/`.
+ * segment or is absolute (POSIX `/...` or a Windows drive such as `C:`), which
+ * cannot become a folder of `.qoder/rules/`.
  */
 function isUnsafeSubprojectPath(subprojectPath: string): boolean {
-  return subprojectPath.startsWith("/") || subprojectPath.split("/").includes("..");
+  return (
+    subprojectPath.startsWith("/") ||
+    /^[A-Za-z]:/.test(subprojectPath) ||
+    subprojectPath.split("/").includes("..")
+  );
 }
 
 /**
@@ -887,8 +892,8 @@ export class QoderRule extends ToolRule {
    * Generate-time warning about legacy `<dir>/.qoder/rules/` files: Qoder no
    * longer loads them and `generate --delete` does not sweep them (they sit
    * outside the rulesync-owned root `.qoder/rules/`). Found with the same scan
-   * import uses; project scope only. The message names no target, so `qoder`
-   * and `qodercn` print it once per run.
+   * import uses; project scope only. `generate` runs it once per output root,
+   * shared by `qoder` and `qodercn` (see `RulesProcessor.warnForGenerate`).
    */
   static async getGenerateWarnings({
     outputRoot = process.cwd(),

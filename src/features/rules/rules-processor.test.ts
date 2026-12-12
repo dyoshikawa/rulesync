@@ -12,7 +12,6 @@ import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
-import { withWarnOnceScope } from "../../utils/warned-once.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AugmentcodeLegacyRule } from "./augmentcode-legacy-rule.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
@@ -24,6 +23,7 @@ import { CursorRule } from "./cursor-rule.js";
 import { JunieRule } from "./junie-rule.js";
 import { OpenCodeRule } from "./opencode-rule.js";
 import { PiRule } from "./pi-rule.js";
+import { QoderRule } from "./qoder-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
 import { RulesProcessor } from "./rules-processor.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -6464,11 +6464,12 @@ targets: ["factorydroid"]
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("factorydroid"));
     });
 
-    it("should warn once per run about legacy subdirectory .qoder/rules files for qoder and qodercn", async () => {
+    it("should scan for legacy subdirectory .qoder/rules files once per output root, only in warnForGenerate", async () => {
       await writeFileContent(
         join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
         "Body\n",
       );
+      const scan = vi.spyOn(QoderRule, "getGenerateWarnings");
       const rules = [
         new RulesyncRule({
           relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
@@ -6477,19 +6478,34 @@ targets: ["factorydroid"]
           body: "Topic",
         }),
       ];
-      await withWarnOnceScope(async () => {
-        for (const toolTarget of ["qoder", "qodercn"] as const) {
-          await new RulesProcessor({
-            logger,
-            outputRoot: testDir,
-            toolTarget,
-          }).convertRulesyncFilesToToolFiles(rules);
-        }
-      });
-      const legacyWarnings = logger.warn.mock.calls
-        .map(([message]) => String(message))
-        .filter((message) => message.includes("packages/app/.qoder/rules/app.md"));
-      expect(legacyWarnings).toHaveLength(1);
+      const isLegacyWarning = ([message]: unknown[]) =>
+        String(message).includes("packages/app/.qoder/rules/app.md");
+
+      // Conversion alone (convert, doctor) neither scans nor warns.
+      await new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "qoder",
+      }).convertRulesyncFilesToToolFiles(rules);
+      expect(scan).not.toHaveBeenCalled();
+      expect(logger.warn.mock.calls.filter(isLegacyWarning)).toHaveLength(0);
+
+      const scans = new Map<unknown, Map<string, Promise<string[]>>>();
+      for (const toolTarget of ["qoder", "qodercn"] as const) {
+        await new RulesProcessor({ logger, outputRoot: testDir, toolTarget }).warnForGenerate(
+          scans,
+        );
+      }
+      expect(scan).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls.filter(isLegacyWarning)).toHaveLength(1);
+
+      // A target without the hook does nothing.
+      await new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      }).warnForGenerate(scans);
+      expect(scan).toHaveBeenCalledTimes(1);
     });
 
     it("should warn about qoder output-style options that leak to other tools or are ignored", async () => {

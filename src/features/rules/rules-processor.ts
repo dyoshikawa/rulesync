@@ -420,6 +420,38 @@ export class RulesProcessor extends FeatureProcessor {
     this.preserveUnmanagedContent = preserveUnmanagedContent;
   }
 
+  /**
+   * Print the target's generate-only warnings about files already in the
+   * project (see `getGenerateWarnings` on the rule class). Called by `generate`
+   * only, not by `convert` or `doctor`, whose output those warnings do not fit.
+   * The scan is shared through `scans`, keyed by the hook and the output root,
+   * so targets with the same hook (`qoder` and `qodercn`) walk the tree and
+   * print the warnings once per run.
+   */
+  async warnForGenerate(scans: Map<unknown, Map<string, Promise<string[]>>>): Promise<void> {
+    const hook = this.getFactory(this.toolTarget).class.getGenerateWarnings;
+    if (hook === undefined) {
+      return;
+    }
+    let byOutputRoot = scans.get(hook);
+    if (byOutputRoot === undefined) {
+      byOutputRoot = new Map();
+      scans.set(hook, byOutputRoot);
+    }
+    const key = `${this.global ? "global" : "project"}:${this.outputRoot}`;
+    if (byOutputRoot.has(key)) {
+      return;
+    }
+    const scan = hook.call(this.getFactory(this.toolTarget).class, {
+      outputRoot: this.outputRoot,
+      global: this.global,
+    });
+    byOutputRoot.set(key, scan);
+    for (const warning of await scan) {
+      this.logger.warn(warning);
+    }
+  }
+
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
     const rulesyncRules = rulesyncFiles.filter(
       (file): file is RulesyncRule => file instanceof RulesyncRule,
@@ -432,14 +464,6 @@ export class RulesProcessor extends FeatureProcessor {
     this.warnForIncludeRootOption(meta);
     for (const warning of factory.class.getRuleOptionWarnings?.(alignedRules) ?? []) {
       this.logger.warn(warning);
-    }
-    const generateWarnings =
-      (await factory.class.getGenerateWarnings?.({
-        outputRoot: this.outputRoot,
-        global: this.global,
-      })) ?? [];
-    for (const warning of generateWarnings) {
-      warnOnceWithFallback(this.logger, warning);
     }
     const emittedRules = this.omitsRootFiles()
       ? await this.dropRootRules(alignedRules)
