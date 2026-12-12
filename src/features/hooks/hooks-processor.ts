@@ -12,6 +12,7 @@ import {
   BOB_NATIVE_HOOK_EVENTS,
   BOB_OPT_IN_HOOK_EVENTS,
   CODEBUDDY_MATCHER_HOOK_EVENTS,
+  FX_MATCHER_HOOK_EVENTS,
   CODEWHALE_HOOK_EVENTS,
   CODEWHALE_MATCHER_HOOK_EVENTS,
   COPILOT_HOOK_EVENTS,
@@ -91,6 +92,7 @@ import { DeepcodeHooks } from "./deepcode-hooks.js";
 import { DEVIN_CONVERTER_CONFIG, DevinHooks } from "./devin-hooks.js";
 import { DevinPluginHooks } from "./devin-plugin-hooks.js";
 import { FACTORYDROID_CONVERTER_CONFIG, FactorydroidHooks } from "./factorydroid-hooks.js";
+import { FxHooks } from "./fx-hooks.js";
 import { GajaecodeHooks } from "./gajaecode-hooks.js";
 import { GITLABDUO_CONVERTER_CONFIG, GitlabduoHooks } from "./gitlabduo-hooks.js";
 import { GOOSE_CONVERTER_CONFIG, GooseHooks } from "./goose-hooks.js";
@@ -1021,6 +1023,28 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       },
       ...converterCapabilities(FACTORYDROID_CONVERTER_CONFIG),
       supportsMatcher: true,
+    },
+  ],
+  [
+    "fx",
+    {
+      class: FxHooks,
+      meta: {
+        // fx hooks live under the top-level `hooks` key of `.fx/hooks.json`
+        // (project, run only in a trusted folder) and `~/.fx/hooks.json`
+        // (user), in the Claude-Code shape with command hooks only.
+        // `matcher` filters on the tool name for the tool events and on the
+        // source, reason or trigger for a few others; every other event fires
+        // unconditionally.
+        // https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/hooks_host/loader.zig
+        // https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/event.zig
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsImport: true,
+      },
+      ...converterCapabilities(FxHooks.getConverterConfig()),
+      supportsMatcher: true,
+      matcherEvents: FX_MATCHER_HOOK_EVENTS,
     },
   ],
   [

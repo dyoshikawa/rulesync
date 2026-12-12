@@ -51,6 +51,7 @@ import { DevinPluginRule } from "./devin-plugin-rule.js";
 import { DevinRule } from "./devin-rule.js";
 import { DshRule } from "./dsh-rule.js";
 import { FactorydroidRule } from "./factorydroid-rule.js";
+import { FxRule } from "./fx-rule.js";
 import { GajaecodeRule } from "./gajaecode-rule.js";
 import { GitlabduoRule } from "./gitlabduo-rule.js";
 import { GooseRule } from "./goose-rule.js";
@@ -809,6 +810,24 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         supportsGlobal: true,
         ruleDiscoveryMode: "toon",
         collisionPolicy: "compose",
+      },
+    },
+  ],
+  [
+    "fx",
+    {
+      class: FxRule,
+      meta: {
+        // fx reads the shared project `AGENTS.md` files (root and nested),
+        // which the `agentsmd` target already writes, so this target is
+        // global-only: it writes the user file `~/.fx/AGENTS.md`. There is no
+        // user rules directory, so non-root rules fold into that file.
+        // https://fx.sh/docs/configure-fx/project-instructions.md
+        extension: "md",
+        supportsProject: false,
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
       },
     },
   ],

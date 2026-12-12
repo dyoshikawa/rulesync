@@ -1493,6 +1493,19 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       },
     },
   },
+  // fx hooks: the project file (`.fx/hooks.json`) and the user file
+  // (`~/.fx/hooks.json`) share one layout. The user file may also hold
+  // per-workspace hooks (`workspaces`) and the `claude_settings` switch, so
+  // both are edited in place, the `hooks` key is the only one rulesync owns,
+  // and an unparseable root is refused rather than replaced.
+  // https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/config.zig
+  ".fx/hooks.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    },
+  },
   // Command Code settings: the project file (`.commandcode/settings.json`) and
   // the user file (`~/.commandcode/settings.json`) share one layout and carry
   // unrelated Command Code settings (`model`, `env`, ...), so both are edited

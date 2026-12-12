@@ -28,6 +28,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Cursor                    | cursor             |  ✅   |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
 | deepagents-cli            | deepagents         | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
 | Factory Droid             | factorydroid       | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
+| fx                        | fx                 |  🌏   |        |    🌏    |        |          |   ✅ 🌏   |   🌏   | ✅ 🌏 |             |        |           |
 | OpenCode                  | opencode           | ✅ 🌏 |        | ✅ 🌏 🔧 | ✅ 🌏  |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | OpenCode V1               | opencodev1         | ✅ 🌏 |        | ✅ 🌏 🔧 | ✅ 🌏  |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | OpenClaw                  | openclaw           | ✅ 🌏 |        |  🌏 🔧   |        |          |           | ✅ 🌏  |       |             |        |           |

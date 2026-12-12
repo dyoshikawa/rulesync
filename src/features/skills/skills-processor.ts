@@ -76,6 +76,7 @@ import { DevinPluginSkill } from "./devin-plugin-skill.js";
 import { DevinSkill } from "./devin-skill.js";
 import { DshSkill } from "./dsh-skill.js";
 import { FactorydroidSkill } from "./factorydroid-skill.js";
+import { FxSkill } from "./fx-skill.js";
 import { GajaecodeSkill } from "./gajaecode-skill.js";
 import { GitlabduoPluginSkill } from "./gitlabduo-plugin-skill.js";
 import { GitlabduoSkill } from "./gitlabduo-skill.js";
@@ -569,6 +570,17 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // https://docs.factory.com/harness/skills
       class: FactorydroidSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "fx",
+    {
+      // `~/.fx/skills/<name>/SKILL.md` (user). In a project fx also reads
+      // `.agents/skills/` and `.claude/skills/`, which other targets write,
+      // so this target is global-only.
+      // https://fx.sh/docs/capabilities/skills.md
+      class: FxSkill,
+      meta: { supportsProject: false, supportsSimulated: false, supportsGlobal: true },
     },
   ],
   [

@@ -233,6 +233,10 @@ const subagentsGenerateTargets = [
     outputPath: join(".codebuddy", "agents", "planner.md"),
   },
   {
+    target: "fx",
+    outputPath: join(".fx", "agents", "planner", "prompt.md"),
+  },
+  {
     target: "vibe",
     outputPath: join(".vibe", "agents", "planner.toml"),
   },
@@ -307,6 +311,7 @@ const subagentsGlobalTargets = [
   { target: "factorydroid", outputPath: join(".factory", "droids", "planner.md") },
   { target: "cline", outputPath: join(".cline", "agents", "planner.yaml") },
   { target: "codebuddy", outputPath: join(".codebuddy", "agents", "planner.md") },
+  { target: "fx", outputPath: join(".fx", "agents", "planner", "prompt.md") },
   {
     target: "deepagents",
     outputPath: join(".deepagents", "agent", "agents", "planner", "AGENTS.md"),
@@ -541,6 +546,7 @@ You are a subagent-only helper.
     { target: "factorydroid", orphanPath: join(".factory", "droids", "orphan.md") },
     { target: "cline", orphanPath: join(".cline", "agents", "orphan.yaml") },
     { target: "codebuddy", orphanPath: join(".codebuddy", "agents", "orphan.md") },
+    { target: "fx", orphanPath: join(".fx", "agents", "orphan", "profile.json") },
     { target: "vibe", orphanPath: join(".vibe", "agents", "orphan.toml") },
     { target: "goose", orphanPath: join(".goose", "agents", "orphan.md") },
   ])(
@@ -1302,6 +1308,28 @@ Break down tasks into steps.
     for (const [path, content] of Object.entries(kept)) {
       expect(await readFileContent(path)).toBe(content);
     }
+  });
+
+  it("should import fx subagents from agent profiles and their prompt.md", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".fx", "agents", "planner", "profile.json"),
+      JSON.stringify({ description: "Plans implementation tasks", effort: "high" }),
+    );
+    await writeFileContent(
+      join(testDir, ".fx", "agents", "planner", "prompt.md"),
+      "Break down tasks into steps.\n",
+    );
+
+    await runImport({ target: "fx", features: "subagents" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+    );
+    expect(importedContent).toContain("Plans implementation tasks");
+    expect(importedContent).toContain("effort: high");
+    expect(importedContent).toContain("Break down tasks into steps.");
   });
 
   it("should import aiderdesk subagents from agent profiles", async () => {

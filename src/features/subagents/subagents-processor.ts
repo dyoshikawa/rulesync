@@ -63,6 +63,7 @@ import { DeepcodeSubagent } from "./deepcode-subagent.js";
 import { DevinPluginSubagent } from "./devin-plugin-subagent.js";
 import { DevinSubagent } from "./devin-subagent.js";
 import { FactorydroidSubagent } from "./factorydroid-subagent.js";
+import { FxSubagent } from "./fx-subagent.js";
 import { GajaecodeSubagent } from "./gajaecode-subagent.js";
 import { GitlabduoSubagent, GITLABDUO_MAX_SUBAGENTS } from "./gitlabduo-subagent.js";
 import { GooseSubagent } from "./goose-subagent.js";
@@ -697,6 +698,24 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsSimulated: false,
         supportsGlobal: true,
         filePattern: "*.md",
+      },
+    },
+  ],
+  [
+    "fx",
+    {
+      // One agent profile per subagent: `.fx/agents/<name>/profile.json` plus
+      // `prompt.md` (project) and the same under `~/.fx/agents/` (user).
+      // Import reads `profile.json` and its sibling `prompt.md`; the orphan
+      // sweep covers both files.
+      // https://fx.sh/docs/configure-fx/agent-profiles.md
+      class: FxSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: true,
+        filePattern: ["*/profile.json", "*/prompt.md"],
+        importFilePatterns: ["*/profile.json"],
       },
     },
   ],
