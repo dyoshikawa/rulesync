@@ -27,7 +27,7 @@ import {
  * The `.gitignore` lines that name the root `AGENTS.md` literally — among
  * them the any-directory pattern `rulesync gitignore` derives for the rules
  * feature. Only these spellings are looked at: a best-effort hint, not a
- * reimplementation of Git's matching.
+ * full copy of Git's matching.
  */
 const ROOT_AGENTS_MD_PATTERNS = new Set([
   CODEX_REVIEW_SECTION_FILE_NAME,
