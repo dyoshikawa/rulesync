@@ -420,6 +420,51 @@ export class RulesProcessor extends FeatureProcessor {
     this.preserveUnmanagedContent = preserveUnmanagedContent;
   }
 
+  /**
+   * Print the target's generate-only warnings about files already in the
+   * project (see `getGenerateWarnings` on the rule class). Called by `generate`
+   * only, not by `convert` or `doctor`, whose output those warnings do not fit.
+   * The scan is shared through `scans`, keyed by the hook and the output root,
+   * so targets with the same hook (`qoder` and `qodercn`) walk the tree and
+   * print the warnings once per run.
+   */
+  async warnForGenerate(scans: Map<unknown, Map<string, Promise<string[]>>>): Promise<void> {
+    const hook = this.getFactory(this.toolTarget).class.getGenerateWarnings;
+    if (hook === undefined) {
+      return;
+    }
+    let byOutputRoot = scans.get(hook);
+    if (byOutputRoot === undefined) {
+      byOutputRoot = new Map();
+      scans.set(hook, byOutputRoot);
+    }
+    const key = `${this.global ? "global" : "project"}:${this.outputRoot}`;
+    if (byOutputRoot.has(key)) {
+      return;
+    }
+    const toolRuleClass = this.getFactory(this.toolTarget).class;
+    // These warnings are advisory: a scan that fails (an unreadable directory
+    // makes the glob walk throw) must not fail the generate, so it is logged
+    // at debug level and treated as finding nothing.
+    const scan = (async () => {
+      try {
+        return await hook.call(toolRuleClass, {
+          outputRoot: this.outputRoot,
+          global: this.global,
+        });
+      } catch (error) {
+        this.logger.debug(
+          `Skipped the ${this.toolTarget} generate-time file scan under ${this.outputRoot}: ${formatError(error)}`,
+        );
+        return [];
+      }
+    })();
+    byOutputRoot.set(key, scan);
+    for (const warning of await scan) {
+      this.logger.warn(warning);
+    }
+  }
+
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
     const rulesyncRules = rulesyncFiles.filter(
       (file): file is RulesyncRule => file instanceof RulesyncRule,

@@ -2648,9 +2648,11 @@ This is a test project for E2E testing.
     expect(await fileExists(join(testDir, ".trae", "rules", "api.md"))).toBe(false);
   });
 
-  // Qoder loads `.qoder/rules/` in any project subdirectory on demand.
+  // Earlier rulesync versions wrote directory-scoped rules to
+  // `<dir>/.qoder/rules/`, which Qoder no longer loads: they are imported and
+  // moved under the root `.qoder/rules/`, the only project rules directory.
   // https://docs.qoder.com/cli/memory
-  it("should import nested qoder rules and round-trip their subproject scope", async () => {
+  it("should import legacy nested qoder rules and move them under the root .qoder/rules", async () => {
     const testDir = getTestDir();
 
     // The entry `rulesync gitignore` writes for Qoder must not hide the nested
@@ -2690,17 +2692,19 @@ This is a test project for E2E testing.
     await runGenerate({ target: "qoder", features: "rules" });
 
     const generatedGlob = await readFileContent(
-      join(testDir, "packages", "app", ".qoder", "rules", "sub", "lint.md"),
+      join(testDir, ".qoder", "rules", "packages", "app", "sub", "lint.md"),
     );
     expect(generatedGlob).toContain("trigger: glob");
-    expect(generatedGlob).toContain("src/**/*.ts");
-    expect(generatedGlob).not.toContain("packages/app/src");
+    expect(generatedGlob).toContain("packages/app/src/**/*.ts");
 
     const generated = await readFileContent(
-      join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
+      join(testDir, ".qoder", "rules", "packages", "app", "app.md"),
     );
     expect(generated).toContain("App Instructions");
     expect(generated).toContain("trigger: model_decision");
+    expect(await fileExists(join(testDir, "packages", "app", ".qoder", "rules", "app.md"))).toBe(
+      false,
+    );
     expect(await fileExists(join(testDir, ".qoder", "rules", "app.md"))).toBe(false);
   });
 });

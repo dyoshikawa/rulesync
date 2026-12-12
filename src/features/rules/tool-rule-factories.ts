@@ -244,6 +244,14 @@ export type ToolRuleFactory = {
      */
     getRuleOptionWarnings?(rules: RulesyncRule[]): string[];
     /**
+     * Warnings `generate` (only) prints after looking at the project's files
+     * for this tool, such as tool files a previous rulesync version wrote that
+     * the tool no longer reads. Run once per output root and run, shared by
+     * targets with the same hook. See `RulesProcessor.warnForGenerate` and
+     * {@link QoderRule.getGenerateWarnings}.
+     */
+    getGenerateWarnings?(params: { outputRoot?: string; global?: boolean }): Promise<string[]>;
+    /**
      * Why an imported tool rule must be skipped given the rulesync rules that
      * already exist, or `undefined` to import it: for a file generate writes
      * from source rules under other names, whose import would duplicate their
@@ -1160,7 +1168,9 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // `AGENTS.local.md` overlay) and auto-loads `.qoder/rules/**/*.md` by
         // their `trigger` frontmatter; the user scope mirrors it under
         // `~/.qoder/`. Directory-scoped rules (`agentsmd.subprojectPath`) go to
-        // `<dir>/.qoder/rules/` (imported back via `getNestedFilePatterns`).
+        // `.qoder/rules/<dir>/`, since Qoder reads project rules only from the
+        // root `.qoder/rules/` (legacy `<dir>/.qoder/rules/` files are still
+        // imported via `getNestedFilePatterns`).
         // Commands, subagents and skills are native, so no
         // simulated additionalConventions are needed.
         // https://docs.qoder.com/en/cli/04-extending-qoder-cli/memory

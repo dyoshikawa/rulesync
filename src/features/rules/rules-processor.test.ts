@@ -23,6 +23,7 @@ import { CursorRule } from "./cursor-rule.js";
 import { JunieRule } from "./junie-rule.js";
 import { OpenCodeRule } from "./opencode-rule.js";
 import { PiRule } from "./pi-rule.js";
+import { QoderRule } from "./qoder-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
 import { RulesProcessor } from "./rules-processor.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -6461,6 +6462,65 @@ targets: ["factorydroid"]
         toolTarget: "claudecode",
       }).convertRulesyncFilesToToolFiles(rules);
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("factorydroid"));
+    });
+
+    it("should scan for legacy subdirectory .qoder/rules files once per output root, only in warnForGenerate", async () => {
+      await writeFileContent(
+        join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
+        "Body\n",
+      );
+      const scan = vi.spyOn(QoderRule, "getGenerateWarnings");
+      const rules = [
+        new RulesyncRule({
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "topic.md",
+          frontmatter: { root: false, targets: ["*"] },
+          body: "Topic",
+        }),
+      ];
+      const isLegacyWarning = ([message]: unknown[]) =>
+        String(message).includes("packages/app/.qoder/rules/app.md");
+
+      // Conversion alone (convert, doctor) neither scans nor warns.
+      await new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "qoder",
+      }).convertRulesyncFilesToToolFiles(rules);
+      expect(scan).not.toHaveBeenCalled();
+      expect(logger.warn.mock.calls.filter(isLegacyWarning)).toHaveLength(0);
+
+      const scans = new Map<unknown, Map<string, Promise<string[]>>>();
+      for (const toolTarget of ["qoder", "qodercn"] as const) {
+        await new RulesProcessor({ logger, outputRoot: testDir, toolTarget }).warnForGenerate(
+          scans,
+        );
+      }
+      expect(scan).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls.filter(isLegacyWarning)).toHaveLength(1);
+
+      // A target without the hook does nothing.
+      await new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      }).warnForGenerate(scans);
+      expect(scan).toHaveBeenCalledTimes(1);
+    });
+
+    it("should not fail generate when the legacy .qoder/rules scan throws", async () => {
+      vi.spyOn(QoderRule, "getGenerateWarnings").mockRejectedValue(
+        Object.assign(new Error("EACCES: permission denied, open 'locked'"), {
+          code: "EACCES",
+        }),
+      );
+      await expect(
+        new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "qoder" }).warnForGenerate(
+          new Map(),
+        ),
+      ).resolves.toBeUndefined();
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining("EACCES"));
     });
 
     it("should warn about qoder output-style options that leak to other tools or are ignored", async () => {
