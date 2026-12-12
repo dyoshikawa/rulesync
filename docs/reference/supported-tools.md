@@ -167,6 +167,51 @@ current run, so files written to `~/.kiro` before you set `KIRO_HOME`, or to an
 earlier `KIRO_HOME`, are invisible to it and must be removed by hand once you
 are sure Kiro no longer reads them.
 
+## Claude Code configuration directory (`CLAUDE_CONFIG_DIR`) and Xcode
+
+The `claudecode` target (and the deprecated `claudecode-legacy` alias) honors
+`CLAUDE_CONFIG_DIR`, which Claude Code reads to relocate its user configuration
+directory. In global scope every Claude Code file is read and written directly
+under it, without the `.claude` segment, and it takes precedence over
+`--output-roots`:
+
+- Documented by Claude Code ([env vars](https://code.claude.com/docs/en/env-vars),
+  [Claude directory](https://code.claude.com/docs/en/claude-directory#directory-locations),
+  [workflows](https://code.claude.com/docs/en/workflows),
+  [scheduled tasks](https://code.claude.com/docs/en/desktop-scheduled-tasks)):
+  `settings.json`, `.claude.json`, `workflows/` and `scheduled-tasks/`.
+- Following Claude Code's behavior of reading its whole user configuration from
+  that directory (not spelled out in the docs): `CLAUDE.md`, `rules/`, `skills/`,
+  `agents/`, `commands/`, `output-styles/` and `loop.md`.
+
+The home directory, its ancestors and a directory that overlaps the `.rulesync/`
+sources are refused. See [Tool home overrides](./cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope)
+for the full rules.
+
+Apple documents `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig` as
+the folder for Claude Agent configuration in Xcode, used only by agents launched
+from Xcode instead of your usual global configuration
+([Apple docs](https://developer.apple.com/documentation/xcode/extending-and-customizing-agents)).
+Community reports ([example](https://fatbobman.com/en/posts/xcode-263-claude/))
+describe Xcode launching its Claude Agent with `CLAUDE_CONFIG_DIR` pointing at that
+folder; Apple's page does not name the variable. To give the Xcode Claude Agent
+your global rules, skills, commands, subagents and MCP servers, run the global
+generate with the variable pointing there:
+
+```bash
+CLAUDE_CONFIG_DIR="$HOME/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig" \
+  rulesync generate --global --targets claudecode
+```
+
+Project-scope output (`CLAUDE.md`, `.claude/`, `.mcp.json`) needs nothing extra:
+Xcode's agents run on the opened project and read it as usual.
+
+Changing which directory Rulesync resolves strands whatever it generated under
+the previous one. `--delete` reconciles only the directory resolved for the
+current run, so files written to `~/.claude` before you set `CLAUDE_CONFIG_DIR`,
+or to an earlier value, are invisible to it and must be removed by hand once you
+are sure Claude Code no longer reads them.
+
 ## AugmentCode (Auggie 1.x) compatibility
 
 Auggie 1.x, a rewrite documented at [docs.augmentcode.com/cli](https://docs.augmentcode.com/cli/whats-new),

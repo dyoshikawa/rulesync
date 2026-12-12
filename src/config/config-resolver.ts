@@ -11,6 +11,10 @@ import {
   type RulesyncConfigTargets,
 } from "../types/tool-targets.js";
 import {
+  assertClaudecodeConfigDirOutsideInputRoots,
+  getClaudecodeConfigDirWarning,
+} from "../utils/claudecode-config-dir.js";
+import {
   fileExists,
   getHomeDirectory,
   readFileContent,
@@ -744,6 +748,16 @@ export class ConfigResolver {
       [...config.getTargets(), ...config.getConfigFileTargets()].includes("kiro-cli")
     ) {
       assertKiroHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
+    }
+    if (
+      config.getGlobal() &&
+      [...config.getTargets(), ...config.getConfigFileTargets()].some(
+        (target) => target === "claudecode" || target === "claudecode-legacy",
+      )
+    ) {
+      const configDirWarning = getClaudecodeConfigDirWarning();
+      if (configDirWarning !== undefined) warnWithFallback(logger, configDirWarning);
+      assertClaudecodeConfigDirOutsideInputRoots({ inputRoots: config.getInputRoots() });
     }
     return config;
   }

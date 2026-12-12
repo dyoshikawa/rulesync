@@ -83,6 +83,21 @@ describe("shared-file write derivation", () => {
     ]);
   });
 
+  it("derives the Claude Code settings keys in their .claude form whatever CLAUDE_CONFIG_DIR says", () => {
+    const original = process.env.CLAUDE_CONFIG_DIR;
+    const baseline = deriveSharedFileWriters({ minWriters: 1 }).map((writer) => writer.key);
+    try {
+      process.env.CLAUDE_CONFIG_DIR = "/xcode/ClaudeAgentConfig";
+      const keys = deriveSharedFileWriters({ minWriters: 1 }).map((writer) => writer.key);
+      expect(keys).toEqual(baseline);
+      expect(keys).toContain(".claude/settings.json");
+      expect(keys).not.toContain("settings.json");
+    } finally {
+      if (original === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = original;
+    }
+  });
+
   it("orders every writer pair of every shared file by dependsOn edges", () => {
     const steps = deriveSharedWriteSteps();
     const orderIndex = new Map<Feature, number>(

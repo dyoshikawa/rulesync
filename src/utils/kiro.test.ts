@@ -274,25 +274,31 @@ describe("Kiro CLI global directory", () => {
       delete process.env.KIRO_HOME;
       expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [homeDir] })).not.toThrow();
 
-      // A global run started from the home directory makes it the input root.
+      // An input root is the source directory itself, so a KIRO_HOME beside it
+      // touches no source.
       process.env.KIRO_HOME = join(homeDir, "kiro-work");
-      expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [homeDir] })).not.toThrow();
+      expect(() =>
+        assertKiroHomeOutsideInputRoots({ inputRoots: [join(homeDir, ".rulesync")] }),
+      ).not.toThrow();
       expect(() =>
         assertKiroHomeOutsideInputRoots({ inputRoots: [resolve("/project")] }),
       ).not.toThrow();
     });
 
-    it("refuses a KIRO_HOME that equals or contains an input root, or lies in its sources", () => {
+    it("refuses a KIRO_HOME that equals, contains or lies inside an input root", () => {
       const project = resolve("/work/project");
+      const sourceDir = join(project, ".rulesync");
       for (const kiroHomeValue of [
         project,
         resolve("/work"),
-        join(project, ".rulesync"),
-        join(project, ".rulesync", "nested"),
+        sourceDir,
+        join(sourceDir, "nested"),
       ]) {
         process.env.KIRO_HOME = kiroHomeValue;
         expect(() =>
-          assertKiroHomeOutsideInputRoots({ inputRoots: [resolve("/other"), project] }),
+          assertKiroHomeOutsideInputRoots({
+            inputRoots: [resolve("/other/.rulesync"), sourceDir],
+          }),
         ).toThrow("KIRO_HOME");
       }
     });

@@ -4,6 +4,7 @@ import { CLAUDECODE_DIR, CLAUDECODE_SETTINGS_FILE_NAME } from "../../constants/c
 import type { AiFileParams } from "../../types/ai-file.js";
 import type { ClaudeSettingsJson } from "../../types/claude-settings.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
@@ -1479,9 +1480,11 @@ export class ClaudecodePermissions extends ToolPermissions {
     });
   }
 
-  static getSettablePaths(): ToolPermissionsSettablePaths {
+  static getSettablePaths({ global }: { global?: boolean } = {}): ToolPermissionsSettablePaths {
+    // Both scopes use `.claude/settings.json` (under the project or the home
+    // directory); `CLAUDE_CONFIG_DIR` relocates the global one.
     return {
-      relativeDirPath: CLAUDECODE_DIR,
+      relativeDirPath: getClaudecodeRelativeDirPath({ global, relativeDirPath: CLAUDECODE_DIR }),
       relativeFilePath: CLAUDECODE_SETTINGS_FILE_NAME,
     };
   }
@@ -1489,8 +1492,9 @@ export class ClaudecodePermissions extends ToolPermissions {
   static async fromFile({
     outputRoot = process.cwd(),
     validate = true,
+    global = false,
   }: ToolPermissionsFromFileParams): Promise<ClaudecodePermissions> {
-    const paths = ClaudecodePermissions.getSettablePaths();
+    const paths = ClaudecodePermissions.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? '{"permissions":{}}';
     return new ClaudecodePermissions({
@@ -1508,7 +1512,7 @@ export class ClaudecodePermissions extends ToolPermissions {
     global = false,
     logger,
   }: ToolPermissionsFromRulesyncPermissionsParams): Promise<ClaudecodePermissions> {
-    const paths = ClaudecodePermissions.getSettablePaths();
+    const paths = ClaudecodePermissions.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
     let settings: ClaudeSettingsJson;
