@@ -78,9 +78,66 @@ describe("CrushPermissions", () => {
       });
 
       expect(permissions.getJson()).toEqual({
-        permissions: { allowed_tools: ["bash", "view", "mcp_github_create_issue"] },
+        permissions: { allowed_tools: ["bash", "view", "mcp__github__create_issue"] },
         options: { disabled_tools: ["fetch", "sourcegraph"] },
       });
+    });
+
+    it("should replace the legacy MCP spelling of a managed category and keep unmanaged ones", async () => {
+      await writeFileContent(
+        projectConfigPath(),
+        JSON.stringify({
+          permissions: {
+            allowed_tools: [
+              "mcp_github_create_issue",
+              "mcp_github_delete_repo",
+              "mcp_slack_post_message",
+              "mcp_github_create_issue:execute",
+            ],
+          },
+        }),
+      );
+
+      const permissions = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({
+          mcp__github__create_issue: { "*": "allow" },
+          mcp__github__delete_repo: { "*": "ask" },
+        }),
+      });
+
+      // The managed categories' legacy entries are rebuilt (the `ask` one is
+      // retracted rather than left for Crush's upgrade shim to approve);
+      // the unmanaged legacy entry and the `tool:action` pair stay.
+      expect(permissions.getJson()).toEqual({
+        permissions: {
+          allowed_tools: [
+            "mcp_slack_post_message",
+            "mcp_github_create_issue:execute",
+            "mcp__github__create_issue",
+          ],
+        },
+      });
+    });
+
+    it("should warn when Crush would register an allowed MCP tool under a hashed name", async () => {
+      const logger = createMockLogger();
+      const permissions = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({
+          "mcp__docker.io__list": { "*": "allow" },
+          mcp__github__create_issue: { "*": "allow" },
+        }),
+        logger,
+      });
+
+      expect(permissions.getJson()).toEqual({
+        permissions: { allowed_tools: ["mcp__docker.io__list", "mcp__github__create_issue"] },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"mcp__docker.io__list" is written as is'),
+      );
     });
 
     it("should skip pattern-specific rules and keep a restricted tool on prompt", async () => {
@@ -473,13 +530,17 @@ describe("CrushPermissions", () => {
         outputRoot: testDir,
         rulesyncPermissions: rulesyncPermissions({
           mcp__github__delete_repo: { "*": "deny" },
+          mcp_slack_post_message: { "*": "deny" },
         }),
         logger,
       });
 
       expect(permissions.getJson()).toEqual({});
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("only covers built-in tools"),
+        expect.stringContaining('"mcp__github__delete_repo" was skipped'),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"mcp_slack_post_message" was skipped'),
       );
     });
 
@@ -593,7 +654,7 @@ describe("CrushPermissions", () => {
         relativeDirPath: ".",
         relativeFilePath: "crush.json",
         fileContent: `{
-          "permissions": { "allowed_tools": ["bash", "view", "edit:write", "mcp_github_create_issue", "sourcegraph", "__proto__", "toString"] },
+          "permissions": { "allowed_tools": ["bash", "view", "edit:write", "mcp_github_create_issue", "mcp__slack__post_message", "sourcegraph", "__proto__", "toString"] },
           "options": { "disabled_tools": ["fetch", "sourcegraph", "valueOf"] }
         }`,
       });
@@ -602,7 +663,10 @@ describe("CrushPermissions", () => {
       expect(json.permission).toEqual({
         bash: { "*": "allow" },
         read: { "*": "allow" },
+        // A legacy MCP name stays as written; a current one is the canonical
+        // MCP category already.
         mcp_github_create_issue: { "*": "allow" },
+        mcp__slack__post_message: { "*": "allow" },
         webfetch: { "*": "deny" },
         // A disabled tool never runs, so the deny wins over the stale allow.
         sourcegraph: { "*": "deny" },
