@@ -375,6 +375,376 @@ describe("CodewhaleSubagent", () => {
     });
   });
 
+  describe("Markdown profiles", () => {
+    it("should import a Markdown profile, mapping tools to the role Codewhale derives", async () => {
+      await writeFileContent(
+        join(testDir, ".codewhale", "agents", "reviewer.md"),
+        [
+          "---",
+          "name: reviewer",
+          "description: Inspect changes for regressions",
+          "tools: Read, Grep",
+          "model: deepseek-v4",
+          "reasoning_effort: high",
+          "color: blue",
+          "---",
+          "Review the changed behavior and cite the relevant source.",
+          "",
+        ].join("\n"),
+      );
+
+      const subagent = await CodewhaleSubagent.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "reviewer.md",
+      });
+      const rulesyncSubagent = subagent.toRulesyncSubagent();
+
+      expect(rulesyncSubagent.getRelativeFilePath()).toBe("reviewer.md");
+      expect(rulesyncSubagent.getFrontmatter()).toEqual({
+        targets: ["*"],
+        name: "reviewer",
+        description: "Inspect changes for regressions",
+        codewhale: { base_role: "explore", model: "deepseek-v4", reasoning_effort: "high" },
+      });
+      expect(rulesyncSubagent.getBody()).toBe(
+        "Review the changed behavior and cite the relevant source.",
+      );
+    });
+
+    it.each([
+      { tools: "Read, Edit", role: "implement" },
+      { tools: "Bash", role: "test" },
+      { tools: "[Read, Glob]", role: "explore" },
+    ])("should map tools $tools to base_role $role", async ({ tools, role }) => {
+      await writeFileContent(
+        join(testDir, ".codewhale", "agents", "agent.md"),
+        `---\ntools: ${tools}\n---\nDo it.\n`,
+      );
+
+      const subagent = await CodewhaleSubagent.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "agent.md",
+      });
+
+      expect(subagent.toRulesyncSubagent().getFrontmatter().codewhale).toEqual({
+        base_role: role,
+      });
+    });
+
+    it("should fall back to the file stem and drop a model Codewhale ignores", async () => {
+      await writeFileContent(
+        join(testDir, ".codewhale", "agents", "helper.md"),
+        "---\nmodel: sonnet\n---\nHelp.\n",
+      );
+
+      const subagent = await CodewhaleSubagent.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "helper.md",
+      });
+      const frontmatter = subagent.toRulesyncSubagent().getFrontmatter();
+
+      expect(frontmatter.name).toBe("helper");
+      expect(frontmatter.codewhale).toBeUndefined();
+    });
+
+    it("should reject a Markdown file without frontmatter", async () => {
+      await writeFileContent(join(testDir, ".codewhale", "agents", "notes.md"), "# Notes\n");
+
+      await expect(
+        CodewhaleSubagent.fromFile({ outputRoot: testDir, relativeFilePath: "notes.md" }),
+      ).rejects.toThrow(/Invalid Markdown profile/);
+    });
+
+    it("should own TOML files and only Markdown files that open with frontmatter", async () => {
+      const dir = join(".codewhale", "agents");
+      await writeFileContent(join(testDir, dir, "notes.md"), "# Notes\n");
+      await writeFileContent(join(testDir, dir, "reviewer.md"), "---\nname: reviewer\n---\n");
+
+      const owned = (relativeFilePath: string) =>
+        CodewhaleSubagent.isFileOwned({
+          outputRoot: testDir,
+          relativeDirPath: dir,
+          relativeFilePath,
+        });
+
+      expect(await owned("planner.toml")).toBe(true);
+      expect(await owned("reviewer.md")).toBe(true);
+      expect(await owned("notes.md")).toBe(false);
+    });
+
+    it("should warn when a generated profile id is taken by a Markdown profile", async () => {
+      const dir = join(testDir, ".codewhale", "agents");
+      await writeFileContent(join(dir, "review.md"), "---\nname: Planner\n---\nReview.\n");
+      await writeFileContent(join(dir, "other.md"), "---\nname: other\n---\nOther.\n");
+      await writeFileContent(join(dir, "notes.md"), "# planner\n");
+      const logger = createMockLogger();
+
+      await CodewhaleSubagent.warnAboutConflictingFiles({
+        toolSubagents: [
+          CodewhaleSubagent.fromRulesyncSubagent({
+            outputRoot: testDir,
+            relativeDirPath: join(".codewhale", "agents"),
+            rulesyncSubagent: buildRulesyncSubagent(),
+          }),
+          CodewhaleSubagent.fromRulesyncSubagent({
+            outputRoot: testDir,
+            relativeDirPath: join(".codewhale", "agents"),
+            rulesyncSubagent: buildRulesyncSubagent({ relativeFilePath: "builder.md" }),
+          }),
+        ],
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `profile id "planner" of ${join(".codewhale", "agents", "planner.toml")} is also declared by the Markdown profile ${join(".codewhale", "agents", "review.md")}`,
+        ),
+      );
+    });
+
+    it("should read frontmatter values as strings the way Codewhale does", async () => {
+      await writeFileContent(
+        join(testDir, ".codewhale", "agents", "123.md"),
+        [
+          "---",
+          "Name: 123",
+          "description: Use when: reviewing",
+          "tools:",
+          "  - Read",
+          "  - Edit",
+          "---",
+          "Review.",
+        ].join("\n"),
+      );
+
+      const subagent = await CodewhaleSubagent.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "123.md",
+      });
+      const rulesyncSubagent = subagent.toRulesyncSubagent();
+
+      expect(rulesyncSubagent.getFrontmatter()).toEqual({
+        targets: ["*"],
+        name: "123",
+        description: "Use when: reviewing",
+        codewhale: { base_role: "implement" },
+      });
+    });
+
+    it("should not write a base_role for an empty tools list", async () => {
+      await writeFileContent(
+        join(testDir, ".codewhale", "agents", "agent.md"),
+        '---\ntools: ""\n---\nDo it.\n',
+      );
+
+      const subagent = await CodewhaleSubagent.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "agent.md",
+      });
+
+      expect(subagent.toRulesyncSubagent().getFrontmatter().codewhale).toBeUndefined();
+    });
+
+    it("should name the rulesync file after a name that is a valid profile id", async () => {
+      await writeFileContent(
+        join(testDir, ".codewhale", "agents", "foo.md"),
+        "---\nname: reviewer\n---\nReview.\n",
+      );
+
+      const subagent = await CodewhaleSubagent.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "foo.md",
+      });
+      const rulesyncSubagent = subagent.toRulesyncSubagent();
+
+      expect(rulesyncSubagent.getRelativeFilePath()).toBe("reviewer.md");
+      expect(
+        CodewhaleSubagent.fromRulesyncSubagent({
+          outputRoot: testDir,
+          relativeDirPath: join(".codewhale", "agents"),
+          rulesyncSubagent,
+        }).getRelativeFilePath(),
+      ).toBe("reviewer.toml");
+    });
+
+    it.each(["..", ".", "a/b", "two words"])(
+      "should keep the file stem for the name %j and warn that the id changes",
+      async (name) => {
+        const dir = join(".codewhale", "agents");
+        await writeFileContent(
+          join(testDir, dir, "foo.md"),
+          `---\nname: ${JSON.stringify(name)}\n---\nReview.\n`,
+        );
+        const logger = createMockLogger();
+
+        expect(
+          await CodewhaleSubagent.isFileOwned({
+            outputRoot: testDir,
+            relativeDirPath: dir,
+            relativeFilePath: "foo.md",
+            logger,
+          }),
+        ).toBe(true);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('the regenerated profile id is "foo"'),
+        );
+
+        const subagent = await CodewhaleSubagent.fromFile({
+          outputRoot: testDir,
+          relativeFilePath: "foo.md",
+        });
+        const rulesyncSubagent = subagent.toRulesyncSubagent();
+        expect(rulesyncSubagent.getRelativeFilePath()).toBe("foo.md");
+        expect(rulesyncSubagent.getFrontmatter().name).toBe(name);
+      },
+    );
+
+    it("should warn about frontmatter keys Codewhale refuses, matching keys case-insensitively", async () => {
+      const dir = join(".codewhale", "agents");
+      await writeFileContent(
+        join(testDir, dir, "reviewer.md"),
+        "---\nNAME: reviewer\nDescription: Reviews\nskills: x\nHooks: plan\n---\nReview.\n",
+      );
+      const logger = createMockLogger();
+
+      expect(
+        await CodewhaleSubagent.isFileOwned({
+          outputRoot: testDir,
+          relativeDirPath: dir,
+          relativeFilePath: "reviewer.md",
+          logger,
+        }),
+      ).toBe(true);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("frontmatter keys hooks, skills"),
+      );
+    });
+
+    it("should warn about a value Codewhale cannot read and still import the profile", async () => {
+      const dir = join(".codewhale", "agents");
+      await writeFileContent(
+        join(testDir, dir, "reviewer.md"),
+        "---\nname: reviewer\ntools: [Read, 1]\n---\nReview.\n",
+      );
+      const logger = createMockLogger();
+
+      expect(
+        await CodewhaleSubagent.isFileOwned({
+          outputRoot: testDir,
+          relativeDirPath: dir,
+          relativeFilePath: "reviewer.md",
+          logger,
+        }),
+      ).toBe(true);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("frontmatter `tools` sequence items must be strings"),
+      );
+    });
+
+    it("should import a Claude-style multi-line description without a false key warning", async () => {
+      const dir = join(".codewhale", "agents");
+      await writeFileContent(
+        join(testDir, dir, "reviewer.md"),
+        [
+          "---",
+          "description: Use this agent when",
+          "the user asks.",
+          "<example>Context: foo</example>",
+          "tools: Read",
+          "---",
+          "Review.",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+
+      expect(
+        await CodewhaleSubagent.isFileOwned({
+          outputRoot: testDir,
+          relativeDirPath: dir,
+          relativeFilePath: "reviewer.md",
+          logger,
+        }),
+      ).toBe(true);
+      expect(logger.warn).not.toHaveBeenCalled();
+      const subagent = await CodewhaleSubagent.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "reviewer.md",
+      });
+      expect(subagent.toRulesyncSubagent().getFrontmatter()).toMatchObject({
+        description: "Use this agent when\nthe user asks.\n<example>Context: foo</example>",
+        codewhale: { base_role: "explore" },
+      });
+    });
+
+    it("should leave out a Markdown profile without a closing fence, with a warning", async () => {
+      const dir = join(".codewhale", "agents");
+      await writeFileContent(join(testDir, dir, "broken.md"), "---\nname: broken\nBody.\n");
+      const logger = createMockLogger();
+
+      expect(
+        await CodewhaleSubagent.isFileOwned({
+          outputRoot: testDir,
+          relativeDirPath: dir,
+          relativeFilePath: "broken.md",
+          logger,
+        }),
+      ).toBe(false);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("missing frontmatter closing delimiter"),
+      );
+    });
+
+    it("should detect a clash with a profile a YAML parser could not read, or one without a closing fence", async () => {
+      const dir = join(testDir, ".codewhale", "agents");
+      await writeFileContent(
+        join(dir, "review.md"),
+        "---\nname: planner\ndescription: Use when: planning\n---\nPlan.\n",
+      );
+      await writeFileContent(join(dir, "builder.md"), "---\nname: other\nno closing fence\n");
+      const logger = createMockLogger();
+
+      await CodewhaleSubagent.warnAboutConflictingFiles({
+        toolSubagents: [
+          CodewhaleSubagent.fromRulesyncSubagent({
+            outputRoot: testDir,
+            relativeDirPath: join(".codewhale", "agents"),
+            rulesyncSubagent: buildRulesyncSubagent(),
+          }),
+          CodewhaleSubagent.fromRulesyncSubagent({
+            outputRoot: testDir,
+            relativeDirPath: join(".codewhale", "agents"),
+            rulesyncSubagent: buildRulesyncSubagent({ relativeFilePath: "builder.md" }),
+          }),
+        ],
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('profile id "planner"'));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('profile id "builder"'));
+    });
+
+    it("should not warn when the agents directory does not exist", async () => {
+      const logger = createMockLogger();
+
+      await CodewhaleSubagent.warnAboutConflictingFiles({
+        toolSubagents: [
+          CodewhaleSubagent.fromRulesyncSubagent({
+            outputRoot: testDir,
+            relativeDirPath: join(".codewhale", "agents"),
+            rulesyncSubagent: buildRulesyncSubagent(),
+          }),
+        ],
+        logger,
+      });
+
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+  });
+
   describe("isTargetedByRulesyncSubagent", () => {
     it("should honor the codewhale target and the wildcard", () => {
       expect(
