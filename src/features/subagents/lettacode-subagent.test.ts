@@ -193,6 +193,33 @@ describe("LettacodeSubagent", () => {
     expect(rulesync.getBody()).toBe("You review code.");
   });
 
+  it("round-trips the sandbox profile under lettacode", async () => {
+    const subagent = LettacodeSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: agentsDir,
+      rulesyncSubagent: buildRulesyncSubagent({
+        name: "reviewer",
+        description: "Reviews code",
+        lettacode: { sandbox: "read-only" },
+      }),
+    });
+    expect(subagent.getFileContent()).toContain("sandbox: read-only\n");
+
+    await ensureDir(join(testDir, agentsDir));
+    await writeFileContent(subagent.getFilePath(), subagent.getFileContent());
+    const imported = await LettacodeSubagent.fromFile({
+      outputRoot: testDir,
+      relativeFilePath: "reviewer.md",
+    });
+
+    expect(imported.toRulesyncSubagent().getFrontmatter()).toEqual({
+      targets: ["*"],
+      name: "reviewer",
+      description: "Reviews code",
+      lettacode: { sandbox: "read-only" },
+    });
+  });
+
   it("is targeted by '*' and by lettacode", () => {
     expect(
       LettacodeSubagent.isTargetedByRulesyncSubagent(buildRulesyncSubagent({ name: "a" })),
