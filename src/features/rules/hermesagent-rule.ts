@@ -13,7 +13,7 @@ import { ToolRuleRootOnlySettablePaths } from "./tool-rule.js";
  * (`.hermes.md` stays root-only). There is no documented user-level rules
  * file (the global `~/.hermes/SOUL.md` is an agent-identity slot, not user
  * instructions), so rules are project-scope only.
- * @see https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/context-files.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/context-files.md
  *
  * rulesync deliberately does NOT emit nested per-directory files for that
  * discovery: rulesync's non-root rules are topic-based (globs/description)
