@@ -21,6 +21,7 @@ import { PermissionsProcessor } from "../features/permissions/permissions-proces
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
 import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import {
   activateHermesProjectPlugins,
@@ -1138,9 +1139,18 @@ async function generateInWriteLandingScope(params: {
     dryRun: config.isPreviewMode(),
     logger,
   });
+  const commandcodePluginManifestResult = await ensureCommandcodePluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("commandcode-plugin")
+        ? config.getOutputRoots("commandcode-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
   const pluginManifestResult = mergePluginManifestResults([
     antigravityPluginManifestResult,
     copilotcliPluginManifestResult,
+    commandcodePluginManifestResult,
   ]);
 
   if (!skillsResult) {

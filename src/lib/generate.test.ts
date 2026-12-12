@@ -12,6 +12,7 @@ import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
 import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
@@ -71,6 +72,11 @@ vi.mock("../utils/file.js", async (importOriginal) => {
 });
 vi.mock("../features/shared/antigravity-plugin-manifest.js", () => ({
   ensureAntigravityPluginManifests: vi
+    .fn()
+    .mockResolvedValue({ count: 0, paths: [], hasDiff: false, sourceLoadFailed: false }),
+}));
+vi.mock("../features/shared/commandcode-plugin-manifest.js", () => ({
+  ensureCommandcodePluginManifests: vi
     .fn()
     .mockResolvedValue({ count: 0, paths: [], hasDiff: false, sourceLoadFailed: false }),
 }));
@@ -1776,6 +1782,45 @@ describe("generate", () => {
       await generate({ logger, config: mockConfig as never });
 
       expect(ensureCopilotcliPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ outputRoots: [] }),
+      );
+    });
+  });
+
+  describe("Command Code plugin manifest", () => {
+    it("ensures a manifest in every commandcode-plugin output root in project mode", async () => {
+      mockConfig.getTargets.mockReturnValue(["commandcode-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/plugins/a", "/plugins/b"]);
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      vi.mocked(ensureCommandcodePluginManifests).mockResolvedValueOnce({
+        count: 1,
+        paths: ["plugin.json"],
+        hasDiff: true,
+        sourceLoadFailed: false,
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCommandcodePluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ outputRoots: ["/plugins/a", "/plugins/b"] }),
+      );
+      expect(ensureCopilotcliPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ outputRoots: [] }),
+      );
+      expect(result.pluginManifestCount).toBe(1);
+      expect(result.pluginManifestPaths).toEqual(["plugin.json"]);
+      expect(result.hasDiff).toBe(true);
+    });
+
+    it("ensures no manifest in global mode", async () => {
+      mockConfig.getGlobal.mockReturnValue(true);
+      mockConfig.getTargets.mockReturnValue(["commandcode-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/home/user"]);
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCommandcodePluginManifests).toHaveBeenCalledWith(
         expect.objectContaining({ outputRoots: [] }),
       );
     });

@@ -107,3 +107,10 @@ export const COPILOTCLI_PLUGIN_HOOKS_FILE_NAME = "hooks.json";
 export const GITLABDUO_PLUGIN_SKILLS_DIR = "skills";
 export const GITLABDUO_PLUGIN_COMMANDS_DIR = "commands";
 export const GITLABDUO_PLUGIN_MCP_FILE_NAME = "mcp.json";
+
+// Command Code plugins in the Agent Plugins 1.0 layout: `plugin.json` (with
+// the Agent Plugins `$schema`), `mcp.json` and `skills/` at the plugin root.
+// Command Code documents no other plugin components.
+// @see https://commandcode.ai/docs/plugins
+export const COMMANDCODE_PLUGIN_SKILLS_DIR = "skills";
+export const COMMANDCODE_PLUGIN_MCP_FILE_NAME = "mcp.json";

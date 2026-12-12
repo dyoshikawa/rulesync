@@ -63,7 +63,15 @@ export type AgentPluginsMcpDialect = {
   target: string;
   tool: string;
   supportsSse: boolean;
+  /**
+   * Rewrite a stdio `command` of `${PLUGIN_ROOT}/<path>` to `./<path>`, for a
+   * client that expands `${PLUGIN_ROOT}` only in `args`, `env` values and
+   * `cwd` and refuses it in `command`, where `./` means the plugin root.
+   */
+  rewritesPluginRootCommand?: boolean;
 };
+
+const PLUGIN_ROOT_COMMAND_PREFIX = /^\$\{PLUGIN_ROOT\}\//;
 
 function transportOf(server: McpServer): string | undefined {
   const transport = server.transport ?? server.type;
@@ -114,7 +122,11 @@ function toStdioServer({
     : server.command === undefined
       ? []
       : [server.command];
-  const [command, ...commandArgs] = commandParts;
+  const [rawCommand, ...commandArgs] = commandParts;
+  const command =
+    dialect.rewritesPluginRootCommand === true && rawCommand !== undefined
+      ? rawCommand.replace(PLUGIN_ROOT_COMMAND_PREFIX, "./")
+      : rawCommand;
   if (command === undefined || command === "") {
     logger?.warn(
       `Skipping ${dialect.target} MCP server "${name}": a stdio server needs a command.`,

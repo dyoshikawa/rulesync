@@ -3,6 +3,7 @@ import { z } from "zod/mini";
 import { COMMANDCODE_SKILLS_DIR_PATH } from "../../constants/commandcode-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
   resolveDisableModelInvocation,
@@ -129,7 +130,7 @@ export class CommandcodeSkill extends ToolSkill {
     validate = true,
     global = false,
   }: ToolSkillFromRulesyncSkillParams): CommandcodeSkill {
-    const settablePaths = CommandcodeSkill.getSettablePaths({ global });
+    const settablePaths = this.getSettablePaths({ global });
     const rulesyncFrontmatter = rulesyncSkill.getFrontmatter();
 
     // The `commandcode` section carries Command Code-specific frontmatter; canonical
@@ -177,7 +178,7 @@ export class CommandcodeSkill extends ToolSkill {
     });
   }
 
-  protected static override readonly toolTarget = "commandcode";
+  protected static override readonly toolTarget: ToolTarget = "commandcode";
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<CommandcodeSkill> {
     return new CommandcodeSkill(

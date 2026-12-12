@@ -62,6 +62,7 @@ import { ClineSkill } from "./cline-skill.js";
 import { CodebuddySkill } from "./codebuddy-skill.js";
 import { CodewhaleSkill } from "./codewhale-skill.js";
 import { CodexCliSkill } from "./codexcli-skill.js";
+import { CommandcodePluginSkill } from "./commandcode-plugin-skill.js";
 import { CommandcodeSkill } from "./commandcode-skill.js";
 import { ContinueSkill } from "./continue-skill.js";
 import { CopilotSkill } from "./copilot-skill.js";
@@ -487,6 +488,15 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // https://commandcode.ai/docs/skills
       class: CommandcodeSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "commandcode-plugin",
+    {
+      // `<plugin>/skills/<name>/SKILL.md`, the fixed Agent Plugins 1.0 location.
+      // https://commandcode.ai/docs/plugins
+      class: CommandcodePluginSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: false },
     },
   ],
   [
