@@ -16,6 +16,7 @@ import { AntigravityCliMcp } from "./antigravity-cli-mcp.js";
 import { AntigravityIdeMcp } from "./antigravity-ide-mcp.js";
 import { AntigravityPluginMcp } from "./antigravity-plugin-mcp.js";
 import { AugmentcodeMcp } from "./augmentcode-mcp.js";
+import { AugmentcodePluginMcp } from "./augmentcode-plugin-mcp.js";
 import { BobMcp } from "./bob-mcp.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import { ClaudecodePluginMcp } from "./claudecode-plugin-mcp.js";
@@ -230,8 +231,9 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     "augmentcode-plugin",
     {
       // An Auggie plugin declares its servers in a Claude-style `.mcp.json`
-      // (`mcpServers`) at the plugin root. https://docs.augmentcode.com/cli/plugins
-      class: ClaudecodeMcp,
+      // (`mcpServers`) at the plugin root, with stdio servers converted as for
+      // `.augment/settings.json`. https://docs.augmentcode.com/cli/plugins
+      class: AugmentcodePluginMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: false,
