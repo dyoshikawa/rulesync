@@ -6,6 +6,7 @@ import {
   type HookEvent,
   type HookType,
 } from "../../types/hooks.js";
+import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
 import { CLAUDE_SETTINGS_SHARED_FILE_KEY } from "../shared/shared-config-gateway.js";
 import { SettingsJsonHooks, type SettingsJsonHooksSpec } from "./settings-json-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
@@ -156,10 +157,13 @@ export class ClaudecodeHooks extends SettingsJsonHooks {
     return CLAUDE_SPEC;
   }
 
-  static override getSettablePaths(_options: { global?: boolean } = {}): ToolHooksSettablePaths {
-    // Currently, both global and project mode use the same paths.
-    // The parameter is kept for consistency with other ToolHooks implementations.
-    return { relativeDirPath: CLAUDECODE_DIR, relativeFilePath: CLAUDECODE_SETTINGS_FILE_NAME };
+  static override getSettablePaths({ global }: { global?: boolean } = {}): ToolHooksSettablePaths {
+    // Both scopes use `.claude/settings.json` (under the project or the home
+    // directory); `CLAUDE_CONFIG_DIR` relocates the global one.
+    return {
+      relativeDirPath: getClaudecodeRelativeDirPath({ global, relativeDirPath: CLAUDECODE_DIR }),
+      relativeFilePath: CLAUDECODE_SETTINGS_FILE_NAME,
+    };
   }
 
   /**

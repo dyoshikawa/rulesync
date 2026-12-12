@@ -5,6 +5,7 @@ import {
   CLAUDECODE_GLOBAL_MCP_FILE_NAME,
   CLAUDECODE_MCP_FILE_NAME,
 } from "../../constants/claudecode-paths.js";
+import { getClaudecodeConfigDir } from "../../utils/claudecode-config-dir.js";
 import { fileExists, readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
@@ -85,8 +86,11 @@ export class ClaudecodeMcp extends ToolMcp {
     }
 
     // Backward compatibility: fall back to the legacy path with a
-    // deprecation warning. Mirrors `RulesyncMcp.fromFile` (PR #333).
-    if (global) {
+    // deprecation warning. Mirrors `RulesyncMcp.fromFile` (PR #333). Not under
+    // a `CLAUDE_CONFIG_DIR` relocation: the output root then is the
+    // configuration directory itself, so the legacy spelling would name a
+    // `.claude/.claude.json` inside it that no rulesync version ever wrote.
+    if (global && getClaudecodeConfigDir() === undefined) {
       const legacyPath = join(
         outputRoot,
         ClaudecodeMcp.LEGACY_GLOBAL_DIR,

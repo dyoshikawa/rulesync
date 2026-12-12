@@ -167,6 +167,39 @@ current run, so files written to `~/.kiro` before you set `KIRO_HOME`, or to an
 earlier `KIRO_HOME`, are invisible to it and must be removed by hand once you
 are sure Kiro no longer reads them.
 
+## Claude Code configuration directory (`CLAUDE_CONFIG_DIR`) and Xcode
+
+The `claudecode` target (and the deprecated `claudecode-legacy` alias) honors
+`CLAUDE_CONFIG_DIR`, which Claude Code reads to relocate its user configuration
+directory, `.claude.json` included ([Claude Code docs](https://code.claude.com/docs/en/env-vars)).
+When it is set, every global Claude Code file is read and written directly under
+it, without the `.claude` segment (`$CLAUDE_CONFIG_DIR/CLAUDE.md`,
+`$CLAUDE_CONFIG_DIR/skills/`, `$CLAUDE_CONFIG_DIR/settings.json`,
+`$CLAUDE_CONFIG_DIR/.claude.json`, and so on), and it takes precedence over
+`--output-roots` in global scope. See [Tool home overrides](./cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope)
+for the full rules.
+
+Xcode's coding assistant launches its Claude Agent with its own configuration
+folder, `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig`, and Apple
+documents that agents launched from Xcode use these folders rather than your
+usual global configuration ([Apple docs](https://developer.apple.com/documentation/xcode/extending-and-customizing-agents)).
+To give the Xcode Claude Agent your global rules, skills, commands, subagents
+and MCP servers, run the global generate with the variable pointing there:
+
+```bash
+CLAUDE_CONFIG_DIR="$HOME/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig" \
+  rulesync generate --global --targets claudecode
+```
+
+Project-scope output (`CLAUDE.md`, `.claude/`, `.mcp.json`) needs nothing extra:
+Xcode's agents run on the opened project and read it as usual.
+
+Changing which directory Rulesync resolves strands whatever it generated under
+the previous one. `--delete` reconciles only the directory resolved for the
+current run, so files written to `~/.claude` before you set `CLAUDE_CONFIG_DIR`,
+or to an earlier value, are invisible to it and must be removed by hand once you
+are sure Claude Code no longer reads them.
+
 ## AugmentCode (Auggie 1.x) compatibility
 
 Auggie 1.x, a rewrite documented at [docs.augmentcode.com/cli](https://docs.augmentcode.com/cli/whats-new),

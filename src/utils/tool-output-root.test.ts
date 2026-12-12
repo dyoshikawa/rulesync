@@ -10,6 +10,7 @@ describe("resolveToolOutputRoot", () => {
   const originalDeepagentsHome = process.env.DEEPAGENTS_HOME;
   const originalHomeDir = process.env.HOME_DIR;
   const originalKiroHome = process.env.KIRO_HOME;
+  const originalClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
 
   beforeEach(() => {
     // `getDeepagentsHome` compares the override against the home directory,
@@ -28,6 +29,32 @@ describe("resolveToolOutputRoot", () => {
     else process.env.DEEPAGENTS_HOME = originalDeepagentsHome;
     if (originalKiroHome === undefined) delete process.env.KIRO_HOME;
     else process.env.KIRO_HOME = originalKiroHome;
+    if (originalClaudeConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = originalClaudeConfigDir;
+  });
+
+  it("substitutes CLAUDE_CONFIG_DIR for the Claude Code targets in global scope only", () => {
+    process.env.CLAUDE_CONFIG_DIR = "/xcode/ClaudeAgentConfig";
+
+    for (const toolTarget of ["claudecode", "claudecode-legacy"] as const) {
+      expect(resolveToolOutputRoot({ outputRoot: "/home", toolTarget, global: true })).toBe(
+        resolve("/xcode/ClaudeAgentConfig"),
+      );
+      expect(resolveToolOutputRoot({ outputRoot: "/project", toolTarget, global: false })).toBe(
+        "/project",
+      );
+    }
+    expect(
+      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "codexcli", global: true }),
+    ).toBe("/home");
+  });
+
+  it("rejects a CLAUDE_CONFIG_DIR of the filesystem root, naming the variable", () => {
+    process.env.CLAUDE_CONFIG_DIR = "/";
+
+    expect(() =>
+      resolveToolOutputRoot({ outputRoot: "/home", toolTarget: "claudecode", global: true }),
+    ).toThrow(/CLAUDE_CONFIG_DIR/);
   });
 
   it("substitutes KIRO_HOME for kiro-cli in global scope only", () => {

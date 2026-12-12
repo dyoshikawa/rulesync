@@ -8,6 +8,7 @@ import {
 } from "../../constants/claudecode-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import {
   directoryExists,
@@ -434,14 +435,31 @@ export class ClaudecodeSkill extends ToolSkill {
   }
 
   static getSettablePaths({
-    global: _global = false,
+    global = false,
   }: {
     global?: boolean;
   } = {}): ToolSkillSettablePaths {
+    // `CLAUDE_CONFIG_DIR` relocates `~/.claude/skills/` and
+    // `~/.claude/scheduled-tasks/` in global scope.
     return {
-      relativeDirPath: CLAUDECODE_SKILLS_DIR_PATH,
-      alternativeSkillRoots: [CLAUDECODE_SCHEDULED_TASKS_DIR_PATH],
+      relativeDirPath: getClaudecodeRelativeDirPath({
+        global,
+        relativeDirPath: CLAUDECODE_SKILLS_DIR_PATH,
+      }),
+      alternativeSkillRoots: [this.getScheduledTasksDirPath({ global })],
     };
+  }
+
+  /**
+   * `.claude/scheduled-tasks/`: Claude Code reads local scheduled tasks from
+   * the user configuration directory only, so a `CLAUDE_CONFIG_DIR`
+   * relocation moves them too.
+   */
+  private static getScheduledTasksDirPath({ global }: { global: boolean }): string {
+    return getClaudecodeRelativeDirPath({
+      global,
+      relativeDirPath: CLAUDECODE_SCHEDULED_TASKS_DIR_PATH,
+    });
   }
 
   /**
@@ -576,7 +594,9 @@ export class ClaudecodeSkill extends ToolSkill {
     const claudecodeSection = buildClaudecodeSkillSection({
       frontmatter,
       resolvedPaths,
-      scheduledTask: this.relativeDirPath === CLAUDECODE_SCHEDULED_TASKS_DIR_PATH,
+      scheduledTask:
+        this.relativeDirPath === CLAUDECODE_SCHEDULED_TASKS_DIR_PATH ||
+        this.relativeDirPath === ClaudecodeSkill.getScheduledTasksDirPath({ global: this.global }),
     });
     const rulesyncFrontmatter: RulesyncSkillFrontmatterInput = {
       name: frontmatter.name,
@@ -621,7 +641,7 @@ export class ClaudecodeSkill extends ToolSkill {
 
     const settablePaths = this.getSettablePaths({ global });
     const relativeDirPath = rulesyncFrontmatter.claudecode?.["scheduled-task"]
-      ? CLAUDECODE_SCHEDULED_TASKS_DIR_PATH
+      ? this.getScheduledTasksDirPath({ global })
       : settablePaths.relativeDirPath;
 
     return new this({

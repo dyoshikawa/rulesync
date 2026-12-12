@@ -6,6 +6,7 @@ import {
   CLAUDECODE_RULE_FILE_NAME,
 } from "../../constants/claudecode-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
+import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
 import { readFileContent } from "../../utils/file.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
@@ -79,7 +80,12 @@ export class ClaudecodeLegacyRule extends ToolRule {
     if (global) {
       return {
         root: {
-          relativeDirPath: join(CLAUDECODE_DIR, "."),
+          // `CLAUDE_CONFIG_DIR` relocates `~/.claude` (see
+          // `getClaudecodeRelativeDirPath`).
+          relativeDirPath: getClaudecodeRelativeDirPath({
+            global,
+            relativeDirPath: join(CLAUDECODE_DIR, "."),
+          }),
           relativeFilePath: CLAUDECODE_RULE_FILE_NAME,
         },
       };

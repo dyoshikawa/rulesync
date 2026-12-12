@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import { Config, getRulesFeatureOptions } from "../config/config.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
@@ -67,9 +69,13 @@ async function applyRulesyncSourcePath<T extends RulesyncFile>({
 
 export type ImportResult = FeatureCounts;
 
+function getConfiguredOutputRoot({ config, tool }: { config: Config; tool: ToolTarget }): string {
+  return config.getOutputRoots(tool)[0] ?? ".";
+}
+
 function getToolOutputRoot({ config, tool }: { config: Config; tool: ToolTarget }): string {
   return resolveToolOutputRoot({
-    outputRoot: config.getOutputRoots(tool)[0] ?? ".",
+    outputRoot: getConfiguredOutputRoot({ config, tool }),
     toolTarget: tool,
     global: config.getGlobal(),
   });
@@ -79,18 +85,26 @@ function getToolOutputRoot({ config, tool }: { config: Config; tool: ToolTarget 
  * Send the converted rulesync sources to `.rulesync/` in the current working
  * directory. `--output-root` names where the tool files are read; the sources
  * always belong to the project, where `generate` reads them (packaging targets
- * included: their output root is the plugin directory). Global mode keeps the
- * root each adapter chose.
+ * included: their output root is the plugin directory).
+ *
+ * Global mode keeps the root each adapter chose, with one exception: a source
+ * an adapter left at a tool home override (such as `CLAUDE_CONFIG_DIR`) is
+ * moved back to the configured output root. The override relocates the tool's
+ * own files, not the `.rulesync/` sources imported out of them, which stay
+ * where a default-home import puts them.
  */
-function toImportDestination<T extends { withOutputRoot(outputRoot: string): T }>({
-  items,
-  global,
-}: {
-  items: T[];
-  global: boolean;
-}): T[] {
-  if (global) {
-    return items;
+function toImportDestination<
+  T extends { withOutputRoot(outputRoot: string): T; getOutputRoot(): string },
+>({ items, config, tool }: { items: T[]; config: Config; tool: ToolTarget }): T[] {
+  if (config.getGlobal()) {
+    const configuredRoot = getConfiguredOutputRoot({ config, tool });
+    const toolRoot = resolve(getToolOutputRoot({ config, tool }));
+    if (toolRoot === resolve(configuredRoot)) {
+      return items;
+    }
+    return items.map((item) =>
+      resolve(item.getOutputRoot()) === toolRoot ? item.withOutputRoot(configuredRoot) : item,
+    );
   }
   const destination = process.cwd();
   return items.map((item) => item.withOutputRoot(destination));
@@ -260,7 +274,8 @@ async function importRulesCore(params: {
 
   const rulesyncFiles = toImportDestination({
     items: await rulesProcessor.convertToolFilesToRulesyncFiles(toolFiles),
-    global,
+    config,
+    tool,
   });
   const { count: writtenCount } = await rulesProcessor.writeAiFiles(rulesyncFiles);
 
@@ -305,7 +320,8 @@ async function importSkillsCore(params: {
 
   const rulesyncDirs = toImportDestination({
     items: await skillsProcessor.convertToolDirsToRulesyncDirs(toolDirs),
-    global,
+    config,
+    tool,
   });
   const { count: writtenCount } = await skillsProcessor.writeAiDirs(rulesyncDirs);
 
@@ -451,7 +467,8 @@ async function runFeatureImport({
   // existing file under the files' own output root.
   const convertedFiles = toImportDestination({
     items: await processor.convertToolFilesToRulesyncFiles(toolFiles),
-    global,
+    config,
+    tool,
   });
   const rulesyncFiles = strategy.postConvert
     ? await strategy.postConvert({ files: convertedFiles, tool, logger })

@@ -8,6 +8,7 @@ import {
 import { ValidationResult } from "../../types/ai-file.js";
 import { getClaudecodeLanguageValue, Language } from "../../types/language.js";
 import { ToolFile } from "../../types/tool-file.js";
+import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
@@ -43,7 +44,7 @@ export class ClaudecodeLanguageSettings extends ToolFile {
     global = false,
   }: { global?: boolean } = {}): ClaudecodeLanguageSettingsPaths {
     return {
-      relativeDirPath: CLAUDECODE_DIR,
+      relativeDirPath: getClaudecodeRelativeDirPath({ global, relativeDirPath: CLAUDECODE_DIR }),
       relativeFilePath: global
         ? CLAUDECODE_SETTINGS_FILE_NAME
         : CLAUDECODE_SETTINGS_LOCAL_FILE_NAME,
@@ -70,7 +71,12 @@ export class ClaudecodeLanguageSettings extends ToolFile {
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
       fileContent: applySharedConfigPatch({
-        fileKey: sharedConfigFileKey(paths),
+        // Keyed by the `.claude/` spelling even when `CLAUDE_CONFIG_DIR`
+        // relocates the file: it is the same Claude Code settings file.
+        fileKey: sharedConfigFileKey({
+          relativeDirPath: CLAUDECODE_DIR,
+          relativeFilePath: paths.relativeFilePath,
+        }),
         feature: "rules",
         existingContent,
         patch: { language: getClaudecodeLanguageValue(language) },
