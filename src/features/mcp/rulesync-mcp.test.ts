@@ -1218,7 +1218,7 @@ describe("RulesyncMcp", () => {
       expect(Object.keys(effective.getMcpServers())).toEqual(["shared", "extra"]);
     });
 
-    it("should apply the claudecode, codebuddy, commandcode, qoder and bb blocks at project scope (shared .mcp.json)", () => {
+    it("should apply the claudecode, codebuddy, commandcode, qoder, bb and copilot blocks at project scope (shared .mcp.json)", () => {
       const instance = makeInstance({
         mcpServers: {
           shared: { command: "node" },
@@ -1227,6 +1227,7 @@ describe("RulesyncMcp", () => {
           forCommand: { command: "b", targets: ["commandcode"] },
           forQoder: { command: "q", targets: ["qoder"] },
           forBb: { command: "bb", targets: ["bb"] },
+          forCopilot: { command: "cp", targets: ["copilot"] },
           forOther: { command: "c", targets: ["cursor"] },
         },
         claudecode: {
@@ -1236,12 +1237,13 @@ describe("RulesyncMcp", () => {
         commandcode: { mcpServers: { both: { command: "command" } } },
         qoder: { mcpServers: { qoderExtra: { command: "qoder" } } },
         bb: { mcpServers: { bbExtra: { command: "bb" } } },
+        copilot: { mcpServers: { copilotExtra: { command: "copilot" } } },
       });
 
       // All these targets write the project `.mcp.json`, so they must resolve
       // to one deterministic server set: claudecode block first, then
-      // codebuddy, commandcode, qoder and bb (a later block wins per server
-      // on conflict).
+      // codebuddy, commandcode, qoder, bb and copilot (a later block wins per
+      // server on conflict).
       for (const toolTarget of [
         "claudecode",
         "claudecode-legacy",
@@ -1250,6 +1252,7 @@ describe("RulesyncMcp", () => {
         "qoder",
         "qodercn",
         "bb",
+        "copilot",
       ] as const) {
         const servers = instance.forTarget({ toolTarget, global: false }).getMcpServers();
         expect(Object.keys(servers).toSorted()).toEqual([
@@ -1257,10 +1260,12 @@ describe("RulesyncMcp", () => {
           "both",
           "claudeExtra",
           "codebuddyExtra",
+          "copilotExtra",
           "forBb",
           "forClaude",
           "forCodebuddy",
           "forCommand",
+          "forCopilot",
           "forQoder",
           "qoderExtra",
           "shared",

@@ -267,6 +267,7 @@ rulesync.local.jsonc
 **/.goose/recipes/subagents/
 **/.agents/subagents/
 **/.junie/allowlist.json
+**/.vscode/mcp.json
 **/.rovodev/prompts.yml
 **/.config/devin/skills/
 **/.copilot/agents/
@@ -495,7 +496,6 @@ rulesync.local.jsonc
 **/.agents/mcp.json
 **/.codewhale/mcp.json
 **/.continue/mcpServers/mcp.json
-**/.vscode/mcp.json
 **/.github/mcp.json
 **/.cursor/mcp.json
 **/.deepagents/.mcp.json

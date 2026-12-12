@@ -1761,8 +1761,8 @@ describe("applySharedConfigPatch", () => {
   });
 
   it("preserves a JSONC file's comments end-to-end", () => {
-    // `.vscode/mcp.json` is the file VS Code's own "MCP: Add Server" scaffold
-    // writes a comment into, so a regeneration must not strip it.
+    // A JSONC file such as `.xum/mcp.jsonc` may carry comments the user (or
+    // the tool's own scaffold) wrote, so a regeneration must not strip them.
     const existingContent = [
       "// For more info, visit https://aka.ms/vscode-add-mcp",
       "{",
@@ -1775,7 +1775,7 @@ describe("applySharedConfigPatch", () => {
     ].join("\n");
 
     const result = applySharedConfigPatch({
-      fileKey: ".vscode/mcp.json",
+      fileKey: ".xum/mcp.jsonc",
       feature: "mcp",
       existingContent,
       patch: { servers: { fresh: { command: "node" } } },
@@ -1947,10 +1947,10 @@ describe("diffSharedConfigOwnedKeys", () => {
     ).toEqual([{ action: "delete", key: "mcp_servers", keyPath: ["mcp_servers"] }]);
   });
 
-  it("should report a retracted servers key in .vscode/mcp.json and mcp_servers in .vibe/config.toml as deletions", () => {
+  it("should report a retracted servers key in .xum/mcp.jsonc and mcp_servers in .vibe/config.toml as deletions", () => {
     expect(
       diffSharedConfigOwnedKeys({
-        fileKey: ".vscode/mcp.json",
+        fileKey: ".xum/mcp.jsonc",
         existingContent: JSON.stringify({ inputs: [], servers: { foo: { command: "foo" } } }),
         newContent: JSON.stringify({ inputs: [] }),
       }),

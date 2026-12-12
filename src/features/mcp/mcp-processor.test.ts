@@ -1166,7 +1166,7 @@ describe("McpProcessor", () => {
     ] as const)(
       "should resolve copilot's per-scope enabledTools support (global: %s)",
       async (global, expectedStripped) => {
-        // `.vscode/mcp.json` has no per-server tool filter, while the global
+        // The shared project `.mcp.json` carries no tool filter, while the global
         // `~/.copilot/mcp-config.json` reads it as the `tools` allowlist.
         const rulesyncMcp = new RulesyncMcp({
           outputRoot: testDir,
@@ -1442,7 +1442,7 @@ describe("McpProcessor", () => {
       const filesToDelete = await processor.loadToolFiles({ forDeletion: true });
 
       expect(filesToDelete).toHaveLength(1);
-      expect(filesToDelete[0]?.getRelativeFilePath()).toBe("mcp.json");
+      expect(filesToDelete[0]?.getRelativeFilePath()).toBe(".mcp.json");
       expect(vi.mocked(CopilotMcp).forDeletion).toHaveBeenCalledWith(
         expect.objectContaining({
           outputRoot: testDir,

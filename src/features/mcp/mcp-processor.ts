@@ -458,8 +458,9 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // `~/.copilot/mcp-config.json`, shared with `copilotcli`.
         supportsGlobal: true,
         // The global portable file reads it as the `tools` allowlist (the same
-        // writer as `copilotcli`); the project `.vscode/mcp.json` documents no
-        // per-server tool filter.
+        // writer as `copilotcli`). The project `.mcp.json` is shared with
+        // Claude Code and the other targets writing it, none of which emit a
+        // tool filter there, so project mode keeps the shared pass-through.
         supportsEnabledTools: { project: false, global: true },
         supportsDisabledTools: false,
       },

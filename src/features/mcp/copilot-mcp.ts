@@ -1,28 +1,25 @@
 import { join } from "node:path";
 
-import { COPILOT_MCP_DIR, COPILOT_MCP_FILE_NAME } from "../../constants/copilot-paths.js";
+import {
+  COPILOT_LEGACY_MCP_DIR,
+  COPILOT_LEGACY_MCP_FILE_NAME,
+  COPILOT_MCP_FILE_NAME,
+} from "../../constants/copilot-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
-import { McpServers } from "../../types/mcp.js";
+import { isMcpServers, McpServers } from "../../types/mcp.js";
 import { ToolFile } from "../../types/tool-file.js";
-import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
+import { fileExists, readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import {
-  applySharedConfigPatch,
-  sharedConfigFileKey,
-  undefinedWhenEmpty,
-} from "../shared/shared-config-gateway.js";
-import {
   buildCopilotcliMcpSettingsFiles,
   copilotCliSettingsPaths,
   CopilotcliMcp,
 } from "./copilotcli-mcp.js";
-import {
-  convertEnvVarRefsFromToolFormat,
-  convertEnvVarRefsToToolFormat,
-} from "./mcp-env-var-format.js";
+import { convertEnvVarRefsFromToolFormat } from "./mcp-env-var-format.js";
+import { parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -34,52 +31,112 @@ import {
 } from "./tool-mcp.js";
 
 /**
- * `.vscode/mcp.json` has three documented top-level sections: `servers` (the
- * one rulesync manages), `inputs` (secret prompts referenced as
- * `${input:id}`) and `sandbox` (filesystem/network rules for sandboxed
- * servers). Only `servers` is generated; the rest of the document is read back
- * and preserved, since VS Code recommends committing this file and dropping an
- * `inputs` entry would leave `${input:…}` unresolvable at startup.
+ * The deprecated `.vscode/mcp.json` (the Local harness's editor-managed file)
+ * keeps its servers under `servers`, next to `inputs` and `sandbox`. rulesync
+ * wrote that file before it moved to the workspace-root `.mcp.json`; it is
+ * now only read back, on import, when no `.mcp.json` exists.
  *
  * @see https://code.visualstudio.com/docs/agents/reference/mcp-configuration
  */
-type CopilotMcpConfig = {
+type CopilotLegacyMcpConfig = {
   servers?: McpServers;
   [key: string]: unknown;
 };
 
 /**
- * VS Code's `.vscode/mcp.json` resolves environment variables only through its
- * `${env:NAME}` variable syntax; the bare `${NAME}` form is documented for the
- * portable `.mcp.json` / `~/.copilot/mcp-config.json` files only. Variable
- * names exclude `:`, matching the canonical pattern.
- *
- * @see https://code.visualstudio.com/docs/agents/reference/mcp-configuration
+ * `.vscode/mcp.json` resolves environment variables only through VS Code's
+ * `${env:NAME}` variable syntax, so an imported reference is mapped back to
+ * the canonical `${NAME}`. Variable names exclude `:`, matching the canonical
+ * pattern.
  */
-const COPILOT_ENV_VAR_PATTERN = /\$\{env:([^}:]+)\}/g;
+const COPILOT_LEGACY_ENV_VAR_PATTERN = /\$\{env:([^}:]+)\}/g;
 
-function convertFromCopilotFormat(copilotConfig: CopilotMcpConfig): McpServers {
+function convertFromCopilotLegacyFormat(legacyConfig: CopilotLegacyMcpConfig): McpServers {
   return convertEnvVarRefsFromToolFormat({
-    mcpServers: copilotConfig.servers ?? {},
-    pattern: COPILOT_ENV_VAR_PATTERN,
+    mcpServers: isMcpServers(legacyConfig.servers) ? legacyConfig.servers : {},
+    pattern: COPILOT_LEGACY_ENV_VAR_PATTERN,
   });
 }
 
-/** Canonical `${VAR:-default}`, which `.vscode/mcp.json` cannot express. */
-const DEFAULT_VALUE_ENV_VAR_PATTERN = /\$\{[^}:]+:-[^}]*\}/;
+const EMPTY_MCP_CONFIG = JSON.stringify({ mcpServers: {} }, null, 2);
 
-function findServersWithDefaultValueEnvVarRefs(mcpServers: McpServers): string[] {
-  const hasRef = (record: Record<string, string> | undefined): boolean =>
-    Object.values(record ?? {}).some(
-      (value) => typeof value === "string" && DEFAULT_VALUE_ENV_VAR_PATTERN.test(value),
-    );
-  return Object.entries(mcpServers)
-    .filter(([, config]) => hasRef(config.env) || hasRef(config.headers))
-    .map(([name]) => name);
+/**
+ * Parse the workspace-root `.mcp.json`. It is shared with Claude Code and the
+ * other targets that write it, so a malformed file or a non-object root is
+ * refused rather than being spread into the regenerated file.
+ */
+function parseCopilotMcpConfig({
+  fileContent,
+  relativePath,
+}: {
+  fileContent: string;
+  relativePath: string;
+}): Record<string, unknown> {
+  return parseMcpJsonObjectOrThrow({
+    fileContent: fileContent || "{}",
+    relativePath,
+    label: "GitHub Copilot",
+    parse: parseJsonc,
+  });
 }
 
-function convertToCopilotFormat(mcpServers: McpServers): McpServers {
-  return convertEnvVarRefsToToolFormat({ mcpServers, replacement: "${env:$1}" });
+/**
+ * The server names the deprecated `.vscode/mcp.json` still declares, or an
+ * empty list when it is absent, unreadable or holds no `servers`.
+ */
+async function readLegacyServerNames(filePath: string): Promise<string[]> {
+  const content = await readFileContentOrNull(filePath);
+  if (content === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = parseJsonc(content);
+  } catch {
+    return [];
+  }
+  const servers = isPlainObject(parsed) ? parsed.servers : undefined;
+  return isPlainObject(servers) ? Object.keys(servers) : [];
+}
+
+/**
+ * Earlier rulesync versions wrote the project servers to `.vscode/mcp.json`.
+ * VS Code still forwards that file's eligible servers to the Copilot harness,
+ * so servers left there would run next to the ones now in `.mcp.json`. The
+ * file may also hold hand-written `inputs`, `sandbox` or servers, so it is
+ * never rewritten or deleted: name the servers, and the ones `.mcp.json` now
+ * defines too (the real duplicates), and let the user clean up.
+ */
+async function warnAboutLegacyMcpFile({
+  outputRoot,
+  generatedNames,
+  logger,
+}: {
+  outputRoot: string;
+  generatedNames: string[];
+  logger?: Logger;
+}): Promise<void> {
+  if (!logger) return;
+  const relativePath = join(COPILOT_LEGACY_MCP_DIR, COPILOT_LEGACY_MCP_FILE_NAME);
+  const names = await readLegacyServerNames(join(outputRoot, relativePath));
+  if (names.length === 0) return;
+  const generated = new Set(generatedNames);
+  const duplicates = names.filter((name) => generated.has(name));
+  const duplicateNote =
+    duplicates.length > 0
+      ? ` Also defined in ${COPILOT_MCP_FILE_NAME}, so they would run twice: ${duplicates.map(quoteValueForWarning).join(", ")}.`
+      : "";
+  logger.warn(
+    `GitHub Copilot: MCP servers are now written to ${COPILOT_MCP_FILE_NAME}, which the VS Code Copilot harness reads natively. ` +
+      `${relativePath} (the deprecated Local harness format) still declares ${names.map(quoteValueForWarning).join(", ")}, ` +
+      `which VS Code forwards to the Copilot harness as well.${duplicateNote} ` +
+      `Remove the servers rulesync wrote there earlier; rulesync no longer updates that file.`,
+  );
+}
+
+/** The servers whose `env`, `headers` or `args` use a `${input:id}` prompt. */
+function findServersWithInputRefs(mcpServers: McpServers): string[] {
+  return Object.entries(mcpServers)
+    .filter(([, config]) => JSON.stringify(config).includes("${input:"))
+    .map(([name]) => name);
 }
 
 /**
@@ -121,8 +178,14 @@ async function warnAboutDroppedServers({
 }
 
 /**
- * - **Project scope**: `.vscode/mcp.json`, VS Code's editor-managed `servers`
- *   file.
+ * - **Project scope**: the workspace-root `.mcp.json`, which the VS Code
+ *   Copilot harness reads natively in the `mcpServers` format. It is the same
+ *   file the `claudecode`, `codebuddy`, `commandcode`, `qoder` and `bb` targets
+ *   write, so the servers are written in the same pass-through shape
+ *   `ClaudecodeMcp` uses and whichever target generates last leaves
+ *   byte-identical content. Other top-level keys are kept, and `--delete` may
+ *   remove the file. The deprecated `.vscode/mcp.json` is read on import when
+ *   no `.mcp.json` exists, and never written.
  * - **Global scope**: `~/.copilot/mcp-config.json`, the portable user file the
  *   VS Code Copilot harness reads natively. It is the same file, in the same
  *   documented `mcpServers` format, that the `copilotcli` target writes at
@@ -134,19 +197,28 @@ async function warnAboutDroppedServers({
  * @see https://code.visualstudio.com/docs/agents/reference/mcp-configuration
  */
 export class CopilotMcp extends ToolMcp {
-  private readonly json: CopilotMcpConfig;
+  private readonly json: Record<string, unknown>;
 
   constructor(params: ToolMcpParams) {
     super(params);
-    // JSONC, not JSON: `.vscode/mcp.json` is a file VS Code's own "MCP: Add
-    // Server" scaffold writes a comment into, and the gateway now preserves
-    // those comments on write-back, so this content can carry them.
-    this.json =
-      this.fileContent !== undefined ? (parseJsonc(this.fileContent) as CopilotMcpConfig) : {};
+    // JSONC, not JSON: the deprecated `.vscode/mcp.json` read on import is a
+    // file VS Code's own "MCP: Add Server" scaffold writes a comment into.
+    this.json = parseCopilotMcpConfig({
+      fileContent: this.fileContent,
+      relativePath: join(params.relativeDirPath, params.relativeFilePath),
+    });
   }
 
-  getJson(): CopilotMcpConfig {
+  getJson(): Record<string, unknown> {
     return this.json;
+  }
+
+  private isLegacyFile(): boolean {
+    return (
+      !this.global &&
+      this.relativeDirPath === COPILOT_LEGACY_MCP_DIR &&
+      this.relativeFilePath === COPILOT_LEGACY_MCP_FILE_NAME
+    );
   }
 
   /**
@@ -161,10 +233,7 @@ export class CopilotMcp extends ToolMcp {
     if (global) {
       return CopilotcliMcp.getSettablePaths({ global: true });
     }
-    return {
-      relativeDirPath: COPILOT_MCP_DIR,
-      relativeFilePath: COPILOT_MCP_FILE_NAME,
-    };
+    return { relativeDirPath: ".", relativeFilePath: COPILOT_MCP_FILE_NAME };
   }
 
   /**
@@ -203,6 +272,7 @@ export class CopilotMcp extends ToolMcp {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromFileParams): Promise<CopilotMcp> {
     const paths = this.getSettablePaths({ global });
     if (global) {
@@ -213,15 +283,43 @@ export class CopilotMcp extends ToolMcp {
       });
     }
 
-    const fileContent = await readFileContent(
-      join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
-    );
+    const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
+    const legacyRelativePath = join(COPILOT_LEGACY_MCP_DIR, COPILOT_LEGACY_MCP_FILE_NAME);
+    if (!(await fileExists(filePath)) && (await fileExists(join(outputRoot, legacyRelativePath)))) {
+      // Backward compatibility: a project that still keeps its servers in the
+      // deprecated `.vscode/mcp.json` imports from there.
+      logger?.warn(
+        `GitHub Copilot: importing MCP servers from the deprecated ${legacyRelativePath}. ` +
+          `rulesync now writes them to ${COPILOT_MCP_FILE_NAME}, which the VS Code Copilot harness reads natively.`,
+      );
+      const legacyMcp = new CopilotMcp({
+        outputRoot,
+        relativeDirPath: COPILOT_LEGACY_MCP_DIR,
+        relativeFilePath: COPILOT_LEGACY_MCP_FILE_NAME,
+        fileContent: await readFileContent(join(outputRoot, legacyRelativePath)),
+        validate,
+      });
+      // `${input:id}` prompts exist only in the editor-managed format; the
+      // portable `.mcp.json` cannot resolve them, so the imported servers will
+      // not start until the value is replaced (for example with `${VAR}`).
+      const serversWithInputs = findServersWithInputRefs(
+        convertFromCopilotLegacyFormat(legacyMcp.getJson()),
+      );
+      if (serversWithInputs.length > 0) {
+        logger?.warn(
+          `GitHub Copilot: ${legacyRelativePath} uses \${input:...} prompts, which ${COPILOT_MCP_FILE_NAME} cannot resolve. ` +
+            `Replace them (for example with \${VAR} environment variable references) in these imported servers: ` +
+            `${serversWithInputs.map(quoteValueForWarning).join(", ")}.`,
+        );
+      }
+      return legacyMcp;
+    }
 
     return new CopilotMcp({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
-      fileContent,
+      fileContent: await readFileContent(filePath),
       validate,
     });
   }
@@ -258,35 +356,33 @@ export class CopilotMcp extends ToolMcp {
     }
 
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
+    const relativePath = join(paths.relativeDirPath, paths.relativeFilePath);
     // Read without initializing so this stays side-effect-free under
     // `--dry-run`/`--check`; the actual write happens later in `writeAiFiles`.
-    const existingContent = (await readFileContentOrNull(filePath)) ?? "{}";
-    const mcpServers = rulesyncMcp.getMcpServers();
-    const serversWithDefaults = findServersWithDefaultValueEnvVarRefs(mcpServers);
-    if (serversWithDefaults.length > 0) {
-      logger?.warn(
-        `${filePath}: \${VAR:-default} env var references have no .vscode/mcp.json equivalent and are written as-is (servers: ${serversWithDefaults.join(", ")})`,
-      );
-    }
+    const existingContent = (await readFileContentOrNull(filePath)) ?? EMPTY_MCP_CONFIG;
+    await warnAboutLegacyMcpFile({
+      outputRoot,
+      generatedNames: Object.keys(rulesyncMcp.getMcpServers()),
+      logger,
+    });
+
+    // Canonical `${VAR}` / `${VAR:-default}` are the portable file's own
+    // syntax, and getMcpServers() strips rulesync-only fields, so the servers
+    // pass through exactly as the other `.mcp.json` writers emit them.
+    const fileContent = JSON.stringify(
+      {
+        ...parseCopilotMcpConfig({ fileContent: existingContent, relativePath }),
+        mcpServers: rulesyncMcp.getMcpServers(),
+      },
+      null,
+      2,
+    );
 
     return new CopilotMcp({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
-      // The shared-config gateway owns only `servers`, parses the file as the
-      // JSONC VS Code actually writes (its "MCP: Add Server" scaffold starts
-      // with a comment), and fails closed rather than overwriting a file it
-      // could not fully parse. With no managed server left, `servers` is
-      // retracted rather than written as `{}` (the VS Code schema requires no
-      // top-level key), so `inputs` and `sandbox` stay as they are.
-      fileContent: applySharedConfigPatch({
-        fileKey: sharedConfigFileKey(paths),
-        feature: "mcp",
-        existingContent,
-        patch: { servers: undefinedWhenEmpty(convertToCopilotFormat(mcpServers)) },
-        filePath,
-        logger,
-      }),
+      fileContent,
       validate,
     });
   }
@@ -330,7 +426,11 @@ export class CopilotMcp extends ToolMcp {
         global: true,
       }).toRulesyncMcp();
     }
-    const mcpServers = convertFromCopilotFormat(this.json);
+    const mcpServers = this.isLegacyFile()
+      ? convertFromCopilotLegacyFormat(this.json)
+      : isMcpServers(this.json.mcpServers)
+        ? this.json.mcpServers
+        : {};
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),
     });

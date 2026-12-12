@@ -304,6 +304,9 @@ describe("registry derivation", () => {
       // The allowlist is user-scope only; earlier versions wrote a project
       // `.junie/allowlist.json` Junie never reads (issue #2411).
       "junie::permissions::**/.junie/allowlist.json",
+      // Copilot project MCP moved to the root `.mcp.json`; earlier versions
+      // wrote `.vscode/mcp.json` (issue #4180).
+      "copilot::mcp::**/.vscode/mcp.json",
       // Vibe subagent system prompts live in `.vibe/prompts/`, outside the
       // `.vibe/agents/` path `getSettablePaths` names (issue #2423).
       "vibe::subagents::**/.vibe/prompts/",
@@ -582,6 +585,7 @@ describe("filterGitignoreEntries", () => {
       expect(result).toContain("**/.github/instructions/");
       expect(result).toContain("**/.github/prompts/");
       expect(result).not.toContain("**/.github/agents/");
+      // `.vscode/mcp.json` is a legacy copilot MCP output, so the mcp feature owns it.
       expect(result).not.toContain("**/.vscode/mcp.json");
       expect(result).not.toContain("**/CLAUDE.md");
     });
