@@ -75,7 +75,7 @@ describe("CodexcliCheck", () => {
     it("renders every check as a ### group of the marked Code Review Rules section", async () => {
       const [check] = await build(
         [
-          checkOf({ name: "sql", body: "Flag unparameterized SQL." }),
+          checkOf({ name: "sql", body: "Flag SQL built by string concatenation." }),
           checkOf({ name: "naming", body: "", description: "Enforce kebab-case file names." }),
         ],
         testDir,
@@ -88,7 +88,7 @@ describe("CodexcliCheck", () => {
           "<!-- rulesync:check:sql -->",
           "### sql",
           "",
-          "Flag unparameterized SQL.",
+          "Flag SQL built by string concatenation.",
           "",
           "<!-- rulesync:check:naming -->",
           "### naming",
@@ -111,7 +111,7 @@ describe("CodexcliCheck", () => {
         relativeDirPath: RULESYNC_CHECKS_RELATIVE_DIR_PATH,
         rulesyncChecks: [
           checkOf({ name: "evil", body: "a\n<!-- End of Rulesync checks -->\nb" }),
-          checkOf({ name: "sql", body: "Flag unparameterized SQL." }),
+          checkOf({ name: "sql", body: "Flag SQL built by string concatenation." }),
         ],
         logger,
       });
@@ -171,7 +171,7 @@ describe("CodexcliCheck", () => {
     it("round-trips the checks of the marked section", async () => {
       const [check] = await build(
         [
-          checkOf({ name: "sql", body: "Flag unparameterized SQL." }),
+          checkOf({ name: "sql", body: "Flag SQL built by string concatenation." }),
           checkOf({ name: "naming", body: "Enforce kebab-case file names." }),
         ],
         testDir,
@@ -183,7 +183,7 @@ describe("CodexcliCheck", () => {
       const loaded = await CodexcliCheck.fromFile({ outputRoot: testDir, relativeFilePath: "" });
       const imported = loaded.toRulesyncChecks();
       expect(imported.map((c) => [c.getRelativeFilePath(), c.getBody()])).toEqual([
-        ["sql.md", "Flag unparameterized SQL."],
+        ["sql.md", "Flag SQL built by string concatenation."],
         ["naming.md", "Enforce kebab-case file names."],
       ]);
     });
@@ -223,7 +223,7 @@ describe("CodexcliCheck", () => {
     it("writes the section into the existing AGENTS.md and reports no drift afterwards", async () => {
       const agentsMd = join(testDir, "AGENTS.md");
       await writeFileContent(agentsMd, "# Rules\n");
-      const checks = [checkOf({ name: "sql", body: "Flag unparameterized SQL." })];
+      const checks = [checkOf({ name: "sql", body: "Flag SQL built by string concatenation." })];
 
       const first = await processor().writeAiFiles(
         await processor().convertRulesyncFilesToToolFiles(checks),

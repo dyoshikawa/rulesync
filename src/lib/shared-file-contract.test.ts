@@ -235,7 +235,7 @@ describe("shared-file cross-feature write contract", () => {
     // that the rules step rewrites afterwards.
     await writeFileContent(
       join(projectDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "contract-check.md"),
-      '---\ntargets: ["*"]\n---\n\nFlag unparameterized SQL.\n',
+      '---\ntargets: ["*"]\n---\n\nFlag SQL built by string concatenation.\n',
     );
     await writeFileContent(
       join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
