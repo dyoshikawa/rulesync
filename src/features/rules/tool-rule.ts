@@ -12,6 +12,7 @@ import { toPosixPath } from "../../utils/file.js";
 import {
   appendCodexReviewSection,
   CODEX_REVIEW_SECTION_FILE_NAME,
+  describeMalformedCodexReviewSection,
   extractCodexReviewSection,
   removeCodexReviewSection,
 } from "../shared/codex-review-section.js";
@@ -273,10 +274,16 @@ export abstract class ToolRule extends ToolFile {
     existingContent: string | null;
     generatedContent: string;
   }): string {
-    const section =
-      existingContent !== null && this.mayHoldCodexReviewSection()
-        ? extractCodexReviewSection(existingContent)
-        : undefined;
+    if (existingContent === null || !this.mayHoldCodexReviewSection()) {
+      return this.composeRuleContent({ existingContent, generatedContent });
+    }
+    // Marker lines that do not form exactly one section: which text belongs
+    // to the checks feature cannot be told, so the file is left as it is (the
+    // rules processor reports it) rather than rewritten over that text.
+    if (describeMalformedCodexReviewSection(existingContent) !== undefined) {
+      return existingContent;
+    }
+    const section = extractCodexReviewSection(existingContent);
     if (section === undefined) {
       return this.composeRuleContent({ existingContent, generatedContent });
     }
@@ -284,7 +291,7 @@ export abstract class ToolRule extends ToolFile {
     // content is composed and put back at the end, so a rules-only generate
     // never drops it and a full generate (checks writes first) stays stable.
     const composed = this.composeRuleContent({
-      existingContent: removeCodexReviewSection(existingContent ?? "") ?? existingContent,
+      existingContent: removeCodexReviewSection(existingContent) ?? existingContent,
       generatedContent,
     });
     return appendCodexReviewSection({ content: composed, section });
@@ -319,9 +326,14 @@ export abstract class ToolRule extends ToolFile {
   }: {
     existingContent: string;
   }): RemovalOutcome {
-    const section = this.mayHoldCodexReviewSection()
-      ? extractCodexReviewSection(existingContent)
-      : undefined;
+    if (!this.mayHoldCodexReviewSection()) {
+      return this.composeRuleContentAfterRemoval({ existingContent });
+    }
+    // See composeWrittenContent: with malformed markers nothing is touched.
+    if (describeMalformedCodexReviewSection(existingContent) !== undefined) {
+      return { action: "keep" };
+    }
+    const section = extractCodexReviewSection(existingContent);
     if (section === undefined) {
       return this.composeRuleContentAfterRemoval({ existingContent });
     }
@@ -335,11 +347,16 @@ export abstract class ToolRule extends ToolFile {
         return outcome;
       case "delete":
         return { action: "rewrite", content: section };
-      case "rewrite":
+      case "rewrite": {
+        // The removed rules may have opened the file, so the blank lines they
+        // leave at the top go with them.
+        const rest = outcome.content.replace(/^(?:[ \t]*\r?\n)+/, "");
         return {
           action: "rewrite",
-          content: appendCodexReviewSection({ content: outcome.content, section }),
+          content:
+            rest.trim() === "" ? section : appendCodexReviewSection({ content: rest, section }),
         };
+      }
     }
   }
 

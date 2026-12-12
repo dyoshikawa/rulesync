@@ -2,11 +2,13 @@ import { join } from "node:path";
 
 import { type RemovalOutcome } from "../../types/ai-file.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
+import { readFileContentOrNull } from "../../utils/file.js";
 import {
   CODEX_REVIEW_SECTION_END,
   CODEX_REVIEW_SECTION_FILE_NAME,
   CODEX_REVIEW_SECTION_START,
   containsCodexReviewSectionMarker,
+  describeMalformedCodexReviewSection,
   extractCodexReviewSectionBody,
   removeCodexReviewSection,
   renderCodexReviewSection,
@@ -20,6 +22,39 @@ import {
   type ToolCheckFromRulesyncChecksParams,
   type ToolCheckSettablePaths,
 } from "./tool-check.js";
+
+/**
+ * The `.gitignore` lines that name the root `AGENTS.md` literally — among
+ * them the any-directory pattern `rulesync gitignore` derives for the rules
+ * feature. Only these spellings are looked at: a best-effort hint, not a
+ * reimplementation of Git's matching.
+ */
+const ROOT_AGENTS_MD_PATTERNS = new Set([
+  CODEX_REVIEW_SECTION_FILE_NAME,
+  `/${CODEX_REVIEW_SECTION_FILE_NAME}`,
+  `**/${CODEX_REVIEW_SECTION_FILE_NAME}`,
+]);
+
+/**
+ * Whether the project's `.gitignore` leaves the root `AGENTS.md` ignored: the
+ * last line naming it (see {@link ROOT_AGENTS_MD_PATTERNS}) is not a `!`
+ * negation.
+ */
+async function isRootAgentsMdGitignored({ outputRoot }: { outputRoot: string }): Promise<boolean> {
+  const gitignore = await readFileContentOrNull(join(outputRoot, ".gitignore"));
+  if (gitignore === null) {
+    return false;
+  }
+  let ignored = false;
+  for (const rawLine of gitignore.split("\n")) {
+    const line = rawLine.trim();
+    const negated = line.startsWith("!");
+    if (ROOT_AGENTS_MD_PATTERNS.has(negated ? line.slice(1) : line)) {
+      ignored = !negated;
+    }
+  }
+  return ignored;
+}
 
 /** Name given to a section whose text is not split into marked checks. */
 const FALLBACK_CHECK_NAME = "code-review-rules";
@@ -83,7 +118,30 @@ export class CodexcliCheck extends SingleFileToolCheck {
       return [];
     }
 
-    const { relativeDirPath, relativeFilePath } = this.getSingleFilePaths({ global });
+    const { relativeDirPath, relativeFilePath, filePath } = this.getSingleFilePath({
+      outputRoot,
+      global,
+    });
+    const existingContent = await readFileContentOrNull(filePath);
+    const malformed =
+      existingContent === null ? undefined : describeMalformedCodexReviewSection(existingContent);
+    if (malformed !== undefined) {
+      // Which lines are the section's cannot be told, so replacing "the
+      // section" could replace whatever text sits between stray markers.
+      logger?.warn(
+        `Codex CLI checks: ${stripControlCharacters(filePath)} was left as it is and no checks ` +
+          `were written to it: ${malformed}. Fix the markers by hand.`,
+      );
+      return [];
+    }
+    if (await isRootAgentsMdGitignored({ outputRoot })) {
+      logger?.warn(
+        `Codex CLI checks: .gitignore ignores the root ${CODEX_REVIEW_SECTION_FILE_NAME}, but Codex ` +
+          `review reads it from the repository. Commit it: add \`!/${CODEX_REVIEW_SECTION_FILE_NAME}\` ` +
+          `below the rulesync block in .gitignore (\`rulesync gitignore\` rewrites the block, so ` +
+          `removing its \`**/${CODEX_REVIEW_SECTION_FILE_NAME}\` line does not last).`,
+      );
+    }
     return [
       new CodexcliCheck({
         outputRoot,
@@ -118,7 +176,8 @@ export class CodexcliCheck extends SingleFileToolCheck {
   /**
    * Removing the last check takes out the section and nothing else: the rest
    * of `AGENTS.md` is the rules feature's or the user's. A file left with
-   * nothing else is deleted, and a file without the section is not touched.
+   * nothing else is deleted, and a file without the section — or with marker
+   * lines that do not form exactly one section — is not touched.
    */
   override composeContentAfterRemoval({
     existingContent,

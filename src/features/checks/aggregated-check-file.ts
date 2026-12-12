@@ -1,4 +1,5 @@
 import { RULESYNC_CHECKS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { closeOpenCodeFence } from "../rules/rule-managed-block.js";
 import { checkStem, slugifyCheckName, uniqueCheckName } from "./check-slug.js";
 import { RulesyncCheck } from "./rulesync-check.js";
 
@@ -108,7 +109,9 @@ const headingPrefix = (level: CheckHeadingLevel): string => "#".repeat(level);
 function renderCheckSection(rulesyncCheck: RulesyncCheck, headingLevel: CheckHeadingLevel): string {
   const name = checkStem(rulesyncCheck);
   const heading = `${headingPrefix(headingLevel)} ${name}`;
-  const instruction = toInstruction(rulesyncCheck);
+  // A code block the check leaves open would swallow every section after it
+  // (and, in AGENTS.md, the end of the Codex review section), so it is closed.
+  const instruction = closeOpenCodeFence(toInstruction(rulesyncCheck));
   const lines = [renderCheckMarker(name), heading];
   if (instruction.length > 0) {
     lines.push("", escapeCheckMarkers(instruction));

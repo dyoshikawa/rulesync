@@ -21,7 +21,7 @@ const splitLeadingFrontmatter = (content: string): { frontmatter: string; rest: 
   return { frontmatter, rest: content.slice(match[0].length) };
 };
 
-export type FencePosition = {
+type FencePosition = {
   /** Offset of the first character of the start-marker line. */
   startLineBegin: number;
   /** Offset just past the start-marker line (after its line break). */
@@ -37,17 +37,52 @@ export type FencePosition = {
 const CODE_FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
 
 /**
+ * The opening run (e.g. "```") of a Markdown code block `content` leaves open
+ * at its end, or `undefined` when every code block in it is closed. Text
+ * appended after an unclosed block would render as part of the code.
+ */
+export const findOpenCodeFence = (content: string): string | undefined => {
+  let openCodeFence: string | undefined;
+  for (const rawLine of content.split("\n")) {
+    const line = rawLine.replace(/\r$/, "");
+    const codeFence = CODE_FENCE_PATTERN.exec(line)?.[1];
+    if (codeFence === undefined) {
+      continue;
+    }
+    if (openCodeFence === undefined) {
+      openCodeFence = codeFence;
+    } else if (
+      codeFence[0] === openCodeFence[0] &&
+      codeFence.length >= openCodeFence.length &&
+      line.trim() === codeFence
+    ) {
+      openCodeFence = undefined;
+    }
+  }
+  return openCodeFence;
+};
+
+/**
+ * `content` with a code block it leaves open closed on a line of its own, so
+ * what is written after it is not swallowed into the code.
+ */
+export const closeOpenCodeFence = (content: string): string => {
+  const openCodeFence = findOpenCodeFence(content);
+  if (openCodeFence === undefined) {
+    return content;
+  }
+  const trailing = /\s*$/.exec(content)?.[0] ?? "";
+  return `${content.slice(0, content.length - trailing.length)}\n${openCodeFence}${trailing}`;
+};
+
+/**
  * Locate the first complete fence: a line that is exactly `startMarker`
  * (surrounding whitespace aside) followed later by a line that is exactly
  * `endMarker`. A start marker without an end marker is not a fence. Marker
  * lines inside a Markdown code block (```` ``` ```` or `~~~`) do not count, so
  * a file that quotes the markers in an example is not mistaken for a fence.
- *
- * Shared with the other rulesync-owned Markdown blocks (the Codex review
- * section the checks feature keeps in the root `AGENTS.md`), which differ only
- * in their marker lines.
  */
-export const findMarkedBlock = ({
+const findMarkedBlock = ({
   content,
   startMarker,
   endMarker,

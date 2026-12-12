@@ -1,4 +1,4 @@
-import { type FencePosition, findMarkedBlock } from "../rules/rule-managed-block.js";
+import { closeOpenCodeFence } from "../rules/rule-managed-block.js";
 
 /**
  * The `## Code Review Rules` section of the repository-root `AGENTS.md`, which
@@ -15,9 +15,16 @@ import { type FencePosition, findMarkedBlock } from "../rules/rule-managed-block
  *   `generate --features rules` alone does not drop it, and strips it on
  *   import, so it is not copied into a rule body.
  *
- * The marker lines are HTML comments, invisible to Codex, and are matched the
- * way the `preserveUnmanagedRuleContent` fence is (whole lines, ignored inside
- * Markdown code blocks); their wording follows that fence.
+ * The marker lines are HTML comments, invisible to Codex. Unlike the
+ * `preserveUnmanagedRuleContent` fence they are matched on every line, inside
+ * Markdown code blocks too: one unclosed code block in a rule or a check would
+ * otherwise hide the section, and then every run would append another copy or
+ * drop it. Neither writer lets a marker line into what it writes (a check or a
+ * root rule holding one is skipped with a warning), so every marker line in
+ * the file is either the section's own or one someone wrote by hand. A file
+ * whose marker lines do not form exactly one section is not touched at all
+ * (see {@link describeMalformedCodexReviewSection}): guessing which lines
+ * belong to the section could replace or delete the text between them.
  *
  * @see https://learn.chatgpt.com/docs/third-party/github.md
  */
@@ -30,29 +37,113 @@ export const CODEX_REVIEW_SECTION_HEADING = "## Code Review Rules";
 /** The one file the section lives in: the repository-root `AGENTS.md`. */
 export const CODEX_REVIEW_SECTION_FILE_NAME = "AGENTS.md";
 
-const findSection = (content: string): FencePosition | undefined =>
-  findMarkedBlock({
-    content,
-    startMarker: CODEX_REVIEW_SECTION_START,
-    endMarker: CODEX_REVIEW_SECTION_END,
-  });
+type MarkerLine = { lineBegin: number; lineEnd: number };
+
+type SectionPosition = {
+  /** Offset of the first character of the start-marker line. */
+  startLineBegin: number;
+  /** Offset just past the start-marker line (after its line break). */
+  startLineEnd: number;
+  /** Offset of the first character of the end-marker line. */
+  endLineBegin: number;
+  /** Offset just past the end-marker line (after its line break, if any). */
+  endLineEnd: number;
+};
+
+type SectionScan =
+  | { kind: "none" }
+  | { kind: "found"; position: SectionPosition }
+  | { kind: "malformed"; reason: string };
+
+const scanSection = (content: string): SectionScan => {
+  const starts: MarkerLine[] = [];
+  const ends: MarkerLine[] = [];
+  let offset = 0;
+  while (offset <= content.length) {
+    const newline = content.indexOf("\n", offset);
+    const lineEnd = newline === -1 ? content.length : newline + 1;
+    const line = content.slice(offset, newline === -1 ? content.length : newline).trim();
+    if (line === CODEX_REVIEW_SECTION_START) {
+      starts.push({ lineBegin: offset, lineEnd });
+    } else if (line === CODEX_REVIEW_SECTION_END) {
+      ends.push({ lineBegin: offset, lineEnd });
+    }
+    if (newline === -1) {
+      break;
+    }
+    offset = lineEnd;
+  }
+
+  if (starts.length === 0 && ends.length === 0) {
+    return { kind: "none" };
+  }
+  const [start] = starts;
+  const [end] = ends;
+  if (
+    starts.length === 1 &&
+    ends.length === 1 &&
+    start !== undefined &&
+    end !== undefined &&
+    end.lineBegin > start.lineBegin
+  ) {
+    return {
+      kind: "found",
+      position: {
+        startLineBegin: start.lineBegin,
+        startLineEnd: start.lineEnd,
+        endLineBegin: end.lineBegin,
+        endLineEnd: end.lineEnd,
+      },
+    };
+  }
+  return {
+    kind: "malformed",
+    reason:
+      `it has ${starts.length} \`${CODEX_REVIEW_SECTION_START}\` line(s) and ${ends.length} ` +
+      `\`${CODEX_REVIEW_SECTION_END}\` line(s), where one of each, in that order, is expected`,
+  };
+};
+
+const findSection = (content: string): SectionPosition | undefined => {
+  const scan = scanSection(content);
+  return scan.kind === "found" ? scan.position : undefined;
+};
+
+/**
+ * Why `content` cannot be read or written as holding one section — a marker
+ * line without its partner, more than one section, or the two markers in the
+ * wrong order — or `undefined` when it holds exactly one section or none.
+ * Every writer leaves such a file as it is; the callers that have a logger
+ * report this reason so the user can fix the file by hand.
+ */
+export const describeMalformedCodexReviewSection = (content: string): string | undefined => {
+  const scan = scanSection(content);
+  return scan.kind === "malformed" ? scan.reason : undefined;
+};
 
 /**
  * Whether `text` has a line that is one of the section's marker lines. A check
- * body carrying one would end the section early on the next read, so such a
- * body cannot be written into it.
+ * or a root rule carrying one would be mistaken for the section's boundary on
+ * the next read, so neither writer writes such a text into `AGENTS.md`.
  */
 export const containsCodexReviewSectionMarker = (text: string): boolean =>
   text
     .split("\n")
     .some((line) => [CODEX_REVIEW_SECTION_START, CODEX_REVIEW_SECTION_END].includes(line.trim()));
 
+/** `text` with the line breaks `like` uses: CRLF if it has any, LF otherwise. */
+const withLineEndingsOf = ({ text, like }: { text: string; like: string }): string => {
+  const lf = text.replaceAll("\r\n", "\n");
+  return like.includes("\r\n") ? lf.replaceAll("\n", "\r\n") : lf;
+};
+
 /**
  * The whole section — marker lines, heading and the rendered checks — ready to
- * be written. `body` is the rendered checks (one `###` group per check).
+ * be written. `body` is the rendered checks (one `###` group per check). A code
+ * block the body leaves open is closed, so the end marker stays outside it.
  */
 export const renderCodexReviewSection = (body: string): string => {
-  const trimmed = body.trim();
+  const trimmed = closeOpenCodeFence(body.trim());
   const lines = [CODEX_REVIEW_SECTION_START, CODEX_REVIEW_SECTION_HEADING];
   if (trimmed.length > 0) {
     lines.push("", trimmed);
@@ -63,7 +154,8 @@ export const renderCodexReviewSection = (body: string): string => {
 
 /**
  * The section as it stands in `content` (marker lines included, ending in a
- * line break), or `undefined` when `content` has none.
+ * line break), or `undefined` when `content` has none or its markers are
+ * malformed.
  */
 export const extractCodexReviewSection = (content: string): string | undefined => {
   const section = findSection(content);
@@ -71,20 +163,23 @@ export const extractCodexReviewSection = (content: string): string | undefined =
     return undefined;
   }
   const block = content.slice(section.startLineBegin, section.endLineEnd);
-  return block.endsWith("\n") ? block : `${block}\n`;
+  return block.endsWith("\n") ? block : `${block}${content.includes("\r\n") ? "\r\n" : "\n"}`;
 };
 
 /**
  * The text between the marker lines with the `## Code Review Rules` heading
- * taken off, or `undefined` when `content` has no section. What `import`
- * splits back into checks.
+ * taken off, or `undefined` when `content` has no section (or malformed
+ * markers). What `import` splits back into checks.
  */
 export const extractCodexReviewSectionBody = (content: string): string | undefined => {
   const section = findSection(content);
   if (section === undefined) {
     return undefined;
   }
-  const inner = content.slice(section.startLineEnd, section.endLineBegin).trim();
+  const inner = content
+    .slice(section.startLineEnd, section.endLineBegin)
+    .replaceAll("\r\n", "\n")
+    .trim();
   const [firstLine, ...rest] = inner.split("\n");
   if (firstLine?.trim() === CODEX_REVIEW_SECTION_HEADING) {
     return rest.join("\n").trim();
@@ -97,19 +192,21 @@ export const extractCodexReviewSectionBody = (content: string): string | undefin
  * not leave a run of blank lines behind.
  */
 const joinAround = ({ before, after }: { before: string; after: string }): string => {
+  const eol = before.includes("\r\n") || after.includes("\r\n") ? "\r\n" : "\n";
   const head = before.replace(/\s+$/, "");
-  const tail = after.replace(/^\s*\n/, "");
+  const tail = after.replace(/^(?:[ \t]*\r?\n)+/, "");
   if (head.length === 0) {
     return tail;
   }
   if (tail.trim().length === 0) {
-    return `${head}\n`;
+    return `${head}${eol}`;
   }
-  return `${head}\n\n${tail}`;
+  return `${head}${eol}${eol}${tail}`;
 };
 
 /**
- * `content` with its section taken out, or `undefined` when it has none.
+ * `content` with its section taken out, or `undefined` when it has none or its
+ * markers are malformed (nothing is rulesync's to take out then).
  */
 export const removeCodexReviewSection = (content: string): string | undefined => {
   const section = findSection(content);
@@ -123,8 +220,10 @@ export const removeCodexReviewSection = (content: string): string | undefined =>
 };
 
 /**
- * `content` followed by `section`, one blank line apart. Where the `rules`
- * writer puts back the section it found in the file it rewrites.
+ * `content` followed by `section`, one blank line apart, in `content`'s line
+ * endings. Where the `rules` writer puts back the section it found in the file
+ * it rewrites. A code block `content` leaves open is closed first, or Codex
+ * would read the section as part of the code.
  */
 export const appendCodexReviewSection = ({
   content,
@@ -133,14 +232,19 @@ export const appendCodexReviewSection = ({
   content: string;
   section: string;
 }): string => {
-  const head = content.replace(/\s+$/, "");
-  return head.length === 0 ? section : `${head}\n\n${section}`;
+  const head = closeOpenCodeFence(content.replace(/\s+$/, ""));
+  if (head.length === 0) {
+    return section;
+  }
+  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  return `${head}${eol}${eol}${withLineEndingsOf({ text: section, like: content })}`;
 };
 
 /**
  * Put `section` into `existingContent`: in place of an earlier copy, so the
- * rest of the file stays exactly as it is, or at the end when there is none.
- * A missing or blank file becomes the section alone.
+ * rest of the file stays as it is, or at the end when there is none. A missing
+ * or blank file becomes the section alone. A file with malformed markers is
+ * returned unchanged (see {@link describeMalformedCodexReviewSection}).
  */
 export const spliceCodexReviewSection = ({
   existingContent,
@@ -152,9 +256,22 @@ export const spliceCodexReviewSection = ({
   if (existingContent === null || existingContent.trim().length === 0) {
     return section;
   }
-  const current = findSection(existingContent);
-  if (current === undefined) {
+  const scan = scanSection(existingContent);
+  if (scan.kind === "malformed") {
+    return existingContent;
+  }
+  if (scan.kind === "none") {
     return appendCodexReviewSection({ content: existingContent, section });
+  }
+  const current = scan.position;
+  const sectionInLineEndings = withLineEndingsOf({ text: section, like: existingContent });
+  let before = existingContent.slice(0, current.startLineBegin);
+  // The section has to start outside any code block the text above leaves
+  // open, or Codex would read it as code.
+  const closedBefore = closeOpenCodeFence(before.replace(/\s+$/, ""));
+  if (closedBefore !== before.replace(/\s+$/, "")) {
+    const eol = existingContent.includes("\r\n") ? "\r\n" : "\n";
+    before = `${closedBefore}${eol}${eol}`;
   }
   let after = existingContent.slice(current.endLineEnd);
   // An end marker on the last line without a line break: the section brings
@@ -162,5 +279,5 @@ export const spliceCodexReviewSection = ({
   if (current.endLineEnd === existingContent.length && !existingContent.endsWith("\n")) {
     after = "";
   }
-  return existingContent.slice(0, current.startLineBegin) + section + after;
+  return before + sectionInLineEndings + after;
 };
