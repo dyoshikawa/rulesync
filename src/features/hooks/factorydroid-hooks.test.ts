@@ -493,6 +493,8 @@ describe("FactorydroidHooks", () => {
               { matcher: "^Bash$", command: "bash.sh" },
               { matcher: "^(Write|WebFetch|Agent|Read)$", command: "tools.sh" },
               { matcher: "mcp__my_server__create_.*", command: "underscored.sh" },
+              { matcher: "\\bmcp__github__.*", command: "escape.sh" },
+              { matcher: "(?:^|\\b)mcp__gitlab__.*", command: "group.sh" },
               { matcher: "Bash", command: "exact.sh" },
               { matcher: "Write|mcp__github__create_issue", command: "list.sh" },
               { matcher: "*", command: "all.sh" },
@@ -521,6 +523,8 @@ describe("FactorydroidHooks", () => {
         ["^Execute$", "bash.sh"],
         ["^(Create|FetchUrl|Task|Read)$", "tools.sh"],
         ["my_server___create_.*", "underscored.sh"],
+        ["\\bgithub___.*", "escape.sh"],
+        ["(?:^|\\b)gitlab___.*", "group.sh"],
         ["Bash", "exact.sh"],
         ["Write|mcp__github__create_issue", "list.sh"],
         ["*", "all.sh"],
@@ -542,6 +546,7 @@ describe("FactorydroidHooks", () => {
             preToolUse: [
               { matcher: "Bash|mcp__memory", command: "bare.sh" },
               { matcher: "mcp__.*", command: "any.sh" },
+              { matcher: "mcp__(github|gitlab)__.*", command: "group.sh" },
             ],
           },
         }),
@@ -559,12 +564,18 @@ describe("FactorydroidHooks", () => {
       expect(parsed.PreToolUse.map((entry: { matcher: string }) => entry.matcher)).toEqual([
         "Bash|mcp__memory",
         "mcp__.*",
+        "mcp__(github|gitlab)__.*",
       ]);
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("names an MCP server with no tool part, which matches nothing"),
       );
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("it will never match an MCP tool"),
+        expect.stringContaining('"mcp__.*" has a `mcp__` part whose server name is not a literal'),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          '"mcp__(github|gitlab)__.*" has a `mcp__` part whose server name is not a literal',
+        ),
       );
     });
 
@@ -919,7 +930,8 @@ describe("FactorydroidHooks", () => {
 
       const json = factorydroidHooks.toRulesyncHooks().getJson();
       expect(json.hooks.sessionStart?.[0]?.command).toBe("start.sh");
-      expect(json.hooks.preToolUse?.[0]?.matcher).toBe("Execute");
+      // Droid's `Execute` comes back as the canonical alias `Bash` (issue #4202).
+      expect(json.hooks.preToolUse?.[0]?.matcher).toBe("Bash");
     });
 
     it("should still import the hooks-wrapped settings.json shape", () => {
@@ -1201,9 +1213,15 @@ describe("FactorydroidHooks", () => {
               matcher: "^(Create|FetchUrl|Task|Read)$",
               hooks: [{ type: "command", command: "tools.sh" }],
             },
-            { matcher: "Execute|Create", hooks: [{ type: "command", command: "list.sh" }] },
+            { matcher: "\\bgithub___.*", hooks: [{ type: "command", command: "escape.sh" }] },
+            {
+              matcher: "Execute, Create|github___create_issue|Read",
+              hooks: [{ type: "command", command: "list.sh" }],
+            },
             { matcher: "*", hooks: [{ type: "command", command: "all.sh" }] },
           ],
+          // Not a tool event, so nothing in it names a tool.
+          SessionStart: [{ matcher: "^Execute$", hooks: [{ type: "command", command: "s.sh" }] }],
         }),
         validate: false,
       });
@@ -1213,10 +1231,13 @@ describe("FactorydroidHooks", () => {
         ["mcp__github__.*", "mcp.sh"],
         ["^Bash$", "bash.sh"],
         ["^(Write|WebFetch|Agent|Read)$", "tools.sh"],
-        // Droid reads an exact-name list as is, so it is kept as written.
-        ["Execute|Create", "list.sh"],
+        ["\\bmcp__github__.*", "escape.sh"],
+        // Droid accepts the canonical aliases in an exact-name list, so the
+        // canonical spelling works on Droid and on every other target.
+        ["Bash, Write|mcp__github__create_issue|Read", "list.sh"],
         ["*", "all.sh"],
       ]);
+      expect(json.hooks.sessionStart?.[0]?.matcher).toBe("^Execute$");
     });
 
     it("should handle empty hooks object", () => {
