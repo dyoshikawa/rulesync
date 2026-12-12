@@ -109,33 +109,15 @@ function dropPromptHooksOnCommandOnlyTrigger(
 }
 
 /**
- * Triggers Kiro documents as taking no matcher that rulesync maps from a
- * canonical event other tools filter with one (Claude Code's `PreCompact`
- * matches `manual` / `auto`). Kiro's docs do not say whether it ignores a
- * matcher on these triggers or never fires the hook, so the matcher is dropped.
+ * Compaction triggers whose `matcher` only Kiro CLI documents. From CLI 3.9.0
+ * it is a regex on the compaction reason (`manual`, `auto`, `overflow` or
+ * `model_handoff`; Claude Code's `manual` / `auto` values carry over), and
+ * earlier CLI versions ignore it. The IDE docs give no matcher semantics for
+ * these triggers, so the matcher is kept in the shared file and the `kiro-ide`
+ * target warns about it.
  * @see https://kiro.dev/docs/hooks/types/
  */
-const KIRO_TRIGGERS_WITHOUT_MATCHER: ReadonlySet<string> = new Set(["PreCompact", "PostCompact"]);
-
-/**
- * Drop the `matcher` of definitions on a {@link KIRO_TRIGGERS_WITHOUT_MATCHER}
- * trigger with a warning.
- */
-function dropMatchersOnTriggerWithoutMatcher(
-  trigger: string,
-  definitions: HooksConfig["hooks"][string],
-  logger?: Logger,
-): HooksConfig["hooks"][string] {
-  if (!KIRO_TRIGGERS_WITHOUT_MATCHER.has(trigger)) return definitions;
-  return definitions.map((def) => {
-    if (def.matcher === undefined || def.matcher === null || def.matcher === "") return def;
-    logger?.warn(
-      `Dropped the matcher ${JSON.stringify(def.matcher)} of a hook on Kiro's "${trigger}" trigger: Kiro's "${trigger}" takes no matcher.`,
-    );
-    const { matcher: _matcher, ...rest } = def;
-    return rest;
-  });
-}
+const KIRO_CLI_MATCHER_ONLY_TRIGGERS: ReadonlySet<string> = new Set(["PreCompact", "PostCompact"]);
 
 /**
  * Build the Kiro IDE hook entries for a single canonical event's definitions.
@@ -236,11 +218,7 @@ function canonicalToKiroIdeHooks(config: HooksConfig, logger?: Logger): KiroIdeH
     entries.push(
       ...buildKiroIdeEntriesForEvent(
         trigger,
-        dropMatchersOnTriggerWithoutMatcher(
-          trigger,
-          dropPromptHooksOnCommandOnlyTrigger(trigger, definitions, logger),
-          logger,
-        ),
+        dropPromptHooksOnCommandOnlyTrigger(trigger, definitions, logger),
       ),
     );
   }
@@ -363,8 +341,10 @@ export class KiroIdeHooks extends ToolHooks {
   }
 
   /**
-   * Whether generating this target warns about {@link KIRO_CLI_ONLY_TRIGGERS}.
-   * The `kiro-cli` subclass turns it off, since the CLI runs them.
+   * Whether generating this target warns about what only Kiro CLI documents:
+   * the {@link KIRO_CLI_ONLY_TRIGGERS} and a matcher on a
+   * {@link KIRO_CLI_MATCHER_ONLY_TRIGGERS} trigger. The `kiro-cli` subclass
+   * turns it off, since the CLI runs both.
    */
   protected static warnsAboutCliOnlyTriggers(): boolean {
     return true;
@@ -411,6 +391,26 @@ export class KiroIdeHooks extends ToolHooks {
           `Kiro IDE does not run the CLI-only ${cliOnlyTriggers.map((trigger) => `"${trigger}"`).join(", ")} ` +
             `trigger(s). They are still written to ${join(paths.relativeDirPath, paths.relativeFilePath)}, ` +
             "which the kiro-cli target shares, and only Kiro CLI V3 runs them.",
+        );
+      }
+      const cliMatcherTriggers = [
+        ...new Set(
+          hooks
+            .filter(
+              (entry) =>
+                entry.trigger !== undefined &&
+                KIRO_CLI_MATCHER_ONLY_TRIGGERS.has(entry.trigger) &&
+                entry.matcher !== undefined,
+            )
+            .map((entry) => entry.trigger),
+        ),
+      ];
+      if (cliMatcherTriggers.length > 0) {
+        logger?.warn(
+          `Kiro IDE's docs do not say whether it filters ${cliMatcherTriggers.map((trigger) => `"${trigger}"`).join(", ")} ` +
+            `hooks by \`matcher\`. The matcher is still written to ${join(paths.relativeDirPath, paths.relativeFilePath)}, ` +
+            "which the kiro-cli target shares; Kiro CLI 3.9.0+ matches it against the compaction reason " +
+            "(manual, auto, overflow or model_handoff).",
         );
       }
     }
