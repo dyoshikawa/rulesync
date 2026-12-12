@@ -664,6 +664,164 @@ describe("QwencodeHooks", () => {
       expect(parsed.disableAllHooks).toBe(true);
       expect(parsed.hooks.PreToolUse[0].sequential).toBe(true);
     });
+
+    it.each([
+      { scope: "project", global: false },
+      { scope: "global", global: true },
+    ])(
+      "should write failClosed as onFailure and pass if through, and read both back ($scope)",
+      async ({ global }) => {
+        const hooks = {
+          preToolUse: [
+            {
+              type: "command",
+              matcher: "run_shell_command",
+              command: "node ./guard.js",
+              failClosed: true,
+            },
+            {
+              type: "command",
+              matcher: "run_shell_command",
+              command: "node ./rm-guard.js",
+              if: "Bash(rm *)",
+            },
+            {
+              type: "http",
+              matcher: "run_shell_command",
+              url: "https://example.com/hook",
+              failClosed: true,
+              if: "Bash(git push *)",
+            },
+            {
+              type: "prompt",
+              matcher: "run_shell_command",
+              prompt: "Check $ARGUMENTS",
+              if: "Bash(curl *)",
+            },
+          ],
+        };
+        const rulesyncHooks = new RulesyncHooks(
+          createMockAiFileParams({ fileContent: JSON.stringify({ hooks }) }),
+        );
+
+        const qwencodeHooks = await QwencodeHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks,
+          validate: true,
+          global,
+        });
+
+        const parsed = JSON.parse(qwencodeHooks.getFileContent());
+        expect(parsed.hooks.PreToolUse[0].hooks).toEqual([
+          { type: "command", command: "node ./guard.js", onFailure: "block" },
+          { type: "command", command: "node ./rm-guard.js", if: "Bash(rm *)" },
+          {
+            type: "http",
+            url: "https://example.com/hook",
+            if: "Bash(git push *)",
+            onFailure: "block",
+          },
+          { type: "prompt", prompt: "Check $ARGUMENTS", if: "Bash(curl *)" },
+        ]);
+
+        const roundTripped = qwencodeHooks.toRulesyncHooks().getJson();
+        expect(roundTripped.hooks.preToolUse).toEqual(hooks.preToolUse);
+      },
+    );
+
+    it("should omit failClosed: false and drop failClosed where Qwen Code ignores onFailure", async () => {
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              preToolUse: [
+                { command: "echo open", failClosed: false },
+                { command: "echo background", async: true, failClosed: true },
+                { type: "prompt", prompt: "Check", failClosed: true },
+              ],
+              stop: [{ command: "echo stop", failClosed: true }],
+            },
+          }),
+        }),
+      );
+      const logger = createMockLogger();
+
+      const qwencodeHooks = await QwencodeHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      const parsed = JSON.parse(qwencodeHooks.getFileContent());
+      const preToolUse = parsed.hooks.PreToolUse[0].hooks;
+      expect(preToolUse.map((hook: Record<string, unknown>) => hook.onFailure)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      expect(parsed.hooks.Stop[0].hooks[0].onFailure).toBeUndefined();
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages.filter((m) => m.includes('Dropping "failClosed"'))).toHaveLength(3);
+      expect(messages.some((m) => m.includes('sets "async"'))).toBe(true);
+      expect(messages.some((m) => m.includes('"prompt" hook'))).toBe(true);
+      expect(messages.some((m) => m.includes('on "stop"'))).toBe(true);
+    });
+
+    it("should keep an if condition on an event without a tool, with a warning", async () => {
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: { stop: [{ command: "echo stop", if: "Bash(rm *)" }] },
+          }),
+        }),
+      );
+      const logger = createMockLogger();
+
+      const qwencodeHooks = await QwencodeHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      const parsed = JSON.parse(qwencodeHooks.getFileContent());
+      expect(parsed.hooks.Stop[0].hooks[0]).toEqual({
+        type: "command",
+        command: "echo stop",
+        if: "Bash(rm *)",
+      });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("never run it"));
+    });
+
+    it("should skip a function hook carrying an if condition instead of emitting it unconditionally", async () => {
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              preToolUse: [
+                { type: "function", command: "fn", if: "Bash(rm *)" },
+                { command: "echo kept" },
+              ],
+            },
+          }),
+        }),
+      );
+      const logger = createMockLogger();
+
+      const qwencodeHooks = await QwencodeHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      const parsed = JSON.parse(qwencodeHooks.getFileContent());
+      expect(parsed.hooks.PreToolUse[0].hooks).toEqual([{ type: "command", command: "echo kept" }]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Skipped a Qwen Code "function" hook'),
+      );
+    });
   });
 
   describe("fromRulesyncHooks - preserveUnowned", () => {
@@ -1331,6 +1489,65 @@ describe("QwencodeHooks", () => {
       const parsed = qwencodeHooks.toRulesyncHooks().getJson();
       expect(parsed.qwencode?.disableAllHooks).toBe(true);
       expect(parsed.hooks.preToolUse?.[0]?.sequential).toBe(true);
+    });
+
+    it("should import onFailure keywords and drop an undocumented one", () => {
+      const logger = createMockLogger();
+      const qwencodeHooks = new QwencodeHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              PreToolUse: [
+                {
+                  hooks: [
+                    { type: "command", command: "echo block", onFailure: "block" },
+                    { type: "command", command: "echo continue", onFailure: "continue" },
+                    { type: "command", command: "echo typo", onFailure: "deny" },
+                  ],
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const parsed = qwencodeHooks.toRulesyncHooks({ logger }).getJson();
+      expect(parsed.hooks.preToolUse).toEqual([
+        { type: "command", command: "echo block", failClosed: true },
+        { type: "command", command: "echo continue", failClosed: false },
+        { type: "command", command: "echo typo" },
+      ]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"deny"'));
+    });
+
+    it("should skip a hook whose if is unusable and treat an empty if as no condition", () => {
+      const logger = createMockLogger();
+      const qwencodeHooks = new QwencodeHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              PreToolUse: [
+                {
+                  hooks: [
+                    { type: "command", command: "echo not-string", if: 1 },
+                    { type: "command", command: "echo newline", if: "Bash(rm *)\nBash(ls)" },
+                    { type: "command", command: "echo empty", if: "" },
+                    { type: "command", command: "echo kept", if: "Bash(rm *)" },
+                  ],
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const parsed = qwencodeHooks.toRulesyncHooks({ logger }).getJson();
+      expect(parsed.hooks.preToolUse).toEqual([
+        { type: "command", command: "echo empty" },
+        { type: "command", command: "echo kept", if: "Bash(rm *)" },
+      ]);
+      expect(logger.warn).toHaveBeenCalledTimes(2);
     });
 
     it("should ignore invalid entries", () => {

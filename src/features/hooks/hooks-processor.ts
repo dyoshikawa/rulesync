@@ -1556,6 +1556,10 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // all of them faithfully (including per-type fields like `url`).
       supportedHookTypes: ["command", "prompt", "http", "function"],
       supportsMatcher: true,
+      // Qwen Code v0.29.9+ reads the per-hook `if` permission rule on
+      // command, http and prompt hooks; the adapter skips a `function` hook
+      // carrying one.
+      supportsPerHookIf: true,
     },
   ],
   [
