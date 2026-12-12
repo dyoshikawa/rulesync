@@ -15,6 +15,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | CodeBuddy Code            | codebuddy          | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | Codewhale                 | codewhale          | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | Codex CLI                 | codexcli           | ✅ 🌏 |        | ✅ 🌏 🔧 |        |    🌏    |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Codex CLI plugin          | codexcli-plugin    |       |        |    ✅    |        |          |           |   ✅   |  ✅   |             |        |           |
 | Command Code              | commandcode        | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | Command Code plugin       | commandcode-plugin |       |        |    ✅    |        |          |           |   ✅   |       |             |        |           |
 | GitHub Copilot            | copilot            | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |           |

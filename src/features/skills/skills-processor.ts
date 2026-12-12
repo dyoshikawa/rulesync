@@ -61,6 +61,7 @@ import { ClaudecodeSkill } from "./claudecode-skill.js";
 import { ClineSkill } from "./cline-skill.js";
 import { CodebuddySkill } from "./codebuddy-skill.js";
 import { CodewhaleSkill } from "./codewhale-skill.js";
+import { CodexcliPluginSkill } from "./codexcli-plugin-skill.js";
 import { CodexCliSkill } from "./codexcli-skill.js";
 import { CommandcodePluginSkill } from "./commandcode-plugin-skill.js";
 import { CommandcodeSkill } from "./commandcode-skill.js";
@@ -477,6 +478,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     {
       class: CodexCliSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "codexcli-plugin",
+    {
+      // `<plugin>/skills/<name>/SKILL.md`, the root `skills/` directory Codex
+      // discovers in an Agent Plugins 1.0 bundle.
+      // https://developers.openai.com/plugins/build/plugins
+      class: CodexcliPluginSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: false },
     },
   ],
   [

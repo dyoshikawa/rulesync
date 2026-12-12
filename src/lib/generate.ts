@@ -21,6 +21,7 @@ import { PermissionsProcessor } from "../features/permissions/permissions-proces
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCodexcliPluginManifests } from "../features/shared/codexcli-plugin-manifest.js";
 import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
 import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import {
@@ -1147,10 +1148,19 @@ async function generateInWriteLandingScope(params: {
     dryRun: config.isPreviewMode(),
     logger,
   });
+  const codexcliPluginManifestResult = await ensureCodexcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("codexcli-plugin")
+        ? config.getOutputRoots("codexcli-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
   const pluginManifestResult = mergePluginManifestResults([
     antigravityPluginManifestResult,
     copilotcliPluginManifestResult,
     commandcodePluginManifestResult,
+    codexcliPluginManifestResult,
   ]);
 
   if (!skillsResult) {

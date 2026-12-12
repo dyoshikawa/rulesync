@@ -12,6 +12,7 @@ import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCodexcliPluginManifests } from "../features/shared/codexcli-plugin-manifest.js";
 import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
 import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
@@ -77,6 +78,11 @@ vi.mock("../features/shared/antigravity-plugin-manifest.js", () => ({
 }));
 vi.mock("../features/shared/commandcode-plugin-manifest.js", () => ({
   ensureCommandcodePluginManifests: vi
+    .fn()
+    .mockResolvedValue({ count: 0, paths: [], hasDiff: false, sourceLoadFailed: false }),
+}));
+vi.mock("../features/shared/codexcli-plugin-manifest.js", () => ({
+  ensureCodexcliPluginManifests: vi
     .fn()
     .mockResolvedValue({ count: 0, paths: [], hasDiff: false, sourceLoadFailed: false }),
 }));
@@ -1821,6 +1827,45 @@ describe("generate", () => {
       await generate({ logger, config: mockConfig as never });
 
       expect(ensureCommandcodePluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ outputRoots: [] }),
+      );
+    });
+  });
+
+  describe("Codex CLI plugin manifest", () => {
+    it("ensures a manifest in every codexcli-plugin output root in project mode", async () => {
+      mockConfig.getTargets.mockReturnValue(["codexcli-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/plugins/a", "/plugins/b"]);
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      vi.mocked(ensureCodexcliPluginManifests).mockResolvedValueOnce({
+        count: 1,
+        paths: ["plugin.json"],
+        hasDiff: true,
+        sourceLoadFailed: false,
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCodexcliPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ outputRoots: ["/plugins/a", "/plugins/b"] }),
+      );
+      expect(ensureCommandcodePluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ outputRoots: [] }),
+      );
+      expect(result.pluginManifestCount).toBe(1);
+      expect(result.pluginManifestPaths).toEqual(["plugin.json"]);
+      expect(result.hasDiff).toBe(true);
+    });
+
+    it("ensures no manifest in global mode", async () => {
+      mockConfig.getGlobal.mockReturnValue(true);
+      mockConfig.getTargets.mockReturnValue(["codexcli-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/home/user"]);
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCodexcliPluginManifests).toHaveBeenCalledWith(
         expect.objectContaining({ outputRoots: [] }),
       );
     });

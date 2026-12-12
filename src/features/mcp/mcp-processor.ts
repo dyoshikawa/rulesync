@@ -27,6 +27,7 @@ import { CodebuddyMcp } from "./codebuddy-mcp.js";
 import { CodebuffMcp } from "./codebuff-mcp.js";
 import { CodewhaleMcp } from "./codewhale-mcp.js";
 import { CodexcliMcp } from "./codexcli-mcp.js";
+import { CodexcliPluginMcp } from "./codexcli-plugin-mcp.js";
 import { CommandcodeMcp } from "./commandcode-mcp.js";
 import { CommandcodePluginMcp } from "./commandcode-plugin-mcp.js";
 import { ContinueMcp } from "./continue-mcp.js";
@@ -403,6 +404,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         supportsGlobal: true,
         supportsEnabledTools: true,
         supportsDisabledTools: true,
+      },
+    },
+  ],
+  [
+    "codexcli-plugin",
+    {
+      // A Codex Agent Plugins bundle declares its servers in `mcp.json` at the
+      // plugin root, which has no tool filters (those live in the user's
+      // `config.toml` under `plugins.<plugin>.mcp_servers.<server>`).
+      // https://developers.openai.com/plugins/build/plugins
+      class: CodexcliPluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
       },
     },
   ],

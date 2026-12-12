@@ -67,6 +67,18 @@ export type AgentPluginsManifestDialect = {
   tool: string;
   supportedVersions: ReadonlySet<string>;
   missingSchemaConsequence: string;
+  /**
+   * Extra top-level fields for a manifest Rulesync creates at `outputRoot`,
+   * written after `$schema` and `name`.
+   */
+  buildExtraFields?: (params: { outputRoot: string }) => Promise<Record<string, unknown>>;
+  /** Warn about what an existing manifest lacks for the client. */
+  checkExistingManifest?: (params: {
+    outputRoot: string;
+    manifestPath: string;
+    manifest: Record<string, unknown>;
+    logger: Logger;
+  }) => Promise<void>;
 };
 
 /**
@@ -96,7 +108,8 @@ export async function resolveAgentPluginsMcpSchemaUrl({
 /**
  * Create the root `plugin.json` that makes each output root an Agent Plugins
  * plugin. Only `$schema` (the published 1.0.0) and the required `name` are
- * written, the name derived from the plugin directory's name; the other
+ * written, the name derived from the plugin directory's name, plus whatever
+ * the dialect's `buildExtraFields` adds for the client; the other
  * manifest fields (`description`, `version`, `author`, ...) have no Rulesync
  * source. An existing manifest is never rewritten, since it may carry
  * hand-authored fields: Rulesync only warns when it is unreadable, lacks an
@@ -114,7 +127,13 @@ export async function ensureAgentPluginsManifests({
   logger: Logger;
   dialect: AgentPluginsManifestDialect;
 }): Promise<FeatureGenerateResult> {
-  const { tool, supportedVersions, missingSchemaConsequence } = dialect;
+  const {
+    tool,
+    supportedVersions,
+    missingSchemaConsequence,
+    buildExtraFields,
+    checkExistingManifest,
+  } = dialect;
   const paths: string[] = [];
   const noteName = createPluginNameCollisionTracker({ logger, toolName: tool });
 
@@ -154,6 +173,12 @@ export async function ensureAgentPluginsManifests({
       if (typeof existing.name === "string") {
         noteName({ name: existing.name, manifestPath: filePath });
       }
+      await checkExistingManifest?.({
+        outputRoot,
+        manifestPath: filePath,
+        manifest: existing,
+        logger,
+      });
       continue;
     }
     if (await refusesWriteOutsideRoot({ logger, rootPath: outputRoot, targetPath: filePath })) {
@@ -183,7 +208,15 @@ export async function ensureAgentPluginsManifests({
     noteName({ name, manifestPath: filePath });
 
     const content = addTrailingNewline(
-      JSON.stringify({ $schema: AGENT_PLUGINS_PLUGIN_SCHEMA_URL, name }, null, 2),
+      JSON.stringify(
+        {
+          $schema: AGENT_PLUGINS_PLUGIN_SCHEMA_URL,
+          name,
+          ...(await buildExtraFields?.({ outputRoot })),
+        },
+        null,
+        2,
+      ),
     );
     await writePluginManifest({ logger, outputRoot, filePath, content, dryRun });
     paths.push(AGENT_PLUGINS_MANIFEST_FILE_NAME);

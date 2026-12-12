@@ -684,6 +684,98 @@ Run the linter.
     });
   });
 
+  it("generates and imports a Codex plugin from an explicit plugin root", async () => {
+    const testDir = getTestDir();
+    const pluginRoot = join(testDir, "packages", "review-plugin");
+    const rulesyncSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "lint");
+    const rulesyncMcpPath = join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH);
+    const rulesyncHooksPath = join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH);
+
+    await writeFileContent(
+      join(rulesyncSkillDir, "SKILL.md"),
+      `---
+name: lint
+description: Lint the code
+targets: ["codexcli-plugin"]
+---
+Run the linter.
+`,
+    );
+    await writeFileContent(
+      rulesyncMcpPath,
+      JSON.stringify({
+        mcpServers: {
+          docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+          bundled: { command: "${PLUGIN_ROOT}/bin/server" },
+          events: { type: "sse", url: "https://example.com/sse" },
+        },
+      }),
+    );
+    await writeFileContent(
+      rulesyncHooksPath,
+      JSON.stringify({
+        version: 1,
+        hooks: { sessionStart: [{ command: "python3 ${PLUGIN_ROOT}/hooks/start.py" }] },
+      }),
+    );
+
+    // The plugin root must exist, and has no manifest yet.
+    await ensureDir(pluginRoot);
+    await runGenerate({
+      target: "codexcli-plugin",
+      features: "skills,mcp,hooks",
+      outputRoots: pluginRoot,
+    });
+
+    // No manifest existed, so an Agent Plugins one is created from the
+    // directory name, declaring the hooks file Codex would not read otherwise.
+    expect(JSON.parse(await readFileContent(join(pluginRoot, "plugin.json")))).toEqual({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      name: "review-plugin",
+      extensions: { "com.openai": { hooks: "./hooks/hooks.json" } },
+    });
+    expect(await readFileContent(join(pluginRoot, "skills", "lint", "SKILL.md"))).toContain(
+      "Run the linter.",
+    );
+    // A bundled command becomes a `./` path; Codex refuses SSE, so it is skipped.
+    expect(JSON.parse(await readFileContent(join(pluginRoot, "mcp.json")))).toEqual({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+      mcpServers: {
+        docs: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+        bundled: { type: "stdio", command: "./bin/server" },
+      },
+    });
+    expect(JSON.parse(await readFileContent(join(pluginRoot, "hooks", "hooks.json")))).toEqual({
+      hooks: {
+        SessionStart: [
+          { hooks: [{ type: "command", command: "python3 ${PLUGIN_ROOT}/hooks/start.py" }] },
+        ],
+      },
+    });
+    expect(await fileExists(join(testDir, ".agents", "skills", "lint", "SKILL.md"))).toBe(false);
+    expect(await fileExists(join(testDir, ".codex", "config.toml"))).toBe(false);
+    expect(await fileExists(join(testDir, ".codex", "hooks.json"))).toBe(false);
+
+    await removeDirectory(rulesyncSkillDir);
+    await removeFile(rulesyncMcpPath);
+    await removeFile(rulesyncHooksPath);
+
+    await runImport({
+      target: "codexcli-plugin",
+      features: "skills,mcp,hooks",
+      outputRoot: pluginRoot,
+    });
+
+    expect(await readFileContent(join(rulesyncSkillDir, "SKILL.md"))).toContain("Run the linter.");
+    expect(JSON.parse(await readFileContent(rulesyncMcpPath)).mcpServers).toEqual({
+      docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+      bundled: { command: "./bin/server" },
+    });
+    expect(JSON.parse(await readFileContent(rulesyncHooksPath)).hooks.sessionStart).toEqual([
+      expect.objectContaining({ command: "python3 ${PLUGIN_ROOT}/hooks/start.py" }),
+    ]);
+  });
+
   it("generates and imports a GitLab Duo CLI plugin from an explicit plugin root", async () => {
     const testDir = getTestDir();
     const pluginRoot = join(testDir, "packages", "review-plugin");
