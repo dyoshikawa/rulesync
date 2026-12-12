@@ -94,7 +94,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Claude Code plugin        |       |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |    ✅     |
 | CodeBuddy Code            |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Codewhale                 |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
-| Codex CLI                 |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
+| Codex CLI                 |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | Codex CLI plugin          |       |        | ✅  |        |          |           |   ✅   |  ✅   |             |        |           |
 | Command Code              |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Command Code plugin       |       |        | ✅  |        |          |           |   ✅   |       |             |        |           |

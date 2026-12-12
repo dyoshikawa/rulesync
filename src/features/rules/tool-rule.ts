@@ -9,6 +9,13 @@ import { AiFileFromFileParams, AiFileParams, type RemovalOutcome } from "../../t
 import { ToolFile } from "../../types/tool-file.js";
 import { isTargetedByTargets, ToolTarget } from "../../types/tool-targets.js";
 import { toPosixPath } from "../../utils/file.js";
+import {
+  appendCodexReviewSection,
+  CODEX_REVIEW_SECTION_FILE_NAME,
+  describeMalformedCodexReviewSection,
+  extractCodexReviewSection,
+  removeCodexReviewSection,
+} from "../shared/codex-review-section.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import { removeRuleManagedBlock, spliceRuleManagedBlock } from "./rule-managed-block.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -251,7 +258,46 @@ export abstract class ToolRule extends ToolFile {
     return this.preservesUnmanagedContent;
   }
 
+  /**
+   * Whether this file is the project-root `AGENTS.md`, where the `checks`
+   * feature keeps the Codex review section (`codex-review-section.ts`) that
+   * every rewrite and removal of the file has to leave in place.
+   */
+  mayHoldCodexReviewSection(): boolean {
+    return !this.global && this.getRelativePathFromCwd() === CODEX_REVIEW_SECTION_FILE_NAME;
+  }
+
   override composeWrittenContent({
+    existingContent,
+    generatedContent,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string {
+    if (existingContent === null || !this.mayHoldCodexReviewSection()) {
+      return this.composeRuleContent({ existingContent, generatedContent });
+    }
+    // Marker lines that do not form exactly one section: which text belongs
+    // to the checks feature cannot be told, so the file is left as it is (the
+    // rules processor reports it) rather than rewritten over that text.
+    if (describeMalformedCodexReviewSection(existingContent) !== undefined) {
+      return existingContent;
+    }
+    const section = extractCodexReviewSection(existingContent);
+    if (section === undefined) {
+      return this.composeRuleContent({ existingContent, generatedContent });
+    }
+    // The section is the checks feature's: it is taken out before the rule
+    // content is composed and put back at the end, so a rules-only generate
+    // never drops it and a full generate (checks writes first) stays stable.
+    const composed = this.composeRuleContent({
+      existingContent: removeCodexReviewSection(existingContent) ?? existingContent,
+      generatedContent,
+    });
+    return appendCodexReviewSection({ content: composed, section });
+  }
+
+  private composeRuleContent({
     existingContent,
     generatedContent,
   }: {
@@ -265,7 +311,7 @@ export abstract class ToolRule extends ToolFile {
   }
 
   override keepsContentOnRemoval(): boolean {
-    return this.preservesUnmanagedContent;
+    return this.preservesUnmanagedContent || this.mayHoldCodexReviewSection();
   }
 
   /**
@@ -276,6 +322,45 @@ export abstract class ToolRule extends ToolFile {
    * option was on — so it is left in place.
    */
   override composeContentAfterRemoval({
+    existingContent,
+  }: {
+    existingContent: string;
+  }): RemovalOutcome {
+    if (!this.mayHoldCodexReviewSection()) {
+      return this.composeRuleContentAfterRemoval({ existingContent });
+    }
+    // See composeWrittenContent: with malformed markers nothing is touched.
+    if (describeMalformedCodexReviewSection(existingContent) !== undefined) {
+      return { action: "keep" };
+    }
+    const section = extractCodexReviewSection(existingContent);
+    if (section === undefined) {
+      return this.composeRuleContentAfterRemoval({ existingContent });
+    }
+    // Removing the rules takes out what is theirs and leaves the checks
+    // feature's Codex review section behind, alone if nothing else is left.
+    const outcome = this.composeRuleContentAfterRemoval({
+      existingContent: removeCodexReviewSection(existingContent) ?? existingContent,
+    });
+    switch (outcome.action) {
+      case "keep":
+        return outcome;
+      case "delete":
+        return { action: "rewrite", content: section };
+      case "rewrite": {
+        // The removed rules may have opened the file, so the blank lines they
+        // leave at the top go with them.
+        const rest = outcome.content.replace(/^(?:[ \t]*\r?\n)+/, "");
+        return {
+          action: "rewrite",
+          content:
+            rest.trim() === "" ? section : appendCodexReviewSection({ content: rest, section }),
+        };
+      }
+    }
+  }
+
+  private composeRuleContentAfterRemoval({
     existingContent,
   }: {
     existingContent: string;
