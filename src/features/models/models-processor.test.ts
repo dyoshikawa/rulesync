@@ -103,15 +103,16 @@ describe("ModelsProcessor", () => {
     expect(await fileExists(join(testDir, ".rulesync", "models.jsonc"))).toBe(false);
   });
 
-  it("supports both OpenCode generations, Goose, Hermes Agent and Pi globally, and rejects other targets", () => {
+  it("supports both OpenCode generations and Junie in both scopes, Goose, Hermes Agent and Pi globally, and rejects other targets", () => {
     expect(ModelsProcessor.getToolTargets({ global: true })).toEqual([
       "goose",
       "hermesagent",
+      "junie",
       "opencode",
       "opencodev1",
       "pi",
     ]);
-    expect(ModelsProcessor.getToolTargets()).toEqual(["opencode", "opencodev1"]);
+    expect(ModelsProcessor.getToolTargets()).toEqual(["junie", "opencode", "opencodev1"]);
     expect(() => new ModelsProcessor({ toolTarget: "cursor", logger: createMockLogger() })).toThrow(
       /Invalid tool target for ModelsProcessor/,
     );

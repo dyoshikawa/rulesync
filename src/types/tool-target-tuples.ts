@@ -538,6 +538,7 @@ export const checksProcessorToolTargetTuple = [
 export const modelsProcessorToolTargetTuple = [
   "goose",
   "hermesagent",
+  "junie",
   "opencode",
   "opencodev1",
   "pi",

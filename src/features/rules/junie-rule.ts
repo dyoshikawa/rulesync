@@ -68,7 +68,7 @@ export type JunieRuleSettablePaths = {
  * these user-scope guidelines with the project guidelines (both are included
  * and marked clearly).
  *
- * @see https://junie.jetbrains.com/docs/junie-ide-plugin.html
+ * @see https://junie.jetbrains.com/docs/guidelines-and-memory.html
  * @see https://junie.jetbrains.com/docs/guidelines-and-memory.html
  */
 export class JunieRule extends ToolRule {

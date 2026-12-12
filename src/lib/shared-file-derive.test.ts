@@ -222,6 +222,10 @@ describe("shared-file write derivation", () => {
           "permissions",
           "subagents",
         ],
+        ".junie/config.json": [
+          "hooks",
+          "models",
+        ],
         ".kimi-code/config.toml": [
           "hooks",
           "mcp",

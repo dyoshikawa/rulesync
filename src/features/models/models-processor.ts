@@ -12,6 +12,7 @@ import { formatError } from "../../utils/error.js";
 import type { Logger } from "../../utils/logger.js";
 import { GooseModels } from "./goose-models.js";
 import { HermesagentModels } from "./hermesagent-models.js";
+import { JunieModels } from "./junie-models.js";
 import { OpencodeModels } from "./opencode-models.js";
 import { Opencodev1Models } from "./opencodev1-models.js";
 import { PiModels } from "./pi-models.js";
@@ -64,6 +65,10 @@ export const toolModelsFactories = new Map<ModelsProcessorToolTarget, ToolModels
     "hermesagent",
     { class: HermesagentModels, meta: { supportsProject: false, supportsGlobal: true } },
   ],
+  // Junie reads custom model profiles from `.junie/models/` (trusted project)
+  // and `~/.junie/models/`, and its default `model` from the `config.json`
+  // beside each.
+  ["junie", { class: JunieModels, meta: { supportsProject: true, supportsGlobal: true } }],
   // Both OpenCode generations read their provider config at project
   // (`opencode.json(c)`) and global (`~/.config/opencode/opencode.json(c)`) scope.
   ["opencode", { class: OpencodeModels, meta: { supportsProject: true, supportsGlobal: true } }],

@@ -147,7 +147,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Google Antigravity plugin |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
 | JetBrains AI Assistant    |  ✅   |   ✅   | ✅  |        |          |           |   ✅   |       |             |        |           |
 | Gemini in Android Studio  |       |   ✅   |     |        |          |           |   ✅   |       |             |        |           |
-| JetBrains Junie           |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
+| JetBrains Junie           |  ✅   |   ✅   | ✅  |   ✅   |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | AugmentCode               |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | AugmentCode plugin        |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Devin Desktop             |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
