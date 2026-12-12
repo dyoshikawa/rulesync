@@ -94,14 +94,18 @@ const unsupportedCharacterClassReason = (glob: string): string | undefined => {
  * accepts it. Mirrors `validate_deny_glob` in Grok's sandbox crate: Grok fails
  * closed on a glob it cannot interpret identically on macOS and Linux — it
  * refuses to start the sandbox — so such an entry must never be written.
+ * Grok rejects a trailing `/` (an empty segment) only on a glob: an exact
+ * entry may end in a single `/` to name a folder.
  */
 const unsupportedDenyReason = (entry: string): string | undefined => {
-  const segments = entry.split("/");
+  const glob = isGrokbuildGlob(entry);
+  const path = !glob && entry.endsWith("/") ? entry.slice(0, -1) : entry;
+  const segments = path.split("/");
   if (segments.some((segment) => segment === "")) return "empty path segments are not supported";
   if (segments.some((segment) => segment === "." || segment === "..")) {
     return "`.` and `..` path segments are not supported";
   }
-  if (!isGrokbuildGlob(entry)) {
+  if (!glob) {
     return undefined;
   }
   if (/[{}]/.test(entry)) return "brace alternation is not supported";
@@ -127,9 +131,16 @@ const DESCENDANTS_SUFFIX = "/**";
  * - A glob denies only the paths it matches itself (on macOS it becomes a
  *   whole-path regex), not what lies under a matched directory, so a glob is
  *   paired with its `<glob>/**` descendants. A directory-only pattern (trailing
- *   `/`, which Grok rejects as an empty segment) keeps only the descendants.
- *   An exact entry needs neither: Grok denies an existing directory as a
- *   subpath. The pairing trades Linux headroom for macOS coverage: Linux
+ *   `/`, which Grok rejects as an empty segment on a glob) keeps only the
+ *   descendants. An exact entry needs neither: Grok denies an existing
+ *   directory as a subpath.
+ * - A directory-only pattern that becomes an exact entry keeps its trailing
+ *   `/` (`/build/` → `build/`). On Linux, Grok 1.0.109+ leaves a read-only
+ *   placeholder at a denied path that does not exist yet: an empty folder for
+ *   an entry ending in `/`, but an empty file otherwise, which would stop a
+ *   tool from creating that folder later.
+ *
+ * The pairing trades Linux headroom for macOS coverage: Linux
  *   expands each glob to its matches at launch and refuses to start past a
  *   match limit, so a large directory is best denied by an anchored pattern.
  */
@@ -147,19 +158,31 @@ export const toGrokbuildDenyEntries = (
     return { reason: "the pattern names the whole workspace" };
   }
   const base = anchored || body.includes("/") ? body : `**/${body}`;
-  const reason = unsupportedDenyReason(base);
+  const glob = isGrokbuildGlob(base);
+  const entry = directoryOnly && !glob ? `${base}/` : base;
+  const reason = unsupportedDenyReason(entry);
   if (reason !== undefined) {
     return { reason };
   }
-  if (!isGrokbuildGlob(base) || base.endsWith(DESCENDANTS_SUFFIX)) {
-    return { entries: [base] };
+  if (!glob || base.endsWith(DESCENDANTS_SUFFIX)) {
+    return { entries: [entry] };
   }
   const descendants = `${base}${DESCENDANTS_SUFFIX}`;
   return { entries: directoryOnly ? [descendants] : [base, descendants] };
 };
 
-/** Reverse the anchoring applied by {@link toGrokbuildDenyEntries}. */
+/**
+ * Reverse the anchoring applied by {@link toGrokbuildDenyEntries}. A trailing
+ * `/` (an exact folder entry) is kept as a directory-only pattern:
+ * `build/` → `/build/`, `a/b/` → `a/b/`.
+ */
 const stripGrokbuildDenyAnchor = (entry: string): string => {
+  if (entry.endsWith("/")) {
+    const withoutTrailingSlash = entry.replace(/\/+$/, "");
+    return withoutTrailingSlash.length > 0
+      ? `${stripGrokbuildDenyAnchor(withoutTrailingSlash)}/`
+      : entry;
+  }
   if (entry.startsWith("**/")) {
     const rest = entry.slice("**/".length);
     if (rest.length > 0 && !rest.includes("/")) {
