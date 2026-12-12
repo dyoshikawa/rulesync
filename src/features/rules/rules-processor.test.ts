@@ -3035,6 +3035,7 @@ Content that would fail parsing`;
         "crush",
         "deepagents",
         "factorydroid",
+        "fx",
         "jcode",
         "goose",
         "gitlabduo",
@@ -3082,7 +3083,7 @@ Content that would fail parsing`;
       const regularTargets = RulesProcessor.getToolTargets();
 
       // All global targets but the global-only ones should be in regular targets
-      const globalOnlyTargets = ["codebuff"];
+      const globalOnlyTargets = ["codebuff", "fx"];
       for (const target of globalTargets) {
         if (globalOnlyTargets.includes(target)) {
           expect(regularTargets).not.toContain(target);
@@ -3115,6 +3116,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("crush");
       expect(globalTargets).toContain("deepagents");
       expect(globalTargets).toContain("factorydroid");
+      expect(globalTargets).toContain("fx");
       expect(globalTargets).toContain("junie");
       expect(globalTargets).toContain("kilo");
       expect(globalTargets).toContain("kimi-code");
@@ -3150,7 +3152,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("maki");
       expect(globalTargets).toContain("trae");
       expect(globalTargets).toContain("aiderdesk");
-      expect(globalTargets.length).toBe(59);
+      expect(globalTargets.length).toBe(60);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
@@ -6582,6 +6584,7 @@ targets: ["factorydroid"]
         "commandcode",
         "crush",
         "deepagents",
+        "fx",
         "jcode",
         "goose",
         "gitlabduo",

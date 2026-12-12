@@ -3525,6 +3525,7 @@ Content that would fail parsing`;
         "cursor",
         "deepagents",
         "factorydroid",
+        "fx",
         "goose",
         "hermesagent",
         "gitlabduo",

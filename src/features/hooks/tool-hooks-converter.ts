@@ -317,6 +317,13 @@ export type ToolHooksConverterConfig = {
    */
   prefixDotRelativeCommandsOnly?: boolean;
   /**
+   * When true, an exec-form hook (`args` present) keeps its `command` as
+   * written. For a tool that spawns the exec form with no shell and no
+   * variable expansion (fx), where a `${VAR}` placeholder would stay literal
+   * and the hook would fail to start.
+   */
+  leavesExecFormCommandsVerbatim?: boolean;
+  /**
    * When true, prompt/agent hooks emit the canonical `model` field. Only tools
    * that document a per-hook model selector (Claude Code) should opt in —
    * other prompt-capable tools (Factory Droid, Devin) do not document the
@@ -550,6 +557,25 @@ function runsInPosixShell({
 }
 
 /**
+ * Whether generate writes the hook's `command` exactly as authored: always for
+ * a tool that only strips its project directory variable on import, and for
+ * the exec form of a tool that spawns it with no variable expansion.
+ */
+function keepsCommandVerbatim({
+  def,
+  converterConfig,
+}: {
+  def: HooksConfig["hooks"][string][number];
+  converterConfig: ToolHooksConverterConfig;
+}): boolean {
+  if (converterConfig.stripsProjectDirVarOnImportOnly) return true;
+  return (
+    (converterConfig.leavesExecFormCommandsVerbatim ?? false) &&
+    isExecFormHook({ args: def.args, converterConfig })
+  );
+}
+
+/**
  * Apply the optional project directory variable prefix to a command string.
  */
 function applyCommandPrefix({
@@ -559,7 +585,7 @@ function applyCommandPrefix({
   def: HooksConfig["hooks"][string][number];
   converterConfig: ToolHooksConverterConfig;
 }): unknown {
-  if (converterConfig.stripsProjectDirVarOnImportOnly) {
+  if (keepsCommandVerbatim({ def, converterConfig })) {
     return def.command;
   }
   const commandText = def.command;

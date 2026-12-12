@@ -459,6 +459,7 @@ rulesync.local.jsonc
 **/.deepagents/agents/
 **/.devin/agents/
 **/.factory/droids/
+**/.fx/agents/
 **/.goose/agents/
 **/.hermes/rulesync/subagents/
 **/.grok/agents/
@@ -530,6 +531,7 @@ rulesync.local.jsonc
 **/.pi/extensions/rulesync-hooks.ts
 **/.omp/extensions/rulesync-hooks.ts
 **/.factory/hooks.json
+**/.fx/hooks.json
 **/.clinerules/hooks/rulesync-hooks.json
 **/.agents/plugins/rulesync/hooks/hooks.json
 **/.deepagents/hooks.json

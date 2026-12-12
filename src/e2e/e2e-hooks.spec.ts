@@ -76,6 +76,10 @@ const hooksKeyedEventNames: Record<string, { sessionStart: string; stop: string 
   // key of .codebuddy/settings.json in both scopes; dot-relative commands are
   // anchored with $CODEBUDDY_PROJECT_DIR.
   codebuddy: { sessionStart: "SessionStart", stop: "Stop" },
+  // fx reads Claude-style PascalCase events from the `hooks` key of
+  // .fx/hooks.json in both scopes; dot-relative commands are anchored with
+  // `$FX_PROJECT_DIR`, other commands are written verbatim.
+  fx: { sessionStart: "SessionStart", stop: "Stop" },
   // Command Code stores Claude-style PascalCase events under the `hooks` key
   // of .commandcode/settings.json in both scopes; commands are anchored with
   // $COMMANDCODE_PROJECT_DIR only when they start with `./`.
@@ -233,6 +237,7 @@ const hooksGenerateTargets = [
   { target: "cortexcode", outputPath: join(".cortex", "settings.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },
+  { target: "fx", outputPath: join(".fx", "hooks.json") },
   { target: "commandcode", outputPath: join(".commandcode", "settings.json") },
   { target: "continue", outputPath: join(".continue", "settings.json") },
   { target: "lettacode", outputPath: join(".letta", "settings.json") },
@@ -1293,6 +1298,17 @@ describe("E2E: hooks (import)", () => {
       },
     },
     {
+      // fx reads Claude-style PascalCase events from the `hooks` key of
+      // .fx/hooks.json; SessionStart round-trips to the canonical event.
+      target: "fx",
+      sourcePath: join(".fx", "hooks.json"),
+      sourceContent: {
+        hooks: {
+          SessionStart: [{ hooks: [{ type: "command", command: "echo session started" }] }],
+        },
+      },
+    },
+    {
       // Command Code stores hooks under the `hooks` key of
       // .commandcode/settings.json using Claude-style PascalCase event names;
       // SessionStart round-trips to the canonical `sessionStart` event.
@@ -1476,6 +1492,7 @@ const hooksGlobalTargets = [
   { target: "cortexcode", outputPath: join(".snowflake", "cortex", "hooks.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },
+  { target: "fx", outputPath: join(".fx", "hooks.json") },
   { target: "commandcode", outputPath: join(".commandcode", "settings.json") },
   { target: "continue", outputPath: join(".continue", "settings.json") },
   { target: "lettacode", outputPath: join(".letta", "settings.json") },

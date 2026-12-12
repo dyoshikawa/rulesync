@@ -41,6 +41,7 @@ import { DevinMcp } from "./devin-mcp.js";
 import { DevinPluginMcp } from "./devin-plugin-mcp.js";
 import { DshMcp } from "./dsh-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
+import { FxMcp } from "./fx-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
 import { GitlabduoPluginMcp } from "./gitlabduo-plugin-mcp.js";
@@ -569,6 +570,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // https://docs.factory.com/harness/mcp
         supportsEnabledTools: true,
         supportsDisabledTools: true,
+      },
+    },
+  ],
+  [
+    "fx",
+    {
+      // fx reads user MCP servers from `~/.fx/mcp.json`. In a project it reads
+      // the shared `.mcp.json`, which other targets (claudecode) already
+      // write, so this target is global-only.
+      // https://fx.sh/docs/capabilities/mcp.md
+      class: FxMcp,
+      meta: {
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
       },
     },
   ],
