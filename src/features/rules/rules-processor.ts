@@ -32,6 +32,7 @@ import {
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
   readFileContent,
+  relativePathHoldsBackslashName,
   resolvedRelativePath,
   toPosixPath,
 } from "../../utils/file.js";
@@ -2382,6 +2383,17 @@ As this project's AI coding tool, you must follow the additional conventions bel
       rootDir: this.outputRoot,
       filePaths: matchedPaths,
       ownedDirPath: patterns.ownedDirPath,
+    }).filter((filePath) => {
+      // A name holding a backslash would be read back as a separator, which
+      // turns `b\\ack/AGENTS.md` into the subproject `b/ack` and makes the next
+      // generate write it there. Refused, and said so, rather than re-scoped.
+      if (!relativePathHoldsBackslashName({ rootDir: this.outputRoot, filePath })) {
+        return true;
+      }
+      this.logger.warn(
+        `Skipping ${quoteForLog(relative(this.outputRoot, filePath))} on import: a name in its path contains a backslash, which Rulesync reads as a path separator.`,
+      );
+      return false;
     });
 
     return await this.buildImportRules({ factory, filePaths: filePaths });

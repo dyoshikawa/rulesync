@@ -29,7 +29,7 @@ import {
 } from "node:path";
 
 import { kebabCase } from "es-toolkit";
-import { globbySync, isGitIgnoredSync } from "globby";
+import { globbySync, isIgnoredByIgnoreFilesSync } from "globby";
 
 import { mapWithConcurrency } from "./concurrency.js";
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
@@ -368,6 +368,28 @@ export async function ensureDir(dirPath: string): Promise<void> {
 }
 
 /**
+ * Whether the part of `filePath` below `rootDir` holds a name containing a
+ * backslash, on a platform whose separator is `/` (elsewhere a backslash is the
+ * separator and no name can hold one).
+ *
+ * The project-wide nested scans (nested rule files, nested skills directories)
+ * refuse such paths. Since globby 17 a glob reports the name as it is on disk,
+ * but Rulesync still reads a backslash as a separator wherever it turns a path
+ * into POSIX form (`toPosixPath`), so `b\\ack/AGENTS.md` would be imported as the
+ * subproject `b/ack` and written back there by the next generate: content
+ * scoped to a location it was never found at.
+ */
+export function relativePathHoldsBackslashName({
+  rootDir,
+  filePath,
+}: {
+  rootDir: string;
+  filePath: string;
+}): boolean {
+  return sep === "/" && relative(rootDir, filePath).includes("\\");
+}
+
+/**
  * Drop paths that sit inside a directory the project's git ignore rules exclude.
  *
  * Deliberately tests the **directories** above each file rather than the file
@@ -379,7 +401,12 @@ export async function ensureDir(dirPath: string): Promise<void> {
  *
  * Ignore rules come from the `.gitignore` files at and below `rootDir`; a parent
  * repository's rules are not consulted, so running against a subdirectory of a
- * repository only sees that subdirectory's own rules.
+ * repository only sees that subdirectory's own rules. That is why this asks
+ * `isIgnoredByIgnoreFilesSync` for the `.gitignore` files rather than calling
+ * `isGitIgnoredSync`: since globby 17 the latter also reads every `.gitignore`
+ * above `rootDir` up to the repository root, so a project kept in a directory
+ * its parent repository ignores (a scratch checkout under an ignored `tmp/`)
+ * would have every nested path dropped.
  *
  * `ownedDirPath` names a tool-owned directory (such as `.trae/rules`) whose
  * per-subdirectory copies are what the scan discovers. `rulesync gitignore`
@@ -402,7 +429,9 @@ export function filterOutPathsInGitIgnoredDirectories({
     return filePaths;
   }
 
-  const isIgnored = isGitIgnoredSync({ cwd: rootDir });
+  // Without the `gitignore` option only the `.gitignore` files at and below
+  // `rootDir` are read; see the note above.
+  const isIgnored = isIgnoredByIgnoreFilesSync("**/.gitignore", { cwd: rootDir });
   const resolvedRoot = resolve(rootDir);
   const cache = new Map<string, boolean>();
 
@@ -1639,10 +1668,11 @@ export async function listFileNames(
  * globbed.
  *
  * The recursive counterpart of {@link listFileNames}, and there for the same
- * reason: globby reads a backslash as a path separator and rewrites it in the
- * paths it returns, so a file named `back\\slash.md` comes back as
- * `back/slash.md` — a path that belongs to no file, under a name that belongs
- * to no file either.
+ * reason: globby up to version 16 read a backslash as a path separator and
+ * rewrote it in the paths it returned, so a file named `back\\slash.md` came
+ * back as `back/slash.md` — a path that belongs to no file, under a name that
+ * belongs to no file either. A walk keeps the name as it is on disk whatever
+ * the glob library does with it.
  *
  * A root that is not there is an empty root. A root that is there but cannot be
  * read is reported, so it is never mistaken for an empty one — as is a

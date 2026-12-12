@@ -1,3 +1,4 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -12,6 +13,7 @@ import {
   ClaudecodeSkill,
   type ClaudecodeSkillFrontmatter,
   ClaudecodeSkillFrontmatterSchema,
+  checkNestedSkillsRoot,
   deriveNestedSkillPaths,
 } from "./claudecode-skill.js";
 import { RulesyncSkill, type RulesyncSkillFrontmatterInput } from "./rulesync-skill.js";
@@ -718,6 +720,155 @@ describe("ClaudecodeSkill", () => {
 
       expect(skill.toRulesyncSkill().getFrontmatter().claudecode).toBeUndefined();
     });
+  });
+
+  // The nested scan follows no symbolic link and, since globby 17, reports every
+  // directory under its own name, so these paths are handed to the check directly:
+  // what it guards against is where a reported path leads, however it was spelled.
+  describe("checkNestedSkillsRoot", () => {
+    it("should accept a nested skills directory inside the project", async () => {
+      const outputRoot = join(testDir, "project");
+      const dirPath = join(outputRoot, "apps", "web", ".claude", "skills");
+      await ensureDir(dirPath);
+
+      expect(await checkNestedSkillsRoot({ outputRoot, dirPath })).toEqual({
+        realRelativeDirPath: "apps/web/.claude/skills",
+      });
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a directory name holding a backslash",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        const dirPath = join(outputRoot, "back\\slash", ".claude", "skills");
+        await ensureDir(dirPath);
+
+        expect(await checkNestedSkillsRoot({ outputRoot, dirPath })).toEqual({
+          reason: expect.stringContaining("contains a backslash"),
+        });
+      },
+    );
+
+    it("should refuse a path nothing on disk answers to", async () => {
+      const outputRoot = join(testDir, "project");
+      await ensureDir(outputRoot);
+
+      expect(
+        await checkNestedSkillsRoot({
+          outputRoot,
+          dirPath: join(outputRoot, "missing", ".claude", "skills"),
+        }),
+      ).toEqual({ reason: expect.stringContaining("could not be read") });
+    });
+
+    it("should refuse a path that climbs out of the project", async () => {
+      const outputRoot = join(testDir, "project");
+      await ensureDir(join(outputRoot, "x"));
+      await ensureDir(join(testDir, "outside", ".claude", "skills"));
+
+      expect(
+        await checkNestedSkillsRoot({
+          outputRoot,
+          dirPath: join(outputRoot, "x", "..", "..", "outside", ".claude", "skills"),
+        }),
+      ).toEqual({ reason: "it resolves outside the project." });
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a path that leads out of the project through a link",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        const outsideDir = join(testDir, "outside-home");
+        await ensureDir(join(outsideDir, ".claude", "skills"));
+        await ensureDir(join(outputRoot, "a"));
+        await symlink(outsideDir, join(outputRoot, "a", "b"));
+
+        expect(
+          await checkNestedSkillsRoot({
+            outputRoot,
+            dirPath: join(outputRoot, "a", "b", ".claude", "skills"),
+          }),
+        ).toEqual({ reason: "it resolves outside the project." });
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a path that leads into an excluded tree through a link",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        await ensureDir(join(outputRoot, "node_modules", "pkg", ".claude", "skills"));
+        await ensureDir(join(outputRoot, "a"));
+        await symlink(join(outputRoot, "node_modules", "pkg"), join(outputRoot, "a", "b"));
+
+        expect(
+          await checkNestedSkillsRoot({
+            outputRoot,
+            dirPath: join(outputRoot, "a", "b", ".claude", "skills"),
+          }),
+        ).toEqual({
+          reason: expect.stringContaining(
+            'it resolves inside "node_modules", which the nested scan excludes',
+          ),
+        });
+      },
+    );
+
+    it("should refuse a path that folds into a root-only excluded directory", async () => {
+      const outputRoot = join(testDir, "project");
+      await ensureDir(join(outputRoot, "x"));
+      await ensureDir(join(outputRoot, "dist", ".claude", "skills"));
+
+      expect(
+        await checkNestedSkillsRoot({
+          outputRoot,
+          dirPath: join(outputRoot, "x", "..", "dist", ".claude", "skills"),
+        }),
+      ).toEqual({
+        reason: expect.stringContaining(
+          'it resolves inside "dist", which the nested scan excludes',
+        ),
+      });
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a skills link that resolves to no skills directory",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        await ensureDir(join(outputRoot, "node_modules", "skills"));
+        await ensureDir(join(outputRoot, "a", ".claude"));
+        await symlink(
+          join(outputRoot, "node_modules", "skills"),
+          join(outputRoot, "a", ".claude", "skills"),
+        );
+
+        expect(
+          await checkNestedSkillsRoot({
+            outputRoot,
+            dirPath: join(outputRoot, "a", ".claude", "skills"),
+          }),
+        ).toEqual({
+          reason: 'it resolves to "node_modules/skills", which is not a .claude/skills directory.',
+        });
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "should refuse a skills link that resolves onto the project root",
+      async () => {
+        const outputRoot = join(testDir, "project");
+        await ensureDir(join(outputRoot, "a", ".claude"));
+        await symlink(outputRoot, join(outputRoot, "a", ".claude", "skills"));
+
+        expect(
+          await checkNestedSkillsRoot({
+            outputRoot,
+            dirPath: join(outputRoot, "a", ".claude", "skills"),
+          }),
+        ).toEqual({
+          reason: "it resolves to the project root, which is not a .claude/skills directory.",
+        });
+      },
+    );
   });
 
   describe("deriveNestedSkillPaths", () => {
