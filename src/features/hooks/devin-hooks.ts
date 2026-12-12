@@ -44,6 +44,8 @@ const DEVIN_NO_MATCHER_EVENTS: ReadonlySet<string> = new Set([
   "stop",
   "beforeSubmitPrompt",
   "postCompact",
+  // `SessionTitle` has no `tool_name` to match against either.
+  "sessionTitle",
 ]);
 
 export const DEVIN_CONVERTER_CONFIG: ToolHooksConverterConfig = {

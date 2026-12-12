@@ -331,6 +331,7 @@ export const HOOK_EVENTS = [
   "postModelSwitch",
   "preSkillShellCommand",
   "modelResolve",
+  "sessionTitle",
 ] as const;
 
 /** All canonical hook event names. */
@@ -1557,16 +1558,23 @@ export const CANONICAL_TO_DEVIN_EVENT_NAMES: Record<string, string> = {
   // `PostCompact` and which older CLIs also read.
   // https://docs.devin.ai/cli/changelog/stable
   postCompact: "PostCompaction",
+  // `SessionTitle` (CLI v3000.17.16) fires once in a new local session when the
+  // generated title is ready; a hook can replace it with
+  // `hookSpecificOutput.sessionTitle`. Not fired in cloud sessions.
+  // https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks
+  sessionTitle: "SessionTitle",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
  * Hook events supported by Devin Local (native `.devin/` hooks).
  *
  * Devin Local adopts a Claude-Code-style lifecycle hooks surface. It documents
- * eight events: `PreToolUse`, `PostToolUse`, `PermissionRequest`,
- * `UserPromptSubmit`, `Stop`, `SessionStart`, `SessionEnd`, and
- * `PostCompaction` (fires after context compaction; added in the Devin CLI
- * stable changelog — https://docs.devin.ai/cli/changelog/stable). CLI
+ * nine events: `PreToolUse`, `PostToolUse`, `PermissionRequest`,
+ * `UserPromptSubmit`, `Stop`, `SessionStart`, `SessionTitle` (CLI
+ * v3000.17.16; fires when a new session's generated title is ready and can
+ * replace it), `SessionEnd`, and `PostCompaction` (fires after context
+ * compaction; added in the Devin CLI stable changelog —
+ * https://docs.devin.ai/cli/changelog/stable). CLI
  * v3000.11.92 added `PreCompact` and `PostCompact`, which run before and after
  * compaction with `manual` / `auto` trigger matchers; `PostCompaction` stays
  * supported. The tool/permission events (`PreToolUse`/`PostToolUse`/
