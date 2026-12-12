@@ -28,6 +28,7 @@ import { CodebuffMcp } from "./codebuff-mcp.js";
 import { CodewhaleMcp } from "./codewhale-mcp.js";
 import { CodexcliMcp } from "./codexcli-mcp.js";
 import { CommandcodeMcp } from "./commandcode-mcp.js";
+import { CommandcodePluginMcp } from "./commandcode-plugin-mcp.js";
 import { ContinueMcp } from "./continue-mcp.js";
 import { CopilotMcp } from "./copilot-mcp.js";
 import { CopilotcliMcp } from "./copilotcli-mcp.js";
@@ -416,6 +417,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       meta: {
         supportsProject: true,
         supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "commandcode-plugin",
+    {
+      // A Command Code Agent Plugins bundle declares its servers in `mcp.json`
+      // at the plugin root, which has no tool filters.
+      // https://commandcode.ai/docs/plugins
+      class: CommandcodePluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
       },

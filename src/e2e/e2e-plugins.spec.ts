@@ -610,6 +610,80 @@ Run the linter.
     ]);
   });
 
+  it("generates and imports a Command Code plugin from an explicit plugin root", async () => {
+    const testDir = getTestDir();
+    const pluginRoot = join(testDir, "packages", "review-plugin");
+    const rulesyncSkillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "lint");
+    const rulesyncMcpPath = join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH);
+
+    await writeFileContent(
+      join(rulesyncSkillDir, "SKILL.md"),
+      `---
+name: lint
+description: Lint the code
+targets: ["commandcode-plugin"]
+---
+Run the linter.
+`,
+    );
+    await writeFileContent(
+      rulesyncMcpPath,
+      JSON.stringify({
+        mcpServers: {
+          docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+          bundled: { command: "${PLUGIN_ROOT}/bin/server" },
+          events: { type: "sse", url: "https://example.com/sse" },
+        },
+      }),
+    );
+
+    // The plugin root must exist, and has no manifest yet.
+    await ensureDir(pluginRoot);
+    await runGenerate({
+      target: "commandcode-plugin",
+      features: "skills,mcp",
+      outputRoots: pluginRoot,
+    });
+
+    // No manifest existed, so an Agent Plugins one is created from the directory name.
+    expect(JSON.parse(await readFileContent(join(pluginRoot, "plugin.json")))).toEqual({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      name: "review-plugin",
+    });
+    expect(await readFileContent(join(pluginRoot, "skills", "lint", "SKILL.md"))).toContain(
+      "Run the linter.",
+    );
+    // `${PLUGIN_ROOT}` expands in `args` only; a bundled command becomes a `./` path.
+    expect(JSON.parse(await readFileContent(join(pluginRoot, "mcp.json")))).toEqual({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+      mcpServers: {
+        docs: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+        bundled: { type: "stdio", command: "./bin/server" },
+        events: { type: "sse", url: "https://example.com/sse" },
+      },
+    });
+    expect(await fileExists(join(testDir, ".commandcode", "skills", "lint", "SKILL.md"))).toBe(
+      false,
+    );
+    expect(await fileExists(join(testDir, ".mcp.json"))).toBe(false);
+
+    await removeDirectory(rulesyncSkillDir);
+    await removeFile(rulesyncMcpPath);
+
+    await runImport({
+      target: "commandcode-plugin",
+      features: "skills,mcp",
+      outputRoot: pluginRoot,
+    });
+
+    expect(await readFileContent(join(rulesyncSkillDir, "SKILL.md"))).toContain("Run the linter.");
+    expect(JSON.parse(await readFileContent(rulesyncMcpPath)).mcpServers).toEqual({
+      docs: { command: "node", args: ["${PLUGIN_ROOT}/server.js"] },
+      bundled: { command: "./bin/server" },
+      events: { type: "sse", url: "https://example.com/sse" },
+    });
+  });
+
   it("generates and imports a GitLab Duo CLI plugin from an explicit plugin root", async () => {
     const testDir = getTestDir();
     const pluginRoot = join(testDir, "packages", "review-plugin");

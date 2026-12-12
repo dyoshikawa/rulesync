@@ -111,6 +111,10 @@ const skillsGenerateTargets = [
     outputPath: join("skills", "test-skill", "SKILL.md"),
   },
   {
+    target: "commandcode-plugin",
+    outputPath: join("skills", "test-skill", "SKILL.md"),
+  },
+  {
     target: "gitlabduo-plugin",
     outputPath: join("skills", "test-skill", "SKILL.md"),
   },
