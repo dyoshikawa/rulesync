@@ -333,6 +333,32 @@ describe("convertFromDeepcodePermissions", () => {
     }
   });
 
+  it("should warn when a later wildcard's restriction is folded into the shared all-tools key", () => {
+    const warn = vi.fn();
+    const { shared } = convertFromDeepcodePermissions({
+      permissions: { "*": "allow", "ba*": "deny" },
+      logger: { warn } as never,
+    });
+
+    expect(shared["*"]).toEqual({ "*": "deny" });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('"ba*" into "*"');
+    expect(warn.mock.calls[0]?.[0]).toContain("apply to every tool");
+  });
+
+  it("should not warn when folding leaves the shared all-tools key unchanged or targets a concrete tool", () => {
+    for (const permissions of [
+      { "*": "deny", "ba*": "deny" },
+      { bash: "allow", "ba*": "deny" },
+      { "w*": "allow", "*b": "deny" },
+    ]) {
+      const warn = vi.fn();
+      convertFromDeepcodePermissions({ permissions, logger: { warn } as never });
+
+      expect(warn).not.toHaveBeenCalled();
+    }
+  });
+
   it("should still fold a later wildcard of equal specificity", () => {
     const { toolScoped } = convertFromDeepcodePermissions({
       permissions: { "w*": "allow", "*b": "deny" },
