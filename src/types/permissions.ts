@@ -111,6 +111,7 @@ export const GitlabduoSandboxSchema = z.strictObject({
     z.strictObject({
       allowedDomains: z.optional(z.array(z.string())),
       deniedDomains: z.optional(z.array(z.string())),
+      // Read by Duo CLI 10.3.0 and later (macOS only).
       allowLocalBinding: z.optional(z.boolean()),
     }),
   ),

@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { GITLABDUO_DIR, GITLABDUO_SANDBOX_FILE_NAME } from "../../constants/gitlabduo-paths.js";
 import type { ValidationResult } from "../../types/ai-file.js";
@@ -187,6 +187,29 @@ export async function createGitlabduoSandboxFile({
   if (existingContent === null && Object.keys(merged).length === 0) return null;
 
   warnAboutDroppedEntries({ sandbox, logger });
+  // Duo rejects the whole file for one unknown key or wrong type, and the
+  // keys kept from the existing file are not checked anywhere else. The
+  // content is still written as merged: rulesync never rewrites user keys.
+  const validation = GitlabduoSandboxSchema.safeParse(merged);
+  if (!validation.success) {
+    warnWithFallback(
+      logger,
+      `The ${TOOL_LABEL} sandbox policy at ${filePath} holds a key or value Duo rejects ` +
+        `(${formatError(validation.error)}); Duo will refuse to start sandboxed work until it ` +
+        `is fixed.`,
+    );
+  }
+  // Duo reads the policy from `$XDG_CONFIG_HOME/gitlab/duo/` when that
+  // variable is set (to an absolute path), so the default file goes unread.
+  const xdgConfigHome = process.env.XDG_CONFIG_HOME;
+  if (xdgConfigHome !== undefined && isAbsolute(xdgConfigHome)) {
+    warnWithFallback(
+      logger,
+      `XDG_CONFIG_HOME is set, so ${TOOL_LABEL} reads its sandbox policy from ` +
+        `${join(xdgConfigHome, "gitlab", "duo", GITLABDUO_SANDBOX_FILE_NAME)}, not the ` +
+        `${filePath} Rulesync writes.`,
+    );
+  }
 
   return new GitlabduoSandboxFile({
     outputRoot,
@@ -196,8 +219,31 @@ export async function createGitlabduoSandboxFile({
 }
 
 /**
+ * Drop empty lists and maps, and the sections they leave empty. Duo creates a
+ * default policy whose lists are all empty; importing those would put empty
+ * lists into the override, which a later generate reads as "remove this key".
+ */
+function withoutEmptyEntries(sandbox: GitlabduoSandbox): GitlabduoSandbox {
+  const result: Record<string, unknown> = {};
+  for (const section of SANDBOX_SECTIONS) {
+    const entries: Record<string, unknown> | undefined = sandbox[section];
+    if (entries === undefined) continue;
+    const kept = Object.fromEntries(
+      Object.entries(entries).filter(
+        ([, value]) =>
+          !(Array.isArray(value) && value.length === 0) &&
+          !(isPlainObject(value) && Object.keys(value).length === 0),
+      ),
+    );
+    if (Object.keys(kept).length > 0) result[section] = kept;
+  }
+  return result as GitlabduoSandbox;
+}
+
+/**
  * Read `~/.gitlab/duo/sandbox.json` back into the `gitlabduo.sandbox`
- * override. Returns `undefined` when the file is absent or empty, and when it
+ * override, without empty lists and maps. Returns `undefined` when the file is
+ * absent, empty or holds only empty entries, and when it
  * holds something Duo itself would reject (invalid JSON, an unknown key, a
  * wrong type) — that file enforces nothing, so it is reported and not imported.
  */
@@ -227,5 +273,6 @@ export function parseGitlabduoSandboxForImport({
     );
     return undefined;
   }
-  return Object.keys(result.data).length > 0 ? result.data : undefined;
+  const sandbox = withoutEmptyEntries(result.data);
+  return Object.keys(sandbox).length > 0 ? sandbox : undefined;
 }
