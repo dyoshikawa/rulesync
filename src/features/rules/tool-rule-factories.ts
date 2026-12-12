@@ -1160,7 +1160,9 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // `AGENTS.local.md` overlay) and auto-loads `.qoder/rules/**/*.md` by
         // their `trigger` frontmatter; the user scope mirrors it under
         // `~/.qoder/`. Directory-scoped rules (`agentsmd.subprojectPath`) go to
-        // `<dir>/.qoder/rules/` (imported back via `getNestedFilePatterns`).
+        // `.qoder/rules/<dir>/`, since Qoder reads project rules only from the
+        // root `.qoder/rules/` (legacy `<dir>/.qoder/rules/` files are still
+        // imported via `getNestedFilePatterns`).
         // Commands, subagents and skills are native, so no
         // simulated additionalConventions are needed.
         // https://docs.qoder.com/en/cli/04-extending-qoder-cli/memory
