@@ -1,3 +1,6 @@
+import { inspect } from "node:util";
+
+import { load as loadYaml } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ConfigResolver } from "./config/config-resolver.js";
@@ -350,5 +353,40 @@ describe("convertFromTool", () => {
         dryRun: true,
       }),
     );
+  });
+});
+
+describe("parser errors thrown out of the API", () => {
+  const SECRET = "sk-live-SECRET-0123456789";
+
+  function wrappedYamlError(): Error {
+    let cause: unknown;
+    try {
+      loadYaml(`model: x\napi_key: ${SECRET}\n  bad: [\n`);
+    } catch (error) {
+      cause = error;
+    }
+    return new Error("Failed to parse config.yaml: YAMLException: bad indentation", { cause });
+  }
+
+  it.each([
+    ["generate", () => generate()],
+    ["importFromTool", () => importFromTool({ target: "claudecode" })],
+    ["convertFromTool", () => convertFromTool({ from: "claudecode", to: ["cursor"] })],
+  ])("%s rethrows the same error with the parser error's input redacted", async (_name, run) => {
+    const thrown = wrappedYamlError();
+    // Guard: the cause does carry the input before redaction.
+    expect(inspect(thrown, { depth: 10 })).toContain(SECRET);
+    vi.mocked(coreGenerate).mockRejectedValue(thrown);
+    vi.mocked(coreImportFromTool).mockRejectedValue(thrown);
+    vi.mocked(coreConvertFromTool).mockRejectedValue(thrown);
+
+    const error = await run().then(
+      () => undefined,
+      (rejection: unknown) => rejection,
+    );
+
+    expect(error).toBe(thrown);
+    expect(inspect(error, { depth: 10 })).not.toContain(SECRET);
   });
 });

@@ -1,5 +1,6 @@
 import { TomlError } from "smol-toml";
 
+import { stripControlCharacters } from "./control-characters.js";
 import { truncateText } from "./truncate.js";
 
 /**
@@ -22,22 +23,95 @@ import { truncateText } from "./truncate.js";
  * the caller can fall back to its usual formatting.
  */
 export function formatParseErrorSafely(error: unknown): string | undefined {
+  const parts = safeParseErrorParts(error);
+  return parts === undefined ? undefined : `${parts.name}: ${parts.text}`;
+}
+
+/**
+ * The parser error's name and its safe text (reason and position). Control
+ * characters are stripped here, not only by the caller: the CLI top level hands
+ * this text to the logger as it is, and every reason kept is meant to be one of
+ * the parser's own sentences, but nothing of the input may reach the terminal
+ * should a parser version add one that is not.
+ */
+function safeParseErrorParts(error: unknown): { name: string; text: string } | undefined {
   if (isYamlExceptionLike(error)) {
-    return `YAMLException: ${safeYamlReason(error.reason)}${formatPosition({
-      line: error.mark?.line === undefined ? undefined : error.mark.line + 1,
-      column: error.mark?.column === undefined ? undefined : error.mark.column + 1,
-    })}`;
+    return {
+      name: "YAMLException",
+      text: stripControlCharacters(
+        `${safeYamlReason(error.reason)}${formatPosition({
+          line: error.mark?.line === undefined ? undefined : error.mark.line + 1,
+          column: error.mark?.column === undefined ? undefined : error.mark.column + 1,
+        })}`,
+      ),
+    };
   }
   if (error instanceof TomlError) {
-    return `TomlError: ${boundReason(tomlReason(error.message))}${formatPosition({
-      line: error.line,
-      column: error.column,
-    })}`;
+    return {
+      name: "TomlError",
+      text: stripControlCharacters(
+        `${safeTomlReason(tomlReason(error.message))}${formatPosition({
+          line: error.line,
+          column: error.column,
+        })}`,
+      ),
+    };
   }
   if (error instanceof SyntaxError && isJsonParseMessage(error.message)) {
-    return formatJsonSyntaxError(error.message);
+    return {
+      name: "SyntaxError",
+      text: stripControlCharacters(formatJsonSyntaxError(error.message)),
+    };
   }
   return undefined;
+}
+
+/**
+ * Rewrites, in place, every YAML, TOML or JSON parser error in `error` and its
+ * `cause` chain so that it no longer carries the input it was parsing: the
+ * message and the first line of the stack become the safe text of
+ * `formatParseErrorSafely`, js-yaml's `mark.buffer` (the whole document) and
+ * `mark.snippet` and smol-toml's `codeblock` are removed.
+ *
+ * A wrapped parser error is the `cause` of the error rulesync throws, and
+ * `console.error(error)` or `util.inspect` prints the cause expanded, own
+ * properties included. The public API and the CLI top level call this before
+ * an error leaves rulesync. The error's class, `reason`, line and column stay,
+ * so `formatParseErrorSafely` still recognizes a redacted error.
+ */
+export function redactParseErrors(error: unknown): void {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    redactParseError(current);
+    current = current.cause;
+  }
+}
+
+function redactParseError(error: Error): void {
+  const parts = safeParseErrorParts(error);
+  if (parts === undefined) return;
+
+  if (isYamlExceptionLike(error)) {
+    if (error.mark) {
+      delete (error.mark as { buffer?: unknown }).buffer;
+      delete (error.mark as { snippet?: unknown }).snippet;
+    }
+    // js-yaml's `reason` is kept for `formatParseErrorSafely`, but a reason
+    // that quotes a tag or alias of the file is replaced by its safe form.
+    error.reason = safeYamlReason(error.reason);
+    error.message = parts.text;
+  } else if (error instanceof TomlError) {
+    error.codeblock = "";
+    // Keep the shape `tomlReason` reads; the position is on `line`/`column`.
+    error.message = `${TOML_MESSAGE_PREFIX}${safeTomlReason(tomlReason(error.message))}`;
+  } else {
+    error.message = parts.text;
+  }
+
+  const frames = (error.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line));
+  error.stack = [`${parts.name}: ${parts.text}`, ...frames].join("\n");
 }
 
 /**
@@ -212,6 +286,51 @@ function tomlReason(message: string): string {
     : firstLine;
 }
 
+/**
+ * smol-toml's reasons, all fixed sentences. It also forwards the message of a
+ * `Temporal` parse failure for a date-like value, which can quote the value;
+ * that one, and any reason a later version adds, is reported generically.
+ */
+const FIXED_TOML_REASONS: ReadonlySet<string> = new Set([
+  "control characters are not allowed in comments",
+  "control characters are not allowed in strings",
+  "document contains an unsafe property",
+  "document contains excessively nested structures. aborting.",
+  "each key-value declaration must be followed by an end-of-line",
+  "expected comma or end of structure",
+  "expected end of table array declaration",
+  "illegal character in key",
+  "illegal character in numeric literal",
+  "illegal empty bare key",
+  "illegal leading zero",
+  "illegal quoted key: multiline strings are not allowed",
+  "illegal underscore",
+  "incomplete key-value: cannot find end of key",
+  "integer value cannot be represented losslessly",
+  "invalid date",
+  "invalid date-time: date part is malformed",
+  "invalid date-time: time part is malformed",
+  "invalid escape: only line-ending whitespace may be escaped",
+  "invalid non-hex character in unicode escape",
+  "invalid unicode escape",
+  "invalid value",
+  "trying to redefine an already defined table or value",
+  "trying to redefine an already defined value",
+  "unexpected end of key",
+  "unfinished array",
+  "unfinished numeric value",
+  "unfinished string",
+  "unfinished table",
+  // cspell:disable-next-line -- smol-toml's own spelling
+  "unrecognised escape sequence",
+]);
+
+const GENERIC_TOML_REASON = "TOML syntax error";
+
+function safeTomlReason(reason: string): string {
+  return FIXED_TOML_REASONS.has(reason) ? reason : GENERIC_TOML_REASON;
+}
+
 const JSON_UNEXPECTED_END = "Unexpected end of JSON input";
 const JSC_JSON_PREFIX = "JSON Parse error: ";
 
@@ -232,35 +351,92 @@ function isJsonParseMessage(message: string): boolean {
  *   column C)` is kept with its position. `Unexpected token 'x', "<slice>" is
  *   not valid JSON` (and the older `Unexpected token x in JSON at position N`)
  *   drops the slice and the token, which is a character of the input too.
- * - JavaScriptCore (Bun): `JSON Parse error: <reason>` keeps the reason unless
- *   it quotes something (`Unexpected identifier "ghp_…"`). JSC gives no
- *   position.
- *
- * A double or single quote in a reason is how both engines mark quoted input,
- * so a reason holding one is never kept.
+ * - JavaScriptCore (Bun): `JSON Parse error: <reason>` is checked against the
+ *   reasons JSC's `LiteralParser` writes (see `safeJscJsonReason`). JSC gives
+ *   no position.
  */
 function formatJsonSyntaxError(message: string): string {
   const position = /\(line (\d+) column (\d+)\)/.exec(message);
   const positionText = position
     ? formatPosition({ line: Number(position[1]), column: Number(position[2]) })
     : "";
-  return `SyntaxError: ${boundReason(jsonReason(message))}${positionText}`;
+  return `${boundReason(jsonReason(message))}${positionText}`;
 }
 
 function jsonReason(message: string): string {
   if (message === JSON_UNEXPECTED_END) return message;
   if (message.startsWith("Unexpected token")) return "Unexpected token in JSON";
   if (message.startsWith(JSC_JSON_PREFIX)) {
-    const reason = message.slice(JSC_JSON_PREFIX.length);
-    return isUnquoted(reason) ? `${reason} in JSON` : "Invalid JSON";
+    const reason = safeJscJsonReason(message.slice(JSC_JSON_PREFIX.length));
+    if (reason === undefined) return GENERIC_JSON_REASON;
+    return reason.includes("JSON") ? reason : `${reason} in JSON`;
   }
   const atPosition = /^(.*?) at position \d+/.exec(message);
   const reason = atPosition?.[1];
   // V8's own reasons quote a single expected character (`Expected ',' or
   // '}'`), which is part of the sentence, not of the input.
-  return reason !== undefined && !reason.includes('"') ? reason : "Invalid JSON";
+  return reason !== undefined && !reason.includes('"') ? reason : GENERIC_JSON_REASON;
 }
 
-function isUnquoted(reason: string): boolean {
-  return reason !== "" && !/["'`]/.test(reason);
+const GENERIC_JSON_REASON = "Invalid JSON";
+
+/**
+ * The fixed reasons of JavaScriptCore's JSON parser (`LiteralParser.cpp`), plus
+ * Bun's own `Unable to parse JSON string`. The quoted character in `Expected
+ * '}'` or `Unexpected token ','` is a token kind named by the sentence, not a
+ * character copied from the input.
+ */
+const FIXED_JSC_JSON_REASONS: ReadonlySet<string> = new Set([
+  "\\u must be followed by 4 hex digits",
+  "Attempted to redefine __proto__ property",
+  "Could not parse statement",
+  "Could not parse value expression",
+  "Expected ':' before value in object property definition",
+  "Expected ']'",
+  "Expected '}'",
+  "Exponent symbols should be followed by an optional '+' or '-' and then by at least one number",
+  "Invalid digits after decimal point",
+  "Invalid number",
+  "Property name must be a string literal",
+  "Single quotes (') are not allowed in JSON",
+  "Unable to parse JSON string",
+  "Unexpected EOF",
+  "Unexpected comma at the end of array expression",
+  "Unexpected content at end of JSON literal",
+  "Unexpected identifier",
+  "Unexpected token '('",
+  "Unexpected token ')'",
+  "Unexpected token ','",
+  "Unexpected token '.'",
+  "Unexpected token ':'",
+  "Unexpected token ';'",
+  "Unexpected token '='",
+  "Unexpected token ']'",
+  "Unexpected token 'false'",
+  "Unexpected token 'null'",
+  "Unexpected token 'true'",
+  "Unexpected token '{'",
+  "Unexpected token '}'",
+  "Unterminated string",
+]);
+
+/**
+ * JSC's reasons that copy part of the input, each replaced by a fixed
+ * sentence. `Invalid escape character q` writes the character unquoted, so
+ * no quote check would catch it.
+ */
+const PARAMETERIZED_JSC_JSON_REASONS: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
+  { pattern: /^Invalid escape character /, reason: "Invalid escape character" },
+  { pattern: /^Unrecognized token /, reason: "Unrecognized token" },
+  { pattern: /^Unexpected identifier /, reason: "Unexpected identifier" },
+  { pattern: / is not a valid unicode escape$/, reason: "Invalid unicode escape" },
+];
+
+/**
+ * An allowlist, like the YAML one: a reason a later JSC or Bun version adds is
+ * reported as `Invalid JSON` until it is reviewed here.
+ */
+function safeJscJsonReason(reason: string): string | undefined {
+  if (FIXED_JSC_JSON_REASONS.has(reason)) return reason;
+  return PARAMETERIZED_JSC_JSON_REASONS.find(({ pattern }) => pattern.test(reason))?.reason;
 }
