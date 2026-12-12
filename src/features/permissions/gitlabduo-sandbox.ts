@@ -139,8 +139,8 @@ function warnAboutDroppedEntries({
     warnWithFallback(
       logger,
       `${TOOL_LABEL} always keeps /tmp and the workspace writable in its sandbox, so it drops ` +
-        `the filesystem.denyWrite entr${droppedWrites.length === 1 ? "y" : "ies"} ` +
-        `${droppedWrites.join(", ")} with a warning.`,
+        `these filesystem.denyWrite entries with a warning: ` +
+        `${droppedWrites.join(", ")}.`,
     );
   }
   const droppedDomains = (sandbox.network?.deniedDomains ?? []).filter((entry) => {
@@ -150,9 +150,9 @@ function warnAboutDroppedEntries({
   if (droppedDomains.length > 0) {
     warnWithFallback(
       logger,
-      `${TOOL_LABEL} always lets its sandbox reach the GitLab instance, so it drops the ` +
-        `network.deniedDomains entr${droppedDomains.length === 1 ? "y" : "ies"} ` +
-        `${droppedDomains.join(", ")} with a warning.`,
+      `${TOOL_LABEL} always lets its sandbox reach the GitLab instance, so it drops these ` +
+        `network.deniedDomains entries with a warning: ` +
+        `${droppedDomains.join(", ")}.`,
     );
   }
 }
