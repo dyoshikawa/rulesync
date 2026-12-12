@@ -425,9 +425,7 @@ export class VibePermissions extends ToolPermissions {
         allowlistMode,
         logger,
       });
-      if (vibeToolNames[0] === VIBE_WEB_FETCH_TOOL) {
-        applyWebFetchSource({ rules: translatedRules, tools, global, logger });
-      }
+      applyWebFetchSource({ vibeToolNames, rules: translatedRules, tools, global, logger });
     }
 
     applyStandDownShellDenies({ shellRules, tools, standDownShells, disabledTools, logger });
@@ -520,6 +518,16 @@ export class VibePermissions extends ToolPermissions {
       ensurePermission(permission, toCanonicalToolName(tool))["*"] = "deny";
     }
     const disablesToolName = createVibeDisabledToolMatcher(disabledToolEntries);
+    // `source = "off"` on native `web_fetch` (v3.2.3+) exposes no fetch tool at
+    // all, so it switches the tool off just like a `disabled_tools` entry.
+    const isSwitchedOff = ({
+      vibeToolName,
+      toolConfig,
+    }: {
+      vibeToolName: string;
+      toolConfig: VibeToolConfig;
+    }): boolean =>
+      disablesToolName(vibeToolName) || isWebFetchSourceOff({ vibeToolName, toolConfig });
     // The categories a switched-off table lands in, remembered so the deny can be
     // re-asserted once every table has been read. Two Vibe tools can share one
     // category — a legacy `task` table and an `agent` one, `read_file` and a bare `read` MCP table —
@@ -548,9 +556,7 @@ export class VibePermissions extends ToolPermissions {
       // rather than left to the loop above, because a glob entry carries out under
       // its own literal name (`read_*`) and would leave the table it silences
       // (`read_file` → the `read` category) with no deny at all.
-      // `source = "off"` on native `web_fetch` (v3.2.3+) exposes no fetch tool at
-      // all, so it is a switched-off tool just like a `disabled_tools` entry.
-      if (disablesToolName(vibeToolName) || isWebFetchSourceOff({ vibeToolName, toolConfig })) {
+      if (isSwitchedOff({ vibeToolName, toolConfig })) {
         silencedCategories.add(category);
         const denied = ensurePermission(permission, category);
         denied["*"] = "deny";
@@ -575,9 +581,7 @@ export class VibePermissions extends ToolPermissions {
       for (const pattern of readImportedDenyPatterns({ vibeToolName, toolConfig })) {
         rules[pattern] = "deny";
       }
-      if (vibeToolName === VIBE_WEB_FETCH_TOOL) {
-        capImportedWebFetch({ toolConfig, rules });
-      }
+      capImportedWebFetch({ vibeToolName, toolConfig, rules });
 
       // `sensitive_patterns` (escalate-to-ASK-when-ALWAYS) has no canonical
       // action, so it round-trips through the `vibe` override rather than the
@@ -1107,6 +1111,8 @@ function translateWebFetchRules({
  * ready, and `[tools.web_fetch]` — `permission`, `denied_domains`, the
  * `disabled_tools` entry — governs only the local `web_fetch` tool.
  *
+ * Only the `web_fetch` table is touched; other tables return at once.
+ *
  * - A `*` deny writes `source = "off"`, which exposes neither route. It is the
  *   one `source` value a project config can set: the project-over-user merge
  *   keeps the user's `source` unless the project's is `"off"`.
@@ -1118,16 +1124,21 @@ function translateWebFetchRules({
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/app_server/web_tools/_source.py
  */
 function applyWebFetchSource({
+  vibeToolNames,
   rules,
   tools,
   global,
   logger,
 }: {
+  vibeToolNames: readonly string[];
   rules: Record<string, PermissionAction>;
   tools: Record<string, VibeToolConfig>;
   global: boolean;
   logger?: Logger;
 }): void {
+  if (vibeToolNames[0] !== VIBE_WEB_FETCH_TOOL) {
+    return;
+  }
   const catchAll = lookupOwn({ record: rules, key: CATCH_ALL_PATTERN });
   const tool = readVibeToolConfig({ tools, vibeToolName: VIBE_WEB_FETCH_TOOL });
   const source = tool.source;
@@ -2926,12 +2937,17 @@ const VIBE_WEB_FETCH_UNIMPORTED_KEYS = [
  * behind are reported.
  */
 function capImportedWebFetch({
+  vibeToolName,
   toolConfig,
   rules,
 }: {
+  vibeToolName: string;
   toolConfig: VibeToolConfig;
   rules: Record<string, PermissionAction>;
 }): void {
+  if (vibeToolName !== VIBE_WEB_FETCH_TOOL) {
+    return;
+  }
   const unimported = VIBE_WEB_FETCH_UNIMPORTED_KEYS.filter((key) => Object.hasOwn(toolConfig, key));
   if (unimported.length === 0) {
     return;
