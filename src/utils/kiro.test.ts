@@ -34,6 +34,7 @@ import { writeFileContent } from "./file.js";
 import {
   assertKiroHomeOutsideInputRoots,
   getKiroCliHome,
+  getKiroCliHomeWarning,
   getKiroRelativeDirPath,
   getKiroRulesyncOutputRoot,
   resolveKiroHome,
@@ -267,6 +268,63 @@ describe("Kiro CLI global directory", () => {
       process.env.KIRO_HOME = join(testDir, "kiro-work");
       expect(getKiroCliHome()).toBe(join(testDir, "kiro-work"));
     });
+
+    it("warns only when Kiro uses KIRO_HOME but rulesync falls back", async () => {
+      const realHome = join(testDir, "home");
+      await mkdir(join(realHome, ".kiro"), { recursive: true });
+      process.env.HOME_DIR = realHome;
+
+      const homeLink = join(testDir, "home-link");
+      const kiroLink = join(testDir, "kiro-link");
+      try {
+        await symlink(realHome, homeLink, "junction");
+        await symlink(join(realHome, ".kiro"), kiroLink, "junction");
+      } catch {
+        return;
+      }
+
+      process.env.KIRO_HOME = homeLink;
+      expect(getKiroCliHomeWarning()).toContain("through a symbolic link");
+      expect(getKiroCliHomeWarning()).toContain(JSON.stringify(homeLink));
+
+      // A link to ~/.kiro is the default directory, so Kiro and rulesync agree.
+      process.env.KIRO_HOME = kiroLink;
+      expect(getKiroCliHomeWarning()).toBeUndefined();
+      // Kiro ignores these as well, so both fall back to ~/.kiro.
+      process.env.KIRO_HOME = realHome;
+      expect(getKiroCliHomeWarning()).toBeUndefined();
+      process.env.KIRO_HOME = "relative/kiro";
+      expect(getKiroCliHomeWarning()).toBeUndefined();
+      delete process.env.KIRO_HOME;
+      expect(getKiroCliHomeWarning()).toBeUndefined();
+      process.env.KIRO_HOME = join(testDir, "kiro-work");
+      expect(getKiroCliHomeWarning()).toBeUndefined();
+    });
+
+    it("refuses a KIRO_HOME that reaches an input root only through a link", async () => {
+      process.env.HOME_DIR = join(testDir, "home");
+      const project = join(testDir, "project");
+      const sourceDir = join(project, ".rulesync");
+      await mkdir(sourceDir, { recursive: true });
+      const sourceLink = join(testDir, "source-link");
+      try {
+        await symlink(sourceDir, sourceLink, "junction");
+      } catch {
+        return;
+      }
+
+      for (const kiroHomeValue of [sourceLink, join(sourceLink, "nested")]) {
+        process.env.KIRO_HOME = kiroHomeValue;
+        expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [sourceDir] })).toThrow(
+          "KIRO_HOME",
+        );
+      }
+      // The input root spelled through the link is caught the same way.
+      process.env.KIRO_HOME = join(sourceDir, "nested");
+      expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [sourceLink] })).toThrow(
+        "KIRO_HOME",
+      );
+    });
   });
 
   describe("assertKiroHomeOutsideInputRoots", () => {
@@ -301,6 +359,19 @@ describe("Kiro CLI global directory", () => {
           }),
         ).toThrow("KIRO_HOME");
       }
+    });
+
+    it("names the configuration file when kiro-cli comes only from it", () => {
+      const sourceDir = resolve("/work/project/.rulesync");
+      process.env.KIRO_HOME = sourceDir;
+      const configFilePath = resolve("/work/project/rulesync.jsonc");
+      expect(() =>
+        assertKiroHomeOutsideInputRoots({ inputRoots: [sourceDir], configFilePath }),
+      ).toThrow(JSON.stringify(configFilePath));
+      // Without it, the error does not mention a configuration file.
+      expect(() => assertKiroHomeOutsideInputRoots({ inputRoots: [sourceDir] })).toThrow(
+        /^(?![\s\S]*configuration file)/,
+      );
     });
   });
 });

@@ -22,7 +22,7 @@ import {
   validateOutputRoot,
 } from "../utils/file.js";
 import { droppedPollutionKeysError, parseJsoncReportingDroppedKeys } from "../utils/jsonc.js";
-import { assertKiroHomeOutsideInputRoots } from "../utils/kiro.js";
+import { assertKiroHomeOutsideInputRoots, getKiroCliHomeWarning } from "../utils/kiro.js";
 import { fallbackLogger, type Logger, warnWithFallback } from "../utils/logger.js";
 import {
   assertInputRootFieldsExclusive,
@@ -743,23 +743,43 @@ export class ConfigResolver {
             },
     };
     const config = new Config(configParams);
-    if (
-      config.getGlobal() &&
-      [...config.getTargets(), ...config.getConfigFileTargets()].includes("kiro-cli")
-    ) {
-      assertKiroHomeOutsideInputRoots({ inputRoots: config.getInputRoots() });
-    }
-    if (
-      config.getGlobal() &&
-      [...config.getTargets(), ...config.getConfigFileTargets()].some(
-        (target) => target === "claudecode" || target === "claudecode-legacy",
-      )
-    ) {
-      const configDirWarning = getClaudecodeConfigDirWarning();
-      if (configDirWarning !== undefined) warnWithFallback(logger, configDirWarning);
-      assertClaudecodeConfigDirOutsideInputRoots({ inputRoots: config.getInputRoots() });
-    }
+    assertToolHomesOutsideInputRoots({ config, logger });
     return config;
+  }
+}
+
+/**
+ * For a global run, report a tool home environment variable rulesync will not
+ * honor, and refuse one that overlaps an input root. Targets listed only in the
+ * configuration file count too.
+ */
+function assertToolHomesOutsideInputRoots({
+  config,
+  logger,
+}: {
+  config: Config;
+  logger: Logger | undefined;
+}): void {
+  if (!config.getGlobal()) return;
+  if ([...config.getTargets(), ...config.getConfigFileTargets()].includes("kiro-cli")) {
+    const kiroHomeWarning = getKiroCliHomeWarning();
+    if (kiroHomeWarning !== undefined) warnWithFallback(logger, kiroHomeWarning);
+    assertKiroHomeOutsideInputRoots({
+      inputRoots: config.getInputRoots(),
+      // Name the file when only its targets bring kiro-cli into the check.
+      ...(config.getTargets().includes("kiro-cli")
+        ? {}
+        : { configFilePath: config.getConfigFilePath() }),
+    });
+  }
+  if (
+    [...config.getTargets(), ...config.getConfigFileTargets()].some(
+      (target) => target === "claudecode" || target === "claudecode-legacy",
+    )
+  ) {
+    const configDirWarning = getClaudecodeConfigDirWarning();
+    if (configDirWarning !== undefined) warnWithFallback(logger, configDirWarning);
+    assertClaudecodeConfigDirOutsideInputRoots({ inputRoots: config.getInputRoots() });
   }
 }
 

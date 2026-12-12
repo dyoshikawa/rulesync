@@ -6,6 +6,7 @@ import {
   checkPathTraversal,
   getHomeDirectory,
   isSameOrAncestor,
+  isSameOrAncestorIncludingLinks,
   realpathOfNearestExisting,
 } from "./file.js";
 
@@ -76,6 +77,53 @@ function stripTrailingSeparators({ path, value }: { path: PathFlavour; value: st
   return result;
 }
 
+type KiroCliHomeResolution =
+  | { kind: "relocated"; kiroHome: string }
+  | { kind: "default" }
+  | { kind: "ignored"; reason: "links-to-home" | "unresolvable"; value: string };
+
+/**
+ * Where Kiro CLI's global directory is, and, when rulesync declines a
+ * `KIRO_HOME` that Kiro itself would use, why. See {@link getKiroCliHome}.
+ */
+function resolveKiroCliHome(): KiroCliHomeResolution {
+  const value = process.env[KIRO_HOME_ENV];
+  if (!value) return { kind: "default" };
+  const homeDirectory = getHomeDirectory();
+  const kiroHome = resolveKiroHome({ value, homeDirectory });
+  if (kiroHome === undefined) return { kind: "default" };
+  const defaultHome = resolveKiroHome({
+    value: resolve(homeDirectory, KIRO_DIR),
+    homeDirectory,
+  });
+  if (kiroHome === defaultHome) return { kind: "default" };
+
+  // `resolve` gives a rooted Windows value (`\\kiro`) the current drive, as
+  // every other output root has one.
+  const resolved = resolve(kiroHome);
+  // On Windows, `realpathSync.native` (libuv's `uv_fs_realpath`) already
+  // strips the `\\?\` prefix and turns `\\?\UNC\` into `\\`, and it fails
+  // for a path it cannot express that way (a volume without a drive letter),
+  // which lands in the `unresolvable` branch below.
+  let realKiroHome: string;
+  let realHome: string;
+  let realDefaultHome: string;
+  try {
+    realKiroHome = realpathOfNearestExisting(resolved);
+    realHome = realpathOfNearestExisting(resolve(homeDirectory));
+    realDefaultHome = realpathOfNearestExisting(resolve(homeDirectory, KIRO_DIR));
+  } catch {
+    return { kind: "ignored", reason: "unresolvable", value };
+  }
+  if (resolveKiroHome({ value: realKiroHome, homeDirectory: realHome }) === undefined) {
+    return { kind: "ignored", reason: "links-to-home", value };
+  }
+  // A link to `~/.kiro` is the default directory under another name: Kiro and
+  // rulesync then use the same files, so nothing needs reporting.
+  if (realKiroHome === realDefaultHome) return { kind: "default" };
+  return { kind: "relocated", kiroHome: resolved };
+}
+
 /**
  * The global directory Kiro CLI reads when `KIRO_HOME` relocates it, or
  * `undefined` when the default `~/.kiro` applies — unset, ignored by Kiro, or
@@ -84,39 +132,33 @@ function stripTrailingSeparators({ path, value }: { path: PathFlavour; value: st
  * Beyond Kiro's own rules, a value that reaches the home directory or one of
  * its ancestors only through a symbolic link falls back too: the relocated
  * directory owns everything beneath it, so it must never be the home directory
- * in disguise. Any error while resolving the links falls back as well.
+ * in disguise. Any error while resolving the links falls back as well. Kiro has
+ * neither rule, so {@link getKiroCliHomeWarning} reports those two fallbacks.
  *
  * Only the `kiro-cli` target follows it: Kiro documents the variable for the
  * CLI's V3 harness, and not for the Kiro IDE.
  */
 export function getKiroCliHome(): string | undefined {
-  const value = process.env[KIRO_HOME_ENV];
-  if (!value) return undefined;
-  const homeDirectory = getHomeDirectory();
-  const kiroHome = resolveKiroHome({ value, homeDirectory });
-  if (kiroHome === undefined) return undefined;
-  const defaultHome = resolveKiroHome({
-    value: resolve(homeDirectory, KIRO_DIR),
-    homeDirectory,
-  });
-  if (kiroHome === defaultHome) return undefined;
+  const resolution = resolveKiroCliHome();
+  return resolution.kind === "relocated" ? resolution.kiroHome : undefined;
+}
 
-  // `resolve` gives a rooted Windows value (`\\kiro`) the current drive, as
-  // every other output root has one.
-  const resolved = resolve(kiroHome);
-  try {
-    const realKiroHome = realpathOfNearestExisting(resolved);
-    const realHome = realpathOfNearestExisting(resolve(homeDirectory));
-    if (resolveKiroHome({ value: realKiroHome, homeDirectory: realHome }) === undefined) {
-      return undefined;
-    }
-    if (realKiroHome === realpathOfNearestExisting(resolve(homeDirectory, KIRO_DIR))) {
-      return undefined;
-    }
-  } catch {
-    return undefined;
-  }
-  return resolved;
+/**
+ * A warning for a `KIRO_HOME` that Kiro CLI uses but rulesync does not: one
+ * that reaches the home directory or one of its ancestors through a symbolic
+ * link, or whose links could not be resolved. Kiro then reads `KIRO_HOME`
+ * while rulesync writes the `kiro-cli` global output to `~/.kiro`, so the user
+ * is told why. A value Kiro ignores as well (relative, a root, the home
+ * directory or an ancestor) needs no warning: both fall back to `~/.kiro`.
+ */
+export function getKiroCliHomeWarning(): string | undefined {
+  const resolution = resolveKiroCliHome();
+  if (resolution.kind !== "ignored") return undefined;
+  const why =
+    resolution.reason === "links-to-home"
+      ? "it reaches the home directory or one of its ancestors through a symbolic link"
+      : "its symbolic links could not be resolved";
+  return `${KIRO_HOME_ENV} ${JSON.stringify(resolution.value)} is not used by rulesync because ${why}, so the kiro-cli global output goes to ~/${KIRO_DIR} while Kiro CLI reads ${KIRO_HOME_ENV}. Point ${KIRO_HOME_ENV} at a dedicated directory, or unset it.`;
 }
 
 /**
@@ -125,31 +167,41 @@ export function getKiroCliHome(): string | undefined {
  * directory itself (`~/.rulesync`, not `~`), so the Kiro CLI's files
  * (`skills/`, `agents/`, `hooks/` …) would then be written over, or swept from,
  * the very sources they are generated from. A `KIRO_HOME` beside the source
- * directory (`~/kiro-work` next to `~/.rulesync/`) touches no source.
+ * directory (`~/kiro-work` next to `~/.rulesync/`) touches no source. Both
+ * sides are also compared with symbolic links resolved, so a link into
+ * `.rulesync/` (or macOS's `/tmp` versus `/private/tmp`) cannot slip past.
  *
  * This throws instead of falling back to `~/.kiro`: every Kiro adapter
  * resolves its paths from the environment alone (`getSettablePaths` knows no
  * input roots), so a fallback decided here could not reach them, and the run
  * would mix the two locations. Failing before anything is written is the safe
  * choice.
+ *
+ * `configFilePath` names the configuration file when `kiro-cli` is not in the
+ * run's own targets but only in that file's, so the error says where it came
+ * from.
  */
 export function assertKiroHomeOutsideInputRoots({
   inputRoots,
+  configFilePath,
 }: {
   inputRoots: readonly string[];
+  configFilePath?: string;
 }): void {
   const kiroHome = getKiroCliHome();
   if (kiroHome === undefined) return;
-  const path = process.platform === "win32" ? win32 : posix;
-  const caseInsensitive = process.platform === "darwin";
   for (const inputRoot of inputRoots) {
     const root = resolve(inputRoot);
     if (
-      isSameOrAncestor({ path, ancestor: kiroHome, descendant: root, caseInsensitive }) ||
-      isSameOrAncestor({ path, ancestor: root, descendant: kiroHome, caseInsensitive })
+      isSameOrAncestorIncludingLinks({ ancestor: kiroHome, descendant: root }) ||
+      isSameOrAncestorIncludingLinks({ ancestor: root, descendant: kiroHome })
     ) {
+      const origin =
+        configFilePath === undefined
+          ? ""
+          : ` kiro-cli comes from the targets of the configuration file ${JSON.stringify(configFilePath)}, not from this run's own targets.`;
       throw new Error(
-        `${KIRO_HOME_ENV} ${JSON.stringify(kiroHome)} overlaps the rulesync input root ${JSON.stringify(root)}, so the kiro-cli global output would land among its own sources. Point ${KIRO_HOME_ENV} at a directory outside the input roots, or unset it.`,
+        `${KIRO_HOME_ENV} ${JSON.stringify(kiroHome)} overlaps the rulesync input root ${JSON.stringify(root)}, so the kiro-cli global output would land among its own sources.${origin} Point ${KIRO_HOME_ENV} at a directory outside the input roots, or unset it.`,
       );
     }
   }

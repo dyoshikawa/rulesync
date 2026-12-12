@@ -32,6 +32,7 @@ import {
 } from "../types/tool-target-aliases.js";
 import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
 import { stripControlCharacters } from "../utils/control-characters.js";
+import { formatError } from "../utils/error.js";
 import { directoryExists, fileExists, readFileContent, resolvePath } from "../utils/file.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import { isRecord } from "../utils/type-guards.js";
@@ -893,17 +894,23 @@ function readDoctorInputRootConfig(config: Record<string, unknown> | undefined):
 }
 
 /**
- * Resolve the config the generated-output checks run against, or `undefined`
- * when it does not resolve (the config checks above report why).
+ * Resolve the config the generated-output checks run against. A config that
+ * does not resolve yields the error instead: the config checks above passed,
+ * so nothing has reported it yet (an environment variable such as `KIRO_HOME`
+ * or `CLAUDE_CONFIG_DIR` overlapping an input root, for example).
  */
-async function resolveConfigQuietly(configPath: string | undefined): Promise<Config | undefined> {
+async function resolveConfigQuietly(
+  configPath: string | undefined,
+): Promise<{ config: Config } | { error: unknown }> {
   try {
-    return await ConfigResolver.resolve(
-      { ...(configPath === undefined ? {} : { configPath }), silent: true },
-      { logger: new ConsoleLogger({ silent: true }) },
-    );
-  } catch {
-    return undefined;
+    return {
+      config: await ConfigResolver.resolve(
+        { ...(configPath === undefined ? {} : { configPath }), silent: true },
+        { logger: new ConsoleLogger({ silent: true }) },
+      ),
+    };
+  } catch (error) {
+    return { error };
   }
 }
 
@@ -1058,9 +1065,18 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
   // config itself has errors, which already fail the run.
   // The config is resolved once and shared by every such check; one that
   // still fails to resolve skips them all.
-  const config = diagnostics.some((d) => d.severity === "error")
+  const resolution = diagnostics.some((d) => d.severity === "error")
     ? undefined
     : await resolveConfigQuietly(options.configPath);
+  if (resolution !== undefined && "error" in resolution) {
+    diagnostics.push({
+      severity: "error",
+      code: "config/resolve-failed",
+      file: toDisplayPath(validatedConfigPath),
+      message: `The configuration does not resolve, so 'generate' would fail and the generated-output checks were skipped: ${formatError(resolution.error)}`,
+    });
+  }
+  const config = resolution !== undefined && "config" in resolution ? resolution.config : undefined;
   if (config !== undefined) {
     diagnostics.push(...(await checkCodexcliInstructionBudget({ config, toDisplayPath })));
     diagnostics.push(...(await checkSubagentSkillReferences({ config, toDisplayPath })));

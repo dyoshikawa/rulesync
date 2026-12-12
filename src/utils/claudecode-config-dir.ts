@@ -1,7 +1,7 @@
-import { isAbsolute, posix, relative, resolve, sep, win32 } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { CLAUDECODE_DIR } from "../constants/claudecode-paths.js";
-import { getHomeDirectory, isSameOrAncestor, realpathOfNearestExisting } from "./file.js";
+import { getHomeDirectory, isSameOrAncestorIncludingLinks } from "./file.js";
 
 export const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
 
@@ -25,43 +25,6 @@ export function withCanonicalClaudecodePaths<T>(fn: () => T): T {
 function readConfiguredValue(): string | undefined {
   const configured = process.env[CLAUDE_CONFIG_DIR_ENV]?.trim();
   return configured ? configured : undefined;
-}
-
-function getPathFlavour(): typeof posix | typeof win32 {
-  return process.platform === "win32" ? win32 : posix;
-}
-
-function isCaseInsensitivePlatform(): boolean {
-  return process.platform === "darwin" || process.platform === "win32";
-}
-
-/**
- * Whether `ancestor` is `descendant` itself or one of its ancestors, compared
- * both as spelled and with symbolic links resolved (for the parts that exist),
- * so a link cannot disguise the relationship.
- */
-function isSameOrAncestorIncludingLinks({
-  ancestor,
-  descendant,
-}: {
-  ancestor: string;
-  descendant: string;
-}): boolean {
-  const path = getPathFlavour();
-  const caseInsensitive = isCaseInsensitivePlatform();
-  if (isSameOrAncestor({ path, ancestor, descendant, caseInsensitive })) {
-    return true;
-  }
-  try {
-    return isSameOrAncestor({
-      path,
-      ancestor: realpathOfNearestExisting(ancestor),
-      descendant: realpathOfNearestExisting(descendant),
-      caseInsensitive,
-    });
-  } catch {
-    return false;
-  }
 }
 
 /**

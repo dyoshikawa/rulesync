@@ -2024,3 +2024,34 @@ export function realpathOfNearestExisting(target: string): string {
   }
   return join(realpathSync.native(current), ...missing);
 }
+
+/**
+ * Whether `ancestor` is `descendant` itself or one of its ancestors, compared
+ * both as spelled and with symbolic links resolved (for the parts that exist),
+ * so a link cannot disguise the relationship. The comparison uses the current
+ * platform's path rules and ignores case on macOS and Windows. A path whose
+ * links cannot be resolved is judged as spelled only.
+ */
+export function isSameOrAncestorIncludingLinks({
+  ancestor,
+  descendant,
+}: {
+  ancestor: string;
+  descendant: string;
+}): boolean {
+  const path = process.platform === "win32" ? win32 : posix;
+  const caseInsensitive = process.platform === "darwin" || process.platform === "win32";
+  if (isSameOrAncestor({ path, ancestor, descendant, caseInsensitive })) {
+    return true;
+  }
+  try {
+    return isSameOrAncestor({
+      path,
+      ancestor: realpathOfNearestExisting(ancestor),
+      descendant: realpathOfNearestExisting(descendant),
+      caseInsensitive,
+    });
+  } catch {
+    return false;
+  }
+}
