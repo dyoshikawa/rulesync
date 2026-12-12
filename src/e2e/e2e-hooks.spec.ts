@@ -941,6 +941,8 @@ describe("E2E: hooks", () => {
         hooks: {
           preToolUse: [{ matcher: "exec", command: ".rulesync/hooks/pre-run.sh" }],
           stop: [{ command: ".rulesync/hooks/on-stop.sh" }],
+          // Devin-only event (CLI v3000.17.16).
+          sessionTitle: [{ command: ".rulesync/hooks/title.sh" }],
         },
       },
       null,
@@ -958,6 +960,9 @@ describe("E2E: hooks", () => {
     expect(parsed.Stop).toBeDefined();
     expect(JSON.stringify(parsed)).toContain(".rulesync/hooks/pre-run.sh");
     expect(JSON.stringify(parsed)).toContain(".rulesync/hooks/on-stop.sh");
+    expect(parsed.SessionTitle).toEqual([
+      { hooks: [{ type: "command", command: ".rulesync/hooks/title.sh" }] },
+    ]);
   });
 
   it("should generate reasonix hooks (.reasonix/settings.json, flat per-event arrays)", async () => {
