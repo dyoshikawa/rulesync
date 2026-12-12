@@ -106,6 +106,50 @@ describe("BbMcp", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("should warn about, but still write, servers bb's schema skips", async () => {
+    const skipped = {
+      streamable: { type: "streamable-http", url: "https://example.com/mcp" },
+      bareUrl: { url: "https://example.com/mcp" },
+      ws: { type: "ws", url: "wss://example.com/mcp" },
+      arrayCommand: { command: ["npx", "server"] },
+      numericEnv: { command: "node", env: { PORT: 3000 } },
+      numericHeader: { type: "http", url: "https://example.com/mcp", headers: { X: 1 } },
+    };
+    const { logger, warn } = makeLogger();
+    const mcp = await BbMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: makeRulesyncMcp({ ...servers, ...skipped }),
+      logger,
+    });
+
+    const messages = warn.mock.calls.map((call) => String(call[0]));
+    expect(messages).toHaveLength(Object.keys(skipped).length);
+    for (const name of Object.keys(skipped)) {
+      expect(messages.some((m) => m.includes(`"${name}"`) && m.includes("skipped by bb"))).toBe(
+        true,
+      );
+    }
+    expect(Object.keys(JSON.parse(mcp.getFileContent()).mcpServers)).toEqual([
+      ...Object.keys(servers),
+      ...Object.keys(skipped),
+    ]);
+  });
+
+  it("should warn that bb ignores disabled: true", async () => {
+    const { logger, warn } = makeLogger();
+    const mcp = await BbMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: makeRulesyncMcp({ off: { command: "node", disabled: true } }),
+      logger,
+    });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("`disabled: true`");
+    expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+      off: { command: "node", disabled: true },
+    });
+  });
+
   it("should import servers back into the canonical shape", async () => {
     await writeFileContent(
       join(testDir, ".mcp.json"),

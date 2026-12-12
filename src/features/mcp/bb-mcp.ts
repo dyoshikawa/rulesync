@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { BB_MCP_FILE_NAME, BB_RESERVED_MCP_SERVER_NAME } from "../../constants/bb-paths.js";
 import { isMcpServers, type McpServers } from "../../types/mcp.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import type { Logger } from "../../utils/logger.js";
 import {
   omitPrototypePollutionKeys,
   PROTOTYPE_POLLUTION_KEYS,
@@ -56,6 +57,91 @@ function convertFromBbFormat(mcpServers: unknown): McpServers {
     result[serverName] = omitPrototypePollutionKeys(serverConfig);
   }
   return result;
+}
+
+function isStringRecord(value: unknown): boolean {
+  return isRecord(value) && Object.values(value).every((entry) => typeof entry === "string");
+}
+
+/**
+ * Why bb would skip this server, or `undefined` when bb accepts it. Mirrors
+ * bb's zod schema for workspace servers: a stdio entry (`type` omitted or
+ * `"stdio"`) needs a non-empty string `command`, string `args` and a
+ * string-valued `env`; a remote entry needs `type: "http"` or `"sse"`, a
+ * non-empty `url` and string-valued `headers`. Anything else (another `type`
+ * such as `streamable-http` or `ws`, a bare `url` with no `type`, an array
+ * `command`) fails the union and bb drops the server.
+ * @see https://github.com/get-bb/bb/blob/main/packages/provider-bridge-acp/src/bridge/workspace-mcp-servers.ts
+ */
+function describeBbSkipReason(config: Record<string, unknown>): string | undefined {
+  const type = config.type;
+  if (type === undefined || type === "stdio") {
+    if (typeof config.command !== "string" || config.command.length === 0) {
+      return typeof config.url === "string" && type === undefined
+        ? 'a remote server needs `type: "http"` or `type: "sse"`'
+        : "a stdio server needs `command` as a non-empty string";
+    }
+    if (
+      config.args !== undefined &&
+      !(Array.isArray(config.args) && config.args.every((arg) => typeof arg === "string"))
+    ) {
+      return "`args` must be a list of strings";
+    }
+    if (config.env !== undefined && !isStringRecord(config.env)) {
+      return "every `env` value must be a string";
+    }
+    return undefined;
+  }
+  if (type === "http" || type === "sse") {
+    if (typeof config.url !== "string" || config.url.length === 0) {
+      return "a remote server needs a non-empty `url`";
+    }
+    if (config.headers !== undefined && !isStringRecord(config.headers)) {
+      return "every `headers` value must be a string";
+    }
+    return undefined;
+  }
+  return `bb supports only the "stdio", "http" and "sse" types, not ${JSON.stringify(type)}`;
+}
+
+/**
+ * Warn about servers bb will not run as written. The entries are still
+ * written: the file is shared with Claude Code and other agents, which read
+ * them on their own terms.
+ */
+function warnAboutBbIncompatibleServers({
+  mcpServers,
+  relativePath,
+  logger,
+}: {
+  mcpServers: McpServers;
+  relativePath: string;
+  logger?: Logger;
+}): void {
+  if (!logger) return;
+  for (const [name, config] of Object.entries(mcpServers)) {
+    if (!isRecord(config)) continue;
+    // bb reserves `bb-bridge` for its own server and skips a workspace server
+    // of that name.
+    if (name === BB_RESERVED_MCP_SERVER_NAME) {
+      logger.warn(
+        `MCP server "${name}" in ${relativePath} is reserved by bb and will not be passed to bb's ACP agents. Rename it to reach them.`,
+      );
+      continue;
+    }
+    const reason = describeBbSkipReason(config);
+    if (reason !== undefined) {
+      logger.warn(
+        `MCP server "${name}" in ${relativePath} will be skipped by bb's ACP agents: ${reason}.`,
+      );
+      continue;
+    }
+    if (config.disabled === true) {
+      logger.warn(
+        `MCP server "${name}" in ${relativePath} is marked \`disabled: true\`, which bb ignores: bb's ACP agents still start it.`,
+      );
+    }
+  }
 }
 
 /**
@@ -129,14 +215,11 @@ export class BbMcp extends ToolMcp {
     // Use getMcpServers() (not getJson()) so rulesync-only fields are stripped.
     const mcpServers = rulesyncMcp.getMcpServers();
 
-    // bb reserves `bb-bridge` for its own server and skips a workspace server
-    // of that name. The entry is still written — the file is shared with
-    // Claude Code and other agents, which do read it — but bb users are told.
-    if (Object.hasOwn(mcpServers, BB_RESERVED_MCP_SERVER_NAME)) {
-      logger?.warn(
-        `MCP server "${BB_RESERVED_MCP_SERVER_NAME}" in ${join(paths.relativeDirPath, paths.relativeFilePath)} is reserved by bb and will not be passed to bb's ACP agents. Rename it to reach them.`,
-      );
-    }
+    warnAboutBbIncompatibleServers({
+      mcpServers,
+      relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
+      logger,
+    });
 
     const fileContent = JSON.stringify(
       {
