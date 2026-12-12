@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { readFileContent, writeFileContent } from "../../utils/file.js";
-import { KimiCodeMcp, KimiCodeMcpConfigToml } from "./kimi-code-mcp.js";
+import { KimiCodeMcp, KimiCodeMcpConfigToml, toKimiCodeServers } from "./kimi-code-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
 const CONFIG_PATH = [".kimi-code", "config.toml"] as const;
@@ -416,7 +416,25 @@ describe("KimiCodeMcp global config defaults", () => {
       );
     });
 
-    it("should import a partial override and keep an explicit enabled: true", async () => {
+    it("should ignore a canonical enabled on a partial override and derive enabled from disabled only", () => {
+      const logger = createMockLogger();
+      const converted = toKimiCodeServers({
+        servers: {
+          onlyFilter: { enabled: true },
+          both: { enabled: true, disabled: true },
+        },
+        allowPartialOverrides: true,
+        logger,
+      });
+
+      expect(converted).toEqual({ both: { enabled: false } });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('skipping "onlyFilter" because it has neither connection fields'),
+      );
+    });
+
+    it("should import a partial override into the kimi-code block and keep an explicit enabled: true", async () => {
       await writeFileContent(
         join(testDir, ".kimi-code", "mcp.json"),
         JSON.stringify({
@@ -424,27 +442,68 @@ describe("KimiCodeMcp global config defaults", () => {
             github: { enabled: false },
             slack: { enabled: true, deferred: false },
             linear: { disabledTools: ["delete"] },
+            fs: { transport: "stdio", command: "npx", args: ["fs"] },
           },
         }),
       );
 
       const imported = (await KimiCodeMcp.fromFile({ outputRoot: testDir })).toRulesyncMcp();
+      const importedJson = JSON.parse(imported.getFileContent());
 
-      expect(JSON.parse(imported.getFileContent()).mcpServers).toEqual({
-        github: { disabled: true },
-        slack: { disabled: false, deferred: false },
-        linear: { disabledTools: ["delete"] },
+      // Only Kimi reads a connection-less entry, so it stays out of the
+      // shared map every other target generates from.
+      expect(importedJson.mcpServers).toEqual({
+        fs: { type: "stdio", command: "npx", args: ["fs"] },
+      });
+      expect(importedJson["kimi-code"]).toEqual({
+        mcpServers: {
+          github: { disabled: true },
+          slack: { disabled: false, deferred: false },
+          linear: { disabledTools: ["delete"] },
+        },
       });
 
       const regenerated = await KimiCodeMcp.fromRulesyncMcp({
         outputRoot: testDir,
-        rulesyncMcp: imported,
+        rulesyncMcp: imported.forTarget({ toolTarget: "kimi-code" }),
       });
 
       expect(JSON.parse(regenerated.getFileContent()).mcpServers).toEqual({
         github: { enabled: false },
         slack: { enabled: true, deferred: false },
         linear: { disabledTools: ["delete"] },
+        fs: { transport: "stdio", command: "npx", args: ["fs"] },
+      });
+    });
+
+    it("should keep the imported partial overrides beside the global [mcp] defaults", async () => {
+      await writeFileContent(join(testDir, ...CONFIG_PATH), "[mcp]\nstartup_wait_ms = 500\n");
+      await writeFileContent(
+        join(testDir, ".kimi-code", "mcp.json"),
+        JSON.stringify({ mcpServers: { github: { enabled: false } } }),
+      );
+
+      const imported = (
+        await KimiCodeMcp.fromFile({ outputRoot: testDir, global: true })
+      ).toRulesyncMcp();
+
+      expect(JSON.parse(imported.getFileContent())["kimi-code"]).toEqual({
+        startupWaitMs: 500,
+        mcpServers: { github: { disabled: true } },
+      });
+    });
+
+    it("should write a partial override authored under kimi-code.mcpServers", async () => {
+      const generated = await KimiCodeMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcp({
+          mcpServers: {},
+          "kimi-code": { mcpServers: { github: { disabled: true } } },
+        }).forTarget({ toolTarget: "kimi-code" }),
+      });
+
+      expect(JSON.parse(generated.getFileContent()).mcpServers).toEqual({
+        github: { enabled: false },
       });
     });
   });

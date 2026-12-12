@@ -23,6 +23,7 @@ import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, parseSharedConfig } from "../shared/shared-config-gateway.js";
 import { parseMcpJsonOrThrow } from "./mcp-json-config.js";
+import { declaresNoTransport, splitMcpServersByTransport } from "./mcp-transport.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -139,22 +140,23 @@ const KIMI_CODE_PARTIAL_OVERRIDE_KEYS = [
   "disabledTools",
 ] as const;
 
-/** Whether a server names no transport and no connection target at all. */
-function isConnectionlessServer(server: Record<string, unknown>): boolean {
-  return (
-    server.transport === undefined &&
-    server.type === undefined &&
-    server.command === undefined &&
-    server.url === undefined &&
-    server.httpUrl === undefined
-  );
-}
+/**
+ * The override keys copied as-is from a canonical server. Kimi's `enabled` is
+ * derived from canonical `disabled` only: canonical `enabled` is rulesync's
+ * generation filter, not a tool setting, so it is never copied.
+ */
+const KIMI_CODE_PARTIAL_OVERRIDE_COPIED_KEYS = [
+  "deferred",
+  "enabledTools",
+  "disabledTools",
+] as const;
 
 /**
  * Convert a canonical server without connection fields into Kimi's partial
- * project override, keeping only the override keys. Canonical `disabled` maps
- * to Kimi's `enabled` (canonical `enabled` is rulesync's generation filter and
- * never reaches here). Returns `null` when nothing is left to override.
+ * project override, keeping only the override keys. Kimi's `enabled` comes
+ * from canonical `disabled` alone; canonical `enabled` (rulesync's generation
+ * filter, normally stripped by `getMcpServers()`) is ignored. Returns `null`
+ * when nothing is left to override.
  */
 function toKimiCodePartialOverride({
   name,
@@ -166,7 +168,7 @@ function toKimiCodePartialOverride({
   logger?: Logger;
 }): Record<string, unknown> | null {
   const converted: Record<string, unknown> = {};
-  for (const field of KIMI_CODE_PARTIAL_OVERRIDE_KEYS) {
+  for (const field of KIMI_CODE_PARTIAL_OVERRIDE_COPIED_KEYS) {
     if (server[field] !== undefined) {
       converted[field] = server[field];
     }
@@ -183,7 +185,8 @@ function toKimiCodePartialOverride({
   const dropped = Object.keys(server).filter(
     (key) =>
       key !== "disabled" &&
-      !(KIMI_CODE_PARTIAL_OVERRIDE_KEYS as readonly string[]).includes(key) &&
+      key !== "enabled" &&
+      !(KIMI_CODE_PARTIAL_OVERRIDE_COPIED_KEYS as readonly string[]).includes(key) &&
       server[key] !== undefined,
   );
   if (dropped.length > 0) {
@@ -232,7 +235,7 @@ function toKimiCodeServer({
     return null;
   }
 
-  if (isConnectionlessServer(server)) {
+  if (declaresNoTransport(server)) {
     return toKimiCodeConnectionlessServer({ name, server, allowPartialOverride, logger });
   }
 
@@ -344,7 +347,7 @@ export function fromKimiCodeServers({
   return Object.fromEntries(
     Object.entries(servers).map(([name, server]) => {
       const { transport, enabled, ...rest } = server;
-      if (isConnectionlessServer(server)) {
+      if (declaresNoTransport(server)) {
         // A partial project override (Kimi Code 2.9.0). Keep an explicit
         // `enabled: true` as `disabled: false`: here it re-enables a user-level
         // server, so dropping it as the default would change behavior.
@@ -488,7 +491,7 @@ const KIMI_CODE_MAX_STARTUP_WAIT_MS = 2147483647;
 function toKimiCodeMilliseconds({
   value,
   key,
-  max = Number.MAX_SAFE_INTEGER,
+  max,
   logger,
 }: {
   value: unknown;
@@ -499,10 +502,15 @@ function toKimiCodeMilliseconds({
   if (value === undefined) {
     return undefined;
   }
-  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max) {
+  if (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    (max === undefined || value <= max)
+  ) {
     return value;
   }
-  if (max !== Number.MAX_SAFE_INTEGER) {
+  if (max !== undefined) {
     warnWithFallback(
       logger,
       `Kimi Code MCP: dropping ${key} because it is not an integer number of milliseconds from 0 to ${max}.`,
@@ -835,6 +843,20 @@ export class KimiCodeMcp extends ToolMcp {
   }
 
   toRulesyncMcp(): RulesyncMcp {
+    // A partial project override (an entry without connection fields) only
+    // means something to Kimi, which reuses the same-named user-level server.
+    // In the shared map every other target would try to write it as a server
+    // it can start, so it goes in the `kimi-code.mcpServers` block instead.
+    const { shared, toolOnly } = splitMcpServersByTransport(
+      fromKimiCodeServers({
+        servers: isMcpServers(this.json.mcpServers) ? this.json.mcpServers : {},
+        logger: this.logger,
+      }),
+    );
+    const kimiCodeBlock = {
+      ...this.configDefaults,
+      ...(Object.keys(toolOnly).length > 0 && { mcpServers: toolOnly }),
+    };
     return new RulesyncMcp({
       outputRoot: getKimiCodeRulesyncOutputRoot({
         nativeOutputRoot: this.outputRoot,
@@ -845,13 +867,8 @@ export class KimiCodeMcp extends ToolMcp {
       fileContent: JSON.stringify(
         {
           ...this.json,
-          mcpServers: fromKimiCodeServers({
-            servers: isMcpServers(this.json.mcpServers) ? this.json.mcpServers : {},
-            logger: this.logger,
-          }),
-          ...(Object.keys(this.configDefaults).length > 0 && {
-            "kimi-code": this.configDefaults,
-          }),
+          mcpServers: shared,
+          ...(Object.keys(kimiCodeBlock).length > 0 && { "kimi-code": kimiCodeBlock }),
         },
         null,
         2,
