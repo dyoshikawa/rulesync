@@ -120,7 +120,7 @@ describe("CrushPermissions", () => {
       });
     });
 
-    it("should warn when Crush would register an allowed MCP tool under a hashed name", async () => {
+    it("should also write the legacy spelling of an allowed MCP tool Crush hashes, and warn", async () => {
       const logger = createMockLogger();
       const permissions = await CrushPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
@@ -131,13 +131,43 @@ describe("CrushPermissions", () => {
         logger,
       });
 
+      // Crush v0.105.0+ registers `docker.io`'s tool under a hashed name; the
+      // legacy spelling is the one its upgrade shim turns into that name.
       expect(permissions.getJson()).toEqual({
-        permissions: { allowed_tools: ["mcp__docker.io__list", "mcp__github__create_issue"] },
+        permissions: {
+          allowed_tools: [
+            "mcp__docker.io__list",
+            "mcp_docker.io_list",
+            "mcp__github__create_issue",
+          ],
+        },
       });
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('"mcp__docker.io__list" is written as is'),
+        expect.stringContaining('legacy spelling "mcp_docker.io_list" is written next to it'),
       );
+
+      // Regenerating over that output is stable, and an `ask` retracts both.
+      await writeFileContent(projectConfigPath(), permissions.getFileContent());
+      const regenerated = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({
+          "mcp__docker.io__list": { "*": "allow" },
+          mcp__github__create_issue: { "*": "allow" },
+        }),
+      });
+      expect(regenerated.getJson()).toEqual(permissions.getJson());
+
+      const retracted = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({
+          "mcp__docker.io__list": { "*": "ask" },
+          mcp__github__create_issue: { "*": "allow" },
+        }),
+      });
+      expect(retracted.getJson()).toEqual({
+        permissions: { allowed_tools: ["mcp__github__create_issue"] },
+      });
     });
 
     it("should skip pattern-specific rules and keep a restricted tool on prompt", async () => {

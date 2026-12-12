@@ -110,7 +110,8 @@ function isCanonicalMcpCategory(category: string): boolean {
 // The pre-v0.105.0 spelling (`mcp_<server>_<tool>`) of a canonical MCP
 // category, which earlier rulesync releases wrote. Crush only keeps it working
 // through a load-time upgrade shim, so a generate replaces it with the current
-// name instead of keeping both.
+// name, except for a name Crush hashes, where the legacy entry is the only one
+// that matches (through that shim) and is written next to the current name.
 function toLegacyCrushMcpName(canonical: string): string {
   return `${MCP_CRUSH_PREFIX}${canonical.slice(MCP_CATEGORY_PREFIX.length).replaceAll("__", "_")}`;
 }
@@ -782,20 +783,23 @@ function convertRulesyncToCrushLists({
       );
     }
     actionByTool.set(toolName, catchAllAction);
-    if (
-      catchAllAction === "allow" &&
-      isCanonicalMcpCategory(category) &&
-      !isCrushPlainMcpName(toolName)
-    ) {
-      logger?.warn(
-        `Crush permissions: ${quoteValueForWarning(toolName)} is written as is, but Crush ` +
-          `v0.105.0+ registers an MCP tool whose server or tool name has characters outside ` +
-          `[a-zA-Z0-9_-] (or a doubled, leading or trailing underscore, or is too long) under a ` +
-          `name with a hash suffix, so this allowed_tools entry may not match it.`,
-      );
-    }
     if (catchAllAction === "allow") {
       lists.allowed.push(toolName);
+      if (isCanonicalMcpCategory(category) && !isCrushPlainMcpName(toolName)) {
+        // Crush registers this tool under a hashed name rulesync does not
+        // reproduce, so the current spelling alone would match nothing. The
+        // legacy spelling is written too: Crush's load-time upgrade turns it
+        // into the hashed name, as long as the server is configured in `mcp`.
+        const legacyName = toLegacyCrushMcpName(category);
+        lists.allowed.push(legacyName);
+        logger?.warn(
+          `Crush permissions: Crush v0.105.0+ registers the MCP tool ${quoteValueForWarning(toolName)} ` +
+            `under a name with a hash suffix, because its server or tool name has characters outside ` +
+            `[a-zA-Z0-9_-] (or a doubled, leading or trailing underscore, or is too long). The legacy ` +
+            `spelling ${quoteValueForWarning(legacyName)} is written next to it, which Crush upgrades to ` +
+            `the hashed name only when the server is configured under its "mcp" key.`,
+        );
+      }
     } else if (catchAllAction === "deny") {
       lists.disabled.push(toolName);
     }
