@@ -134,6 +134,218 @@ function renameEnabledToolsToTools({
   return { ...rest, tools: enabledTools };
 }
 
+const MAX_PORT = 65535;
+
+function isValidPort(value: unknown): value is number {
+  return Number.isInteger(value) && Number(value) >= 1 && Number(value) <= MAX_PORT;
+}
+
+function isNonEmptyStringArray(value: unknown): value is string[] {
+  return isStringArray(value) && value.length > 0;
+}
+
+/**
+ * Canonical (Claude Code style) `oauth` keys that map onto a Copilot CLI
+ * field. Copilot CLI reads OAuth settings flat on a remote server entry
+ * (`oauthClientId`, `oauthScopes`, `oauthPublicClient`, `oauthGrantType`) plus
+ * `auth.redirectPort`; the nested `oauth.clientId` / `oauth.callbackPort` it
+ * once read are legacy, migrated since v1.0.52 and warned about at startup
+ * since v1.0.118.
+ */
+const COPILOTCLI_OAUTH_KEYS: ReadonlySet<string> = new Set([
+  "clientId",
+  "callbackPort",
+  "scopes",
+  "scope",
+]);
+
+type OauthFieldMapping = {
+  /** Fields to set on the server entry. */
+  patch?: Record<string, unknown>;
+  /** Why the nested value does not go out. */
+  warning?: string;
+};
+
+const keptNativeWarning = (nativeKey: string, canonicalKey: string): string =>
+  `keeping '${nativeKey}' and dropping 'oauth.${canonicalKey}', which sets the same field.`;
+
+const malformedWarning = (key: string, expected: string): string =>
+  `dropping malformed 'oauth.${key}': expected ${expected}.`;
+
+function mapOauthClientId({
+  oauth,
+  server,
+}: {
+  oauth: Record<string, unknown>;
+  server: Record<string, unknown>;
+}): OauthFieldMapping {
+  const clientId = oauth["clientId"];
+  if (clientId === undefined) return {};
+  if (Object.hasOwn(server, "oauthClientId")) {
+    return { warning: keptNativeWarning("oauthClientId", "clientId") };
+  }
+  if (typeof clientId === "string" && clientId.trim() !== "") {
+    return { patch: { oauthClientId: clientId } };
+  }
+  return { warning: malformedWarning("clientId", "a non-empty string") };
+}
+
+function mapOauthCallbackPort({
+  oauth,
+  server,
+}: {
+  oauth: Record<string, unknown>;
+  server: Record<string, unknown>;
+}): OauthFieldMapping {
+  const callbackPort = oauth["callbackPort"];
+  if (callbackPort === undefined) return {};
+  const auth = server["auth"];
+  if (auth !== undefined && !isPlainObject(auth)) {
+    return {
+      warning:
+        "dropping 'oauth.callbackPort', since 'auth' is not an object to hold 'redirectPort'.",
+    };
+  }
+  if (isPlainObject(auth) && Object.hasOwn(auth, "redirectPort")) {
+    return { warning: keptNativeWarning("auth.redirectPort", "callbackPort") };
+  }
+  if (!isValidPort(callbackPort)) {
+    return { warning: malformedWarning("callbackPort", `a port number between 1 and ${MAX_PORT}`) };
+  }
+  return { patch: { auth: { ...auth, redirectPort: callbackPort } } };
+}
+
+function mapOauthScopes({
+  oauth,
+  server,
+}: {
+  oauth: Record<string, unknown>;
+  server: Record<string, unknown>;
+}): OauthFieldMapping {
+  const scopes = oauth["scopes"];
+  const scope = oauth["scope"];
+  if (scopes === undefined && scope === undefined) return {};
+  if (Object.hasOwn(server, "oauthScopes")) {
+    return { warning: keptNativeWarning("oauthScopes", scopes !== undefined ? "scopes" : "scope") };
+  }
+  if (scopes !== undefined) {
+    if (!isNonEmptyStringArray(scopes)) {
+      return { warning: malformedWarning("scopes", "a non-empty list of strings") };
+    }
+    return {
+      patch: { oauthScopes: scopes },
+      ...(scope !== undefined && {
+        warning: "dropping 'oauth.scope', since 'oauth.scopes' already sets 'oauthScopes'.",
+      }),
+    };
+  }
+  const scopeList = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : [];
+  if (scopeList.length === 0) {
+    return { warning: malformedWarning("scope", "a non-empty space-separated string") };
+  }
+  return { patch: { oauthScopes: scopeList } };
+}
+
+/**
+ * Write a remote server's canonical `oauth` object as the flat fields Copilot
+ * CLI reads, so the generated config does not carry the deprecated nested
+ * shape:
+ * - `clientId` (non-empty string) → `oauthClientId`
+ * - `callbackPort` (port number) → `auth.redirectPort`, merged into any `auth`
+ *   object the server already has
+ * - `scopes` (non-empty string list), or else a space-separated `scope`
+ *   string → `oauthScopes`
+ *
+ * A flat field the server already sets wins over its nested spelling, so a
+ * value authored for Copilot CLI is never overwritten. Every other `oauth` key
+ * (e.g. Claude Code's `authServerMetadataUrl`) has no Copilot CLI counterpart
+ * and is dropped with a warning, as is a malformed value or a non-object
+ * `oauth`.
+ *
+ * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
+ * @see https://github.com/github/copilot-cli/blob/main/changelog.md
+ */
+function flattenOauthForCopilotcli({
+  server,
+  serverName,
+  logger,
+}: {
+  server: Record<string, unknown>;
+  serverName: string;
+  logger?: Logger;
+}): Record<string, unknown> {
+  const { oauth, ...rest } = server;
+  if (oauth === undefined) {
+    return rest;
+  }
+  const warn = (message: string): void => {
+    logger?.warn(`[CopilotcliMcp] MCP server ${quoteForLog(serverName)}: ${message}`);
+  };
+  if (!isPlainObject(oauth)) {
+    warn("dropping 'oauth', which must be an object to map onto Copilot CLI's OAuth fields.");
+    return rest;
+  }
+
+  for (const key of Object.keys(oauth)) {
+    if (!COPILOTCLI_OAUTH_KEYS.has(key)) {
+      warn(`dropping 'oauth.${key}', which Copilot CLI does not read.`);
+    }
+  }
+
+  const result: Record<string, unknown> = { ...rest };
+  for (const map of [mapOauthClientId, mapOauthCallbackPort, mapOauthScopes]) {
+    const { patch, warning } = map({ oauth, server: rest });
+    if (warning !== undefined) warn(warning);
+    if (patch !== undefined) Object.assign(result, patch);
+  }
+  return result;
+}
+
+/**
+ * Reverse of {@link flattenOauthForCopilotcli}: gather Copilot CLI's flat
+ * `oauthClientId`, `auth.redirectPort` and `oauthScopes` back into the
+ * canonical `oauth` object, so they reach other tools on the next generate in
+ * the shape those tools are translated from. A legacy nested `oauth` object
+ * the file still carries is kept as the base, with the flat fields winning, as
+ * Copilot CLI's own migration does. `auth` is removed once `redirectPort` was
+ * its only key. Copilot-only fields with no canonical counterpart
+ * (`oauthPublicClient`, `oauthGrantType`) stay on the server as they are.
+ */
+function nestOauthFromCopilotcli(server: Record<string, unknown>): Record<string, unknown> {
+  const { oauthClientId, oauthScopes, auth, oauth: legacyOauth, ...rest } = server;
+  const oauth: Record<string, unknown> = isPlainObject(legacyOauth) ? { ...legacyOauth } : {};
+  const result: Record<string, unknown> = { ...rest };
+
+  if (typeof oauthClientId === "string") {
+    oauth["clientId"] = oauthClientId;
+  } else if (oauthClientId !== undefined) {
+    result["oauthClientId"] = oauthClientId;
+  }
+
+  if (isStringArray(oauthScopes)) {
+    oauth["scopes"] = oauthScopes;
+  } else if (oauthScopes !== undefined) {
+    result["oauthScopes"] = oauthScopes;
+  }
+
+  if (isPlainObject(auth) && isValidPort(auth["redirectPort"])) {
+    oauth["callbackPort"] = auth["redirectPort"];
+    const { redirectPort: _redirectPort, ...otherAuth } = auth;
+    if (Object.keys(otherAuth).length > 0) {
+      result["auth"] = otherAuth;
+    }
+  } else if (auth !== undefined) {
+    result["auth"] = auth;
+  }
+
+  if (Object.keys(oauth).length > 0) {
+    result["oauth"] = oauth;
+  } else if (legacyOauth !== undefined) {
+    result["oauth"] = legacyOauth;
+  }
+  return result;
+}
+
 /**
  * Resolves and sets the transport type for each MCP server config.
  * GitHub Copilot CLI requires the "type" field for each server. A server it
@@ -193,7 +405,11 @@ function addTypeField(mcpServers: McpServers, logger?: Logger): CopilotcliMcpCon
       // `CopilotcliMcp.getAuxiliaryFiles`.
       const { httpUrl: _httpUrl, disabled: _disabled, ...rest } = parsed;
       result[name] = {
-        ...renameEnabledToolsToTools({ server: rest, serverName: name, logger }),
+        ...flattenOauthForCopilotcli({
+          server: renameEnabledToolsToTools({ server: rest, serverName: name, logger }),
+          serverName: name,
+          logger,
+        }),
         type,
         url,
       };
@@ -202,7 +418,19 @@ function addTypeField(mcpServers: McpServers, logger?: Logger): CopilotcliMcpCon
 
     // `httpUrl` is a canonical-only alias and does not go out on this branch
     // either, even though a local server has no business carrying one.
-    const { httpUrl: _localHttpUrl, disabled: _localDisabled, ...local } = parsed;
+    // OAuth applies to remote servers only, and a nested `oauth` object is the
+    // legacy shape Copilot CLI warns about at startup, so it does not go out.
+    const {
+      httpUrl: _localHttpUrl,
+      disabled: _localDisabled,
+      oauth: localOauth,
+      ...local
+    } = parsed;
+    if (localOauth !== undefined) {
+      logger?.warn(
+        `[CopilotcliMcp] MCP server ${quoteForLog(name)}: dropping 'oauth', which Copilot CLI reads only on remote (http/sse) servers.`,
+      );
+    }
     const command = resolveLocalMcpCommand(parsed);
     const [head, ...tail] = command;
     if (head === undefined) {
@@ -244,7 +472,9 @@ function removeTypeField(config: CopilotcliMcpConfig): McpServers {
     // `enabledTools` is `string[]`, and `RulesyncMcp` throws on a schema
     // failure — carrying a string through would reject the WHOLE imported MCP
     // file rather than one key.
-    const { tools, ...withoutTools } = server;
+    // Copilot CLI's flat OAuth fields are folded back into the canonical
+    // `oauth` object first (see `nestOauthFromCopilotcli`).
+    const { tools, ...withoutTools } = nestOauthFromCopilotcli(server);
     const restored = (
       isStringArray(tools)
         ? { ...withoutTools, enabledTools: tools }
