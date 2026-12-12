@@ -408,16 +408,26 @@ export class VibePermissions extends ToolPermissions {
         warned: warnedLegacyAllow,
         logger,
       });
+      const translatedRules = translateVibeWebToolRules({
+        vibeToolNames,
+        category,
+        rules,
+        global,
+        logger,
+      });
       applyCategoryRules({
         vibeToolNames,
         category,
-        rules: translateVibeWebToolRules({ vibeToolNames, category, rules, global, logger }),
+        rules: translatedRules,
         tools,
         enabledTools,
         disabledTools,
         allowlistMode,
         logger,
       });
+      if (vibeToolNames[0] === VIBE_WEB_FETCH_TOOL) {
+        applyWebFetchSource({ rules: translatedRules, tools, global, logger });
+      }
     }
 
     applyStandDownShellDenies({ shellRules, tools, standDownShells, disabledTools, logger });
@@ -538,7 +548,9 @@ export class VibePermissions extends ToolPermissions {
       // rather than left to the loop above, because a glob entry carries out under
       // its own literal name (`read_*`) and would leave the table it silences
       // (`read_file` → the `read` category) with no deny at all.
-      if (disablesToolName(vibeToolName)) {
+      // `source = "off"` on native `web_fetch` (v3.2.3+) exposes no fetch tool at
+      // all, so it is a switched-off tool just like a `disabled_tools` entry.
+      if (disablesToolName(vibeToolName) || isWebFetchSourceOff({ vibeToolName, toolConfig })) {
         silencedCategories.add(category);
         const denied = ensurePermission(permission, category);
         denied["*"] = "deny";
@@ -562,6 +574,9 @@ export class VibePermissions extends ToolPermissions {
       }
       for (const pattern of readImportedDenyPatterns({ vibeToolName, toolConfig })) {
         rules[pattern] = "deny";
+      }
+      if (vibeToolName === VIBE_WEB_FETCH_TOOL) {
+        capImportedWebFetch({ toolConfig, rules });
       }
 
       // `sensitive_patterns` (escalate-to-ASK-when-ALWAYS) has no canonical
@@ -1051,18 +1066,26 @@ function translateWebFetchRules({
     );
   }
   if (skippedDenies.length > 0) {
+    // The skipped hosts stay reachable under the base permission, so a catch-all
+    // allow would auto-approve exactly what the author denied: prompt instead.
+    const downgraded = translated[CATCH_ALL_PATTERN] === "allow";
+    if (downgraded) {
+      translated[CATCH_ALL_PATTERN] = "ask";
+    }
     logger?.warn(
       `Vibe's web_fetch denied_domains accepts an exact host, '*.sub' or '**.apex-and-sub' ` +
         `only; skipping ${skippedDenies.length} '${category}' deny rule(s) that cannot be ` +
-        `written that way: ${displayVibeEntries(skippedDenies)}. Restrict them in ` +
-        `[tools.web_fetch] by hand.`,
+        `written that way: ${displayVibeEntries(skippedDenies)}. Those hosts stay reachable ` +
+        `under the base permission` +
+        (downgraded ? `, so the '*' allow is written as permission = "ask"` : "") +
+        `; restrict them in [tools.web_fetch] by hand.`,
     );
   }
   if (widenedDenies.length > 0) {
     logger?.warn(
       `Vibe's web_fetch denied_domains blocks whole hosts, so the '${category}' deny ` +
-        `rule(s) ${displayVibeEntries(widenedDenies)} now block every port and path of ` +
-        `their host.`,
+        `rule(s) ${displayVibeEntries(widenedDenies)} now block every scheme, port and ` +
+        `path of their host.`,
     );
   }
   const grantsAccess = Object.values(translated).includes("allow");
@@ -1075,6 +1098,89 @@ function translateWebFetchRules({
     );
   }
   return translated;
+}
+
+/**
+ * Make the `webfetch` restrictions govern the route Vibe actually fetches
+ * through. With `source` unset or `"auto"`, Vibe v3.2.3 serves fetches through
+ * the builtin `connector_web_search.open_url` connector tool whenever it is
+ * ready, and `[tools.web_fetch]` — `permission`, `denied_domains`, the
+ * `disabled_tools` entry — governs only the local `web_fetch` tool.
+ *
+ * - A `*` deny writes `source = "off"`, which exposes neither route. It is the
+ *   one `source` value a project config can set: the project-over-user merge
+ *   keeps the user's `source` unless the project's is `"off"`.
+ * - Any other restriction (a `*` ask, a deny pattern) needs `source = "local"`.
+ *   In global mode it is written over an unset or `"auto"` source; in project
+ *   mode it would be ignored, so a warning asks for it in the user config. An
+ *   explicit `"connector"` is left alone and warned about; `"local"` and
+ *   `"off"` already apply the rules.
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/app_server/web_tools/_source.py
+ */
+function applyWebFetchSource({
+  rules,
+  tools,
+  global,
+  logger,
+}: {
+  rules: Record<string, PermissionAction>;
+  tools: Record<string, VibeToolConfig>;
+  global: boolean;
+  logger?: Logger;
+}): void {
+  const catchAll = lookupOwn({ record: rules, key: CATCH_ALL_PATTERN });
+  const tool = readVibeToolConfig({ tools, vibeToolName: VIBE_WEB_FETCH_TOOL });
+  const source = tool.source;
+  if (catchAll === "deny") {
+    if (source !== "off") {
+      tool.source = "off";
+      tools[VIBE_WEB_FETCH_TOOL] = tool;
+    }
+    return;
+  }
+  if (source === "off") {
+    if (catchAll === "allow" || Object.values(rules).includes("allow")) {
+      logger?.warn(
+        `[tools.web_fetch] has source = "off", so Vibe exposes no web fetch tool and the ` +
+          `'webfetch' allow rule(s) have no effect. Remove the source key (rulesync writes it ` +
+          `for a '*' deny but never removes it) to turn web fetching back on.`,
+      );
+    }
+    return;
+  }
+  const restricts =
+    catchAll === "ask" ||
+    Object.entries(rules).some(
+      ([pattern, action]) => pattern !== CATCH_ALL_PATTERN && action === "deny",
+    );
+  if (!restricts || source === "local") {
+    return;
+  }
+  const bypass =
+    `Vibe fetches through the connector_web_search.open_url connector tool when it is ` +
+    `available, and [tools.web_fetch] permission and denied_domains do not govern that tool`;
+  if (source === "connector") {
+    logger?.warn(
+      `[tools.web_fetch] has source = "connector": ${bypass}, so the 'webfetch' ` +
+        `restrictions do not apply. Set source = "local" to enforce them.`,
+    );
+    return;
+  }
+  if (global) {
+    tool.source = "local";
+    tools[VIBE_WEB_FETCH_TOOL] = tool;
+    logger?.warn(
+      `Wrote source = "local" to [tools.web_fetch]: with source unset or "auto", ${bypass}, ` +
+        `so the 'webfetch' restrictions would not apply.`,
+    );
+    return;
+  }
+  logger?.warn(
+    `With [tools.web_fetch] source unset or "auto", ${bypass}, so the 'webfetch' ` +
+      `restrictions apply only when the connector is unavailable. A project config cannot ` +
+      `change that (Vibe keeps the user config's source unless the project sets "off"): set ` +
+      `source = "local" under [tools.web_fetch] in ~/.vibe/config.toml, or generate with --global.`,
+  );
 }
 
 /**
@@ -1099,13 +1205,14 @@ function toVibeWebFetchOrigin(pattern: string): string | undefined {
 /**
  * The `denied_domains` entry a canonical `webfetch` deny reduces to: its host,
  * in Vibe's domain-pattern syntax (exact, `*.sub` or `**.apex-and-sub`), with
- * any scheme dropped. A port or a path narrower than the whole host is
- * dropped too — `widened` reports it — because `denied_domains` blocks whole
- * hosts. A host Vibe's syntax cannot express (`*example.com`, `api.*.com`)
+ * the scheme, port and path dropped — `widened` reports that — because
+ * `denied_domains` blocks a whole host over every scheme and port. A host Vibe's syntax cannot express (`*example.com`, `api.*.com`)
  * yields `undefined`.
  */
 function toVibeDeniedDomain(pattern: string): { pattern: string; widened: boolean } | undefined {
-  const withoutScheme = pattern.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  const trimmed = pattern.trim();
+  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  const namesScheme = withoutScheme !== trimmed;
   const slash = withoutScheme.indexOf("/");
   const authority = slash === -1 ? withoutScheme : withoutScheme.slice(0, slash);
   const path = slash === -1 ? "" : withoutScheme.slice(slash);
@@ -1114,7 +1221,8 @@ function toVibeDeniedDomain(pattern: string): { pattern: string; widened: boolea
   if (!/^(\*\*?\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?$/i.test(host)) {
     return undefined;
   }
-  const widened = portMatch !== null || !["", "/", "/*", "/**"].includes(path);
+  const widened =
+    namesScheme || portMatch !== null || !["", "/", "/*", "/**"].includes(path);
   return { pattern: host.toLowerCase(), widened };
 }
 
@@ -2789,6 +2897,62 @@ function readVibeToolPatterns({
       ? [toolConfig.allow, toolConfig.allowlist]
       : [toolConfig.deny, toolConfig.denylist];
   return [...new Set([...toStringArray(legacy), ...toStringArray(canonical)])];
+}
+
+function isWebFetchSourceOff({
+  vibeToolName,
+  toolConfig,
+}: {
+  vibeToolName: string;
+  toolConfig: VibeToolConfig;
+}): boolean {
+  return vibeToolName === VIBE_WEB_FETCH_TOOL && toolConfig.source === "off";
+}
+
+/** The `[tools.web_fetch]` keys that restrict or reshape access but have no canonical rule. */
+const VIBE_WEB_FETCH_UNIMPORTED_KEYS = [
+  "allowed_domains",
+  "allowed_ports",
+  "private_hosts",
+  "allow_loopback",
+] as const;
+
+/**
+ * Keep an imported `webfetch` category from granting more than the native
+ * `web_fetch` table did. `allowed_domains` and `allowed_ports` confine the tool
+ * to some hosts and ports, and the network keys reshape what it may reach; none
+ * has a canonical rule, so a `permission = "always"` read on its own would let
+ * every other target generated from the import fetch anything unprompted. The
+ * catch-all is capped at `ask` when the reach is confined, and the keys left
+ * behind are reported.
+ */
+function capImportedWebFetch({
+  toolConfig,
+  rules,
+}: {
+  toolConfig: VibeToolConfig;
+  rules: Record<string, PermissionAction>;
+}): void {
+  const unimported = VIBE_WEB_FETCH_UNIMPORTED_KEYS.filter((key) => Object.hasOwn(toolConfig, key));
+  if (unimported.length === 0) {
+    return;
+  }
+  const confinesReach =
+    toStringArray(toolConfig.allowed_domains).length > 0 ||
+    Object.hasOwn(toolConfig, "allowed_ports");
+  const capped = confinesReach && rules[CATCH_ALL_PATTERN] === "allow";
+  if (capped) {
+    rules[CATCH_ALL_PATTERN] = "ask";
+  }
+  moduleLogger.warn(
+    `[tools.web_fetch] ${unimported.join(", ")} ${unimported.length === 1 ? "has" : "have"} ` +
+      `no canonical rule and ${unimported.length === 1 ? "is" : "are"} not imported, so ` +
+      `other targets generated from this import do not get ${unimported.length === 1 ? "it" : "them"}` +
+      (capped
+        ? `; permission = "always" is imported as a 'webfetch' '*' ask instead of an allow, ` +
+          `because those keys confined where Vibe fetches unprompted.`
+        : "."),
+  );
 }
 
 /**
