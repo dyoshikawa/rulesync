@@ -113,6 +113,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | OpenClaw                  |  ✅   |        | ✅  |        |          |           |   ✅   |       |             |        |           |
 | OpenBitFun                |       |        |     |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
 | OpenHands                 |  ✅   |        | ✅  |        |          |    ✅     |        |  ✅   |             |        |           |
+| AiderDesk                 |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |       |             |        |           |
 | MiMo Code                 |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | GitLab Duo CLI            |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | GitLab Duo CLI plugin     |       |        | ✅  |        |    ✅    |           |   ✅   |       |             |        |           |

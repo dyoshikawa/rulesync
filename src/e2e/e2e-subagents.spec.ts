@@ -155,6 +155,10 @@ const subagentsGenerateTargets = [
     outputPath: join(".devin", "agents", "planner", "AGENT.md"),
   },
   {
+    target: "aiderdesk",
+    outputPath: join(".aider-desk", "agents", "planner", "config.json"),
+  },
+  {
     target: "kiro",
     outputPath: join(".kiro", "agents", "planner.json"),
   },
@@ -528,6 +532,7 @@ You are a subagent-only helper.
     { target: "deepagents", orphanPath: join(".deepagents", "agents", "orphan", "AGENTS.md") },
     { target: "theia", orphanPath: join(".agents", "agents", "orphan", "agent.md") },
     { target: "devin", orphanPath: join(".devin", "agents", "orphan", "AGENT.md") },
+    { target: "aiderdesk", orphanPath: join(".aider-desk", "agents", "orphan", "config.json") },
     { target: "kiro", orphanPath: join(".kiro", "agents", "orphan.json") },
     { target: "kiro-cli", orphanPath: join(".kiro", "agents", "orphan.json") },
     { target: "kiro-ide", orphanPath: join(".kiro", "agents", "orphan.md") },
@@ -544,10 +549,13 @@ You are a subagent-only helper.
       const testDir = getTestDir();
 
       await writeFileContent(join(testDir, ".rulesync", ".gitkeep"), "");
+      // AiderDesk reads only profiles enabled as subagents back.
       const orphanContent =
         target === "claudecode"
           ? "---\nname: orphan\ndescription: An orphaned agent\n---\n# orphan\n"
-          : "# orphan\n";
+          : target === "aiderdesk"
+            ? JSON.stringify({ id: "orphan", name: "orphan", subagent: { enabled: true } })
+            : "# orphan\n";
       await writeFileContent(join(testDir, orphanPath), orphanContent);
 
       await expect(
@@ -1256,6 +1264,69 @@ Break down tasks into steps.
     );
     expect(importedContent).toContain("planner");
     expect(importedContent).toContain("kiro-cli");
+  });
+
+  // `.aider-desk/agents/` also holds AiderDesk's own files and the user's
+  // main-agent profiles; the orphan sweep removes only subagent profiles.
+  it("should keep aiderdesk files that are not subagent profiles on generate --delete", async () => {
+    const testDir = getTestDir();
+    const agentsDir = join(testDir, ".aider-desk", "agents");
+    await writeFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+      "---\nname: planner\ndescription: Plans tasks\n---\nPlan.\n",
+    );
+    const kept = {
+      [join(agentsDir, "order.json")]: JSON.stringify({ planner: 0, mine: 1 }),
+      [join(agentsDir, "planner", "rules", "style.md")]: "Be brief.\n",
+      [join(agentsDir, "mine", "config.json")]: JSON.stringify({ id: "mine", name: "Mine" }),
+      [join(agentsDir, "off", "config.json")]: JSON.stringify({
+        id: "off",
+        name: "Off",
+        subagent: { enabled: false },
+      }),
+    };
+    for (const [path, content] of Object.entries(kept)) {
+      await writeFileContent(path, content);
+    }
+    const orphan = join(agentsDir, "old", "config.json");
+    await writeFileContent(
+      orphan,
+      JSON.stringify({ id: "old", name: "old", subagent: { enabled: true } }),
+    );
+
+    await runGenerate({ target: "aiderdesk", features: "subagents", deleteFiles: true });
+
+    const generated = JSON.parse(await readFileContent(join(agentsDir, "planner", "config.json")));
+    expect(generated).toMatchObject({ id: "planner", subagent: { enabled: true } });
+    expect(await fileExists(orphan)).toBe(false);
+    for (const [path, content] of Object.entries(kept)) {
+      expect(await readFileContent(path)).toBe(content);
+    }
+  });
+
+  it("should import aiderdesk subagents from agent profiles", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".aider-desk", "agents", "planner", "config.json"),
+      JSON.stringify({
+        id: "planner",
+        name: "planner",
+        subagent: {
+          enabled: true,
+          description: "Plans implementation tasks",
+          systemPrompt: "Break down tasks into steps.",
+        },
+      }),
+    );
+
+    await runImport({ target: "aiderdesk", features: "subagents" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+    );
+    expect(importedContent).toContain("Plans implementation tasks");
+    expect(importedContent).toContain("Break down tasks into steps.");
   });
 
   it("should import kiro-ide subagents (Markdown format)", async () => {

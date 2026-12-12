@@ -3015,6 +3015,7 @@ Content that would fail parsing`;
       const globalTargets = RulesProcessor.getToolTargets({ global: true });
 
       expect(globalTargets).toEqual([
+        "aiderdesk",
         "amp",
         "antigravity-cli",
         "antigravity-ide",
@@ -3148,7 +3149,8 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("deepcode");
       expect(globalTargets).toContain("maki");
       expect(globalTargets).toContain("trae");
-      expect(globalTargets.length).toBe(58);
+      expect(globalTargets).toContain("aiderdesk");
+      expect(globalTargets.length).toBe(59);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");

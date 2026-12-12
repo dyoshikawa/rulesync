@@ -21,6 +21,7 @@ import { RovodevSkill } from "../skills/rovodev-skill.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AiassistantRule } from "./aiassistant-rule.js";
+import { AiderdeskRule } from "./aiderdesk-rule.js";
 import { AmpRule } from "./amp-rule.js";
 import { AntigravityCliRule } from "./antigravity-cli-rule.js";
 import { AntigravityIdeRule } from "./antigravity-ide-rule.js";
@@ -295,7 +296,9 @@ export type ToolRuleFactory = {
      * The tool reads the project root rule from a file another target writes
      * (OpenHands reads the `agentsmd` target's `AGENTS.md`), so this target
      * emits non-root rules only: root and `localRoot` rules are left out, and
-     * no "missing root rule" warning is printed. Project scope only.
+     * no "missing root rule" warning is printed. Project scope only: in global
+     * mode the root rule is converted as usual (AiderDesk writes it into its
+     * global rules directory, since it reads no global `AGENTS.md`).
      */
     skipsRootRule?: boolean;
     /** Whether this tool supports global (user scope) mode */
@@ -398,6 +401,27 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // so no reference section is injected into a root file (there is no root).
         supportsGlobal: false,
         ruleDiscoveryMode: "auto",
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      class: AiderdeskRule,
+      meta: {
+        // Rules are plain Markdown files in `.aider-desk/rules/` (project) and
+        // `~/.aider-desk/rules/` (global), which AiderDesk always loads (top
+        // level only). In a project the root rule stays in the `agentsmd`
+        // target's `AGENTS.md`, which AiderDesk loads on its own; there is no
+        // global `AGENTS.md`, so in global mode the root rule is written into
+        // the rules directory as `AGENTS.md`.
+        // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/configuration/project-specific-rules.md
+        // https://github.com/magiksoft/aider-desk/blob/main/src/main/task/task.ts
+        extension: "md",
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        skipsRootRule: true,
+        nonRootImportGlob: "*.md",
       },
     },
   ],

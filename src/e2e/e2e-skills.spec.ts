@@ -275,6 +275,7 @@ const skillsGenerateTargets = [
     outputPath: join(".vibe", "skills", "test-skill", "SKILL.md"),
   },
   { target: "maki", outputPath: join(".maki", "skills", "test-skill", "SKILL.md") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "skills", "test-skill", "SKILL.md") },
   {
     target: "mimocode",
     outputPath: join(".mimocode", "skills", "test-skill", "SKILL.md"),
@@ -505,6 +506,7 @@ This is the test skill body content.
     { target: "xum", orphanPath: join(".xum", "skills", "orphan-skill", "SKILL.md") },
     { target: "jcode", orphanPath: join(".jcode", "skills", "orphan-skill", "SKILL.md") },
     { target: "maki", orphanPath: join(".maki", "skills", "orphan-skill", "SKILL.md") },
+    { target: "aiderdesk", orphanPath: join(".aider-desk", "skills", "orphan-skill", "SKILL.md") },
     { target: "openbitfun", orphanPath: join(".openbitfun", "skills", "orphan-skill", "SKILL.md") },
     { target: "bb", orphanPath: join(".bb", "skills", "orphan-skill", "SKILL.md") },
     {
@@ -637,6 +639,7 @@ describe("E2E: skills (import)", () => {
     { target: "gitlabduo", sourcePath: join("skills", "test-skill", "SKILL.md") },
     { target: "copilot", sourcePath: join(".github", "skills", "test-skill", "SKILL.md") },
     { target: "maki", sourcePath: join(".maki", "skills", "test-skill", "SKILL.md") },
+    { target: "aiderdesk", sourcePath: join(".aider-desk", "skills", "test-skill", "SKILL.md") },
     { target: "mimocode", sourcePath: join(".mimocode", "skill", "test-skill", "SKILL.md") },
     { target: "omp", sourcePath: join(".omp", "skills", "test-skill", "SKILL.md") },
     { target: "gajaecode", sourcePath: join(".gjc", "skills", "test-skill", "SKILL.md") },
@@ -1363,6 +1366,10 @@ const skillsGlobalTargets = [
   {
     target: "maki",
     outputPath: join(makiGlobalConfigDir(), "skills", "test-skill", "SKILL.md"),
+  },
+  {
+    target: "aiderdesk",
+    outputPath: join(".aider-desk", "skills", "test-skill", "SKILL.md"),
   },
   {
     target: "mimocode",

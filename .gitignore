@@ -301,6 +301,7 @@ rulesync.local.jsonc
 **/AGENTS.md
 **/.agents/memories/
 **/.aiassistant/rules/
+**/.aider-desk/rules/
 **/.agents/rules/
 **/.augment/rules/
 **/.bob/rules/
@@ -358,6 +359,7 @@ rulesync.local.jsonc
 **/.rules
 **/.bb/AGENTS.md
 **/.agents/commands/
+**/.aider-desk/commands/
 **/.agents/workflows/
 **/.augment/commands/
 **/.bob/commands/
@@ -394,6 +396,7 @@ rulesync.local.jsonc
 **/.devin/skills/
 **/.warp/skills/
 **/.zcode/commands/
+**/.aider-desk/skills/
 **/.android-studio/skills/
 **/.augment/skills/
 **/.bob/skills/
@@ -440,6 +443,7 @@ rulesync.local.jsonc
 **/.dsh/skills/
 **/.bb/skills/
 **/.agents/agents/
+**/.aider-desk/agents/
 **/.amp/plugins/rulesync-subagents.ts
 **/.augment/agents/
 **/.bob/custom_modes.yaml
@@ -481,6 +485,7 @@ rulesync.local.jsonc
 **/.zero/specialists/
 **/.agents/presets/
 **/.ai/mcp/mcp.json
+**/.aider-desk/mcp-servers.json
 **/.agents/mcp_config.json
 **/.augment/settings.json
 **/.bob/mcp.json

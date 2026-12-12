@@ -1418,6 +1418,7 @@ describe("CommandsProcessor", () => {
       const targets = CommandsProcessor.getToolTargets();
       expect(new Set(targets)).toEqual(
         new Set([
+          "aiderdesk",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1480,6 +1481,7 @@ describe("CommandsProcessor", () => {
       expect(new Set(targets)).toEqual(
         new Set([
           "agentsmd",
+          "aiderdesk",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1543,6 +1545,7 @@ describe("CommandsProcessor", () => {
       const targets = CommandsProcessor.getToolTargets({ global: true });
       expect(new Set(targets)).toEqual(
         new Set([
+          "aiderdesk",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",

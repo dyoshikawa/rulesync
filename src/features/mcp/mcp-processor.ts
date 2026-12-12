@@ -11,6 +11,7 @@ import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { AiassistantMcp } from "./aiassistant-mcp.js";
+import { AiderdeskMcp } from "./aiderdesk-mcp.js";
 import { AmpMcp } from "./amp-mcp.js";
 import { AntigravityCliMcp } from "./antigravity-cli-mcp.js";
 import { AntigravityIdeMcp } from "./antigravity-ide-mcp.js";
@@ -156,6 +157,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       // Both are the plugin's registry-key defaults; see the note in
       // `src/constants/aiassistant-paths.ts`.
       class: AiassistantMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      // `.aider-desk/mcp-servers.json` (project) and
+      // `~/.aider-desk/mcp-servers.json` (global), `{ "mcpServers": { ... } }`.
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/agent-mode/mcp-servers.md
+      class: AiderdeskMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: true,

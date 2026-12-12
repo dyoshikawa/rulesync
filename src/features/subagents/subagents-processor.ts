@@ -38,6 +38,7 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { AgentsmdSubagent } from "./agentsmd-subagent.js";
+import { AiderdeskSubagent } from "./aiderdesk-subagent.js";
 import { AmpSubagent } from "./amp-subagent.js";
 import { AntigravityCliSubagent } from "./antigravity-cli-subagent.js";
 import { AntigravityIdeSubagent } from "./antigravity-ide-subagent.js";
@@ -313,6 +314,26 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsSimulated: true,
         supportsGlobal: false,
         filePattern: "*.md",
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      // AiderDesk delegates to agent profiles with `subagent.enabled: true`,
+      // one `.aider-desk/agents/<name>/config.json` each. Project only: the
+      // global `~/.aider-desk/agents/` holds AiderDesk's built-in profiles,
+      // which an orphan sweep would delete.
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/agent-mode/subagents.md
+      class: AiderdeskSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: false,
+        filePattern: "*/config.json",
+        // Profiles that are not enabled as subagents are the user's own: left
+        // out of import and of the orphan sweep.
+        skipInvalidFiles: true,
       },
     },
   ],
