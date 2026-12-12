@@ -121,6 +121,9 @@ const CLAUDECODE_GLOBAL_ONLY_SANDBOX_PATHS: readonly (readonly string[])[] = [
   ["network", "tlsTerminate"],
   ["credentials", "allowPlaintextInject"],
   ["credentials", "awsPairs"],
+  // Added in Claude Code v2.1.341; `Scope: User or managed`.
+  // @see https://code.claude.com/docs/en/settings-reference#sandbox-credentials-preset
+  ["credentials", "preset"],
   ["credentials", "sigv4"],
   ["allowAppleEvents"],
 ];
@@ -415,6 +418,16 @@ const CLAUDECODE_TRUST_AFFECTING_SANDBOX_PATHS: readonly TrustAffectingSandboxPa
     // also overrides a user-scope `false`.
     // https://code.claude.com/docs/en/settings-reference#sandbox-autoallowbashifsandboxed
     widens: isNotFalse,
+  },
+  {
+    // Added in Claude Code v2.1.341. Only honored above project scope
+    // (`CLAUDECODE_GLOBAL_ONLY_SANDBOX_PATHS`), so this entry only ever sees a
+    // `--global` value; `"none"` is the one that loosens the default.
+    // @see https://code.claude.com/docs/en/settings-reference#sandbox-credentials-preset
+    path: ["credentials", "preset"],
+    reason:
+      "with `none`, leaves credential locations such as `~/.ssh`, `~/.aws` and Claude Code's sign-in token files readable to sandboxed commands",
+    widens: (value) => value === "none",
   },
   {
     path: ["enableWeakerNestedSandbox"],
@@ -791,6 +804,7 @@ function stripUserScopeOnlyNestedPaths({
 const CLAUDECODE_UNHONORED_KEY_SOURCES: Readonly<Record<string, string>> = {
   allowAllClaudeAiMcps: "managed settings",
   allowClaudeInChromeWithManagedMcp: "managed settings",
+  allowedAdminConsoleOrgUUIDs: "managed settings",
   allowedChannelPlugins: "managed settings",
   allowedProviders: "managed settings",
   allowManagedHooksOnly: "managed settings",
@@ -815,6 +829,7 @@ const CLAUDECODE_UNHONORED_KEY_SOURCES: Readonly<Record<string, string>> = {
   disableMobileSimulatorTools: "managed settings",
   disableRemotePreviewScripts: "managed settings",
   disableSideloadFlags: "managed settings",
+  disableWindowsBashCommandSplit: "managed settings",
   enforceAnthropicSignIn: "managed settings",
   externalEditorContext: "~/.claude.json",
   forceRemoteSettingsRefresh: "managed settings",
@@ -869,6 +884,7 @@ const CLAUDECODE_COMMAND_EXECUTING_KEYS: Readonly<Record<string, string>> = {
   apiKeyHelper: "runs the script it names to mint an API key",
   awsAuthRefresh: "runs the command it names to refresh AWS credentials",
   awsCredentialExport: "runs the command it names to export AWS credentials",
+  customHeadersHelper: "runs the command it names to build HTTP headers for model requests",
   fileSuggestion: "runs its `command` on every `@` file completion",
   gcpAuthRefresh: "runs the command it names to refresh Google Cloud credentials",
   otelHeadersHelper: "runs the script it names to build OpenTelemetry headers",

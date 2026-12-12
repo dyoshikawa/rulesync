@@ -1518,6 +1518,12 @@ export const CANONICAL_TO_CLAUDE_EVENT_NAMES: Record<string, string> = {
   // Older Claude Code versions show an "Unknown hook event" dialog for it.
   // https://code.claude.com/docs/en/hooks#preskillshellcommand
   preSkillShellCommand: "PreSkillShellCommand",
+  // Added in 2.1.335. Runs when an interrupt (such as `Esc`) ends the main
+  // conversation's turn; the matcher tests the interrupt `source` (`user`,
+  // `session`, `system`). It cannot block, so output and exit code are ignored
+  // except `terminalSequence`. Same shape as Codex CLI's `Interrupt`.
+  // https://code.claude.com/docs/en/hooks#interrupt
+  stopCancelled: "Interrupt",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
