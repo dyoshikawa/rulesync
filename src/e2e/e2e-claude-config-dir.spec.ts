@@ -177,4 +177,36 @@ describe("E2E: CLAUDE_CONFIG_DIR", () => {
     );
     expect(await fileExists(configDir)).toBe(false);
   });
+
+  it("refuses a CLAUDE_CONFIG_DIR that is the home directory or inside the sources", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeRulesyncSources(projectDir);
+    for (const configDir of [homeDir, join(projectDir, ".rulesync", "sub")]) {
+      const failure: unknown = await runGenerate({
+        target: "claudecode",
+        features: "rules,commands,skills",
+        global: true,
+        deleteFiles: true,
+        // `NODE_ENV: "e2e"` keeps the logger on, so the refusal reaches stderr.
+        env: { HOME_DIR: homeDir, CLAUDE_CONFIG_DIR: configDir, NODE_ENV: "e2e" },
+      }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(failure).toMatchObject({ code: 1 });
+      const { stdout = "", stderr = "" } = failure as { stdout?: string; stderr?: string };
+      expect(`${stdout}${stderr}`).toContain("CLAUDE_CONFIG_DIR");
+    }
+
+    expect(await fileExists(join(homeDir, "CLAUDE.md"))).toBe(false);
+    expect(await fileExists(join(homeDir, "commands"))).toBe(false);
+    expect(await fileExists(join(projectDir, ".rulesync", "sub"))).toBe(false);
+    expect(
+      await fileExists(
+        join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "generated-command.md"),
+      ),
+    ).toBe(true);
+  });
 });

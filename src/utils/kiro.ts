@@ -1,10 +1,13 @@
-import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join, posix, relative, resolve, win32 } from "node:path";
+import { posix, relative, resolve, win32 } from "node:path";
 
 import { KIRO_DIR } from "../constants/kiro-paths.js";
-import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { checkPathTraversal, getHomeDirectory } from "./file.js";
+import {
+  checkPathTraversal,
+  getHomeDirectory,
+  isSameOrAncestor,
+  realpathOfNearestExisting,
+} from "./file.js";
 
 export const KIRO_HOME_ENV = "KIRO_HOME";
 
@@ -64,33 +67,6 @@ export function resolveKiroHome({
   return candidate;
 }
 
-/**
- * Whether `ancestor` is `descendant` itself or one of its ancestors.
- * `relative(ancestor, descendant)` stays inside `ancestor` exactly then.
- * Windows' `relative` already compares case-insensitively.
- */
-function isSameOrAncestor({
-  path,
-  ancestor,
-  descendant,
-  caseInsensitive = false,
-}: {
-  path: PathFlavour;
-  ancestor: string;
-  descendant: string;
-  caseInsensitive?: boolean;
-}): boolean {
-  const fromAncestor = caseInsensitive
-    ? path.relative(ancestor.toLowerCase(), descendant.toLowerCase())
-    : path.relative(ancestor, descendant);
-  return (
-    fromAncestor === "" ||
-    (fromAncestor !== ".." &&
-      !fromAncestor.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(fromAncestor))
-  );
-}
-
 function stripTrailingSeparators({ path, value }: { path: PathFlavour; value: string }): string {
   const root = path.parse(value).root;
   let result = value;
@@ -98,22 +74,6 @@ function stripTrailingSeparators({ path, value }: { path: PathFlavour; value: st
     result = result.slice(0, -1);
   }
   return result;
-}
-
-/**
- * The real path of `target`: its nearest existing ancestor with symbolic links
- * resolved, joined with the part that does not exist yet.
- */
-function realpathOfNearestExisting(target: string): string {
-  const missing: string[] = [];
-  let current = target;
-  while (!existsSync(current)) {
-    const parent = dirname(current);
-    if (parent === current) break;
-    missing.unshift(basename(current));
-    current = parent;
-  }
-  return join(realpathSync.native(current), ...missing);
 }
 
 /**
@@ -160,15 +120,12 @@ export function getKiroCliHome(): string | undefined {
 }
 
 /**
- * Refuse a `KIRO_HOME` that equals or contains a rulesync input root, or lies
- * inside its `.rulesync/` source directory, for a global run that targets
- * `kiro-cli`. The Kiro CLI's files (`skills/`, `agents/`, `hooks/` …) would
- * then be written over, or swept from, the very sources they are generated
- * from.
- *
- * A `KIRO_HOME` elsewhere inside an input root is allowed: a global run is
- * commonly started from the home directory, which makes `~` the input root,
- * and `~/kiro-work` beside `~/.rulesync/` touches no source.
+ * Refuse a `KIRO_HOME` that equals, contains or lies inside a rulesync input
+ * root, for a global run that targets `kiro-cli`. An input root is the source
+ * directory itself (`~/.rulesync`, not `~`), so the Kiro CLI's files
+ * (`skills/`, `agents/`, `hooks/` …) would then be written over, or swept from,
+ * the very sources they are generated from. A `KIRO_HOME` beside the source
+ * directory (`~/kiro-work` next to `~/.rulesync/`) touches no source.
  *
  * This throws instead of falling back to `~/.kiro`: every Kiro adapter
  * resolves its paths from the environment alone (`getSettablePaths` knows no
@@ -187,10 +144,9 @@ export function assertKiroHomeOutsideInputRoots({
   const caseInsensitive = process.platform === "darwin";
   for (const inputRoot of inputRoots) {
     const root = resolve(inputRoot);
-    const sourceDir = join(root, RULESYNC_RELATIVE_DIR_PATH);
     if (
       isSameOrAncestor({ path, ancestor: kiroHome, descendant: root, caseInsensitive }) ||
-      isSameOrAncestor({ path, ancestor: sourceDir, descendant: kiroHome, caseInsensitive })
+      isSameOrAncestor({ path, ancestor: root, descendant: kiroHome, caseInsensitive })
     ) {
       throw new Error(
         `${KIRO_HOME_ENV} ${JSON.stringify(kiroHome)} overlaps the rulesync input root ${JSON.stringify(root)}, so the kiro-cli global output would land among its own sources. Point ${KIRO_HOME_ENV} at a directory outside the input roots, or unset it.`,

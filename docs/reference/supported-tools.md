@@ -171,20 +171,32 @@ are sure Kiro no longer reads them.
 
 The `claudecode` target (and the deprecated `claudecode-legacy` alias) honors
 `CLAUDE_CONFIG_DIR`, which Claude Code reads to relocate its user configuration
-directory, `.claude.json` included ([Claude Code docs](https://code.claude.com/docs/en/env-vars)).
-When it is set, every global Claude Code file is read and written directly under
-it, without the `.claude` segment (`$CLAUDE_CONFIG_DIR/CLAUDE.md`,
-`$CLAUDE_CONFIG_DIR/skills/`, `$CLAUDE_CONFIG_DIR/settings.json`,
-`$CLAUDE_CONFIG_DIR/.claude.json`, and so on), and it takes precedence over
-`--output-roots` in global scope. See [Tool home overrides](./cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope)
+directory. In global scope every Claude Code file is read and written directly
+under it, without the `.claude` segment, and it takes precedence over
+`--output-roots`:
+
+- Documented by Claude Code ([env vars](https://code.claude.com/docs/en/env-vars),
+  [Claude directory](https://code.claude.com/docs/en/claude-directory#directory-locations),
+  [workflows](https://code.claude.com/docs/en/workflows),
+  [scheduled tasks](https://code.claude.com/docs/en/desktop-scheduled-tasks)):
+  `settings.json`, `.claude.json`, `workflows/` and `scheduled-tasks/`.
+- Following Claude Code's behavior of reading its whole user configuration from
+  that directory (not spelled out in the docs): `CLAUDE.md`, `rules/`, `skills/`,
+  `agents/`, `commands/`, `output-styles/` and `loop.md`.
+
+The home directory, its ancestors and a directory that overlaps the `.rulesync/`
+sources are refused. See [Tool home overrides](./cli-commands.md#tool-home-overrides-win-over-the-output-root-in-global-scope)
 for the full rules.
 
-Xcode's coding assistant launches its Claude Agent with its own configuration
-folder, `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig`, and Apple
-documents that agents launched from Xcode use these folders rather than your
-usual global configuration ([Apple docs](https://developer.apple.com/documentation/xcode/extending-and-customizing-agents)).
-To give the Xcode Claude Agent your global rules, skills, commands, subagents
-and MCP servers, run the global generate with the variable pointing there:
+Apple documents `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig` as
+the folder for Claude Agent configuration in Xcode, used only by agents launched
+from Xcode instead of your usual global configuration
+([Apple docs](https://developer.apple.com/documentation/xcode/extending-and-customizing-agents)).
+Community reports ([example](https://fatbobman.com/en/posts/xcode-263-claude/))
+describe Xcode launching its Claude Agent with `CLAUDE_CONFIG_DIR` pointing at that
+folder; Apple's page does not name the variable. To give the Xcode Claude Agent
+your global rules, skills, commands, subagents and MCP servers, run the global
+generate with the variable pointing there:
 
 ```bash
 CLAUDE_CONFIG_DIR="$HOME/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig" \

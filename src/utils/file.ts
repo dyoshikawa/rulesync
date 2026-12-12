@@ -1,4 +1,4 @@
-import { constants, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
+import { constants, existsSync, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import {
   cp,
@@ -15,7 +15,18 @@ import {
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
-import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  posix,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from "node:path";
 
 import { kebabCase } from "es-toolkit";
 import { globbySync, isGitIgnoredSync } from "globby";
@@ -1939,4 +1950,47 @@ export async function removeTempDirectory(tempDir: string): Promise<void> {
   } catch {
     // Best-effort cleanup; silently ignore errors
   }
+}
+
+/**
+ * Whether `ancestor` is `descendant` itself or one of its ancestors.
+ * `relative(ancestor, descendant)` stays inside `ancestor` exactly then.
+ * Windows' `relative` already compares case-insensitively.
+ */
+export function isSameOrAncestor({
+  path,
+  ancestor,
+  descendant,
+  caseInsensitive = false,
+}: {
+  path: typeof posix | typeof win32;
+  ancestor: string;
+  descendant: string;
+  caseInsensitive?: boolean;
+}): boolean {
+  const fromAncestor = caseInsensitive
+    ? path.relative(ancestor.toLowerCase(), descendant.toLowerCase())
+    : path.relative(ancestor, descendant);
+  return (
+    fromAncestor === "" ||
+    (fromAncestor !== ".." &&
+      !fromAncestor.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(fromAncestor))
+  );
+}
+
+/**
+ * The real path of `target`: its nearest existing ancestor with symbolic links
+ * resolved, joined with the part that does not exist yet.
+ */
+export function realpathOfNearestExisting(target: string): string {
+  const missing: string[] = [];
+  let current = target;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    missing.unshift(basename(current));
+    current = parent;
+  }
+  return join(realpathSync.native(current), ...missing);
 }

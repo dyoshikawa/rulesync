@@ -1,10 +1,68 @@
-import { isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
+import { isAbsolute, posix, relative, resolve, sep, win32 } from "node:path";
 
 import { CLAUDECODE_DIR } from "../constants/claudecode-paths.js";
-import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
-import { getToolRulesyncOutputRoot } from "./tool-home.js";
+import { getHomeDirectory, isSameOrAncestor, realpathOfNearestExisting } from "./file.js";
 
 export const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
+
+let canonicalPathsDepth = 0;
+
+/**
+ * Run `fn` with the `CLAUDE_CONFIG_DIR` relocation switched off, so the Claude
+ * Code adapters report their canonical `.claude/...` paths. Used where paths
+ * are derived once for the whole process (the shared-file write order derived
+ * at module load), which must not depend on the ambient environment.
+ */
+export function withCanonicalClaudecodePaths<T>(fn: () => T): T {
+  canonicalPathsDepth += 1;
+  try {
+    return fn();
+  } finally {
+    canonicalPathsDepth -= 1;
+  }
+}
+
+function readConfiguredValue(): string | undefined {
+  const configured = process.env[CLAUDE_CONFIG_DIR_ENV]?.trim();
+  return configured ? configured : undefined;
+}
+
+function getPathFlavour(): typeof posix | typeof win32 {
+  return process.platform === "win32" ? win32 : posix;
+}
+
+function isCaseInsensitivePlatform(): boolean {
+  return process.platform === "darwin" || process.platform === "win32";
+}
+
+/**
+ * Whether `ancestor` is `descendant` itself or one of its ancestors, compared
+ * both as spelled and with symbolic links resolved (for the parts that exist),
+ * so a link cannot disguise the relationship.
+ */
+function isSameOrAncestorIncludingLinks({
+  ancestor,
+  descendant,
+}: {
+  ancestor: string;
+  descendant: string;
+}): boolean {
+  const path = getPathFlavour();
+  const caseInsensitive = isCaseInsensitivePlatform();
+  if (isSameOrAncestor({ path, ancestor, descendant, caseInsensitive })) {
+    return true;
+  }
+  try {
+    return isSameOrAncestor({
+      path,
+      ancestor: realpathOfNearestExisting(ancestor),
+      descendant: realpathOfNearestExisting(descendant),
+      caseInsensitive,
+    });
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The user configuration directory Claude Code reads when `CLAUDE_CONFIG_DIR`
@@ -12,22 +70,57 @@ export const CLAUDE_CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR";
  * `~/.claude.json` beside it) applies.
  *
  * Claude Code documents that the variable moves the user settings, session
- * history, plugins and the `.claude.json` file into the named directory, so the
- * whole user-level tree — `CLAUDE.md`, `rules/`, `commands/`, `agents/`,
- * `skills/`, `settings.json` and `.claude.json` — lives directly beneath it.
- * Xcode's Claude Agent is launched with it pointing at
- * `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig`.
+ * history, plugins and the `.claude.json` file into the named directory, and
+ * that saved workflows and local scheduled tasks follow it. Rulesync places the
+ * rest of the user-level tree (`CLAUDE.md`, `rules/`, `commands/`, `agents/`,
+ * `skills/`, `output-styles/`, `loop.md`) beneath it as well, following Claude
+ * Code's behavior of reading its whole user configuration from that directory.
+ * Community reports describe Xcode's Claude Agent running with it set to
+ * `~/Library/Developer/Xcode/CodingAssistant/ClaudeAgentConfig`, the folder
+ * Apple documents for Claude Agent configuration.
  *
  * A blank value selects the default. A relative value is resolved against the
  * working directory, as Claude Code's own `path` calls resolve it.
  *
+ * @throws Error when the value is the home directory, one of its ancestors or
+ *   the filesystem root (also through a symbolic link): the relocated directory
+ *   owns everything beneath it, so a generate (and `--delete` in particular)
+ *   would write `CLAUDE.md`, `settings.json`, `commands/` and `skills/` straight
+ *   into the home directory. Same rule as `DEEPAGENTS_HOME`.
+ *
  * @see https://code.claude.com/docs/en/env-vars
  * @see https://code.claude.com/docs/en/claude-directory#directory-locations
  * @see https://developer.apple.com/documentation/xcode/extending-and-customizing-agents
+ * @see https://fatbobman.com/en/posts/xcode-263-claude/ (community report)
  */
 export function getClaudecodeConfigDir(): string | undefined {
-  const configured = process.env[CLAUDE_CONFIG_DIR_ENV]?.trim();
-  return configured ? resolve(configured) : undefined;
+  if (canonicalPathsDepth > 0) return undefined;
+  const configured = readConfiguredValue();
+  if (configured === undefined) return undefined;
+  const configDir = resolve(configured);
+  if (
+    isSameOrAncestorIncludingLinks({
+      ancestor: configDir,
+      descendant: resolve(getHomeDirectory()),
+    })
+  ) {
+    throw new Error(
+      `Invalid ${CLAUDE_CONFIG_DIR_ENV} ${JSON.stringify(configured)}: it is the home directory or one of its ancestors, so Claude Code's user configuration (CLAUDE.md, settings.json, commands/, skills/ …) would be written, and swept with --delete, directly in it. Point it at a dedicated directory such as "~/.claude-work", or unset it.`,
+    );
+  }
+  return configDir;
+}
+
+/**
+ * A warning for a `CLAUDE_CONFIG_DIR` that starts with a literal `~`, or
+ * `undefined`. A shell expands `~` only when it is unquoted, and neither
+ * Claude Code nor Rulesync expands it, so such a value names a directory
+ * literally called `~` below the working directory.
+ */
+export function getClaudecodeConfigDirWarning(): string | undefined {
+  const configured = readConfiguredValue();
+  if (configured === undefined || !configured.startsWith("~")) return undefined;
+  return `${CLAUDE_CONFIG_DIR_ENV} ${JSON.stringify(configured)} starts with a literal "~", which neither Claude Code nor Rulesync expands, so it is resolved against the working directory as ${JSON.stringify(resolve(configured))}. Use an absolute path or $HOME instead.`;
 }
 
 /**
@@ -63,30 +156,12 @@ export function getClaudecodeRelativeDirPath({
 }
 
 /**
- * Where the `.rulesync/` sources imported out of a Claude Code file belong:
- * `CLAUDE_CONFIG_DIR` redirects Claude Code's own files, but the sources
- * imported back out of them stay under the rulesync home.
- */
-export function getClaudecodeRulesyncOutputRoot({
-  nativeOutputRoot,
-  global,
-}: {
-  nativeOutputRoot: string;
-  global: boolean;
-}): string {
-  return getToolRulesyncOutputRoot({
-    nativeOutputRoot,
-    global,
-    toolHome: getClaudecodeConfigDir,
-  });
-}
-
-/**
- * Refuse a `CLAUDE_CONFIG_DIR` that equals or contains a rulesync input root,
- * or lies inside its `.rulesync/` source directory, for a global run that
- * targets Claude Code. Claude Code's files (`skills/`, `commands/`, `agents/`
- * …) would then be written over, or swept from, the very sources they are
- * generated from. Same rule as `assertKiroHomeOutsideInputRoots`.
+ * Refuse a `CLAUDE_CONFIG_DIR` that equals, contains or lies inside a rulesync
+ * input root, for a global run that targets Claude Code. An input root is the
+ * source directory itself (`~/.rulesync`, not `~`), so Claude Code's files
+ * (`skills/`, `commands/`, `agents/` …) would then be written over, or swept
+ * from, the very sources they are generated from. Both sides are also compared
+ * with symbolic links resolved, so a link into `.rulesync/` cannot slip past.
  *
  * This throws instead of falling back to `~/.claude`: every Claude Code adapter
  * resolves its paths from the environment alone, so a fallback decided here
@@ -99,31 +174,11 @@ export function assertClaudecodeConfigDirOutsideInputRoots({
 }): void {
   const configDir = getClaudecodeConfigDir();
   if (configDir === undefined) return;
-  const path = process.platform === "win32" ? win32 : posix;
-  const caseInsensitive = process.platform === "darwin" || process.platform === "win32";
-  const isSameOrAncestor = ({
-    ancestor,
-    descendant,
-  }: {
-    ancestor: string;
-    descendant: string;
-  }): boolean => {
-    const fromAncestor = caseInsensitive
-      ? path.relative(ancestor.toLowerCase(), descendant.toLowerCase())
-      : path.relative(ancestor, descendant);
-    return (
-      fromAncestor === "" ||
-      (fromAncestor !== ".." &&
-        !fromAncestor.startsWith(`..${path.sep}`) &&
-        !path.isAbsolute(fromAncestor))
-    );
-  };
   for (const inputRoot of inputRoots) {
     const root = resolve(inputRoot);
-    const sourceDir = join(root, RULESYNC_RELATIVE_DIR_PATH);
     if (
-      isSameOrAncestor({ ancestor: configDir, descendant: root }) ||
-      isSameOrAncestor({ ancestor: sourceDir, descendant: configDir })
+      isSameOrAncestorIncludingLinks({ ancestor: configDir, descendant: root }) ||
+      isSameOrAncestorIncludingLinks({ ancestor: root, descendant: configDir })
     ) {
       throw new Error(
         `${CLAUDE_CONFIG_DIR_ENV} ${JSON.stringify(configDir)} overlaps the rulesync input root ${JSON.stringify(root)}, so the Claude Code global output would land among its own sources. Point ${CLAUDE_CONFIG_DIR_ENV} at a directory outside the input roots, or unset it.`,
