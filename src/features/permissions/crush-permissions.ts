@@ -967,13 +967,14 @@ function convertCrushListsToRulesync({
     }
     setBashRule(line, "allow");
   }
-  // The legacy twin a generate writes next to an MCP name Crush hashes is part
-  // of that current name's rule, not a rule of its own: importing it as a
-  // separate category would keep it allowed (and upgraded by Crush) after the
-  // current name's rule is switched to `ask`. The generate writes it back.
+  // A legacy spelling next to its current MCP name in the same list is part of
+  // that name's rule, not a rule of its own: importing it as a separate
+  // category would keep it allowed (and upgraded by Crush) after the current
+  // name's rule is switched to `ask`. The generate replaces it (plain names)
+  // or writes it back (names Crush hashes).
   const pairedLegacyMcpNames = new Set(
     allowed
-      .filter((entry) => isCanonicalMcpCategory(entry) && !isCrushPlainMcpName(entry))
+      .filter((entry) => isCanonicalMcpCategory(entry))
       .map((entry) => toLegacyCrushMcpName(entry)),
   );
   for (const entry of allowed) {

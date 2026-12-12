@@ -678,6 +678,37 @@ describe("CrushPermissions", () => {
   });
 
   describe("toRulesyncPermissions", () => {
+    it("should fold a legacy twin of a plain MCP name into the current name's rule", async () => {
+      await writeFileContent(
+        projectConfigPath(),
+        JSON.stringify({
+          permissions: { allowed_tools: ["mcp__github__create_issue", "mcp_github_create_issue"] },
+        }),
+      );
+
+      const imported = (await CrushPermissions.fromFile({ outputRoot: testDir }))
+        .toRulesyncPermissions()
+        .getJson().permission;
+      expect(imported).toEqual({ mcp__github__create_issue: { "*": "allow" } });
+
+      // Import followed by generate keeps only the current name.
+      const regenerated = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions(imported),
+      });
+      expect(regenerated.getJson()).toEqual({
+        permissions: { allowed_tools: ["mcp__github__create_issue"] },
+      });
+
+      // Switching it to `ask` over the original file retracts both entries
+      // (the existing `permissions` group itself stays).
+      const asked = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({ mcp__github__create_issue: { "*": "ask" } }),
+      });
+      expect(asked.getJson()).toEqual({ permissions: {} });
+    });
+
     it("should fold the legacy twin of a hashed MCP name into the current name's rule", async () => {
       const allowedTools = [
         "mcp__docker.io__list",
