@@ -4,6 +4,7 @@ import { GITLABDUO_DIR, GITLABDUO_MCP_FILE_NAME } from "../../constants/gitlabdu
 import type { McpServers } from "../../types/mcp.js";
 import { readFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import {
   declaresNoTransport,
   isRemoteMcpServer,
@@ -80,19 +81,60 @@ function fromGitlabduoTimeout(server: unknown): unknown {
 }
 
 /**
+ * The only per-server `sandbox` key GitLab Duo applies from the workspace
+ * `.gitlab/duo/mcp.json`. Every other key (`sandboxEnabled`, `allowRead`,
+ * `allowWrite`, `allowedDomains`) widens the server's sandbox, which only the
+ * user `~/.gitlab/duo/mcp.json` may do: Duo ignores it in the workspace file
+ * and logs a warning.
+ *
+ * @see https://docs.gitlab.com/editor_extensions/local_sandbox/
+ */
+const GITLABDUO_WORKSPACE_SANDBOX_KEY = "denyRead";
+
+/**
+ * In project scope, keep only `denyRead` of a server's `sandbox` block and
+ * report the keys dropped, since Duo would ignore them there. The block is
+ * removed when nothing is left. Global output keeps the block as authored.
+ */
+function toGitlabduoWorkspaceSandbox({
+  serverName,
+  server,
+  logger,
+}: {
+  serverName: string;
+  server: Record<string, unknown>;
+  logger?: Logger;
+}): Record<string, unknown> {
+  const { sandbox, ...rest } = server;
+  if (!isPlainObject(sandbox)) return server;
+  const dropped = Object.keys(sandbox).filter((key) => key !== GITLABDUO_WORKSPACE_SANDBOX_KEY);
+  if (dropped.length === 0) return server;
+  logger?.warn(
+    `GitLab Duo CLI MCP server "${serverName}": dropping sandbox ${dropped.join(", ")} from the project .gitlab/duo/mcp.json, because GitLab Duo applies only sandbox.denyRead there and ignores the other keys. Generate with --global to set them in ~/.gitlab/duo/mcp.json.`,
+  );
+  const denyRead = sandbox[GITLABDUO_WORKSPACE_SANDBOX_KEY];
+  return denyRead === undefined
+    ? rest
+    : { ...rest, sandbox: { [GITLABDUO_WORKSPACE_SANDBOX_KEY]: denyRead } };
+}
+
+/**
  * Convert one canonical server into GitLab Duo's shape. Every documented
  * example spells the transport out as `type` (`stdio`, `http` or `sse`), so it
  * is always written, inferred from `command` / `url` when the source leaves it
  * implicit. The canonical `timeout` becomes `timeoutMs`; every other field —
- * `args`, `env`, `approvedTools`, ... — is carried through as authored.
+ * `args`, `env`, `approvedTools`, ... — is carried through as authored, except
+ * that in project scope a `sandbox` block keeps only `denyRead`.
  */
 function toGitlabduoServer({
   serverName,
   serverConfig,
+  global,
   logger,
 }: {
   serverName: string;
   serverConfig: McpServerConfig;
+  global: boolean;
   logger?: Logger;
 }): Record<string, unknown> | null {
   if (declaresNoTransport(serverConfig)) {
@@ -120,7 +162,10 @@ function toGitlabduoServer({
     });
   }
 
-  const rest = toGitlabduoTimeout({ serverName, server: others, logger });
+  const withTimeout = toGitlabduoTimeout({ serverName, server: others, logger });
+  const rest = global
+    ? withTimeout
+    : toGitlabduoWorkspaceSandbox({ serverName, server: withTimeout, logger });
   if (mapped === "stdio") {
     const { command, args } = serverConfig;
     // GitLab Duo takes `command` as a single executable, so an array-form
@@ -158,7 +203,15 @@ function toGitlabduoServer({
  */
 const GITLABDUO_RESERVED_MCP_SERVER_NAME = "duo";
 
-function toGitlabduoServers(servers: McpServers, logger?: Logger): Record<string, unknown> {
+function toGitlabduoServers({
+  servers,
+  global,
+  logger,
+}: {
+  servers: McpServers;
+  global: boolean;
+  logger?: Logger;
+}): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [serverName, serverConfig] of Object.entries(servers)) {
     if (serverName === GITLABDUO_RESERVED_MCP_SERVER_NAME) {
@@ -167,7 +220,7 @@ function toGitlabduoServers(servers: McpServers, logger?: Logger): Record<string
       );
       continue;
     }
-    const converted = toGitlabduoServer({ serverName, serverConfig, logger });
+    const converted = toGitlabduoServer({ serverName, serverConfig, global, logger });
     if (converted) {
       result[serverName] = converted;
     }
@@ -233,7 +286,7 @@ export class GitlabduoMcp extends ToolMcp {
   }: ToolMcpFromRulesyncMcpParams): GitlabduoMcp {
     const paths = this.getSettablePaths({ global });
     const fileContent = JSON.stringify(
-      { mcpServers: toGitlabduoServers(rulesyncMcp.getMcpServers(), logger) },
+      { mcpServers: toGitlabduoServers({ servers: rulesyncMcp.getMcpServers(), global, logger }) },
       null,
       2,
     );

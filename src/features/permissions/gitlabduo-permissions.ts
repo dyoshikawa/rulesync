@@ -5,13 +5,23 @@ import { applyEdits, modify } from "jsonc-parser";
 
 import { GITLABDUO_DIR, GITLABDUO_SETTINGS_FILE_NAME } from "../../constants/gitlabduo-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
-import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import type {
+  GitlabduoSandbox,
+  PermissionAction,
+  PermissionsConfig,
+} from "../../types/permissions.js";
+import type { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { createIntersectionBudget } from "../../utils/glob.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import {
+  createGitlabduoSandboxFile,
+  GITLABDUO_SANDBOX_PATHS,
+  parseGitlabduoSandboxForImport,
+} from "./gitlabduo-sandbox.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import {
   ALL_TOOLS_PERMISSION_CATEGORY,
@@ -22,6 +32,7 @@ import {
 } from "./shell-command-categories.js";
 import {
   ToolPermissions,
+  type ToolPermissionsAuxiliaryFilesParams,
   type ToolPermissionsFromFileParams,
   type ToolPermissionsFromRulesyncPermissionsParams,
   type ToolPermissionsSettablePaths,
@@ -109,13 +120,34 @@ type DuoPermissionStatement = {
  * skipped when its resource holds a glob, which the canonical glob would read
  * more widely than Duo does, or when the server would refuse it, since it
  * approves nothing in Duo but would approve the command for other tools.
+ *
+ * The `gitlabduo.sandbox` override is merged into the local sandbox policy
+ * `~/.gitlab/duo/sandbox.json` (a companion file, see
+ * {@link createGitlabduoSandboxFile}), and read back into that override on
+ * import.
  */
 export class GitlabduoPermissions extends ToolPermissions {
-  constructor(params: AiFileParams) {
+  private readonly sandbox: GitlabduoSandbox | undefined;
+
+  constructor({ sandbox, ...params }: AiFileParams & { sandbox?: GitlabduoSandbox }) {
     super({
       ...params,
       fileContent: params.fileContent ?? "{}",
     });
+    this.sandbox = sandbox;
+  }
+
+  /** The local sandbox policy, written only when `gitlabduo.sandbox` is set. */
+  static async getAuxiliaryFiles({
+    outputRoot,
+    config,
+    global,
+    logger,
+  }: ToolPermissionsAuxiliaryFilesParams): Promise<ToolFile[]> {
+    // There is no project-level sandbox policy file.
+    if (!global) return [];
+    const file = await createGitlabduoSandboxFile({ outputRoot, config, logger });
+    return file ? [file] : [];
   }
 
   /**
@@ -137,6 +169,7 @@ export class GitlabduoPermissions extends ToolPermissions {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolPermissionsFromFileParams): Promise<GitlabduoPermissions> {
     if (!global) {
       throw new Error(GITLABDUO_GLOBAL_ONLY_MESSAGE);
@@ -144,6 +177,16 @@ export class GitlabduoPermissions extends ToolPermissions {
     const paths = GitlabduoPermissions.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? "{}";
+    const sandboxPath = join(
+      outputRoot,
+      GITLABDUO_SANDBOX_PATHS.relativeDirPath,
+      GITLABDUO_SANDBOX_PATHS.relativeFilePath,
+    );
+    const sandbox = parseGitlabduoSandboxForImport({
+      content: await readFileContentOrNull(sandboxPath),
+      filePath: sandboxPath,
+      logger,
+    });
     return new GitlabduoPermissions({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
@@ -151,6 +194,7 @@ export class GitlabduoPermissions extends ToolPermissions {
       fileContent,
       validate,
       global: true,
+      sandbox,
     });
   }
 
@@ -261,6 +305,7 @@ export class GitlabduoPermissions extends ToolPermissions {
 
     const config: PermissionsConfig = {
       permission: Object.keys(bash).length > 0 ? { [SHELL_PERMISSION_CATEGORY]: bash } : {},
+      ...(this.sandbox !== undefined ? { gitlabduo: { sandbox: this.sandbox } } : {}),
     };
     return RulesyncPermissions.fromImportedFileContent({
       outputRoot: this.outputRoot,
