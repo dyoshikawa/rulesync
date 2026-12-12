@@ -123,7 +123,40 @@ function dropUnsupportedKimiCodeEnvironmentId({
   }
 }
 
-function toKimiCodeServer({
+/**
+ * The only keys Kimi Code 2.9.0+ accepts on a project-level `mcp.json` entry
+ * without connection fields (`command`, `url`, `transport`). Such a partial
+ * override reuses the connection settings of the same-named user-level server;
+ * Kimi rejects credential fields (`env`, `headers`) on it, and releases before
+ * 2.9.0 reject the connection-less entry altogether.
+ * @see https://github.com/MoonshotAI/kimi-code/pull/5555
+ * @see https://moonshotai.github.io/kimi-code/en/customization/mcp.html
+ */
+const KIMI_CODE_PARTIAL_OVERRIDE_KEYS = [
+  "enabled",
+  "deferred",
+  "enabledTools",
+  "disabledTools",
+] as const;
+
+/** Whether a server names no transport and no connection target at all. */
+function isConnectionlessServer(server: Record<string, unknown>): boolean {
+  return (
+    server.transport === undefined &&
+    server.type === undefined &&
+    server.command === undefined &&
+    server.url === undefined &&
+    server.httpUrl === undefined
+  );
+}
+
+/**
+ * Convert a canonical server without connection fields into Kimi's partial
+ * project override, keeping only the override keys. Canonical `disabled` maps
+ * to Kimi's `enabled` (canonical `enabled` is rulesync's generation filter and
+ * never reaches here). Returns `null` when nothing is left to override.
+ */
+function toKimiCodePartialOverride({
   name,
   server,
   logger,
@@ -132,10 +165,75 @@ function toKimiCodeServer({
   server: McpServers[string];
   logger?: Logger;
 }): Record<string, unknown> | null {
+  const converted: Record<string, unknown> = {};
+  for (const field of KIMI_CODE_PARTIAL_OVERRIDE_KEYS) {
+    if (server[field] !== undefined) {
+      converted[field] = server[field];
+    }
+  }
+  if (typeof server.disabled === "boolean") {
+    converted.enabled = !server.disabled;
+  }
+  if (Object.keys(converted).length === 0) {
+    logger?.warn(
+      `Kimi Code MCP: skipping "${name}" because it has neither connection fields nor override keys (${KIMI_CODE_PARTIAL_OVERRIDE_KEYS.join(", ")}).`,
+    );
+    return null;
+  }
+  const dropped = Object.keys(server).filter(
+    (key) =>
+      key !== "disabled" &&
+      !(KIMI_CODE_PARTIAL_OVERRIDE_KEYS as readonly string[]).includes(key) &&
+      server[key] !== undefined,
+  );
+  if (dropped.length > 0) {
+    logger?.warn(
+      `Kimi Code MCP: dropping ${dropped.join(", ")} from the partial override "${name}" because Kimi Code accepts only ${KIMI_CODE_PARTIAL_OVERRIDE_KEYS.join(", ")} on an entry without connection fields.`,
+    );
+  }
+  return converted;
+}
+
+/** A server without connection fields: a partial override, or skipped with a warning. */
+function toKimiCodeConnectionlessServer({
+  name,
+  server,
+  allowPartialOverride,
+  logger,
+}: {
+  name: string;
+  server: McpServers[string];
+  allowPartialOverride: boolean;
+  logger?: Logger;
+}): Record<string, unknown> | null {
+  if (allowPartialOverride) {
+    return toKimiCodePartialOverride({ name, server, logger });
+  }
+  logger?.warn(
+    `Kimi Code MCP: skipping "${name}" because it has no command or url; an entry without connection fields is only accepted as a partial override in a project-level mcp.json.`,
+  );
+  return null;
+}
+
+function toKimiCodeServer({
+  name,
+  server,
+  allowPartialOverride,
+  logger,
+}: {
+  name: string;
+  server: McpServers[string];
+  allowPartialOverride: boolean;
+  logger?: Logger;
+}): Record<string, unknown> | null {
   const transport = server.transport ?? server.type;
   if (transport === "ws") {
     logger?.warn(`Kimi Code MCP: skipping "${name}" because WebSocket transport is unsupported.`);
     return null;
+  }
+
+  if (isConnectionlessServer(server)) {
+    return toKimiCodeConnectionlessServer({ name, server, allowPartialOverride, logger });
   }
 
   const command = server.command;
@@ -165,7 +263,9 @@ function toKimiCodeServer({
   };
   // Kimi's documented per-server keys beyond the transport itself. `deferred`
   // (0.43.0) keeps the server's tools out of the top-level tool list until the
-  // model loads them on demand. `environment_id` (2.5.0) starts a stdio server
+  // model loads them on demand; since 2.9.0 it falls back to `[mcp]
+  // default_deferred`, which now defaults to `true`, so `deferred: false` is
+  // what puts a server's tools inline. `environment_id` (2.5.0) starts a stdio server
   // inside a remote environment declared under `[environments.<id>]`.
   // `executor` and `runtime_id` are undocumented stdio keys: `runtime_id` is
   // accepted by 2.2.0 through 2.4.x and silently stripped by 2.5.0+, which
@@ -207,14 +307,26 @@ function toKimiCodeServer({
 
 export function toKimiCodeServers({
   servers,
+  allowPartialOverrides = false,
   logger,
 }: {
   servers: McpServers;
+  /**
+   * Emit a server without connection fields as a partial override (Kimi Code
+   * 2.9.0). Only a project-level `mcp.json` has a user-level server to reuse;
+   * everywhere else such an entry is skipped with a warning.
+   */
+  allowPartialOverrides?: boolean;
   logger?: Logger;
 }): Record<string, Record<string, unknown>> {
   const result: Record<string, Record<string, unknown>> = {};
   for (const [name, server] of Object.entries(servers)) {
-    const converted = toKimiCodeServer({ name, server, logger });
+    const converted = toKimiCodeServer({
+      name,
+      server,
+      allowPartialOverride: allowPartialOverrides,
+      logger,
+    });
     if (converted) {
       result[name] = converted;
     }
@@ -232,6 +344,18 @@ export function fromKimiCodeServers({
   return Object.fromEntries(
     Object.entries(servers).map(([name, server]) => {
       const { transport, enabled, ...rest } = server;
+      if (isConnectionlessServer(server)) {
+        // A partial project override (Kimi Code 2.9.0). Keep an explicit
+        // `enabled: true` as `disabled: false`: here it re-enables a user-level
+        // server, so dropping it as the default would change behavior.
+        return [
+          name,
+          {
+            ...rest,
+            ...(typeof enabled === "boolean" && { disabled: !enabled }),
+          },
+        ];
+      }
       dropUnsupportedKimiCodeExecutor({ name, server: rest, logger });
       const type =
         transport === "stdio" || transport === "sse" || transport === "http"
@@ -269,10 +393,21 @@ export function fromKimiCodeServers({
 /** Kimi's `[mcp]` global defaults, in rulesync's camelCase spelling. */
 type KimiCodeMcpDefaults = {
   startupTimeoutMs?: number;
+  /**
+   * `[mcp] startup_wait_ms` (Kimi Code 2.9.0): how long session startup waits
+   * for the initial MCP discovery before going on with the tools already
+   * available (default 2000, `0` skips the wait). Slower servers keep
+   * connecting in the background.
+   * @see https://github.com/MoonshotAI/kimi-code/pull/5433
+   * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
+   */
+  startupWaitMs?: number;
   toolTimeoutMs?: number;
   /**
    * `[mcp] default_deferred` (Kimi Code 2.3.0): load every server's tools on
-   * demand unless the server sets `deferred: false` in `mcp.json`. Takes
+   * demand unless the server sets `deferred: false` in `mcp.json`. Kimi Code
+   * 2.9.0 changed its default from `false` to `true`, so on-demand loading is
+   * now the default and `false` restores inline tools. Takes
    * effect when the model declares `dynamically_loaded_tools` (official models
    * do); Kimi Code 2.3.0 through 2.7.x also needed the experimental
    * `tool-select` flag, which 2.8.0 removed. Captured when a server connects
@@ -338,25 +473,41 @@ async function readKimiCodeConfig({
 }
 
 /**
- * Kimi's reconnect delays are millisecond counts, so only a non-negative safe
- * integer is passed through. Anything else (a negative, a fraction, a string)
- * is dropped with a warning rather than written into, or lifted out of, the
- * shared global `config.toml`.
+ * Upper bound of `[mcp] startup_wait_ms`, which Kimi validates as a 32-bit
+ * signed integer (0 to 2147483647).
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
  */
-function toKimiCodeReconnectDelay({
+const KIMI_CODE_MAX_STARTUP_WAIT_MS = 2147483647;
+
+/**
+ * Kimi's reconnect delays and startup wait are millisecond counts, so only a
+ * non-negative safe integer (up to `max` when given) is passed through.
+ * Anything else (a negative, a fraction, a string) is dropped with a warning
+ * rather than written into, or lifted out of, the shared global `config.toml`.
+ */
+function toKimiCodeMilliseconds({
   value,
   key,
+  max = Number.MAX_SAFE_INTEGER,
   logger,
 }: {
   value: unknown;
   key: string;
+  max?: number;
   logger?: Logger;
 }): number | undefined {
   if (value === undefined) {
     return undefined;
   }
-  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max) {
     return value;
+  }
+  if (max !== Number.MAX_SAFE_INTEGER) {
+    warnWithFallback(
+      logger,
+      `Kimi Code MCP: dropping ${key} because it is not an integer number of milliseconds from 0 to ${max}.`,
+    );
+    return undefined;
   }
   warnWithFallback(
     logger,
@@ -382,12 +533,18 @@ async function readKimiCodeMcpDefaults({
   if (!config.parsed) {
     return {};
   }
-  const reconnectInitialDelayMs = toKimiCodeReconnectDelay({
+  const startupWaitMs = toKimiCodeMilliseconds({
+    value: config.mcp.startup_wait_ms,
+    key: "[mcp] startup_wait_ms",
+    max: KIMI_CODE_MAX_STARTUP_WAIT_MS,
+    logger,
+  });
+  const reconnectInitialDelayMs = toKimiCodeMilliseconds({
     value: config.mcp.reconnect_initial_delay_ms,
     key: "[mcp] reconnect_initial_delay_ms",
     logger,
   });
-  const reconnectMaxDelayMs = toKimiCodeReconnectDelay({
+  const reconnectMaxDelayMs = toKimiCodeMilliseconds({
     value: config.mcp.reconnect_max_delay_ms,
     key: "[mcp] reconnect_max_delay_ms",
     logger,
@@ -396,6 +553,7 @@ async function readKimiCodeMcpDefaults({
     ...(typeof config.mcp.startup_timeout_ms === "number" && {
       startupTimeoutMs: config.mcp.startup_timeout_ms,
     }),
+    ...(startupWaitMs !== undefined && { startupWaitMs }),
     ...(typeof config.mcp.tool_timeout_ms === "number" && {
       toolTimeoutMs: config.mcp.tool_timeout_ms,
     }),
@@ -409,7 +567,8 @@ async function readKimiCodeMcpDefaults({
 
 /**
  * Kimi's `[mcp]` section in the shared user config sets the default connect and
- * per-tool-call timeouts, whether tools load on demand, and the automatic
+ * per-tool-call timeouts, how long session startup waits for MCP discovery,
+ * whether tools load on demand, and the automatic
  * reconnect backoff for *every* MCP server, including ones rulesync did not write. Per-server values in
  * `mcp.json` still take precedence; this only moves the default.
  *
@@ -458,6 +617,9 @@ export class KimiCodeMcpConfigToml extends ToolFile {
           ...existingSection,
           ...(defaults.startupTimeoutMs !== undefined && {
             startup_timeout_ms: defaults.startupTimeoutMs,
+          }),
+          ...(defaults.startupWaitMs !== undefined && {
+            startup_wait_ms: defaults.startupWaitMs,
           }),
           ...(defaults.toolTimeoutMs !== undefined && {
             tool_timeout_ms: defaults.toolTimeoutMs,
@@ -567,6 +729,7 @@ export class KimiCodeMcp extends ToolMcp {
           ...existing,
           mcpServers: toKimiCodeServers({
             servers: rulesyncMcp.getMcpServers(),
+            allowPartialOverrides: !global,
             logger,
           }),
         },
@@ -613,21 +776,28 @@ export class KimiCodeMcp extends ToolMcp {
     }
     const startupTimeoutMs =
       typeof block.startupTimeoutMs === "number" ? block.startupTimeoutMs : undefined;
+    const startupWaitMs = toKimiCodeMilliseconds({
+      value: block.startupWaitMs,
+      key: "kimi-code.startupWaitMs",
+      max: KIMI_CODE_MAX_STARTUP_WAIT_MS,
+      logger,
+    });
     const toolTimeoutMs = typeof block.toolTimeoutMs === "number" ? block.toolTimeoutMs : undefined;
     const defaultDeferred =
       typeof block.defaultDeferred === "boolean" ? block.defaultDeferred : undefined;
-    const reconnectInitialDelayMs = toKimiCodeReconnectDelay({
+    const reconnectInitialDelayMs = toKimiCodeMilliseconds({
       value: block.reconnectInitialDelayMs,
       key: "kimi-code.reconnectInitialDelayMs",
       logger,
     });
-    const reconnectMaxDelayMs = toKimiCodeReconnectDelay({
+    const reconnectMaxDelayMs = toKimiCodeMilliseconds({
       value: block.reconnectMaxDelayMs,
       key: "kimi-code.reconnectMaxDelayMs",
       logger,
     });
     if (
       startupTimeoutMs === undefined &&
+      startupWaitMs === undefined &&
       toolTimeoutMs === undefined &&
       defaultDeferred === undefined &&
       reconnectInitialDelayMs === undefined &&
@@ -653,6 +823,7 @@ export class KimiCodeMcp extends ToolMcp {
         outputRoot,
         defaults: {
           startupTimeoutMs,
+          startupWaitMs,
           toolTimeoutMs,
           defaultDeferred,
           reconnectInitialDelayMs,
