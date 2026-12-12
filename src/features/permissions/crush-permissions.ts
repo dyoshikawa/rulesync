@@ -967,10 +967,20 @@ function convertCrushListsToRulesync({
     }
     setBashRule(line, "allow");
   }
+  // The legacy twin a generate writes next to an MCP name Crush hashes is part
+  // of that current name's rule, not a rule of its own: importing it as a
+  // separate category would keep it allowed (and upgraded by Crush) after the
+  // current name's rule is switched to `ask`. The generate writes it back.
+  const pairedLegacyMcpNames = new Set(
+    allowed
+      .filter((entry) => isCanonicalMcpCategory(entry) && !isCrushPlainMcpName(entry))
+      .map((entry) => toLegacyCrushMcpName(entry)),
+  );
   for (const entry of allowed) {
     if (
       entry === "" ||
       entry.includes(":") ||
+      pairedLegacyMcpNames.has(entry) ||
       skipsReservedPermissionName({ toolLabel: "Crush", category: entry, logger })
     ) {
       continue;

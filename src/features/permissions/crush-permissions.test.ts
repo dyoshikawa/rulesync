@@ -678,6 +678,57 @@ describe("CrushPermissions", () => {
   });
 
   describe("toRulesyncPermissions", () => {
+    it("should fold the legacy twin of a hashed MCP name into the current name's rule", async () => {
+      const allowedTools = [
+        "mcp__docker.io__list",
+        "mcp_docker.io_list",
+        "mcp__github__create_issue",
+        "mcp_slack_post_message",
+      ];
+      await writeFileContent(
+        projectConfigPath(),
+        JSON.stringify({ permissions: { allowed_tools: allowedTools } }),
+      );
+
+      const imported = (await CrushPermissions.fromFile({ outputRoot: testDir }))
+        .toRulesyncPermissions()
+        .getJson().permission;
+      // The twin is not a category of its own; an unpaired legacy name is.
+      expect(imported).toEqual({
+        "mcp__docker.io__list": { "*": "allow" },
+        mcp__github__create_issue: { "*": "allow" },
+        mcp_slack_post_message: { "*": "allow" },
+      });
+
+      // Import followed by generate is stable.
+      const regenerated = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions(imported),
+      });
+      expect(regenerated.getJson()).toEqual({
+        permissions: {
+          allowed_tools: [
+            "mcp__docker.io__list",
+            "mcp_docker.io_list",
+            "mcp__github__create_issue",
+            "mcp_slack_post_message",
+          ],
+        },
+      });
+
+      // Switching the hashed tool to `ask` retracts both of its entries.
+      const asked = await CrushPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: rulesyncPermissions({
+          ...imported,
+          "mcp__docker.io__list": { "*": "ask" },
+        }),
+      });
+      expect(asked.getJson()).toEqual({
+        permissions: { allowed_tools: ["mcp__github__create_issue", "mcp_slack_post_message"] },
+      });
+    });
+
     it("should map both lists back to catch-all rules", () => {
       const permissions = new CrushPermissions({
         outputRoot: testDir,
