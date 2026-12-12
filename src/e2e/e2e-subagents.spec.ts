@@ -958,6 +958,62 @@ Review the code for security issues.
     expect(importedContent).toContain("Break down tasks into steps.");
   });
 
+  it("should import codewhale Markdown agent profiles and skip plain Markdown notes", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".codewhale", "agents", "reviewer.md"),
+      [
+        "---",
+        "name: reviewer",
+        "description: Inspect changes for regressions",
+        "tools: Read, Grep",
+        "---",
+        "Review the changed behavior and cite the relevant source.",
+        "",
+      ].join("\n"),
+    );
+    await writeFileContent(join(testDir, ".codewhale", "agents", "README.md"), "# Agents\n");
+
+    await runImport({ target: "codewhale", features: "subagents" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+    );
+    expect(importedContent).toContain("name: reviewer");
+    expect(importedContent).toContain("base_role: explore");
+    expect(importedContent).toContain("Review the changed behavior and cite the relevant source.");
+    expect(await fileExists(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md"))).toBe(
+      false,
+    );
+  });
+
+  it("should warn when a generated codewhale profile shares its id with a Markdown profile", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+      "---\ntargets: ['*']\nname: planner\ndescription: Plans\n---\nPlan.\n",
+    );
+    const markdownPath = join(testDir, ".codewhale", "agents", "planner.md");
+    const markdownContent = "---\nname: planner\n---\nHand-written.\n";
+    await writeFileContent(markdownPath, markdownContent);
+
+    // NODE_ENV=test would suppress the warning in the child process.
+    const { stderr } = await runGenerate({
+      target: "codewhale",
+      features: "subagents",
+      deleteFiles: true,
+      env: { NODE_ENV: "e2e" },
+    });
+
+    expect(stderr).toContain('Codewhale agent profile id "planner"');
+    expect(await readFileContent(join(testDir, ".codewhale", "agents", "planner.toml"))).toContain(
+      "Plan.",
+    );
+    expect(await readFileContent(markdownPath)).toBe(markdownContent);
+  });
+
   it("should import junie subagents from the shared .agents directory", async () => {
     const testDir = getTestDir();
 

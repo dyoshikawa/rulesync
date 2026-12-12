@@ -7,7 +7,14 @@ import { CODEWHALE_AGENTS_DIR_PATH } from "../../constants/codewhale-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent } from "../../utils/file.js";
+import {
+  directoryExists,
+  listFileNames,
+  readFileContent,
+  readFileContentOrNull,
+} from "../../utils/file.js";
+import { parseFrontmatter } from "../../utils/frontmatter.js";
+import type { Logger } from "../../utils/logger.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -111,6 +118,104 @@ const CodewhaleSubagentTomlSchema = z.looseObject({
 type CodewhaleSubagentToml = z.infer<typeof CodewhaleSubagentTomlSchema>;
 
 /**
+ * Frontmatter of a Markdown agent profile (`.codewhale/agents/<id>.md`), which
+ * Codewhale v0.10.5+ reads next to TOML profiles: `name` (the profile id,
+ * falling back to the file stem), `description`, a Claude Code-style `tools`
+ * allowlist, `model`, `color`, and, outside the imported Claude Code
+ * directory, `provider` and `reasoning_effort`.
+ */
+const CodewhaleMarkdownSubagentFrontmatterSchema = z.looseObject({
+  name: z.optional(z.string()),
+  description: z.optional(z.string()),
+  tools: z.optional(z.union([z.string(), z.array(z.string())])),
+  model: z.optional(z.string()),
+  provider: z.optional(z.string()),
+  reasoning_effort: z.optional(z.string()),
+});
+
+/**
+ * Claude Code tools that only read. A Markdown profile whose `tools` list stays
+ * inside this set runs on Codewhale's read-only `explore` role
+ * (`CLAUDE_READ_ONLY_TOOLS` in `fleet/profile.rs`).
+ */
+const CLAUDE_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "read",
+  "grep",
+  "glob",
+  "ls",
+  "webfetch",
+  "websearch",
+  "notebookread",
+  "todowrite",
+  "todoread",
+]);
+
+/** Claude Code tools that change files; any of them maps to the `implement` role. */
+const CLAUDE_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "write",
+  "edit",
+  "multiedit",
+  "notebookedit",
+]);
+
+/**
+ * The role Codewhale derives from a Markdown profile's `tools` allowlist
+ * (`claude_tools_role` in `fleet/profile.rs`): no list means `general`, any
+ * write tool `implement`, only read tools `explore`, anything else `test`.
+ */
+function markdownToolsRole(tools: string | string[] | undefined): string {
+  const names = (Array.isArray(tools) ? tools.join(",") : (tools ?? ""))
+    .split(/[,\s]/)
+    .map((tool) =>
+      tool
+        .trim()
+        .replace(/^[[\]"']+|[[\]"']+$/g, "")
+        .toLowerCase(),
+    )
+    .filter((tool) => tool.length > 0);
+  if (names.length === 0) {
+    return "general";
+  }
+  if (names.some((tool) => CLAUDE_WRITE_TOOLS.has(tool))) {
+    return "implement";
+  }
+  if (names.every((tool) => CLAUDE_READ_ONLY_TOOLS.has(tool))) {
+    return "explore";
+  }
+  return "test";
+}
+
+/**
+ * Codewhale skips a `.md` file in an agents directory that does not open with
+ * a `---` frontmatter fence (`is_plain_markdown` in `fleet/profile.rs`), so
+ * such a file is a note, not a profile.
+ */
+function isMarkdownProfileContent(content: string): boolean {
+  const firstLine = content
+    .replace(/^\uFEFF/, "")
+    .trimStart()
+    .split(/\r?\n/, 1)[0];
+  return firstLine?.trimEnd() === "---";
+}
+
+function isMarkdownProfilePath(relativeFilePath: string): boolean {
+  return relativeFilePath.endsWith(".md");
+}
+
+/** The profile id Codewhale gives a Markdown profile: `name`, else the file stem. */
+function markdownProfileId({
+  relativeFilePath,
+  content,
+}: {
+  relativeFilePath: string;
+  content: string;
+}): string {
+  const { frontmatter } = parseFrontmatter(content, relativeFilePath);
+  const name = typeof frontmatter.name === "string" ? frontmatter.name.trim() : "";
+  return name.length > 0 ? name : basename(relativeFilePath).replace(/\.md$/, "");
+}
+
+/**
  * Codewhale validates a profile id as a simple token of ASCII letters, digits,
  * `-`, `_` and `.`; any other character is replaced so the profile loads.
  */
@@ -154,9 +259,10 @@ export type CodewhaleSubagentParams = {
  * Generation writes `id` (the file stem), `display_name` (the rulesync name),
  * `description`, and the body as `[instructions] text`, plus the allowlisted
  * keys of the rulesync `codewhale` section and its narrowing-only `[tools]` /
- * `[permissions]` entries.
+ * `[permissions]` entries. Import also reads the Markdown profiles
+ * (`.codewhale/agents/<id>.md`) Codewhale v0.10.5+ accepts beside TOML ones.
  *
- * @see https://github.com/Hmbown/Codewhale/blob/main/docs/SUBAGENTS.md
+ * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/docs/SUBAGENTS.md
  * @see https://github.com/Hmbown/Codewhale/blob/main/crates/tui/src/fleet/profile.rs
  */
 export class CodewhaleSubagent extends ToolSubagent {
@@ -164,11 +270,12 @@ export class CodewhaleSubagent extends ToolSubagent {
 
   constructor({ body, ...rest }: CodewhaleSubagentParams) {
     if (rest.validate !== false) {
+      const filePath = join(rest.relativeDirPath, rest.relativeFilePath);
       try {
-        CodewhaleSubagentTomlSchema.parse(smolToml.parse(body));
+        CodewhaleSubagent.parseBody({ relativeFilePath: rest.relativeFilePath, body, filePath });
       } catch (error) {
         throw new Error(
-          `Invalid TOML in ${join(rest.relativeDirPath, rest.relativeFilePath)}: ${formatError(error)}`,
+          `Invalid ${isMarkdownProfilePath(rest.relativeFilePath) ? "Markdown profile" : "TOML"} in ${filePath}: ${formatError(error)}`,
           { cause: error },
         );
       }
@@ -176,6 +283,40 @@ export class CodewhaleSubagent extends ToolSubagent {
 
     super({ ...rest });
     this.body = body;
+  }
+
+  /**
+   * Parses a profile in either format Codewhale reads: a TOML profile, or a
+   * Markdown profile (`.md`, v0.10.5+) with YAML frontmatter and an
+   * instruction body.
+   */
+  private static parseBody({
+    relativeFilePath,
+    body,
+    filePath,
+  }: {
+    relativeFilePath: string;
+    body: string;
+    filePath: string;
+  }):
+    | { format: "toml"; toml: CodewhaleSubagentToml }
+    | {
+        format: "markdown";
+        frontmatter: z.infer<typeof CodewhaleMarkdownSubagentFrontmatterSchema>;
+        instructions: string;
+      } {
+    if (!isMarkdownProfilePath(relativeFilePath)) {
+      return { format: "toml", toml: CodewhaleSubagentTomlSchema.parse(smolToml.parse(body)) };
+    }
+    if (!isMarkdownProfileContent(body)) {
+      throw new Error("a Markdown agent profile must start with a `---` frontmatter block");
+    }
+    const { frontmatter, body: instructions } = parseFrontmatter(body, filePath);
+    return {
+      format: "markdown",
+      frontmatter: CodewhaleMarkdownSubagentFrontmatterSchema.parse(frontmatter),
+      instructions: instructions.trim(),
+    };
   }
 
   static getSettablePaths(_options: { global?: boolean } = {}): ToolSubagentSettablePaths {
@@ -191,15 +332,24 @@ export class CodewhaleSubagent extends ToolSubagent {
   }
 
   toRulesyncSubagent(): RulesyncSubagent {
-    let parsed: CodewhaleSubagentToml;
+    const filePath = join(this.getRelativeDirPath(), this.getRelativeFilePath());
+    let parsedBody: ReturnType<typeof CodewhaleSubagent.parseBody>;
     try {
-      parsed = CodewhaleSubagentTomlSchema.parse(smolToml.parse(this.body));
+      parsedBody = CodewhaleSubagent.parseBody({
+        relativeFilePath: this.getRelativeFilePath(),
+        body: this.body,
+        filePath,
+      });
     } catch (error) {
       throw new Error(
-        `Failed to parse TOML in ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: ${formatError(error)}`,
+        `Failed to parse ${isMarkdownProfilePath(this.getRelativeFilePath()) ? "Markdown profile" : "TOML"} in ${filePath}: ${formatError(error)}`,
         { cause: error },
       );
     }
+    if (parsedBody.format === "markdown") {
+      return this.markdownToRulesyncSubagent(parsedBody);
+    }
+    const parsed = parsedBody.toml;
 
     const record: Record<string, unknown> = parsed;
     const codewhaleSection: Record<string, unknown> = {};
@@ -244,6 +394,106 @@ export class CodewhaleSubagent extends ToolSubagent {
       relativeFilePath: this.getRelativeFilePath().replace(/\.toml$/, ".md"),
       validate: true,
     });
+  }
+
+  /**
+   * Imports a Markdown profile the way Codewhale reads it: `name` (else the
+   * file stem) and `description` as is, the body as the instructions, and the
+   * Claude Code-style `tools` allowlist as the `base_role` Codewhale derives
+   * from it, since rulesync writes TOML profiles, which have no `tools` list.
+   * `model` is kept unless Codewhale ignores it (`inherit`, or a bare Claude
+   * alias without a `provider`); `provider` and `reasoning_effort` are kept;
+   * `color` has no TOML counterpart and is dropped.
+   */
+  private markdownToRulesyncSubagent({
+    frontmatter,
+    instructions,
+  }: {
+    frontmatter: z.infer<typeof CodewhaleMarkdownSubagentFrontmatterSchema>;
+    instructions: string;
+  }): RulesyncSubagent {
+    const relativeFilePath = this.getRelativeFilePath();
+    const name = frontmatter.name?.trim() || basename(relativeFilePath).replace(/\.md$/, "");
+    const model = frontmatter.model?.trim();
+    const modelHonored =
+      model !== undefined &&
+      model.length > 0 &&
+      model.toLowerCase() !== "inherit" &&
+      (frontmatter.provider !== undefined ||
+        !["sonnet", "opus", "haiku"].includes(model.toLowerCase()));
+    const codewhaleSection: Record<string, unknown> = {
+      ...(frontmatter.tools !== undefined && { base_role: markdownToolsRole(frontmatter.tools) }),
+      ...(modelHonored && { model }),
+      ...(frontmatter.provider !== undefined && { provider: frontmatter.provider }),
+      ...(frontmatter.reasoning_effort !== undefined && {
+        reasoning_effort: frontmatter.reasoning_effort,
+      }),
+    };
+    const description = frontmatter.description?.trim();
+
+    return new RulesyncSubagent({
+      outputRoot: ".",
+      frontmatter: {
+        targets: ["*"],
+        name,
+        ...(description ? { description } : {}),
+        ...(Object.keys(codewhaleSection).length > 0 && { codewhale: codewhaleSection }),
+      },
+      body: instructions,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      relativeFilePath,
+      validate: true,
+    });
+  }
+
+  /**
+   * Codewhale v0.10.5+ also reads Markdown profiles from the agents directory
+   * and refuses to select either of two profiles (TOML or Markdown) whose ids
+   * match case-insensitively. Rulesync writes only TOML, so it warns when a
+   * generated profile's id is already taken by a Markdown profile beside it.
+   */
+  static async warnAboutConflictingFiles({
+    toolSubagents,
+    logger,
+  }: {
+    toolSubagents: readonly ToolSubagent[];
+    logger?: Logger;
+  }): Promise<void> {
+    const first = toolSubagents[0];
+    if (first === undefined || logger === undefined) {
+      return;
+    }
+    const dirPath = join(first.getOutputRoot(), first.getRelativeDirPath());
+    if (!(await directoryExists(dirPath))) {
+      return;
+    }
+    const markdownNames = await listFileNames(dirPath, {
+      nameFilter: (name) => name.endsWith(".md"),
+    });
+    const markdownById = new Map<string, string>();
+    for (const fileName of markdownNames) {
+      const content = await readFileContentOrNull(join(dirPath, fileName));
+      if (content === null || !isMarkdownProfileContent(content)) {
+        continue;
+      }
+      let id: string;
+      try {
+        id = markdownProfileId({ relativeFilePath: fileName, content });
+      } catch {
+        // Codewhale reports an unparseable profile itself; it claims no id.
+        continue;
+      }
+      markdownById.set(id.toLowerCase(), fileName);
+    }
+    for (const toolSubagent of toolSubagents) {
+      const id = toProfileId(toolSubagent.getRelativeFilePath());
+      const markdownFile = markdownById.get(id.toLowerCase());
+      if (markdownFile !== undefined) {
+        logger.warn(
+          `Codewhale agent profile id "${id}" of ${join(toolSubagent.getRelativeDirPath(), toolSubagent.getRelativeFilePath())} is also declared by the Markdown profile ${join(toolSubagent.getRelativeDirPath(), markdownFile)}; Codewhale refuses to select either of two profiles with the same id, so rename or remove one of them.`,
+        );
+      }
+    }
   }
 
   static fromRulesyncSubagent({
@@ -325,7 +575,11 @@ export class CodewhaleSubagent extends ToolSubagent {
 
   validate(): ValidationResult {
     try {
-      CodewhaleSubagentTomlSchema.parse(smolToml.parse(this.body));
+      CodewhaleSubagent.parseBody({
+        relativeFilePath: this.getRelativeFilePath(),
+        body: this.body,
+        filePath: join(this.getRelativeDirPath(), this.getRelativeFilePath()),
+      });
       return { success: true, error: null };
     } catch (error) {
       return {
@@ -340,6 +594,29 @@ export class CodewhaleSubagent extends ToolSubagent {
       rulesyncSubagent,
       toolTarget: "codewhale",
     });
+  }
+
+  /**
+   * Import reads Markdown profiles too, but Codewhale skips a `.md` file that
+   * does not open with frontmatter, so such a note is left out. TOML files
+   * (the only ones the orphan sweep enumerates) are always owned.
+   */
+  static async isFileOwned({
+    outputRoot,
+    relativeDirPath,
+    relativeFilePath,
+  }: {
+    outputRoot: string;
+    relativeDirPath: string;
+    relativeFilePath: string;
+  }): Promise<boolean> {
+    if (!isMarkdownProfilePath(relativeFilePath)) {
+      return true;
+    }
+    const content = await readFileContentOrNull(
+      join(outputRoot, relativeDirPath, relativeFilePath),
+    );
+    return content !== null && isMarkdownProfileContent(content);
   }
 
   static async fromFile({

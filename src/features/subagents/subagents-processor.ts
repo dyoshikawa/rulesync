@@ -154,6 +154,16 @@ type ToolSubagentFactory = {
      * discovered file — for both import and orphan-deletion enumeration — and
      * skips files it returns false for.
      */
+    /**
+     * Optional generation-time check for files already beside the generated
+     * ones that the tool would read as conflicting agents (e.g. a hand-written
+     * Codewhale Markdown profile sharing an id with a generated TOML profile).
+     * It only warns; every generated file is still written.
+     */
+    warnAboutConflictingFiles?(params: {
+      toolSubagents: readonly ToolSubagent[];
+      logger?: Logger;
+    }): Promise<void>;
     isFileOwned?(params: {
       outputRoot: string;
       relativeDirPath: string;
@@ -522,14 +532,17 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     "codewhale",
     {
       // Codewhale reads TOML agent profiles from .codewhale/agents/ (project)
-      // and ~/.codewhale/agents/ (user).
-      // https://github.com/Hmbown/Codewhale/blob/main/docs/SUBAGENTS.md
+      // and ~/.codewhale/agents/ (user), and since v0.10.5 Markdown profiles
+      // with YAML frontmatter beside them. Rulesync writes TOML; import reads
+      // both, and orphan deletion stays on the TOML files rulesync writes.
+      // https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/docs/SUBAGENTS.md
       class: CodewhaleSubagent,
       meta: {
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
         filePattern: "*.toml",
+        importFilePatterns: ["*.toml", "*.md"],
       },
     },
   ],
@@ -1472,6 +1485,10 @@ export class SubagentsProcessor extends FeatureProcessor {
       this.warnAboutDuplicateNames(toolSubagents);
     }
     this.warnAboutDuplicateGeneratedAgentIds(toolSubagents);
+    await factory.class.warnAboutConflictingFiles?.({
+      toolSubagents,
+      logger: this.logger,
+    });
     this.warnAboutMaxSubagents({
       count: toolSubagents.length,
       maxSubagents: factory.meta.maxSubagents,
