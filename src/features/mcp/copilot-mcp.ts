@@ -102,24 +102,41 @@ async function readLegacyServerNames(filePath: string): Promise<string[]> {
  * VS Code still forwards that file's eligible servers to the Copilot harness,
  * so servers left there would run next to the ones now in `.mcp.json`. The
  * file may also hold hand-written `inputs`, `sandbox` or servers, so it is
- * never rewritten or deleted: name the servers and let the user clean up.
+ * never rewritten or deleted: name the servers, and the ones `.mcp.json` now
+ * defines too (the real duplicates), and let the user clean up.
  */
 async function warnAboutLegacyMcpFile({
   outputRoot,
+  generatedNames,
   logger,
 }: {
   outputRoot: string;
+  generatedNames: string[];
   logger?: Logger;
 }): Promise<void> {
   if (!logger) return;
   const relativePath = join(COPILOT_LEGACY_MCP_DIR, COPILOT_LEGACY_MCP_FILE_NAME);
   const names = await readLegacyServerNames(join(outputRoot, relativePath));
   if (names.length === 0) return;
+  const generated = new Set(generatedNames);
+  const duplicates = names.filter((name) => generated.has(name));
+  const duplicateNote =
+    duplicates.length > 0
+      ? ` Also defined in ${COPILOT_MCP_FILE_NAME}, so they would run twice: ${duplicates.map(quoteValueForWarning).join(", ")}.`
+      : "";
   logger.warn(
     `GitHub Copilot: MCP servers are now written to ${COPILOT_MCP_FILE_NAME}, which the VS Code Copilot harness reads natively. ` +
       `${relativePath} (the deprecated Local harness format) still declares ${names.map(quoteValueForWarning).join(", ")}, ` +
-      `which VS Code forwards to the Copilot harness as well. Remove the servers rulesync wrote there earlier; rulesync no longer updates that file.`,
+      `which VS Code forwards to the Copilot harness as well.${duplicateNote} ` +
+      `Remove the servers rulesync wrote there earlier; rulesync no longer updates that file.`,
   );
+}
+
+/** The servers whose `env`, `headers` or `args` use a `${input:id}` prompt. */
+function findServersWithInputRefs(mcpServers: McpServers): string[] {
+  return Object.entries(mcpServers)
+    .filter(([, config]) => JSON.stringify(config).includes("${input:"))
+    .map(([name]) => name);
 }
 
 /**
@@ -275,13 +292,27 @@ export class CopilotMcp extends ToolMcp {
         `GitHub Copilot: importing MCP servers from the deprecated ${legacyRelativePath}. ` +
           `rulesync now writes them to ${COPILOT_MCP_FILE_NAME}, which the VS Code Copilot harness reads natively.`,
       );
-      return new CopilotMcp({
+      const legacyMcp = new CopilotMcp({
         outputRoot,
         relativeDirPath: COPILOT_LEGACY_MCP_DIR,
         relativeFilePath: COPILOT_LEGACY_MCP_FILE_NAME,
         fileContent: await readFileContent(join(outputRoot, legacyRelativePath)),
         validate,
       });
+      // `${input:id}` prompts exist only in the editor-managed format; the
+      // portable `.mcp.json` cannot resolve them, so the imported servers will
+      // not start until the value is replaced (for example with `${VAR}`).
+      const serversWithInputs = findServersWithInputRefs(
+        convertFromCopilotLegacyFormat(legacyMcp.getJson()),
+      );
+      if (serversWithInputs.length > 0) {
+        logger?.warn(
+          `GitHub Copilot: ${legacyRelativePath} uses \${input:...} prompts, which ${COPILOT_MCP_FILE_NAME} cannot resolve. ` +
+            `Replace them (for example with \${VAR} environment variable references) in these imported servers: ` +
+            `${serversWithInputs.map(quoteValueForWarning).join(", ")}.`,
+        );
+      }
+      return legacyMcp;
     }
 
     return new CopilotMcp({
@@ -329,7 +360,11 @@ export class CopilotMcp extends ToolMcp {
     // Read without initializing so this stays side-effect-free under
     // `--dry-run`/`--check`; the actual write happens later in `writeAiFiles`.
     const existingContent = (await readFileContentOrNull(filePath)) ?? EMPTY_MCP_CONFIG;
-    await warnAboutLegacyMcpFile({ outputRoot, logger });
+    await warnAboutLegacyMcpFile({
+      outputRoot,
+      generatedNames: Object.keys(rulesyncMcp.getMcpServers()),
+      logger,
+    });
 
     // Canonical `${VAR}` / `${VAR:-default}` are the portable file's own
     // syntax, and getMcpServers() strips rulesync-only fields, so the servers

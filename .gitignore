@@ -267,6 +267,7 @@ rulesync.local.jsonc
 **/.goose/recipes/subagents/
 **/.agents/subagents/
 **/.junie/allowlist.json
+**/.vscode/mcp.json
 **/.rovodev/prompts.yml
 **/.config/devin/skills/
 **/.copilot/agents/

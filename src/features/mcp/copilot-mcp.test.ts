@@ -134,10 +134,29 @@ describe("CopilotMcp", () => {
 
       expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"stale"'));
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("run twice"));
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining(join(".vscode", "mcp.json")),
       );
       expect(await readFileContent(join(testDir, ".vscode", "mcp.json"))).toBe(legacyContent);
+    });
+
+    it("names the legacy servers that .mcp.json now defines too", async () => {
+      await writeFileContent(
+        join(testDir, ".vscode", "mcp.json"),
+        JSON.stringify({ servers: { fresh: { command: "old" }, stale: { command: "old" } } }),
+      );
+      const logger = createMockLogger();
+
+      await CopilotMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: projectRulesyncMcpOf({ fresh: { command: "node" } }),
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/so they would run twice: "fresh"\./),
+      );
     });
 
     it("does not warn when the deprecated .vscode/mcp.json holds no servers", async () => {
@@ -212,6 +231,22 @@ describe("CopilotMcp", () => {
         },
       });
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("deprecated"));
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/\$\{input:\.\.\.\} prompts.*"legacy"/),
+      );
+    });
+
+    it("does not warn about ${input:} prompts when the legacy file has none", async () => {
+      await writeFileContent(
+        join(testDir, ".vscode", "mcp.json"),
+        JSON.stringify({ servers: { plain: { command: "node", env: { A: "${env:A}" } } } }),
+      );
+      const logger = createMockLogger();
+
+      await CopilotMcp.fromFile({ outputRoot: testDir, logger });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("${input:"));
     });
 
     it("throws when neither .mcp.json nor .vscode/mcp.json exists on import", async () => {
