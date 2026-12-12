@@ -1,3 +1,4 @@
+// cspell:ignore bmcp -- `\bmcp__`, a word-boundary escape before an MCP name
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
