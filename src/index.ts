@@ -14,6 +14,7 @@ import {
 } from "./types/tool-target-aliases.js";
 import type { ToolTarget } from "./types/tool-targets.js";
 import { ConsoleLogger } from "./utils/logger.js";
+import { redactParseErrors } from "./utils/parse-error.js";
 
 export type { Feature } from "./types/features.js";
 export type { ToolTarget } from "./types/tool-targets.js";
@@ -81,7 +82,28 @@ export type ConvertOptions = BaseOptions & {
   dryRun?: boolean;
 };
 
+/**
+ * Runs a public API operation and, should it throw, strips the input a YAML,
+ * TOML or JSON parser error in the thrown error's `cause` chain carries before
+ * the error reaches the caller: a parse failure is wrapped with the parser's
+ * error as its `cause`, and a caller that logs the error object would print
+ * the code frame (and js-yaml's whole document) of a file that may hold a
+ * credential.
+ */
+async function withRedactedParseErrors<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    redactParseErrors(error);
+    throw error;
+  }
+}
+
 export async function generate(options: GenerateOptions = {}): Promise<GenerateResult> {
+  return withRedactedParseErrors(() => runGenerate(options));
+}
+
+async function runGenerate(options: GenerateOptions): Promise<GenerateResult> {
   const { silent = true, verbose = false, targets: rawTargets, ...rest } = options;
   const logger = new ConsoleLogger({ verbose, silent });
   // Deprecated target aliases (`grokcli`) generate as their replacement.
@@ -110,6 +132,10 @@ export async function generate(options: GenerateOptions = {}): Promise<GenerateR
 }
 
 export async function importFromTool(options: ImportOptions): Promise<ImportResult> {
+  return withRedactedParseErrors(() => runImportFromTool(options));
+}
+
+async function runImportFromTool(options: ImportOptions): Promise<ImportResult> {
   const { target: rawTarget, features, silent = true, verbose = false, ...rest } = options;
   const logger = new ConsoleLogger({ verbose, silent });
   // A deprecated target alias (`grokcli`) is imported as its replacement.
@@ -127,6 +153,10 @@ export async function importFromTool(options: ImportOptions): Promise<ImportResu
 }
 
 export async function convertFromTool(options: ConvertOptions): Promise<ConvertResult> {
+  return withRedactedParseErrors(() => runConvertFromTool(options));
+}
+
+async function runConvertFromTool(options: ConvertOptions): Promise<ConvertResult> {
   const { from: rawFrom, to: rawTo, features, silent = true, verbose = false, ...rest } = options;
   const logger = new ConsoleLogger({ verbose, silent });
   // Deprecated target aliases (`grokcli`) convert as their replacement.

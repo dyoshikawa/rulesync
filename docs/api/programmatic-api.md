@@ -29,9 +29,10 @@ try {
   console.log(`Converted ${convertResult.rulesCount} rule file(s)`);
 } catch (error) {
   // Thrown when `from` is empty, `to` is empty, `to` includes `from`,
-  // a source file cannot be parsed, or write fails. Print the message, not
-  // the error object: logging the object also prints its `cause`, which for
-  // a parse failure is the parser's error and can quote the file's content.
+  // a source file cannot be parsed, or write fails. Printing the message is
+  // enough: the error object also carries a `cause`. For a parse failure
+  // that is the parser's error, which the API reduces to its reason and
+  // line/column before rethrowing, so it no longer quotes the file.
   console.error("convert failed:", error instanceof Error ? error.message : error);
 }
 ```
