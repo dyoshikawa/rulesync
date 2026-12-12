@@ -667,7 +667,6 @@ describe("CodexcliHooks", () => {
                   server: "scanner",
                   tool: "summarize",
                   commandWindows: "scan.cmd",
-                  additionalContextLimit: 100,
                   async: true,
                 },
               ],
@@ -690,9 +689,88 @@ describe("CodexcliHooks", () => {
         tool: "summarize",
       });
       const warnings = logger.warn.mock.calls.map(([message]) => String(message));
-      for (const field of ["commandWindows", "additionalContextLimit", "async"]) {
+      for (const field of ["commandWindows", "async"]) {
         expect(warnings.some((message) => message.includes(`"${field}"`))).toBe(true);
       }
+    });
+
+    it("should emit additionalContextLimit on mcp_tool hooks without a warning", async () => {
+      // Codex accepts it on `mcp_tool` handlers since rust-v0.174.0
+      // (openai/codex#63922), with a 1..=10000 range.
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              sessionStart: [
+                { type: "mcp_tool", server: "memory", tool: "recall", additionalContextLimit: 1 },
+                {
+                  type: "mcp_tool",
+                  server: "memory",
+                  tool: "recall_more",
+                  additionalContextLimit: 10000,
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const codexHooks = await CodexcliHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      const hooks = JSON.parse(codexHooks.getFileContent()).hooks.SessionStart[0].hooks;
+      expect(hooks[0].additionalContextLimit).toBe(1);
+      expect(hooks[1].additionalContextLimit).toBe(10000);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(codexHooks.toRulesyncHooks().getJson().hooks.sessionStart?.[0]).toEqual({
+        type: "mcp_tool",
+        server: "memory",
+        tool: "recall",
+        additionalContextLimit: 1,
+      });
+    });
+
+    it("should write an mcp_tool additionalContextLimit Codex clamps but warn about it", async () => {
+      // On `mcp_tool` handlers Codex replaces `0` or a value above 10000 with
+      // 10000 (and warns); on `command` handlers `0` is a valid value.
+      const logger = createMockLogger();
+      const rulesyncHooks = new RulesyncHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              sessionStart: [
+                { type: "mcp_tool", server: "memory", tool: "zero", additionalContextLimit: 0 },
+                { type: "mcp_tool", server: "memory", tool: "big", additionalContextLimit: 10001 },
+                { command: "./scripts/zero.sh", additionalContextLimit: 0 },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const codexHooks = await CodexcliHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: true,
+        logger,
+      });
+
+      const hooks = JSON.parse(codexHooks.getFileContent()).hooks.SessionStart[0].hooks;
+      expect(
+        hooks.map((hook: { additionalContextLimit?: number }) => hook.additionalContextLimit),
+      ).toEqual([0, 10001, 0]);
+      const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain('"additionalContextLimit" 0 is outside the 1..=10000 range');
+      expect(warnings[1]).toContain(
+        '"additionalContextLimit" 10001 is outside the 1..=10000 range',
+      );
+      expect(warnings[1]).toContain("uses 10000 instead");
     });
 
     it("should skip mcp_tool hooks Codex cannot load, keeping the rest of the file", async () => {
@@ -1149,6 +1227,7 @@ describe("CodexcliHooks", () => {
                       input: { patch: "${tool_input.command}" },
                       timeout: 30,
                       statusMessage: "Scanning edited files",
+                      additionalContextLimit: 6000,
                     },
                   ],
                 },
@@ -1166,6 +1245,7 @@ describe("CodexcliHooks", () => {
         input: { patch: "${tool_input.command}" },
         timeout: 30,
         statusMessage: "Scanning edited files",
+        additionalContextLimit: 6000,
         matcher: "apply_patch",
       });
     });
