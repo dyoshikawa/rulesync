@@ -191,6 +191,46 @@ describe("KiroCliHooks", () => {
     expect(ide.getFileContent()).toBe(cli.getFileContent());
   });
 
+  it("keeps the compaction-reason matcher on PreCompact / PostCompact without warning (CLI 3.9.0+)", async () => {
+    const rulesyncHooks = new RulesyncHooks({
+      outputRoot: "/mock",
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "hooks.json",
+      fileContent: JSON.stringify({
+        hooks: {
+          preCompact: [{ command: "./snapshot.sh", matcher: "manual" }],
+          postCompact: [{ command: "./restore.sh", matcher: "auto|overflow" }],
+        },
+      }),
+    });
+
+    const cliLogger = createMockLogger();
+    const cli = await KiroCliHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: true,
+      logger: cliLogger,
+    });
+    expect(cliLogger.warn).not.toHaveBeenCalled();
+    const entries = JSON.parse(cli.getFileContent()).hooks as Array<{
+      trigger: string;
+      matcher?: string;
+    }>;
+    expect(entries.map(({ trigger, matcher }) => ({ trigger, matcher }))).toEqual([
+      { trigger: "PreCompact", matcher: "manual" },
+      { trigger: "PostCompact", matcher: "auto|overflow" },
+    ]);
+
+    // Both targets write the same file, so kiro-ide keeps the matcher too.
+    const ide = await KiroIdeHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks,
+      validate: true,
+      logger: createMockLogger(),
+    });
+    expect(ide.getFileContent()).toBe(cli.getFileContent());
+  });
+
   it("maps sessionEnd and subagentStop to Kiro CLI V3's SessionEnd and SubagentStop triggers", async () => {
     const rulesyncHooks = new RulesyncHooks({
       outputRoot: "/mock",
