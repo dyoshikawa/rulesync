@@ -55,8 +55,168 @@ const unquote = (value: string): string =>
  * not a profile.
  */
 export function isMarkdownProfileContent(content: string): boolean {
-  const firstLine = content.replace(/^﻿/, "").trimStart().split(/\r?\n/, 1)[0];
+  const firstLine = content
+    .replace(/^\uFEFF/, "")
+    .trimStart()
+    .split(/\r?\n/, 1)[0];
   return firstLine?.trimEnd() === "---";
+}
+
+/** A value read from the frontmatter lines, and the index of the next line to read. */
+type ReadValue = { value: string; next: number };
+
+const BLOCK_SCALAR_INDICATORS: ReadonlySet<string> = new Set([">", "|", ">-", ">+", "|-", "|+"]);
+
+/** Folds block-scalar lines: lines join with spaces, empty lines become breaks. */
+function foldLines(lines: readonly string[]): string {
+  let folded = "";
+  for (const line of lines) {
+    if (line === "") {
+      folded += "\n";
+    } else {
+      folded += folded === "" || folded.endsWith("\n") ? line : ` ${line}`;
+    }
+  }
+  return folded;
+}
+
+/** A `|` / `>` block scalar: every following line indented deeper than the key. */
+function readBlockScalar({
+  lines,
+  start,
+  indent,
+  indicator,
+}: {
+  lines: readonly string[];
+  start: number;
+  indent: number;
+  indicator: string;
+}): ReadValue {
+  let next = start;
+  const block: string[] = [];
+  while (next < lines.length) {
+    const line = lines[next] ?? "";
+    if (line.trim() !== "" && indentationOf(line) <= indent) {
+      break;
+    }
+    block.push(line);
+    next += 1;
+  }
+  const contentIndent = Math.min(...block.filter((line) => line.trim() !== "").map(indentationOf));
+  const stripped = block.map((line) => (line.trim() === "" ? "" : line.slice(contentIndent)));
+  if (!indicator.endsWith("+")) {
+    while (stripped.at(-1) === "") {
+      stripped.pop();
+    }
+  }
+  return {
+    value: indicator.startsWith(">") ? foldLines(stripped) : stripped.join("\n"),
+    next,
+  };
+}
+
+/** `tools:` followed by `- Read` lines reads like `tools: Read, Grep`. */
+function readBlockSequence({
+  lines,
+  start,
+}: {
+  lines: readonly string[];
+  start: number;
+}): ReadValue {
+  let next = start;
+  const items: string[] = [];
+  while (next < lines.length && isBlockSequenceItem(lines[next] ?? "")) {
+    const item = unquote((lines[next] ?? "").trim().slice(1).trim());
+    if (item !== "") {
+      items.push(item);
+    }
+    next += 1;
+  }
+  return { value: items.join(", "), next };
+}
+
+/** A flow sequence (`[a, "b"]`) also becomes one comma-separated value. */
+function readFlowSequence(value: string): string {
+  return value
+    .replace(/^\[|\]$/g, "")
+    .split(",")
+    .map((item) => unquote(item.trim()))
+    .filter((item) => item !== "")
+    .join(", ");
+}
+
+/** A scalar; an unquoted one continues on deeper-indented lines. */
+function readScalar({
+  lines,
+  start,
+  indent,
+  value,
+}: {
+  lines: readonly string[];
+  start: number;
+  indent: number;
+  value: string;
+}): ReadValue {
+  let next = start;
+  let text = unquote(value);
+  if (/^["'[{]/.test(value)) {
+    return { value: text, next };
+  }
+  while (next < lines.length) {
+    const line = lines[next] ?? "";
+    if (line.trim() === "" || indentationOf(line) <= indent) {
+      break;
+    }
+    if (!line.trimStart().startsWith("#")) {
+      text = `${text} ${line.trim()}`;
+    }
+    next += 1;
+  }
+  return { value: text, next };
+}
+
+/**
+ * Reads the frontmatter lines into lowercased keys (nested ones as
+ * `parent.child`) mapped to string values.
+ */
+function readFrontmatterLines(lines: readonly string[]): Map<string, string> {
+  const metadata = new Map<string, string>();
+  const maps: Array<{ indent: number; key: string }> = [];
+  let i = 0;
+  while (i < lines.length) {
+    const raw = lines[i] ?? "";
+    const line = raw.trim();
+    const colon = line.indexOf(":");
+    i += 1;
+    if (line === "" || line.startsWith("#") || colon === -1) {
+      continue;
+    }
+    const indent = indentationOf(raw);
+    while ((maps.at(-1)?.indent ?? -1) >= indent) {
+      maps.pop();
+    }
+    const ownKey = line.slice(0, colon).trim().toLowerCase();
+    const parent = maps.at(-1);
+    const key = parent === undefined ? ownKey : `${parent.key}.${ownKey}`;
+    const value = line.slice(colon + 1).trim();
+
+    let read: ReadValue;
+    if (BLOCK_SCALAR_INDICATORS.has(value)) {
+      read = readBlockScalar({ lines, start: i, indent, indicator: value });
+    } else if (value === "" && isBlockSequenceItem(lines[i] ?? "")) {
+      read = readBlockSequence({ lines, start: i });
+    } else if (value === "") {
+      read = { value: "", next: i };
+      maps.push({ indent, key });
+    } else if (value.startsWith("[")) {
+      read = { value: readFlowSequence(value), next: i };
+    } else {
+      read = readScalar({ lines, start: i, indent, value });
+    }
+    metadata.set(key, read.value);
+    i = read.next;
+  }
+  return metadata;
 }
 
 /**
@@ -71,113 +231,18 @@ export function parseCodewhaleMarkdownProfile(
   if (!isMarkdownProfileContent(content)) {
     return undefined;
   }
-  const lines = content.replace(/^﻿/, "").trimStart().split(/\r?\n/);
+  const lines = content
+    .replace(/^\uFEFF/, "")
+    .trimStart()
+    .split(/\r?\n/);
   const close = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
   if (close === -1) {
     throw new Error("missing frontmatter closing delimiter");
   }
-  const frontmatter = lines.slice(1, close);
-  const body = lines.slice(close + 1).join("\n");
-
-  const metadata = new Map<string, string>();
-  const maps: Array<{ indent: number; key: string }> = [];
-  let i = 0;
-  while (i < frontmatter.length) {
-    const raw = frontmatter[i] ?? "";
-    const line = raw.trim();
-    const colon = line.indexOf(":");
-    if (line === "" || line.startsWith("#") || colon === -1) {
-      i += 1;
-      continue;
-    }
-    const indent = indentationOf(raw);
-    while (maps.length > 0 && (maps.at(-1)?.indent ?? -1) >= indent) {
-      maps.pop();
-    }
-    const ownKey = line.slice(0, colon).trim().toLowerCase();
-    const parent = maps.at(-1);
-    const key = parent === undefined ? ownKey : `${parent.key}.${ownKey}`;
-    const value = line.slice(colon + 1).trim();
-    i += 1;
-
-    if ([">", "|", ">-", ">+", "|-", "|+"].includes(value)) {
-      // Block scalar: every following line indented deeper than the key.
-      const block: string[] = [];
-      while (i < frontmatter.length) {
-        const next = frontmatter[i] ?? "";
-        if (next.trim() !== "" && indentationOf(next) <= indent) {
-          break;
-        }
-        block.push(next);
-        i += 1;
-      }
-      const contentIndent = Math.min(
-        ...block.filter((entry) => entry.trim() !== "").map(indentationOf),
-      );
-      const stripped = block.map((entry) =>
-        entry.trim() === "" ? "" : entry.slice(contentIndent),
-      );
-      if (!value.endsWith("+")) {
-        while (stripped.at(-1) === "") {
-          stripped.pop();
-        }
-      }
-      metadata.set(
-        key,
-        value.startsWith(">")
-          ? stripped.reduce(
-              (folded, entry) =>
-                entry === ""
-                  ? `${folded}\n`
-                  : folded === "" || folded.endsWith("\n")
-                    ? `${folded}${entry}`
-                    : `${folded} ${entry}`,
-              "",
-            )
-          : stripped.join("\n"),
-      );
-    } else if (value === "" && isBlockSequenceItem(frontmatter[i] ?? "")) {
-      // `tools:` followed by `- Read` lines reads like `tools: Read, Grep`.
-      const items: string[] = [];
-      while (i < frontmatter.length && isBlockSequenceItem(frontmatter[i] ?? "")) {
-        const item = unquote((frontmatter[i] ?? "").trim().slice(1).trim());
-        if (item !== "") {
-          items.push(item);
-        }
-        i += 1;
-      }
-      metadata.set(key, items.join(", "));
-    } else if (value === "") {
-      metadata.set(key, "");
-      maps.push({ indent, key });
-    } else if (value.startsWith("[")) {
-      // A flow sequence also becomes one comma-separated value.
-      const items = value
-        .replace(/^\[|\]$/g, "")
-        .split(",")
-        .map((item) => unquote(item.trim()))
-        .filter((item) => item !== "");
-      metadata.set(key, items.join(", "));
-    } else {
-      let text = unquote(value);
-      // A plain scalar continues on deeper-indented lines.
-      if (!/^["'[{]/.test(value)) {
-        while (i < frontmatter.length) {
-          const next = frontmatter[i] ?? "";
-          if (next.trim() === "" || indentationOf(next) <= indent) {
-            break;
-          }
-          if (!next.trimStart().startsWith("#")) {
-            text = `${text} ${next.trim()}`;
-          }
-          i += 1;
-        }
-      }
-      metadata.set(key, text);
-    }
-  }
-
-  return { metadata, body };
+  return {
+    metadata: readFrontmatterLines(lines.slice(1, close)),
+    body: lines.slice(close + 1).join("\n"),
+  };
 }
 
 /** Frontmatter keys of a profile that Codewhale refuses (it then skips the profile). */
