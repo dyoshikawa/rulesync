@@ -6510,7 +6510,7 @@ targets: ["factorydroid"]
 
     it("should not fail generate when the legacy .qoder/rules scan throws", async () => {
       vi.spyOn(QoderRule, "getGenerateWarnings").mockRejectedValue(
-        Object.assign(new Error("EACCES: permission denied, scandir 'locked'"), {
+        Object.assign(new Error("EACCES: permission denied, open 'locked'"), {
           code: "EACCES",
         }),
       );
