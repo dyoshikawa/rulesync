@@ -46,6 +46,7 @@ import {
 import { AgentsmdSkill } from "./agentsmd-skill.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { AiassistantSkill } from "./aiassistant-skill.js";
+import { AiderdeskSkill } from "./aiderdesk-skill.js";
 import { AmpSkill } from "./amp-skill.js";
 import { AndroidstudioSkill } from "./androidstudio-skill.js";
 import { AntigravityCliSkill } from "./antigravity-cli-skill.js";
@@ -327,6 +328,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // https://www.jetbrains.com/help/ai-assistant/agent-skills.html
       class: AiassistantSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: false },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      // `.aider-desk/skills/<name>/SKILL.md` (project) and
+      // `~/.aider-desk/skills/<name>/SKILL.md` (global).
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/agent-mode/skills.md
+      class: AiderdeskSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
   ],
   [

@@ -114,6 +114,7 @@ const rulesNonRootTargets = [
   { target: "omp", outputPath: join(".omp", "rules", "overview.md") },
   { target: "gajaecode", outputPath: join(".gjc", "rules", "overview.md") },
   { target: "openhands", outputPath: join(".openhands", "skills", "rules", "overview.md") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "rules", "overview.md") },
 ] as const;
 
 describe("E2E: rules", () => {
@@ -276,6 +277,37 @@ This is a test rule for E2E testing.
     expect(imported).toContain("root: false");
     expect(imported).toContain("- src/**/*.ts");
     expect(imported).toContain("- test/**/*.ts");
+    expect(imported).toContain("Use strict mode.");
+  });
+
+  // AiderDesk reads the root rule from the agentsmd target's AGENTS.md and
+  // every top-level `.aider-desk/rules/*.md` as plain Markdown.
+  it("should write AiderDesk non-root rules only and import them back", async () => {
+    const testDir = getTestDir();
+    const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+    const outputDir = join(testDir, ".aider-desk", "rules");
+    await writeFileContent(
+      join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME),
+      "---\nroot: true\ntargets: ['*']\n---\n\n# Root rule\n",
+    );
+    await writeFileContent(
+      join(rulesDir, "typescript.md"),
+      "---\ntargets: ['*']\nglobs: ['src/**/*.ts']\n---\n\nUse strict mode.\n",
+    );
+    await writeFileContent(join(outputDir, "orphan.md"), "Old.\n");
+
+    await runGenerate({ target: "aiderdesk", features: "rules", deleteFiles: true });
+
+    expect(await fileExists(join(outputDir, RULESYNC_OVERVIEW_FILE_NAME))).toBe(false);
+    expect(await fileExists(join(outputDir, "orphan.md"))).toBe(false);
+    expect(await readFileContent(join(outputDir, "typescript.md"))).toBe("Use strict mode.\n");
+
+    await removeFile(join(rulesDir, "typescript.md"));
+    await removeFile(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    await runImport({ target: "aiderdesk", features: "rules" });
+
+    const imported = await readFileContent(join(rulesDir, "typescript.md"));
+    expect(imported).toContain("root: false");
     expect(imported).toContain("Use strict mode.");
   });
 

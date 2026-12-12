@@ -3236,6 +3236,7 @@ Content that would fail parsing`;
         new Set([
           "agentsskills",
           "aiassistant",
+          "aiderdesk",
           "androidstudio",
           "amp",
           "antigravity-cli",
@@ -3321,6 +3322,7 @@ Content that would fail parsing`;
           "agentsmd",
           "agentsskills",
           "aiassistant",
+          "aiderdesk",
           "androidstudio",
           "amp",
           "antigravity-cli",
@@ -3405,6 +3407,7 @@ Content that would fail parsing`;
         new Set([
           "agentsskills",
           "aiassistant",
+          "aiderdesk",
           "androidstudio",
           "amp",
           "antigravity-cli",
@@ -3500,6 +3503,7 @@ Content that would fail parsing`;
       const targets = SkillsProcessor.getToolTargets({ global: true });
       expect(targets).toEqual([
         "agentsskills",
+        "aiderdesk",
         "androidstudio",
         "amp",
         "antigravity-cli",

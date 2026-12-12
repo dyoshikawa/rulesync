@@ -5,6 +5,7 @@
 export const rulesProcessorToolTargetTuple = [
   "agentsmd",
   "aiassistant",
+  "aiderdesk",
   "amp",
   "antigravity-cli",
   "antigravity-ide",
@@ -114,6 +115,7 @@ export const ignoreProcessorToolTargetTuple = [
 
 export const mcpProcessorToolTargetTuple = [
   "aiassistant",
+  "aiderdesk",
   "amp",
   "antigravity-cli",
   "antigravity-ide",
@@ -192,6 +194,7 @@ export const mcpProcessorToolTargetTuple = [
 
 export const commandsProcessorToolTargetTuple = [
   "agentsmd",
+  "aiderdesk",
   "antigravity-cli",
   "antigravity-ide",
   "augmentcode",
@@ -251,6 +254,7 @@ export const commandsProcessorToolTargetTuple = [
 export const subagentsProcessorToolTargetTuple = [
   "kilo",
   "agentsmd",
+  "aiderdesk",
   "amp",
   "antigravity-cli",
   "antigravity-ide",
@@ -323,6 +327,7 @@ export const skillsProcessorToolTargetTuple = [
   "agentsmd",
   "agentsskills",
   "aiassistant",
+  "aiderdesk",
   "androidstudio",
   "amp",
   "antigravity-cli",

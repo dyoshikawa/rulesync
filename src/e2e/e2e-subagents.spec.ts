@@ -155,6 +155,10 @@ const subagentsGenerateTargets = [
     outputPath: join(".devin", "agents", "planner", "AGENT.md"),
   },
   {
+    target: "aiderdesk",
+    outputPath: join(".aider-desk", "agents", "planner", "config.json"),
+  },
+  {
     target: "kiro",
     outputPath: join(".kiro", "agents", "planner.json"),
   },
@@ -528,6 +532,7 @@ You are a subagent-only helper.
     { target: "deepagents", orphanPath: join(".deepagents", "agents", "orphan", "AGENTS.md") },
     { target: "theia", orphanPath: join(".agents", "agents", "orphan", "agent.md") },
     { target: "devin", orphanPath: join(".devin", "agents", "orphan", "AGENT.md") },
+    { target: "aiderdesk", orphanPath: join(".aider-desk", "agents", "orphan", "config.json") },
     { target: "kiro", orphanPath: join(".kiro", "agents", "orphan.json") },
     { target: "kiro-cli", orphanPath: join(".kiro", "agents", "orphan.json") },
     { target: "kiro-ide", orphanPath: join(".kiro", "agents", "orphan.md") },
@@ -1256,6 +1261,31 @@ Break down tasks into steps.
     );
     expect(importedContent).toContain("planner");
     expect(importedContent).toContain("kiro-cli");
+  });
+
+  it("should import aiderdesk subagents from agent profiles", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".aider-desk", "agents", "planner", "config.json"),
+      JSON.stringify({
+        id: "planner",
+        name: "planner",
+        subagent: {
+          enabled: true,
+          description: "Plans implementation tasks",
+          systemPrompt: "Break down tasks into steps.",
+        },
+      }),
+    );
+
+    await runImport({ target: "aiderdesk", features: "subagents" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+    );
+    expect(importedContent).toContain("Plans implementation tasks");
+    expect(importedContent).toContain("Break down tasks into steps.");
   });
 
   it("should import kiro-ide subagents (Markdown format)", async () => {

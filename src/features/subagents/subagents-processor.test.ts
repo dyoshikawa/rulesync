@@ -2575,6 +2575,7 @@ Second global content`;
       expect(new Set(subagentsProcessorToolTargets)).toEqual(
         new Set([
           "agentsmd",
+          "aiderdesk",
           "amp",
           "antigravity-cli",
           "antigravity-ide",

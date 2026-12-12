@@ -19,6 +19,7 @@ describe("tool targets", () => {
       const expectedTargets = [
         "agentsmd",
         "aiassistant",
+        "aiderdesk",
         "amp",
         "antigravity-cli",
         "antigravity-ide",

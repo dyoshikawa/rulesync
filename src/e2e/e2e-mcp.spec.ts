@@ -97,6 +97,7 @@ const mcpGenerateTargets = [
   { target: "zero", outputPath: join(".zero", "config.json") },
   { target: "deepcode", outputPath: "deepcode_config.json" },
   { target: "maki", outputPath: join(".maki", "mcp.toml") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "mcp-servers.json") },
 ] as const;
 
 describe("E2E: mcp", () => {
@@ -1220,6 +1221,7 @@ describe("E2E: mcp (import)", () => {
       sourcePath: join(".maki", "mcp.toml"),
       sourceContent: ["[mcp.test-server]", 'command = ["echo", "hello"]'].join("\n"),
     },
+    { target: "aiderdesk", sourcePath: join(".aider-desk", "mcp-servers.json") },
   ])("should import $target mcp", async ({ target, sourcePath, sourceContent }) => {
     const testDir = getTestDir();
 
@@ -1410,6 +1412,7 @@ const mcpGlobalTargets = [
   { target: "dsh", outputPath: join(".dsh", "cordis.patch.yml") },
   { target: "deepcode", outputPath: join(".deepcode", "deepcode_config.json") },
   { target: "maki", outputPath: join(makiGlobalConfigDir(), "mcp.toml") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "mcp-servers.json") },
 ] as const;
 
 describe("E2E: mcp (global mode)", () => {

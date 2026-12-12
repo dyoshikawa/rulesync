@@ -21,6 +21,7 @@ import { RovodevSkill } from "../skills/rovodev-skill.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AiassistantRule } from "./aiassistant-rule.js";
+import { AiderdeskRule } from "./aiderdesk-rule.js";
 import { AmpRule } from "./amp-rule.js";
 import { AntigravityCliRule } from "./antigravity-cli-rule.js";
 import { AntigravityIdeRule } from "./antigravity-ide-rule.js";
@@ -398,6 +399,25 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // so no reference section is injected into a root file (there is no root).
         supportsGlobal: false,
         ruleDiscoveryMode: "auto",
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      class: AiderdeskRule,
+      meta: {
+        // Non-root rules are plain Markdown files in `.aider-desk/rules/`,
+        // which AiderDesk always loads (top level only). The root rule stays
+        // in the `agentsmd` target's `AGENTS.md`, which AiderDesk loads on its
+        // own. The user tree `~/.aider-desk/rules/` has no root file rulesync
+        // could pair with, so the target is project-only.
+        // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/configuration/project-specific-rules.md
+        extension: "md",
+        supportsGlobal: false,
+        ruleDiscoveryMode: "auto",
+        skipsRootRule: true,
+        nonRootImportGlob: "*.md",
       },
     },
   ],
