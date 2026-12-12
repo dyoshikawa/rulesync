@@ -79,6 +79,7 @@ import { CodebuddyHooks } from "./codebuddy-hooks.js";
 import { CodebuffHooks } from "./codebuff-hooks.js";
 import { CodewhaleHooks, normalizeCodewhaleOverrideEventKeys } from "./codewhale-hooks.js";
 import { CODEXCLI_CONVERTER_CONFIG, CodexcliHooks } from "./codexcli-hooks.js";
+import { CodexcliPluginHooks } from "./codexcli-plugin-hooks.js";
 import { COMMANDCODE_CONVERTER_CONFIG, CommandcodeHooks } from "./commandcode-hooks.js";
 import { ContinueHooks } from "./continue-hooks.js";
 import { CopilotHooks } from "./copilot-hooks.js";
@@ -352,6 +353,8 @@ export const HOOKS_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>> = {
   // A Copilot CLI plugin's hooks are Copilot CLI hooks, so it reads the
   // `copilotcli` block.
   "copilotcli-plugin": "copilotcli",
+  // A Codex plugin's hooks are Codex hooks, so it reads the `codexcli` block.
+  "codexcli-plugin": "codexcli",
   // A ZCode plugin's hooks are ZCode hooks, so it reads the `zcode` block.
   "zcode-plugin": "zcode",
   // A Vibe plugin's hooks are Vibe hooks, so it reads the `vibe` block.
@@ -750,6 +753,18 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsGlobal: true,
         supportsImport: true,
       },
+      ...converterCapabilities(CODEXCLI_CONVERTER_CONFIG),
+      supportsMatcher: true,
+    },
+  ],
+  [
+    "codexcli-plugin",
+    {
+      // `<plugin>/hooks/hooks.json`, the same format as `.codex/hooks.json`,
+      // declared by the manifest's `extensions["com.openai"].hooks`.
+      // https://developers.openai.com/plugins/build/plugins
+      class: CodexcliPluginHooks,
+      meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
       ...converterCapabilities(CODEXCLI_CONVERTER_CONFIG),
       supportsMatcher: true,
     },

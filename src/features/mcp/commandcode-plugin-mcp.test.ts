@@ -162,4 +162,33 @@ describe("CommandcodePluginMcp", () => {
       await cleanup();
     }
   });
+
+  it("keeps plain HTTP urls and client headers, which only Codex refuses", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      const mcp = await CommandcodePluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          remote: {
+            type: "http",
+            url: "http://example.com/mcp",
+            headers: { Authorization: "Bearer x" },
+          },
+        }),
+        logger,
+      });
+
+      expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+        remote: {
+          type: "streamable-http",
+          url: "http://example.com/mcp",
+          headers: { Authorization: "Bearer x" },
+        },
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    } finally {
+      await cleanup();
+    }
+  });
 });

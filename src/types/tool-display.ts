@@ -24,6 +24,7 @@ export const TOOL_DISPLAY: ReadonlyArray<ToolDisplayEntry> = [
   { key: "codebuddy", label: "CodeBuddy Code", group: "ai" },
   { key: "codewhale", label: "Codewhale", group: "ai" },
   { key: "codexcli", label: "Codex CLI", group: "ai" },
+  { key: "codexcli-plugin", label: "Codex CLI plugin", group: "ai" },
   { key: "commandcode", label: "Command Code", group: "ai" },
   { key: "commandcode-plugin", label: "Command Code plugin", group: "ai" },
   { key: "copilot", label: "GitHub Copilot", group: "ai" },

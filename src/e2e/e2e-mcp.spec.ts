@@ -45,6 +45,7 @@ const mcpGenerateTargets = [
   { target: "vibe-plugin", outputPath: "mcp.json" },
   { target: "copilotcli-plugin", outputPath: "mcp.json" },
   { target: "commandcode-plugin", outputPath: "mcp.json" },
+  { target: "codexcli-plugin", outputPath: "mcp.json" },
   { target: "gitlabduo-plugin", outputPath: "mcp.json" },
   { target: "devin-plugin", outputPath: ".mcp.json" },
   { target: "kimi-code-plugin", outputPath: "kimi.plugin.json" },

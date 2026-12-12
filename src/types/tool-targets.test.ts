@@ -94,6 +94,7 @@ describe("tool targets", () => {
         "androidstudio",
         "lettacode",
         "claudecode-plugin",
+        "codexcli-plugin",
         "commandcode-plugin",
         "copilotcli-plugin",
         "gitlabduo-plugin",

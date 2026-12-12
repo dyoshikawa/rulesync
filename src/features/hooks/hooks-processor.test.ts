@@ -1245,6 +1245,7 @@ describe("HooksProcessor", () => {
         "codebuddy",
         "codewhale",
         "codexcli",
+        "codexcli-plugin",
         "openbitfun",
         "openhands",
         "commandcode",
@@ -1376,6 +1377,7 @@ describe("HooksProcessor", () => {
         "codebuddy",
         "codewhale",
         "codexcli",
+        "codexcli-plugin",
         "openbitfun",
         "openhands",
         "commandcode",
@@ -1857,6 +1859,15 @@ describe("toolHooksFactories capability table", () => {
       "codexcli",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
+        supportedEvents: CODEXCLI_HOOK_EVENTS,
+        supportedHookTypes: ["command", "mcp_tool"],
+        supportsMatcher: true,
+      },
+    ],
+    [
+      "codexcli-plugin",
+      {
+        meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
         supportedEvents: CODEXCLI_HOOK_EVENTS,
         supportedHookTypes: ["command", "mcp_tool"],
         supportsMatcher: true,

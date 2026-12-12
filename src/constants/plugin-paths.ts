@@ -113,3 +113,16 @@ export const GITLABDUO_PLUGIN_MCP_FILE_NAME = "mcp.json";
 // @see https://commandcode.ai/docs/plugins
 export const COMMANDCODE_PLUGIN_SKILLS_DIR = "skills";
 export const COMMANDCODE_PLUGIN_MCP_FILE_NAME = "mcp.json";
+
+// Codex plugins in the Agent Plugins 1.0 layout: `plugin.json` (with the Agent
+// Plugins `$schema`), `mcp.json` and `skills/` at the plugin root. Codex reads
+// hooks from a root manifest only when its `extensions["com.openai"].hooks`
+// names them, so the hooks file path is also written into a new manifest.
+// @see https://developers.openai.com/plugins/build/plugins
+// @see https://github.com/openai/codex/blob/640a5d9e2442628656617620ff45059c2c2aacc2/codex-rs/plugin-materialization/src/agent_plugin_manifest.rs
+export const CODEXCLI_PLUGIN_SKILLS_DIR = "skills";
+export const CODEXCLI_PLUGIN_MCP_FILE_NAME = "mcp.json";
+export const CODEXCLI_PLUGIN_HOOKS_DIR = "hooks";
+export const CODEXCLI_PLUGIN_HOOKS_FILE_NAME = "hooks.json";
+// The `extensions` namespace Codex reads from an Agent Plugins manifest.
+export const CODEXCLI_PLUGIN_EXTENSION_NAMESPACE = "com.openai";

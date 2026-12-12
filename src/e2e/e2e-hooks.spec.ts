@@ -209,6 +209,7 @@ const hooksGenerateTargets = [
   { target: "pi", outputPath: join(".pi", "extensions", "rulesync-hooks.ts") },
   { target: "omp", outputPath: join(".omp", "extensions", "rulesync-hooks.ts") },
   { target: "codexcli", outputPath: join(".codex", "hooks.json") },
+  { target: "codexcli-plugin", outputPath: join("hooks", "hooks.json") },
   { target: "openbitfun", outputPath: join(".openbitfun", "config", "hooks.json") },
   { target: "openhands", outputPath: join(".openhands", "hooks.json") },
   { target: "qwencode", outputPath: join(".qwen", "settings.json") },

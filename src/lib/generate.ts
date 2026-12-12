@@ -21,6 +21,7 @@ import { PermissionsProcessor } from "../features/permissions/permissions-proces
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCodexcliPluginManifests } from "../features/shared/codexcli-plugin-manifest.js";
 import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
 import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import {
@@ -221,6 +222,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
     paths: allPaths,
     hasDiff,
     sourceLoadFailed: processor.hasRulesyncSourceLoadFailure(),
+    generatedFilePaths: toolFiles.map((f) => f.getFilePath()),
   };
 }
 
@@ -881,6 +883,64 @@ async function warnSkillSubagentNameCollisions(params: {
   }
 }
 
+/**
+ * Create the root manifests the Agent Plugins packaging targets need in each
+ * of their output roots (project mode only), after the features were written.
+ */
+async function ensurePackagingPluginManifests({
+  config,
+  logger,
+  resultsById,
+}: {
+  config: Config;
+  logger: Logger;
+  resultsById: ReadonlyMap<GenerationStepId, FeatureGenerateResult>;
+}): Promise<FeatureGenerateResult> {
+  const antigravityPluginManifestResult = await ensureAntigravityPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("antigravity-plugin")
+        ? config.getOutputRoots("antigravity-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const copilotcliPluginManifestResult = await ensureCopilotcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("copilotcli-plugin")
+        ? config.getOutputRoots("copilotcli-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const commandcodePluginManifestResult = await ensureCommandcodePluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("commandcode-plugin")
+        ? config.getOutputRoots("commandcode-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const codexcliPluginManifestResult = await ensureCodexcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("codexcli-plugin")
+        ? config.getOutputRoots("codexcli-plugin")
+        : [],
+    // Only when this run generates hooks for the target; otherwise the
+    // manifest step falls back to the hooks file already on disk.
+    generatedHooksFilePaths: config.getFeatures("codexcli-plugin").includes("hooks")
+      ? (resultsById.get("hooks")?.generatedFilePaths ?? [])
+      : undefined,
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  return mergePluginManifestResults([
+    antigravityPluginManifestResult,
+    copilotcliPluginManifestResult,
+    commandcodePluginManifestResult,
+    codexcliPluginManifestResult,
+  ]);
+}
+
 async function collectHermesProjectPluginNames({
   config,
   resultsById,
@@ -1123,35 +1183,11 @@ async function generateInWriteLandingScope(params: {
 
   // Written after the sweep, which never claims the manifest, so `--delete`
   // cannot remove one this run just created.
-  const antigravityPluginManifestResult = await ensureAntigravityPluginManifests({
-    outputRoots:
-      !config.getGlobal() && config.getTargets().includes("antigravity-plugin")
-        ? config.getOutputRoots("antigravity-plugin")
-        : [],
-    dryRun: config.isPreviewMode(),
+  const pluginManifestResult = await ensurePackagingPluginManifests({
+    config,
     logger,
+    resultsById,
   });
-  const copilotcliPluginManifestResult = await ensureCopilotcliPluginManifests({
-    outputRoots:
-      !config.getGlobal() && config.getTargets().includes("copilotcli-plugin")
-        ? config.getOutputRoots("copilotcli-plugin")
-        : [],
-    dryRun: config.isPreviewMode(),
-    logger,
-  });
-  const commandcodePluginManifestResult = await ensureCommandcodePluginManifests({
-    outputRoots:
-      !config.getGlobal() && config.getTargets().includes("commandcode-plugin")
-        ? config.getOutputRoots("commandcode-plugin")
-        : [],
-    dryRun: config.isPreviewMode(),
-    logger,
-  });
-  const pluginManifestResult = mergePluginManifestResults([
-    antigravityPluginManifestResult,
-    copilotcliPluginManifestResult,
-    commandcodePluginManifestResult,
-  ]);
 
   if (!skillsResult) {
     throw new Error("Skills generation step did not run.");
@@ -1719,6 +1755,7 @@ async function generateFileFeatureCore(params: {
 
   let totalCount = 0;
   const allPaths: string[] = [];
+  const generatedFilePaths: string[] = [];
   let hasDiff = false;
   let sourceLoadFailed = false;
 
@@ -1755,12 +1792,13 @@ async function generateFileFeatureCore(params: {
 
       totalCount += result.count;
       allPaths.push(...result.paths);
+      generatedFilePaths.push(...(result.generatedFilePaths ?? []));
       if (result.hasDiff) hasDiff = true;
       if (result.sourceLoadFailed) sourceLoadFailed = true;
     }
   }
 
-  return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed };
+  return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed, generatedFilePaths };
 }
 
 type FeatureCoreParams = {
