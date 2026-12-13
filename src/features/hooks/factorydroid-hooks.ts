@@ -68,10 +68,13 @@ const FACTORYDROID_TO_CANONICAL_TOOL_NAMES = invertRecord(CANONICAL_TO_FACTORYDR
 const CANONICAL_MCP_PREFIX_PATTERN = /(?<=^|[^\w\\-]|\\\w)mcp__([A-Za-z0-9][\w-]*?)__/g;
 // A `mcp__` left in a regex once every literal `mcp__<server>__` is rewritten.
 const LEFTOVER_CANONICAL_MCP_PATTERN = /(?<=^|[^\w\\-]|\\\w)mcp__/;
-// Droid's MCP prefix `<server>___`, read back into the canonical spelling.
-const FACTORYDROID_MCP_PREFIX_PATTERN = /(?<=^|[^\w\\-]|\\\w)([A-Za-z0-9][\w-]*?)___/g;
+// Droid's MCP prefix `<server>___`, read back into the canonical spelling. A name
+// that already starts with the canonical `mcp__<server>` is left alone, so
+// `mcp__srv___x` does not become `mcp__mcp__srv__x`; a Droid server named
+// `mcp` (`mcp___tool`) still maps back.
+const FACTORYDROID_MCP_PREFIX_PATTERN = /(?<=^|[^\w\\-]|\\\w)(?!mcp__[^_])([A-Za-z0-9][\w-]*?)___/g;
 // One Droid MCP tool name `<server>___<tool>` in an exact-name list.
-const FACTORYDROID_MCP_TOOL_NAME_PATTERN = /^([A-Za-z0-9][\w-]*?)___(.+)$/;
+const FACTORYDROID_MCP_TOOL_NAME_PATTERN = /^(?!mcp__[^_])([A-Za-z0-9][\w-]*?)___(.+)$/;
 // An exact name of an MCP server with no tool part, such as `mcp__memory`.
 const BARE_MCP_SERVER_NAME_PATTERN = /^mcp__(?!.*__)\S+$/;
 

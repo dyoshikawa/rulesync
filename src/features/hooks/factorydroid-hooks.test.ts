@@ -1241,6 +1241,30 @@ describe("FactorydroidHooks", () => {
       expect(json.hooks.sessionStart?.[0]?.matcher).toBe("^Execute$");
     });
 
+    it("should not double-prefix a canonical MCP name that contains three underscores", () => {
+      const factorydroidHooks = new FactorydroidHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".factory",
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          PreToolUse: [
+            { matcher: "mcp__srv___x.*", hooks: [{ type: "command", command: "regex.sh" }] },
+            { matcher: "mcp___tool.*", hooks: [{ type: "command", command: "droid.sh" }] },
+            { matcher: "mcp__srv___x|Read", hooks: [{ type: "command", command: "list.sh" }] },
+          ],
+        }),
+        validate: false,
+      });
+
+      const json = factorydroidHooks.toRulesyncHooks().getJson();
+      expect(json.hooks.preToolUse?.map((hook) => [hook.matcher, hook.command])).toEqual([
+        ["mcp__srv___x.*", "regex.sh"],
+        // A Droid server literally named `mcp` still maps back.
+        ["mcp__mcp__tool.*", "droid.sh"],
+        ["mcp__srv___x|Read", "list.sh"],
+      ]);
+    });
+
     it("should handle empty hooks object", () => {
       const factorydroidHooks = new FactorydroidHooks({
         outputRoot: testDir,
