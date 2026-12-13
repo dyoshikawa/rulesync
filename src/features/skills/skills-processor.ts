@@ -953,9 +953,11 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       class: WarpSkill,
       // Warp treats SKILL.md frontmatter as optional (`name` falls back to the
       // skill directory name; `description` falls back to the first non-heading
-      // paragraph up to 512 chars) and drops a skill when no description can be
-      // derived. Importing follows suit so one invalid skill is skipped with
-      // a warning instead of aborting the run.
+      // paragraph up to 512 chars at a sentence or word boundary, or an empty
+      // string in Warp when none exists). Rulesync requires a non-empty
+      // description, so `lenientImport` skips any invalid Warp skill (such as
+      // one with no derivable description) with a warning instead of aborting
+      // the run.
       // https://docs.warp.dev/agents/capabilities/skills/
       meta: {
         supportsProject: true,
