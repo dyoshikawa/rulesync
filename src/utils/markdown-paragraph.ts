@@ -41,7 +41,7 @@ export function isMissingText(value: unknown): boolean {
 
 /**
  * Derive a description from the first non-heading paragraph of a Markdown body,
- * truncated to `maxLength` characters (or via a tool-specific truncator).
+ * truncated to `maxLength` characters (or via a tool-specific truncation function).
  * Returns `undefined` when the body has no non-heading paragraph.
  */
 export function deriveDescriptionFromBody({

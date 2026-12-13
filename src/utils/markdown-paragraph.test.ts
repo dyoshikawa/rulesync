@@ -44,7 +44,7 @@ describe("deriveDescriptionFromBody", () => {
     );
   });
 
-  it("truncates to maxLength by default and supports a custom truncator", () => {
+  it("truncates to maxLength by default and supports a custom truncation function", () => {
     expect(deriveDescriptionFromBody({ body: "# Title\n\nabcdef", maxLength: 4 })).toBe("abcd");
     expect(
       deriveDescriptionFromBody({
