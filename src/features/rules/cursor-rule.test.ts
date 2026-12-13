@@ -543,6 +543,15 @@ Test content`;
 
       expect(parsed.frontmatter.globs).toEqual(["src/**", "test/**"]);
     });
+
+    it("should read a bracketed description as plain text, not a YAML flow list", () => {
+      const parsed = CursorRule.parseCursorFrontmatter(
+        '---\ndescription: [WIP]\nglobs: ["src/**"]\n---\nBody\n',
+      );
+
+      expect(parsed.frontmatter.description).toBe("[WIP]");
+      expect(parsed.frontmatter.globs).toEqual(["src/**"]);
+    });
   });
 
   describe("fromFile", () => {

@@ -39,11 +39,17 @@ export type CursorRuleFrontmatter = z.infer<typeof CursorRuleFrontmatterSchema>;
 const CURSOR_RAW_SCALAR_LINE_PATTERN = /^(description|globs):[ \t]+(\S.*)$/;
 
 /**
- * Values that belong to YAML, not to Cursor's raw-text handling: a flow
- * sequence, a null keyword, or an empty value (which the line pattern above
- * does not match in the first place).
+ * Values that belong to YAML, not to Cursor's raw-text handling: a null
+ * keyword, or an empty value (which the line pattern above does not match in
+ * the first place).
  */
-const CURSOR_VALUE_LEFT_TO_YAML_PATTERN = /^(?:\[.*\]|null|~)$/i;
+const CURSOR_VALUE_LEFT_TO_YAML_PATTERN = /^(?:null|~)$/i;
+
+/**
+ * A YAML flow sequence, left to YAML for `globs` only: Cursor shows a
+ * `description` such as `[WIP]` as plain text.
+ */
+const CURSOR_FLOW_SEQUENCE_PATTERN = /^\[.*\]$/;
 
 /**
  * Globs that match the whole project, and so say nothing `alwaysApply: true`
@@ -209,7 +215,11 @@ export class CursorRule extends ToolRule {
         const value = rawValue.trimEnd();
         // A value already quoted, or written as a block scalar or flow list, is
         // read by YAML as its author intended and stays untouched.
-        if (/^["'|>]/.test(value) || CURSOR_VALUE_LEFT_TO_YAML_PATTERN.test(value)) {
+        if (
+          /^["'|>]/.test(value) ||
+          CURSOR_VALUE_LEFT_TO_YAML_PATTERN.test(value) ||
+          (key === "globs" && CURSOR_FLOW_SEQUENCE_PATTERN.test(value))
+        ) {
           return line;
         }
         // A plain scalar continued on the next indented line belongs to YAML:
