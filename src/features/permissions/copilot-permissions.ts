@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod/mini";
 
 import {
-  COPILOT_MCP_DIR,
+  COPILOT_VSCODE_DIR,
   COPILOT_VSCODE_SETTINGS_FILE_NAME,
 } from "../../constants/copilot-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
@@ -631,7 +631,7 @@ export class CopilotPermissions extends ToolPermissions {
     // Project scope only. VS Code's user settings.json is at a platform-specific
     // path outside rulesync's home-relative global model.
     return {
-      relativeDirPath: COPILOT_MCP_DIR,
+      relativeDirPath: COPILOT_VSCODE_DIR,
       relativeFilePath: COPILOT_VSCODE_SETTINGS_FILE_NAME,
     };
   }

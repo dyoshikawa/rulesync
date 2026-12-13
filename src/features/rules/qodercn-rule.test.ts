@@ -144,12 +144,13 @@ describe("QodercnRule", () => {
     expect(rule.isRoot()).toBe(false);
   });
 
-  it("should write a directory-scoped rule to <dir>/.qoder/rules/ and import it back for qodercn", async () => {
+  it("should write a directory-scoped rule under the root .qoder/rules and import a legacy nested one for qodercn", async () => {
     const rule = QodercnRule.fromRulesyncRule({
       outputRoot: testDir,
       rulesyncRule: makeRulesyncRule({ agentsmd: { subprojectPath: "packages/app" } }),
     });
-    expect(rule.getRelativeDirPath()).toBe(join("packages", "app", ".qoder", "rules"));
+    expect(rule.getRelativeDirPath()).toBe(join(".qoder", "rules"));
+    expect(rule.getRelativeFilePath().startsWith(join("packages", "app"))).toBe(true);
 
     await writeFileContent(
       join(testDir, "packages", "app", ".qoder", "rules", "app.md"),

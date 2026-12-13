@@ -1080,9 +1080,7 @@ describe("translators never leave an allow that covers a restriction they cannot
       expect(Object.keys(urls)[0]).toBe("example.com/Admin/*");
     });
 
-    it("Vibe drops the retired web_fetch table, allowlist URLs included", async () => {
-      // Vibe 3.x retired `web_fetch`, so the whole table is inert and removed
-      // once the category is configured, rather than having entries retired.
+    it("Vibe retires web_fetch allowlist URLs a webfetch deny covers", async () => {
       await writeFileContent(
         join(testDir, ".vibe", "config.toml"),
         '[tools.web_fetch]\nallowlist = ["https://evil.com/x", "https://good.com/x"]\n',
@@ -1091,8 +1089,9 @@ describe("translators never leave an allow that covers a restriction they cannot
         generator: VibePermissions,
         permission: { webfetch: { "evil.com": "deny" } },
       });
-      expect(content).not.toContain("web_fetch");
-      expect(content).not.toContain("https://evil.com/x");
+      // The covered entry is retired; the other one stays.
+      expect(content).toMatch(/^allowlist = \[ "https:\/\/good\.com\/x" \]$/m);
+      expect(content).toContain('denied_domains = [ "evil.com" ]');
     });
 
     it("Vibe writes a withheld catch-all as never under a '*' catch-all deny", async () => {

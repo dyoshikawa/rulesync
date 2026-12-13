@@ -35,6 +35,7 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { AgentsmdCommand } from "./agentsmd-command.js";
+import { AiderdeskCommand } from "./aiderdesk-command.js";
 import { AntigravityCliCommand } from "./antigravity-cli-command.js";
 import { AntigravityIdeCommand } from "./antigravity-ide-command.js";
 import { AugmentcodeCommand } from "./augmentcode-command.js";
@@ -295,6 +296,22 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         supportsGlobal: false,
         isSimulated: true,
         supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      // `.aider-desk/commands/` (project) and `~/.aider-desk/commands/`
+      // (global), read recursively (`review/uncommitted.md` is a command too).
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/core/commands.md
+      class: AiderdeskCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: true,
       },
     },
   ],

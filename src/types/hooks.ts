@@ -331,6 +331,7 @@ export const HOOK_EVENTS = [
   "postModelSwitch",
   "preSkillShellCommand",
   "modelResolve",
+  "sessionTitle",
 ] as const;
 
 /** All canonical hook event names. */
@@ -700,6 +701,15 @@ export const BOB_MATCHER_HOOK_EVENTS: readonly HookEvent[] = BOB_HOOK_EVENTS.fil
  * Canonical events that Bob Shell 2.1.0 (`@ibm/bob` on npm, 2026-11-09) can
  * fire under the native name given here, next to the override-only
  * `PermissionResolved`. They are not on the lifecycle-hooks pages yet.
+ * `SessionEnd` is documented in the Bob Shell 2.1.0 changelog entry (its
+ * `matcher` tests `reason`: `prompt_input_exit`, `clear`, `resume` or
+ * `other`). Neither `PermissionRequest` nor `Notification` is documented for
+ * Bob Shell: for the Shell, both are known only from the 2.1.0 npm bundle.
+ * Bob IDE 2.3.0's changelog lists `PermissionRequest` and
+ * `PermissionResolved`. Neither Bob IDE's docs nor its changelog
+ * mention `SessionEnd`, so it is not known whether Bob IDE, which reads the
+ * same settings file, accepts it. Revisit mapping `sessionEnd` from the shared
+ * block once the lifecycle-hooks pages or the IDE changelog list it.
  *
  * They are deliberately not emitted from the shared `hooks` block: Bob Shell
  * before 2.1.0 validates the `hooks` object strictly against the seven
@@ -708,6 +718,8 @@ export const BOB_MATCHER_HOOK_EVENTS: readonly HookEvent[] = BOB_HOOK_EVENTS.fil
  * therefore be an explicit opt-in under the `bob.hooks` override block, by
  * their native name, which is emitted verbatim and imported back there.
  *
+ * @see https://bob.ibm.com/docs/shell/changelog
+ * @see https://bob.ibm.com/docs/ide/changelog
  * @see https://registry.npmjs.org/@ibm/bob/-/bob-2.1.0.tgz
  */
 export const BOB_OPT_IN_HOOK_EVENTS: Readonly<Partial<Record<HookEvent, string>>> = {
@@ -797,6 +809,40 @@ export const CORTEXCODE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
 
 export const CORTEXCODE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
   CANONICAL_TO_CORTEXCODE_EVENT_NAMES,
+);
+
+export const CANONICAL_TO_DEEPCODE_EVENT_NAMES: Record<string, string> = {
+  preToolUse: "PreToolUse",
+  permissionRequest: "PermissionRequest",
+  postToolUse: "PostToolUse",
+  preCompact: "PreCompact",
+  postCompact: "PostCompact",
+  sessionStart: "SessionStart",
+  sessionEnd: "SessionEnd",
+  beforeSubmitPrompt: "UserPromptSubmit",
+  subagentStart: "SubagentStart",
+  subagentStop: "SubagentStop",
+  stop: "Stop",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/**
+ * Hook events supported by DeepCode (HKUDS).
+ *
+ * DeepCode reads `~/.deepcode/hooks.json` (user) in the Claude-Code-shaped
+ * layout: `{ "hooks": { "<Event>": [{ "matcher"?, "hooks": [{ "type":
+ * "command", "command", "timeout"?, "statusMessage"?, "async"? }] }] } }`,
+ * with the eleven events of `HOOK_EVENT_NAMES`; unknown event keys are
+ * ignored.
+ *
+ * @see https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/events.py
+ * @see https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
+ */
+export const DEEPCODE_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_DEEPCODE_EVENT_NAMES,
+);
+
+export const DEEPCODE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
+  CANONICAL_TO_DEEPCODE_EVENT_NAMES,
 );
 
 export const CANONICAL_TO_TRAE_EVENT_NAMES: Record<string, string> = {
@@ -905,6 +951,73 @@ export const CODEBUDDY_MATCHER_HOOK_EVENTS: readonly HookEvent[] = CODEBUDDY_HOO
 
 export const CODEBUDDY_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
   CANONICAL_TO_CODEBUDDY_EVENT_NAMES,
+);
+
+export const CANONICAL_TO_FX_EVENT_NAMES: Record<string, string> = {
+  sessionStart: "SessionStart",
+  sessionEnd: "SessionEnd",
+  beforeSubmitPrompt: "UserPromptSubmit",
+  instructionsLoaded: "InstructionsLoaded",
+  preModelInvocation: "PreModelRequest",
+  postModelInvocation: "PostModelRequest",
+  preToolUse: "PreToolUse",
+  permissionRequest: "PermissionRequest",
+  permissionDenied: "PermissionDenied",
+  postToolUse: "PostToolUse",
+  postToolUseFailure: "PostToolUseFailure",
+  postToolBatch: "PostToolBatch",
+  stop: "Stop",
+  stopFailure: "StopFailure",
+  // fx's `Interrupt` runs after the user stops a turn, like Codex CLI's.
+  stopCancelled: "Interrupt",
+  subagentStart: "SubagentStart",
+  subagentStop: "SubagentStop",
+  preCompact: "PreCompact",
+  postCompact: "PostCompact",
+  notification: "Notification",
+  configChange: "ConfigChange",
+  preModelSwitch: "PreModelSwitch",
+  postModelSwitch: "PostModelSwitch",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/**
+ * Hook events supported by fx.
+ *
+ * fx reads hooks from `.fx/hooks.json` (project, only in a trusted folder) and
+ * `~/.fx/hooks.json` (user) in the Claude-Code shape: PascalCase event names,
+ * a `matcher` per group, and `command` hooks with a `timeout` in seconds. These
+ * cover all 23 of fx's user events (`user_events`); its internal `TurnEnd`
+ * event is rejected in a hooks file, so it is not mapped.
+ *
+ * @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/event.zig
+ * @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/config.zig
+ */
+export const FX_HOOK_EVENTS: readonly HookEvent[] = eventsOf(CANONICAL_TO_FX_EVENT_NAMES);
+
+/**
+ * fx events whose hooks filter on a value with `matcher`: the tool name for
+ * the tool events, and the source, reason, load reason, trigger or
+ * notification type for the others (`EventName.capabilities().match`). Every
+ * other event runs its hooks on each occurrence.
+ * @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/event.zig
+ */
+export const FX_MATCHER_HOOK_EVENTS: readonly HookEvent[] = [
+  "sessionStart",
+  "sessionEnd",
+  "instructionsLoaded",
+  "preToolUse",
+  "permissionRequest",
+  "permissionDenied",
+  "postToolUse",
+  "postToolUseFailure",
+  "preCompact",
+  "postCompact",
+  "notification",
+  "configChange",
+];
+
+export const FX_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
+  CANONICAL_TO_FX_EVENT_NAMES,
 );
 
 /**
@@ -1092,26 +1205,29 @@ export const CONTINUE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertR
  * Hermes Agent's native `VALID_HOOKS` set, in upstream source order.
  *
  * The authority is `hermes_cli/plugins.py`'s `VALID_HOOKS`, not the docs: at
- * v0.20.2 `website/docs/user-guide/features/plugins.md` says "26 lifecycle
+ * v0.20.2 `website/docs/user-guide/features/plugins.md` (now
+ * `apps/docs/content/en/user-guide/features/plugins.md`) says "26 lifecycle
  * events" and then lists 30, omitting the five `on_kanban_*` worker/task/dispatch
  * observers, `gateway_platform_event` and `transform_api_error_classification`.
  * Shell hooks are gated on the same set.
  *
- * Verified against the tag `v0.23.4`: `VALID_HOOKS` holds 50 entries, grown
+ * Verified against the tag `v1.0.2`: `VALID_HOOKS` holds 51 entries, grown
  * from 23 at `v2026.8.3` (v0.20.0) and 37 at `v2026.8.16` (v0.20.2) — v0.21
  * added `agent_loop_stopped` and `on_room_member_activity`, v0.21.5 added
  * `pre_auxiliary_call` and `post_auxiliary_call`, v0.21.6 added
  * `post_gateway_admission`, `on_human_input_request` and
  * `on_human_input_resolved`, v0.22.3 added `on_session_delete` and
  * `post_compaction`, v0.23.1 added `on_session_open` and
- * `post_curator_run`, and v0.23.4 added `on_session_prompt` and
- * `on_session_prompt_settled`. This list holds 49 of them — see
+ * `post_curator_run`, v0.23.4 added `on_session_prompt` and
+ * `on_session_prompt_settled`, and v1.0.0 added `on_tool_start` (v0.23.5
+ * through v1.0.2 added nothing else). This list holds 50 of them — see
  * {@link HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS} for the exclusion.
  *
- * @see https://github.com/NousResearch/hermes-agent/blob/v0.23.4/hermes_cli/plugins.py
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/hermes_cli/plugins.py
  */
 export const HERMESAGENT_NATIVE_HOOK_EVENTS = [
   "pre_tool_call",
+  "on_tool_start",
   "post_tool_call",
   "transform_terminal_output",
   "transform_tool_result",
@@ -1172,8 +1288,8 @@ export const HERMESAGENT_NATIVE_HOOK_EVENTS = [
  * rulesync only ever writes shell hooks, so these are excluded from
  * {@link HERMESAGENT_NATIVE_HOOK_EVENTS} and warned about with their own message.
  *
- * @see https://github.com/NousResearch/hermes-agent/blob/v0.23.4/hermes_cli/plugins.py — `SHELL_UNSUPPORTED_HOOKS`
- * @see https://github.com/NousResearch/hermes-agent/blob/v0.23.4/agent/shell_hooks.py — `_parse_hooks_block`
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/hermes_cli/plugins.py — `SHELL_UNSUPPORTED_HOOKS`
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/agent/shell_hooks.py — `_parse_hooks_block`
  */
 export const HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS = [
   "transform_api_error_classification",
@@ -1197,11 +1313,11 @@ export const CANONICAL_TO_HERMESAGENT_EVENT_NAMES: Record<string, string> = {
 /**
  * Hook events supported by Hermes Agent's native Shell Hooks system.
  *
- * Hermes validates hook events against a fixed `VALID_HOOKS` set — 50 entries as
- * of v0.23.4 (tag `v0.23.4`); see {@link HERMESAGENT_NATIVE_HOOK_EVENTS} for the
+ * Hermes validates hook events against a fixed `VALID_HOOKS` set — 51 entries as
+ * of v1.0.2 (tag `v1.0.2`); see {@link HERMESAGENT_NATIVE_HOOK_EVENTS} for the
  * full list. Only the events with a clean 1:1 canonical equivalent are mapped
  * here. All other native events round-trip through `hermesagent.hooks`.
- * @see https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/hooks.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/hooks.md
  */
 export const HERMESAGENT_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
   CANONICAL_TO_HERMESAGENT_EVENT_NAMES,
@@ -1297,11 +1413,13 @@ export const HooksConfigSchema = z.looseObject({
   gajaecode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   amp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   factorydroid: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
+  fx: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   codexcli: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   openbitfun: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   openhands: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   goose: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   deepagents: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
+  deepcode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   kiro: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   "kiro-cli": z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   "kiro-ide": z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
@@ -1400,6 +1518,17 @@ export const CANONICAL_TO_CLAUDE_EVENT_NAMES: Record<string, string> = {
   // Older Claude Code versions show an "Unknown hook event" dialog for it.
   // https://code.claude.com/docs/en/hooks#preskillshellcommand
   preSkillShellCommand: "PreSkillShellCommand",
+  // Added in 2.1.335. Runs when an interrupt (such as `Esc`) ends the main
+  // conversation's turn; the matcher tests the interrupt `source` (`user`,
+  // `session`, `system`). It cannot block, so output and exit code are ignored
+  // except `terminalSequence`. Same shape as Codex CLI's `Interrupt`.
+  // Shared `stopCancelled` hooks therefore also reach Claude Code now; they
+  // need v2.1.335 or later (older versions show an "Unknown hook event"
+  // dialog), and users who do not want that can move the hook into a
+  // tool-specific `<tool>.hooks` override or leave `claudecode` out of their
+  // targets.
+  // https://code.claude.com/docs/en/hooks#interrupt
+  stopCancelled: "Interrupt",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
@@ -1440,16 +1569,23 @@ export const CANONICAL_TO_DEVIN_EVENT_NAMES: Record<string, string> = {
   // `PostCompact` and which older CLIs also read.
   // https://docs.devin.ai/cli/changelog/stable
   postCompact: "PostCompaction",
+  // `SessionTitle` (CLI v3000.17.16) fires once in a new local session when the
+  // generated title is ready; a hook can replace it with
+  // `hookSpecificOutput.sessionTitle`. Not fired in cloud sessions.
+  // https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks
+  sessionTitle: "SessionTitle",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
  * Hook events supported by Devin Local (native `.devin/` hooks).
  *
  * Devin Local adopts a Claude-Code-style lifecycle hooks surface. It documents
- * eight events: `PreToolUse`, `PostToolUse`, `PermissionRequest`,
- * `UserPromptSubmit`, `Stop`, `SessionStart`, `SessionEnd`, and
- * `PostCompaction` (fires after context compaction; added in the Devin CLI
- * stable changelog — https://docs.devin.ai/cli/changelog/stable). CLI
+ * nine events: `PreToolUse`, `PostToolUse`, `PermissionRequest`,
+ * `UserPromptSubmit`, `Stop`, `SessionStart`, `SessionTitle` (CLI
+ * v3000.17.16; fires when a new session's generated title is ready and can
+ * replace it), `SessionEnd`, and `PostCompaction` (fires after context
+ * compaction; added in the Devin CLI stable changelog —
+ * https://docs.devin.ai/cli/changelog/stable). CLI
  * v3000.11.92 added `PreCompact` and `PostCompact`, which run before and after
  * compaction with `manual` / `auto` trigger matchers; `PostCompaction` stays
  * supported. The tool/permission events (`PreToolUse`/`PostToolUse`/

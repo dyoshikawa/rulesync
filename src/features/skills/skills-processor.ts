@@ -46,6 +46,7 @@ import {
 import { AgentsmdSkill } from "./agentsmd-skill.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { AiassistantSkill } from "./aiassistant-skill.js";
+import { AiderdeskSkill } from "./aiderdesk-skill.js";
 import { AmpSkill } from "./amp-skill.js";
 import { AndroidstudioSkill } from "./androidstudio-skill.js";
 import { AntigravityCliSkill } from "./antigravity-cli-skill.js";
@@ -60,7 +61,9 @@ import { ClaudecodeSkill } from "./claudecode-skill.js";
 import { ClineSkill } from "./cline-skill.js";
 import { CodebuddySkill } from "./codebuddy-skill.js";
 import { CodewhaleSkill } from "./codewhale-skill.js";
+import { CodexcliPluginSkill } from "./codexcli-plugin-skill.js";
 import { CodexCliSkill } from "./codexcli-skill.js";
+import { CommandcodePluginSkill } from "./commandcode-plugin-skill.js";
 import { CommandcodeSkill } from "./commandcode-skill.js";
 import { ContinueSkill } from "./continue-skill.js";
 import { CopilotSkill } from "./copilot-skill.js";
@@ -75,6 +78,7 @@ import { DevinPluginSkill } from "./devin-plugin-skill.js";
 import { DevinSkill } from "./devin-skill.js";
 import { DshSkill } from "./dsh-skill.js";
 import { FactorydroidSkill } from "./factorydroid-skill.js";
+import { FxSkill } from "./fx-skill.js";
 import { GajaecodeSkill } from "./gajaecode-skill.js";
 import { GitlabduoPluginSkill } from "./gitlabduo-plugin-skill.js";
 import { GitlabduoSkill } from "./gitlabduo-skill.js";
@@ -330,6 +334,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     },
   ],
   [
+    "aiderdesk",
+    {
+      // `.aider-desk/skills/<name>/SKILL.md` (project) and
+      // `~/.aider-desk/skills/<name>/SKILL.md` (global).
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/agent-mode/skills.md
+      class: AiderdeskSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
     "androidstudio",
     {
       // Gemini in Android Studio (Quail 1+) loads Agent Skills from
@@ -467,6 +481,16 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     },
   ],
   [
+    "codexcli-plugin",
+    {
+      // `<plugin>/skills/<name>/SKILL.md`, the root `skills/` directory Codex
+      // discovers in an Agent Plugins 1.0 bundle.
+      // https://developers.openai.com/plugins/build/plugins
+      class: CodexcliPluginSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: false },
+    },
+  ],
+  [
     "commandcode",
     {
       // Command Code skills are Anthropic-style Agent Skills directories
@@ -475,6 +499,15 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // https://commandcode.ai/docs/skills
       class: CommandcodeSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "commandcode-plugin",
+    {
+      // `<plugin>/skills/<name>/SKILL.md`, the fixed Agent Plugins 1.0 location.
+      // https://commandcode.ai/docs/plugins
+      class: CommandcodePluginSkill,
+      meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: false },
     },
   ],
   [
@@ -561,6 +594,17 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     },
   ],
   [
+    "fx",
+    {
+      // `~/.fx/skills/<name>/SKILL.md` (user). In a project fx also reads
+      // `.agents/skills/` and `.claude/skills/`, which other targets write,
+      // so this target is global-only.
+      // https://fx.sh/docs/capabilities/skills.md
+      class: FxSkill,
+      meta: { supportsProject: false, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
     "goose",
     {
       class: GooseSkill,
@@ -575,7 +619,7 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // own `hermes skills trust` decision, and user skills from the profile's
       // `skills/`. rulesync writes the Hermes-native root in both scopes so it
       // never contends with the `agentsskills` target for `.agents/skills/`.
-      // https://github.com/NousResearch/hermes-agent/blob/v0.23.4/website/docs/user-guide/features/skills.md#project-local-skills
+      // https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/skills.md#project-local-skills
       class: HermesagentSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },

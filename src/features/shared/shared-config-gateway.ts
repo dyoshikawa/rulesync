@@ -978,9 +978,9 @@ const THEIA_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
  * Amp settings (`settings.json`, or a hand-authored `settings.jsonc` twin the
  * writers probe for — both resolve to this declaration via the settable
  * paths), shared by the project and global spellings. Keys are Amp's literal
- * dotted names. `amp.permissions` is recomputed from the existing file
- * (fail-closed first-match-wins ordering, authored/delegate entries folded in)
- * before being applied, and is retracted when the merge yields no entries.
+ * dotted names. `amp.permissions`, which Amp removed on 2026-12-04, stays an
+ * owned key only so the permissions writer can retract it; its rules are now
+ * written to the generated `rulesync-permissions.ts` plugin instead.
  * Amp's writers have always refused to write over a file they could not fully
  * parse, hence the strict policies.
  */
@@ -1079,6 +1079,29 @@ const DEEPCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
+ * The Markdown files several features write. The gateway does not parse them:
+ * each feature owns a part of the file named here, and the writers keep each
+ * other's parts through their own `composeWrittenContent` and
+ * `composeContentAfterRemoval`. Declared next to {@link SHARED_CONFIG_OWNERSHIP}
+ * so a test keeps the feature sets in lock-step with the processor registry
+ * the same way, and a new shared Markdown file needs an ownership decision too.
+ */
+export const SHARED_MARKDOWN_OWNERSHIP: Readonly<
+  Record<string, { readonly features: Partial<Record<Feature, string>> }>
+> = {
+  // The repository-root AGENTS.md, written whole by the rules feature for
+  // about 35 targets; the codexcli checks target owns the marked
+  // `## Code Review Rules` section Codex review reads
+  // (`codex-review-section.ts`), which the rules writer keeps.
+  "AGENTS.md": {
+    features: {
+      checks: "the marked Codex `## Code Review Rules` section",
+      rules: "everything outside that section",
+    },
+  },
+};
+
+/**
  * What the two Claude Code settings files have in common: both are plain JSON,
  * and both validate against the one published schema, which the gateway
  * points every file it writes at. `.claude/settings.local.json` is the same
@@ -1162,6 +1185,7 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
           "workflow_runtime_prepare",
           "workflow_command_gates",
           "workflow_system_commands",
+          "workflow_machine_checks",
           "sync_conflict_resolver",
           "allow_git_hooks",
           "allow_git_filters",
@@ -1177,6 +1201,19 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // The global file at the root of an agent directory relocated by
   // `OMP_PROFILE` / `PI_CODING_AGENT_DIR` / `PI_CONFIG_DIR`.
   "config.yml": OMP_CONFIG_DECLARATION,
+  // Junie CLI config (`.junie/config.json` in a trusted project,
+  // `~/.junie/config.json` for the user): the user's own Junie settings sit
+  // beside the keys rulesync writes. Models owns the default `model`, which it
+  // writes only when the source declares a default; hooks owns the `hooks`
+  // block of the user file (Junie ignores project hooks).
+  ".junie/config.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+      models: { kind: "replace-owned-keys", ownedKeys: ["model"] },
+    },
+  },
   ".pi/settings.json": PI_SETTINGS_DECLARATION,
   ".pi/agent/settings.json": PI_AGENT_SETTINGS_DECLARATION,
   ".pi/agent/models.json": PI_MODELS_DECLARATION,
@@ -1238,8 +1275,8 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // keys listed below (the `chat.tools.*.autoApprove` maps, `chat.permissions.default`,
   // `chat.defaultConfiguration` and the `chat.agent.sandbox.*` leaves; VS Code stores dotted setting keys
   // flat at the top level); every unrelated editor setting is preserved by the
-  // shallow merge. The Copilot MCP feature writes a SEPARATE file
-  // (`.vscode/mcp.json`, declared just below).
+  // shallow merge. The Copilot MCP feature writes a SEPARATE file (the
+  // workspace-root `.mcp.json`).
   //
   // Three targets reach this file through the same `permissions` feature —
   // `copilot` (the `chat.tools.*` keys, `chat.permissions.default`,
@@ -1285,26 +1322,6 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       },
     },
   },
-  // VS Code MCP config (`.vscode/mcp.json`): a JSONC file VS Code recommends
-  // committing. It has three documented top-level sections — `servers` (the one
-  // rulesync owns), `inputs` (secret prompts referenced as `${input:id}`) and
-  // `sandbox` (filesystem/network rules for sandboxed servers). Dropping an
-  // `inputs` entry would leave `${input:…}` unresolvable and the affected
-  // servers would fail to start, so everything but `servers` is preserved.
-  // VS Code's own "MCP: Add Server" scaffold starts with a comment line, hence
-  // the `jsonc` format.
-  // https://code.visualstudio.com/docs/agents/reference/mcp-configuration
-  ".vscode/mcp.json": {
-    format: "jsonc",
-    // Fail-closed like `.vscode/settings.json`: never read-modify-write a file
-    // we could not fully parse, so a partial parse cannot silently drop the
-    // user's `inputs` / `sandbox` on the write-back.
-    invalidRootPolicy: "error",
-    jsoncParseErrors: "error",
-    features: {
-      mcp: { kind: "replace-owned-keys", ownedKeys: ["servers"] },
-    },
-  },
   // Xum MCP config (`.xum/mcp.jsonc` in a repo, `~/.xum/mcp.jsonc` for the
   // user): a JSONC document whose `servers` map rulesync owns. Xum's own
   // Settings → MCP screen writes `enabledPluginServers` (Agent Plugin consent)
@@ -1333,6 +1350,15 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       permissions: {
         kind: "replace-owned-keys",
         ownedKeys: ["permissions", "tools", "security", "skills", "general"],
+      },
+      // Models owns the `modelProviders` catalog and `providerProtocol`
+      // (merged by provider ID, so buckets the source does not declare
+      // survive), and, only when the source declares a default, `model` and
+      // `security`, both recomputed from the existing file so only
+      // `model.name` / `model.baseUrl` and `security.auth.selectedType` change.
+      models: {
+        kind: "replace-owned-keys",
+        ownedKeys: ["modelProviders", "providerProtocol", "model", "security"],
       },
     },
   },
@@ -1480,6 +1506,19 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       },
     },
   },
+  // fx hooks: the project file (`.fx/hooks.json`) and the user file
+  // (`~/.fx/hooks.json`) share one layout. The user file may also hold
+  // per-workspace hooks (`workspaces`) and the `claude_settings` switch, so
+  // both are edited in place, the `hooks` key is the only one rulesync owns,
+  // and an unparseable root is refused rather than replaced.
+  // https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/config.zig
+  ".fx/hooks.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    },
+  },
   // Command Code settings: the project file (`.commandcode/settings.json`) and
   // the user file (`~/.commandcode/settings.json`) share one layout and carry
   // unrelated Command Code settings (`model`, `env`, ...), so both are edited
@@ -1603,6 +1642,16 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // `/import` write hooks into the same file, so any other top-level key
   // survives and an unparseable root is refused rather than replaced.
   ".agents/hooks.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    },
+  },
+  // DeepCode user hooks (`~/.deepcode/hooks.json`): `hooks` is the only key
+  // DeepCode reads, but the file is the user's own, so any other top-level key
+  // survives and an unparseable root is refused rather than replaced.
+  ".deepcode/hooks.json": {
     format: "json",
     invalidRootPolicy: "error",
     features: {
