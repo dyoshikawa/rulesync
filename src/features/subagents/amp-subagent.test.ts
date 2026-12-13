@@ -183,6 +183,37 @@ describe("AmpSubagent", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"reviewer.md"'));
     });
 
+    it.each(["anthropic/claude-sonnet-4-6", ["anthropic/claude-sonnet-4-6"], 42, true])(
+      "ignores a non-mapping amp section %j with a warning",
+      (section) => {
+        const logger = makeLogger();
+        const rulesyncSubagent = new RulesyncSubagent({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+          relativeFilePath: "planner.md",
+          frontmatter: { targets: ["*"], name: "planner", amp: section } as never,
+          body: "You are the planner.",
+          validate: false,
+        });
+
+        const subagents = AmpSubagent.fromRulesyncSubagents({
+          rulesyncSubagents: [rulesyncSubagent],
+          logger,
+        });
+
+        expect(subagents).toEqual([]);
+        expect(logger.warn).toHaveBeenCalledTimes(2);
+        expect(logger.warn).toHaveBeenNthCalledWith(
+          1,
+          'Subagent planner.md has a "amp" section that is not a mapping; ignoring it for amp.',
+        );
+        expect(logger.warn).toHaveBeenNthCalledWith(
+          2,
+          expect.stringContaining("Skipping 1 subagent(s) for amp without `amp.model`"),
+        );
+      },
+    );
+
     it("skips an invalid tool name and a duplicate tool name with a warning", () => {
       const logger = makeLogger();
       const [subagent] = AmpSubagent.fromRulesyncSubagents({

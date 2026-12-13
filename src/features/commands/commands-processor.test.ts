@@ -936,6 +936,36 @@ describe("CommandsProcessor", () => {
       expect(result).toEqual(mockRulesyncCommands);
     });
 
+    it("should never scan for copilot in global mode (no legacy global prompt tree)", async () => {
+      processor = new CommandsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "copilot",
+        global: true,
+      });
+
+      // A stray file in ~/.copilot/skills/ is left to the skills feature.
+      mockFindFilesByGlobs.mockResolvedValue([
+        join(testDir, ".copilot", "skills", "stray.prompt.md"),
+      ]);
+
+      expect(await processor.loadToolFiles()).toEqual([]);
+      expect(await processor.loadToolFiles({ forDeletion: true })).toEqual([]);
+      expect(mockFindFilesByGlobs).not.toHaveBeenCalled();
+    });
+
+    it("should still scan the legacy .github/prompts tree for copilot in project mode", async () => {
+      processor = new CommandsProcessor({ logger, outputRoot: testDir, toolTarget: "copilot" });
+      mockFindFilesByGlobs.mockResolvedValue([]);
+
+      await processor.loadToolFiles({ forDeletion: true });
+
+      expect(mockFindFilesByGlobs).toHaveBeenCalledWith(
+        "*.prompt.md",
+        expect.objectContaining({ cwd: join(testDir, ".github", "prompts") }),
+      );
+    });
+
     it("should throw error when file loading fails", async () => {
       const mockPaths = [
         join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "test1.md"),
@@ -1388,6 +1418,7 @@ describe("CommandsProcessor", () => {
       const targets = CommandsProcessor.getToolTargets();
       expect(new Set(targets)).toEqual(
         new Set([
+          "aiderdesk",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1450,6 +1481,7 @@ describe("CommandsProcessor", () => {
       expect(new Set(targets)).toEqual(
         new Set([
           "agentsmd",
+          "aiderdesk",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1513,6 +1545,7 @@ describe("CommandsProcessor", () => {
       const targets = CommandsProcessor.getToolTargets({ global: true });
       expect(new Set(targets)).toEqual(
         new Set([
+          "aiderdesk",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1525,6 +1558,7 @@ describe("CommandsProcessor", () => {
           "codexcli",
           "commandcode",
           "continue",
+          "copilot",
           "cursor",
           "factorydroid",
           "gajaecode",

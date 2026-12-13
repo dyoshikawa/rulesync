@@ -40,7 +40,7 @@ import { HermesagentPermissions } from "./hermesagent-permissions.js";
 import { JuniePermissions } from "./junie-permissions.js";
 import { KiloPermissions } from "./kilo-permissions.js";
 import { KimiCodePermissions } from "./kimi-code-permissions.js";
-import { KiroScopedPermissions } from "./kiro-capability-permissions.js";
+import { KiroCliScopedPermissions, KiroScopedPermissions } from "./kiro-capability-permissions.js";
 import { KiroPermissions } from "./kiro-permissions.js";
 import { LettacodePermissions } from "./lettacode-permissions.js";
 import { MakiPermissions } from "./maki-permissions.js";
@@ -108,9 +108,10 @@ export const toolPermissionsFactories = new Map<
     {
       class: AmpPermissions,
       meta: {
-        // Amp maps `deny` rules onto `amp.tools.disable` in the shared settings
-        // file: `.amp/settings.json` (project) and
-        // `~/.config/amp/settings.json` (global).
+        // Amp maps whole-tool `deny` rules onto `amp.tools.disable` in the
+        // shared settings file (`.amp/settings.json` / `~/.config/amp/settings.json`)
+        // and every rule onto the generated `rulesync-permissions.ts` plugin
+        // (`.amp/plugins/` / `~/.config/amp/plugins/`).
         supportsProject: true,
         supportsGlobal: true,
       },
@@ -451,7 +452,9 @@ export const toolPermissionsFactories = new Map<
     // `~/.kiro/settings/permissions.yaml` (IDE 1.0 / CLI V3) in global scope.
     "kiro-cli",
     {
-      class: KiroScopedPermissions,
+      // `KiroCliScopedPermissions` only adds the `KIRO_HOME` relocation of the
+      // global file.
+      class: KiroCliScopedPermissions,
       meta: {
         supportsProject: true,
         supportsGlobal: true,

@@ -71,9 +71,13 @@ const toolScopedMcpSchema = z.looseObject({
 /**
  * Kimi Code's tool-scoped block also carries the `[mcp]` defaults from its
  * shared user config: connect and per-tool-call timeouts that apply to *every*
- * MCP server, including ones rulesync did not write, and (Kimi Code 2.3.0)
- * `defaultDeferred`, which loads every server's tools on demand unless the
- * server opts out. Per-server `startupTimeoutMs` / `toolTimeoutMs` / `deferred`
+ * MCP server, including ones rulesync did not write, `startupWaitMs` (Kimi Code
+ * 2.9.0, MoonshotAI/kimi-code#5433), which caps how long session startup waits
+ * for the initial MCP discovery, and (Kimi Code 2.3.0) `defaultDeferred`, which
+ * loads every server's tools on demand unless the server opts out with
+ * `deferred: false`. Kimi Code 2.9.0 (MoonshotAI/kimi-code#5433) made `true`
+ * the default, so `defaultDeferred: false` is now the opt-out that restores
+ * inline tools. Per-server `startupTimeoutMs` / `toolTimeoutMs` / `deferred`
  * in `mcpServers` still win. `defaultDeferred` takes effect when the model
  * declares `dynamically_loaded_tools` (Kimi Code 2.3.0 through 2.7.x also
  * needed the experimental `tool-select` flag, removed in 2.8.0 by
@@ -86,6 +90,7 @@ const toolScopedMcpSchema = z.looseObject({
  */
 const kimiCodeScopedMcpSchema = z.extend(toolScopedMcpSchema, {
   startupTimeoutMs: z.optional(z.number()),
+  startupWaitMs: z.optional(z.int().check(z.nonnegative(), z.lte(2147483647))),
   toolTimeoutMs: z.optional(z.number()),
   defaultDeferred: z.optional(z.boolean()),
   reconnectInitialDelayMs: z.optional(z.int().check(z.nonnegative())),
@@ -121,6 +126,7 @@ export const RulesyncMcpFileSchema = z.looseObject({
   "antigravity-cli": z.optional(toolScopedMcpSchema),
   "antigravity-ide": z.optional(toolScopedMcpSchema),
   aiassistant: z.optional(toolScopedMcpSchema),
+  aiderdesk: z.optional(toolScopedMcpSchema),
   augmentcode: z.optional(toolScopedMcpSchema),
   bob: z.optional(toolScopedMcpSchema),
   claudecode: z.optional(toolScopedMcpSchema),
@@ -139,6 +145,7 @@ export const RulesyncMcpFileSchema = z.looseObject({
   devin: z.optional(toolScopedMcpSchema),
   dsh: z.optional(toolScopedMcpSchema),
   factorydroid: z.optional(toolScopedMcpSchema),
+  fx: z.optional(toolScopedMcpSchema),
   gajaecode: z.optional(toolScopedMcpSchema),
   gitlabduo: z.optional(toolScopedMcpSchema),
   goose: z.optional(toolScopedMcpSchema),
@@ -970,19 +977,21 @@ type McpTargetResolution = {
  *   per server on conflict).
  * - `qodercn` reads the `qoder` block at both scopes (Qoder CN writes Qoder's
  *   shape; its project file is Qoder's `.mcp.json`).
- * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode` and `qoder`
- *   (with `qodercn`) share the root `.mcp.json` in PROJECT mode only (their global files
- *   differ: `~/.claude.json`, `~/.codebuddy/.mcp.json`,
- *   `~/.commandcode/mcp.json` and `~/.qoder/settings.json`), so in project
- *   mode the five apply the `claudecode`, `codebuddy`, `commandcode` and
- *   `qoder` blocks in that fixed order (a later block wins per server on
- *   conflict); in global mode each reads its own block.
+ * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode`, `qoder`
+ *   (with `qodercn`), `bb` and `copilot` share the root `.mcp.json` in PROJECT
+ *   mode only (their global files differ: `~/.claude.json`,
+ *   `~/.codebuddy/.mcp.json`, `~/.commandcode/mcp.json`,
+ *   `~/.qoder/settings.json` and `~/.copilot/mcp-config.json`; `bb` has no
+ *   global MCP file), so in project mode they all apply the `claudecode`,
+ *   `codebuddy`, `commandcode`, `qoder`, `bb` and `copilot` blocks in that
+ *   fixed order (a later block wins per server on conflict); in global mode
+ *   each reads its own block.
  * - `copilot` and `copilotcli` share `~/.copilot/mcp-config.json` (and the
  *   `disabledMcpServers` toggle in `~/.copilot/settings.json`) in GLOBAL mode
- *   only (their project files differ: `.vscode/mcp.json` and
- *   `.github/mcp.json`), so in global mode both apply the `copilot` and
- *   `copilotcli` blocks in that fixed order (the CLI block wins per server on
- *   conflict); in project mode each reads its own block.
+ *   only (their project files differ: `.mcp.json` and `.github/mcp.json`), so
+ *   in global mode both apply the `copilot` and `copilotcli` blocks in that
+ *   fixed order (the CLI block wins per server on conflict); in project mode
+ *   `copilotcli` reads its own block.
  */
 function resolveMcpTarget({
   toolTarget,
@@ -995,10 +1004,15 @@ function resolveMcpTarget({
   const isQoder = toolTarget === "qoder" || toolTarget === "qodercn";
   if (
     !global &&
-    (isClaudecode || toolTarget === "codebuddy" || toolTarget === "commandcode" || isQoder)
+    (isClaudecode ||
+      toolTarget === "codebuddy" ||
+      toolTarget === "commandcode" ||
+      isQoder ||
+      toolTarget === "bb" ||
+      toolTarget === "copilot")
   ) {
     return {
-      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder"],
+      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder", "bb", "copilot"],
       acceptedTargetNames: new Set([
         "claudecode",
         "claudecode-legacy",
@@ -1006,6 +1020,8 @@ function resolveMcpTarget({
         "commandcode",
         "qoder",
         "qodercn",
+        "bb",
+        "copilot",
       ]),
     };
   }

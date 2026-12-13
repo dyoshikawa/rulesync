@@ -1,4 +1,4 @@
-import { isRecord } from "../../utils/type-guards.js";
+import { isPlainObject, isRecord } from "../../utils/type-guards.js";
 import { KiroSubagent } from "./kiro-subagent.js";
 import type { ToolSubagent, ToolSubagentFromRulesyncSubagentParams } from "./tool-subagent.js";
 
@@ -38,8 +38,10 @@ export class KiroCliSubagent extends KiroSubagent {
   static override fromRulesyncSubagent(
     params: ToolSubagentFromRulesyncSubagentParams,
   ): ToolSubagent {
-    const kiroSection: Record<string, unknown> =
-      params.rulesyncSubagent.getFrontmatter().kiro ?? {};
+    // `super.fromRulesyncSubagent` reports a non-mapping `kiro` section, so it is
+    // only skipped here to keep the warning from being logged twice.
+    const rawKiroSection: unknown = params.rulesyncSubagent.getFrontmatter().kiro;
+    const kiroSection = isPlainObject(rawKiroSection) ? rawKiroSection : {};
     const v2Fields = KIRO_V2_PERMISSION_FIELDS.filter((field) => kiroSection[field] !== undefined);
     const permissions = kiroSection.permissions;
     if (v2Fields.length > 0 && permissions === undefined) {

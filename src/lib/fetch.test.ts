@@ -2909,6 +2909,43 @@ describe("fetchFiles with target option", () => {
     expect(await readFileContent(operatorFile)).toBe("operator original");
   });
 
+  it("should fetch workflows for zcode through the .dwf.ts mapping without warnings", async () => {
+    const script = "export const meta = { name: 'audit', description: 'Audit' }\nreturn 1\n";
+    mockClientInstance.listDirectory.mockImplementation(
+      (_owner: string, _repo: string, path: string) => {
+        if (path === "workflows") {
+          return Promise.resolve([
+            {
+              name: "audit.js",
+              path: "workflows/audit.js",
+              type: "file",
+              sha: "abc",
+              size: 100,
+              download_url: "https://example.com",
+            },
+          ]);
+        }
+        const error = new Error("Not found");
+        Object.assign(error, { statusCode: 404 });
+        return Promise.reject(error);
+      },
+    );
+    mockClientInstance.getFileContent.mockResolvedValue(script);
+
+    const summary = await fetchFiles({
+      logger,
+      source: "owner/repo",
+      options: { features: ["workflows"], target: "zcode", output: "." },
+      outputRoot: testDir,
+    });
+
+    expect(summary.files).toEqual([
+      { relativePath: join(".rulesync", "workflows", "audit.js"), status: "created" },
+    ]);
+    expect(await readFileContent(join(testDir, ".rulesync", "workflows", "audit.js"))).toBe(script);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("should maintain current behavior with target: rulesync", async () => {
     mockClientInstance.listDirectory.mockImplementation(
       (owner: string, repo: string, path: string) => {

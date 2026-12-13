@@ -81,7 +81,13 @@ export function parseGeneratedSubagentFrontmatter<TSchema extends z.ZodMiniType>
 }
 
 export abstract class ToolSubagent extends ToolFile {
-  /** Ignore malformed tool sections instead of spreading characters or array indices. */
+  /**
+   * Read the `<toolTarget>:` section of a Rulesync subagent. A section that is
+   * not a mapping (a string, a list, a number, ...) is ignored with a warning
+   * instead of spreading its characters or array indices into the generated
+   * frontmatter. Adapters must read their tool section through this helper
+   * rather than `frontmatter[toolTarget] ?? {}`.
+   */
   protected static getToolSectionForTarget({
     rulesyncSubagent,
     toolTarget,

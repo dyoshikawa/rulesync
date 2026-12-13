@@ -164,7 +164,7 @@ describe("convertToDeepcodePermissions", () => {
     expect(evaluateDeepcode({ permissions, tool: "bash", argument: "ls" })).toBe("deny");
   });
 
-  it("should skip categories DeepCode has no tool for and pass other names through", () => {
+  it("should map websearch and notebookedit to DeepCode tools and pass other names through", () => {
     const warn = vi.fn();
     const permissions = convertToDeepcodePermissions({
       permission: {
@@ -175,8 +175,12 @@ describe("convertToDeepcodePermissions", () => {
       logger: { warn } as never,
     });
 
-    expect(permissions).toEqual({ apply_patch: { "*": "ask" } });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("websearch"));
+    expect(permissions).toEqual({
+      web_search: { "*": "allow" },
+      notebook_edit: { "*": "deny" },
+      apply_patch: { "*": "ask" },
+    });
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
@@ -196,6 +200,7 @@ describe("convertToDeepcodePermissions (wildcard tool keys and apply_patch)", ()
       "mcp__github__*",
       "mcp__github__delete_repo",
       "write",
+      "notebook_edit",
       "apply_patch",
     ]);
     expect(evaluateDeepcode({ permissions, tool: "mcp__github__delete_repo", argument: "x" })).toBe(
@@ -220,6 +225,40 @@ describe("convertToDeepcodePermissions (wildcard tool keys and apply_patch)", ()
     expect(permissions.apply_patch).toEqual({ "*": "deny" });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("apply_patch"));
   });
+
+  it("should carry every write/edit restriction over to notebook_edit, which is matched by path", () => {
+    const permissions = convertToDeepcodePermissions({
+      permission: {
+        write: { "*": "ask" },
+        edit: { "*": "allow", "secrets/**": "deny" },
+        notebookedit: { "notebooks/**": "allow", "*": "allow" },
+      },
+    });
+
+    expect(permissions.notebook_edit).toEqual({
+      "*": "ask",
+      "notebooks/**": "allow",
+      "secrets/**": "deny",
+    });
+    expect(
+      evaluateDeepcode({ permissions, tool: "notebook_edit", argument: "secrets/a.ipynb" }),
+    ).toBe("deny");
+    expect(
+      evaluateDeepcode({ permissions, tool: "notebook_edit", argument: "notebooks/a.ipynb" }),
+    ).toBe("allow");
+    expect(evaluateDeepcode({ permissions, tool: "notebook_edit", argument: "a.ipynb" })).toBe(
+      "ask",
+    );
+  });
+
+  it("should not add notebook_edit when write/edit only allow", () => {
+    const permissions = convertToDeepcodePermissions({
+      permission: { write: { "*": "allow" }, edit: { "src/**": "allow" } },
+    });
+
+    expect(permissions).not.toHaveProperty("notebook_edit");
+    expect(permissions).not.toHaveProperty("apply_patch");
+  });
 });
 
 describe("convertFromDeepcodePermissions", () => {
@@ -228,6 +267,8 @@ describe("convertFromDeepcodePermissions", () => {
       permissions: {
         bash: { "git push*": "deny", "git *": "allow", "*": "ask" },
         web_fetch: "ASK",
+        web_search: "allow",
+        notebook_edit: { "*": "ask" },
         apply_patch: "deny",
         "mcp__*": { "*": "ask" },
       },
@@ -236,6 +277,8 @@ describe("convertFromDeepcodePermissions", () => {
     expect(shared).toEqual({
       bash: { "*": "ask", "git *": "allow", "git push*": "deny" },
       webfetch: { "*": "ask" },
+      websearch: { "*": "allow" },
+      notebookedit: { "*": "ask" },
     });
     expect(Object.keys(shared.bash ?? {})).toEqual(["*", "git *", "git push*"]);
     expect(toolScoped).toEqual({ apply_patch: { "*": "deny" }, "mcp__*": { "*": "ask" } });
@@ -252,6 +295,84 @@ describe("convertFromDeepcodePermissions", () => {
     expect(evaluateDeepcode({ permissions: regenerated, tool: "bash", argument: "npm test" })).toBe(
       "deny",
     );
+  });
+
+  it("should not fold a later, more specific wildcard into an earlier, broader one", () => {
+    const { shared, toolScoped } = convertFromDeepcodePermissions({
+      permissions: { "w*": "allow", "web*": "deny" },
+    });
+
+    // `web*` never matches `write`, so the `w*` allow stays as it is.
+    expect(toolScoped).toEqual({ "w*": { "*": "allow" }, "web*": { "*": "deny" } });
+    const regenerated = convertToDeepcodePermissions({
+      permission: { ...shared, ...toolScoped },
+    });
+    expect(evaluateDeepcode({ permissions: regenerated, tool: "write", argument: "a" })).toBe(
+      "allow",
+    );
+    expect(evaluateDeepcode({ permissions: regenerated, tool: "web_fetch", argument: "a" })).toBe(
+      "deny",
+    );
+  });
+
+  it("should still fold a later wildcard into the shared all-tools key", () => {
+    for (const [permissions, tool] of [
+      [{ "*": "allow", "ba*": "deny" }, "bash"],
+      [{ "*": "ask", "web*": "deny" }, "web_fetch"],
+      [{ "*": { "*": "allow" }, "mcp__*": { "*": "deny" } }, "mcp__github__search"],
+    ] as const) {
+      const { shared, toolScoped } = convertFromDeepcodePermissions({ permissions });
+
+      // The shared `*` is what every other target reads, so it must not be
+      // looser than DeepCode for the tools the later key covers.
+      expect(shared["*"]).toEqual({ "*": "deny" });
+      const regenerated = convertToDeepcodePermissions({
+        permission: { ...shared, ...toolScoped },
+      });
+      expect(evaluateDeepcode({ permissions: regenerated, tool, argument: "a" })).toBe("deny");
+    }
+  });
+
+  it("should warn when a later wildcard's restriction is folded into the shared all-tools key", () => {
+    const warn = vi.fn();
+    const { shared } = convertFromDeepcodePermissions({
+      permissions: { "*": "allow", "ba*": "deny" },
+      logger: { warn } as never,
+    });
+
+    expect(shared["*"]).toEqual({ "*": "deny" });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('"ba*" into "*"');
+    expect(warn.mock.calls[0]?.[0]).toContain("apply to every tool");
+  });
+
+  it("should not warn when folding leaves the shared all-tools key unchanged or targets a concrete tool", () => {
+    for (const permissions of [
+      { "*": "deny", "ba*": "deny" },
+      { bash: "allow", "ba*": "deny" },
+      { "w*": "allow", "*b": "deny" },
+    ]) {
+      const warn = vi.fn();
+      convertFromDeepcodePermissions({ permissions, logger: { warn } as never });
+
+      expect(warn).not.toHaveBeenCalled();
+    }
+  });
+
+  it("should still fold a later wildcard of equal specificity", () => {
+    const { toolScoped } = convertFromDeepcodePermissions({
+      permissions: { "w*": "allow", "*b": "deny" },
+    });
+
+    expect(toolScoped["w*"]).toEqual({ "*": "deny" });
+  });
+
+  it("should still fold a later, broader wildcard into an earlier, more specific one", () => {
+    const { toolScoped } = convertFromDeepcodePermissions({
+      permissions: { "web*": "allow", "w*": "deny" },
+    });
+
+    expect(toolScoped["web*"]).toEqual({ "*": "deny" });
   });
 
   it("should not let a later wildcard allow defeat an earlier specific deny after regeneration", () => {

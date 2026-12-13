@@ -207,7 +207,7 @@ describe("Antigravity custom agents", () => {
         expect(logger.warn).toHaveBeenCalledTimes(1);
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringContaining(
-            `${key} subagent planner.md: 'tools' in the shared .agents/agents/ file comes from the gitlabduo block`,
+            "Subagent planner.md: 'tools' in the shared .agents/agents/ file comes from the gitlabduo block, so musecode, antigravity-ide, antigravity-cli read",
           ),
         );
       });

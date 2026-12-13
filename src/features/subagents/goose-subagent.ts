@@ -119,6 +119,7 @@ export class GooseSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
     // Recipe-only keys from the retired sub-recipe surface (or from a canonical
@@ -128,17 +129,20 @@ export class GooseSubagent extends ToolSubagent {
     // `goose.instructions` used to override the emitted body — on the
     // custom-agent surface the body IS the instructions, so the override is
     // gone by design.
-    const gooseSection = this.filterToolSpecificSection(rulesyncFrontmatter.goose ?? {}, [
-      "name",
-      "description",
-      "version",
-      "title",
-      "instructions",
-      "prompt",
-      "extensions",
-      "parameters",
-      "sub_recipes",
-    ]);
+    const gooseSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "goose", logger }),
+      [
+        "name",
+        "description",
+        "version",
+        "title",
+        "instructions",
+        "prompt",
+        "extensions",
+        "parameters",
+        "sub_recipes",
+      ],
+    );
 
     const rawFrontmatter = {
       name: rulesyncFrontmatter.name,

@@ -66,13 +66,15 @@ type ToAmpPluginSubagentResult =
  */
 function toAmpPluginSubagent({
   rulesyncSubagent,
+  section,
   logger,
 }: {
   rulesyncSubagent: RulesyncSubagent;
+  /** The `amp:` section, already guarded by `getToolSectionForTarget`. */
+  section: Record<string, unknown>;
   logger?: Logger;
 }): ToAmpPluginSubagentResult {
   const frontmatter = rulesyncSubagent.getFrontmatter();
-  const section: Record<string, unknown> = { ...frontmatter.amp };
   const source = rulesyncSubagent.getRelativeFilePath();
 
   const model = section.model;
@@ -211,7 +213,11 @@ export class AmpSubagent extends ToolSubagent {
     const byTool = new Map<string, AmpPluginSubagent>();
     const withoutModel: string[] = [];
     for (const rulesyncSubagent of rulesyncSubagents) {
-      const result = toAmpPluginSubagent({ rulesyncSubagent, logger });
+      const result = toAmpPluginSubagent({
+        rulesyncSubagent,
+        section: this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "amp", logger }),
+        logger,
+      });
       const { subagent } = result;
       if (!subagent) {
         if ("missingModel" in result && result.missingModel) {

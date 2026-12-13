@@ -1,3 +1,4 @@
+import { chmod, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -5,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { writeFileContent } from "../../utils/file.js";
-import { CommandsProcessor } from "./commands-processor.js";
+import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { CommandsProcessor, toolCommandFactories } from "./commands-processor.js";
 import { copilotCommandSkillName } from "./copilot-command-skill-ownership.js";
 import {
   CopilotCommand,
@@ -54,6 +55,15 @@ Body content`;
       expect(paths).toEqual({
         relativeDirPath: join(".github", "prompts"),
       });
+    });
+
+    it("should return the personal skills tree in global mode, which the processor never scans", () => {
+      expect(CopilotCommand.getSettablePaths({ global: true })).toEqual({
+        relativeDirPath: join(".copilot", "skills"),
+      });
+      // The two go together: scanning `*.prompt.md` in the personal skills
+      // tree could put a user's stray file on the `--delete` list.
+      expect(toolCommandFactories.get("copilot")?.meta.skipGlobalToolFileScan).toBe(true);
     });
   });
 
@@ -251,6 +261,80 @@ Body content`;
       ]);
     });
 
+    it("should emit the command under ~/.copilot/skills/<name>/SKILL.md in global mode", () => {
+      const rulesyncCommand = new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath: "test-command.md",
+        frontmatter: {
+          targets: ["copilot"],
+          description: "Test description from rulesync",
+        },
+        body: "Test command content",
+        validate: true,
+      });
+
+      const copilotCommand = CopilotCommand.fromRulesyncCommand({
+        outputRoot: testDir,
+        rulesyncCommand,
+        validate: true,
+        global: true,
+      });
+
+      expect(copilotCommand.getFrontmatter()).toEqual({
+        name: "test-command",
+        description: "Test description from rulesync",
+        "disable-model-invocation": true,
+      });
+      expect(copilotCommand.getRelativeFilePath()).toBe("SKILL.md");
+      expect(copilotCommand.getRelativeDirPath()).toBe(join(".copilot", "skills", "test-command"));
+      expect(copilotCommand.getClaimedDirPaths()).toEqual([
+        join(testDir, ".copilot", "skills", "test-command"),
+      ]);
+    });
+
+    it("should drop a non-boolean invocation gate so the next global run still recognizes its output", async () => {
+      const logger = createMockLogger();
+      const rulesyncCommand = new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath: "review.md",
+        frontmatter: {
+          targets: ["copilot"],
+          description: "Review",
+          copilot: { "disable-model-invocation": "yes", "user-invocable": "no" },
+        },
+        body: "Review",
+      });
+
+      const copilotCommand = CopilotCommand.fromRulesyncCommand({
+        outputRoot: testDir,
+        rulesyncCommand,
+        global: true,
+        logger,
+      });
+
+      expect(copilotCommand.getFrontmatter()).toEqual({
+        name: "review",
+        description: "Review",
+        "disable-model-invocation": true,
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+
+      await writeFileContent(
+        join(testDir, copilotCommand.getRelativeDirPath(), "SKILL.md"),
+        copilotCommand.getFileContent(),
+      );
+      await expect(
+        CopilotCommand.getWriteBlockReason({
+          rulesyncCommand,
+          global: true,
+          inputRoots: [join(testDir, ".rulesync")],
+          outputRoot: testDir,
+        }),
+      ).resolves.toBeNull();
+    });
+
     it("should lowercase the skill name and replace characters VS Code rejects", () => {
       const rulesyncCommand = new RulesyncCommand({
         outputRoot: testDir,
@@ -400,6 +484,171 @@ Body content`;
       await expect(
         CopilotCommand.getWriteBlockReason({ rulesyncCommand, inputRoots: [inputRoot] }),
       ).resolves.toContain("takes precedence");
+    });
+
+    it("should block a global command when a same-named skill targets copilotcli (shared ~/.copilot/skills)", async () => {
+      const inputRoot = join(testDir, ".rulesync");
+      await writeFileContent(
+        join(inputRoot, "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: Review skill\ntargets: ['copilotcli']\n---\nBody",
+      );
+      const rulesyncCommand = new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath: "review.md",
+        frontmatter: { targets: ["copilot"], description: "Review" },
+        body: "Review",
+      });
+
+      await expect(
+        CopilotCommand.getWriteBlockReason({
+          rulesyncCommand,
+          global: true,
+          inputRoots: [inputRoot],
+        }),
+      ).resolves.toContain("takes precedence");
+    });
+
+    it("should not block a global command when the same-named skill writes elsewhere", async () => {
+      const inputRoot = join(testDir, ".rulesync");
+      await writeFileContent(
+        join(inputRoot, "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: Review skill\ntargets: ['claudecode']\n---\nBody",
+      );
+      const rulesyncCommand = new RulesyncCommand({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+        relativeFilePath: "review.md",
+        frontmatter: { targets: ["copilot"], description: "Review" },
+        body: "Review",
+      });
+
+      await expect(
+        CopilotCommand.getWriteBlockReason({
+          rulesyncCommand,
+          global: true,
+          inputRoots: [inputRoot],
+        }),
+      ).resolves.toBeNull();
+    });
+
+    describe("global personal skill protection", () => {
+      const makeCommand = () =>
+        new RulesyncCommand({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+          relativeFilePath: "review.md",
+          frontmatter: { targets: ["copilot"], description: "Review" },
+          body: "Review",
+        });
+      const skillDir = () => join(testDir, ".copilot", "skills", "review");
+      const blockReason = () =>
+        CopilotCommand.getWriteBlockReason({
+          rulesyncCommand: makeCommand(),
+          global: true,
+          inputRoots: [join(testDir, ".rulesync")],
+          outputRoot: testDir,
+        });
+
+      it("should allow writing when no personal skill exists", async () => {
+        await expect(blockReason()).resolves.toBeNull();
+      });
+
+      it("should block a hand-written personal skill of the same name", async () => {
+        await writeFileContent(
+          join(skillDir(), "SKILL.md"),
+          "---\nname: review\ndescription: My own review skill\n---\nHand-written.\n",
+        );
+        const reason = await blockReason();
+        expect(reason).toContain(join(".copilot", "skills", "review"));
+        expect(reason).toContain("did not generate from a command");
+      });
+
+      it("should block a personal skill with extra keys or supporting files", async () => {
+        await writeFileContent(
+          join(skillDir(), "SKILL.md"),
+          "---\nname: review\ndescription: d\ndisable-model-invocation: true\nlicense: MIT\n---\nBody\n",
+        );
+        await expect(blockReason()).resolves.toContain("did not generate from a command");
+
+        await writeFileContent(
+          join(skillDir(), "SKILL.md"),
+          "---\nname: review\ndescription: d\ndisable-model-invocation: true\n---\nBody\n",
+        );
+        await writeFileContent(join(skillDir(), "script.sh"), "echo hi\n");
+        await expect(blockReason()).resolves.toContain("did not generate from a command");
+      });
+
+      it("should allow updating a skill rulesync generated from a command earlier", async () => {
+        const previous = CopilotCommand.fromRulesyncCommand({
+          outputRoot: testDir,
+          rulesyncCommand: makeCommand(),
+          global: true,
+        });
+        await writeFileContent(
+          join(testDir, previous.getRelativeDirPath(), "SKILL.md"),
+          previous.getFileContent().replace("Review", "Older body"),
+        );
+        await expect(blockReason()).resolves.toBeNull();
+      });
+
+      it("should ignore dot entries such as .DS_Store next to a prior rulesync output", async () => {
+        const previous = CopilotCommand.fromRulesyncCommand({
+          outputRoot: testDir,
+          rulesyncCommand: makeCommand(),
+          global: true,
+        });
+        await writeFileContent(join(skillDir(), "SKILL.md"), previous.getFileContent());
+        await writeFileContent(join(skillDir(), ".DS_Store"), "");
+        await writeFileContent(join(skillDir(), ".SKILL.md.swp"), "");
+        await expect(blockReason()).resolves.toBeNull();
+      });
+
+      it("should block when SKILL.md is a directory", async () => {
+        await ensureDir(join(skillDir(), "SKILL.md"));
+        await expect(blockReason()).resolves.toContain("did not generate from a command");
+      });
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should block an unreadable personal skill directory instead of throwing",
+        async () => {
+          await writeFileContent(
+            join(skillDir(), "SKILL.md"),
+            "---\nname: review\ndescription: d\ndisable-model-invocation: true\n---\nBody\n",
+          );
+          await chmod(skillDir(), 0o000);
+          try {
+            await expect(blockReason()).resolves.toContain("could not be read");
+          } finally {
+            await chmod(skillDir(), 0o755);
+          }
+        },
+      );
+
+      it("should block a symlinked personal skill directory", async () => {
+        const target = join(testDir, "dotfiles", "review");
+        await writeFileContent(
+          join(target, "SKILL.md"),
+          "---\nname: review\ndescription: d\ndisable-model-invocation: true\n---\nBody\n",
+        );
+        await ensureDir(join(testDir, ".copilot", "skills"));
+        await symlink(target, skillDir(), "dir");
+        await expect(blockReason()).resolves.toContain("symbolic link");
+      });
+
+      it("should not inspect the personal tree in project mode", async () => {
+        await writeFileContent(
+          join(skillDir(), "SKILL.md"),
+          "---\nname: review\ndescription: My own review skill\n---\nHand-written.\n",
+        );
+        await expect(
+          CopilotCommand.getWriteBlockReason({
+            rulesyncCommand: makeCommand(),
+            inputRoots: [join(testDir, ".rulesync")],
+            outputRoot: testDir,
+          }),
+        ).resolves.toBeNull();
+      });
     });
 
     it("should not block a command without a same-named skill", async () => {

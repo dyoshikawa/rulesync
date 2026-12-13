@@ -38,6 +38,7 @@ import {
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { AgentsmdSubagent } from "./agentsmd-subagent.js";
+import { AiderdeskSubagent } from "./aiderdesk-subagent.js";
 import { AmpSubagent } from "./amp-subagent.js";
 import { AntigravityCliSubagent } from "./antigravity-cli-subagent.js";
 import { AntigravityIdeSubagent } from "./antigravity-ide-subagent.js";
@@ -62,6 +63,7 @@ import { DeepcodeSubagent } from "./deepcode-subagent.js";
 import { DevinPluginSubagent } from "./devin-plugin-subagent.js";
 import { DevinSubagent } from "./devin-subagent.js";
 import { FactorydroidSubagent } from "./factorydroid-subagent.js";
+import { FxSubagent } from "./fx-subagent.js";
 import { GajaecodeSubagent } from "./gajaecode-subagent.js";
 import { GitlabduoSubagent, GITLABDUO_MAX_SUBAGENTS } from "./gitlabduo-subagent.js";
 import { GooseSubagent } from "./goose-subagent.js";
@@ -144,6 +146,16 @@ type ToolSubagentFactory = {
       global: boolean;
       logger?: Logger;
     }): Promise<ToolSubagent[]>;
+    /**
+     * Optional generation-time check for files already beside the generated
+     * ones that the tool would read as conflicting agents (e.g. a hand-written
+     * Codewhale Markdown profile sharing an id with a generated TOML profile).
+     * It only warns; every generated file is still written.
+     */
+    warnAboutConflictingFiles?(params: {
+      toolSubagents: readonly ToolSubagent[];
+      logger?: Logger;
+    }): Promise<void>;
     /**
      * Optional content-aware ownership filter for tools whose subagent files
      * share a directory with another feature's output (e.g. Reasonix subagent
@@ -313,6 +325,26 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsSimulated: true,
         supportsGlobal: false,
         filePattern: "*.md",
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      // AiderDesk delegates to agent profiles with `subagent.enabled: true`,
+      // one `.aider-desk/agents/<name>/config.json` each. Project only: the
+      // global `~/.aider-desk/agents/` holds AiderDesk's built-in profiles,
+      // which an orphan sweep would delete.
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/agent-mode/subagents.md
+      class: AiderdeskSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: false,
+        filePattern: "*/config.json",
+        // Profiles that are not enabled as subagents are the user's own: left
+        // out of import and of the orphan sweep.
+        skipInvalidFiles: true,
       },
     },
   ],
@@ -500,14 +532,17 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     "codewhale",
     {
       // Codewhale reads TOML agent profiles from .codewhale/agents/ (project)
-      // and ~/.codewhale/agents/ (user).
-      // https://github.com/Hmbown/Codewhale/blob/main/docs/SUBAGENTS.md
+      // and ~/.codewhale/agents/ (user), and since v0.10.5 Markdown profiles
+      // with YAML frontmatter beside them. Rulesync writes TOML; import reads
+      // both, and orphan deletion stays on the TOML files rulesync writes.
+      // https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/docs/SUBAGENTS.md
       class: CodewhaleSubagent,
       meta: {
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
         filePattern: "*.toml",
+        importFilePatterns: ["*.toml", "*.md"],
       },
     },
   ],
@@ -676,6 +711,24 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsSimulated: false,
         supportsGlobal: true,
         filePattern: "*.md",
+      },
+    },
+  ],
+  [
+    "fx",
+    {
+      // One agent profile per subagent: `.fx/agents/<name>/profile.json` plus
+      // `prompt.md` (project) and the same under `~/.fx/agents/` (user).
+      // Import reads `profile.json` and its sibling `prompt.md`; the orphan
+      // sweep covers both files.
+      // https://fx.sh/docs/configure-fx/agent-profiles.md
+      class: FxSubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: true,
+        filePattern: ["*/profile.json", "*/prompt.md"],
+        importFilePatterns: ["*/profile.json"],
       },
     },
   ],
@@ -1432,6 +1485,10 @@ export class SubagentsProcessor extends FeatureProcessor {
       this.warnAboutDuplicateNames(toolSubagents);
     }
     this.warnAboutDuplicateGeneratedAgentIds(toolSubagents);
+    await factory.class.warnAboutConflictingFiles?.({
+      toolSubagents,
+      logger: this.logger,
+    });
     this.warnAboutMaxSubagents({
       count: toolSubagents.length,
       maxSubagents: factory.meta.maxSubagents,

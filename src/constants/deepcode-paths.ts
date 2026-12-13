@@ -21,6 +21,16 @@ export const DEEPCODE_DIR = ".deepcode";
  */
 export const DEEPCODE_CONFIG_FILE_NAME = "deepcode_config.json";
 
+/**
+ * Hooks: DeepCode reads `~/.deepcode/hooks.json` (user, always run),
+ * `<project>/.deepcode/hooks.json` and `<project>/.claude/settings.json`
+ * (project, run once approved), each with a Claude-Code-shaped top-level
+ * `hooks` key. Rulesync writes only the user file (see `DeepcodeHooks`).
+ *
+ * @see https://github.com/HKUDS/DeepCode/blob/main/core/harness/hooks/discovery.py
+ */
+export const DEEPCODE_HOOKS_FILE_NAME = "hooks.json";
+
 /** Top-level key of the MCP server map in `deepcode_config.json`. */
 export const DEEPCODE_MCP_SERVERS_KEY = "mcpServers";
 

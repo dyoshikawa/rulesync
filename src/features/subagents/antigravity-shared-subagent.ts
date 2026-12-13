@@ -17,7 +17,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
-import type { Logger } from "../../utils/logger.js";
+import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
@@ -382,6 +382,9 @@ export class AntigravitySharedSubagent extends ToolSubagent {
    * a key only it sets (typically `tools`, named after GitLab Duo's Developer
    * Flow tools) reaches the file every other writer of that path produces too.
    * Say so on those writers, where the value may not name tools they know.
+   *
+   * Which block wins a key does not depend on the writer, so the message names
+   * no writer and is emitted once per run, not once per enabled writer.
    */
   private static warnAboutKeysFromGitlabduoSection({
     rulesyncSubagent,
@@ -404,13 +407,18 @@ export class AntigravitySharedSubagent extends ToolSubagent {
     if (keysFromGitlabduo.length === 0) {
       return;
     }
-    logger?.warn(
-      `${this.getToolTarget()} subagent ${rulesyncSubagent.getRelativeFilePath()}: ` +
+    const single = keysFromGitlabduo.length === 1;
+    const otherReaders = AGENTS_DIR_SHARED_SUBAGENT_SECTION_KEYS.filter(
+      (sectionKey) => sectionKey !== "gitlabduo",
+    );
+    warnOnceWithFallback(
+      logger,
+      `Subagent ${rulesyncSubagent.getRelativeFilePath()}: ` +
         `${keysFromGitlabduo.map((key) => `'${key}'`).join(", ")} in the shared .agents/agents/ ` +
-        `file ${keysFromGitlabduo.length === 1 ? "comes" : "come"} from the gitlabduo block, ` +
-        `so ${this.getToolTarget()} reads GitLab Duo's value too (setting ` +
-        `${keysFromGitlabduo.length === 1 ? "it" : "them"} in the ${this.getToolTarget()} block ` +
-        "replaces the value for every reader of that file).",
+        `file ${single ? "comes" : "come"} from the gitlabduo block, so ` +
+        `${otherReaders.join(", ")} read GitLab Duo's value too (setting ` +
+        `${single ? "it" : "them"} in one of their blocks replaces the value for every ` +
+        "reader of that file).",
     );
   }
 

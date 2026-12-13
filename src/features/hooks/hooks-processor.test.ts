@@ -31,8 +31,11 @@ import {
   CRUSH_HOOK_EVENTS,
   CURSOR_HOOK_EVENTS,
   DEEPAGENTS_HOOK_EVENTS,
+  DEEPCODE_HOOK_EVENTS,
   DEVIN_HOOK_EVENTS,
   FACTORYDROID_HOOK_EVENTS,
+  FX_HOOK_EVENTS,
+  FX_MATCHER_HOOK_EVENTS,
   GITLABDUO_HOOK_EVENTS,
   GOOSE_HOOK_EVENTS,
   GROKBUILD_HOOK_EVENTS,
@@ -627,6 +630,31 @@ describe("HooksProcessor", () => {
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("http-type"));
     });
 
+    it("should not warn about shared hooks a native-named codewhale.hooks key replaces", async () => {
+      const config = {
+        version: 1,
+        hooks: { stop: [{ type: "prompt", prompt: "summarize" }] },
+        codewhale: { hooks: { turn_end: [{ command: "echo native" }] } },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "codewhale",
+      });
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+      expect(toolFiles[0]?.getFileContent()).toContain('event = "turn_end"');
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("prompt-type"));
+    });
+
     it("should skip the Bob Shell 2.1.0 events from the shared block and point to the bob override (issue #3074)", async () => {
       const config = {
         version: 1,
@@ -1217,6 +1245,7 @@ describe("HooksProcessor", () => {
         "codebuddy",
         "codewhale",
         "codexcli",
+        "codexcli-plugin",
         "openbitfun",
         "openhands",
         "commandcode",
@@ -1230,6 +1259,7 @@ describe("HooksProcessor", () => {
         "pi",
         "omp",
         "factorydroid",
+        "fx",
         "cline",
         "goose",
         "kimi-code-plugin",
@@ -1288,12 +1318,14 @@ describe("HooksProcessor", () => {
         "omp",
         "gajaecode",
         "factorydroid",
+        "fx",
         "cline",
         "goose",
         "hermesagent",
         "jcode",
         "kimi-code",
         "deepagents",
+        "deepcode",
         "kiro-cli",
         "kiro-ide",
         "lettacode",
@@ -1345,6 +1377,7 @@ describe("HooksProcessor", () => {
         "codebuddy",
         "codewhale",
         "codexcli",
+        "codexcli-plugin",
         "openbitfun",
         "openhands",
         "commandcode",
@@ -1352,6 +1385,7 @@ describe("HooksProcessor", () => {
         "copilotcli",
         "copilotcli-plugin",
         "factorydroid",
+        "fx",
         "goose",
         "kimi-code-plugin",
         "deepagents",
@@ -1401,11 +1435,13 @@ describe("HooksProcessor", () => {
         "copilot",
         "copilotcli",
         "factorydroid",
+        "fx",
         "goose",
         "hermesagent",
         "jcode",
         "kimi-code",
         "deepagents",
+        "deepcode",
         "kiro-cli",
         "kiro-ide",
         "lettacode",
@@ -1816,12 +1852,22 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: CODEWHALE_MATCHER_HOOK_EVENTS,
+        normalizeOverrideHooks: expect.any(Function),
       },
     ],
     [
       "codexcli",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
+        supportedEvents: CODEXCLI_HOOK_EVENTS,
+        supportedHookTypes: ["command", "mcp_tool"],
+        supportsMatcher: true,
+      },
+    ],
+    [
+      "codexcli-plugin",
+      {
+        meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
         supportedEvents: CODEXCLI_HOOK_EVENTS,
         supportedHookTypes: ["command", "mcp_tool"],
         supportsMatcher: true,
@@ -1968,6 +2014,16 @@ describe("toolHooksFactories capability table", () => {
       },
     ],
     [
+      "fx",
+      {
+        meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
+        supportedEvents: FX_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+        matcherEvents: FX_MATCHER_HOOK_EVENTS,
+      },
+    ],
+    [
       "cline",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: false },
@@ -2032,6 +2088,25 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         dropsUnknownOverrideEvents: true,
+      },
+    ],
+    [
+      "deepcode",
+      {
+        meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
+        supportedEvents: DEEPCODE_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+        matcherEvents: [
+          "preToolUse",
+          "postToolUse",
+          "permissionRequest",
+          "sessionStart",
+          "sessionEnd",
+          "preCompact",
+          "postCompact",
+          "subagentStart",
+        ],
       },
     ],
     [
@@ -2326,6 +2401,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: QWENCODE_HOOK_EVENTS,
         supportedHookTypes: ["command", "prompt", "http", "function"],
         supportsMatcher: true,
+        supportsPerHookIf: true,
       },
     ],
     [

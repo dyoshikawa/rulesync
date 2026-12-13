@@ -18,8 +18,11 @@ import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
+import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCodexcliPluginManifests } from "../features/shared/codexcli-plugin-manifest.js";
+import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
 import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import {
   activateHermesProjectPlugins,
@@ -59,8 +62,9 @@ import {
 } from "../utils/plugin-root.js";
 import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
 import type { FeatureGenerateResult } from "../utils/result.js";
+import { getRulesyncSourceCandidates } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
-import { resetRunWarningState } from "../utils/warned-once.js";
+import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
 import { withWriteLandingCache } from "../utils/write-landing-cache.js";
 import { warnCopilotcliMcpShadowing } from "./copilotcli-mcp-shadowing.js";
 import { createFoldRootOverwriteWatch } from "./fold-root-overwrite-watch.js";
@@ -218,6 +222,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
     paths: allPaths,
     hasDiff,
     sourceLoadFailed: processor.hasRulesyncSourceLoadFailure(),
+    generatedFilePaths: toolFiles.map((f) => f.getFilePath()),
   };
 }
 
@@ -731,6 +736,21 @@ export function resolveExecutionOrder(steps: GenerationStep[]): GenerationStep[]
   return ordered;
 }
 
+/** Whether any input root holds a permissions source the permissions step can load. */
+async function hasRulesyncPermissionsSource(config: Config): Promise<boolean> {
+  const relativePaths = getRulesyncSourceCandidates({
+    paths: RulesyncPermissions.getSettablePaths(),
+  }).map((candidate) => candidate.relativeFilePath);
+  for (const root of config.getInputRoots()) {
+    for (const relativePath of relativePaths) {
+      if (await fileExists(join(root, relativePath))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 type GenerationStepMeta = Readonly<Omit<GenerationStep, "run">>;
 
 const SHARED_WRITE_STEPS = deriveSharedWriteSteps();
@@ -863,6 +883,64 @@ async function warnSkillSubagentNameCollisions(params: {
   }
 }
 
+/**
+ * Create the root manifests the Agent Plugins packaging targets need in each
+ * of their output roots (project mode only), after the features were written.
+ */
+async function ensurePackagingPluginManifests({
+  config,
+  logger,
+  resultsById,
+}: {
+  config: Config;
+  logger: Logger;
+  resultsById: ReadonlyMap<GenerationStepId, FeatureGenerateResult>;
+}): Promise<FeatureGenerateResult> {
+  const antigravityPluginManifestResult = await ensureAntigravityPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("antigravity-plugin")
+        ? config.getOutputRoots("antigravity-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const copilotcliPluginManifestResult = await ensureCopilotcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("copilotcli-plugin")
+        ? config.getOutputRoots("copilotcli-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const commandcodePluginManifestResult = await ensureCommandcodePluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("commandcode-plugin")
+        ? config.getOutputRoots("commandcode-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const codexcliPluginManifestResult = await ensureCodexcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("codexcli-plugin")
+        ? config.getOutputRoots("codexcli-plugin")
+        : [],
+    // Only when this run generates hooks for the target; otherwise the
+    // manifest step falls back to the hooks file already on disk.
+    generatedHooksFilePaths: config.getFeatures("codexcli-plugin").includes("hooks")
+      ? (resultsById.get("hooks")?.generatedFilePaths ?? [])
+      : undefined,
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  return mergePluginManifestResults([
+    antigravityPluginManifestResult,
+    copilotcliPluginManifestResult,
+    commandcodePluginManifestResult,
+    codexcliPluginManifestResult,
+  ]);
+}
+
 async function collectHermesProjectPluginNames({
   config,
   resultsById,
@@ -991,6 +1069,18 @@ async function generateInWriteLandingScope(params: {
   // the MCP server keep one process alive across many runs, and a warning that
   // still applies has to be said again.
   resetRunWarningState();
+  // A feature without a source runs nothing, so it is left out of what an
+  // adapter sharing a file with it sees as taking part (Takt ignore keeps the
+  // `Read(...)` entries a running permissions step will reconcile).
+  const permissionsSourceExists = await hasRulesyncPermissionsSource(config);
+  for (const toolTarget of config.getTargets()) {
+    recordRunFeatures(
+      toolTarget,
+      config
+        .getFeatures(toolTarget)
+        .filter((feature) => feature !== "permissions" || permissionsSourceExists),
+    );
+  }
 
   for (const toolTarget of config.getTargets()) {
     // In global mode the output root is the home directory, so the plugin root
@@ -1093,26 +1183,11 @@ async function generateInWriteLandingScope(params: {
 
   // Written after the sweep, which never claims the manifest, so `--delete`
   // cannot remove one this run just created.
-  const antigravityPluginManifestResult = await ensureAntigravityPluginManifests({
-    outputRoots:
-      !config.getGlobal() && config.getTargets().includes("antigravity-plugin")
-        ? config.getOutputRoots("antigravity-plugin")
-        : [],
-    dryRun: config.isPreviewMode(),
+  const pluginManifestResult = await ensurePackagingPluginManifests({
+    config,
     logger,
+    resultsById,
   });
-  const copilotcliPluginManifestResult = await ensureCopilotcliPluginManifests({
-    outputRoots:
-      !config.getGlobal() && config.getTargets().includes("copilotcli-plugin")
-        ? config.getOutputRoots("copilotcli-plugin")
-        : [],
-    dryRun: config.isPreviewMode(),
-    logger,
-  });
-  const pluginManifestResult = mergePluginManifestResults([
-    antigravityPluginManifestResult,
-    copilotcliPluginManifestResult,
-  ]);
 
   if (!skillsResult) {
     throw new Error("Skills generation step did not run.");
@@ -1465,6 +1540,7 @@ async function generateRulesCore(params: {
     : new Map<string, ToolTarget>();
 
   const skippedRootFileCheck = createSkippedRootFileCheck({ rootFileOwner });
+  const generateWarningScans = new Map<unknown, Map<string, Promise<string[]>>>();
 
   for (const toolTarget of toolTargets) {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -1481,6 +1557,7 @@ async function generateRulesCore(params: {
       });
 
       const rulesyncFiles = await processor.loadRulesyncFiles();
+      await processor.warnForGenerate(generateWarningScans);
 
       const skipFilePaths = new Set<string>();
       if (isCheck) {
@@ -1598,16 +1675,14 @@ async function generateIgnoreCore(params: {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
       try {
         const processor = new IgnoreProcessor({
-          // Pass `outputRoot` verbatim. The legacy
+          // Pass `outputRoot` as the other processors receive it. The legacy
           // `outputRoot === process.cwd() ? "." : outputRoot` heuristic was a
           // leftover from before `outputRoots` was always resolved to absolute
           // paths in `ConfigResolver`; with that change it is now consistent
           // to pass the same `outputRoot` value the other processors receive.
-          // No `resolveToolOutputRoot` either: the tools with a home override
-          // (hermesagent, kimi-code, deepagents, omp — see `TOOL_HOME_ENV_VARS`)
-          // are not global ignore targets, so there is nothing to redirect.
-          // Route through it if that ever changes.
-          outputRoot,
+          // `resolveToolOutputRoot` redirects a global ignore target with a home
+          // override — today only `kiro-cli` through `KIRO_HOME`.
+          outputRoot: resolveToolOutputRoot({ outputRoot, toolTarget, global }),
           inputRoots: config.getInputRoots(),
           toolTarget,
           global,
@@ -1680,6 +1755,7 @@ async function generateFileFeatureCore(params: {
 
   let totalCount = 0;
   const allPaths: string[] = [];
+  const generatedFilePaths: string[] = [];
   let hasDiff = false;
   let sourceLoadFailed = false;
 
@@ -1716,12 +1792,13 @@ async function generateFileFeatureCore(params: {
 
       totalCount += result.count;
       allPaths.push(...result.paths);
+      generatedFilePaths.push(...(result.generatedFilePaths ?? []));
       if (result.hasDiff) hasDiff = true;
       if (result.sourceLoadFailed) sourceLoadFailed = true;
     }
   }
 
-  return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed };
+  return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed, generatedFilePaths };
 }
 
 type FeatureCoreParams = {

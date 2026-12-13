@@ -272,9 +272,12 @@ export abstract class ToolSkill extends AiDir {
    * directory that carries this skill's directory name, body and other files
    * with the given frontmatter.
    */
-  protected toRulesyncSkillWith(frontmatter: RulesyncSkillFrontmatterInput): RulesyncSkill {
+  protected toRulesyncSkillWith(
+    frontmatter: RulesyncSkillFrontmatterInput,
+    { outputRoot = this.outputRoot }: { outputRoot?: string } = {},
+  ): RulesyncSkill {
     return new RulesyncSkill({
-      outputRoot: this.outputRoot,
+      outputRoot,
       relativeDirPath: RULESYNC_SKILLS_RELATIVE_DIR_PATH,
       dirName: this.getDirName(),
       frontmatter,

@@ -44,11 +44,13 @@ type Rules = Record<string, PermissionAction>;
  * Canonical categories and the DeepCode tool each one names in
  * `security.permissions`. DeepCode matches a rule's pattern against the
  * command line (`bash`), the path argument (`read`, `write`, `edit`, `grep`,
- * `glob`) or, for a tool with no path argument, `key=value` pairs of the call
- * (`web_fetch` is matched against `url=<URL>`). The all-tools `*` category is
- * DeepCode's `*` tool-name wildcard.
+ * `glob`, `notebook_edit`) or, for a tool with no path argument, `key=value`
+ * pairs of the call (`web_fetch` is matched against `url=<URL>`, `web_search`
+ * against its query arguments). The all-tools `*` category is DeepCode's `*`
+ * tool-name wildcard.
  *
  * @see https://github.com/HKUDS/DeepCode/blob/main/docs/guide/configuration.md#permission-rules
+ * @see https://github.com/HKUDS/DeepCode/blob/main/core/harness/tools/__init__.py
  */
 const CATEGORY_TO_DEEPCODE_TOOL: Readonly<Record<string, string>> = {
   [ALL_TOOLS_PERMISSION_CATEGORY]: ALL_TOOLS_PERMISSION_CATEGORY,
@@ -59,15 +61,14 @@ const CATEGORY_TO_DEEPCODE_TOOL: Readonly<Record<string, string>> = {
   grep: "grep",
   glob: "glob",
   webfetch: "web_fetch",
+  websearch: "web_search",
+  notebookedit: "notebook_edit",
   agent: "spawn_agent",
 };
 
 const DEEPCODE_TOOL_TO_CATEGORY: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(CATEGORY_TO_DEEPCODE_TOOL).map(([category, tool]) => [tool, category]),
 );
-
-/** Canonical categories DeepCode has no tool for. */
-const UNSUPPORTED_CATEGORIES: ReadonlySet<string> = new Set(["websearch", "notebookedit"]);
 
 /**
  * How specific DeepCode considers a pattern: `*` is the least specific, any
@@ -181,6 +182,15 @@ function mergeStricter({ target, rules }: { target: Rules; rules: Rules }): void
   }
 }
 
+/** Whether two rule maps hold the same patterns with the same actions. */
+function rulesEqual(a: Rules, b: Rules): boolean {
+  const aKeys = Object.keys(a);
+  return (
+    aKeys.length === Object.keys(b).length &&
+    aKeys.every((pattern) => Object.hasOwn(b, pattern) && a[pattern] === b[pattern])
+  );
+}
+
 /** Whether a DeepCode tool key is a tool-name wildcard rather than one tool's name. */
 function isToolWildcard(toolKey: string): boolean {
   return /[*?[]/.test(toolKey);
@@ -228,14 +238,15 @@ function orderToolKeys(keys: string[]): string[] {
  * - Within each key, rules are resolved by {@link resolveKeyRules} and ordered
  *   by {@link orderForDeepcode}.
  * - Every key is written as a pattern map, never DeepCode's plain-string
- *   form: DeepCode deep-merges the project file over the user file, and a
- *   string would replace the user's whole map for that tool.
- * - A `write` / `edit` catch-all `ask` or `deny` also covers `apply_patch`,
- *   which edits files without a path argument rules could match.
+ *   form: DeepCode 2.4.0 and earlier deep-merge the project file over the
+ *   user file, and a string would replace the user's whole map for that tool.
+ *   (Later releases add a project's rules to the user's and let the stricter
+ *   decide, where the map form is just as valid.)
+ * - A `write` / `edit` `ask` or `deny` also covers DeepCode's other file
+ *   tools (see {@link coverFileEditTools}).
  *
- * Categories DeepCode has no tool for (`websearch`, `notebookedit`) are
- * skipped with a warning; any other category name is written as a DeepCode
- * tool name as it stands (`apply_patch`, `mcp__github__*`, ...).
+ * Category names without a mapping are written as a DeepCode tool name as
+ * they stand (`apply_patch`, `mcp__github__*`, ...).
  */
 export function convertToDeepcodePermissions({
   permission,
@@ -244,8 +255,8 @@ export function convertToDeepcodePermissions({
   permission: Record<string, Rules>;
   logger?: Logger;
 }): Record<string, Rules> {
-  const byTool = groupByDeepcodeTool({ permission, logger });
-  coverApplyPatch({ byTool, logger });
+  const byTool = groupByDeepcodeTool({ permission });
+  coverFileEditTools({ byTool, logger });
 
   const raised: string[] = [];
   const withheld: string[] = [];
@@ -287,37 +298,50 @@ export function convertToDeepcodePermissions({
 /** DeepCode's patch tool, which writes files without a path argument. */
 const APPLY_PATCH_TOOL = "apply_patch";
 
+/** DeepCode's notebook tool, matched against its `notebook_path` argument. */
+const NOTEBOOK_EDIT_TOOL = "notebook_edit";
+
 /**
- * Carry a `write` / `edit` catch-all `ask` or `deny` over to `apply_patch`,
- * which DeepCode matches against the whole call rather than a path, so only a
- * catch-all reaches it. Path-specific `write` / `edit` restrictions cannot be
- * carried over, which is warned about.
+ * Carry `write` / `edit` restrictions over to DeepCode's other file tools,
+ * which DeepCode lists with them (`write`, `edit`, `apply_patch`,
+ * `notebook_edit`) and which a canonical file restriction is meant to cover:
+ *
+ * - `notebook_edit` is matched by path like `write` / `edit`, so every
+ *   `ask` / `deny` of theirs is merged into it (the stricter action on a
+ *   shared pattern).
+ * - `apply_patch` is matched against the whole call rather than a path in
+ *   DeepCode 2.4.0, so only a catch-all reaches it. Path-specific `write` /
+ *   `edit` restrictions are not carried over, which is warned about.
+ *
+ * @see https://github.com/HKUDS/DeepCode/blob/main/docs/guide/security.md
  */
-function coverApplyPatch({
+function coverFileEditTools({
   byTool,
   logger,
 }: {
   byTool: Map<string, Rules>;
   logger?: Logger;
 }): void {
-  const fileTools = ["write", "edit"].map((tool) => byTool.get(tool) ?? {});
-  const catchAllRestrictions = fileTools
-    .map((rules) =>
-      Object.hasOwn(rules, CATCH_ALL_PATTERN) ? rules[CATCH_ALL_PATTERN] : undefined,
-    )
-    .filter((action): action is PermissionAction => action !== undefined && action !== "allow");
-  if (catchAllRestrictions.length > 0) {
-    const target = byTool.get(APPLY_PATCH_TOOL) ?? {};
-    for (const action of catchAllRestrictions) {
-      mergeStricter({ target, rules: { [CATCH_ALL_PATTERN]: action } });
-    }
-    byTool.set(APPLY_PATCH_TOOL, target);
-  }
-  const pathRestrictions = fileTools.flatMap((rules) =>
-    Object.entries(rules).filter(
-      ([pattern, action]) => pattern !== CATCH_ALL_PATTERN && action !== "allow",
-    ),
+  const restrictions = ["write", "edit"].flatMap((tool) =>
+    Object.entries(byTool.get(tool) ?? {}).filter(([, action]) => action !== "allow"),
   );
+  if (restrictions.length === 0) return;
+
+  const notebookRules = byTool.get(NOTEBOOK_EDIT_TOOL) ?? {};
+  for (const [pattern, action] of restrictions) {
+    mergeStricter({ target: notebookRules, rules: { [pattern]: action } });
+  }
+  byTool.set(NOTEBOOK_EDIT_TOOL, notebookRules);
+
+  const catchAllRestrictions = restrictions.filter(([pattern]) => pattern === CATCH_ALL_PATTERN);
+  if (catchAllRestrictions.length > 0) {
+    const patchRules = byTool.get(APPLY_PATCH_TOOL) ?? {};
+    for (const [pattern, action] of catchAllRestrictions) {
+      mergeStricter({ target: patchRules, rules: { [pattern]: action } });
+    }
+    byTool.set(APPLY_PATCH_TOOL, patchRules);
+  }
+  const pathRestrictions = restrictions.filter(([pattern]) => pattern !== CATCH_ALL_PATTERN);
   if (pathRestrictions.length > 0) {
     warnWithFallback(
       logger,
@@ -326,35 +350,19 @@ function coverApplyPatch({
   }
 }
 
-/**
- * Group the canonical categories by the DeepCode tool key they map to,
- * skipping (with a warning) the categories DeepCode has no tool for.
- */
+/** Group the canonical categories by the DeepCode tool key they map to. */
 function groupByDeepcodeTool({
   permission,
-  logger,
 }: {
   permission: Record<string, Rules>;
-  logger?: Logger;
 }): Map<string, Rules> {
   const byTool = new Map<string, Rules>();
-  const skipped: string[] = [];
   for (const [category, rules] of Object.entries(permission)) {
     if (isPrototypePollutionKey(category) || !isRecord(rules)) continue;
-    if (UNSUPPORTED_CATEGORIES.has(category)) {
-      if (Object.keys(rules).length > 0) skipped.push(category);
-      continue;
-    }
     const toolKey = CATEGORY_TO_DEEPCODE_TOOL[category] ?? category;
     const target = byTool.get(toolKey) ?? {};
     mergeStricter({ target, rules });
     byTool.set(toolKey, target);
-  }
-  if (skipped.length > 0) {
-    warnWithFallback(
-      logger,
-      `${TOOL_LABEL} has no tool for the permission categories ${skipped.map((c) => quoteValueForWarning(c)).join(", ")}, so their rules were not written.`,
-    );
   }
   return byTool;
 }
@@ -471,14 +479,45 @@ function foldLaterRestriction({
 }
 
 /**
+ * Whether generate writes wildcard key `laterKey` after wildcard key
+ * `earlierKey` (see {@link orderToolKeys}: strictly more specific wildcards
+ * come later), so the regenerated file keeps letting `laterKey` override
+ * `earlierKey` without folding. Folding would be stricter than necessary
+ * there: a later `web*` deny folded into an earlier `w*` would deny `write`
+ * too, which DeepCode never does.
+ *
+ * Only a DeepCode-only `earlierKey` qualifies: one with a canonical category
+ * (the all-tools `*`) lands in the shared block every other target reads,
+ * while `laterKey` stays in the DeepCode-only block, so skipping the fold
+ * there would hand those targets the earlier key's looser rules alone.
+ */
+function writesAfterOnRegenerate({
+  laterKey,
+  earlierKey,
+}: {
+  laterKey: string;
+  earlierKey: string;
+}): boolean {
+  return (
+    isToolWildcard(laterKey) &&
+    isToolWildcard(earlierKey) &&
+    DEEPCODE_TOOL_TO_CATEGORY[earlierKey] === undefined &&
+    deepcodePatternSpecificity(laterKey) > deepcodePatternSpecificity(earlierKey)
+  );
+}
+
+/**
  * Read DeepCode's `security.permissions` back into canonical form without
  * loosening it. A plain string is a catch-all rule, and each key's patterns
  * are listed in the order DeepCode evaluates them, so a reader that applies
  * the last matching canonical rule decides as DeepCode does within a key.
  * Across keys DeepCode lets a later key override an earlier one, so each
  * later wildcard key's `ask` / `deny` rules are folded into the earlier keys
- * it covers (see {@link foldLaterRestriction}); a later key's `allow` over an
- * earlier restriction is not carried over, which only tightens.
+ * it covers (see {@link foldLaterRestriction}), except a more specific
+ * wildcard into a broader DeepCode-only one (see
+ * {@link writesAfterOnRegenerate}); a later
+ * key's `allow` over an earlier restriction is not carried over, which only
+ * tightens.
  *
  * Tool names with a canonical category land in the shared `permission`
  * block; any other tool name (`apply_patch`, `multi_edit`, MCP tools,
@@ -500,16 +539,27 @@ export function convertFromDeepcodePermissions({
     const rules = parseDeepcodeSpec({ toolKey, spec, invalid });
     if (rules !== undefined) parsed.push([toolKey, rules]);
   }
+  const widened: string[] = [];
   for (let index = parsed.length - 1; index >= 0; index -= 1) {
     const entry = parsed[index];
     if (!entry) continue;
     const [toolKey] = entry;
     let rules = entry[1];
+    // A shared wildcard key (the all-tools `*`) is what every target reads,
+    // so a restriction folded into it applies to every tool, not only the
+    // ones the later key's name matches.
+    const sharedWildcard =
+      isToolWildcard(toolKey) && DEEPCODE_TOOL_TO_CATEGORY[toolKey] !== undefined;
     for (const [laterKey, laterRules] of parsed.slice(index + 1)) {
       if (!toolKeyCovers({ broad: laterKey, narrow: toolKey })) continue;
+      if (writesAfterOnRegenerate({ laterKey, earlierKey: toolKey })) continue;
+      const before = rules;
       for (const [pattern, action] of Object.entries(laterRules)) {
         if (action === "allow") continue;
         rules = foldLaterRestriction({ rules, pattern, action });
+      }
+      if (sharedWildcard && !rulesEqual(before, rules)) {
+        widened.push(`${quoteValueForWarning(laterKey)} into ${quoteValueForWarning(toolKey)}`);
       }
     }
     // Keep the evaluation order after folding, so a stricter, more specific
@@ -534,6 +584,12 @@ export function convertFromDeepcodePermissions({
     } else {
       toolScoped[toolKey] = rules;
     }
+  }
+  if (widened.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL} permission key(s) ${widened.toReversed().join(", ")}: the later wildcard key's ask/deny rules were folded into the all-tools key, so they now apply to every tool and to every target that reads the shared permission block, not only the tools the wildcard matches. Review the imported "*" rules and move the restriction to the specific tools if that is stricter than intended.`,
+    );
   }
   if (invalid.length > 0) {
     warnWithFallback(

@@ -2,8 +2,10 @@ import { join } from "node:path";
 
 import { KIRO_MCP_FILE_NAME, KIRO_SETTINGS_DIR_PATH } from "../../constants/kiro-paths.js";
 import { isMcpServers, type McpServers } from "../../types/mcp.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import { getKiroRelativeDirPath, getKiroRulesyncOutputRoot } from "../../utils/kiro.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
@@ -149,11 +151,22 @@ export class KiroMcp extends ToolMcp {
     return !this.global;
   }
 
-  static getSettablePaths(): ToolMcpSettablePaths {
+  static getSettablePaths(options: { global?: boolean } = {}): ToolMcpSettablePaths {
     return {
-      relativeDirPath: KIRO_SETTINGS_DIR_PATH,
+      // `KIRO_HOME` relocates the Kiro CLI's global directory (see
+      // `getKiroRelativeDirPath`).
+      relativeDirPath: getKiroRelativeDirPath({
+        toolTarget: this.getToolTarget(),
+        global: options.global,
+        relativeDirPath: KIRO_SETTINGS_DIR_PATH,
+      }),
       relativeFilePath: KIRO_MCP_FILE_NAME,
     };
+  }
+
+  /** The target this class writes for; the `kiro-cli` subclass narrows it. */
+  protected static getToolTarget(): ToolTarget {
+    return "kiro";
   }
 
   static async fromFile({
@@ -161,13 +174,13 @@ export class KiroMcp extends ToolMcp {
     validate = true,
     global = false,
   }: ToolMcpFromFileParams): Promise<KiroMcp> {
-    const paths = this.getSettablePaths();
+    const paths = this.getSettablePaths({ global });
     const fileContent =
       (await readFileContentOrNull(
         join(outputRoot, paths.relativeDirPath, paths.relativeFilePath),
       )) ?? '{"mcpServers":{}}';
 
-    return new KiroMcp({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -188,7 +201,7 @@ export class KiroMcp extends ToolMcp {
     validate = true,
     global = false,
   }: ToolMcpFromRulesyncMcpParams): Promise<KiroMcp> {
-    const paths = this.getSettablePaths();
+    const paths = this.getSettablePaths({ global });
     const mcpServers = toKiroMcpServers(rulesyncMcp.getMcpServers());
 
     let existing: Record<string, unknown> = {};
@@ -200,7 +213,7 @@ export class KiroMcp extends ToolMcp {
       }
     }
 
-    return new KiroMcp({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -217,6 +230,7 @@ export class KiroMcp extends ToolMcp {
       : {};
 
     return this.toRulesyncMcpDefault({
+      outputRoot: getKiroRulesyncOutputRoot({ nativeOutputRoot: this.outputRoot }),
       fileContent: JSON.stringify({ mcpServers: translated }, null, 2),
     });
   }
@@ -227,7 +241,7 @@ export class KiroMcp extends ToolMcp {
     relativeFilePath,
     global = false,
   }: ToolMcpForDeletionParams): KiroMcp {
-    return new KiroMcp({
+    return new this({
       outputRoot,
       relativeDirPath,
       relativeFilePath,

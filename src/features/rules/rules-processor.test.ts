@@ -25,6 +25,7 @@ import { CursorRule } from "./cursor-rule.js";
 import { JunieRule } from "./junie-rule.js";
 import { OpenCodeRule } from "./opencode-rule.js";
 import { PiRule } from "./pi-rule.js";
+import { QoderRule } from "./qoder-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
 import { RulesProcessor } from "./rules-processor.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -2210,6 +2211,38 @@ Start with findings.`,
       expect(paths).toContain(join("packages", "api", "AGENTS.md"));
     }, 10_000);
 
+    it.skipIf(process.platform === "win32").each([
+      { toolTarget: "agentsmd", segments: ["AGENTS.md"] },
+      { toolTarget: "reasonix", segments: ["REASONIX.md"] },
+      { toolTarget: "trae", segments: [".trae", "rules", "scoped.md"] },
+    ] as const)(
+      "should refuse a nested $toolTarget file below a name holding a backslash",
+      async ({ toolTarget, segments }) => {
+        // globby 17 reports `back\\slash` under its own name, but Rulesync reads
+        // a backslash as a separator when it derives the subproject path, so the
+        // file would be imported as the subproject `back/slash` and written back
+        // there by the next generate.
+        const nestedLogger = createMockLogger();
+        await writeFileContent(join(testDir, "packages", "api", ...segments), "# API");
+        await writeFileContent(join(testDir, "back\\slash", ...segments), "# Backslash");
+
+        const processor = new RulesProcessor({
+          logger: nestedLogger,
+          outputRoot: testDir,
+          toolTarget,
+        });
+        const paths = (await processor.loadToolFiles()).map((file) =>
+          join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+        );
+
+        expect(paths).toContain(join("packages", "api", ...segments));
+        expect(paths.some((path) => path.includes("slash"))).toBe(false);
+        expect(nestedLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
+        );
+      },
+    );
+
     it("should still find nested files when .gitignore excludes the generated file name", async () => {
       // `rulesync gitignore` writes `**/AGENTS.md` for its own output, so a
       // file-level ignore test would silently disable the whole scan.
@@ -3118,6 +3151,7 @@ Content that would fail parsing`;
       const globalTargets = RulesProcessor.getToolTargets({ global: true });
 
       expect(globalTargets).toEqual([
+        "aiderdesk",
         "amp",
         "antigravity-cli",
         "antigravity-ide",
@@ -3137,6 +3171,7 @@ Content that would fail parsing`;
         "crush",
         "deepagents",
         "factorydroid",
+        "fx",
         "jcode",
         "goose",
         "gitlabduo",
@@ -3184,7 +3219,7 @@ Content that would fail parsing`;
       const regularTargets = RulesProcessor.getToolTargets();
 
       // All global targets but the global-only ones should be in regular targets
-      const globalOnlyTargets = ["codebuff"];
+      const globalOnlyTargets = ["codebuff", "fx"];
       for (const target of globalTargets) {
         if (globalOnlyTargets.includes(target)) {
           expect(regularTargets).not.toContain(target);
@@ -3217,6 +3252,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("crush");
       expect(globalTargets).toContain("deepagents");
       expect(globalTargets).toContain("factorydroid");
+      expect(globalTargets).toContain("fx");
       expect(globalTargets).toContain("junie");
       expect(globalTargets).toContain("kilo");
       expect(globalTargets).toContain("kimi-code");
@@ -3251,7 +3287,8 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("deepcode");
       expect(globalTargets).toContain("maki");
       expect(globalTargets).toContain("trae");
-      expect(globalTargets.length).toBe(58);
+      expect(globalTargets).toContain("aiderdesk");
+      expect(globalTargets.length).toBe(60);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
@@ -6567,6 +6604,65 @@ targets: ["factorydroid"]
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("factorydroid"));
     });
 
+    it("should scan for legacy subdirectory .qoder/rules files once per output root, only in warnForGenerate", async () => {
+      await writeFileContent(
+        join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
+        "Body\n",
+      );
+      const scan = vi.spyOn(QoderRule, "getGenerateWarnings");
+      const rules = [
+        new RulesyncRule({
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "topic.md",
+          frontmatter: { root: false, targets: ["*"] },
+          body: "Topic",
+        }),
+      ];
+      const isLegacyWarning = ([message]: unknown[]) =>
+        String(message).includes("packages/app/.qoder/rules/app.md");
+
+      // Conversion alone (convert, doctor) neither scans nor warns.
+      await new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "qoder",
+      }).convertRulesyncFilesToToolFiles(rules);
+      expect(scan).not.toHaveBeenCalled();
+      expect(logger.warn.mock.calls.filter(isLegacyWarning)).toHaveLength(0);
+
+      const scans = new Map<unknown, Map<string, Promise<string[]>>>();
+      for (const toolTarget of ["qoder", "qodercn"] as const) {
+        await new RulesProcessor({ logger, outputRoot: testDir, toolTarget }).warnForGenerate(
+          scans,
+        );
+      }
+      expect(scan).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls.filter(isLegacyWarning)).toHaveLength(1);
+
+      // A target without the hook does nothing.
+      await new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      }).warnForGenerate(scans);
+      expect(scan).toHaveBeenCalledTimes(1);
+    });
+
+    it("should not fail generate when the legacy .qoder/rules scan throws", async () => {
+      vi.spyOn(QoderRule, "getGenerateWarnings").mockRejectedValue(
+        Object.assign(new Error("EACCES: permission denied, open 'locked'"), {
+          code: "EACCES",
+        }),
+      );
+      await expect(
+        new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "qoder" }).warnForGenerate(
+          new Map(),
+        ),
+      ).resolves.toBeUndefined();
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining("EACCES"));
+    });
+
     it("should warn about qoder output-style options that leak to other tools or are ignored", async () => {
       const rules = [
         new RulesyncRule({
@@ -6624,6 +6720,7 @@ targets: ["factorydroid"]
         "commandcode",
         "crush",
         "deepagents",
+        "fx",
         "jcode",
         "goose",
         "gitlabduo",
@@ -7760,5 +7857,328 @@ describe("RulesProcessor with preserveUnmanagedContent", () => {
     const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
     await processor.removeOrphanAiFiles(await processor.loadToolFiles({ forDeletion: true }), []);
     expect(await fileExists(join(testDir, "AGENTS.md"))).toBe(false);
+  });
+});
+
+describe("RulesProcessor.dropImportsDuplicatingSourceRules", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.clearAllMocks();
+    vi.restoreAllMocks();
+  });
+
+  const writeRule = (fileName: string, frontmatter: string) =>
+    writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, fileName),
+      `---\n${frontmatter}\n---\nBody of ${fileName}\n`,
+    );
+
+  const loadClaudecodeLoop = async () => {
+    await writeFileContent(join(testDir, ".claude", "loop.md"), "Check CI.\n");
+    return ClaudecodeRule.fromFile({
+      outputRoot: testDir,
+      relativeDirPath: ".claude",
+      relativeFilePath: "loop.md",
+    });
+  };
+
+  const warnings = () => vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+
+  it("drops loop.md with a warning when source loop rules exist under other names", async () => {
+    await writeRule("loop-ci.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const loop = await loadClaudecodeLoop();
+    await writeFileContent(join(testDir, "CLAUDE.md"), "# Root\n");
+    const other = await ClaudecodeRule.fromFile({
+      outputRoot: testDir,
+      relativeDirPath: ".",
+      relativeFilePath: "CLAUDE.md",
+    });
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+    const kept = await processor.dropImportsDuplicatingSourceRules([loop, other]);
+
+    expect(kept).toEqual([other]);
+    const warning = warnings().find((message) => message.includes("Skipping .claude/loop.md"));
+    expect(warning).toContain("on import:");
+    expect(warning).toContain("loop-ci.md");
+  });
+
+  it("keeps loop.md when no other source loop rule exists", async () => {
+    await writeRule("loop.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const loop = await loadClaudecodeLoop();
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+
+    expect(await processor.dropImportsDuplicatingSourceRules([loop])).toEqual([loop]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("counts a LOOP.md source rule as another rule file", async () => {
+    await writeRule("LOOP.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const loop = await loadClaudecodeLoop();
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+
+    expect(await processor.dropImportsDuplicatingSourceRules([loop])).toEqual([]);
+  });
+
+  it("ignores source loop rules the include option leaves out", async () => {
+    await writeRule("overview.md", 'root: true\ntargets: ["claudecode"]');
+    await writeRule("loop-ci.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const loop = await loadClaudecodeLoop();
+
+    const processor = new RulesProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "claudecode",
+      featureOptions: { include: ["overview"] },
+    });
+
+    expect(await processor.dropImportsDuplicatingSourceRules([loop])).toEqual([loop]);
+  });
+
+  it("passes non-rule tool files through", async () => {
+    await writeRule("loop-ci.md", 'targets: ["claudecode"]\nclaudecode:\n  channel: loop');
+    const notARule = { getRelativeFilePath: () => "settings.json" };
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+    const files = [notARule] as unknown as Parameters<
+      typeof processor.dropImportsDuplicatingSourceRules
+    >[0];
+
+    expect(await processor.dropImportsDuplicatingSourceRules(files)).toEqual(files);
+  });
+
+  it("is a no-op for a target without the hook", async () => {
+    const files = [{ getRelativeFilePath: () => "AGENTS.md" }] as unknown as Parameters<
+      RulesProcessor["dropImportsDuplicatingSourceRules"]
+    >[0];
+
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+
+    // The very same array: returned before any source rule is read.
+    expect(await processor.dropImportsDuplicatingSourceRules(files)).toBe(files);
+  });
+});
+
+describe("RulesProcessor and the Codex review section in AGENTS.md", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  const section =
+    "<!-- Generated by Rulesync checks -->\n## Code Review Rules\n\n<!-- rulesync:check:sql -->\n### sql\n\nFlag SQL built by string concatenation.\n<!-- End of Rulesync checks -->\n";
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const rootRule = () =>
+    new RulesyncRule({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath: "overview.md",
+      frontmatter: { root: true, targets: ["*"] },
+      body: "# Generated rules",
+    });
+
+  const generateRules = async ({
+    toolTarget,
+    dryRun = false,
+    preserveUnmanagedContent = false,
+  }: {
+    toolTarget: RulesProcessorToolTarget;
+    dryRun?: boolean;
+    preserveUnmanagedContent?: boolean;
+  }) => {
+    const processor = new RulesProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget,
+      dryRun,
+      preserveUnmanagedContent,
+    });
+    return processor.writeAiFiles(await processor.convertRulesyncFilesToToolFiles([rootRule()]));
+  };
+
+  it.each(["agentsmd", "codexcli", "opencode"] as const)(
+    "keeps the section when %s rewrites the root AGENTS.md, and is then stable",
+    async (toolTarget) => {
+      const agentsMd = join(testDir, "AGENTS.md");
+      await writeFileContent(agentsMd, `# Old rules\n\n${section}`);
+
+      await generateRules({ toolTarget });
+      const written = await readFileContent(agentsMd);
+      expect(written).not.toContain("# Old rules");
+      expect(written).toContain("# Generated rules");
+      expect(written.endsWith(`\n\n${section}`)).toBe(true);
+
+      // A second run, and a --check run, see no drift.
+      expect((await generateRules({ toolTarget })).count).toBe(0);
+      expect((await generateRules({ toolTarget, dryRun: true })).count).toBe(0);
+      expect(await readFileContent(agentsMd)).toBe(written);
+    },
+  );
+
+  it("keeps the section under preserveUnmanagedRuleContent, even before the file has a fence", async () => {
+    const agentsMd = join(testDir, "AGENTS.md");
+    await writeFileContent(agentsMd, `# Old rules\n\n${section}`);
+
+    await generateRules({ toolTarget: "agentsmd", preserveUnmanagedContent: true });
+    const written = await readFileContent(agentsMd);
+    expect(written.startsWith("<!-- Generated by Rulesync -->\n")).toBe(true);
+    expect(written).not.toContain("# Old rules");
+    expect(written.endsWith(`# Generated rules\n<!-- End of Rulesync -->\n\n${section}`)).toBe(
+      true,
+    );
+    expect(
+      (await generateRules({ toolTarget: "agentsmd", preserveUnmanagedContent: true })).count,
+    ).toBe(0);
+  });
+
+  it("does not look for the section outside the project-root AGENTS.md", async () => {
+    const claudeMd = join(testDir, "CLAUDE.md");
+    await writeFileContent(claudeMd, `# Old rules\n\n${section}`);
+    await generateRules({ toolTarget: "claudecode" });
+    expect(await readFileContent(claudeMd)).not.toContain("Code Review Rules");
+  });
+
+  it("leaves the section behind when the --delete sweep removes the root AGENTS.md", async () => {
+    const agentsMd = join(testDir, "AGENTS.md");
+    await writeFileContent(agentsMd, `# Generated rules\n\n${section}`);
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+    const removed = await processor.removeOrphanAiFiles(
+      await processor.loadToolFiles({ forDeletion: true }),
+      [],
+    );
+    expect(removed).toBe(1);
+    expect(await readFileContent(agentsMd)).toBe(section);
+    expect(processor.getRemovedPaths()).toEqual([]);
+  });
+
+  it("still deletes a root AGENTS.md without the section in the --delete sweep", async () => {
+    const agentsMd = join(testDir, "AGENTS.md");
+    await writeFileContent(agentsMd, "# Generated rules\n");
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+    await processor.removeOrphanAiFiles(await processor.loadToolFiles({ forDeletion: true }), []);
+    expect(await fileExists(agentsMd)).toBe(false);
+  });
+
+  it("does not import the section into the root rule", async () => {
+    await writeFileContent(join(testDir, "AGENTS.md"), `# My rules\n\n${section}\n# After\n`);
+    const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "codexcli" });
+    const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles(
+      await processor.loadToolFiles(),
+    );
+    const root = rulesyncFiles.find(
+      (file): file is RulesyncRule =>
+        file instanceof RulesyncRule && file.getFrontmatter().root === true,
+    );
+    expect(root?.getBody()).toBe("# My rules\n\n# After");
+  });
+
+  it("skips writing a root rule that holds a section marker line, with a warning", async () => {
+    const agentsMd = join(testDir, "AGENTS.md");
+    await writeFileContent(agentsMd, `# Old rules\n\n${section}`);
+    const warnings = createMockLogger();
+    const processor = new RulesProcessor({
+      logger: warnings,
+      outputRoot: testDir,
+      toolTarget: "agentsmd",
+    });
+    const quoting = new RulesyncRule({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath: "overview.md",
+      frontmatter: { root: true, targets: ["*"] },
+      body: "# Rules\n\n<!-- Generated by Rulesync checks -->\n\nquoted",
+    });
+    const toolFiles = await processor.convertRulesyncFilesToToolFiles([quoting]);
+    expect(toolFiles.map((file) => file.getRelativePathFromCwd())).not.toContain("AGENTS.md");
+    expect(warnings.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Skipped writing AGENTS.md"),
+    );
+    await processor.writeAiFiles(toolFiles);
+    expect(await readFileContent(agentsMd)).toBe(`# Old rules\n\n${section}`);
+  });
+
+  it("leaves an AGENTS.md with malformed section markers as it is, with a warning", async () => {
+    const agentsMd = join(testDir, "AGENTS.md");
+    const original = `# Hand\n\n<!-- Generated by Rulesync checks -->\n\nPRECIOUS\n\n${section}`;
+    await writeFileContent(agentsMd, original);
+    const warnings = createMockLogger();
+    const processor = new RulesProcessor({
+      logger: warnings,
+      outputRoot: testDir,
+      toolTarget: "agentsmd",
+    });
+    const result = await processor.writeAiFiles(
+      await processor.convertRulesyncFilesToToolFiles([rootRule()]),
+    );
+    expect(result.paths).not.toContain("AGENTS.md");
+    expect(await readFileContent(agentsMd)).toBe(original);
+    expect(warnings.warn).toHaveBeenCalledWith(expect.stringContaining("Left AGENTS.md as it is"));
+
+    const removed = await processor.removeOrphanAiFiles(
+      await processor.loadToolFiles({ forDeletion: true }),
+      [],
+    );
+    expect(removed).toBe(0);
+    expect(await readFileContent(agentsMd)).toBe(original);
+  });
+
+  it("keeps one section when the root rule leaves a code block open", async () => {
+    const agentsMd = join(testDir, "AGENTS.md");
+    await writeFileContent(agentsMd, section);
+    const unclosed = new RulesyncRule({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+      relativeFilePath: "overview.md",
+      frontmatter: { root: true, targets: ["*"] },
+      body: "# Rules\n\n```sh\necho unclosed",
+    });
+    const run = async (dryRun = false) => {
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+        dryRun,
+      });
+      return processor.writeAiFiles(await processor.convertRulesyncFilesToToolFiles([unclosed]));
+    };
+    await run();
+    const written = await readFileContent(agentsMd);
+    expect(written.endsWith(`echo unclosed\n\`\`\`\n\n${section}`)).toBe(true);
+    expect((await run()).count).toBe(0);
+    expect((await run(true)).count).toBe(0);
+  });
+
+  it("leaves no leading blank line when the --delete sweep removes a fenced root rule", async () => {
+    const agentsMd = join(testDir, "AGENTS.md");
+    await writeFileContent(
+      agentsMd,
+      `<!-- Generated by Rulesync -->\n# Generated rules\n<!-- End of Rulesync -->\n\n# My note\n\n${section}`,
+    );
+    const processor = new RulesProcessor({
+      logger,
+      outputRoot: testDir,
+      toolTarget: "agentsmd",
+      preserveUnmanagedContent: true,
+    });
+    await processor.removeOrphanAiFiles(await processor.loadToolFiles({ forDeletion: true }), []);
+    expect(await readFileContent(agentsMd)).toBe(`# My note\n\n${section}`);
   });
 });

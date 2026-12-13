@@ -28,6 +28,22 @@ export const CLAUDECODE_MEMORIES_DIR_NAME = "memories";
  */
 export const CLAUDECODE_AGENT_MEMORY_LOCAL_DIR_NAME = "agent-memory-local";
 
+/**
+ * The default prompt of a bare `/loop`: plain Markdown, `.claude/loop.md`
+ * (project, takes precedence) or `~/.claude/loop.md` (user). The same path
+ * under the project and the home directory. Content beyond
+ * {@link CLAUDECODE_LOOP_MAX_BYTES} bytes is truncated.
+ * @see https://code.claude.com/docs/en/scheduled-tasks#customize-the-default-prompt-with-loop-md
+ */
+export const CLAUDECODE_LOOP_FILE_NAME = "loop.md";
+export const CLAUDECODE_LOOP_MAX_BYTES = 25_000;
+/**
+ * Custom output styles, read from the direct `.md` children of
+ * `.claude/output-styles/` (project) and `~/.claude/output-styles/` (user).
+ * @see https://code.claude.com/docs/en/output-styles
+ */
+export const CLAUDECODE_OUTPUT_STYLES_DIR_PATH = join(CLAUDECODE_DIR, "output-styles");
+
 // Feature directories under `.claude/`.
 export const CLAUDECODE_COMMANDS_DIR_PATH = join(CLAUDECODE_DIR, "commands");
 export const CLAUDECODE_AGENTS_DIR_PATH = join(CLAUDECODE_DIR, "agents");

@@ -76,6 +76,10 @@ const hooksKeyedEventNames: Record<string, { sessionStart: string; stop: string 
   // key of .codebuddy/settings.json in both scopes; dot-relative commands are
   // anchored with $CODEBUDDY_PROJECT_DIR.
   codebuddy: { sessionStart: "SessionStart", stop: "Stop" },
+  // fx reads Claude-style PascalCase events from the `hooks` key of
+  // .fx/hooks.json in both scopes; dot-relative commands are anchored with
+  // `$FX_PROJECT_DIR`, other commands are written verbatim.
+  fx: { sessionStart: "SessionStart", stop: "Stop" },
   // Command Code stores Claude-style PascalCase events under the `hooks` key
   // of .commandcode/settings.json in both scopes; commands are anchored with
   // $COMMANDCODE_PROJECT_DIR only when they start with `./`.
@@ -205,6 +209,7 @@ const hooksGenerateTargets = [
   { target: "pi", outputPath: join(".pi", "extensions", "rulesync-hooks.ts") },
   { target: "omp", outputPath: join(".omp", "extensions", "rulesync-hooks.ts") },
   { target: "codexcli", outputPath: join(".codex", "hooks.json") },
+  { target: "codexcli-plugin", outputPath: join("hooks", "hooks.json") },
   { target: "openbitfun", outputPath: join(".openbitfun", "config", "hooks.json") },
   { target: "openhands", outputPath: join(".openhands", "hooks.json") },
   { target: "qwencode", outputPath: join(".qwen", "settings.json") },
@@ -233,6 +238,7 @@ const hooksGenerateTargets = [
   { target: "cortexcode", outputPath: join(".cortex", "settings.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },
+  { target: "fx", outputPath: join(".fx", "hooks.json") },
   { target: "commandcode", outputPath: join(".commandcode", "settings.json") },
   { target: "continue", outputPath: join(".continue", "settings.json") },
   { target: "lettacode", outputPath: join(".letta", "settings.json") },
@@ -935,6 +941,8 @@ describe("E2E: hooks", () => {
         hooks: {
           preToolUse: [{ matcher: "exec", command: ".rulesync/hooks/pre-run.sh" }],
           stop: [{ command: ".rulesync/hooks/on-stop.sh" }],
+          // Devin-only event (CLI v3000.17.16).
+          sessionTitle: [{ command: ".rulesync/hooks/title.sh" }],
         },
       },
       null,
@@ -952,6 +960,9 @@ describe("E2E: hooks", () => {
     expect(parsed.Stop).toBeDefined();
     expect(JSON.stringify(parsed)).toContain(".rulesync/hooks/pre-run.sh");
     expect(JSON.stringify(parsed)).toContain(".rulesync/hooks/on-stop.sh");
+    expect(parsed.SessionTitle).toEqual([
+      { hooks: [{ type: "command", command: ".rulesync/hooks/title.sh" }] },
+    ]);
   });
 
   it("should generate reasonix hooks (.reasonix/settings.json, flat per-event arrays)", async () => {
@@ -1293,6 +1304,17 @@ describe("E2E: hooks (import)", () => {
       },
     },
     {
+      // fx reads Claude-style PascalCase events from the `hooks` key of
+      // .fx/hooks.json; SessionStart round-trips to the canonical event.
+      target: "fx",
+      sourcePath: join(".fx", "hooks.json"),
+      sourceContent: {
+        hooks: {
+          SessionStart: [{ hooks: [{ type: "command", command: "echo session started" }] }],
+        },
+      },
+    },
+    {
       // Command Code stores hooks under the `hooks` key of
       // .commandcode/settings.json using Claude-style PascalCase event names;
       // SessionStart round-trips to the canonical `sessionStart` event.
@@ -1463,6 +1485,7 @@ const hooksGlobalTargets = [
   },
   { target: "factorydroid", outputPath: join(".factory", "hooks.json") },
   { target: "deepagents", outputPath: join(".deepagents", "hooks.json") },
+  { target: "deepcode", outputPath: join(".deepcode", "hooks.json") },
   { target: "junie", outputPath: join(".junie", "config.json") },
   { target: "cursor", outputPath: join(".cursor", "hooks.json") },
   { target: "copilot", outputPath: join(".copilot", "hooks", "copilot-ide-hooks.json") },
@@ -1475,6 +1498,7 @@ const hooksGlobalTargets = [
   { target: "cortexcode", outputPath: join(".snowflake", "cortex", "hooks.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },
+  { target: "fx", outputPath: join(".fx", "hooks.json") },
   { target: "commandcode", outputPath: join(".commandcode", "settings.json") },
   { target: "continue", outputPath: join(".continue", "settings.json") },
   { target: "lettacode", outputPath: join(".letta", "settings.json") },

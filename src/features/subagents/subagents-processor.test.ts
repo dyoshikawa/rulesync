@@ -2514,6 +2514,7 @@ Second global content`;
         "deepagents",
         "devin",
         "factorydroid",
+        "fx",
         "goose",
         "hermesagent",
         "grokbuild",
@@ -2575,6 +2576,7 @@ Second global content`;
       expect(new Set(subagentsProcessorToolTargets)).toEqual(
         new Set([
           "agentsmd",
+          "aiderdesk",
           "amp",
           "antigravity-cli",
           "antigravity-ide",
@@ -2599,6 +2601,7 @@ Second global content`;
           "devin",
           "devin-plugin",
           "factorydroid",
+          "fx",
           "gajaecode",
           "gitlabduo",
           "goose",

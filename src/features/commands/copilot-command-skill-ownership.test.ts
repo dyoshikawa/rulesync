@@ -53,6 +53,7 @@ describe("copilot-command-skill-ownership", () => {
       await writeCommand("Review_PR.md", ["copilot"]);
       await expect(
         isCopilotCommandSkillDir({
+          outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review-pr",
           inputRoots: [inputRoot],
@@ -66,6 +67,7 @@ describe("copilot-command-skill-ownership", () => {
       for (const dirName of ["review", "tools-review"]) {
         await expect(
           isCopilotCommandSkillDir({
+            outputRoot: testDir,
             relativeDirPath: skillsDir,
             dirName,
             inputRoots: [inputRoot],
@@ -79,6 +81,7 @@ describe("copilot-command-skill-ownership", () => {
       await writeCommand(join(".curated", "fetched.md"), ["*"]);
       await expect(
         isCopilotCommandSkillDir({
+          outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "fetched",
           inputRoots: [inputRoot],
@@ -96,6 +99,7 @@ describe("copilot-command-skill-ownership", () => {
       );
       await expect(
         isCopilotCommandSkillDir({
+          outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review",
           inputRoots: [inputRoot, overlayRoot],
@@ -113,6 +117,7 @@ describe("copilot-command-skill-ownership", () => {
       );
       await expect(
         isCopilotCommandSkillDir({
+          outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review",
           inputRoots: [inputRoot, overlayRoot],
@@ -125,6 +130,7 @@ describe("copilot-command-skill-ownership", () => {
       await writeCommand("review.md", ["claudecode"]);
       await expect(
         isCopilotCommandSkillDir({
+          outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review",
           inputRoots: [inputRoot],
@@ -133,11 +139,59 @@ describe("copilot-command-skill-ownership", () => {
       ).resolves.toBe(false);
     });
 
-    it("does not claim anything in global scope or outside .github/skills", async () => {
+    it("claims a global ~/.copilot/skills directory named after a command targeting copilot", async () => {
+      await writeCommand("review.md", ["copilot"]);
+      await expect(
+        isCopilotCommandSkillDir({
+          outputRoot: testDir,
+          relativeDirPath: join(".copilot", "skills"),
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: true,
+        }),
+      ).resolves.toBe(true);
+    });
+
+    it("does not claim a global hand-written skill the command refuses to overwrite", async () => {
+      await writeCommand("review.md", ["copilot"]);
+      await writeFileContent(
+        join(testDir, ".copilot", "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: My own skill\n---\nMine.\n",
+      );
+      await expect(
+        isCopilotCommandSkillDir({
+          outputRoot: testDir,
+          relativeDirPath: join(".copilot", "skills"),
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: true,
+        }),
+      ).resolves.toBe(false);
+    });
+
+    it("claims a global directory holding a skill rulesync generated from the command", async () => {
+      await writeCommand("review.md", ["copilot"]);
+      await writeFileContent(
+        join(testDir, ".copilot", "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: A command\ndisable-model-invocation: true\n---\nBody\n",
+      );
+      await expect(
+        isCopilotCommandSkillDir({
+          outputRoot: testDir,
+          relativeDirPath: join(".copilot", "skills"),
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: true,
+        }),
+      ).resolves.toBe(true);
+    });
+
+    it("does not claim a directory outside the skills tree of the scope", async () => {
       await writeCommand("review.md", ["*"]);
       await expect(
         isCopilotCommandSkillDir({
-          relativeDirPath: join(".copilot", "skills"),
+          outputRoot: testDir,
+          relativeDirPath: skillsDir,
           dirName: "review",
           inputRoots: [inputRoot],
           global: true,
@@ -145,6 +199,16 @@ describe("copilot-command-skill-ownership", () => {
       ).resolves.toBe(false);
       await expect(
         isCopilotCommandSkillDir({
+          outputRoot: testDir,
+          relativeDirPath: join(".copilot", "skills"),
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: false,
+        }),
+      ).resolves.toBe(false);
+      await expect(
+        isCopilotCommandSkillDir({
+          outputRoot: testDir,
           relativeDirPath: join(".agents", "skills"),
           dirName: "review",
           inputRoots: [inputRoot],
@@ -161,10 +225,28 @@ describe("copilot-command-skill-ownership", () => {
       );
       await expect(
         isCopilotCommandSkillDir({
+          outputRoot: testDir,
           relativeDirPath: skillsDir,
           dirName: "review",
           inputRoots: [inputRoot],
           global: false,
+        }),
+      ).resolves.toBe(false);
+    });
+
+    it("leaves a global directory to a same-named rulesync skill that takes precedence", async () => {
+      await writeCommand("review.md", ["*"]);
+      await writeFileContent(
+        join(inputRoot, "skills", "review", "SKILL.md"),
+        "---\nname: review\ndescription: Review skill\ntargets: ['copilotcli']\n---\nBody",
+      );
+      await expect(
+        isCopilotCommandSkillDir({
+          outputRoot: testDir,
+          relativeDirPath: join(".copilot", "skills"),
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: true,
         }),
       ).resolves.toBe(false);
     });

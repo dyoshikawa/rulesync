@@ -408,9 +408,10 @@ const LOCAL_FILE_FEATURE_RELATIVE_DIR_PATHS: PerFileFeature<string> = {
  * (`**\/*.md` with the curated subtree read separately), so the same walk
  * answers for them.
  *
- * Walked rather than globbed: globby reads a backslash as a path separator and
- * rewrites it in the paths it returns, so a rule file named `back\\slash.md`
- * would be recorded as the rule `back/slash`, a name no rule on disk has. No
+ * Walked rather than globbed: globby up to version 16 read a backslash as a path
+ * separator and rewrote it in the paths it returned, so a rule file named
+ * `back\\slash.md` would be recorded as the rule `back/slash`, a name no rule
+ * on disk has; a walk keeps the name as it is on disk. No
  * remote rule can be named that either — `isValidRuleName` rejects a separator
  * — so nothing is skipped over it today; the set simply has to say what the
  * project holds, since that is the whole question it answers.

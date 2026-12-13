@@ -5,6 +5,7 @@
 export const rulesProcessorToolTargetTuple = [
   "agentsmd",
   "aiassistant",
+  "aiderdesk",
   "amp",
   "antigravity-cli",
   "antigravity-ide",
@@ -29,6 +30,7 @@ export const rulesProcessorToolTargetTuple = [
   "cursor",
   "deepagents",
   "factorydroid",
+  "fx",
   "gajaecode",
   "goose",
   "grokbuild",
@@ -103,6 +105,7 @@ export const ignoreProcessorToolTargetTuple = [
   "reasonix",
   "roo",
   "tabnine",
+  "takt",
   "trae",
   "devin",
   "vibe",
@@ -113,12 +116,14 @@ export const ignoreProcessorToolTargetTuple = [
 
 export const mcpProcessorToolTargetTuple = [
   "aiassistant",
+  "aiderdesk",
   "amp",
   "antigravity-cli",
   "antigravity-ide",
   "antigravity-plugin",
   "augmentcode",
   "augmentcode-plugin",
+  "bb",
   "bob",
   "claudecode",
   "claudecode-plugin",
@@ -128,7 +133,9 @@ export const mcpProcessorToolTargetTuple = [
   "codebuff",
   "codewhale",
   "codexcli",
+  "codexcli-plugin",
   "commandcode",
+  "commandcode-plugin",
   "continue",
   "copilot",
   "copilotcli",
@@ -139,6 +146,7 @@ export const mcpProcessorToolTargetTuple = [
   "deepagents",
   "dsh",
   "factorydroid",
+  "fx",
   "gajaecode",
   "goose",
   "grokbuild",
@@ -190,6 +198,7 @@ export const mcpProcessorToolTargetTuple = [
 
 export const commandsProcessorToolTargetTuple = [
   "agentsmd",
+  "aiderdesk",
   "antigravity-cli",
   "antigravity-ide",
   "augmentcode",
@@ -249,6 +258,7 @@ export const commandsProcessorToolTargetTuple = [
 export const subagentsProcessorToolTargetTuple = [
   "kilo",
   "agentsmd",
+  "aiderdesk",
   "amp",
   "antigravity-cli",
   "antigravity-ide",
@@ -273,6 +283,7 @@ export const subagentsProcessorToolTargetTuple = [
   "devin",
   "devin-plugin",
   "factorydroid",
+  "fx",
   "gajaecode",
   "goose",
   "grokbuild",
@@ -321,6 +332,7 @@ export const skillsProcessorToolTargetTuple = [
   "agentsmd",
   "agentsskills",
   "aiassistant",
+  "aiderdesk",
   "androidstudio",
   "amp",
   "antigravity-cli",
@@ -336,7 +348,9 @@ export const skillsProcessorToolTargetTuple = [
   "codebuddy",
   "codewhale",
   "codexcli",
+  "codexcli-plugin",
   "commandcode",
+  "commandcode-plugin",
   "continue",
   "copilot",
   "copilotcli",
@@ -346,6 +360,7 @@ export const skillsProcessorToolTargetTuple = [
   "cursor",
   "deepagents",
   "factorydroid",
+  "fx",
   "gajaecode",
   "goose",
   "grokbuild",
@@ -412,6 +427,7 @@ export const hooksProcessorToolTargetTuple = [
   "codebuff",
   "codewhale",
   "codexcli",
+  "codexcli-plugin",
   "commandcode",
   "continue",
   "copilot",
@@ -429,11 +445,13 @@ export const hooksProcessorToolTargetTuple = [
   "pi",
   "pool",
   "factorydroid",
+  "fx",
   "goose",
   "hermesagent",
   "jcode",
   "kimi-code",
   "deepagents",
+  "deepcode",
   "kiro",
   "kiro-cli",
   "kiro-ide",
@@ -520,6 +538,7 @@ export const checksProcessorToolTargetTuple = [
   "amp",
   "augmentcode",
   "claudecode",
+  "codexcli",
   "cursor",
   "factorydroid",
   "gitlabduo",
@@ -533,9 +552,21 @@ export const checksProcessorToolTargetTuple = [
   "takt",
 ] as const;
 
-export const modelsProcessorToolTargetTuple = ["opencode", "opencodev1", "pi"] as const;
+export const modelsProcessorToolTargetTuple = [
+  "goose",
+  "hermesagent",
+  "junie",
+  "opencode",
+  "opencodev1",
+  "pi",
+  "qwencode",
+] as const;
 
-export const workflowsProcessorToolTargetTuple = ["claudecode", "claudecode-plugin"] as const;
+export const workflowsProcessorToolTargetTuple = [
+  "claudecode",
+  "claudecode-plugin",
+  "zcode",
+] as const;
 
 export const ALL_TOOL_TARGET_TUPLES = [
   rulesProcessorToolTargetTuple,

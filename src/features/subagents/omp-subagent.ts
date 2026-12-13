@@ -60,12 +60,13 @@ export class OmpSubagent extends FrontmatterMarkdownToolSubagent<OmpSubagentFron
 
   protected static override toToolFrontmatter({
     rulesyncSubagent,
+    logger,
   }: Pick<
     ToolSubagentFromRulesyncSubagentParams,
     "rulesyncSubagent" | "logger"
   >): OmpSubagentFrontmatter {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const ompSection = rulesyncFrontmatter[this.layout.toolTarget] ?? {};
+    const ompSection = this.getToolSection({ rulesyncSubagent, logger });
 
     return {
       name: rulesyncFrontmatter.name,

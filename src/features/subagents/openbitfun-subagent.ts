@@ -146,10 +146,10 @@ export class OpenbitfunSubagent extends ToolSubagent {
       warnOpenbitfunXdgOverride({ kind: "config", logger });
     }
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const openbitfunSection = this.filterToolSpecificSection(rulesyncFrontmatter.openbitfun ?? {}, [
-      "name",
-      "description",
-    ]);
+    const openbitfunSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "openbitfun", logger }),
+      ["name", "description"],
+    );
 
     const openbitfunFrontmatter = parseGeneratedSubagentFrontmatter({
       schema: OpenbitfunSubagentFrontmatterSchema,

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { load } from "js-yaml";
 import { parse as parseToml } from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -20,7 +21,11 @@ import {
   REASONIX_GLOBAL_PERMISSIONS_FILE_NAME,
   REASONIX_PROJECT_PERMISSIONS_FILE_NAME,
 } from "../constants/reasonix-paths.js";
-import { RULESYNC_AIIGNORE_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
+import {
+  RULESYNC_AIIGNORE_RELATIVE_FILE_PATH,
+  RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
+} from "../constants/rulesync-paths.js";
+import { TAKT_CONFIG_FILE_NAME, TAKT_DIR } from "../constants/takt-paths.js";
 import { getZedGlobalDir, ZED_SETTINGS_FILE_NAME } from "../constants/zed-paths.js";
 import { IgnoreProcessor } from "../features/ignore/ignore-processor.js";
 import { fileExists, readFileContent, writeFileContent } from "../utils/file.js";
@@ -87,6 +92,11 @@ const ignoreGenerateTargets = [
     target: "grokbuild",
     outputPath: join(GROKBUILD_DIR, GROKBUILD_SANDBOX_FILE_NAME),
     format: "toml" as const,
+  },
+  {
+    target: "takt",
+    outputPath: join(TAKT_DIR, TAKT_CONFIG_FILE_NAME),
+    format: "yaml" as const,
   },
 ] as const;
 
@@ -159,6 +169,17 @@ credentials/
           extends: "workspace",
           deny: ["**/tmp/**", "**/credentials/**", "**/*.secret", "**/*.secret/**"],
         });
+      } else if (format === "yaml" && target === "takt") {
+        // Takt has no ignore file: the patterns become Claude `Read(...)` denies
+        // for the default claude-sdk provider.
+        const parsed = load(generatedContent) as {
+          provider_options?: { claude?: { permissions?: { deny?: string[] } } };
+        };
+        expect(parsed.provider_options?.claude?.permissions?.deny).toEqual([
+          "Read(tmp/)",
+          "Read(credentials/)",
+          "Read(*.secret)",
+        ]);
       } else if (format === "json" && target === "zed") {
         // Zed uses JSON format with private_files
         const parsed = JSON.parse(generatedContent);
@@ -177,6 +198,70 @@ credentials/
       }
     },
   );
+
+  it("should leave a Takt full generate of ignore and permissions clean under --check", async () => {
+    const testDir = getTestDir();
+    const homeDir = join(testDir, "home");
+    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), "credentials/\n");
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: { read: { ".env": "deny" } },
+        takt: { provider_options: { claude: { permissions: { deny: ["Bash(curl *)"] } } } },
+      }),
+    );
+
+    await runGenerate({
+      target: "takt",
+      features: "ignore,permissions",
+      env: { HOME_DIR: homeDir },
+    });
+    const parsed = load(await readFileContent(join(testDir, TAKT_DIR, TAKT_CONFIG_FILE_NAME))) as {
+      provider_options?: { claude?: { permissions?: { deny?: string[] } } };
+    };
+    expect(parsed.provider_options?.claude?.permissions?.deny).toEqual([
+      "Bash(curl *)",
+      "Read(credentials/)",
+      "Read(.env)",
+    ]);
+
+    await runGenerate({
+      target: "takt",
+      features: "ignore,permissions",
+      check: true,
+      env: { HOME_DIR: homeDir },
+    });
+  });
+
+  it("should remove a pattern taken out of .aiignore when permissions is enabled but has no source", async () => {
+    const testDir = getTestDir();
+    const homeDir = join(testDir, "home");
+    const configPath = join(testDir, TAKT_DIR, TAKT_CONFIG_FILE_NAME);
+    const readDeny = async (): Promise<unknown> =>
+      (
+        load(await readFileContent(configPath)) as {
+          provider_options?: { claude?: { permissions?: { deny?: string[] } } };
+        }
+      ).provider_options?.claude?.permissions?.deny;
+
+    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), "a/\nb/\n");
+    await runGenerate({
+      target: "takt",
+      features: "ignore,permissions",
+      env: { HOME_DIR: homeDir },
+    });
+    expect(await readDeny()).toEqual(["Read(a/)", "Read(b/)"]);
+
+    // No `.rulesync/permissions.*`: the permissions step runs nothing, so the
+    // ignore step must remove the stale entry itself.
+    await writeFileContent(join(testDir, RULESYNC_AIIGNORE_RELATIVE_FILE_PATH), "a/\n");
+    await runGenerate({
+      target: "takt",
+      features: "ignore,permissions",
+      env: { HOME_DIR: homeDir },
+    });
+    expect(await readDeny()).toEqual(["Read(a/)"]);
+  });
 
   it("should check Hermes project plugin activation without writing", async () => {
     const testDir = getTestDir();

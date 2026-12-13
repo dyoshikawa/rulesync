@@ -2,9 +2,10 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { readFileContent, writeFileContent } from "../../utils/file.js";
-import { AugmentcodeMcp } from "./augmentcode-mcp.js";
+import { AugmentcodeMcp, toAugmentcodeMcpServers } from "./augmentcode-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import { ToolMcp } from "./tool-mcp.js";
 
@@ -305,5 +306,91 @@ describe("AugmentcodeMcp", () => {
       });
       expect(mcp).toBeInstanceOf(ToolMcp);
     });
+  });
+
+  describe("stdio server conversion", () => {
+    it("should split an array command into command and args when generating", async () => {
+      const rulesyncMcp = new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: { foo: { command: ["npx", "-y", "foo-mcp"], args: ["--stdio"] } },
+        }),
+      });
+
+      const mcp = await AugmentcodeMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp,
+        global: true,
+      });
+
+      expect(mcp.getJson().mcpServers).toEqual({
+        foo: { command: "npx", args: ["-y", "foo-mcp", "--stdio"] },
+      });
+    });
+  });
+});
+
+describe("toAugmentcodeMcpServers", () => {
+  it("should leave string commands, remote servers and command-less entries unchanged", () => {
+    const logger = createMockLogger();
+    const mcpServers = {
+      local: { command: "node", args: ["server.js", "--port", "3000"], env: { A: "1" } },
+      remote: { type: "http" as const, url: "https://example.com/mcp" },
+      empty: {},
+    };
+
+    expect(toAugmentcodeMcpServers({ mcpServers, logger })).toEqual(mcpServers);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("should split an array command, keeping the other keys", () => {
+    const logger = createMockLogger();
+
+    expect(
+      toAugmentcodeMcpServers({
+        mcpServers: { foo: { type: "stdio", command: ["uvx", "foo"], env: { A: "1" } } },
+        logger,
+      }),
+    ).toEqual({ foo: { type: "stdio", command: "uvx", args: ["foo"], env: { A: "1" } } });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("should warn about a command that contains whitespace without rewriting it", () => {
+    const logger = createMockLogger();
+
+    expect(
+      toAugmentcodeMcpServers({ mcpServers: { foo: { command: "node server.js" } }, logger }),
+    ).toEqual({ foo: { command: "node server.js" } });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[0]).toContain("Auggie 1.3.0+ starts stdio servers directly");
+  });
+
+  it("should warn about args entries that hold an option and its value", () => {
+    const logger = createMockLogger();
+
+    expect(
+      toAugmentcodeMcpServers({
+        mcpServers: { foo: { command: ["node", "server.js", "--port 3000"] } },
+        logger,
+      }),
+    ).toEqual({ foo: { command: "node", args: ["server.js", "--port 3000"] } });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[0]).toContain('"--port 3000"');
+  });
+
+  it("should not warn about a shell script argument or an option with an attached value", () => {
+    const logger = createMockLogger();
+
+    toAugmentcodeMcpServers({
+      mcpServers: {
+        shell: { command: "/bin/sh", args: ["-c", "node server.js --port 3000"] },
+        attached: { command: "node", args: ["--title=my server"] },
+      },
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 });

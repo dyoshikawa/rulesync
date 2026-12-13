@@ -32,11 +32,20 @@ import {
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
   readFileContent,
+  readFileContentOrNull,
+  relativePathHoldsBackslashName,
   resolvedRelativePath,
   toPosixPath,
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { CommandsProcessor } from "../commands/commands-processor.js";
+import {
+  CODEX_REVIEW_SECTION_END,
+  CODEX_REVIEW_SECTION_START,
+  containsCodexReviewSectionMarker,
+  describeMalformedCodexReviewSection,
+  removeCodexReviewSection,
+} from "../shared/codex-review-section.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { SkillsProcessor } from "../skills/skills-processor.js";
 import { SubagentsProcessor } from "../subagents/subagents-processor.js";
@@ -93,7 +102,7 @@ const decideRuleComposition = ({
   // (Amp gates non-root files on a leading `globs:` block); concatenating
   // such a fragment would bury its block mid-body where the tool no longer
   // reads it, so those groups fall through to preserve-or-reject instead.
-  const allFragmentsArePlain = contents.every((content) => !/^---\r?\n/.test(content));
+  const allFragmentsArePlain = group.every(({ toolRule }) => toolRule.composesAsPlainMarkdown());
   // A root file that an adapter always writes with the same fixed
   // frontmatter (Antigravity's plugin `rules/AGENTS.md`) composes too: the
   // block is kept once at the top and only the bodies are concatenated.
@@ -308,6 +317,48 @@ const extractFencedRule = (rulesyncRule: RulesyncRule): RulesyncRule => {
   });
 };
 
+/**
+ * Drop the Codex review section the `checks` feature keeps in the root
+ * `AGENTS.md` (`codex-review-section.ts`), so importing the file as a rule does
+ * not copy the checks into the rule body, where the next `generate` would write
+ * them a second time. The section is imported as checks instead.
+ */
+const withoutCodexReviewSection = ({
+  toolRule,
+  rulesyncRule,
+  logger,
+}: {
+  toolRule: ToolRule;
+  rulesyncRule: RulesyncRule;
+  logger: Logger;
+}): RulesyncRule => {
+  if (!toolRule.mayHoldCodexReviewSection()) {
+    return rulesyncRule;
+  }
+  const malformed = describeMalformedCodexReviewSection(rulesyncRule.getBody());
+  if (malformed !== undefined) {
+    // Which lines are the section's cannot be told, so nothing is dropped;
+    // the next generate refuses to write a root rule holding the markers, so
+    // the user is told twice to fix them.
+    logger.warn(
+      `Imported ${stripControlCharacters(toolRule.getRelativePathFromCwd())} whole, Codex review section markers included: ${malformed}.`,
+    );
+    return rulesyncRule;
+  }
+  const rest = removeCodexReviewSection(rulesyncRule.getBody());
+  if (rest === undefined) {
+    return rulesyncRule;
+  }
+  return new RulesyncRule({
+    outputRoot: rulesyncRule.getOutputRoot(),
+    relativeDirPath: rulesyncRule.getRelativeDirPath(),
+    relativeFilePath: rulesyncRule.getRelativeFilePath(),
+    frontmatter: rulesyncRule.getFrontmatter(),
+    body: rest.trim(),
+    validate: false,
+  });
+};
+
 const isRootRule = (rule: RulesyncRule): boolean =>
   Boolean(rule.getFrontmatter().root || rule.getFrontmatter().localRoot);
 
@@ -451,6 +502,51 @@ export class RulesProcessor extends FeatureProcessor {
     this.preserveUnmanagedContent = preserveUnmanagedContent;
   }
 
+  /**
+   * Print the target's generate-only warnings about files already in the
+   * project (see `getGenerateWarnings` on the rule class). Called by `generate`
+   * only, not by `convert` or `doctor`, whose output those warnings do not fit.
+   * The scan is shared through `scans`, keyed by the hook and the output root,
+   * so targets with the same hook (`qoder` and `qodercn`) walk the tree and
+   * print the warnings once per run.
+   */
+  async warnForGenerate(scans: Map<unknown, Map<string, Promise<string[]>>>): Promise<void> {
+    const hook = this.getFactory(this.toolTarget).class.getGenerateWarnings;
+    if (hook === undefined) {
+      return;
+    }
+    let byOutputRoot = scans.get(hook);
+    if (byOutputRoot === undefined) {
+      byOutputRoot = new Map();
+      scans.set(hook, byOutputRoot);
+    }
+    const key = `${this.global ? "global" : "project"}:${this.outputRoot}`;
+    if (byOutputRoot.has(key)) {
+      return;
+    }
+    const toolRuleClass = this.getFactory(this.toolTarget).class;
+    // These warnings are advisory: a scan that fails (an unreadable directory
+    // makes the glob walk throw) must not fail the generate, so it is logged
+    // at debug level and treated as finding nothing.
+    const scan = (async () => {
+      try {
+        return await hook.call(toolRuleClass, {
+          outputRoot: this.outputRoot,
+          global: this.global,
+        });
+      } catch (error) {
+        this.logger.debug(
+          `Skipped the ${this.toolTarget} generate-time file scan under ${this.outputRoot}: ${formatError(error)}`,
+        );
+        return [];
+      }
+    })();
+    byOutputRoot.set(key, scan);
+    for (const warning of await scan) {
+      this.logger.warn(warning);
+    }
+  }
+
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
     const rulesyncRules = rulesyncFiles.filter(
       (file): file is RulesyncRule => file instanceof RulesyncRule,
@@ -521,7 +617,48 @@ export class RulesProcessor extends FeatureProcessor {
     await this.warnForDeactivatedImportOnlyRoots({ toolRules, factory });
     await this.warnForToolGenerationWarnings({ toolRules, factory });
     await this.warnForInstructionBudget({ toolRules, meta });
-    return outputFiles;
+    return this.withoutCodexReviewSectionConflicts(outputFiles);
+  }
+
+  /**
+   * Guard the Codex review section the `checks` feature keeps in the root
+   * `AGENTS.md` (`codex-review-section.ts`):
+   *
+   * - A root rule whose text holds one of the section's marker lines is not
+   *   written: the line would read as the section's boundary, so the next
+   *   checks generate would replace or delete rule text, and `--check` would
+   *   never settle.
+   * - A file whose marker lines do not form exactly one section is reported;
+   *   the write leaves it as it is (see `ToolRule.composeWrittenContent`).
+   */
+  private async withoutCodexReviewSectionConflicts(outputFiles: ToolFile[]): Promise<ToolFile[]> {
+    const kept: ToolFile[] = [];
+    for (const file of outputFiles) {
+      if (!(file instanceof ToolRule) || !file.mayHoldCodexReviewSection()) {
+        kept.push(file);
+        continue;
+      }
+      const filePath = stripControlCharacters(file.getRelativePathFromCwd());
+      if (containsCodexReviewSectionMarker(file.getFileContent())) {
+        this.logger.warn(
+          `Skipped writing ${filePath}: a root rule holds a line that is one of the markers of ` +
+            `the Codex review section the checks feature keeps there ` +
+            `(${CODEX_REVIEW_SECTION_START} / ${CODEX_REVIEW_SECTION_END}). Remove or reword that line.`,
+        );
+        continue;
+      }
+      const existingContent = await readFileContentOrNull(file.getFilePath());
+      const malformed =
+        existingContent === null ? undefined : describeMalformedCodexReviewSection(existingContent);
+      if (malformed !== undefined) {
+        this.logger.warn(
+          `Left ${filePath} as it is: ${malformed}. Fix the Codex review section markers by hand ` +
+            `so rulesync can tell the checks section apart from the rules.`,
+        );
+      }
+      kept.push(file);
+    }
+    return kept;
   }
 
   /** Print the tool's own generate warnings (`getGenerationWarnings`). */
@@ -1232,7 +1369,8 @@ export class RulesProcessor extends FeatureProcessor {
 
     const overview = `# Additional Conventions Beyond the Built-in Functions
 
-As this project's AI coding tool, you must follow the additional conventions below, in addition to the built-in functions.`;
+As this project's AI coding tool, you must follow the additional conventions
+below, in addition to the built-in functions.`;
 
     const sections: string[] = [overview];
 
@@ -1283,7 +1421,13 @@ As this project's AI coding tool, you must follow the additional conventions bel
       }
       return this.withoutLanguageBlock({
         toolRule,
-        rulesyncRule: this.withoutUnmanagedContent(toolRule.toRulesyncRule()),
+        rulesyncRule: this.withoutUnmanagedContent(
+          withoutCodexReviewSection({
+            toolRule,
+            rulesyncRule: toolRule.toRulesyncRule(),
+            logger: this.logger,
+          }),
+        ),
       });
     });
 
@@ -1534,8 +1678,9 @@ As this project's AI coding tool, you must follow the additional conventions bel
 
     // The root rule (and a `localRoot` rule, which belongs beside it) reaches
     // this tool through another target's file, so only non-root rules are
-    // converted and a missing root rule is not reported.
-    if (factory.meta.skipsRootRule) {
+    // converted and a missing root rule is not reported. That other file is a
+    // project file, so in global mode the root rule is converted as usual.
+    if (factory.meta.skipsRootRule && !this.global) {
       return rulesyncRules.filter(
         (rule) =>
           !rule.getFrontmatter().root && !rule.getFrontmatter().localRoot && isTargeted(rule),
@@ -1858,6 +2003,45 @@ As this project's AI coding tool, you must follow the additional conventions bel
         `Importing ${this.toolTarget}'s ${fileNames} files outside the root file will re-add content already written from ${formatRulePaths(duplicated.map(({ rulesyncRule }) => rulesyncRule))}: each such file is imported as its own rule under a name derived from its path, so the imported copy and the original rule resolve to the same file and are concatenated the next time you run \`rulesync generate --targets ${this.toolTarget}\`. Remove one of the two copies before generating again.`,
       );
     }
+  }
+
+  /**
+   * Drop the imported tool rules whose import would duplicate existing
+   * rulesync rules (see `getImportSkipReasonForSourceRules`), with a warning
+   * for each. Reads the merged input roots and applies the rules `include`
+   * option the way generate does.
+   */
+  async dropImportsDuplicatingSourceRules(toolFiles: ToolFile[]): Promise<ToolFile[]> {
+    const factory = this.getFactory(this.toolTarget);
+    if (!factory.class.getImportSkipReasonForSourceRules) {
+      return toolFiles;
+    }
+    // Only the rules `include` selects reach the output, as in generate. An
+    // invalid selection is reported by generate; here every rule is kept,
+    // which can only skip more.
+    const loadedRules = await this.loadMergedRulesyncRules();
+    let sourceRules = loadedRules;
+    try {
+      sourceRules = this.selectIncludedRules({ rules: loadedRules, factory, warn: false });
+    } catch {
+      // Keep every rule.
+    }
+    return toolFiles.filter((toolFile) => {
+      if (!(toolFile instanceof ToolRule)) {
+        return true;
+      }
+      const reason = factory.class.getImportSkipReasonForSourceRules?.({
+        toolRule: toolFile,
+        sourceRules,
+      });
+      if (reason === undefined) {
+        return true;
+      }
+      this.logger.warn(
+        `Skipping ${stripControlCharacters(toPosixPath(join(toolFile.getRelativeDirPath(), toolFile.getRelativeFilePath())))} on import: ${reason}`,
+      );
+      return false;
+    });
   }
 
   private toToolRuleForImportCheck({
@@ -2356,6 +2540,17 @@ As this project's AI coding tool, you must follow the additional conventions bel
       filePaths: outsideOtherRepositories,
       ownedDirPath: patterns.ownedDirPath,
       suppressErrors: true,
+    }).filter((filePath) => {
+      // A name holding a backslash would be read back as a separator, which
+      // turns `b\\ack/AGENTS.md` into the subproject `b/ack` and makes the next
+      // generate write it there. Refused, and said so, rather than re-scoped.
+      if (!relativePathHoldsBackslashName({ rootDir: this.outputRoot, filePath })) {
+        return true;
+      }
+      this.logger.warn(
+        `Skipping ${quoteForLog(relative(this.outputRoot, filePath))} on import: a name in its path contains a backslash, which Rulesync reads as a path separator.`,
+      );
+      return false;
     });
 
     return await this.buildImportRules({ factory, filePaths: filePaths });

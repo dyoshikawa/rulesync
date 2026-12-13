@@ -62,3 +62,11 @@ export const GOOSE_GLOBAL_AGENTS_DIR_PATH = join(GOOSE_GLOBAL_DIR, "agents");
 // target already writes.
 export const GOOSE_CHECKS_PROJECT_DIR = join(".agents", "checks");
 export const GOOSE_CHECKS_GLOBAL_DIR = join(GOOSE_GLOBAL_DIR, "checks");
+
+// Custom (declarative) providers: one JSON file per provider, named after the
+// provider ID, in `~/.config/goose/custom_providers/`. Goose reads the directory
+// from its config dir only, so the models feature is global-only for Goose.
+// @see https://github.com/aaif-goose/goose/blob/main/crates/goose/src/config/declarative_providers.rs
+// @see https://github.com/aaif-goose/goose/blob/main/documentation/docs/getting-started/providers.md
+export const GOOSE_CONFIG_FILE_NAME = "config.yaml";
+export const GOOSE_CUSTOM_PROVIDERS_DIR_PATH = join(GOOSE_GLOBAL_DIR, "custom_providers");

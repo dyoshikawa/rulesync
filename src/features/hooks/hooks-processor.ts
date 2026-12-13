@@ -12,6 +12,7 @@ import {
   BOB_NATIVE_HOOK_EVENTS,
   BOB_OPT_IN_HOOK_EVENTS,
   CODEBUDDY_MATCHER_HOOK_EVENTS,
+  FX_MATCHER_HOOK_EVENTS,
   CODEWHALE_HOOK_EVENTS,
   CODEWHALE_MATCHER_HOOK_EVENTS,
   COPILOT_HOOK_EVENTS,
@@ -76,8 +77,9 @@ import { ClaudecodePluginHooks } from "./claudecode-plugin-hooks.js";
 import { ClineHooks } from "./cline-hooks.js";
 import { CodebuddyHooks } from "./codebuddy-hooks.js";
 import { CodebuffHooks } from "./codebuff-hooks.js";
-import { CodewhaleHooks } from "./codewhale-hooks.js";
+import { CodewhaleHooks, normalizeCodewhaleOverrideEventKeys } from "./codewhale-hooks.js";
 import { CODEXCLI_CONVERTER_CONFIG, CodexcliHooks } from "./codexcli-hooks.js";
+import { CodexcliPluginHooks } from "./codexcli-plugin-hooks.js";
 import { COMMANDCODE_CONVERTER_CONFIG, CommandcodeHooks } from "./commandcode-hooks.js";
 import { ContinueHooks } from "./continue-hooks.js";
 import { CopilotHooks } from "./copilot-hooks.js";
@@ -87,9 +89,11 @@ import { CortexcodeHooks } from "./cortexcode-hooks.js";
 import { CrushHooks } from "./crush-hooks.js";
 import { CursorHooks } from "./cursor-hooks.js";
 import { DeepagentsHooks } from "./deepagents-hooks.js";
+import { DeepcodeHooks } from "./deepcode-hooks.js";
 import { DEVIN_CONVERTER_CONFIG, DevinHooks } from "./devin-hooks.js";
 import { DevinPluginHooks } from "./devin-plugin-hooks.js";
 import { FACTORYDROID_CONVERTER_CONFIG, FactorydroidHooks } from "./factorydroid-hooks.js";
+import { FxHooks } from "./fx-hooks.js";
 import { GajaecodeHooks } from "./gajaecode-hooks.js";
 import { GITLABDUO_CONVERTER_CONFIG, GitlabduoHooks } from "./gitlabduo-hooks.js";
 import { GOOSE_CONVERTER_CONFIG, GooseHooks } from "./goose-hooks.js";
@@ -195,6 +199,13 @@ type ToolHooksFactory = {
    * schema level.
    */
   overrideOnlyEvents?: readonly string[];
+  /**
+   * Rewrites the keys of the tool-specific override block the way the adapter
+   * reads them (for example a native name of a mapped event read as its
+   * canonical event), so the processor's warnings see the events the adapter
+   * actually emits. Leaves the block unchanged when absent.
+   */
+  normalizeOverrideHooks?: (overrideHooks: Record<string, unknown>) => Record<string, unknown>;
   /**
    * Canonical events the tool can run but that are only written on explicit
    * opt-in through the override block, keyed to the native name to author
@@ -342,6 +353,8 @@ export const HOOKS_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>> = {
   // A Copilot CLI plugin's hooks are Copilot CLI hooks, so it reads the
   // `copilotcli` block.
   "copilotcli-plugin": "copilotcli",
+  // A Codex plugin's hooks are Codex hooks, so it reads the `codexcli` block.
+  "codexcli-plugin": "codexcli",
   // A ZCode plugin's hooks are ZCode hooks, so it reads the `zcode` block.
   "zcode-plugin": "zcode",
   // A Vibe plugin's hooks are Vibe hooks, so it reads the `vibe` block.
@@ -384,6 +397,30 @@ function warnIgnoredAliasSourceBlock({
   logger.warn(
     `The "${toolTarget}.hooks" block in ${RULESYNC_HOOKS_RELATIVE_FILE_PATH} is ignored. Author it under the "${overrideKey}.hooks" key instead (the ${toolTarget} target reads that block).`,
   );
+}
+
+/**
+ * The tool-specific override block (`config[overrideKey].hooks`; empty when
+ * it is not an object, which the hooks schema already rejects), with its keys
+ * rewritten the way the adapter reads them when the factory declares
+ * `normalizeOverrideHooks`.
+ */
+function overrideHooksOf({
+  config,
+  overrideKey,
+  factory,
+}: {
+  config: HooksConfig;
+  overrideKey: string;
+  factory: ToolHooksFactory;
+}): Record<string, unknown> {
+  const rawOverrideHooks = (config[overrideKey] as { hooks?: unknown } | undefined)?.hooks;
+  if (!isPlainObject(rawOverrideHooks)) {
+    return {};
+  }
+  return factory.normalizeOverrideHooks
+    ? factory.normalizeOverrideHooks(rawOverrideHooks)
+    : rawOverrideHooks;
 }
 
 /**
@@ -687,7 +724,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         // `[[hooks]]`; honored once the workspace is trusted and the file bytes
         // approved with `/hooks approve`) and in the `[hooks]` table of
         // `~/.codewhale/config.toml` (global, shared with every other setting).
-        // https://github.com/Hmbown/Codewhale/blob/main/docs/HOOKS.md
+        // https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/docs/HOOKS.md
         supportsProject: true,
         supportsGlobal: true,
         supportsImport: true,
@@ -698,8 +735,13 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // on events that carry a tool.
       supportsMatcher: true,
       matcherEvents: CODEWHALE_MATCHER_HOOK_EVENTS,
-      // Override-block keys are emitted verbatim when they are Codewhale's own
-      // event names (as an import files them); the adapter reports the rest.
+      // Override-block keys are emitted verbatim when they are Codewhale-only
+      // event names (as an import files them). A native name of a mapped event
+      // (such as `pre_compact` or `turn_end`) is read as its canonical event,
+      // replacing the shared hooks of that event; the same rewrite is applied
+      // here so the warnings below match. The adapter reports the rest.
+      normalizeOverrideHooks: (overrideHooks) =>
+        normalizeCodewhaleOverrideEventKeys({ overrideHooks }),
     },
   ],
   [
@@ -711,6 +753,18 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsGlobal: true,
         supportsImport: true,
       },
+      ...converterCapabilities(CODEXCLI_CONVERTER_CONFIG),
+      supportsMatcher: true,
+    },
+  ],
+  [
+    "codexcli-plugin",
+    {
+      // `<plugin>/hooks/hooks.json`, the same format as `.codex/hooks.json`,
+      // declared by the manifest's `extensions["com.openai"].hooks`.
+      // https://developers.openai.com/plugins/build/plugins
+      class: CodexcliPluginHooks,
+      meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
       ...converterCapabilities(CODEXCLI_CONVERTER_CONFIG),
       supportsMatcher: true,
     },
@@ -987,6 +1041,28 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
     },
   ],
   [
+    "fx",
+    {
+      class: FxHooks,
+      meta: {
+        // fx hooks live under the top-level `hooks` key of `.fx/hooks.json`
+        // (project, run only in a trusted folder) and `~/.fx/hooks.json`
+        // (user), in the Claude-Code shape with command hooks only.
+        // `matcher` filters on the tool name for the tool events and on the
+        // source, reason or trigger for a few others; every other event fires
+        // unconditionally.
+        // https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/hooks_host/loader.zig
+        // https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/event.zig
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsImport: true,
+      },
+      ...converterCapabilities(FxHooks.getConverterConfig()),
+      supportsMatcher: true,
+      matcherEvents: FX_MATCHER_HOOK_EVENTS,
+    },
+  ],
+  [
     "cline",
     {
       class: ClineHooks,
@@ -1033,10 +1109,10 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // Hermes validates hooks against a fixed `VALID_HOOKS` event set and only
       // runs shell commands (shlex.split, shell=False) — `prompt`/`http` hooks
       // and unmapped canonical events have no native equivalent.
-      // https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/hooks.md
+      // https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/hooks.md
       supportedEvents: HERMESAGENT_HOOK_EVENTS,
       supportedHookTypes: ["command"],
-      // `matcher` is only valid on pre_tool_call/post_tool_call; the adapter
+      // `matcher` is only valid on pre_tool_call/on_tool_start/post_tool_call; the adapter
       // itself drops it (with a warning) on the other supported events.
       supportsMatcher: true,
       // Hermes-native event names are valid in the target override block and
@@ -1099,6 +1175,35 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // The adapter only emits its own native events; unknown override-block
       // keys are dropped, so report them.
       dropsUnknownOverrideEvents: true,
+    },
+  ],
+  [
+    "deepcode",
+    {
+      class: DeepcodeHooks,
+      meta: {
+        // DeepCode always runs the user hooks in `~/.deepcode/hooks.json`
+        // (Claude-Code shape, command hooks only). Its project hooks
+        // (`.deepcode/hooks.json`, `.claude/settings.json`) need approval and
+        // the `claudecode` target already writes `.claude/settings.json`, so
+        // rulesync treats DeepCode hooks as global-only.
+        // https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsImport: true,
+      },
+      ...converterCapabilities(DeepcodeHooks.getConverterConfig()),
+      supportsMatcher: true,
+      matcherEvents: [
+        "preToolUse",
+        "postToolUse",
+        "permissionRequest",
+        "sessionStart",
+        "sessionEnd",
+        "preCompact",
+        "postCompact",
+        "subagentStart",
+      ],
     },
   ],
   [
@@ -1490,6 +1595,10 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // all of them faithfully (including per-type fields like `url`).
       supportedHookTypes: ["command", "prompt", "http", "function"],
       supportsMatcher: true,
+      // Qwen Code v0.29.9+ reads the per-hook `if` permission rule on
+      // command, http and prompt hooks; the adapter skips a `function` hook
+      // carrying one.
+      supportsPerHookIf: true,
     },
   ],
   [
@@ -1776,7 +1885,7 @@ export class HooksProcessor extends FeatureProcessor {
     const sharedHooks = config.hooks;
     const overrideKey = HOOKS_OVERRIDE_KEY_ALIASES[this.toolTarget] ?? this.toolTarget;
     warnIgnoredAliasSourceBlock({ config, toolTarget: this.toolTarget, logger: this.logger });
-    const overrideHooks = (config[overrideKey] as { hooks?: unknown } | undefined)?.hooks ?? {};
+    const overrideHooks = overrideHooksOf({ config, overrideKey, factory });
     const effectiveHooks = { ...sharedHooks, ...overrideHooks };
     const skippedEvents = unsupportedEventNames({ factory, sharedHooks, effectiveHooks });
     const emittedHooks = emittedHooksOf({ factory, sharedHooks, overrideHooks });

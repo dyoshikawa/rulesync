@@ -11,11 +11,14 @@ export function mockProcessorBase(): {
   hasRulesyncSourceLoadFailure: ReturnType<typeof vi.fn>;
   getRemovedPaths: ReturnType<typeof vi.fn>;
   getSweepWrites: ReturnType<typeof vi.fn>;
+  warnForGenerate: ReturnType<typeof vi.fn>;
 } {
   return {
     emitsToolFilesForEmptySource: vi.fn().mockReturnValue(false),
     hasRulesyncSourceLoadFailure: vi.fn().mockReturnValue(false),
     getRemovedPaths: vi.fn().mockReturnValue([]),
     getSweepWrites: vi.fn().mockReturnValue({ paths: [], keyOperations: [] }),
+    // RulesProcessor's generate-only warnings; harmless on other processors.
+    warnForGenerate: vi.fn().mockResolvedValue(undefined),
   };
 }

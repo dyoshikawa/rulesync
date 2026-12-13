@@ -138,7 +138,11 @@ export class ZcodeSubagent extends ToolSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const fullSection = rulesyncFrontmatter.zcode ?? {};
+    const fullSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
+      toolTarget: "zcode",
+      logger,
+    });
     // ZCode discards `permissionMode` on project-scope subagents, so it is
     // written only where the loader honors it.
     const { permissionMode, ...projectSection } = fullSection;

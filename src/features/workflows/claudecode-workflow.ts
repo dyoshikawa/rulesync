@@ -1,8 +1,11 @@
 import { join } from "node:path";
 
 import { CLAUDECODE_WORKFLOWS_DIR_PATH } from "../../constants/claudecode-paths.js";
+import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
 import { readFileContent } from "../../utils/file.js";
+import { WORKFLOW_FILE_EXTENSION } from "./rulesync-workflow.js";
 import {
+  replaceWorkflowFileExtension,
   ToolWorkflow,
   type ToolWorkflowForDeletionParams,
   type ToolWorkflowFromFileParams,
@@ -17,8 +20,16 @@ import {
  * @see https://code.claude.com/docs/en/workflows#save-the-workflow-for-reuse
  */
 export class ClaudecodeWorkflow extends ToolWorkflow {
-  static override getSettablePaths(_options: { global?: boolean } = {}): ToolWorkflowSettablePaths {
-    return { relativeDirPath: CLAUDECODE_WORKFLOWS_DIR_PATH };
+  static override getSettablePaths({
+    global,
+  }: { global?: boolean } = {}): ToolWorkflowSettablePaths {
+    // `CLAUDE_CONFIG_DIR` relocates `~/.claude/workflows/` in global scope.
+    return {
+      relativeDirPath: getClaudecodeRelativeDirPath({
+        global,
+        relativeDirPath: CLAUDECODE_WORKFLOWS_DIR_PATH,
+      }),
+    };
   }
 
   static fromRulesyncWorkflow({
@@ -29,7 +40,11 @@ export class ClaudecodeWorkflow extends ToolWorkflow {
     return new this({
       outputRoot,
       relativeDirPath: this.getSettablePaths({ global }).relativeDirPath,
-      relativeFilePath: rulesyncWorkflow.getRelativeFilePath(),
+      relativeFilePath: replaceWorkflowFileExtension({
+        fileName: rulesyncWorkflow.getRelativeFilePath(),
+        from: WORKFLOW_FILE_EXTENSION,
+        to: this.getFileExtension(),
+      }),
       fileContent: rulesyncWorkflow.getFileContent(),
       global,
     });

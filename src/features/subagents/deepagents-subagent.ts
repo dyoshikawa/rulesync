@@ -146,12 +146,13 @@ export class DeepagentsSubagent extends ToolSubagent {
     rulesyncSubagent,
     validate = true,
     global = false,
+    logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const deepagentsSection = this.filterToolSpecificSection(rulesyncFrontmatter.deepagents ?? {}, [
-      "name",
-      "description",
-    ]);
+    const deepagentsSection = this.filterToolSpecificSection(
+      this.getToolSectionForTarget({ rulesyncSubagent, toolTarget: "deepagents", logger }),
+      ["name", "description"],
+    );
 
     const rawFrontmatter = {
       name: rulesyncFrontmatter.name,

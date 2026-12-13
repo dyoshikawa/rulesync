@@ -14,7 +14,10 @@ import {
 import { readFactorydroidSettingsWithLocalOverlay } from "../../utils/factorydroid-settings.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { invertRecord } from "../../utils/own-lookup.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
+import { replaceMatcherNames } from "./hook-matcher-tool-names.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
 import type { ToolHooksConverterConfig } from "./tool-hooks-converter.js";
 import {
@@ -28,6 +31,157 @@ import {
   type ToolHooksFromRulesyncHooksParams,
   type ToolHooksSettablePaths,
 } from "./tool-hooks.js";
+
+/**
+ * Droid reads a matcher made only of ASCII letters, digits, `_`, `-`, spaces,
+ * `|` and `,` as a list of exact tool names, and any other matcher as a
+ * case-sensitive, unanchored JavaScript regex. `"*"` (and an empty matcher)
+ * matches everything.
+ * https://docs.factory.com/harness/hooks
+ */
+const FACTORYDROID_EXACT_NAME_LIST_PATTERN = /^[A-Za-z0-9_\- |,]+$/;
+
+/** The canonical events whose matcher selects a tool by name. */
+const FACTORYDROID_TOOL_MATCHER_EVENTS: ReadonlySet<string> = new Set([
+  "preToolUse",
+  "postToolUse",
+]);
+
+// The Claude Code names Droid accepts in an exact-name matcher, with the Droid
+// tool each stands for. A regex is "tested against the Droid name only", so in
+// a regex these names have to be spelled the Droid way.
+// https://docs.factory.com/harness/hooks
+const CANONICAL_TO_FACTORYDROID_TOOL_NAMES: Readonly<Record<string, string>> = {
+  Bash: "Execute",
+  Write: "Create",
+  WebFetch: "FetchUrl",
+  Agent: "Task",
+};
+const FACTORYDROID_TO_CANONICAL_TOOL_NAMES = invertRecord(CANONICAL_TO_FACTORYDROID_TOOL_NAMES);
+
+// The canonical (Claude Code) MCP prefix `mcp__<server>__`, as a whole name in
+// a regex. Like `MATCHER_TOKEN_PATTERN`, a name starts at the beginning, after
+// a character that is not a word character, `-` or a backslash, or right after
+// an escape such as `\b` (whose letter would otherwise read as part of the
+// name). The server part is matched lazily so `mcp__my_server__tool` keeps
+// `my_server`.
+const CANONICAL_MCP_PREFIX_PATTERN = /(?<=^|[^\w\\-]|\\\w)mcp__([A-Za-z0-9][\w-]*?)__/g;
+// A `mcp__` left in a regex once every literal `mcp__<server>__` is rewritten.
+const LEFTOVER_CANONICAL_MCP_PATTERN = /(?<=^|[^\w\\-]|\\\w)mcp__/;
+// Droid's MCP prefix `<server>___`, read back into the canonical spelling.
+const FACTORYDROID_MCP_PREFIX_PATTERN = /(?<=^|[^\w\\-]|\\\w)([A-Za-z0-9][\w-]*?)___/g;
+// One Droid MCP tool name `<server>___<tool>` in an exact-name list.
+const FACTORYDROID_MCP_TOOL_NAME_PATTERN = /^([A-Za-z0-9][\w-]*?)___(.+)$/;
+// An exact name of an MCP server with no tool part, such as `mcp__memory`.
+const BARE_MCP_SERVER_NAME_PATTERN = /^mcp__(?!.*__)\S+$/;
+
+function isFactorydroidMatchAll(matcher: string): boolean {
+  return matcher === "*" || matcher === "";
+}
+
+function isFactorydroidExactNameList(matcher: string): boolean {
+  return FACTORYDROID_EXACT_NAME_LIST_PATTERN.test(matcher);
+}
+
+/**
+ * Rewrite a canonical (Claude Code-shaped) matcher for Droid.
+ *
+ * An exact-name list is written as is, because Droid aliases the Claude Code
+ * names (`Bash`, `Write`, `WebFetch`, `Agent`, `mcp__<server>__<tool>`) in it.
+ * A regex is tested against the Droid name only, and since CLI v1.32.0 an MCP
+ * tool's Droid name is `<server>___<tool>` ("MCP tool names changed, so a hook
+ * matcher must use the name Droid lists for the tool"). A Claude Code-shaped
+ * regex such as `mcp__github__.*` or `^Bash$` would therefore never fire: the
+ * whole-word Claude Code names are rewritten to the Droid ones and
+ * `mcp__<server>__` to Droid's `<server>___`. A name split inside a group
+ * (`Web(Fetch|Search)`) is not a whole word and is left as written.
+ * https://docs.factory.com/harness/hooks
+ * https://docs.factory.com/changelog/release-notes (CLI v1.32.0)
+ */
+function canonicalToFactorydroidMatcher({
+  matcher,
+  eventName,
+  warn,
+}: {
+  matcher: string;
+  eventName: string;
+  warn: (message: string) => void;
+}): string {
+  if (!FACTORYDROID_TOOL_MATCHER_EVENTS.has(eventName) || isFactorydroidMatchAll(matcher)) {
+    return matcher;
+  }
+  if (isFactorydroidExactNameList(matcher)) {
+    const bareServers = matcher
+      .split(/[|,]/)
+      .map((name) => name.trim())
+      .filter((name) => BARE_MCP_SERVER_NAME_PATTERN.test(name));
+    if (bareServers.length > 0) {
+      warn(
+        `Factory Droid reads the "${eventName}" matcher ${quoteValueForWarning(matcher)} as a ` +
+          `list of exact tool names, and ` +
+          `${bareServers.map((name) => quoteValueForWarning(name)).join(", ")} names an MCP ` +
+          `server with no tool part, which matches nothing. Use \`mcp__<server>__<tool>\` for ` +
+          `one tool, or a regex such as \`mcp__<server>__.*\` for every tool of the server.`,
+      );
+    }
+    return matcher;
+  }
+  const translated = replaceMatcherNames(
+    matcher.replace(CANONICAL_MCP_PREFIX_PATTERN, (_match, server: string) => `${server}___`),
+    CANONICAL_TO_FACTORYDROID_TOOL_NAMES,
+  );
+  if (LEFTOVER_CANONICAL_MCP_PATTERN.test(translated)) {
+    warn(
+      `Factory Droid tests a regex matcher against the Droid name of an MCP tool, ` +
+        `\`<server>___<tool>\`, so the "${eventName}" matcher ${quoteValueForWarning(matcher)} ` +
+        `has a \`mcp__\` part whose server name is not a literal, so it cannot be translated ` +
+        `and is written as-is; it will never match an MCP tool. Spell the server out, as in ` +
+        `\`mcp__<server>__.*\`, once per server.`,
+    );
+  }
+  return translated;
+}
+
+/** One exact tool name, as Droid spells it, in the canonical spelling. */
+function factorydroidToCanonicalToolName(name: string): string {
+  const mcp = FACTORYDROID_MCP_TOOL_NAME_PATTERN.exec(name);
+  if (mcp) {
+    return `mcp__${mcp[1]}__${mcp[2]}`;
+  }
+  return Object.hasOwn(FACTORYDROID_TO_CANONICAL_TOOL_NAMES, name)
+    ? (FACTORYDROID_TO_CANONICAL_TOOL_NAMES[name] ?? name)
+    : name;
+}
+
+/**
+ * Reverse of {@link canonicalToFactorydroidMatcher} for import, on the same
+ * tool events: Droid names and `<server>___` prefixes come back in the
+ * canonical spelling, so the imported matcher also works on other targets.
+ * That holds for an exact-name list too, whose items are mapped one by one;
+ * Droid accepts the canonical aliases there, so generating it again still
+ * selects the same tools.
+ */
+function factorydroidToCanonicalMatcher(
+  matcher: string,
+  { eventName }: { eventName: string },
+): string {
+  if (!FACTORYDROID_TOOL_MATCHER_EVENTS.has(eventName) || isFactorydroidMatchAll(matcher)) {
+    return matcher;
+  }
+  if (isFactorydroidExactNameList(matcher)) {
+    // Each item keeps the spaces around it, so only the names change.
+    return matcher.replace(/[^|,]+/g, (item) =>
+      item.replace(/\S(?:.*\S)?/, (name) => factorydroidToCanonicalToolName(name)),
+    );
+  }
+  return replaceMatcherNames(
+    matcher.replace(
+      FACTORYDROID_MCP_PREFIX_PATTERN,
+      (_match, server: string) => `mcp__${server}__`,
+    ),
+    FACTORYDROID_TO_CANONICAL_TOOL_NAMES,
+  );
+}
 
 /**
  * Whether a `settings.json` body carries hook declarations, i.e. an object under
@@ -93,6 +247,10 @@ export const FACTORYDROID_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   booleanPassthroughFields: [
     { canonical: "preserveRiskLevel", tool: "preserveRiskLevel", events: new Set(["preToolUse"]) },
   ],
+  matcherTranslation: {
+    toTool: canonicalToFactorydroidMatcher,
+    toCanonical: factorydroidToCanonicalMatcher,
+  },
 };
 
 /** Droid's nine event names, the keys a standalone `hooks.json` is made of. */

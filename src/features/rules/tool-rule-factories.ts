@@ -21,6 +21,7 @@ import { RovodevSkill } from "../skills/rovodev-skill.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AiassistantRule } from "./aiassistant-rule.js";
+import { AiderdeskRule } from "./aiderdesk-rule.js";
 import { AmpRule } from "./amp-rule.js";
 import { AntigravityCliRule } from "./antigravity-cli-rule.js";
 import { AntigravityIdeRule } from "./antigravity-ide-rule.js";
@@ -50,6 +51,7 @@ import { DevinPluginRule } from "./devin-plugin-rule.js";
 import { DevinRule } from "./devin-rule.js";
 import { DshRule } from "./dsh-rule.js";
 import { FactorydroidRule } from "./factorydroid-rule.js";
+import { FxRule } from "./fx-rule.js";
 import { GajaecodeRule } from "./gajaecode-rule.js";
 import { GitlabduoRule } from "./gitlabduo-rule.js";
 import { GooseRule } from "./goose-rule.js";
@@ -244,6 +246,24 @@ export type ToolRuleFactory = {
      */
     getRuleOptionWarnings?(rules: RulesyncRule[]): string[];
     /**
+     * Warnings `generate` (only) prints after looking at the project's files
+     * for this tool, such as tool files a previous rulesync version wrote that
+     * the tool no longer reads. Run once per output root and run, shared by
+     * targets with the same hook. See `RulesProcessor.warnForGenerate` and
+     * {@link QoderRule.getGenerateWarnings}.
+     */
+    getGenerateWarnings?(params: { outputRoot?: string; global?: boolean }): Promise<string[]>;
+    /**
+     * Why an imported tool rule must be skipped given the rulesync rules that
+     * already exist, or `undefined` to import it: for a file generate writes
+     * from source rules under other names, whose import would duplicate their
+     * content. See {@link ClaudecodeRule.getImportSkipReasonForSourceRules}.
+     */
+    getImportSkipReasonForSourceRules?(params: {
+      toolRule: ToolRule;
+      sourceRules: RulesyncRule[];
+    }): string | undefined;
+    /**
      * Warnings about the generated tool rules that only this tool needs, printed
      * after the shared generate warnings and before the instruction budget
      * check. See {@link WarpRule.getGenerationWarnings}.
@@ -277,7 +297,9 @@ export type ToolRuleFactory = {
      * The tool reads the project root rule from a file another target writes
      * (OpenHands reads the `agentsmd` target's `AGENTS.md`), so this target
      * emits non-root rules only: root and `localRoot` rules are left out, and
-     * no "missing root rule" warning is printed. Project scope only.
+     * no "missing root rule" warning is printed. Project scope only: in global
+     * mode the root rule is converted as usual (AiderDesk writes it into its
+     * global rules directory, since it reads no global `AGENTS.md`).
      */
     skipsRootRule?: boolean;
     /** Whether this tool supports global (user scope) mode */
@@ -380,6 +402,27 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // so no reference section is injected into a root file (there is no root).
         supportsGlobal: false,
         ruleDiscoveryMode: "auto",
+      },
+    },
+  ],
+  [
+    "aiderdesk",
+    {
+      class: AiderdeskRule,
+      meta: {
+        // Rules are plain Markdown files in `.aider-desk/rules/` (project) and
+        // `~/.aider-desk/rules/` (global), which AiderDesk always loads (top
+        // level only). In a project the root rule stays in the `agentsmd`
+        // target's `AGENTS.md`, which AiderDesk loads on its own; there is no
+        // global `AGENTS.md`, so in global mode the root rule is written into
+        // the rules directory as `AGENTS.md`.
+        // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/configuration/project-specific-rules.md
+        // https://github.com/magiksoft/aider-desk/blob/main/src/main/task/task.ts
+        extension: "md",
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        skipsRootRule: true,
+        nonRootImportGlob: "*.md",
       },
     },
   ],
@@ -511,6 +554,10 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         ruleDiscoveryMode: "auto",
         localRootMode: "separate-local-file",
         localRootFileName: "CLAUDE.local.md",
+        // Several `claudecode.channel: loop` rules all resolve to the one
+        // `.claude/loop.md`, so they concatenate in source order. No other
+        // two claudecode rules share an output path.
+        collisionPolicy: "compose",
       },
     },
   ],
@@ -763,6 +810,24 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         supportsGlobal: true,
         ruleDiscoveryMode: "toon",
         collisionPolicy: "compose",
+      },
+    },
+  ],
+  [
+    "fx",
+    {
+      class: FxRule,
+      meta: {
+        // fx reads the shared project `AGENTS.md` files (root and nested),
+        // which the `agentsmd` target already writes, so this target is
+        // global-only: it writes the user file `~/.fx/AGENTS.md`. There is no
+        // user rules directory, so non-root rules fold into that file.
+        // https://fx.sh/docs/configure-fx/project-instructions.md
+        extension: "md",
+        supportsProject: false,
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
       },
     },
   ],
@@ -1146,7 +1211,9 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // `AGENTS.local.md` overlay) and auto-loads `.qoder/rules/**/*.md` by
         // their `trigger` frontmatter; the user scope mirrors it under
         // `~/.qoder/`. Directory-scoped rules (`agentsmd.subprojectPath`) go to
-        // `<dir>/.qoder/rules/` (imported back via `getNestedFilePatterns`).
+        // `.qoder/rules/<dir>/`, since Qoder reads project rules only from the
+        // root `.qoder/rules/` (legacy `<dir>/.qoder/rules/` files are still
+        // imported via `getNestedFilePatterns`).
         // Commands, subagents and skills are native, so no
         // simulated additionalConventions are needed.
         // https://docs.qoder.com/en/cli/04-extending-qoder-cli/memory

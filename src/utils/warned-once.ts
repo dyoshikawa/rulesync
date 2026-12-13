@@ -18,10 +18,21 @@ type RunWarningState = {
    * sources alike (a deprecated target alias) would otherwise print twice.
    */
   scopeMessages: Set<string>;
+  /**
+   * Entries one feature placed in a file shared with a later feature of the
+   * same run, keyed by file: the later feature keeps them instead of treating
+   * them as stale. Lives here because it needs exactly the run's lifetime.
+   */
+  sharedEntries: Map<string, readonly string[]>;
 };
 
 function createRunWarningState(): RunWarningState {
-  return { messages: new Set(), carriedFilesIncomplete: false, scopeMessages: new Set() };
+  return {
+    messages: new Set(),
+    carriedFilesIncomplete: false,
+    scopeMessages: new Set(),
+    sharedEntries: new Map(),
+  };
 }
 
 /**
@@ -102,6 +113,37 @@ export function resetRunWarningState(): void {
   const state = currentState();
   state.messages.clear();
   state.carriedFilesIncomplete = false;
+  state.sharedEntries.clear();
+}
+
+/**
+ * Record the entries a feature owns in a shared file for the rest of this run
+ * (see `RunWarningState.sharedEntries`). A later call for the same key
+ * replaces the earlier one.
+ */
+export function recordRunSharedEntries(key: string, entries: readonly string[]): void {
+  currentState().sharedEntries.set(key, [...entries]);
+}
+
+/** The entries recorded for `key` in this run, or `undefined` when none were. */
+export function getRunSharedEntries(key: string): readonly string[] | undefined {
+  return currentState().sharedEntries.get(key);
+}
+
+const runFeaturesKey = (target: string): string => `run-features:${target}`;
+
+/**
+ * Record the features a generate or import runs for `target`, so an adapter
+ * whose file another feature of the same run also writes can tell whether that
+ * feature takes part.
+ */
+export function recordRunFeatures(target: string, features: readonly string[]): void {
+  recordRunSharedEntries(runFeaturesKey(target), features);
+}
+
+/** The features recorded for `target` in this run, or `undefined` outside one. */
+export function getRunFeatures(target: string): readonly string[] | undefined {
+  return getRunSharedEntries(runFeaturesKey(target));
 }
 
 /**

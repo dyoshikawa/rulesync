@@ -1513,6 +1513,76 @@ describe("config-resolver", () => {
       ).rejects.toThrow(/outputRoot must not be the filesystem root/);
     });
   });
+
+  describe("KIRO_HOME overlapping an input root", () => {
+    const originalKiroHome = process.env.KIRO_HOME;
+
+    afterEach(() => {
+      if (originalKiroHome === undefined) delete process.env.KIRO_HOME;
+      else process.env.KIRO_HOME = originalKiroHome;
+    });
+
+    it("refuses a global kiro-cli run whose KIRO_HOME is the rulesync source directory", async () => {
+      process.env.KIRO_HOME = join(resolve(testDir), ".rulesync");
+
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["kiro-cli"],
+          global: true,
+        }),
+      ).rejects.toThrow("KIRO_HOME");
+    });
+
+    it("names the configuration file when only its targets include kiro-cli", async () => {
+      process.env.KIRO_HOME = join(resolve(testDir), ".rulesync");
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["kiro-cli", "claudecode"] }),
+      );
+
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["claudecode"],
+          global: true,
+        }),
+      ).rejects.toThrow(/configuration files \(.*rulesync\.jsonc" \/ ".*rulesync\.local\.jsonc"\)/);
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["kiro-cli"],
+          global: true,
+        }),
+      ).rejects.toThrow(/^(?![\s\S]*configuration file)[\s\S]*KIRO_HOME/);
+    });
+
+    it("leaves project runs, other targets and a KIRO_HOME beside the sources alone", async () => {
+      process.env.KIRO_HOME = join(resolve(testDir), ".rulesync");
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["kiro-cli"],
+        }),
+      ).resolves.toBeDefined();
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["kiro-ide"],
+          global: true,
+        }),
+      ).resolves.toBeDefined();
+
+      process.env.KIRO_HOME = join(resolve(testDir), "kiro-work");
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["kiro-cli"],
+          global: true,
+        }),
+      ).resolves.toBeDefined();
+    });
+  });
 });
 
 describe("resolveEffectiveInputRoots", () => {

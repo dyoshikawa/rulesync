@@ -1,4 +1,13 @@
-import { constants, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
+import {
+  constants,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  type Stats,
+} from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import {
   cp,
@@ -15,10 +24,21 @@ import {
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
-import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  posix,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from "node:path";
 
 import { kebabCase } from "es-toolkit";
-import { globbySync, isGitIgnoredSync } from "globby";
+import { globbySync, isIgnoredByIgnoreFilesSync } from "globby";
 
 import { mapWithConcurrency } from "./concurrency.js";
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
@@ -357,6 +377,28 @@ export async function ensureDir(dirPath: string): Promise<void> {
 }
 
 /**
+ * Whether the part of `filePath` below `rootDir` holds a name containing a
+ * backslash, on a platform whose separator is `/` (elsewhere a backslash is the
+ * separator and no name can hold one).
+ *
+ * The project-wide nested scans (nested rule files, nested skills directories)
+ * refuse such paths. Since globby 17 a glob reports the name as it is on disk,
+ * but Rulesync still reads a backslash as a separator wherever it turns a path
+ * into POSIX form (`toPosixPath`), so `b\\ack/AGENTS.md` would be imported as the
+ * subproject `b/ack` and written back there by the next generate: content
+ * scoped to a location it was never found at.
+ */
+export function relativePathHoldsBackslashName({
+  rootDir,
+  filePath,
+}: {
+  rootDir: string;
+  filePath: string;
+}): boolean {
+  return sep === "/" && relative(rootDir, filePath).includes("\\");
+}
+
+/**
  * Drop paths that sit inside a directory the project's git ignore rules exclude.
  *
  * Deliberately tests the **directories** above each file rather than the file
@@ -368,7 +410,12 @@ export async function ensureDir(dirPath: string): Promise<void> {
  *
  * Ignore rules come from the `.gitignore` files at and below `rootDir`; a parent
  * repository's rules are not consulted, so running against a subdirectory of a
- * repository only sees that subdirectory's own rules.
+ * repository only sees that subdirectory's own rules. That is why this asks
+ * `isIgnoredByIgnoreFilesSync` for the `.gitignore` files rather than calling
+ * `isGitIgnoredSync`: since globby 17 the latter also reads every `.gitignore`
+ * above `rootDir` up to the repository root, so a project kept in a directory
+ * its parent repository ignores (a scratch checkout under an ignored `tmp/`)
+ * would have every nested path dropped.
  *
  * `ownedDirPath` names a tool-owned directory (such as `.trae/rules`) whose
  * per-subdirectory copies are what the scan discovers. `rulesync gitignore`
@@ -396,10 +443,11 @@ export function filterOutPathsInGitIgnoredDirectories({
     return filePaths;
   }
 
-  // Symbolic links are not followed while the `.gitignore` files are collected,
-  // as git does: following them lets a pair of links such as `a -> ..` keep the
-  // search running forever.
-  const isIgnored = isGitIgnoredSync({ cwd: rootDir, suppressErrors, followSymbolicLinks: false });
+  // Without the `gitignore` option only the `.gitignore` files at and below
+  // `rootDir` are read; see the note above. Patterns ending in `.gitignore`
+  // do not follow symbolic links, as git does, so a pair of links such as
+  // `a -> ..` cannot keep the search running forever.
+  const isIgnored = isIgnoredByIgnoreFilesSync("**/.gitignore", { cwd: rootDir, suppressErrors });
   const resolvedRoot = resolve(rootDir);
   const cache = new Map<string, boolean>();
 
@@ -1654,10 +1702,11 @@ export async function listFileNames(
  * globbed.
  *
  * The recursive counterpart of {@link listFileNames}, and there for the same
- * reason: globby reads a backslash as a path separator and rewrites it in the
- * paths it returns, so a file named `back\\slash.md` comes back as
- * `back/slash.md` — a path that belongs to no file, under a name that belongs
- * to no file either.
+ * reason: globby up to version 16 read a backslash as a path separator and
+ * rewrote it in the paths it returned, so a file named `back\\slash.md` came
+ * back as `back/slash.md` — a path that belongs to no file, under a name that
+ * belongs to no file either. A walk keeps the name as it is on disk whatever
+ * the glob library does with it.
  *
  * A root that is not there is an empty root. A root that is there but cannot be
  * read is reported, so it is never mistaken for an empty one — as is a
@@ -1964,5 +2013,112 @@ export async function removeTempDirectory(tempDir: string): Promise<void> {
     await rm(tempDir, { recursive: true, force: true });
   } catch {
     // Best-effort cleanup; silently ignore errors
+  }
+}
+
+/**
+ * Whether `ancestor` is `descendant` itself or one of its ancestors.
+ * `relative(ancestor, descendant)` stays inside `ancestor` exactly then.
+ * Windows' `relative` already compares case-insensitively.
+ */
+export function isSameOrAncestor({
+  path,
+  ancestor,
+  descendant,
+  caseInsensitive = false,
+}: {
+  path: typeof posix | typeof win32;
+  ancestor: string;
+  descendant: string;
+  caseInsensitive?: boolean;
+}): boolean {
+  const fromAncestor = caseInsensitive
+    ? path.relative(ancestor.toLowerCase(), descendant.toLowerCase())
+    : path.relative(ancestor, descendant);
+  return (
+    fromAncestor === "" ||
+    (fromAncestor !== ".." &&
+      !fromAncestor.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(fromAncestor))
+  );
+}
+
+/**
+ * The real path of `target`: its nearest existing ancestor with symbolic links
+ * resolved, joined with the part that does not exist yet. A dangling symbolic
+ * link on the way is followed to where it points, so a link into a directory
+ * that does not exist yet is judged by its destination, not by its own name.
+ */
+export function realpathOfNearestExisting(target: string): string {
+  return resolveNearestExisting({ target, linksFollowed: 0 });
+}
+
+// The same bound most systems put on a chain of symbolic links (ELOOP).
+const MAX_DANGLING_LINKS_FOLLOWED = 40;
+
+function resolveNearestExisting({
+  target,
+  linksFollowed,
+}: {
+  target: string;
+  linksFollowed: number;
+}): string {
+  const missing: string[] = [];
+  let current = target;
+  while (!existsSync(current)) {
+    const linkTarget = readDanglingLink(current);
+    if (linkTarget !== undefined) {
+      if (linksFollowed >= MAX_DANGLING_LINKS_FOLLOWED) {
+        throw new Error(`Too many symbolic links while resolving ${target}`);
+      }
+      return resolveNearestExisting({
+        target: join(resolve(dirname(current), linkTarget), ...missing),
+        linksFollowed: linksFollowed + 1,
+      });
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    missing.unshift(basename(current));
+    current = parent;
+  }
+  return join(realpathSync.native(current), ...missing);
+}
+
+function readDanglingLink(path: string): string | undefined {
+  try {
+    return lstatSync(path).isSymbolicLink() ? readlinkSync(path) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether `ancestor` is `descendant` itself or one of its ancestors, compared
+ * both as spelled and with symbolic links resolved (for the parts that exist),
+ * so a link cannot disguise the relationship. The comparison uses the current
+ * platform's path rules and ignores case on macOS and Windows. A path whose
+ * links cannot be resolved is judged as spelled only.
+ */
+export function isSameOrAncestorIncludingLinks({
+  ancestor,
+  descendant,
+}: {
+  ancestor: string;
+  descendant: string;
+}): boolean {
+  const path = process.platform === "win32" ? win32 : posix;
+  const caseInsensitive = process.platform === "darwin" || process.platform === "win32";
+  if (isSameOrAncestor({ path, ancestor, descendant, caseInsensitive })) {
+    return true;
+  }
+  try {
+    return isSameOrAncestor({
+      path,
+      ancestor: realpathOfNearestExisting(ancestor),
+      descendant: realpathOfNearestExisting(descendant),
+      caseInsensitive,
+    });
+  } catch {
+    return false;
   }
 }

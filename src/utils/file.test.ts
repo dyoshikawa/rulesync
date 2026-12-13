@@ -712,6 +712,55 @@ describe("file utilities", () => {
         ).toEqual(["/etc/hostname"]);
       });
 
+      it("should not consult the .gitignore of a parent repository", async () => {
+        // globby 17's `isGitIgnoredSync` reads every `.gitignore` up to the
+        // repository root; the scans honour only those at and below `rootDir`,
+        // so a project kept inside a directory its parent repository ignores
+        // still has its nested files found.
+        const repoDir = join(testDir, "repo");
+        await ensureDir(join(repoDir, ".git"));
+        await writeFileContent(join(repoDir, ".gitignore"), "scratch/\nvendored/\n");
+        const rootDir = join(repoDir, "scratch", "project");
+        const kept = join(rootDir, "packages", "api", "AGENTS.md");
+        const keptVendored = join(rootDir, "vendored", "dep", "AGENTS.md");
+        await writeFileContent(kept, "keep");
+        await writeFileContent(keptVendored, "keep");
+
+        expect(
+          filterOutPathsInGitIgnoredDirectories({ rootDir, filePaths: [kept, keptVendored] }),
+        ).toEqual([kept, keptVendored]);
+      });
+
+      it("should honour a negation that re-includes an ignored directory", async () => {
+        await writeFileContent(join(testDir, ".gitignore"), "build*/\n!build-keep/\n");
+        const kept = join(testDir, "build-keep", "AGENTS.md");
+        const dropped = join(testDir, "build-out", "AGENTS.md");
+        await writeFileContent(kept, "keep");
+        await writeFileContent(dropped, "drop");
+
+        expect(
+          filterOutPathsInGitIgnoredDirectories({ rootDir: testDir, filePaths: [kept, dropped] }),
+        ).toEqual([kept]);
+      });
+
+      it("should anchor a nested .gitignore's rule to its own directory", async () => {
+        // `/gen/` in `packages/api/.gitignore` names `packages/api/gen` only.
+        await writeFileContent(join(testDir, "packages", "api", ".gitignore"), "/gen/\n");
+        const dropped = join(testDir, "packages", "api", "gen", "AGENTS.md");
+        const keptDeeper = join(testDir, "packages", "api", "src", "gen", "AGENTS.md");
+        const keptElsewhere = join(testDir, "packages", "web", "gen", "AGENTS.md");
+        await writeFileContent(dropped, "drop");
+        await writeFileContent(keptDeeper, "keep");
+        await writeFileContent(keptElsewhere, "keep");
+
+        expect(
+          filterOutPathsInGitIgnoredDirectories({
+            rootDir: testDir,
+            filePaths: [dropped, keptDeeper, keptElsewhere],
+          }),
+        ).toEqual([keptDeeper, keptElsewhere]);
+      });
+
       it("should keep everything when the project has no ignore rules", async () => {
         const filePath = join(testDir, "packages", "api", "AGENTS.md");
         await writeFileContent(filePath, "keep");
@@ -790,8 +839,8 @@ describe("file utilities", () => {
 
     describe("listSubdirectoryNames and listFileNames", () => {
       it("should keep a name containing a backslash, which a glob rewrites", async () => {
-        // The bug this exists for: globby reads the backslash as a separator and
-        // returns `<root>/back/slash`, whose basename names nothing on disk.
+        // The bug this exists for: globby ≤16 read the backslash as a separator
+        // and returned `<root>/back/slash`, whose basename names nothing on disk.
         await ensureDir(join(testDir, "back\\slash"));
         await ensureDir(join(testDir, "plain"));
         await writeFileContent(join(testDir, "back\\slash.md"), "content");

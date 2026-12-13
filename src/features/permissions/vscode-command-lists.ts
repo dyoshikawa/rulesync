@@ -66,9 +66,10 @@ function firstPrefix(text: string, stopAt: RegExp): string | undefined {
   const prefix = index < 0 ? text : text.slice(0, index);
   // A blank prefix is not a usable answer. The empty string is a prefix of
   // every command, so acting on it would deny everything; a whitespace-only one
-  // is dropped outright by `mergeCommandLists`, which filters on
-  // `cmd.trim().length > 0`, so claiming the deny now takes effect would be a
-  // lie.
+  // is dropped outright by the Roo lineage's `mergeCommandLists` (Zoo Code's
+  // `sanitizeCommandList` in `commandScope.ts` after v3.100.0), both of which
+  // filter on `trim().length > 0`, so claiming the deny now takes effect would
+  // be a lie.
   return prefix.trim() === "" ? undefined : prefix;
 }
 
@@ -270,7 +271,8 @@ function resolveInertDenies({
  * extension's own approval prompt in charge.
  *
  * The two lists are handled **asymmetrically when empty**, because their
- * contributed defaults are asymmetric. The extension reads the effective
+ * contributed defaults are asymmetric. The reasons below hold for the Roo Code
+ * lineage and for Zoo Code v3.100.0 and earlier, which read the effective
  * configuration value, so an absent key resolves to whatever the wider scopes
  * supply:
  *
@@ -291,6 +293,15 @@ function resolveInertDenies({
  * (The lists the extension finally uses are still merged with its own
  * global-state entries, which live in VS Code extension storage rather than in
  * any committable file, so they are outside what rulesync can express.)
+ *
+ * Zoo Code releases after v3.100.0 (Zoo-Code-Org/Zoo-Code#2056) read the
+ * workspace layer by itself through `inspect()` and combine it with the live
+ * user-level list (`readCommandListScopes` / `selectLiveGlobalCommandList` in
+ * `src/core/auto-approval/commandScope.ts`). There a workspace `[]` empties only
+ * the workspace layer — the contributed `git log`/`git diff`/`git show`
+ * defaults still apply at user level — and a workspace `[]` deny list cannot
+ * erase a user-scope one. Both writes above are harmless under that model, so
+ * one behavior serves every release.
  *
  * Glob- and regex-shaped patterns — which the canonical `bash` category carries
  * for most other targets, since claudecode writes `Bash(rm -rf *)` — are
