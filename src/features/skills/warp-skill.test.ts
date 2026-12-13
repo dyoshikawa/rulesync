@@ -189,6 +189,93 @@ Shared skill body.`;
       expect(skill.getFrontmatter().name).toBe("shared-skill");
       expect(skill.getBody()).toBe("Shared skill body.");
     });
+
+    it("should derive name from dirName and description from the first non-heading paragraph when frontmatter is omitted", async () => {
+      const skillDir = join(testDir, ".warp", "skills", "no-fm");
+      await ensureDir(skillDir);
+      await writeFileContent(
+        join(skillDir, SKILL_FILE_NAME),
+        "# Deploy\n\nDeploys the service\nto production.\n\nSecond paragraph that is not part of the description.",
+      );
+
+      const skill = await WarpSkill.fromDir({ outputRoot: testDir, dirName: "no-fm" });
+
+      expect(skill.getFrontmatter()).toEqual({
+        name: "no-fm",
+        description: "Deploys the service to production.",
+      });
+      expect(skill.toRulesyncSkill().getFrontmatter()).toMatchObject({
+        name: "no-fm",
+        description: "Deploys the service to production.",
+      });
+    });
+
+    it("should derive only missing name from dirName when description is present", async () => {
+      const skillDir = join(testDir, ".warp", "skills", "desc-only");
+      await ensureDir(skillDir);
+      await writeFileContent(
+        join(skillDir, SKILL_FILE_NAME),
+        "---\ndescription: Explicit description\n---\n\nBody text.",
+      );
+
+      const skill = await WarpSkill.fromDir({ outputRoot: testDir, dirName: "desc-only" });
+
+      expect(skill.getFrontmatter()).toEqual({
+        name: "desc-only",
+        description: "Explicit description",
+      });
+    });
+
+    it("should derive only missing description and truncate it to 512 characters", async () => {
+      const skillDir = join(testDir, ".warp", "skills", "long-desc");
+      await ensureDir(skillDir);
+      const longParagraph = "a".repeat(600);
+      await writeFileContent(
+        join(skillDir, SKILL_FILE_NAME),
+        `---\nname: custom-name\n---\n\n# Heading\n\n${longParagraph}\n\nNext paragraph.`,
+      );
+
+      const skill = await WarpSkill.fromDir({ outputRoot: testDir, dirName: "long-desc" });
+
+      expect(skill.getFrontmatter().name).toBe("custom-name");
+      expect(skill.getFrontmatter().description).toBe("a".repeat(512));
+    });
+
+    it("should derive name and description when loading from the import-only .agents/skills root", async () => {
+      const skillDir = join(testDir, ".agents", "skills", "shared-no-fm");
+      await ensureDir(skillDir);
+      await writeFileContent(
+        join(skillDir, SKILL_FILE_NAME),
+        "# Shared Skill\n\nRuns shared checks.",
+      );
+
+      const skill = await WarpSkill.fromDir({
+        outputRoot: testDir,
+        relativeDirPath: join(".agents", "skills"),
+        dirName: "shared-no-fm",
+      });
+
+      expect(skill.getFrontmatter()).toEqual({
+        name: "shared-no-fm",
+        description: "Runs shared checks.",
+      });
+    });
+
+    it.each([
+      ["a headings-only body", "# Title\n\n## Section\n"],
+      ["an empty body", "---\nname: empty-skill\n---\n"],
+    ])(
+      "should refuse to import a skill without description and with %s",
+      async (_label, content) => {
+        const skillDir = join(testDir, ".warp", "skills", "empty-skill");
+        await ensureDir(skillDir);
+        await writeFileContent(join(skillDir, SKILL_FILE_NAME), content);
+
+        await expect(
+          WarpSkill.fromDir({ outputRoot: testDir, dirName: "empty-skill" }),
+        ).rejects.toThrow(/no description and its body has no paragraph/);
+      },
+    );
   });
 
   describe("isTargetedByRulesyncSkill", () => {
@@ -215,14 +302,18 @@ Shared skill body.`;
   });
 
   describe("validation schema", () => {
-    it("should require name and description", () => {
+    it("should allow optional name and description while rejecting invalid types", () => {
       const validFrontmatter: WarpSkillFrontmatter = {
         name: "test-skill",
         description: "Test description",
       };
 
       expect(WarpSkillFrontmatterSchema.safeParse(validFrontmatter).success).toBe(true);
-      expect(WarpSkillFrontmatterSchema.safeParse({ name: "x" }).success).toBe(false);
+      expect(WarpSkillFrontmatterSchema.safeParse({}).success).toBe(true);
+      expect(WarpSkillFrontmatterSchema.safeParse({ name: "x" }).success).toBe(true);
+      expect(WarpSkillFrontmatterSchema.safeParse({ description: "y" }).success).toBe(true);
+      expect(WarpSkillFrontmatterSchema.safeParse({ name: 123 }).success).toBe(false);
+      expect(WarpSkillFrontmatterSchema.safeParse({ description: 123 }).success).toBe(false);
     });
   });
 
