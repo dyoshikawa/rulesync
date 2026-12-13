@@ -182,6 +182,15 @@ function mergeStricter({ target, rules }: { target: Rules; rules: Rules }): void
   }
 }
 
+/** Whether two rule maps hold the same patterns with the same actions. */
+function rulesEqual(a: Rules, b: Rules): boolean {
+  const aKeys = Object.keys(a);
+  return (
+    aKeys.length === Object.keys(b).length &&
+    aKeys.every((pattern) => Object.hasOwn(b, pattern) && a[pattern] === b[pattern])
+  );
+}
+
 /** Whether a DeepCode tool key is a tool-name wildcard rather than one tool's name. */
 function isToolWildcard(toolKey: string): boolean {
   return /[*?[]/.test(toolKey);
@@ -530,17 +539,27 @@ export function convertFromDeepcodePermissions({
     const rules = parseDeepcodeSpec({ toolKey, spec, invalid });
     if (rules !== undefined) parsed.push([toolKey, rules]);
   }
+  const widened: string[] = [];
   for (let index = parsed.length - 1; index >= 0; index -= 1) {
     const entry = parsed[index];
     if (!entry) continue;
     const [toolKey] = entry;
     let rules = entry[1];
+    // A shared wildcard key (the all-tools `*`) is what every target reads,
+    // so a restriction folded into it applies to every tool, not only the
+    // ones the later key's name matches.
+    const sharedWildcard =
+      isToolWildcard(toolKey) && DEEPCODE_TOOL_TO_CATEGORY[toolKey] !== undefined;
     for (const [laterKey, laterRules] of parsed.slice(index + 1)) {
       if (!toolKeyCovers({ broad: laterKey, narrow: toolKey })) continue;
       if (writesAfterOnRegenerate({ laterKey, earlierKey: toolKey })) continue;
+      const before = rules;
       for (const [pattern, action] of Object.entries(laterRules)) {
         if (action === "allow") continue;
         rules = foldLaterRestriction({ rules, pattern, action });
+      }
+      if (sharedWildcard && !rulesEqual(before, rules)) {
+        widened.push(`${quoteValueForWarning(laterKey)} into ${quoteValueForWarning(toolKey)}`);
       }
     }
     // Keep the evaluation order after folding, so a stricter, more specific
@@ -565,6 +584,12 @@ export function convertFromDeepcodePermissions({
     } else {
       toolScoped[toolKey] = rules;
     }
+  }
+  if (widened.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL} permission key(s) ${widened.toReversed().join(", ")}: the later wildcard key's ask/deny rules were folded into the all-tools key, so they now apply to every tool and to every target that reads the shared permission block, not only the tools the wildcard matches. Review the imported "*" rules and move the restriction to the specific tools if that is stricter than intended.`,
+    );
   }
   if (invalid.length > 0) {
     warnWithFallback(

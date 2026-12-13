@@ -482,6 +482,64 @@ describe("DevinHooks", () => {
       expect(parsed.hooks).toEqual(config.hooks);
     });
 
+    it("should round-trip the sessionTitle event via the SessionTitle key", async () => {
+      const config = {
+        version: 1,
+        hooks: {
+          sessionTitle: [{ type: "command", command: "title.sh", timeout: 5 }],
+        },
+      };
+
+      const devinHooks = await DevinHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: makeRulesyncHooks(config),
+        validate: false,
+      });
+
+      const generated = JSON.parse(devinHooks.getFileContent());
+      expect(generated.SessionTitle).toEqual([
+        { hooks: [{ type: "command", command: "title.sh", timeout: 5 }] },
+      ]);
+
+      const parsed = JSON.parse(devinHooks.toRulesyncHooks().getFileContent());
+      expect(parsed.hooks).toEqual(config.hooks);
+    });
+
+    it("should drop a matcher authored on sessionTitle", async () => {
+      const devinHooks = await DevinHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: makeRulesyncHooks({
+          version: 1,
+          hooks: {
+            sessionTitle: [{ type: "command", command: "title.sh", matcher: "exec" }],
+          },
+        }),
+        validate: false,
+      });
+
+      const generated = JSON.parse(devinHooks.getFileContent());
+      expect(generated.SessionTitle).toEqual([
+        { hooks: [{ type: "command", command: "title.sh" }] },
+      ]);
+    });
+
+    it("should import SessionTitle hooks as the canonical sessionTitle event", () => {
+      const devinHooks = new DevinHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".devin",
+        relativeFilePath: "hooks.v1.json",
+        fileContent: JSON.stringify({
+          SessionTitle: [{ matcher: "", hooks: [{ type: "command", command: "./title.sh" }] }],
+        }),
+        validate: false,
+      });
+
+      const parsed = JSON.parse(devinHooks.toRulesyncHooks().getFileContent());
+      expect(parsed.hooks).toEqual({
+        sessionTitle: [{ type: "command", command: "./title.sh" }],
+      });
+    });
+
     it("should import PostCompact as an alias of postCompact, keeping PostCompaction hooks too", () => {
       const devinHooks = new DevinHooks({
         outputRoot: testDir,

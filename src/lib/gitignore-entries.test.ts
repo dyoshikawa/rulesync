@@ -244,6 +244,8 @@ describe("registry derivation", () => {
       "takt::general::**/.takt/make/",
       "takt::general::**/.takt/config.yaml",
       "takt::rules::**/.takt/workflows/rules/",
+      // Machine-check definitions under rulesync's own `.takt/checks/` namespace.
+      "takt::checks::**/.takt/checks/rulesync/",
       // Muse Code's `--subagent-worktree-isolation` worktrees, which the
       // runtime removes only when they are clean (issue #2727).
       "musecode::general::**/.muse/worktrees/",
@@ -304,6 +306,9 @@ describe("registry derivation", () => {
       // The allowlist is user-scope only; earlier versions wrote a project
       // `.junie/allowlist.json` Junie never reads (issue #2411).
       "junie::permissions::**/.junie/allowlist.json",
+      // Copilot project MCP moved to the root `.mcp.json`; earlier versions
+      // wrote `.vscode/mcp.json` (issue #4180).
+      "copilot::mcp::**/.vscode/mcp.json",
       // Vibe subagent system prompts live in `.vibe/prompts/`, outside the
       // `.vibe/agents/` path `getSettablePaths` names (issue #2423).
       "vibe::subagents::**/.vibe/prompts/",
@@ -313,6 +318,10 @@ describe("registry derivation", () => {
       // by createCodexcliBashRulesFile, outside getSettablePaths. Only the
       // rulesync-owned file is ignored, not the whole user-authorable directory.
       "codexcli::permissions::**/.codex/rules/rulesync.rules",
+      // Amp's `.amp/plugins/rulesync-permissions.ts` plugin is written by
+      // AmpPermissions.getAuxiliaryFiles, outside getSettablePaths (which names
+      // the shared settings file). Only the rulesync-owned plugin is ignored.
+      "amp::permissions::**/.amp/plugins/rulesync-permissions.ts",
       // Shared trees and global-scope outputs (emitted under the home dir).
       "rovodev::skills::**/.agents/skills/",
       "rovodev::commands::**/.rovodev/prompts.yml",
@@ -578,6 +587,7 @@ describe("filterGitignoreEntries", () => {
       expect(result).toContain("**/.github/instructions/");
       expect(result).toContain("**/.github/prompts/");
       expect(result).not.toContain("**/.github/agents/");
+      // `.vscode/mcp.json` is a legacy copilot MCP output, so the mcp feature owns it.
       expect(result).not.toContain("**/.vscode/mcp.json");
       expect(result).not.toContain("**/CLAUDE.md");
     });

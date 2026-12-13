@@ -71,6 +71,10 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   // Grok sandbox profiles: rulesync owns only `[profiles.rulesync]`; the
   // user's own custom profiles sit beside it in both scopes.
   ".grok/sandbox.toml",
+  // Junie CLI config: the project file and the user one share the same
+  // `.junie/config.json` layout and carry the user's own Junie settings beside
+  // the default `model` (and, for the user file, the `hooks` block).
+  ".junie/config.json",
   // Letta Code settings: the project file and the user one share the same
   // `.letta/settings.json` layout and carry the user's own settings beside the
   // `hooks` and `permissions` blocks.

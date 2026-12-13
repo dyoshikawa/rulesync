@@ -11,11 +11,14 @@ import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { AiassistantMcp } from "./aiassistant-mcp.js";
+import { AiderdeskMcp } from "./aiderdesk-mcp.js";
 import { AmpMcp } from "./amp-mcp.js";
 import { AntigravityCliMcp } from "./antigravity-cli-mcp.js";
 import { AntigravityIdeMcp } from "./antigravity-ide-mcp.js";
 import { AntigravityPluginMcp } from "./antigravity-plugin-mcp.js";
 import { AugmentcodeMcp } from "./augmentcode-mcp.js";
+import { AugmentcodePluginMcp } from "./augmentcode-plugin-mcp.js";
+import { BbMcp } from "./bb-mcp.js";
 import { BobMcp } from "./bob-mcp.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import { ClaudecodePluginMcp } from "./claudecode-plugin-mcp.js";
@@ -24,7 +27,9 @@ import { CodebuddyMcp } from "./codebuddy-mcp.js";
 import { CodebuffMcp } from "./codebuff-mcp.js";
 import { CodewhaleMcp } from "./codewhale-mcp.js";
 import { CodexcliMcp } from "./codexcli-mcp.js";
+import { CodexcliPluginMcp } from "./codexcli-plugin-mcp.js";
 import { CommandcodeMcp } from "./commandcode-mcp.js";
+import { CommandcodePluginMcp } from "./commandcode-plugin-mcp.js";
 import { ContinueMcp } from "./continue-mcp.js";
 import { CopilotMcp } from "./copilot-mcp.js";
 import { CopilotcliMcp } from "./copilotcli-mcp.js";
@@ -38,6 +43,7 @@ import { DevinMcp } from "./devin-mcp.js";
 import { DevinPluginMcp } from "./devin-plugin-mcp.js";
 import { DshMcp } from "./dsh-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
+import { FxMcp } from "./fx-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
 import { GitlabduoPluginMcp } from "./gitlabduo-plugin-mcp.js";
@@ -163,6 +169,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
+    "aiderdesk",
+    {
+      // `.aider-desk/mcp-servers.json` (project) and
+      // `~/.aider-desk/mcp-servers.json` (global), `{ "mcpServers": { ... } }`.
+      // https://github.com/magiksoft/aider-desk/blob/main/docs-site/docs/agent-mode/mcp-servers.md
+      class: AiderdeskMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
     "amp",
     {
       class: AmpMcp,
@@ -230,8 +251,9 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     "augmentcode-plugin",
     {
       // An Auggie plugin declares its servers in a Claude-style `.mcp.json`
-      // (`mcpServers`) at the plugin root. https://docs.augmentcode.com/cli/plugins
-      class: ClaudecodeMcp,
+      // (`mcpServers`) at the plugin root, with stdio servers converted as for
+      // `.augment/settings.json`. https://docs.augmentcode.com/cli/plugins
+      class: AugmentcodePluginMcp,
       meta: {
         supportsProject: true,
         supportsGlobal: false,
@@ -252,6 +274,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       meta: {
         supportsProject: true,
         supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "bb",
+    {
+      // bb (0.51.0+) forwards the servers of the thread folder's `.mcp.json`
+      // (Claude Code's format, shared with `claudecode`) to every ACP agent it
+      // runs. It has no file-based user-level MCP config, so project only.
+      // https://github.com/get-bb/bb/blob/main/docs/configuration.md#custom-acp-agents
+      class: BbMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
       },
@@ -370,6 +408,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
     },
   ],
   [
+    "codexcli-plugin",
+    {
+      // A Codex Agent Plugins bundle declares its servers in `mcp.json` at the
+      // plugin root, which has no tool filters (those live in the user's
+      // `config.toml` under `plugins.<plugin>.mcp_servers.<server>`).
+      // https://developers.openai.com/plugins/build/plugins
+      class: CodexcliPluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
     "commandcode",
     {
       // Command Code reads the project `.mcp.json` at the repository root and
@@ -380,6 +434,21 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       meta: {
         supportsProject: true,
         supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "commandcode-plugin",
+    {
+      // A Command Code Agent Plugins bundle declares its servers in `mcp.json`
+      // at the plugin root, which has no tool filters.
+      // https://commandcode.ai/docs/plugins
+      class: CommandcodePluginMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
       },
@@ -406,8 +475,9 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // `~/.copilot/mcp-config.json`, shared with `copilotcli`.
         supportsGlobal: true,
         // The global portable file reads it as the `tools` allowlist (the same
-        // writer as `copilotcli`); the project `.vscode/mcp.json` documents no
-        // per-server tool filter.
+        // writer as `copilotcli`). The project `.mcp.json` is shared with
+        // Claude Code and the other targets writing it, none of which emit a
+        // tool filter there, so project mode keeps the shared pass-through.
         supportsEnabledTools: { project: false, global: true },
         supportsDisabledTools: false,
       },
@@ -534,6 +604,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // https://docs.factory.com/harness/mcp
         supportsEnabledTools: true,
         supportsDisabledTools: true,
+      },
+    },
+  ],
+  [
+    "fx",
+    {
+      // fx reads user MCP servers from `~/.fx/mcp.json`. In a project it reads
+      // the shared `.mcp.json`, which other targets (claudecode) already
+      // write, so this target is global-only.
+      // https://fx.sh/docs/capabilities/mcp.md
+      class: FxMcp,
+      meta: {
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
       },
     },
   ],

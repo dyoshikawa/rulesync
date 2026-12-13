@@ -935,6 +935,206 @@ describe("CopilotcliMcp", () => {
     });
   });
 
+  describe("oauth (issue #4197)", () => {
+    const generate = async (mcpServers: Record<string, unknown>) => {
+      const logger = { warn: vi.fn() } as unknown as Logger;
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      });
+      const copilotCliMcp = await CopilotcliMcp.fromRulesyncMcp({ rulesyncMcp, logger });
+      return { servers: copilotCliMcp.getJson().mcpServers, warn: vi.mocked(logger.warn) };
+    };
+
+    const importServers = (mcpServers: Record<string, unknown>) =>
+      new CopilotcliMcp({
+        relativeDirPath: ".github",
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      })
+        .toRulesyncMcp()
+        .getJson().mcpServers;
+
+    it("should write the canonical oauth object as Copilot CLI's flat OAuth fields", async () => {
+      const { servers, warn } = await generate({
+        remote: {
+          type: "http",
+          url: "https://example.com/mcp",
+          oauth: { clientId: "client-1", callbackPort: 8765, scopes: ["read", "write"] },
+        },
+      });
+
+      expect(servers).toEqual({
+        remote: {
+          type: "http",
+          url: "https://example.com/mcp",
+          oauthClientId: "client-1",
+          oauthScopes: ["read", "write"],
+          auth: { redirectPort: 8765 },
+        },
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("should split a space-separated oauth.scope into oauthScopes", async () => {
+      const { servers } = await generate({
+        remote: { url: "https://example.com/mcp", oauth: { scope: "read  write" } },
+      });
+
+      expect(servers?.remote).toEqual({
+        type: "http",
+        url: "https://example.com/mcp",
+        oauthScopes: ["read", "write"],
+      });
+    });
+
+    it("should keep flat fields the server already sets over their nested spelling", async () => {
+      const { servers, warn } = await generate({
+        remote: {
+          type: "sse",
+          url: "https://example.com/sse",
+          oauthClientId: "native",
+          auth: { redirectPort: 9000, other: true },
+          oauth: { clientId: "nested", callbackPort: 8765 },
+        },
+      });
+
+      expect(servers?.remote).toEqual({
+        type: "sse",
+        url: "https://example.com/sse",
+        oauthClientId: "native",
+        auth: { redirectPort: 9000, other: true },
+      });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeping 'oauthClientId'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeping 'auth.redirectPort'"));
+    });
+
+    it("should merge the callback port into an existing auth object", async () => {
+      const { servers } = await generate({
+        remote: {
+          url: "https://example.com/mcp",
+          auth: { other: true },
+          oauth: { callbackPort: 8765 },
+        },
+      });
+
+      expect(servers?.remote).toEqual({
+        type: "http",
+        url: "https://example.com/mcp",
+        auth: { other: true, redirectPort: 8765 },
+      });
+    });
+
+    it("should drop unsupported and malformed oauth keys with a warning", async () => {
+      const { servers, warn } = await generate({
+        remote: {
+          url: "https://example.com/mcp",
+          oauth: {
+            clientId: "",
+            callbackPort: 70000,
+            authServerMetadataUrl: "https://auth.example.com/.well-known",
+          },
+        },
+      });
+
+      expect(servers?.remote).toEqual({ type: "http", url: "https://example.com/mcp" });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("dropping 'oauth.authServerMetadataUrl'"),
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("dropping malformed 'oauth.clientId'"),
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("dropping malformed 'oauth.callbackPort'"),
+      );
+    });
+
+    it("should drop a non-object oauth with a warning", async () => {
+      const { servers, warn } = await generate({
+        remote: { url: "https://example.com/mcp", oauth: true },
+      });
+
+      expect(servers?.remote).toEqual({ type: "http", url: "https://example.com/mcp" });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("dropping 'oauth'"));
+    });
+
+    it("should drop oauth from a local server with a warning", async () => {
+      const { servers, warn } = await generate({
+        local: { command: "node", args: ["server.js"], oauth: { clientId: "client-1" } },
+      });
+
+      expect(servers?.local).toEqual({ type: "stdio", command: "node", args: ["server.js"] });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("reads only on remote (http/sse) servers"),
+      );
+    });
+
+    it("should import the flat OAuth fields back into the canonical oauth object", () => {
+      expect(
+        importServers({
+          remote: {
+            type: "http",
+            url: "https://example.com/mcp",
+            oauthClientId: "client-1",
+            oauthScopes: ["read"],
+            oauthPublicClient: false,
+            oauthGrantType: "client_credentials",
+            auth: { redirectPort: 8765 },
+          },
+        }),
+      ).toEqual({
+        remote: {
+          type: "http",
+          url: "https://example.com/mcp",
+          oauthPublicClient: false,
+          oauthGrantType: "client_credentials",
+          oauth: { clientId: "client-1", scopes: ["read"], callbackPort: 8765 },
+        },
+      });
+    });
+
+    it("should not fold OAuth fields on a local server", () => {
+      expect(
+        importServers({
+          local: { type: "stdio", command: "node", oauthClientId: "client-1" },
+        }),
+      ).toEqual({ local: { command: "node", oauthClientId: "client-1" } });
+    });
+
+    it("should merge a legacy nested oauth object with the flat fields winning", () => {
+      expect(
+        importServers({
+          remote: {
+            type: "http",
+            url: "https://example.com/mcp",
+            oauthClientId: "flat",
+            auth: { redirectPort: 8765, other: true },
+            oauth: { clientId: "legacy", callbackPort: 1234 },
+          },
+        }),
+      ).toEqual({
+        remote: {
+          type: "http",
+          url: "https://example.com/mcp",
+          auth: { other: true },
+          oauth: { clientId: "flat", callbackPort: 8765 },
+        },
+      });
+    });
+
+    it("should round-trip the canonical oauth object through generate and import", async () => {
+      const canonical = {
+        type: "http",
+        url: "https://example.com/mcp",
+        oauth: { clientId: "client-1", callbackPort: 8765, scopes: ["read"] },
+      };
+      const { servers } = await generate({ remote: canonical });
+
+      expect(importServers(servers ?? {})).toEqual({ remote: canonical });
+    });
+  });
+
   describe("validate", () => {
     it("should return successful validation result", () => {
       const jsonData = {

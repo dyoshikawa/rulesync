@@ -114,6 +114,7 @@ const rulesNonRootTargets = [
   { target: "omp", outputPath: join(".omp", "rules", "overview.md") },
   { target: "gajaecode", outputPath: join(".gjc", "rules", "overview.md") },
   { target: "openhands", outputPath: join(".openhands", "skills", "rules", "overview.md") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "rules", "overview.md") },
 ] as const;
 
 describe("E2E: rules", () => {
@@ -276,6 +277,37 @@ This is a test rule for E2E testing.
     expect(imported).toContain("root: false");
     expect(imported).toContain("- src/**/*.ts");
     expect(imported).toContain("- test/**/*.ts");
+    expect(imported).toContain("Use strict mode.");
+  });
+
+  // AiderDesk reads the root rule from the agentsmd target's AGENTS.md and
+  // every top-level `.aider-desk/rules/*.md` as plain Markdown.
+  it("should write AiderDesk non-root rules only and import them back", async () => {
+    const testDir = getTestDir();
+    const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+    const outputDir = join(testDir, ".aider-desk", "rules");
+    await writeFileContent(
+      join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME),
+      "---\nroot: true\ntargets: ['*']\n---\n\n# Root rule\n",
+    );
+    await writeFileContent(
+      join(rulesDir, "typescript.md"),
+      "---\ntargets: ['*']\nglobs: ['src/**/*.ts']\n---\n\nUse strict mode.\n",
+    );
+    await writeFileContent(join(outputDir, "orphan.md"), "Old.\n");
+
+    await runGenerate({ target: "aiderdesk", features: "rules", deleteFiles: true });
+
+    expect(await fileExists(join(outputDir, RULESYNC_OVERVIEW_FILE_NAME))).toBe(false);
+    expect(await fileExists(join(outputDir, "orphan.md"))).toBe(false);
+    expect(await readFileContent(join(outputDir, "typescript.md"))).toBe("Use strict mode.\n");
+
+    await removeFile(join(rulesDir, "typescript.md"));
+    await removeFile(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    await runImport({ target: "aiderdesk", features: "rules" });
+
+    const imported = await readFileContent(join(rulesDir, "typescript.md"));
+    expect(imported).toContain("root: false");
     expect(imported).toContain("Use strict mode.");
   });
 
@@ -2648,9 +2680,11 @@ This is a test project for E2E testing.
     expect(await fileExists(join(testDir, ".trae", "rules", "api.md"))).toBe(false);
   });
 
-  // Qoder loads `.qoder/rules/` in any project subdirectory on demand.
+  // Earlier rulesync versions wrote directory-scoped rules to
+  // `<dir>/.qoder/rules/`, which Qoder no longer loads: they are imported and
+  // moved under the root `.qoder/rules/`, the only project rules directory.
   // https://docs.qoder.com/cli/memory
-  it("should import nested qoder rules and round-trip their subproject scope", async () => {
+  it("should import legacy nested qoder rules and move them under the root .qoder/rules", async () => {
     const testDir = getTestDir();
 
     // The entry `rulesync gitignore` writes for Qoder must not hide the nested
@@ -2690,17 +2724,19 @@ This is a test project for E2E testing.
     await runGenerate({ target: "qoder", features: "rules" });
 
     const generatedGlob = await readFileContent(
-      join(testDir, "packages", "app", ".qoder", "rules", "sub", "lint.md"),
+      join(testDir, ".qoder", "rules", "packages", "app", "sub", "lint.md"),
     );
     expect(generatedGlob).toContain("trigger: glob");
-    expect(generatedGlob).toContain("src/**/*.ts");
-    expect(generatedGlob).not.toContain("packages/app/src");
+    expect(generatedGlob).toContain("packages/app/src/**/*.ts");
 
     const generated = await readFileContent(
-      join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
+      join(testDir, ".qoder", "rules", "packages", "app", "app.md"),
     );
     expect(generated).toContain("App Instructions");
     expect(generated).toContain("trigger: model_decision");
+    expect(await fileExists(join(testDir, "packages", "app", ".qoder", "rules", "app.md"))).toBe(
+      false,
+    );
     expect(await fileExists(join(testDir, ".qoder", "rules", "app.md"))).toBe(false);
   });
 });
@@ -2708,6 +2744,7 @@ This is a test project for E2E testing.
 const rulesGlobalTargets = [
   { target: "claudecode", outputPath: join(".claude", "CLAUDE.md") },
   { target: "codebuddy", outputPath: join(".codebuddy", "CODEBUDDY.md") },
+  { target: "fx", outputPath: join(".fx", "AGENTS.md") },
   { target: "codebuff", outputPath: ".AGENTS.md" },
   { target: "copilot", outputPath: join(".copilot", "copilot-instructions.md") },
   { target: "maki", outputPath: join(makiGlobalConfigDir(), "AGENTS.md") },
@@ -2765,6 +2802,7 @@ const rulesGlobalTargets = [
   { target: "dsh", outputPath: join(".dsh", "AGENTS.md") },
   { target: "deepcode", outputPath: join(".deepcode", "AGENTS.md") },
   { target: "bb", outputPath: join(".bb", "AGENTS.md") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "rules", "AGENTS.md") },
 ] as const;
 
 describe("E2E: rules (global mode)", () => {
@@ -2815,6 +2853,49 @@ This is a global test rule for E2E testing.
       expect(generatedContent).toContain("Global Test Rule");
     },
   );
+
+  // AiderDesk reads no global AGENTS.md, so the global root rule sits beside
+  // the non-root rules in ~/.aider-desk/rules/.
+  it("should write AiderDesk global rules into ~/.aider-desk/rules and import them back", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const env = { HOME_DIR: homeDir };
+    const rulesDir = join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+    const outputDir = join(homeDir, ".aider-desk", "rules");
+    await writeFileContent(
+      join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME),
+      "---\nroot: true\ntargets: ['*']\n---\n\n# Global root\n",
+    );
+    await writeFileContent(
+      join(rulesDir, "style.md"),
+      "---\ntargets: ['*']\nglobs: ['**/*']\n---\n\nUse tabs.\n",
+    );
+    await writeFileContent(join(outputDir, "orphan.md"), "Old.\n");
+
+    await runGenerate({
+      target: "aiderdesk",
+      features: "rules",
+      global: true,
+      deleteFiles: true,
+      env,
+    });
+
+    expect(await readFileContent(join(outputDir, "AGENTS.md"))).toBe("# Global root\n");
+    expect(await readFileContent(join(outputDir, "style.md"))).toBe("Use tabs.\n");
+    expect(await fileExists(join(outputDir, "orphan.md"))).toBe(false);
+
+    await removeFile(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    await removeFile(join(rulesDir, "style.md"));
+    await runImport({ target: "aiderdesk", features: "rules", global: true, env });
+
+    const root = await readFileContent(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    expect(root).toContain("root: true");
+    expect(root).toContain("# Global root");
+    const style = await readFileContent(join(rulesDir, "style.md"));
+    expect(style).toContain("root: false");
+    expect(style).toContain("Use tabs.");
+    expect(await fileExists(join(rulesDir, "AGENTS.md"))).toBe(false);
+  });
 
   it.each([
     {

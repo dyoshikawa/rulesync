@@ -13,6 +13,10 @@ import {
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { ValidationResult } from "../../types/ai-file.js";
+import {
+  getClaudecodeConfigDir,
+  getClaudecodeRelativeDirPath,
+} from "../../utils/claudecode-config-dir.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
@@ -247,13 +251,21 @@ export class ClaudecodeRule extends ToolRule {
       // Claude Code reads user-scoped modular rules from `~/.claude/rules/*.md`
       // (https://code.claude.com/docs/en/memory — "User-level rules"), so global
       // non-root rules are generated there instead of being dropped.
+      // `CLAUDE_CONFIG_DIR` relocates that directory, which then is the output
+      // root itself (see `getClaudecodeRelativeDirPath`).
       return {
         root: {
-          relativeDirPath: join(CLAUDECODE_DIR, "."),
+          relativeDirPath: getClaudecodeRelativeDirPath({
+            global,
+            relativeDirPath: join(CLAUDECODE_DIR, "."),
+          }),
           relativeFilePath: CLAUDECODE_RULE_FILE_NAME,
         },
         nonRoot: {
-          relativeDirPath: join(CLAUDECODE_DIR, CLAUDECODE_RULES_DIR_NAME),
+          relativeDirPath: getClaudecodeRelativeDirPath({
+            global,
+            relativeDirPath: join(CLAUDECODE_DIR, CLAUDECODE_RULES_DIR_NAME),
+          }),
         },
       };
     }
@@ -292,15 +304,17 @@ export class ClaudecodeRule extends ToolRule {
    * hold files users write by hand, which rulesync cannot tell from its own,
    * so `--delete` and the derived `.gitignore` leave them alone.
    */
-  static getExtraFixedFiles(_params: { global?: boolean } = {}): ToolRuleExtraFixedFile[] {
+  static getExtraFixedFiles({
+    global = false,
+  }: { global?: boolean } = {}): ToolRuleExtraFixedFile[] {
     return [
       {
-        relativeDirPath: CLAUDECODE_DIR,
+        relativeDirPath: this.getLoopDirPath({ global }),
         relativeFilePath: CLAUDECODE_LOOP_FILE_NAME,
         importOnly: true,
       },
       {
-        relativeDirPath: CLAUDECODE_OUTPUT_STYLES_DIR_PATH,
+        relativeDirPath: this.getOutputStylesDirPath({ global }),
         relativeFilePath: OUTPUT_STYLE_FILE_GLOB,
         importOnly: true,
       },
@@ -358,7 +372,10 @@ export class ClaudecodeRule extends ToolRule {
       }
       const bytes = Buffer.byteLength(toolRule.getFileContent(), "utf8");
       if (bytes > CLAUDECODE_LOOP_MAX_BYTES) {
-        const path = `${global ? "~/" : ""}${CLAUDECODE_DIR}/${CLAUDECODE_LOOP_FILE_NAME}`;
+        const path =
+          global && getClaudecodeConfigDir() !== undefined
+            ? toolRule.getFilePath()
+            : `${global ? "~/" : ""}${CLAUDECODE_DIR}/${CLAUDECODE_LOOP_FILE_NAME}`;
         warnings.push(
           `${path} is ${bytes} bytes, but Claude Code truncates loop.md beyond ${CLAUDECODE_LOOP_MAX_BYTES} bytes. Shorten the claudecode.channel: loop rules.`,
         );
@@ -410,25 +427,48 @@ export class ClaudecodeRule extends ToolRule {
     return !frontmatter.root && channel === "loop" ? "loop" : undefined;
   }
 
+  /**
+   * The directory of `loop.md`: `.claude/` under the project or the home
+   * directory, or the root of a `CLAUDE_CONFIG_DIR` relocation.
+   */
+  private static getLoopDirPath({ global }: { global: boolean }): string {
+    return getClaudecodeRelativeDirPath({ global, relativeDirPath: CLAUDECODE_DIR });
+  }
+
+  /** `.claude/output-styles/`, relocated by `CLAUDE_CONFIG_DIR` in global scope. */
+  private static getOutputStylesDirPath({ global }: { global: boolean }): string {
+    return getClaudecodeRelativeDirPath({
+      global,
+      relativeDirPath: CLAUDECODE_OUTPUT_STYLES_DIR_PATH,
+    });
+  }
+
   private static isLoopPath({
     relativeDirPath,
     relativeFilePath,
+    global,
   }: {
     relativeDirPath: string | undefined;
     relativeFilePath: string;
+    global: boolean;
   }): boolean {
-    return relativeDirPath === CLAUDECODE_DIR && relativeFilePath === CLAUDECODE_LOOP_FILE_NAME;
+    return (
+      relativeDirPath === this.getLoopDirPath({ global }) &&
+      relativeFilePath === CLAUDECODE_LOOP_FILE_NAME
+    );
   }
 
   private static isOutputStylePath({
     relativeDirPath,
     relativeFilePath,
+    global,
   }: {
     relativeDirPath: string | undefined;
     relativeFilePath: string;
+    global: boolean;
   }): boolean {
     return isDirectMarkdownChild({
-      outputStylesDirPath: CLAUDECODE_OUTPUT_STYLES_DIR_PATH,
+      outputStylesDirPath: this.getOutputStylesDirPath({ global }),
       relativeDirPath,
       relativeFilePath,
     });
@@ -517,13 +557,14 @@ export class ClaudecodeRule extends ToolRule {
     global = false,
     relativeDirPath: overrideDirPath,
   }: ToolRuleFromFileParams): Promise<ClaudecodeRule> {
-    if (this.isLoopPath({ relativeDirPath: overrideDirPath, relativeFilePath })) {
+    if (this.isLoopPath({ relativeDirPath: overrideDirPath, relativeFilePath, global })) {
+      const loopDirPath = this.getLoopDirPath({ global });
       const fileContent = await readFileContent(
-        join(outputRoot, CLAUDECODE_DIR, CLAUDECODE_LOOP_FILE_NAME),
+        join(outputRoot, loopDirPath, CLAUDECODE_LOOP_FILE_NAME),
       );
       return new ClaudecodeRule({
         outputRoot,
-        relativeDirPath: CLAUDECODE_DIR,
+        relativeDirPath: loopDirPath,
         relativeFilePath: CLAUDECODE_LOOP_FILE_NAME,
         frontmatter: {},
         body: fileContent.trim(),
@@ -533,8 +574,8 @@ export class ClaudecodeRule extends ToolRule {
       });
     }
 
-    if (this.isOutputStylePath({ relativeDirPath: overrideDirPath, relativeFilePath })) {
-      return this.outputStyleFromFile({ outputRoot, relativeFilePath, validate });
+    if (this.isOutputStylePath({ relativeDirPath: overrideDirPath, relativeFilePath, global })) {
+      return this.outputStyleFromFile({ outputRoot, relativeFilePath, validate, global });
     }
 
     const paths = this.getSettablePaths({ global });
@@ -593,16 +634,19 @@ export class ClaudecodeRule extends ToolRule {
     outputRoot,
     relativeFilePath,
     validate,
+    global,
   }: {
     outputRoot: string;
     relativeFilePath: string;
     validate: boolean;
+    global: boolean;
   }): Promise<ClaudecodeRule> {
-    const filePath = join(outputRoot, CLAUDECODE_OUTPUT_STYLES_DIR_PATH, relativeFilePath);
+    const outputStylesDirPath = this.getOutputStylesDirPath({ global });
+    const filePath = join(outputRoot, outputStylesDirPath, relativeFilePath);
     const fileContent = await readFileContent(filePath);
     const base = {
       outputRoot,
-      relativeDirPath: CLAUDECODE_OUTPUT_STYLES_DIR_PATH,
+      relativeDirPath: outputStylesDirPath,
       relativeFilePath,
       frontmatter: {},
       validate,
@@ -660,14 +704,14 @@ export class ClaudecodeRule extends ToolRule {
     const paths = this.getSettablePaths({ global });
 
     // The channel paths are the same under the project and the home
-    // directory, so they do not depend on `global`.
+    // directory; only a `CLAUDE_CONFIG_DIR` relocation changes them.
     const channel = this.findChannel(rulesyncRule);
     if (channel === "loop") {
       return new ClaudecodeRule({
         outputRoot,
         frontmatter: {},
         body: rulesyncRule.getBody(),
-        relativeDirPath: CLAUDECODE_DIR,
+        relativeDirPath: this.getLoopDirPath({ global }),
         relativeFilePath: CLAUDECODE_LOOP_FILE_NAME,
         validate,
         root: false,
@@ -695,7 +739,7 @@ export class ClaudecodeRule extends ToolRule {
             "keep-coding-instructions": keepCodingInstructions,
           }),
         },
-        relativeDirPath: CLAUDECODE_OUTPUT_STYLES_DIR_PATH,
+        relativeDirPath: this.getOutputStylesDirPath({ global }),
         relativeFilePath: `${stem}.md`,
         validate,
         root: false,

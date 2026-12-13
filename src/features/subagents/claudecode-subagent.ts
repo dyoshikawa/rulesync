@@ -5,6 +5,7 @@ import { z } from "zod/mini";
 import { CLAUDECODE_AGENTS_DIR_PATH } from "../../constants/claudecode-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import {
@@ -13,6 +14,7 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import type { Logger } from "../../utils/logger.js";
+import { warnOnOversizedClaudecodeFrontmatter } from "../shared/claudecode-frontmatter-size.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -74,9 +76,13 @@ export class ClaudecodeSubagent extends ToolSubagent {
     this.body = body;
   }
 
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolSubagentSettablePaths {
+  static getSettablePaths({ global }: { global?: boolean } = {}): ToolSubagentSettablePaths {
+    // `CLAUDE_CONFIG_DIR` relocates `~/.claude/agents/` in global scope.
     return {
-      relativeDirPath: CLAUDECODE_AGENTS_DIR_PATH,
+      relativeDirPath: getClaudecodeRelativeDirPath({
+        global,
+        relativeDirPath: CLAUDECODE_AGENTS_DIR_PATH,
+      }),
     };
   }
 
@@ -188,6 +194,13 @@ export class ClaudecodeSubagent extends ToolSubagent {
     // Generate proper file content with Claude Code specific frontmatter
     const body = rulesyncSubagent.getBody();
     const fileContent = stringifyFrontmatter(body, claudecodeFrontmatter);
+    warnOnOversizedClaudecodeFrontmatter({
+      kind: "agent",
+      name: rulesyncSubagent.getRelativeFilePath(),
+      frontmatter: claudecodeFrontmatter,
+      global,
+      logger,
+    });
 
     const paths = this.getSettablePaths({ global });
 

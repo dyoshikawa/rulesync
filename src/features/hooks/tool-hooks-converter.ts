@@ -317,6 +317,13 @@ export type ToolHooksConverterConfig = {
    */
   prefixDotRelativeCommandsOnly?: boolean;
   /**
+   * When true, an exec-form hook (`args` present) keeps its `command` as
+   * written. For a tool that spawns the exec form with no shell and no
+   * variable expansion (fx), where a `${VAR}` placeholder would stay literal
+   * and the hook would fail to start.
+   */
+  leavesExecFormCommandsVerbatim?: boolean;
+  /**
    * When true, prompt/agent hooks emit the canonical `model` field. Only tools
    * that document a per-hook model selector (Claude Code) should opt in —
    * other prompt-capable tools (Factory Droid, Devin) do not document the
@@ -350,8 +357,9 @@ export type ToolHooksConverterConfig = {
    * names differ from the canonical (Claude Code) spelling. `toTool` runs on
    * generate, after the `wildcardMatcherMeansAll` normalization and only on
    * events that keep their matcher, and may warn about names it cannot
-   * translate; `toCanonical` runs on import. Hooks whose matchers translate to
-   * the same tool matcher share one group.
+   * translate; `toCanonical` runs on import and gets the canonical event the
+   * matcher belongs to. Hooks whose matchers translate to the same tool matcher
+   * share one group.
    */
   matcherTranslation?: {
     toTool: (args: {
@@ -359,7 +367,7 @@ export type ToolHooksConverterConfig = {
       eventName: string;
       warn: (message: string) => void;
     }) => string;
-    toCanonical: (matcher: string) => string;
+    toCanonical: (matcher: string, context: { eventName: string }) => string;
   };
   /**
    * The unit of the tool's per-hook `timeout` field. The canonical `timeout` is
@@ -549,6 +557,25 @@ function runsInPosixShell({
 }
 
 /**
+ * Whether generate writes the hook's `command` exactly as authored: always for
+ * a tool that only strips its project directory variable on import, and for
+ * the exec form of a tool that spawns it with no variable expansion.
+ */
+function keepsCommandVerbatim({
+  def,
+  converterConfig,
+}: {
+  def: HooksConfig["hooks"][string][number];
+  converterConfig: ToolHooksConverterConfig;
+}): boolean {
+  if (converterConfig.stripsProjectDirVarOnImportOnly) return true;
+  return (
+    (converterConfig.leavesExecFormCommandsVerbatim ?? false) &&
+    isExecFormHook({ args: def.args, converterConfig })
+  );
+}
+
+/**
  * Apply the optional project directory variable prefix to a command string.
  */
 function applyCommandPrefix({
@@ -558,7 +585,7 @@ function applyCommandPrefix({
   def: HooksConfig["hooks"][string][number];
   converterConfig: ToolHooksConverterConfig;
 }): unknown {
-  if (converterConfig.stripsProjectDirVarOnImportOnly) {
+  if (keepsCommandVerbatim({ def, converterConfig })) {
     return def.command;
   }
   const commandText = def.command;
@@ -2042,7 +2069,7 @@ function toolHookToCanonical({
   });
   const matcher =
     typeof rawEntry.matcher === "string" && converterConfig.matcherTranslation
-      ? converterConfig.matcherTranslation.toCanonical(rawEntry.matcher)
+      ? converterConfig.matcherTranslation.toCanonical(rawEntry.matcher, { eventName })
       : rawEntry.matcher;
   return {
     type: hookType,

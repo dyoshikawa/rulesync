@@ -289,6 +289,15 @@ export const RulesyncSkillFrontmatterSchema = z.looseObject({
   // `name`/`description`, so this section only carries keys a hand-written
   // SKILL.md happens to add.
   amp: z.optional(z.looseObject({})),
+  // JetBrains Junie documents `skill-dependencies` (other skill names this
+  // skill depends on) beside `name`/`description`; this section carries it and
+  // any other key a hand-written SKILL.md adds.
+  // https://junie.jetbrains.com/docs/agent-skills.html
+  junie: z.optional(
+    z.looseObject({
+      "skill-dependencies": z.optional(z.array(z.string())),
+    }),
+  ),
   devin: z.optional(
     z.looseObject({
       "argument-hint": z.optional(z.string()),

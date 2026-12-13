@@ -21,9 +21,10 @@ import {
 } from "./tool-subagent.js";
 
 // Letta Code custom subagent frontmatter. `name` and `description` are
-// required; `tools` (a comma-separated list or `all`), `model`,
-// `memoryBlocks` and `skills` are the documented optional fields. Unknown keys
-// pass through so newer Letta Code releases keep round-tripping.
+// required; `tools` (a comma-separated list or `all`), `model`, `skills`,
+// `fork`, `launchProfile` and `sandbox` (`none` / `read-only` / `memory-write` /
+// `cross-agent`, since v0.34.95) are the optional fields Letta Code reads.
+// Unknown keys pass through so newer Letta Code releases keep round-tripping.
 // @see https://docs.letta.com/configuration/subagents/index.md
 const LettacodeSubagentFrontmatterSchema = z.looseObject({
   name: z.string(),

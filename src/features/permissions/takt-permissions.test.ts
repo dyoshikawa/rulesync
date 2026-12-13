@@ -1557,6 +1557,7 @@ describe("TaktPermissions", () => {
             workflow_runtime_prepare: { custom_scripts: true },
             workflow_command_gates: { custom_scripts: true },
             workflow_system_commands: { custom_scripts: true },
+            workflow_machine_checks: { custom_scripts: true },
             sync_conflict_resolver: { auto_approve_tools: false },
             allow_git_hooks: true,
             allow_git_filters: false,
@@ -1572,6 +1573,7 @@ describe("TaktPermissions", () => {
       expect(parsed.workflow_runtime_prepare).toEqual({ custom_scripts: true });
       expect(parsed.workflow_command_gates).toEqual({ custom_scripts: true });
       expect(parsed.workflow_system_commands).toEqual({ custom_scripts: true });
+      expect(parsed.workflow_machine_checks).toEqual({ custom_scripts: true });
       expect(parsed.sync_conflict_resolver).toEqual({ auto_approve_tools: false });
       expect(parsed.allow_git_hooks).toBe(true);
       expect(parsed.allow_git_filters).toBe(false);
@@ -1756,6 +1758,8 @@ describe("TaktPermissions", () => {
           "  custom_scripts: true",
           "workflow_system_commands:",
           "  custom_scripts: true",
+          "workflow_machine_checks:",
+          "  custom_scripts: true",
           "",
         ].join("\n"),
       });
@@ -1765,6 +1769,7 @@ describe("TaktPermissions", () => {
         allow_git_hooks: true,
         workflow_runtime_prepare: { custom_scripts: true },
         workflow_system_commands: { custom_scripts: true },
+        workflow_machine_checks: { custom_scripts: true },
       });
     });
 
