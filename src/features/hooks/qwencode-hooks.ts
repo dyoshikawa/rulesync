@@ -13,12 +13,19 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isStringArray } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
-import { buildImportedHooksConfig, isSafeStringArray } from "./tool-hooks-converter.js";
+import {
+  buildImportedHooksConfig,
+  emitKeywordFields,
+  importKeywordFields,
+  isSafeStringArray,
+  type KeywordPassthroughFieldSpec,
+} from "./tool-hooks-converter.js";
 import {
   ToolHooks,
   type ToolHooksFromRulesyncHooksParams,
@@ -80,15 +87,74 @@ function qwencodeCommandTimeoutToCanonicalTimeout(timeout: number | undefined): 
 }
 
 /**
+ * Qwen Code v0.29.4 (PR #18975) spells the canonical `failClosed` as
+ * `onFailure: "block"` on command and http hooks, turning a hook that cannot
+ * start, errors or times out into a blocking decision. `"continue"` is the
+ * default, so `false` is omitted on generate and read back from `"continue"`
+ * on import. `"block"` is evaluated only for synchronous hooks on the eight
+ * events below; elsewhere, and on a background `async` command hook, it has no
+ * effect, so a `true` there is dropped with a warning.
+ * https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md#block-the-action-when-a-hook-fails
+ */
+const QWENCODE_ON_FAILURE_FIELD: KeywordPassthroughFieldSpec = {
+  canonical: "failClosed",
+  tool: "onFailure",
+  trueValue: "block",
+  falseValue: "continue",
+  hookTypes: new Set(["command", "http"]),
+  events: new Set([
+    "preToolUse",
+    "postToolUse",
+    "postToolBatch",
+    "beforeSubmitPrompt",
+    "userPromptExpansion",
+    "preCompact",
+    "permissionRequest",
+    "todoCreated",
+  ]),
+  ignoredWhenFlags: ["async"],
+};
+
+/**
+ * Qwen Code v0.29.9 (PR #19763): command, http and prompt hooks accept `if`,
+ * one permission rule (e.g. `"Bash(rm *)"`) that limits the hook to the tool
+ * calls it matches. An empty string means no condition.
+ * https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md#filter-tool-hooks-by-their-arguments-with-if
+ */
+const QWENCODE_IF_HOOK_TYPES: ReadonlySet<string> = new Set(["command", "http", "prompt"]);
+
+/**
+ * The events on which Qwen Code evaluates `if`. On any other event a hook with
+ * `if` never runs (Qwen Code warns when loading it).
+ */
+const QWENCODE_IF_EVENTS: ReadonlySet<string> = new Set([
+  "preToolUse",
+  "postToolUse",
+  "postToolUseFailure",
+  "permissionRequest",
+  "permissionDenied",
+]);
+
+function hasIfCondition(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+/**
  * Build a single Qwen Code hook object from a canonical hook definition.
  * Command-only fields (`args`/`async`/`env`/`shell`) are emitted only on command hooks
  * and http-only fields (`headers`/`allowedEnvVars`/`once`) only on http hooks,
  * matching upstream. `statusMessage` applies to both.
  * https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md
  */
-function canonicalDefToQwencodeHook(
-  def: HooksConfig["hooks"][string][number],
-): Record<string, unknown> {
+function canonicalDefToQwencodeHook({
+  def,
+  eventName,
+  logger,
+}: {
+  def: HooksConfig["hooks"][string][number];
+  eventName: string;
+  logger?: Logger;
+}): Record<string, unknown> {
   const type = def.type ?? "command";
   const isHttp = type === "http";
   const isCommand = type === "command";
@@ -121,8 +187,53 @@ function canonicalDefToQwencodeHook(
       headers: isHttp ? def.headers : undefined,
       allowedEnvVars: isHttp ? def.allowedEnvVars : undefined,
       once: isHttp ? def.once : undefined,
+      // Per-hook permission-rule filter (Qwen Code v0.29.9). Hooks of another
+      // type carrying one are skipped before this point.
+      if: QWENCODE_IF_HOOK_TYPES.has(type) && hasIfCondition(def.if) ? def.if : undefined,
+    }),
+    ...emitKeywordFields({
+      def,
+      hookType: type,
+      eventName,
+      fields: [QWENCODE_ON_FAILURE_FIELD],
+      warn: (message) => logger?.warn(message),
     }),
   };
+}
+
+/**
+ * Whether a canonical hook with an `if` condition can be written for Qwen
+ * Code, warning about the reason when it cannot or when Qwen Code will not
+ * run it:
+ * - A hook type Qwen Code does not read `if` on (`function`) is skipped, since
+ *   emitting it without the condition would make it fire on every call its
+ *   matcher selects.
+ * - On an event without a tool, Qwen Code loads the hook but never runs it;
+ *   it is still written as authored, with a warning.
+ */
+function isIfConditionWritable({
+  def,
+  eventName,
+  logger,
+}: {
+  def: HooksConfig["hooks"][string][number];
+  eventName: string;
+  logger?: Logger;
+}): boolean {
+  if (!hasIfCondition(def.if)) return true;
+  const type = def.type ?? "command";
+  if (!QWENCODE_IF_HOOK_TYPES.has(type)) {
+    logger?.warn(
+      `Skipped a Qwen Code "${type}" hook on '${eventName}' with an "if" condition: Qwen Code reads "if" on command, http and prompt hooks only, and without it the hook would run on every call its matcher selects.`,
+    );
+    return false;
+  }
+  if (!QWENCODE_IF_EVENTS.has(eventName)) {
+    logger?.warn(
+      `Qwen Code hook on '${eventName}' has an "if" condition, which Qwen Code evaluates only on ${[...QWENCODE_IF_EVENTS].map((name) => `'${name}'`).join(", ")}; it will load the hook and never run it.`,
+    );
+  }
+  return true;
 }
 
 /**
@@ -187,6 +298,7 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
     const byMatcher = new Map<string, HooksConfig["hooks"][string]>();
     for (const def of definitions) {
       if (!qwencodeSupportedTypes.has(def.type ?? "command")) continue;
+      if (!isIfConditionWritable({ def, eventName, logger })) continue;
       warnOnExecFormCommandWithWhitespace({ def, eventName, logger });
       // A prompt hook without a prompt body loads in Qwen Code and then fails
       // silently at runtime, so surface the misconfiguration at generate time.
@@ -202,7 +314,7 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
     }
     const entries: unknown[] = [];
     for (const [matcherKey, defs] of byMatcher) {
-      const hooks = defs.map(canonicalDefToQwencodeHook);
+      const hooks = defs.map((def) => canonicalDefToQwencodeHook({ def, eventName, logger }));
       // A matcher group runs sequentially when any of its definitions opt in.
       // Qwen Code defaults to parallel execution, so only emit when true.
       const sequential = defs.some((def) => def.sequential === true);
@@ -254,6 +366,11 @@ const QwencodeHookEntrySchema = z.looseObject({
   // upstream) and optional model override.
   prompt: z.optional(z.string()),
   model: z.optional(z.string()),
+  // Command/http failure handling (Qwen Code v0.29.4) and the per-hook
+  // permission-rule filter (v0.29.9). Read as `unknown` so a malformed value is
+  // handled per hook instead of failing the whole matcher group.
+  onFailure: z.optional(z.unknown()),
+  if: z.optional(z.unknown()),
 });
 
 /**
@@ -305,6 +422,42 @@ function readQwencodeArgs({
 }
 
 /**
+ * Preserve every documented Qwen Code hook type (`command`, `prompt`, `http`,
+ * `function`); anything else is read as `command`.
+ */
+function readQwencodeHookType(
+  type: string | undefined,
+): "command" | "prompt" | "http" | "function" {
+  return type === "command" || type === "prompt" || type === "http" || type === "function"
+    ? type
+    : "command";
+}
+
+/**
+ * Read a hook's `if` condition, which Qwen Code reads on command, http and
+ * prompt hooks. `if` narrows when the hook runs, like `matcher`: importing the
+ * hook without an unusable condition (not a string, or holding a newline,
+ * carriage return or NUL) would make it fire on every call its matcher
+ * selects, so such a hook is reported as invalid and skipped. An empty string
+ * carries no condition.
+ */
+function readQwencodeIf({
+  value,
+  hookType,
+}: {
+  value: unknown;
+  hookType: string;
+}):
+  | { readonly invalid: false; readonly condition: string | undefined }
+  | { readonly invalid: true } {
+  if (!QWENCODE_IF_HOOK_TYPES.has(hookType) || value === undefined || value === "") {
+    return { invalid: false, condition: undefined };
+  }
+  if (typeof value !== "string" || !isSafeStringArray([value])) return { invalid: true };
+  return { invalid: false, condition: value };
+}
+
+/**
  * Convert a single parsed Qwen Code matcher group into canonical hook definitions.
  * Returns `undefined` for a hook that must be skipped.
  */
@@ -322,12 +475,7 @@ function qwencodeHookEntryToCanonical({
   logger?: Logger;
 }): HooksConfig["hooks"][string][number] | undefined {
   const h = hook;
-  // Preserve every documented Qwen Code hook type (`command`, `prompt`,
-  // `http`, `function`) instead of collapsing unknown types to `command`.
-  const hookType =
-    h.type === "command" || h.type === "prompt" || h.type === "http" || h.type === "function"
-      ? h.type
-      : "command";
+  const hookType = readQwencodeHookType(h.type);
   const isHttp = hookType === "http";
   const isCommand = hookType === "command";
   const isPrompt = hookType === "prompt";
@@ -337,6 +485,13 @@ function qwencodeHookEntryToCanonical({
   const argsResult = readQwencodeArgs({ args: h.args, isCommand });
   if (argsResult.invalid) {
     logger?.warn(QWENCODE_INVALID_ARGS_WARNINGS[argsResult.reason](eventName));
+    return undefined;
+  }
+  const ifResult = readQwencodeIf({ value: h.if, hookType });
+  if (ifResult.invalid) {
+    logger?.warn(
+      `Skipped a Qwen Code "${hookType}" hook on '${eventName}': its "if" (${quoteValueForWarning(h.if)}) is not a single-line string, and importing the hook without it would make it run on every call its matcher selects.`,
+    );
     return undefined;
   }
   const timeout = readQwencodeTimeout(h.timeout);
@@ -363,8 +518,16 @@ function qwencodeHookEntryToCanonical({
       // Prompt-only per-hook fields (Qwen Code PR #3388).
       prompt: isPrompt ? h.prompt : undefined,
       model: isPrompt ? h.model : undefined,
+      if: ifResult.condition,
       sequential: sequential ? true : undefined,
       matcher,
+    }),
+    ...importKeywordFields({
+      h,
+      hookType,
+      eventName,
+      fields: [QWENCODE_ON_FAILURE_FIELD],
+      warn: (message) => logger?.warn(message),
     }),
   };
 }

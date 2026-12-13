@@ -155,6 +155,10 @@ const subagentsGenerateTargets = [
     outputPath: join(".devin", "agents", "planner", "AGENT.md"),
   },
   {
+    target: "aiderdesk",
+    outputPath: join(".aider-desk", "agents", "planner", "config.json"),
+  },
+  {
     target: "kiro",
     outputPath: join(".kiro", "agents", "planner.json"),
   },
@@ -227,6 +231,10 @@ const subagentsGenerateTargets = [
   {
     target: "codebuddy",
     outputPath: join(".codebuddy", "agents", "planner.md"),
+  },
+  {
+    target: "fx",
+    outputPath: join(".fx", "agents", "planner", "prompt.md"),
   },
   {
     target: "vibe",
@@ -303,6 +311,7 @@ const subagentsGlobalTargets = [
   { target: "factorydroid", outputPath: join(".factory", "droids", "planner.md") },
   { target: "cline", outputPath: join(".cline", "agents", "planner.yaml") },
   { target: "codebuddy", outputPath: join(".codebuddy", "agents", "planner.md") },
+  { target: "fx", outputPath: join(".fx", "agents", "planner", "prompt.md") },
   {
     target: "deepagents",
     outputPath: join(".deepagents", "agent", "agents", "planner", "AGENTS.md"),
@@ -528,6 +537,7 @@ You are a subagent-only helper.
     { target: "deepagents", orphanPath: join(".deepagents", "agents", "orphan", "AGENTS.md") },
     { target: "theia", orphanPath: join(".agents", "agents", "orphan", "agent.md") },
     { target: "devin", orphanPath: join(".devin", "agents", "orphan", "AGENT.md") },
+    { target: "aiderdesk", orphanPath: join(".aider-desk", "agents", "orphan", "config.json") },
     { target: "kiro", orphanPath: join(".kiro", "agents", "orphan.json") },
     { target: "kiro-cli", orphanPath: join(".kiro", "agents", "orphan.json") },
     { target: "kiro-ide", orphanPath: join(".kiro", "agents", "orphan.md") },
@@ -536,6 +546,7 @@ You are a subagent-only helper.
     { target: "factorydroid", orphanPath: join(".factory", "droids", "orphan.md") },
     { target: "cline", orphanPath: join(".cline", "agents", "orphan.yaml") },
     { target: "codebuddy", orphanPath: join(".codebuddy", "agents", "orphan.md") },
+    { target: "fx", orphanPath: join(".fx", "agents", "orphan", "profile.json") },
     { target: "vibe", orphanPath: join(".vibe", "agents", "orphan.toml") },
     { target: "goose", orphanPath: join(".goose", "agents", "orphan.md") },
   ])(
@@ -544,10 +555,13 @@ You are a subagent-only helper.
       const testDir = getTestDir();
 
       await writeFileContent(join(testDir, ".rulesync", ".gitkeep"), "");
+      // AiderDesk reads only profiles enabled as subagents back.
       const orphanContent =
         target === "claudecode"
           ? "---\nname: orphan\ndescription: An orphaned agent\n---\n# orphan\n"
-          : "# orphan\n";
+          : target === "aiderdesk"
+            ? JSON.stringify({ id: "orphan", name: "orphan", subagent: { enabled: true } })
+            : "# orphan\n";
       await writeFileContent(join(testDir, orphanPath), orphanContent);
 
       await expect(
@@ -944,6 +958,79 @@ Review the code for security issues.
     expect(importedContent).toContain("Break down tasks into steps.");
   });
 
+  it("should import codewhale Markdown agent profiles and skip notes and unreadable files", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".codewhale", "agents", "reviewer.md"),
+      [
+        "---",
+        "name: reviewer",
+        "description: Inspect changes for regressions",
+        "tools: Read, Grep",
+        "---",
+        "Review the changed behavior and cite the relevant source.",
+        "",
+      ].join("\n"),
+    );
+    await writeFileContent(join(testDir, ".codewhale", "agents", "README.md"), "# Agents\n");
+    // An unreadable Markdown profile is skipped with a warning; it must not
+    // abort the import of the other profiles.
+    await writeFileContent(
+      join(testDir, ".codewhale", "agents", "broken.md"),
+      "---\nname: broken\nno closing fence\n",
+    );
+    await writeFileContent(
+      join(testDir, ".codewhale", "agents", "planner.toml"),
+      'id = "planner"\n\n[instructions]\ntext = "Plan."\n',
+    );
+
+    await runImport({ target: "codewhale", features: "subagents" });
+
+    expect(
+      await readFileContent(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md")),
+    ).toContain("Plan.");
+    expect(await fileExists(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "broken.md"))).toBe(
+      false,
+    );
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+    );
+    expect(importedContent).toContain("name: reviewer");
+    expect(importedContent).toContain("base_role: explore");
+    expect(importedContent).toContain("Review the changed behavior and cite the relevant source.");
+    expect(await fileExists(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "README.md"))).toBe(
+      false,
+    );
+  });
+
+  it("should warn when a generated codewhale profile shares its id with a Markdown profile", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+      "---\ntargets: ['*']\nname: planner\ndescription: Plans\n---\nPlan.\n",
+    );
+    const markdownPath = join(testDir, ".codewhale", "agents", "planner.md");
+    const markdownContent = "---\nname: planner\n---\nHand-written.\n";
+    await writeFileContent(markdownPath, markdownContent);
+
+    // NODE_ENV=test would suppress the warning in the child process.
+    const { stderr } = await runGenerate({
+      target: "codewhale",
+      features: "subagents",
+      deleteFiles: true,
+      env: { NODE_ENV: "e2e" },
+    });
+
+    expect(stderr).toContain('Codewhale agent profile id "planner"');
+    expect(await readFileContent(join(testDir, ".codewhale", "agents", "planner.toml"))).toContain(
+      "Plan.",
+    );
+    expect(await readFileContent(markdownPath)).toBe(markdownContent);
+  });
+
   it("should import junie subagents from the shared .agents directory", async () => {
     const testDir = getTestDir();
 
@@ -1256,6 +1343,91 @@ Break down tasks into steps.
     );
     expect(importedContent).toContain("planner");
     expect(importedContent).toContain("kiro-cli");
+  });
+
+  // `.aider-desk/agents/` also holds AiderDesk's own files and the user's
+  // main-agent profiles; the orphan sweep removes only subagent profiles.
+  it("should keep aiderdesk files that are not subagent profiles on generate --delete", async () => {
+    const testDir = getTestDir();
+    const agentsDir = join(testDir, ".aider-desk", "agents");
+    await writeFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+      "---\nname: planner\ndescription: Plans tasks\n---\nPlan.\n",
+    );
+    const kept = {
+      [join(agentsDir, "order.json")]: JSON.stringify({ planner: 0, mine: 1 }),
+      [join(agentsDir, "planner", "rules", "style.md")]: "Be brief.\n",
+      [join(agentsDir, "mine", "config.json")]: JSON.stringify({ id: "mine", name: "Mine" }),
+      [join(agentsDir, "off", "config.json")]: JSON.stringify({
+        id: "off",
+        name: "Off",
+        subagent: { enabled: false },
+      }),
+    };
+    for (const [path, content] of Object.entries(kept)) {
+      await writeFileContent(path, content);
+    }
+    const orphan = join(agentsDir, "old", "config.json");
+    await writeFileContent(
+      orphan,
+      JSON.stringify({ id: "old", name: "old", subagent: { enabled: true } }),
+    );
+
+    await runGenerate({ target: "aiderdesk", features: "subagents", deleteFiles: true });
+
+    const generated = JSON.parse(await readFileContent(join(agentsDir, "planner", "config.json")));
+    expect(generated).toMatchObject({ id: "planner", subagent: { enabled: true } });
+    expect(await fileExists(orphan)).toBe(false);
+    for (const [path, content] of Object.entries(kept)) {
+      expect(await readFileContent(path)).toBe(content);
+    }
+  });
+
+  it("should import fx subagents from agent profiles and their prompt.md", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".fx", "agents", "planner", "profile.json"),
+      JSON.stringify({ description: "Plans implementation tasks", effort: "high" }),
+    );
+    await writeFileContent(
+      join(testDir, ".fx", "agents", "planner", "prompt.md"),
+      "Break down tasks into steps.\n",
+    );
+
+    await runImport({ target: "fx", features: "subagents" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+    );
+    expect(importedContent).toContain("Plans implementation tasks");
+    expect(importedContent).toContain("effort: high");
+    expect(importedContent).toContain("Break down tasks into steps.");
+  });
+
+  it("should import aiderdesk subagents from agent profiles", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".aider-desk", "agents", "planner", "config.json"),
+      JSON.stringify({
+        id: "planner",
+        name: "planner",
+        subagent: {
+          enabled: true,
+          description: "Plans implementation tasks",
+          systemPrompt: "Break down tasks into steps.",
+        },
+      }),
+    );
+
+    await runImport({ target: "aiderdesk", features: "subagents" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
+    );
+    expect(importedContent).toContain("Plans implementation tasks");
+    expect(importedContent).toContain("Break down tasks into steps.");
   });
 
   it("should import kiro-ide subagents (Markdown format)", async () => {

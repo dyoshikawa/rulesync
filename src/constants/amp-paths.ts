@@ -17,3 +17,4 @@ export const AMP_SETTINGS_FILE_NAME = "settings.json";
 export const AMP_SETTINGS_JSONC_FILE_NAME = "settings.jsonc";
 export const AMP_HOOKS_FILE_NAME = "rulesync-hooks.ts";
 export const AMP_SUBAGENTS_FILE_NAME = "rulesync-subagents.ts";
+export const AMP_PERMISSIONS_PLUGIN_FILE_NAME = "rulesync-permissions.ts";

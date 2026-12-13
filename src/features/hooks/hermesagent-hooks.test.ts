@@ -330,6 +330,29 @@ describe("HermesagentHooks", () => {
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("is not documented"));
     });
 
+    it("emits the v1.0.0 on_tool_start event with its matcher and no warning (#4204)", async () => {
+      const warnSpy = vi.spyOn(logger, "warn").mockClear();
+      const rulesyncHooks = rulesyncHooksFrom({
+        version: 1,
+        hooks: {},
+        hermesagent: {
+          hooks: { on_tool_start: [{ command: "trace.sh", matcher: "terminal" }] },
+        },
+      });
+
+      const hooks = await HermesagentHooks.fromRulesyncHooks({
+        outputRoot: ".",
+        rulesyncHooks,
+        logger,
+      });
+
+      const config = parseSharedConfig({ format: "yaml", fileContent: hooks.getFileContent() });
+      expect(config.hooks).toEqual({
+        on_tool_start: [{ command: "trace.sh", matcher: "terminal" }],
+      });
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
     it("warns that transform_api_error_classification is Python-plugin-only", async () => {
       const warnSpy = vi.spyOn(logger, "warn").mockClear();
       const rulesyncHooks = rulesyncHooksFrom({
@@ -359,7 +382,7 @@ describe("HermesagentHooks", () => {
       await HermesagentHooks.fromRulesyncHooks({ outputRoot: ".", rulesyncHooks, logger });
 
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('"on_future_event" is not documented by Hermes Agent v0.23.4'),
+        expect.stringContaining('"on_future_event" is not documented by Hermes Agent v1.0.2'),
       );
     });
 
@@ -609,6 +632,23 @@ hooks:
       expect(json.hermesagent?.hooks).toEqual({
         pre_verify: [{ type: "command", command: "verify.sh" }],
         transform_tool_result: [{ type: "command", command: "redact.sh" }],
+      });
+    });
+
+    it("imports on_tool_start with its matcher under hermesagent override (#4204)", () => {
+      const hooks = new HermesagentHooks({
+        outputRoot: ".",
+        fileContent: `hooks:
+  on_tool_start:
+    - command: trace.sh
+      matcher: terminal
+`,
+      });
+
+      const json = hooks.toRulesyncHooks().getJson();
+      expect(json.hooks).toEqual({});
+      expect(json.hermesagent?.hooks).toEqual({
+        on_tool_start: [{ type: "command", command: "trace.sh", matcher: "terminal" }],
       });
     });
 

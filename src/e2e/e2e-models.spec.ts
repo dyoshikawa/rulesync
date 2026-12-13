@@ -99,6 +99,93 @@ describe("e2e: models", () => {
     },
   );
 
+  it("generates junie model profiles and default model, and imports them back", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH),
+      JSON.stringify(SOURCE),
+    );
+    await writeFileContent(
+      join(testDir, ".junie", "config.json"),
+      JSON.stringify({ effort: "high" }),
+    );
+
+    await runGenerate({ target: "junie", features: "models" });
+
+    expect(
+      JSON.parse(
+        await readFileContent(join(testDir, ".junie", "models", "local--qwen3-coder.json")),
+      ),
+    ).toEqual({
+      id: "qwen3-coder",
+      baseUrl: "http://127.0.0.1:5678/v1/chat/completions",
+      apiType: "OpenAICompletion",
+      apiKey: "${LOCAL_MODELS_KEY}",
+      maxContextLength: 131072,
+    });
+    expect(JSON.parse(await readFileContent(join(testDir, ".junie", "config.json")))).toEqual({
+      effort: "high",
+      model: "custom:local--qwen3-coder",
+    });
+
+    await runImport({ target: "junie", features: "models" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.providers.local).toEqual({
+      api: "http://127.0.0.1:5678/v1",
+      env: ["LOCAL_MODELS_KEY"],
+      npm: "@ai-sdk/openai-compatible",
+      models: { "qwen3-coder": { id: "qwen3-coder", limit: { context: 131072 } } },
+    });
+    expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
+  });
+
+  it("generates the Qwen Code model catalog and default model, and imports them back", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH),
+      JSON.stringify(SOURCE),
+    );
+    await writeFileContent(
+      join(testDir, ".qwen", "settings.json"),
+      JSON.stringify({ mcpServers: { s: { command: "x" } } }),
+    );
+
+    await runGenerate({ target: "qwencode", features: "models" });
+
+    expect(JSON.parse(await readFileContent(join(testDir, ".qwen", "settings.json")))).toEqual({
+      mcpServers: { s: { command: "x" } },
+      modelProviders: {
+        local: [
+          {
+            id: "qwen3-coder",
+            envKey: "LOCAL_MODELS_KEY",
+            baseUrl: "http://127.0.0.1:5678/v1",
+            generationConfig: { contextWindowSize: 131072 },
+          },
+        ],
+      },
+      providerProtocol: { local: "openai" },
+      model: { name: "qwen3-coder", baseUrl: "http://127.0.0.1:5678/v1" },
+      security: { auth: { selectedType: "openai" } },
+    });
+
+    await runImport({ target: "qwencode", features: "models" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.providers.local).toEqual({
+      api: "http://127.0.0.1:5678/v1",
+      env: ["LOCAL_MODELS_KEY"],
+      npm: "@ai-sdk/openai-compatible",
+      models: { "qwen3-coder": { id: "qwen3-coder", limit: { context: 131072 } } },
+    });
+    expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
+  });
+
   it("imports opencode provider config back into models.jsonc", async () => {
     const testDir = getTestDir();
     await writeFileContent(
@@ -128,7 +215,7 @@ describe("e2e: models", () => {
   it("covers every models target in the generate matrix", () => {
     assertGenerateMatrixCoversTargets({
       processor: ModelsProcessor,
-      testedTargets: modelsGenerateTargets.map(({ target }) => target),
+      testedTargets: [...modelsGenerateTargets.map(({ target }) => target), "junie", "qwencode"],
     });
   });
 });
@@ -142,9 +229,11 @@ describe("e2e: models (global mode)", () => {
       outputPath: join(".config", "goose", "custom_providers", "local_models.json"),
     },
     { target: "hermesagent", outputPath: join(getHermesagentGlobalDir(), "config.yaml") },
+    { target: "junie", outputPath: join(".junie", "models", "local--qwen3-coder.json") },
     { target: "opencode", outputPath: join(".config", "opencode", "opencode.jsonc") },
     { target: "opencodev1", outputPath: join(".config", "opencode", "opencode.jsonc") },
     { target: "pi", outputPath: join(".pi", "agent", "models.json") },
+    { target: "qwencode", outputPath: join(".qwen", "settings.json") },
   ] as const;
 
   it.each(modelsGlobalTargets)(

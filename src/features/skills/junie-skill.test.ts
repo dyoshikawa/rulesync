@@ -268,6 +268,49 @@ This is the body of the junie skill.`;
     });
   });
 
+  describe("skill-dependencies", () => {
+    it("should round-trip skill-dependencies through the junie section", async () => {
+      await writeFileContent(
+        join(testDir, ".junie", "skills", "s", SKILL_FILE_NAME),
+        "---\nname: s\ndescription: Uses another skill\nskill-dependencies:\n  - other\n---\nBody\n",
+      );
+      const imported = await JunieSkill.fromDir({ outputRoot: testDir, dirName: "s" });
+      const rulesyncSkill = imported.toRulesyncSkill();
+      expect(rulesyncSkill.getFrontmatter()).toEqual({
+        name: "s",
+        description: "Uses another skill",
+        targets: ["*"],
+        junie: { "skill-dependencies": ["other"] },
+      });
+
+      const generated = JunieSkill.fromRulesyncSkill({ rulesyncSkill });
+      expect(generated.getFrontmatter()).toEqual({
+        name: "s",
+        description: "Uses another skill",
+        "skill-dependencies": ["other"],
+      });
+    });
+
+    it("should keep the canonical name and description over same-named section keys", () => {
+      const rulesyncSkill = new RulesyncSkill({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_SKILLS_RELATIVE_DIR_PATH,
+        dirName: "s",
+        frontmatter: {
+          name: "s",
+          description: "Canonical",
+          junie: { name: "stray", description: "stray", "skill-dependencies": ["a", "b"] },
+        },
+        body: "Body",
+      });
+      expect(JunieSkill.fromRulesyncSkill({ rulesyncSkill }).getFrontmatter()).toEqual({
+        name: "s",
+        description: "Canonical",
+        "skill-dependencies": ["a", "b"],
+      });
+    });
+  });
+
   describe("isTargetedByRulesyncSkill", () => {
     it("should return true when targets includes '*'", () => {
       const rulesyncSkill = new RulesyncSkill({

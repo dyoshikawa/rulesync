@@ -562,9 +562,18 @@ describe("E2E: permissions", () => {
     await runGenerate({ target: "amp", features: "permissions" });
 
     const content = JSON.parse(await readFileContent(join(testDir, ".amp", "settings.json")));
-    // deny rules map to disabled tool names verbatim (including `builtin:` prefix);
-    // allow rules are skipped because Amp can only disable tools.
+    // Whole-tool deny rules map to disabled tool names verbatim (including the
+    // `builtin:` prefix); Amp removed `amp.permissions`, so it is not written.
     expect(content["amp.tools.disable"]).toEqual(["builtin:Bash", "edit_file"]);
+    expect(content["amp.permissions"]).toBeUndefined();
+
+    // Every rule is enforced by the rulesync-owned plugin's tool.call handler.
+    const plugin = await readFileContent(
+      join(testDir, ".amp", "plugins", "rulesync-permissions.ts"),
+    );
+    expect(plugin).toContain('amp.on("tool.call"');
+    expect(plugin).toContain('"tool": "read_file"');
+    expect(plugin).toContain('"tool": "edit_file"');
   });
 
   it("should generate and import Kimi Code project permissions in .kimi-code/local.toml", async () => {

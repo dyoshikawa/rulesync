@@ -1218,7 +1218,7 @@ describe("RulesyncMcp", () => {
       expect(Object.keys(effective.getMcpServers())).toEqual(["shared", "extra"]);
     });
 
-    it("should apply the claudecode, codebuddy, commandcode and qoder blocks at project scope (shared .mcp.json)", () => {
+    it("should apply the claudecode, codebuddy, commandcode, qoder, bb and copilot blocks at project scope (shared .mcp.json)", () => {
       const instance = makeInstance({
         mcpServers: {
           shared: { command: "node" },
@@ -1226,6 +1226,8 @@ describe("RulesyncMcp", () => {
           forCodebuddy: { command: "d", targets: ["codebuddy"] },
           forCommand: { command: "b", targets: ["commandcode"] },
           forQoder: { command: "q", targets: ["qoder"] },
+          forBb: { command: "bb", targets: ["bb"] },
+          forCopilot: { command: "cp", targets: ["copilot"] },
           forOther: { command: "c", targets: ["cursor"] },
         },
         claudecode: {
@@ -1234,27 +1236,36 @@ describe("RulesyncMcp", () => {
         codebuddy: { mcpServers: { codebuddyExtra: { command: "codebuddy" } } },
         commandcode: { mcpServers: { both: { command: "command" } } },
         qoder: { mcpServers: { qoderExtra: { command: "qoder" } } },
+        bb: { mcpServers: { bbExtra: { command: "bb" } } },
+        copilot: { mcpServers: { copilotExtra: { command: "copilot" } } },
       });
 
-      // All five targets write the project `.mcp.json`, so they must resolve
+      // All these targets write the project `.mcp.json`, so they must resolve
       // to one deterministic server set: claudecode block first, then
-      // codebuddy, commandcode and qoder (a later block wins per server on
-      // conflict).
+      // codebuddy, commandcode, qoder, bb and copilot (a later block wins per
+      // server on conflict).
       for (const toolTarget of [
         "claudecode",
         "claudecode-legacy",
         "codebuddy",
         "commandcode",
         "qoder",
+        "qodercn",
+        "bb",
+        "copilot",
       ] as const) {
         const servers = instance.forTarget({ toolTarget, global: false }).getMcpServers();
         expect(Object.keys(servers).toSorted()).toEqual([
+          "bbExtra",
           "both",
           "claudeExtra",
           "codebuddyExtra",
+          "copilotExtra",
+          "forBb",
           "forClaude",
           "forCodebuddy",
           "forCommand",
+          "forCopilot",
           "forQoder",
           "qoderExtra",
           "shared",

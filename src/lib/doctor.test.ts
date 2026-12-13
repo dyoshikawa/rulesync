@@ -480,6 +480,34 @@ describe("doctorCommand", () => {
     expect(mockLogger.success).toHaveBeenCalled();
   });
 
+  it("reports a config that does not resolve instead of silently skipping the output checks", async () => {
+    const { testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true });
+    vi.stubEnv("HOME_DIR", homeDir);
+    // KIRO_HOME inside the rulesync source directory makes a global kiro-cli
+    // run refuse to resolve.
+    vi.stubEnv("KIRO_HOME", join(testDir, ".rulesync"));
+    try {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({
+          $schema: RULESYNC_CONFIG_SCHEMA_URL,
+          targets: ["kiro-cli"],
+          features: ["rules"],
+          global: true,
+        }),
+      );
+
+      await expect(doctorCommand(mockLogger, {})).rejects.toThrow(CLIError);
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining("config/resolve-failed"),
+      );
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining("KIRO_HOME"));
+    } finally {
+      vi.unstubAllEnvs();
+      await cleanupHome();
+    }
+  });
+
   it("throws a CLIError when the config contains errors", async () => {
     await writeFileContent(
       join(testDir, "rulesync.jsonc"),

@@ -52,6 +52,9 @@ export const JunieSubagentFrontmatterSchema = z.looseObject({
   model: z.optional(z.string()),
   permissionMode: z.optional(z.string()),
   reasoningLevel: z.optional(z.string()),
+  // Accepted by Junie as an alias of `reasoningLevel`, and preferred when both
+  // are set. Import folds it into `reasoningLevel` (see `toRulesyncSubagent`).
+  effort: z.optional(z.string()),
   maxTurns: z.optional(z.number()),
   // Agent Skills the subagent should utilize.
   skills: z.optional(z.union([z.string(), z.array(z.string())])),
@@ -187,10 +190,14 @@ export class JunieSubagent extends ToolSubagent {
 
   toRulesyncSubagent(): RulesyncSubagent {
     // `name` is resolved (and normalized) by `getNormalizedName()` below.
-    const { name: _name, description, ...restFields } = this.frontmatter;
+    const { name: _name, description, effort, ...restFields } = this.frontmatter;
 
+    // Junie reads `effort` as an alias of `reasoningLevel` that wins when both
+    // are set, so import keeps the one value Junie uses, under the documented
+    // name.
     const junieSection: Record<string, unknown> = {
       ...restFields,
+      ...(effort !== undefined && { reasoningLevel: effort }),
     };
 
     const rulesyncFrontmatter: RulesyncSubagentFrontmatter = {

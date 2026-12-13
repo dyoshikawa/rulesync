@@ -8,6 +8,7 @@ import {
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { RULESYNC_SKILLS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { toPosixPath } from "../../utils/file.js";
 import { loadYaml } from "../../utils/yaml.js";
 import { toStringMetadata } from "./agentsskills-skill.js";
@@ -358,7 +359,7 @@ export class CodexCliSkill extends ToolSkill {
     validate = true,
     global = false,
   }: ToolSkillFromRulesyncSkillParams): CodexCliSkill {
-    const settablePaths = CodexCliSkill.getSettablePaths({ global });
+    const settablePaths = this.getSettablePaths({ global });
     const rulesyncFrontmatter = rulesyncSkill.getFrontmatter();
 
     const metadata = buildSkillMetadata({
@@ -411,7 +412,7 @@ export class CodexCliSkill extends ToolSkill {
     });
   }
 
-  protected static override readonly toolTarget = "codexcli";
+  protected static override readonly toolTarget: ToolTarget = "codexcli";
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<CodexCliSkill> {
     return new CodexCliSkill(

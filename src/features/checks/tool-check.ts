@@ -85,7 +85,7 @@ export abstract class ToolCheck extends ToolFile {
    * Import direction of {@link fromRulesyncChecks}: one shared file can hold
    * many checks, so the default one-to-one mapping is widened here.
    */
-  toRulesyncChecks(): RulesyncCheck[] {
+  toRulesyncChecks(_params: { logger?: Logger } = {}): RulesyncCheck[] {
     return [this.toRulesyncCheck()];
   }
 

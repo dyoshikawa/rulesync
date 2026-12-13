@@ -33,6 +33,13 @@ export type WriteResult = {
 export type FeatureGenerateResult = WriteResult & {
   hasDiff: boolean;
   sourceLoadFailed: boolean;
+  /**
+   * The absolute path of every file the step generated in this run, whether
+   * it was written, left unchanged, or (under `--dry-run`/`--check`) would be
+   * written; unlike `paths`, which lists only the files that changed. Absent
+   * for steps that do not report it.
+   */
+  generatedFilePaths?: string[];
 };
 
 /**
