@@ -324,6 +324,46 @@ describe("convertToDeepcodePermissions (wildcard tool keys and apply_patch)", ()
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("were written with"));
   });
 
+  it("should not suggest a notebookedit allow for an exclusion another carried rule restricts", () => {
+    for (const notebookedit of [{ "src/**": "allow" }, undefined]) {
+      const warn = vi.fn();
+      const permissions = convertToDeepcodePermissions({
+        permission: {
+          write: { "*": "ask", "src/**": "allow" },
+          edit: { "src/**": "deny" },
+          ...(notebookedit === undefined ? {} : { notebookedit }),
+        },
+        logger: { warn } as never,
+      });
+
+      // edit's deny is carried on the same pattern, so a notebookedit allow
+      // could not exempt it: no advice to add one.
+      expect(permissions.notebook_edit).toEqual({ "*": "ask", "src/**": "deny" });
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not the allow rule(s)"));
+      if (notebookedit === undefined) {
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("were written with"));
+      } else {
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(/the looser rule\(s\) "notebook_edit" "src\/\*\*" \(allow\)/),
+        );
+      }
+    }
+  });
+
+  it("should list a pattern restricted by both write and edit once in the apply_patch warning", () => {
+    const warn = vi.fn();
+    convertToDeepcodePermissions({
+      permission: { write: { "secrets/**": "deny" }, edit: { "secrets/**": "ask" } },
+      logger: { warn } as never,
+    });
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'the write/edit rule(s) for "secrets/**" do not restrict patches; add a',
+      ),
+    );
+  });
+
   it("should not add notebook_edit when write/edit only allow", () => {
     const permissions = convertToDeepcodePermissions({
       permission: { write: { "*": "allow" }, edit: { "src/**": "allow" } },

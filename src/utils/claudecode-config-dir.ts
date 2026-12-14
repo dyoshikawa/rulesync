@@ -14,18 +14,33 @@ let canonicalPathsDepth = 0;
  * at module load), which must not depend on the ambient environment.
  *
  * Synchronous callbacks only. The switch is a process-wide counter that is
- * restored as soon as `fn` returns, so for an async `fn` only the part before
- * its first `await` would see the canonical paths, and any other code that
- * ran while it was set would see them too. Do not pass an async function or
- * one that returns a promise.
+ * restored as soon as `fn` returns, so an async `fn` would see the canonical
+ * paths only up to its first `await`: everything it does after that would
+ * silently use the relocated paths again. A `fn` that returns a promise (or
+ * any thenable) therefore throws, once the switch is restored.
  */
 export function withCanonicalClaudecodePaths<T>(fn: () => T): T {
   canonicalPathsDepth += 1;
+  let result: T;
   try {
-    return fn();
+    result = fn();
   } finally {
     canonicalPathsDepth -= 1;
   }
+  if (isThenable(result)) {
+    throw new Error(
+      "withCanonicalClaudecodePaths takes a synchronous callback only; the callback returned a promise",
+    );
+  }
+  return result;
+}
+
+function isThenable(value: unknown): boolean {
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
 }
 
 function readConfiguredValue(): string | undefined {

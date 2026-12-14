@@ -363,9 +363,9 @@ function coverFileEditTools({
   const restrictions = fileEditRestrictions(byTool);
   if (restrictions.length === 0) return;
 
+  warnOnAllowExclusionsNotCarried({ byTool, restrictions, logger });
   const overridden: string[] = [];
   carryRestrictions({ byTool, toolKey: NOTEBOOK_EDIT_TOOL, restrictions, overridden });
-  warnOnAllowExclusionsNotCarried({ byTool, logger });
 
   const catchAllRestrictions = restrictions.filter(([pattern]) => pattern === CATCH_ALL_PATTERN);
   if (catchAllRestrictions.length > 0) {
@@ -382,11 +382,15 @@ function coverFileEditTools({
       `${TOOL_LABEL}'s other file tools also get every write/edit ask or deny rule, and the stricter action wins on a shared pattern, so the looser rule(s) ${overridden.join(", ")} were written with the write/edit action instead. A narrower allow pattern can still carve an exception out of a carried catch-all.`,
     );
   }
-  const pathRestrictions = restrictions.filter(([pattern]) => pattern !== CATCH_ALL_PATTERN);
-  if (pathRestrictions.length > 0) {
+  const pathPatterns = [
+    ...new Set(
+      restrictions.map(([pattern]) => pattern).filter((pattern) => pattern !== CATCH_ALL_PATTERN),
+    ),
+  ];
+  if (pathPatterns.length > 0) {
     warnWithFallback(
       logger,
-      `${TOOL_LABEL} 2.4.0 matches ${APPLY_PATCH_TOOL} rules against the whole call rather than the files the patch names, so only a catch-all write/edit rule is carried over to ${APPLY_PATCH_TOOL}, and the write/edit rule(s) for ${pathRestrictions.map(([pattern]) => quoteValueForWarning(pattern)).join(", ")} do not restrict patches; add a "${DEEPCODE_OVERRIDE_KEY}.permission.${APPLY_PATCH_TOOL}" rule to restrict them as well.`,
+      `${TOOL_LABEL} 2.4.0 matches ${APPLY_PATCH_TOOL} rules against the whole call rather than the files the patch names, so only a catch-all write/edit rule is carried over to ${APPLY_PATCH_TOOL}, and the write/edit rule(s) for ${pathPatterns.map((pattern) => quoteValueForWarning(pattern)).join(", ")} do not restrict patches; add a "${DEEPCODE_OVERRIDE_KEY}.permission.${APPLY_PATCH_TOOL}" rule to restrict them as well.`,
     );
   }
 }
@@ -432,16 +436,23 @@ function carryRestrictions({
  * catch-all `ask` / `deny`: the catch-all is carried to `notebook_edit` (and
  * `apply_patch`), but an `allow` never is, since that would loosen those
  * tools, so notebook edits the exception names still follow the catch-all.
- * An exception the `notebookedit` category already states is not reported.
+ * Called before the carry. Not reported: an exception the `notebookedit`
+ * category already states, and one whose pattern also has a carried `ask` /
+ * `deny` (from the other of `write` / `edit`), which `notebook_edit` gets on
+ * that pattern whatever its own rule says, so a `notebookedit` allow would not
+ * exempt it.
  */
 function warnOnAllowExclusionsNotCarried({
   byTool,
+  restrictions,
   logger,
 }: {
   byTool: Map<string, Rules>;
+  restrictions: Array<[string, PermissionAction]>;
   logger?: Logger;
 }): void {
   const notebookRules = byTool.get(NOTEBOOK_EDIT_TOOL) ?? {};
+  const restricted = new Set(restrictions.map(([pattern]) => pattern));
   const dropped = FILE_EDIT_SOURCE_TOOLS.flatMap((tool) => {
     const rules = byTool.get(tool) ?? {};
     const catchAll = Object.hasOwn(rules, CATCH_ALL_PATTERN) ? rules[CATCH_ALL_PATTERN] : undefined;
@@ -451,6 +462,7 @@ function warnOnAllowExclusionsNotCarried({
         ([pattern, action]) =>
           action === "allow" &&
           pattern !== CATCH_ALL_PATTERN &&
+          !restricted.has(pattern) &&
           !(Object.hasOwn(notebookRules, pattern) && notebookRules[pattern] === "allow"),
       )
       .map(([pattern]) => describeRule(tool, pattern));

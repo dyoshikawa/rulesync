@@ -1028,7 +1028,9 @@ describe("VibePermissions", () => {
       logger.warn.mock.calls.some(
         ([message]) =>
           String(message).includes("stay reachable under the base permission") &&
-          String(message).includes('written as permission = "ask"'),
+          String(message).includes('written as permission = "ask"') &&
+          // The '*' allow is written as "always" again once the deny is gone.
+          !String(message).includes("Removing the deny later"),
       ),
     ).toBe(true);
   });
@@ -1068,6 +1070,13 @@ describe("VibePermissions", () => {
           ),
         ),
       ).toBe(warns);
+      expect(
+        logger.warn.mock.calls.some(([message]) =>
+          String(message).includes(
+            'Removing the deny later does not undo this, because that "ask" is then what [tools.web_fetch] holds',
+          ),
+        ),
+      ).toBe(warns);
     },
   );
 
@@ -1089,15 +1098,15 @@ describe("VibePermissions", () => {
   });
 
   it.each([
-    ["no web_search table", [], { "secret *": "deny" }, "ask"],
-    ["an on-disk always", ['permission = "always"'], { "secret *": "deny" }, "ask"],
-    ["a '*' allow", [], { "*": "allow", "secret *": "deny" }, "ask"],
-    ["an on-disk never", ['permission = "never"'], { "secret *": "deny" }, "never"],
-    ["an on-disk ask", ['permission = "ask"'], { "secret *": "deny" }, "ask"],
-    ["only allow patterns", [], { "docs *": "allow" }, undefined],
+    ["no web_search table", [], { "secret *": "deny" }, "ask", true],
+    ["an on-disk always", ['permission = "always"'], { "secret *": "deny" }, "ask", true],
+    ["a '*' allow", [], { "*": "allow", "secret *": "deny" }, "ask", false],
+    ["an on-disk never", ['permission = "never"'], { "secret *": "deny" }, "never", false],
+    ["an on-disk ask", ['permission = "ask"'], { "secret *": "deny" }, "ask", false],
+    ["only allow patterns", [], { "docs *": "allow" }, undefined, false],
   ])(
     "should not leave web_search auto-approving a skipped deny pattern with %s",
-    async (_label, table, websearch, expected) => {
+    async (_label, table, websearch, expected, keptAsk) => {
       await ensureDir(join(testDir, ".vibe"));
       await writeFileContent(
         join(testDir, ".vibe", "config.toml"),
@@ -1121,6 +1130,16 @@ describe("VibePermissions", () => {
       expect(parsed.tools.web_search.permission).toBe(expected);
       expect(parsed.tools.web_search.model).toBe("mistral-medium-latest");
       expect(parsed.disabled_tools).toBeUndefined();
+      // An "ask" written over a base from the file or Vibe's default is read
+      // back as the base next time, so the warning says it is not undone; a
+      // '*' allow is written as "always" again once the deny is gone.
+      expect(
+        logger.warn.mock.calls.some(([message]) =>
+          String(message).includes(
+            'Removing the deny later does not undo this, because that "ask" is then what [tools.web_search] holds',
+          ),
+        ),
+      ).toBe(keptAsk);
     },
   );
 

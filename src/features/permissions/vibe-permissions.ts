@@ -1026,6 +1026,7 @@ function translateWebSearchRules({
   }
   // `WebSearchConfig.permission` defaults to `always`, so with no `*` rule and
   // nothing on disk every query, the denied ones included, runs unasked.
+  const baseFromRules = translated[CATCH_ALL_PATTERN] !== undefined;
   const autoApproves = skipsDeny
     ? describeAutoApprovingBase({
         catchAll: translated[CATCH_ALL_PATTERN],
@@ -1045,7 +1046,8 @@ function translateWebSearchRules({
         (autoApproves === undefined
           ? ""
           : ` A deny among them would otherwise leave every query auto-approved by ` +
-            `${autoApproves}, so [tools.web_search] is written as permission = "ask".`),
+            `${autoApproves}, so [tools.web_search] is written as permission = "ask".` +
+            (baseFromRules ? "" : keptAskNote(VIBE_WEB_SEARCH_TOOL))),
     );
   }
   return translated;
@@ -1057,6 +1059,19 @@ function translateWebSearchRules({
  * "always"` already on disk or the tool's own default. `undefined` when the
  * base permission already asks or denies.
  */
+/**
+ * The note for a `permission = "ask"` written over a base that came from the
+ * file or the tool's default rather than from a `*` rule: the next generate
+ * reads that `ask` back as the base, so removing the skipped deny later does
+ * not restore the auto-approval.
+ */
+function keptAskNote(vibeToolName: string): string {
+  return (
+    ` Removing the deny later does not undo this, because that "ask" is then what ` +
+    `[tools.${vibeToolName}] holds: set it back by hand to auto-approve again.`
+  );
+}
+
 function describeAutoApprovingBase({
   catchAll,
   diskPermission,
@@ -1136,6 +1151,7 @@ function translateWebFetchRules({
     // `permission = "always"` already on disk — would approve exactly what the
     // author denied: prompt instead. (`WebFetchConfig.permission` defaults to
     // `ask`, so a table without one needs nothing.)
+    const baseFromRules = translated[CATCH_ALL_PATTERN] !== undefined;
     const autoApproves = describeAutoApprovingBase({
       catchAll: translated[CATCH_ALL_PATTERN],
       diskPermission,
@@ -1154,7 +1170,8 @@ function translateWebFetchRules({
           ? ""
           : `, so instead of leaving them auto-approved by ${autoApproves}, ` +
             `[tools.web_fetch] is written as permission = "ask"`) +
-        `; restrict them in [tools.web_fetch] by hand.`,
+        `; restrict them in [tools.web_fetch] by hand.` +
+        (autoApproves === undefined || baseFromRules ? "" : keptAskNote(VIBE_WEB_FETCH_TOOL)),
     );
   }
   if (widenedDenies.length > 0) {

@@ -1,3 +1,4 @@
+// cspell:ignore coproc redirections -- the bash coproc keyword and shell redirections
 import { join } from "node:path";
 
 import {
@@ -188,32 +189,49 @@ export function toAmpPluginRule({
  * plain source text (no `${...}` and no backtick, which `\x60` stands for), so
  * it can sit in this raw template unchanged.
  *
+ * - Rules are emitted every `reject` first, then every `ask`, then every
+ *   `allow`, and the first rule that matches decides.
  * - Patterns are compiled once, when the plugin loads. A rule whose pattern
  *   fails to compile matches every call when it is `reject`/`ask` and none
  *   when it is `allow`, so one bad pattern cannot stop the plugin loading.
- * - For a `reject`/`ask` rule on `cmd`, every command chained or nested in the
- *   command line (split on `;`, `&`, `|`, newlines, parentheses and
- *   backticks, so `&&`, `||` and `$(...)` too) is tested as well as the whole
- *   line, each also with its quotes and backslashes removed (`'rm'`, `"rm"`,
- *   `\rm`) and with leading shell keywords, `{`, `!`, wrappers (`time`,
- *   `exec`, `command`, `builtin`, `nohup`, `sudo`, `env`) together with their
- *   options (`sudo -u root`, `env -i`; `env -S` reads its value as the
- *   command) and `VAR=value` assignments stripped, so `true && rm -rf /`,
- *   `if x; then rm -rf /; fi` and `sudo -u root 'rm' -rf /` still hit a
- *   `rm *` rule. Every extra form only adds candidates for `reject`/`ask`
- *   rules, which come before every `allow`; an `allow` rule is tested against
- *   the whole line only.
+ * - A `reject`/`ask` rule on `cmd` is tested against the whole command line
+ *   and every command chained or nested in it (split on `;`, `&`, `|`,
+ *   newlines, parentheses and backticks, so `&&`, `||` and `$(...)` too), as
+ *   the earlier plugin did, including those forms with the leading keywords,
+ *   wrapper names and `VAR=value` words removed as plain words
+ *   (`sudo -u root rm` also gives `-u root rm`). Each command is also tested
+ *   with its quotes and backslashes removed (`'rm'`, `"rm"`, `\rm`), its lines
+ *   joined at a backslash-newline, its runs of blanks read as one space, and
+ *   with every leading word that only runs the command after it removed:
+ *   shell keywords, `{`, `!`, `function NAME`, `coproc`, `VAR=value`
+ *   assignments (also `VAR='a b'`), redirections (`2>/dev/null`, `>x`), and the wrappers `time`,
+ *   `exec`, `command`, `builtin`, `nohup`, `sudo` and `env` (also by path, as
+ *   `/usr/bin/env`) together with their options (`sudo -u root`, `env -i`;
+ *   `env -S` reads its value as the command line, with `\_` and `\t` splitting
+ *   words). The command's own name is also tested without its directory
+ *   (`/bin/rm` as `rm`) and without a redirection glued to it (`rm>x`). So
+ *   `true && rm -rf /`, `if x; then rm -rf /; fi` and
+ *   `sudo -u root 'rm' -rf /` still hit a `rm *` rule. Every extra form only
+ *   adds candidates for `reject`/`ask` rules, which come before every
+ *   `allow`; an `allow` rule is tested against the whole line only.
+ * - Known gap: an abbreviated long option (`env --ch dir`, `sudo --us root`)
+ *   is not understood, so when it takes a value, that value is read as the
+ *   command and the command behind it is not found.
  * - A value longer than 10,000 characters is not tested (bounding the cost of
  *   a slow regular expression): it counts as a match for a `reject`/`ask` rule
  *   and as no match for an `allow` rule. The refusal (or the ask dialog) then
- *   says that the value was too long to check instead of quoting the rule.
+ *   says that the value was too long to check instead of quoting the rule. A
+ *   command line that long is tested only as a whole; a shorter one gives a
+ *   bounded number of forms, each no longer than the line, worked out once
+ *   per call and shared by every rule.
  * - A rule whose pattern failed to compile, or an error while matching, counts
  *   as a match for a `reject`/`ask` rule and as no match for an `allow` rule
  *   (fail-closed), and the refusal says the rule could not be checked. A
  *   broken `reject`/`ask` rule therefore refuses every call of every tool
  *   until the file is regenerated; generate validates every `/regex/` first,
  *   so this only happens to a plugin edited by hand or a runtime whose regular
- *   expressions differ from Node's.
+ *   expressions differ from Node's. Any other error while handling a call
+ *   refuses that call.
  */
 const PLUGIN_RUNTIME = String.raw`type CompiledRule = {
   rule: Rule;
@@ -222,6 +240,14 @@ const PLUGIN_RUNTIME = String.raw`type CompiledRule = {
   broken: boolean;
   tool: RegExp;
   matchers: Array<[string, RegExp[]]>;
+};
+
+// One tool call being checked. The command forms reject/ask rules test are
+// worked out once, on first use, and shared by every rule.
+type Call = {
+  event: ToolCall;
+  shell: ShellCommand | null;
+  commandForms: string[] | null;
 };
 
 const SHELL_TOOLS = new Set(["bash", "shell_command"]);
@@ -234,9 +260,21 @@ const MAX_VALUE_LENGTH = 10000;
 // backticks, which also covers &&, || and $(...).
 const SEPARATORS = /[;&|\n\r()\x60]/;
 
+// The leading words the earlier plugin removed as plain words: shell keywords,
+// grouping, negation, wrapper names and variable assignments, so
+// "sudo -u root rm" gave "-u root rm". Those forms are still tested, so a rule
+// written against them matches as before.
+const PLAIN_PREFIX =
+  /(?:if|then|do|else|elif|while|until|\{|!|time|exec|command|builtin|nohup|sudo|env|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+/y;
+
 // Leading words that run the command after them: shell keywords, grouping,
-// negation and variable assignments.
-const PREFIX = /^(?:if|then|do|else|elif|while|until|\{|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+/;
+// negation, "function NAME", "coproc [NAME]" and variable assignments, whose
+// value may be quoted ("VAR='a b'").
+const PREFIX =
+  /(?:if|then|do|else|elif|while|until|\{|!|function\s+[^\s(){}]+|coproc(?:\s+[A-Za-z_][A-Za-z0-9_]*(?=\s+\{))?|[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])*)\s+/y;
+
+// A leading redirection: "2>/dev/null", ">x", "> x", "<in", "2>&1".
+const REDIRECT = /(?:[0-9]+|&)?(?:>>|>&|>\||<<<|<<|<&|<>|>|<)(?:\S+|\s+\S+)?\s+/y;
 
 // Wrappers that run the command after their options, each with the options
 // that take the next word as their value ("sudo -u root rm" runs "rm").
@@ -252,7 +290,7 @@ const WRAPPER_VALUE_OPTIONS: Record<string, string[]> = {
     "--host", "--login-class", "--other-user", "--prompt", "--role", "--type", "--user",
   ],
   env: [
-    "-a", "-C", "-f", "-u",
+    "-a", "-C", "-f", "-L", "-P", "-U", "-u",
     "--argv0", "--chdir", "--env0-from", "--file", "--quoting-style", "--unset",
   ],
 };
@@ -263,7 +301,17 @@ const WRAPPER_COMMAND_OPTIONS: Record<string, string[]> = {
   env: ["-S", "--split-string"],
 };
 
-const WRAPPER = /^(time|exec|command|builtin|nohup|sudo|env)\s+/;
+// A wrapper's name, also with a directory before it ("/usr/bin/env").
+const WRAPPER = /(?:[^\s<>]*\/)?(time|exec|command|builtin|nohup|sudo|env)\s+/y;
+
+// One word and the blanks after it; blanks; a blank and the word after it.
+const WORD = /(\S+)\s*/y;
+const BLANKS = /\s*/y;
+const NEXT_WORD = /\s+\S+/y;
+
+// The command's name: a directory before it ("/bin/rm") and a redirection
+// glued after it ("rm>x").
+const COMMAND_WORD = /([^\s<>]*\/)?([^\s<>\/]+)([<>]\S*)?/y;
 
 // Why a rule matched: its patterns, a value too long to test, or a rule that
 // could not be evaluated. The last two count as a match for reject/ask only.
@@ -301,12 +349,24 @@ const COMPILED: CompiledRule[] = RULES.map((rule) => {
   }
 });
 
+// A match of a sticky pattern starting exactly at index, or null.
+function matchAt(pattern: RegExp, text: string, index: number): RegExpExecArray | null {
+  pattern.lastIndex = index;
+  return pattern.exec(text);
+}
+
+function skipBlanks(text: string, index: number): number {
+  BLANKS.lastIndex = index;
+  BLANKS.exec(text);
+  return BLANKS.lastIndex;
+}
+
 // What follows a wrapper option: nothing more of its own ("flag"), its value
 // in the next word ("value"), or the command line itself ("command", starting
-// with any text attached to the option). A cluster of short options is read
-// up to its first letter that takes a value: "-Eu root" has its value next,
-// "-u0" has it attached.
-type OptionKind = { kind: "flag" | "value" } | { kind: "command"; attached: string };
+// at offset start of the option when text is attached to it). A cluster of
+// short options is read up to its first letter that takes a value: "-Eu root"
+// has its value next, "-u0" has it attached.
+type OptionKind = { kind: "flag" | "value" } | { kind: "command"; start: number };
 
 function readOption(
   option: string,
@@ -317,15 +377,13 @@ function readOption(
     const equals = option.indexOf("=");
     const name = equals === -1 ? option : option.slice(0, equals);
     if (commandOptions.includes(name)) {
-      return { kind: "command", attached: equals === -1 ? "" : option.slice(equals + 1) };
+      return { kind: "command", start: equals === -1 ? option.length : equals + 1 };
     }
     return { kind: equals === -1 && valueOptions.includes(name) ? "value" : "flag" };
   }
   for (let index = 1; index < option.length; index += 1) {
     const letter = "-" + option[index];
-    if (commandOptions.includes(letter)) {
-      return { kind: "command", attached: option.slice(index + 1) };
-    }
+    if (commandOptions.includes(letter)) return { kind: "command", start: index + 1 };
     if (valueOptions.includes(letter)) {
       return { kind: index === option.length - 1 ? "value" : "flag" };
     }
@@ -333,39 +391,96 @@ function readOption(
   return { kind: "flag" };
 }
 
-// The command a wrapper runs: its leading options (with their values) and a
-// "--" dropped.
-function stripWrapperOptions(rest: string, wrapper: string): string {
+// Where the command a wrapper runs starts in text, reading from index (just
+// past the wrapper's name): past its leading options, their values and a
+// "--". command is set when an option's value is the command line itself
+// ("env -S 'rm -rf /'"), which then starts at that value.
+function skipWrapperOptions(
+  text: string,
+  index: number,
+  wrapper: string,
+): { index: number; command: boolean } {
   const valueOptions = WRAPPER_VALUE_OPTIONS[wrapper] ?? [];
   const commandOptions = WRAPPER_COMMAND_OPTIONS[wrapper] ?? [];
-  let current = rest;
+  let current = index;
   for (;;) {
-    const word = /^(\S+)(?:\s+|$)/.exec(current);
+    const word = matchAt(WORD, text, current);
     const option = word?.[1];
-    if (word === null || option === undefined || !option.startsWith("-")) return current;
-    current = current.slice(word[0].length);
-    if (option === "--") return current;
+    if (word === null || option === undefined || !option.startsWith("-")) {
+      return { index: current, command: false };
+    }
+    const next = current + word[0].length;
+    if (option === "--") return { index: next, command: false };
     const read = readOption(option, valueOptions, commandOptions);
     if (read.kind === "command") {
-      return read.attached === "" ? current : (read.attached + " " + current).trim();
+      return { index: read.start < option.length ? current + read.start : next, command: true };
     }
+    current = next;
     if (read.kind === "value") {
-      const value = /^\S+(?:\s+|$)/.exec(current);
-      if (value !== null) current = current.slice(value[0].length);
+      const value = matchAt(WORD, text, current);
+      if (value !== null) current += value[0].length;
     }
   }
 }
 
-function stripPrefixes(segment: string): string {
-  let current = segment;
+// A command with every leading word that only runs the command after it
+// removed (keywords, assignments, redirections, wrappers with their options),
+// and that command again with its name read without a directory and without a
+// redirection glued to it. The value of "env -S" is read as the
+// command line once, with "\_" and "\t" splitting words and the quotes and
+// backslashes removed. The text is read from left to right only once (the
+// "env -S" value is copied at most once), so the cost stays linear.
+function commandForms(form: string): string[] {
+  const escapes = form.includes("\\");
+  let text = form;
+  let index = 0;
+  let split = false;
   for (;;) {
-    let next = current.replace(PREFIX, "");
-    const wrapper = next === current ? WRAPPER.exec(current) : null;
-    if (wrapper !== null) {
-      next = stripWrapperOptions(current.slice(wrapper[0].length), wrapper[1] ?? "");
+    index = skipBlanks(text, index);
+    const prefix = matchAt(PREFIX, text, index) ?? matchAt(REDIRECT, text, index);
+    if (prefix !== null) {
+      index += prefix[0].length;
+      continue;
     }
-    if (next === current) return current;
-    current = next;
+    const wrapper = matchAt(WRAPPER, text, index);
+    if (wrapper === null) break;
+    const skipped = skipWrapperOptions(text, index + wrapper[0].length, wrapper[1] ?? "");
+    index = skipped.index;
+    if (skipped.command && escapes && !split) {
+      text = unquote(text.slice(index).replace(/\\[_t]/g, " "));
+      index = 0;
+      split = true;
+    }
+  }
+  const forms = [text.slice(index)];
+  const word = matchAt(COMMAND_WORD, text, index);
+  if (word !== null && (word[1] !== undefined || word[3] !== undefined)) {
+    let rest = index + word[0].length;
+    // A redirection operator whose target is the next word ("rm> x").
+    if (word[3] !== undefined && /^[<>&]+$/.test(word[3])) {
+      const target = matchAt(NEXT_WORD, text, rest);
+      if (target !== null) rest += target[0].length;
+    }
+    forms.push((word[2] ?? "") + text.slice(rest));
+  }
+  return forms;
+}
+
+// Every command chained or nested in a command line, trimmed.
+function segmentsOf(command: string): string[] {
+  return command
+    .split(SEPARATORS)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+}
+
+// A segment with the leading words of PLAIN_PREFIX removed.
+function stripPlainPrefixes(segment: string): string {
+  let index = 0;
+  for (;;) {
+    const match = matchAt(PLAIN_PREFIX, segment, index);
+    if (match === null) return segment.slice(index);
+    index += match[0].length;
   }
 }
 
@@ -376,26 +491,39 @@ function unquote(text: string): string {
   return text.replace(/\$(?=['"])/g, "").replace(/['"\\]/g, "");
 }
 
-function candidates(
-  rule: Rule,
-  key: string,
-  event: ToolCall,
-  shell: ShellCommand | null,
-): string[] {
-  if (key === "cmd" && shell !== null) {
-    if (rule.action === "allow") return [shell.command];
-    const segments = shell.command
-      .split(SEPARATORS)
-      .map((segment) => segment.trim())
-      .filter((segment) => segment.length > 0);
-    const forms = [shell.command.trim(), ...segments];
-    const unquoted = forms.map((form) => unquote(form).trim());
-    const stripped = [...forms, ...unquoted].map(stripPrefixes);
-    return [...new Set([...forms, ...unquoted, ...stripped])].filter(
-      (form) => form.length > 0,
-    );
+// The values reject/ask rules test a shell command line against: the forms
+// the earlier plugin tested (the whole line, every segment, and every segment
+// with PLAIN_PREFIX removed), and for the line and every segment, also with
+// its lines joined at a backslash-newline and with its quotes removed, the
+// forms commandForms gives, each also with its runs of blanks read as one
+// space. A line longer than MAX_VALUE_LENGTH is tested only as a whole.
+function commandCandidates(command: string): string[] {
+  const line = command.trim();
+  if (line === "" || line.length > MAX_VALUE_LENGTH) return [line];
+  const segments = segmentsOf(command);
+  const forms = new Set<string>([line, ...segments, ...segments.map(stripPlainPrefixes)]);
+  const bases = new Set<string>([line, ...segments]);
+  const joined = command.replace(/\\\r?\n/g, "");
+  if (joined !== command) {
+    bases.add(joined.trim());
+    for (const segment of segmentsOf(joined)) bases.add(segment);
   }
-  const value = event.input[key];
+  for (const base of [...bases]) bases.add(unquote(base).trim());
+  for (const base of bases) {
+    for (const form of commandForms(base)) forms.add(form);
+  }
+  for (const form of [...forms]) forms.add(form.replace(/\s+/g, " ").trim());
+  forms.delete("");
+  return [...forms];
+}
+
+function candidates(rule: Rule, key: string, call: Call): string[] {
+  if (key === "cmd" && call.shell !== null) {
+    if (rule.action === "allow") return [call.shell.command];
+    if (call.commandForms === null) call.commandForms = commandCandidates(call.shell.command);
+    return call.commandForms;
+  }
+  const value = call.event.input[key];
   return typeof value === "string" ? [value] : [];
 }
 
@@ -404,19 +532,19 @@ function valueMatch(rule: Rule, patterns: RegExp[], value: string): Match | null
   return patterns.some((pattern) => pattern.test(value)) ? "pattern" : null;
 }
 
-function ruleMatch(compiled: CompiledRule, event: ToolCall, shell: ShellCommand | null): Match | null {
+function ruleMatch(compiled: CompiledRule, call: Call): Match | null {
   const { rule } = compiled;
   const restrictive = rule.action !== "allow";
   if (compiled.broken) return restrictive ? "unchecked" : null;
   try {
     const toolMatches =
-      compiled.tool.test(event.tool) ||
-      (shell !== null && SHELL_TOOLS.has(rule.tool.toLowerCase()));
+      compiled.tool.test(call.event.tool) ||
+      (call.shell !== null && SHELL_TOOLS.has(rule.tool.toLowerCase()));
     if (!toolMatches) return null;
     let match: Match = "pattern";
     for (const [key, patterns] of compiled.matchers) {
       let found: Match | null = null;
-      for (const value of candidates(rule, key, event, shell)) {
+      for (const value of candidates(rule, key, call)) {
         found = valueMatch(rule, patterns, value);
         if (found !== null) break;
       }
@@ -448,54 +576,69 @@ function uncheckedReason(match: Match, tool: string): string {
 }
 
 function fenced(text: string): string {
-  const runs = text.match(/\x60+/g) ?? [];
-  const fence = "\x60".repeat(Math.max(3, ...runs.map((run) => run.length + 1)));
+  let longest = 2;
+  for (const run of text.match(/\x60+/g) ?? []) {
+    if (run.length > longest) longest = run.length;
+  }
+  const fence = "\x60".repeat(longest + 1);
   return fence + "\n" + text + "\n" + fence;
 }
 
 export default function (amp: PluginAPI) {
   amp.on("tool.call", async (event, ctx) => {
-    let shell: ShellCommand | null = null;
     try {
-      shell = amp.helpers.shellCommandFromToolCall(event);
-    } catch {
-      shell = null;
-    }
-    let rule: Rule | undefined;
-    let reason = "";
-    for (const compiled of COMPILED) {
-      const match = ruleMatch(compiled, event, shell);
-      if (match === null) continue;
-      rule = compiled.rule;
-      reason = uncheckedReason(match, event.tool);
-      break;
-    }
-    if (rule === undefined || rule.action === "allow") return { action: "allow" };
-    if (rule.action === "ask") {
-      const call = fenced(shell?.command ?? JSON.stringify(event.input, null, 2));
+      let shell: ShellCommand | null = null;
       try {
-        const confirmed = await ctx.ui.confirm({
-          title: "Allow " + event.tool + "?",
-          message: reason === "" ? call : reason + "\n\n" + call,
-          confirmButtonText: "Allow",
-          requireHuman: true,
-        });
-        if (confirmed) return { action: "allow" };
+        shell = amp.helpers.shellCommandFromToolCall(event);
       } catch {
-        // No one can answer the prompt here, so the call is refused.
+        shell = null;
+      }
+      const call: Call = { event, shell, commandForms: null };
+      let rule: Rule | undefined;
+      let reason = "";
+      for (const compiled of COMPILED) {
+        const match = ruleMatch(compiled, call);
+        if (match === null) continue;
+        rule = compiled.rule;
+        reason = uncheckedReason(match, event.tool);
+        break;
+      }
+      if (rule === undefined || rule.action === "allow") return { action: "allow" };
+      if (rule.action === "ask") {
+        const shown = fenced(shell?.command ?? JSON.stringify(event.input, null, 2));
+        let confirmed = false;
+        try {
+          confirmed = await ctx.ui.confirm({
+            title: "Allow " + event.tool + "?",
+            message: reason === "" ? shown : reason + "\n\n" + shown,
+            confirmButtonText: "Allow",
+            requireHuman: true,
+          });
+        } catch {
+          // No one can answer the prompt here, so the call is refused.
+        }
+        if (confirmed) return { action: "allow" };
+        return {
+          action: "reject-and-continue",
+          message: "The user did not allow this " + event.tool + " call.",
+        };
+      }
+      if (reason !== "") {
+        return { action: "reject-and-continue", message: reason + " The call is refused." };
       }
       return {
         action: "reject-and-continue",
-        message: "The user did not allow this " + event.tool + " call.",
+        message: rule.message ?? "A rulesync permission rule blocks this " + event.tool + " call.",
+      };
+    } catch {
+      // Anything unexpected (a malformed call, a call that cannot be shown):
+      // refused rather than let through unchecked.
+      return {
+        action: "reject-and-continue",
+        message:
+          "The rulesync permission rules could not be checked against this tool call. The call is refused.",
       };
     }
-    if (reason !== "") {
-      return { action: "reject-and-continue", message: reason + " The call is refused." };
-    }
-    return {
-      action: "reject-and-continue",
-      message: rule.message ?? "A rulesync permission rule blocks this " + event.tool + " call.",
-    };
   });
 }
 `;
