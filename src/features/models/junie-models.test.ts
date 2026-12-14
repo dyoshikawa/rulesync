@@ -301,6 +301,12 @@ describe("Junie models mapping", () => {
     for (const [from, to] of [
       [`https://alice:PASSWORD@h.example.com${chat}`, `https://h.example.com${chat}?key=SECRET123`],
       [`bob:PASSWORD@not a url${chat}?key=SECRET123`, `https://h.example.com${chat}`],
+      // An unencoded `/`, `?` or `#` in the password makes the parser read
+      // `user:<digits>` as the host and port.
+      [`https://tenant:1234/SECRET-SLASH@host.example${chat}`, `https://h.example.com${chat}`],
+      [`https://user:123?SECRET-QUERY@host.example${chat}`, `https://h.example.com${chat}`],
+      [`https://user:pa?SECRET-MARK@host.example${chat}`, `https://h.example.com${chat}`],
+      [`https://user:pa#SECRET-HASH@host.example${chat}`, `https://h.example.com${chat}`],
     ] as const) {
       mergeJunieProfile({
         relativePath: "p--m.json",
@@ -329,7 +335,19 @@ describe("Junie models mapping", () => {
     expect(messages).toContainEqual(
       expect.stringContaining(`moves from the endpoint "***@not a url${chat}…"`),
     );
-    for (const secret of ["SECRET123", "PASSWORD", "frag-SECRET"]) {
+    expect(messages).toContainEqual(
+      expect.stringContaining(`moves from the endpoint "https://***@host.example${chat}"`),
+    );
+    for (const secret of [
+      "SECRET123",
+      "PASSWORD",
+      "frag-SECRET",
+      "SECRET-SLASH",
+      "SECRET-QUERY",
+      "SECRET-MARK",
+      "SECRET-HASH",
+      "tenant",
+    ]) {
       expect(messages.filter((m) => m.includes(secret))).toEqual([]);
     }
   });
@@ -366,9 +384,19 @@ describe("Junie models mapping", () => {
       " https://h.example.com/v1/chat/completions",
       "https://h.example.com/v1/chat/com\tpletions",
       "https:h.example.com/v1/chat/completions",
+      // Hosts that parse to h.example.com but are not written as it.
+      "https://h\u3002example.com/v1/chat/completions",
+      "https://h%2eexample.com/v1/chat/completions",
     ]) {
       expect(keepsAuth(baseUrl), baseUrl).toBe(false);
     }
+    // An IPv4 shorthand parses to 127.0.0.1; a plain address and an IPv6
+    // literal with a port are read as written.
+    const localhost = "https://127.0.0.1/v1/chat/completions";
+    expect(keepsAuth("https://0x7f.1/v1/chat/completions", localhost)).toBe(false);
+    expect(keepsAuth(`${localhost}/`, localhost)).toBe(true);
+    const ipv6 = "http://[::1]:8080/v1/chat/completions";
+    expect(keepsAuth(`${ipv6}/`, ipv6)).toBe(true);
     // The port counts; the case of the host, a default port and the query
     // string do not.
     expect(keepsAuth("https://h.example.com:8443/v1/chat/completions")).toBe(false);

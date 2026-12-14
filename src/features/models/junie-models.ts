@@ -411,15 +411,17 @@ const URL_AUTHORITY = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/;
  * Whether a `baseUrl` is written so that its parsed form, which the endpoint
  * comparison reads, may not show where requests go: it holds user info or a
  * fragment, a `.` or `..` path segment, a backslash, whitespace or a control
- * character, or a scheme without `//`. Such a URL is never taken for the
+ * character, a scheme without `//`, or a host written other than as it parses
+ * (see {@link hasAmbiguousJunieHost}). Such a URL is never taken for the
  * endpoint of another URL.
  */
 function isAmbiguousJunieEndpoint(url: string): boolean {
+  const authority = URL_AUTHORITY.exec(url)?.[1];
   if (
     URL_REWRITTEN_CHARACTER.test(url) ||
     stripControlCharacters(url) !== url ||
     url.includes("#") ||
-    URL_AUTHORITY.exec(url)?.[1]?.includes("@") === true ||
+    authority?.includes("@") === true ||
     URL_DOT_SEGMENT.test(url.split("?", 1)[0] ?? url)
   ) {
     return true;
@@ -429,8 +431,30 @@ function isAmbiguousJunieEndpoint(url: string): boolean {
   return (
     parsed.username !== "" ||
     parsed.password !== "" ||
-    !url.toLowerCase().startsWith(`${parsed.protocol}//`)
+    !url.toLowerCase().startsWith(`${parsed.protocol}//`) ||
+    hasAmbiguousJunieHost({ authority, hostname: parsed.hostname })
   );
+}
+
+/**
+ * Whether the host a URL is written with is not, in lower case, the host it
+ * parses to: a non-ASCII or percent-encoded host (which IDNA maps, as it maps
+ * U+3002 to `.`) or one the parser rewrites (an IPv4 shorthand such as
+ * `0x7f.1`). Junie's JVM parser may resolve such a host differently.
+ */
+function hasAmbiguousJunieHost({
+  authority,
+  hostname,
+}: {
+  authority: string | undefined;
+  hostname: string;
+}): boolean {
+  if (authority === undefined) return true;
+  if (/[^\u0021-\u007e]/u.test(authority) || authority.includes("%")) return true;
+  const host = authority.startsWith("[")
+    ? authority.slice(0, authority.indexOf("]") + 1)
+    : authority.replace(/:[^:]*$/, "");
+  return host.toLowerCase() !== hostname;
 }
 
 /**
@@ -466,26 +490,38 @@ function isSameJunieEndpoint({
 }
 
 /**
- * A URL as a warning shows it, quoted and without control characters: user
- * info becomes `***@`, a query string `?…`, and a fragment is dropped, since
- * any of them can hold a key (Google's REST API takes one as `?key=`). A URL
- * that does not parse is cut at its first `?` or `#`, and everything up to its
- * last `@` becomes `***@`.
+ * A URL as a warning shows it, quoted and without control characters, and
+ * without its user info, query string or fragment, since any of them can hold
+ * a key (Google's REST API takes one as `?key=`).
+ *
+ * The raw string is read first: an unencoded `/`, `?` or `#` in a password
+ * makes the parser take the part before it for the host, so a URL with an
+ * `@` anywhere shows its scheme, `***@` and what follows its last `@`, cut at
+ * the first `?` or `#` after it (an `@` in the path or query hides more than
+ * it needs to). Only a URL without `@` shows its parsed form, with a query
+ * string as `?…`; one that does not parse, or has no host, is cut at its
+ * first `?` or `#`.
  */
 function quoteUrlForLog(url: string): string {
+  const at = url.lastIndexOf("@");
+  if (at !== -1) {
+    const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(url)?.[0] ?? "";
+    return quoteForLog(`${scheme}***@${cutAtQueryOrFragment(url.slice(at + 1))}`);
+  }
   if (URL.canParse(url)) {
     const parsed = new URL(url);
     if (parsed.host !== "") {
-      const userInfo = parsed.username !== "" || parsed.password !== "" ? "***@" : "";
       const query = parsed.search === "" ? "" : "?…";
-      return quoteForLog(`${parsed.protocol}//${userInfo}${parsed.host}${parsed.pathname}${query}`);
+      return quoteForLog(`${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`);
     }
   }
-  const cut = url.search(/[?#]/);
-  const beforeQuery = cut === -1 ? url : url.slice(0, cut);
-  const at = beforeQuery.lastIndexOf("@");
-  const withoutUserInfo = at === -1 ? beforeQuery : `***@${beforeQuery.slice(at + 1)}`;
-  return quoteForLog(cut === -1 ? withoutUserInfo : `${withoutUserInfo}…`);
+  return quoteForLog(cutAtQueryOrFragment(url));
+}
+
+/** `text` up to its first `?` or `#`, with `…` in place of what is cut. */
+function cutAtQueryOrFragment(text: string): string {
+  const cut = text.search(/[?#]/);
+  return cut === -1 ? text : `${text.slice(0, cut)}…`;
 }
 
 const describeJunieEndpoint = (baseUrl: unknown): string =>
