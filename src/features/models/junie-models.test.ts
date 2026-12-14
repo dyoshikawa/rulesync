@@ -278,6 +278,131 @@ describe("Junie models mapping", () => {
     );
   });
 
+  it("never prints the user info, query string or fragment of a URL in a warning", () => {
+    const logger = createMockLogger();
+    const chat = "/v1/chat/completions";
+    // Refused: a provider-named file of another model at another endpoint.
+    mergeJunieProfile({
+      relativePath: "p.json",
+      existingContent: JSON.stringify({
+        id: "other",
+        baseUrl: `http://elsewhere${chat}?key=SECRET123#frag-SECRET`,
+        apiType: "OpenAICompletion",
+      }),
+      generated: {
+        id: "m",
+        baseUrl: `https://alice:PASSWORD@h.example.com${chat}`,
+        apiType: "OpenAICompletion",
+      },
+      providerNamedProfileId: "p",
+      logger,
+    });
+    // Moved: the credentials stay behind, and both URLs are named.
+    for (const [from, to] of [
+      [`https://alice:PASSWORD@h.example.com${chat}`, `https://h.example.com${chat}?key=SECRET123`],
+      [`bob:PASSWORD@not a url${chat}?key=SECRET123`, `https://h.example.com${chat}`],
+    ] as const) {
+      mergeJunieProfile({
+        relativePath: "p--m.json",
+        existingContent: JSON.stringify({
+          id: "m",
+          baseUrl: from,
+          apiType: "OpenAICompletion",
+          auth: { command: "token" },
+        }),
+        generated: { id: "m", baseUrl: to, apiType: "OpenAICompletion" },
+        logger,
+      });
+    }
+
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toContainEqual(
+      expect.stringContaining(
+        `the model "other" at "http://elsewhere${chat}?…", not of provider "p"'s model "p" ("m" at "https://***@h.example.com${chat}")`,
+      ),
+    );
+    expect(messages).toContainEqual(
+      expect.stringContaining(
+        `moves from the endpoint "https://***@h.example.com${chat}" to "https://h.example.com${chat}?…"`,
+      ),
+    );
+    expect(messages).toContainEqual(
+      expect.stringContaining(`moves from the endpoint "***@not a url${chat}…"`),
+    );
+    for (const secret of ["SECRET123", "PASSWORD", "frag-SECRET"]) {
+      expect(messages.filter((m) => m.includes(secret))).toEqual([]);
+    }
+  });
+
+  it("counts a baseUrl whose parsed form may hide where requests go as another endpoint", () => {
+    const generated = {
+      id: "m",
+      baseUrl: "https://h.example.com/v1/chat/completions",
+      apiType: "OpenAICompletion",
+    };
+    const keepsAuth = (baseUrl: string, generatedBaseUrl = generated.baseUrl) =>
+      Object.hasOwn(
+        mergeJunieProfile({
+          relativePath: "p--m.json",
+          existingContent: JSON.stringify({
+            id: "m",
+            baseUrl,
+            apiType: "OpenAICompletion",
+            auth: { command: "token" },
+          }),
+          generated: { ...generated, baseUrl: generatedBaseUrl },
+        }) ?? {},
+        "auth",
+      );
+
+    // Each parses to the generated endpoint, or close to it, but is not
+    // written as it.
+    for (const baseUrl of [
+      "https://alice@h.example.com/v1/chat/completions",
+      "https://h.example.com/v1/chat/completions#x",
+      "https://h.example.com/v1/x/../chat/completions",
+      "https://h.example.com/v1/%2E/chat/completions",
+      "https:\\\\h.example.com\\v1\\chat\\completions",
+      " https://h.example.com/v1/chat/completions",
+      "https://h.example.com/v1/chat/com\tpletions",
+      "https:h.example.com/v1/chat/completions",
+    ]) {
+      expect(keepsAuth(baseUrl), baseUrl).toBe(false);
+    }
+    // The port counts; the case of the host, a default port and the query
+    // string do not.
+    expect(keepsAuth("https://h.example.com:8443/v1/chat/completions")).toBe(false);
+    expect(keepsAuth("https://H.EXAMPLE.com:443/v1/chat/completions?api-version=1")).toBe(true);
+    // The very same string is the same endpoint, however it is written.
+    const withUser = "https://alice@h.example.com/v1/chat/completions";
+    expect(keepsAuth(withUser, withUser)).toBe(true);
+  });
+
+  it("gives a model role an endpoint of its own only for an absolute baseUrl", () => {
+    for (const roleBaseUrl of ["", "   ", "/v2"]) {
+      const logger = createMockLogger();
+      const merged = mergeJunieProfile({
+        relativePath: "p--m.json",
+        existingContent: JSON.stringify({
+          id: "m",
+          baseUrl: "http://old/v1/chat/completions",
+          apiType: "OpenAICompletion",
+          primaryModel: { baseUrl: roleBaseUrl, apiKey: "${ROLE_KEY}" },
+        }),
+        generated: {
+          id: "m",
+          baseUrl: "http://new/v1/chat/completions",
+          apiType: "OpenAICompletion",
+        },
+        logger,
+      });
+      expect(merged?.primaryModel, roleBaseUrl).toEqual({ baseUrl: roleBaseUrl });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('does not carry over "primaryModel.apiKey"'),
+      );
+    }
+  });
+
   it("compares endpoints by their base URL, so a Google model id bump keeps the file's credentials", async () => {
     const api = "https://generativelanguage.googleapis.com/v1beta";
     const handWritten = (id: string) => ({

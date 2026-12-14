@@ -20,7 +20,7 @@ import {
 } from "../../constants/junie-paths.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
-import { quoteForLog } from "../../utils/control-characters.js";
+import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import {
   directoryExists,
@@ -399,12 +399,50 @@ function junieProfileApi({
   return fromJunieBaseUrl({ apiType, baseUrl, modelId: id });
 }
 
+// Characters a URL parser drops or rewrites: whitespace and backslashes.
+const URL_REWRITTEN_CHARACTER = /[\s\\]/;
+// A `.` or `..` path segment, plain or percent-encoded, which the parser
+// resolves away.
+const URL_DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i;
+// The authority of a URL written with `//`.
+const URL_AUTHORITY = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/;
+
+/**
+ * Whether a `baseUrl` is written so that its parsed form, which the endpoint
+ * comparison reads, may not show where requests go: it holds user info or a
+ * fragment, a `.` or `..` path segment, a backslash, whitespace or a control
+ * character, or a scheme without `//`. Such a URL is never taken for the
+ * endpoint of another URL.
+ */
+function isAmbiguousJunieEndpoint(url: string): boolean {
+  if (
+    URL_REWRITTEN_CHARACTER.test(url) ||
+    stripControlCharacters(url) !== url ||
+    url.includes("#") ||
+    URL_AUTHORITY.exec(url)?.[1]?.includes("@") === true ||
+    URL_DOT_SEGMENT.test(url.split("?", 1)[0] ?? url)
+  ) {
+    return true;
+  }
+  if (!URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  return (
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    !url.toLowerCase().startsWith(`${parsed.protocol}//`)
+  );
+}
+
 /**
  * Whether an existing profile sends its requests to the endpoint the generated
- * profile names. Both sides are compared by the models.dev base URL their
- * `baseUrl` comes from, so a Google model's `id` in the path, or a trailing
- * slash, does not make another endpoint; a `baseUrl` that does not end with
- * its API type's path is compared whole. Junie requires `baseUrl`, so a file
+ * profile names: the same origin (scheme, host and port) and path. Both sides
+ * are compared by the models.dev base URL their `baseUrl` comes from, so a
+ * Google model's `id` in the path, or a trailing slash, does not make another
+ * endpoint; a `baseUrl` that does not end with its API type's path is
+ * compared whole. The query string is not compared, since it does not change
+ * where requests go (and Azure's `api-key` would otherwise never carry over).
+ * An ambiguous `baseUrl` (see {@link isAmbiguousJunieEndpoint}) is the same
+ * endpoint only as the very same string. Junie requires `baseUrl`, so a file
  * without a string one has no endpoint its credentials were used with.
  */
 function isSameJunieEndpoint({
@@ -415,6 +453,10 @@ function isSameJunieEndpoint({
   generated: JunieProfile;
 }): boolean {
   if (typeof existing.baseUrl !== "string" || generated.baseUrl === undefined) return false;
+  if (existing.baseUrl === generated.baseUrl) return true;
+  if (isAmbiguousJunieEndpoint(existing.baseUrl) || isAmbiguousJunieEndpoint(generated.baseUrl)) {
+    return false;
+  }
   const existingApi = junieProfileApi({ ...existing, baseUrl: existing.baseUrl });
   const generatedApi = junieProfileApi({ ...generated, baseUrl: generated.baseUrl });
   if (existingApi !== undefined && generatedApi !== undefined) {
@@ -423,8 +465,31 @@ function isSameJunieEndpoint({
   return normalizeJunieEndpoint(existing.baseUrl) === normalizeJunieEndpoint(generated.baseUrl);
 }
 
+/**
+ * A URL as a warning shows it, quoted and without control characters: user
+ * info becomes `***@`, a query string `?…`, and a fragment is dropped, since
+ * any of them can hold a key (Google's REST API takes one as `?key=`). A URL
+ * that does not parse is cut at its first `?` or `#`, and everything up to its
+ * last `@` becomes `***@`.
+ */
+function quoteUrlForLog(url: string): string {
+  if (URL.canParse(url)) {
+    const parsed = new URL(url);
+    if (parsed.host !== "") {
+      const userInfo = parsed.username !== "" || parsed.password !== "" ? "***@" : "";
+      const query = parsed.search === "" ? "" : "?…";
+      return quoteForLog(`${parsed.protocol}//${userInfo}${parsed.host}${parsed.pathname}${query}`);
+    }
+  }
+  const cut = url.search(/[?#]/);
+  const beforeQuery = cut === -1 ? url : url.slice(0, cut);
+  const at = beforeQuery.lastIndexOf("@");
+  const withoutUserInfo = at === -1 ? beforeQuery : `***@${beforeQuery.slice(at + 1)}`;
+  return quoteForLog(cut === -1 ? withoutUserInfo : `${withoutUserInfo}…`);
+}
+
 const describeJunieEndpoint = (baseUrl: unknown): string =>
-  typeof baseUrl === "string" ? `at ${quoteForLog(baseUrl)}` : "without a `baseUrl`";
+  typeof baseUrl === "string" ? `at ${quoteUrlForLog(baseUrl)}` : "without a `baseUrl`";
 
 /**
  * The generated profile merged over an existing profile file with the same
@@ -557,8 +622,10 @@ function carryJunieProfileFields({
   const stripped = withoutKeys(carried, JUNIE_CREDENTIAL_PROFILE_FIELDS);
   for (const role of JUNIE_MODEL_ROLE_FIELDS) {
     const value = stripped[role];
-    // A role with its own `baseUrl` keeps the credentials set for it.
-    if (!isRecord(value) || typeof value.baseUrl === "string") continue;
+    // A role with an endpoint of its own keeps the credentials set for it; a
+    // `baseUrl` that is not an absolute URL gives it none.
+    if (!isRecord(value)) continue;
+    if (typeof value.baseUrl === "string" && URL.canParse(value.baseUrl)) continue;
     const roleCredentials = JUNIE_CREDENTIAL_PROFILE_FIELDS.filter((field) =>
       Object.hasOwn(value, field),
     );
@@ -601,10 +668,10 @@ function formatDroppedJunieCredentials({
   const [subject, object, verb] =
     droppedCredentials.length === 1 ? ["it", "it", "was"] : ["they", "them", "were"];
   const fields = formatFieldList(droppedCredentials);
-  const target = quoteForLog(generatedBaseUrl ?? "");
+  const target = quoteUrlForLog(generatedBaseUrl ?? "");
   const reason =
     typeof existingBaseUrl === "string"
-      ? `moves from the endpoint ${quoteForLog(existingBaseUrl)} to ${target}, so Rulesync does not carry over ${fields}, which ${verb} set for the old one`
+      ? `moves from the endpoint ${quoteUrlForLog(existingBaseUrl)} to ${target}, so Rulesync does not carry over ${fields}, which ${verb} set for the old one`
       : `has no \`baseUrl\`, so Rulesync does not carry ${fields} over to ${target}: it is not known which endpoint ${subject} ${verb} set for`;
   return `Junie models: ${relativePath} ${reason}. Set ${object} again if the new endpoint needs ${object}.`;
 }
