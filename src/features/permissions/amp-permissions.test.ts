@@ -604,6 +604,11 @@ describe("AmpPermissions", () => {
         "VAR='a b' rm -rf /",
         'VAR="a b" rm -rf /',
         "VAR=a\\ b rm -rf /",
+        "{rm,-rf,/}",
+        "sudo {rm,-rf,/}",
+        "{sudo,rm,-rf,/}",
+        "true && {rm,-rf,/}",
+        "{'rm',-rf,/}",
       ]) {
         await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
           action: "reject-and-continue",
@@ -613,6 +618,18 @@ describe("AmpPermissions", () => {
       await expect(handler(shellCall("/usr/bin/git status"), noUi())).resolves.toMatchObject({
         action: "allow",
       });
+      // Brace expansion only adds candidates: an expansion elsewhere is not read.
+      await expect(handler(shellCall("echo {rm,-rf,/}"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("asks for a wrapper reached through a leading brace expansion", async () => {
+      const handler = await loadHandler({ permission: { bash: { "sudo *": "ask" } } });
+      const declined = ctxWith(() => Promise.resolve(false));
+      await expect(handler(shellCall("{sudo,rm,-rf,/}"), declined)).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "The user did not allow this shell_command call.",
+      });
+      expect(declined.ui.confirm).toHaveBeenCalledOnce();
     });
 
     it("still tests every form the earlier plugin tested, with only the wrapper name removed", async () => {
@@ -712,6 +729,8 @@ describe("AmpPermissions", () => {
         "! ".repeat(4999),
         "sudo -u x ".repeat(999),
         "a;".repeat(4999),
+        "{" + "a,".repeat(4999),
+        "{echo" + ",x".repeat(4990) + "}",
       ]) {
         expect(command.trim().length).toBeLessThanOrEqual(10_000);
         commandCandidates(command);

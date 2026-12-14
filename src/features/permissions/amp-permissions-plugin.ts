@@ -204,19 +204,24 @@ export function toAmpPluginRule({
  *   joined at a backslash-newline, its runs of blanks read as one space, and
  *   with every leading word that only runs the command after it removed:
  *   shell keywords, `{`, `!`, `function NAME`, `coproc`, `VAR=value`
- *   assignments (also `VAR='a b'`), redirections (`2>/dev/null`, `>x`), and the wrappers `time`,
- *   `exec`, `command`, `builtin`, `nohup`, `sudo` and `env` (also by path, as
- *   `/usr/bin/env`) together with their options (`sudo -u root`, `env -i`;
- *   `env -S` reads its value as the command line, with `\_` and `\t` splitting
- *   words). The command's own name is also tested without its directory
- *   (`/bin/rm` as `rm`) and without a redirection glued to it (`rm>x`). So
+ *   assignments (also `VAR='a b'`), redirections (`2>/dev/null`, `>x`), and
+ *   the wrappers `time`, `exec`, `command`, `builtin`, `nohup`, `sudo` and
+ *   `env` (also by path, as `/usr/bin/env`) together with their options
+ *   (`sudo -u root`, `env -i`; `env -S` reads its value as the command line,
+ *   with `\_` and `\t` splitting words). The command's own name is also tested
+ *   without its directory (`/bin/rm` as `rm`) and without a redirection glued
+ *   to it (`rm>x`), and a leading brace expansion is read as its words
+ *   (`{rm,-rf,/}` as `rm -rf /`). So
  *   `true && rm -rf /`, `if x; then rm -rf /; fi` and
  *   `sudo -u root 'rm' -rf /` still hit a `rm *` rule. Every extra form only
  *   adds candidates for `reject`/`ask` rules, which come before every
  *   `allow`; an `allow` rule is tested against the whole line only.
- * - Known gap: an abbreviated long option (`env --ch dir`, `sudo --us root`)
+ * - Known gaps: an abbreviated long option (`env --ch dir`, `sudo --us root`)
  *   is not understood, so when it takes a value, that value is read as the
- *   command and the command behind it is not found.
+ *   command and the command behind it is not found; brace expansion is read
+ *   only as a whole leading word without nested braces (not `r{m,}` or
+ *   `{rm,{-rf,/}}`); and the docs list the shell forms a textual match cannot
+ *   see through at all.
  * - A value longer than 10,000 characters is not tested (bounding the cost of
  *   a slow regular expression): it counts as a match for a `reject`/`ask` rule
  *   and as no match for an `allow` rule. The refusal (or the ask dialog) then
@@ -312,6 +317,11 @@ const NEXT_WORD = /\s+\S+/y;
 // The command's name: a directory before it ("/bin/rm") and a redirection
 // glued after it ("rm>x").
 const COMMAND_WORD = /([^\s<>]*\/)?([^\s<>\/]+)([<>]\S*)?/y;
+
+// A leading word that is one brace expansion without nested braces
+// ("{rm,-rf,/}"), which bash runs as its comma-separated words. The items
+// cannot contain a comma, so a word that is not one fails in linear time.
+const BRACE_WORD = /\{([^\s{},]*(?:,[^\s{},]*)+)\}(?=\s|$)/y;
 
 // Why a rule matched: its patterns, a value too long to test, or a rule that
 // could not be evaluated. The last two count as a match for reject/ask only.
@@ -426,11 +436,13 @@ function skipWrapperOptions(
 // A command with every leading word that only runs the command after it
 // removed (keywords, assignments, redirections, wrappers with their options),
 // and that command again with its name read without a directory and without a
-// redirection glued to it. The value of "env -S" is read as the
-// command line once, with "\_" and "\t" splitting words and the quotes and
-// backslashes removed. The text is read from left to right only once (the
-// "env -S" value is copied at most once), so the cost stays linear.
-function commandForms(form: string): string[] {
+// redirection glued to it. The value of "env -S" is read as the command line
+// once, with "\_" and "\t" splitting words and the quotes and backslashes
+// removed. When the command starts with a brace expansion ("{rm,-rf,/}"), its
+// expanded words are read the same way, once (braces is false then). The text
+// is read from left to right, and the "env -S" value and the expansion are
+// each copied at most once, so the cost stays linear.
+function commandForms(form: string, braces = true): string[] {
   const escapes = form.includes("\\");
   let text = form;
   let index = 0;
@@ -462,6 +474,12 @@ function commandForms(form: string): string[] {
       if (target !== null) rest += target[0].length;
     }
     forms.push((word[2] ?? "") + text.slice(rest));
+  }
+  const brace = braces ? matchAt(BRACE_WORD, text, index) : null;
+  if (brace !== null) {
+    const expanded = (brace[1] ?? "").split(",").join(" ") + text.slice(index + brace[0].length);
+    forms.push(expanded);
+    for (const expandedForm of commandForms(expanded, false)) forms.push(expandedForm);
   }
   return forms;
 }

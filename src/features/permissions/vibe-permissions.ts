@@ -1059,19 +1059,6 @@ function translateWebSearchRules({
  * "always"` already on disk or the tool's own default. `undefined` when the
  * base permission already asks or denies.
  */
-/**
- * The note for a `permission = "ask"` written over a base that came from the
- * file or the tool's default rather than from a `*` rule: the next generate
- * reads that `ask` back as the base, so removing the skipped deny later does
- * not restore the auto-approval.
- */
-function keptAskNote(vibeToolName: string): string {
-  return (
-    ` Removing the deny later does not undo this, because that "ask" is then what ` +
-    `[tools.${vibeToolName}] holds: set it back by hand to auto-approve again.`
-  );
-}
-
 function describeAutoApprovingBase({
   catchAll,
   diskPermission,
@@ -1092,6 +1079,19 @@ function describeAutoApprovingBase({
       : undefined;
   }
   return toolDefault === "allow" ? `Vibe's default for ${vibeToolName} ("always")` : undefined;
+}
+
+/**
+ * The note for a `permission = "ask"` written over a base that came from the
+ * file or the tool's default rather than from a `*` rule: the next generate
+ * reads that `ask` back as the base, so removing the skipped deny later does
+ * not restore the auto-approval.
+ */
+function keptAskNote(vibeToolName: string): string {
+  return (
+    ` Removing the deny later does not undo this, because that "ask" is then what ` +
+    `[tools.${vibeToolName}] holds: set it back by hand to auto-approve again.`
+  );
 }
 
 /**
