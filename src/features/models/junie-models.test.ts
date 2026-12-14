@@ -333,7 +333,7 @@ describe("Junie models mapping", () => {
       ),
     );
     expect(messages).toContainEqual(
-      expect.stringContaining(`moves from the endpoint "***@not a url${chat}…"`),
+      expect.stringContaining(`moves from the endpoint "***@not a url${chat}?…"`),
     );
     expect(messages).toContainEqual(
       expect.stringContaining(`moves from the endpoint "https://***@host.example${chat}"`),
