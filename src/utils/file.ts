@@ -1,8 +1,9 @@
 import {
-  accessSync,
+  closeSync,
   constants,
   existsSync,
   lstatSync,
+  openSync,
   readdirSync,
   readlinkSync,
   realpathSync,
@@ -502,12 +503,14 @@ export function filterOutPathsInGitIgnoredDirectories({
 
 /**
  * Warn about each `.gitignore` the filter above would have read for these
- * paths but cannot: one in a tested directory or an ancestor of it, at or
- * below `rootDir`, in a directory globby searches (one that is not itself
- * ignored, since neither globby nor git looks inside an ignored directory).
- * Anything else, a missing file included, is what globby skips quietly
- * without `suppressErrors` too. Warned once per file, since a run filters once
- * per tool target.
+ * paths but cannot: one in an ancestor of a tested directory, at or below
+ * `rootDir`, that globby searches (one that is not itself ignored, since
+ * neither globby nor git looks inside an ignored directory). A tested
+ * directory's own `.gitignore` is left out: its rules cover what is below the
+ * directory, never the directory itself, so they cannot change whether it is
+ * ignored. Anything else, a missing file included, is what globby skips
+ * quietly without `suppressErrors` too. Warned once per file, since a run
+ * filters once per tool target.
  */
 function warnAboutUnreadableGitignoreFiles({
   rootDir,
@@ -521,32 +524,49 @@ function warnAboutUnreadableGitignoreFiles({
   logger: Logger | undefined;
 }): void {
   const checked = new Set<string>();
-  for (const start of directories) {
-    const fromRoot = relative(rootDir, start);
-    if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+  for (const tested of directories) {
+    const fromRoot = relative(rootDir, tested);
+    if (
+      fromRoot === "" ||
+      fromRoot === ".." ||
+      fromRoot.startsWith(`..${sep}`) ||
+      isAbsolute(fromRoot)
+    ) {
       continue;
     }
-    // Walking up from `start` reaches `rootDir`, so the loop ends there at the
-    // latest; it stops earlier at a directory an earlier path already covered.
-    for (let directory = start; !checked.has(directory); directory = dirname(directory)) {
+    // Walking up from below `rootDir` reaches it, so the loop ends there at
+    // the latest; it stops earlier at a directory an earlier path covered.
+    for (let directory = dirname(tested); !checked.has(directory); directory = dirname(directory)) {
       checked.add(directory);
       if (!isIgnoredDirectory(directory)) {
         const gitignorePath = join(directory, ".gitignore");
-        try {
-          accessSync(gitignorePath, constants.R_OK);
-        } catch (error) {
-          if (!isFileNotFoundError(error) && !isNotADirectoryError(error)) {
-            warnOnceWithFallback(
-              logger,
-              `Could not read ${quoteForLog(toPosixPath(relative(rootDir, gitignorePath)))}, so its ignore rules were not applied to the paths below it: ${formatError(error)}`,
-            );
-          }
+        const error = probeReadable(gitignorePath);
+        if (error !== undefined && !isFileNotFoundError(error) && !isNotADirectoryError(error)) {
+          warnOnceWithFallback(
+            logger,
+            `Could not read ${quoteForLog(toPosixPath(relative(rootDir, gitignorePath)))}, so its ignore rules were not applied to the paths below it: ${stripControlCharacters(formatError(error))}`,
+          );
         }
       }
       if (directory === rootDir) {
         break;
       }
     }
+  }
+}
+
+/**
+ * Open `filePath` for reading and close it again, returning the error if that
+ * fails. A real open rather than `accessSync(R_OK)`, which does not consult
+ * ACLs on Windows. `O_NONBLOCK` (where the platform has it) keeps a FIFO
+ * from blocking the open.
+ */
+function probeReadable(filePath: string): unknown {
+  try {
+    closeSync(openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)));
+    return undefined;
+  } catch (error) {
+    return error;
   }
 }
 

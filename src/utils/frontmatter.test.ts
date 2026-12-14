@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { z } from "zod/mini";
 
 import {
+  exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
   isFlowListValue,
   isSingleLineFlowListValue,
@@ -1310,6 +1311,28 @@ Body.`;
 
       expect(parseFrontmatterWithYamlRepair(content)).toEqual(parseFrontmatter(content));
     });
+  });
+});
+
+describe("exceedsFrontmatterSizeLimitAfterQuoting", () => {
+  it("is true when more characters than the limit are not whitespace", () => {
+    expect(
+      exceedsFrontmatterSizeLimitAfterQuoting(
+        `description: ${"x".repeat(MAX_FRONTMATTER_RAW_CHARS)}`,
+      ),
+    ).toBe(true);
+  });
+
+  it("is false for a block within the limit", () => {
+    expect(exceedsFrontmatterSizeLimitAfterQuoting("globs: *.ts")).toBe(false);
+  });
+
+  it("is false when blanks the quoting drops make up the excess", () => {
+    expect(
+      exceedsFrontmatterSizeLimitAfterQuoting(
+        `globs: *.ts${" ".repeat(MAX_FRONTMATTER_RAW_CHARS)}`,
+      ),
+    ).toBe(false);
   });
 });
 

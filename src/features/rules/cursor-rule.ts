@@ -8,14 +8,18 @@ import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { RulesyncTargets } from "../../types/tool-targets.js";
 import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent } from "../../utils/file.js";
+import { readFileContent, toPosixPath } from "../../utils/file.js";
 import {
+  exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
   isSingleLineFlowListValue,
   parseFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import { warnOnceWithFallback } from "../../utils/logger.js";
+import { truncateText } from "../../utils/truncate.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -45,6 +49,36 @@ const CURSOR_RAW_SCALAR_LINE_PATTERN = /^(description|globs):[ \t]+(\S.*)$/;
  * the first place).
  */
 const CURSOR_VALUE_LEFT_TO_YAML_PATTERN = /^(?:null|~)$/i;
+
+/**
+ * Whether an unquoted `globs` value that YAML does not read as a list looks
+ * like a list typed without quotes all the same: `[*.ts, *.md]` (YAML reads
+ * `*` as an alias), `[*.ts]` or `[*]`. Such a value starts with `[*`, or one of
+ * its comma-separated patterns opens a bracket it never closes or closes one
+ * it never opened. Character-class globs such as `[abc]*.ts,src/[x]` do
+ * neither.
+ */
+function looksLikeMistypedGlobList(value: string): boolean {
+  if (!value.startsWith("[")) {
+    return false;
+  }
+  return value.startsWith("[*") || splitBraceAwareList(value).some(hasUnbalancedBrackets);
+}
+
+function hasUnbalancedBrackets(pattern: string): boolean {
+  let inBracket = false;
+  for (const char of pattern) {
+    if (char === "[" && !inBracket) {
+      inBracket = true;
+    } else if (char === "]") {
+      if (!inBracket) {
+        return true;
+      }
+      inBracket = false;
+    }
+  }
+  return inBracket;
+}
 
 /**
  * Globs that match the whole project, and so say nothing `alwaysApply: true`
@@ -197,7 +231,13 @@ export class CursorRule extends ToolRule {
       return parseFrontmatter(fileContent, filePath);
     }
     const { blockStart, blockEnd } = bounds;
-    const lines = fileContent.slice(blockStart, blockEnd).split("\n");
+    const rawBlock = fileContent.slice(blockStart, blockEnd);
+    // Refused for its size whatever the quoting does; skip the work.
+    if (exceedsFrontmatterSizeLimitAfterQuoting(rawBlock)) {
+      return parseFrontmatter(fileContent, filePath);
+    }
+    const lines = rawBlock.split("\n");
+    let mistypedGlobs: string | undefined;
     const block = lines
       .map((line, index) => {
         const carriageReturn = line.endsWith("\r") ? "\r" : "";
@@ -228,11 +268,22 @@ export class CursorRule extends ToolRule {
         if (/^[ \t]/.test(lines[index + 1] ?? "")) {
           return line;
         }
+        if (key === "globs" && looksLikeMistypedGlobList(value)) {
+          mistypedGlobs = value;
+        }
         // Single quotes are YAML's literal-quote form: only a quote itself has
         // to be doubled, so the text Cursor displays survives unchanged.
         return `${key}: '${value.replaceAll("'", "''")}'${carriageReturn}`;
       })
       .join("\n");
+    if (mistypedGlobs !== undefined) {
+      // Kept as glob text all the same: only the author can tell whether a
+      // list was meant.
+      warnOnceWithFallback(
+        undefined,
+        `The globs value ${quoteForLog(truncateText({ text: mistypedGlobs, maxLength: 200, suffix: "..." }))} in ${filePath === undefined ? "the input" : quoteForLog(toPosixPath(filePath))} starts with "[" but is not a YAML list, so it is read as glob text. To list several patterns, quote each one, for example ["*.ts", "*.md"].`,
+      );
+    }
     const preprocessedContent =
       fileContent.slice(0, blockStart) + block + fileContent.slice(blockEnd);
 

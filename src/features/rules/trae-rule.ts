@@ -10,6 +10,7 @@ import { expandBraceAlternations, splitBraceAwareList } from "../../utils/brace-
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import {
+  exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
   isFlowListValue,
   parseFrontmatter,
@@ -228,16 +229,19 @@ export class TraeRule extends ToolRule {
       return parseFrontmatter(fileContent, filePath);
     }
     const { blockStart: start, blockEnd: end } = bounds;
-    const block = fileContent
-      .slice(start, end)
-      .replace(UNQUOTED_GLOBS_LINE_REGEX, (match, rawValue: string) => {
-        // Trimmed here rather than in the regex, whose lazy value followed by
-        // `[ \t]*$` backtracks quadratically on a long run of blanks.
-        const value = rawValue.trimEnd();
-        // A YAML flow list stays a list; a character-class glob such as
-        // `[abc]*.ts` is quoted like any other glob.
-        return isFlowListValue(value) ? match : `globs: ${JSON.stringify(value)}`;
-      });
+    const rawBlock = fileContent.slice(start, end);
+    // Refused for its size whatever the quoting does; skip the work.
+    if (exceedsFrontmatterSizeLimitAfterQuoting(rawBlock)) {
+      return parseFrontmatter(fileContent, filePath);
+    }
+    const block = rawBlock.replace(UNQUOTED_GLOBS_LINE_REGEX, (match, rawValue: string) => {
+      // Trimmed here rather than in the regex, whose lazy value followed by
+      // `[ \t]*$` backtracks quadratically on a long run of blanks.
+      const value = rawValue.trimEnd();
+      // A YAML flow list stays a list; a character-class glob such as
+      // `[abc]*.ts` is quoted like any other glob.
+      return isFlowListValue(value) ? match : `globs: ${JSON.stringify(value)}`;
+    });
     return parseFrontmatter(fileContent.slice(0, start) + block + fileContent.slice(end), filePath);
   }
 
