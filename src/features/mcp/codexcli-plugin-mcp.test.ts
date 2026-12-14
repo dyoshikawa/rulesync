@@ -155,6 +155,95 @@ describe("CodexcliPluginMcp", () => {
     }
   });
 
+  it("drops, with a warning, the headers that would make Codex refuse the server", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      const mcp = await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          remote: {
+            type: "http",
+            url: "https://example.com/mcp",
+            headers: {
+              "X-Team": "a",
+              "x-team": "b",
+              "X Api Key": "c",
+              "": "d",
+              "X-Line": "a\nb",
+              "X-Del": "a\u007fb",
+              "X-Tab": "a\tb",
+              "X-Unicode": "café",
+              "X-Symbols!#$%&'*+-.^_`|~": "e",
+            },
+          },
+          onlyRejected: {
+            type: "http",
+            url: "https://example.com/other",
+            headers: { "Bad:Name": "x" },
+          },
+        }),
+        logger,
+      });
+
+      expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+        remote: {
+          type: "streamable-http",
+          url: "https://example.com/mcp",
+          headers: {
+            "X-Team": "a",
+            "X-Tab": "a\tb",
+            "X-Unicode": "café",
+            "X-Symbols!#$%&'*+-.^_`|~": "e",
+          },
+        },
+        onlyRejected: { type: "streamable-http", url: "https://example.com/other" },
+      });
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toEqual([
+        expect.stringContaining(
+          'dropping header "x-team", since its name repeats "X-Team" in another letter case',
+        ),
+        expect.stringContaining(
+          'dropping header "X Api Key", since its name is not a valid HTTP header name',
+        ),
+        expect.stringContaining('dropping header "", since its name is not a valid HTTP header'),
+        expect.stringContaining('dropping header "X-Line", since its value holds a control'),
+        expect.stringContaining('dropping header "X-Del", since its value holds a control'),
+        expect.stringContaining('dropping header "Bad:Name", since its name is not a valid'),
+      ]);
+      expect(messages.every((message) => message.includes("reject the whole server"))).toBe(true);
+      expect(messages[0]).toContain('MCP server "remote": dropping header');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("escapes control characters in the server name of a header-drop warning", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          "evil\u001b[2J server": {
+            type: "http",
+            url: "https://example.com/mcp",
+            headers: { "Bad:Name": "x" },
+          },
+        }),
+        logger,
+      });
+
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      const headerWarning = messages.find((message) => message.includes("dropping header"));
+      expect(headerWarning).toBeDefined();
+      expect(headerWarning).not.toContain("\u001b");
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("drops PLUGIN_ROOT / PLUGIN_DATA from env in any letter case", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {
