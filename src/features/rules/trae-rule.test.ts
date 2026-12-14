@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { findFilesByGlobs, toPosixPath, writeFileContent } from "../../utils/file.js";
+import { MAX_FRONTMATTER_RAW_CHARS } from "../../utils/frontmatter.js";
 import { fallbackLogger } from "../../utils/logger.js";
 import { RulesyncRule, type RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import { TraeRule } from "./trae-rule.js";
@@ -210,6 +211,16 @@ describe("TraeRule", () => {
   it("should trim trailing blanks from an unquoted globs value", async () => {
     expect(
       await importFile(`---\nalwaysApply: false\nglobs: *.ts${" ".repeat(50_000)}\n---\nBody\n`),
+    ).toMatchObject({ globs: ["*.ts"] });
+  });
+
+  it("should read a block brought under the size limit by trimming blanks", async () => {
+    // The quoting drops trailing blanks, so it still runs on a raw block over
+    // the limit when what survives it fits.
+    expect(
+      await importFile(
+        `---\nalwaysApply: false\nglobs: *.ts${" ".repeat(MAX_FRONTMATTER_RAW_CHARS)}\n---\nBody\n`,
+      ),
     ).toMatchObject({ globs: ["*.ts"] });
   });
 
