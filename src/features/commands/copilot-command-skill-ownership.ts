@@ -13,6 +13,7 @@ import {
 import { caseFoldIdentity } from "../../types/feature-processor.js";
 import { findFilesByGlobs, isFileNotFoundError, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
@@ -96,6 +97,85 @@ async function lstatOrNull(path: string) {
 }
 
 /**
+ * What {@link inspectGlobalCommandSkillDir} found: the reason the command must
+ * not write the directory (`null` when it may), and whether that reason is
+ * that the directory or its `SKILL.md` could not be read.
+ */
+type GlobalCommandSkillDirInspection = { reason: string | null; unreadable: boolean };
+
+const WRITABLE: GlobalCommandSkillDirInspection = { reason: null, unreadable: false };
+
+/**
+ * Inspects the personal skill directory `~/.copilot/skills/<dirName>/` for
+ * {@link globalCommandSkillDirWriteBlockReason}, keeping apart the case where
+ * it could not be read, which the skills side reports on its own.
+ */
+async function inspectGlobalCommandSkillDir({
+  outputRoot,
+  dirName,
+}: {
+  outputRoot: string;
+  dirName: string;
+}): Promise<GlobalCommandSkillDirInspection> {
+  const displayPath = join(COPILOT_SKILLS_GLOBAL_DIR_PATH, dirName);
+  const skillDirPath = join(outputRoot, displayPath);
+  const skillFilePath = join(skillDirPath, SKILL_FILE_NAME);
+  const blocked = (reason: string): GlobalCommandSkillDirInspection => ({
+    reason,
+    unreadable: false,
+  });
+  const handWrittenReason =
+    `${displayPath} in the home directory holds a skill rulesync did not generate from a ` +
+    "command; rename the command, remove the skill directory to let the command replace it, " +
+    "or import the skill with 'rulesync import --global --targets copilot --features skills' " +
+    "(written to the home directory's .rulesync/skills/; move it if you generate from another " +
+    "source directory), after which the rulesync skill takes precedence over the command. " +
+    "This blocks only command generation: a skills --delete run can still remove this directory " +
+    "as an orphan. To keep it, import the skill before running --delete, or set " +
+    "preserveUnownedSkills to true in rulesync.jsonc";
+  try {
+    const dirStat = await lstatOrNull(skillDirPath);
+    if (dirStat === null) {
+      return WRITABLE;
+    }
+    const fileStat = dirStat.isDirectory() ? await lstatOrNull(skillFilePath) : null;
+    if (dirStat.isSymbolicLink() || fileStat?.isSymbolicLink()) {
+      return blocked(
+        `${displayPath} in the home directory is a symbolic link, and rulesync does not write ` +
+          "a command skill through one; rename the command or remove the link",
+      );
+    }
+    if (!dirStat.isDirectory()) {
+      return blocked(
+        `${displayPath} in the home directory is not a skill directory, so rulesync does not ` +
+          "overwrite it; rename the command or move the file",
+      );
+    }
+    const entries = await readdir(skillDirPath);
+    if (entries.some((entry) => entry !== SKILL_FILE_NAME && !entry.startsWith("."))) {
+      return blocked(handWrittenReason);
+    }
+    if (fileStat === null) {
+      return WRITABLE;
+    }
+    if (!fileStat.isFile()) {
+      return blocked(handWrittenReason);
+    }
+    const content = await readFile(skillFilePath, "utf-8");
+    return isRulesyncCommandSkillContent({ content, dirName })
+      ? WRITABLE
+      : blocked(handWrittenReason);
+  } catch {
+    return {
+      reason:
+        `${displayPath} in the home directory could not be read, so rulesync does not overwrite ` +
+        "it; fix its permissions, or rename the command",
+      unreadable: true,
+    };
+  }
+}
+
+/**
  * Why a global `copilot` command must not write the personal skill directory
  * `~/.copilot/skills/<dirName>/`, or `null` when it may. Personal skills are
  * often hand-written, outside version control, or linked in from a dotfiles
@@ -115,53 +195,7 @@ export async function globalCommandSkillDirWriteBlockReason({
   outputRoot: string;
   dirName: string;
 }): Promise<string | null> {
-  const displayPath = join(COPILOT_SKILLS_GLOBAL_DIR_PATH, dirName);
-  const skillDirPath = join(outputRoot, displayPath);
-  const skillFilePath = join(skillDirPath, SKILL_FILE_NAME);
-  const handWrittenReason =
-    `${displayPath} in the home directory holds a skill rulesync did not generate from a ` +
-    "command; rename the command, remove the skill directory to let the command replace it, " +
-    "or import the skill with 'rulesync import --global --targets copilot --features skills' " +
-    "(written to the home directory's .rulesync/skills/; move it if you generate from another " +
-    "source directory), after which the rulesync skill takes precedence over the command. " +
-    "This blocks only command generation: a skills --delete run can still remove this directory " +
-    "as an orphan. Import the skill before running --delete to keep it";
-  const unreadableReason =
-    `${displayPath} in the home directory could not be read, so rulesync does not overwrite it; ` +
-    "fix its permissions, or rename the command";
-  try {
-    const dirStat = await lstatOrNull(skillDirPath);
-    if (dirStat === null) {
-      return null;
-    }
-    const fileStat = dirStat.isDirectory() ? await lstatOrNull(skillFilePath) : null;
-    if (dirStat.isSymbolicLink() || fileStat?.isSymbolicLink()) {
-      return (
-        `${displayPath} in the home directory is a symbolic link, and rulesync does not write ` +
-        "a command skill through one; rename the command or remove the link"
-      );
-    }
-    if (!dirStat.isDirectory()) {
-      return (
-        `${displayPath} in the home directory is not a skill directory, so rulesync does not ` +
-        "overwrite it; rename the command or move the file"
-      );
-    }
-    const entries = await readdir(skillDirPath);
-    if (entries.some((entry) => entry !== SKILL_FILE_NAME && !entry.startsWith("."))) {
-      return handWrittenReason;
-    }
-    if (fileStat === null) {
-      return null;
-    }
-    if (!fileStat.isFile()) {
-      return handWrittenReason;
-    }
-    const content = await readFile(skillFilePath, "utf-8");
-    return isRulesyncCommandSkillContent({ content, dirName }) ? null : handWrittenReason;
-  } catch {
-    return unreadableReason;
-  }
+  return (await inspectGlobalCommandSkillDir({ outputRoot, dirName })).reason;
 }
 
 /**
@@ -232,8 +266,10 @@ async function copilotCommandSkillNameExists({
  * the command would write (see {@link globalCommandSkillDirWriteBlockReason}):
  * a hand-written personal skill the command refuses to overwrite stays a
  * plain skill, so it can be imported (and then takes precedence over the
- * command). Shared by the `copilot` and `copilotcli` skills targets, which
- * both own those trees.
+ * command). A directory that cannot be read is such a plain skill too, which
+ * is reported once per run through `logger`, since the commands side's warning
+ * covers only the skipped command. Shared by the `copilot` and `copilotcli`
+ * skills targets, which both own those trees.
  */
 export async function isCopilotCommandSkillDir({
   outputRoot,
@@ -241,12 +277,14 @@ export async function isCopilotCommandSkillDir({
   dirName,
   inputRoots,
   global,
+  logger,
 }: {
   outputRoot: string;
   relativeDirPath: string;
   dirName: string;
   inputRoots: readonly string[];
   global: boolean;
+  logger?: Logger;
 }): Promise<boolean> {
   const skillsRelativeDirPath = global ? COPILOT_SKILLS_GLOBAL_DIR_PATH : COPILOT_SKILLS_DIR_PATH;
   if (relativeDirPath !== skillsRelativeDirPath) {
@@ -265,5 +303,21 @@ export async function isCopilotCommandSkillDir({
   ) {
     return false;
   }
-  return !global || (await globalCommandSkillDirWriteBlockReason({ outputRoot, dirName })) === null;
+  if (!global) {
+    return true;
+  }
+  const { reason, unreadable } = await inspectGlobalCommandSkillDir({ outputRoot, dirName });
+  if (unreadable) {
+    // `dirName` matched a name `copilotCommandSkillName` produced above, so it
+    // is `[a-z0-9-]` only and safe to log verbatim. Both skills targets share
+    // the tree, and the text names the path, so it is reported once per run.
+    warnOnceWithFallback(
+      logger,
+      `${join(COPILOT_SKILLS_GLOBAL_DIR_PATH, dirName)} in the home directory could not be ` +
+        "read, so rulesync cannot tell whether a copilot command generated it and handles it " +
+        "like any other personal skill, which a skills --delete run can remove as an orphan; " +
+        "fix its permissions",
+    );
+  }
+  return reason === null;
 }

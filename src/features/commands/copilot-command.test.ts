@@ -581,9 +581,14 @@ Body content`;
           "---\nname: review\ndescription: Personal review\n---\nPersonal content\n",
         );
         const reason = await blockReason();
-        expect(reason).toContain("skills --delete");
-        expect(reason).toContain("orphan");
-        expect(reason).toContain("before");
+        expect(reason).toContain(
+          "This blocks only command generation: a skills --delete run can still remove this " +
+            "directory as an orphan.",
+        );
+        expect(reason).toContain(
+          "To keep it, import the skill before running --delete, or set preserveUnownedSkills " +
+            "to true in rulesync.jsonc",
+        );
       });
 
       it("should block a personal skill with extra keys or supporting files", async () => {

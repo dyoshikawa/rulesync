@@ -1007,10 +1007,14 @@ Check the PR diff and provide feedback.
     });
 
     expect(await readFileContent(filePath)).toBe("Personal content.\n");
-    expect(stderr).toContain("is not a skill directory");
-    expect(stderr).toContain("rename the command or move the file");
-    expect(stderr).not.toContain("import");
-    expect(stderr).not.toContain("--delete");
+    // Only the warning line itself is checked for skill advice, so another
+    // warning of the same run that mentions importing or --delete does not
+    // count against it.
+    const warning = stderr.split("\n").find((line) => line.includes("is not a skill directory"));
+    expect(warning).toBeDefined();
+    expect(warning).toContain("rename the command or move the file");
+    expect(warning).not.toContain("import");
+    expect(warning).not.toContain("--delete");
   });
 
   it("should warn that a blocked global copilot command does not protect a skill from deletion", async () => {
@@ -1035,8 +1039,10 @@ Check the PR diff and provide feedback.
     });
 
     expect(await fileExists(skillPath)).toBe(false);
-    expect(stderr).toContain("skills --delete");
-    expect(stderr).toContain("Import the skill before running --delete");
+    expect(stderr).toContain("a skills --delete run can still remove this directory as an orphan");
+    expect(stderr).toContain(
+      "To keep it, import the skill before running --delete, or set preserveUnownedSkills to true",
+    );
   });
 
   it("should let an imported hand-written personal skill win over a same-named global copilot command", async () => {

@@ -1,7 +1,9 @@
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { CopilotSkill } from "../skills/copilot-skill.js";
@@ -16,6 +18,7 @@ describe("copilot-command-skill-ownership", () => {
   let cleanup: () => Promise<void>;
   let inputRoot: string;
   const skillsDir = join(".github", "skills");
+  const globalSkillsDir = join(".copilot", "skills");
 
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory());
@@ -281,5 +284,107 @@ describe("copilot-command-skill-ownership", () => {
         }),
       ).resolves.toBe(true);
     });
+
+    it("owns a global hand-written skill the command refuses to overwrite, without a warning", async () => {
+      await writeCommand("review.md", ["copilot"]);
+      await writeFileContent(
+        join(testDir, globalSkillsDir, "review", "SKILL.md"),
+        "---\nname: review\ndescription: My own skill\n---\nMine.\n",
+      );
+      const logger = createMockLogger();
+      await expect(
+        skillClass.isDirOwned({
+          outputRoot: testDir,
+          relativeDirPath: globalSkillsDir,
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: true,
+          logger,
+        }),
+      ).resolves.toBe(true);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("global skill directory that cannot be read", () => {
+    const skillDir = () => join(testDir, globalSkillsDir, "review");
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "stays a skill for both skills targets and is reported once",
+      async () => {
+        await writeCommand("review.md", ["copilot"]);
+        await writeFileContent(
+          join(skillDir(), "SKILL.md"),
+          "---\nname: review\ndescription: A command\ndisable-model-invocation: true\n---\nBody\n",
+        );
+        const logger = createMockLogger();
+        await chmod(skillDir(), 0o000);
+        try {
+          for (const skillClass of [CopilotSkill, CopilotcliSkill, CopilotSkill]) {
+            await expect(
+              skillClass.isDirOwned({
+                outputRoot: testDir,
+                relativeDirPath: globalSkillsDir,
+                dirName: "review",
+                inputRoots: [inputRoot],
+                global: true,
+                logger,
+              }),
+            ).resolves.toBe(true);
+          }
+        } finally {
+          await chmod(skillDir(), 0o755);
+        }
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          `${join(".copilot", "skills", "review")} in the home directory could not be read, so ` +
+            "rulesync cannot tell whether a copilot command generated it and handles it like any " +
+            "other personal skill, which a skills --delete run can remove as an orphan; fix its " +
+            "permissions",
+        );
+      },
+    );
+
+    it("does not report a regular file at the path as unreadable", async () => {
+      await writeCommand("review.md", ["copilot"]);
+      await writeFileContent(skillDir(), "Personal content\n");
+      const logger = createMockLogger();
+      await expect(
+        isCopilotCommandSkillDir({
+          outputRoot: testDir,
+          relativeDirPath: globalSkillsDir,
+          dirName: "review",
+          inputRoots: [inputRoot],
+          global: true,
+          logger,
+        }),
+      ).resolves.toBe(false);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "is not inspected, and not reported, when no copilot command has its name",
+      async () => {
+        await writeCommand("review.md", ["claudecode"]);
+        await writeFileContent(join(skillDir(), "SKILL.md"), "---\nname: review\n---\nBody\n");
+        const logger = createMockLogger();
+        await chmod(skillDir(), 0o000);
+        try {
+          await expect(
+            CopilotSkill.isDirOwned({
+              outputRoot: testDir,
+              relativeDirPath: globalSkillsDir,
+              dirName: "review",
+              inputRoots: [inputRoot],
+              global: true,
+              logger,
+            }),
+          ).resolves.toBe(true);
+        } finally {
+          await chmod(skillDir(), 0o755);
+        }
+        expect(logger.warn).not.toHaveBeenCalled();
+      },
+    );
   });
 });

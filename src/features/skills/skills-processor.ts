@@ -210,6 +210,11 @@ type ToolSkillFactory = {
        * directory name is an ordinary skill in global mode).
        */
       global: boolean;
+      /**
+       * For a hook that has to decide on a directory it cannot read (Copilot
+       * keeps an unreadable personal skill a skill, and says so).
+       */
+      logger?: Logger;
     }): Promise<boolean>;
     /**
      * Optional write-direction counterpart of `isDirOwned`: the reason this
@@ -1797,6 +1802,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       dirName,
       inputRoots: this.inputRoots,
       global: this.global,
+      logger: this.logger,
     });
   }
 
