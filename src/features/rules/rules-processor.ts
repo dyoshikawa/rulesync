@@ -1054,8 +1054,11 @@ export class RulesProcessor extends FeatureProcessor {
       .filter((skill) => skillClass.isTargetedByRulesyncSkill(skill))
       .map((skill) => {
         const frontmatter = skill.getFrontmatter();
-        // Use tool-specific relative path, not rulesync's path
-        const relativePath = join(toolRelativeDirPath, skill.getDirName(), SKILL_FILE_NAME);
+        // Use tool-specific relative path, not rulesync's path. It is written
+        // into the generated root rule, so it uses forward slashes everywhere.
+        const relativePath = toPosixPath(
+          join(toolRelativeDirPath, skill.getDirName(), SKILL_FILE_NAME),
+        );
         return {
           name: frontmatter.name,
           description: frontmatter.description,
@@ -2540,6 +2543,7 @@ below, in addition to the built-in functions.`;
       filePaths: outsideOtherRepositories,
       ownedDirPath: patterns.ownedDirPath,
       suppressErrors: true,
+      logger: this.logger,
     }).filter((filePath) => {
       // A name holding a backslash would be read back as a separator, which
       // turns `b\\ack/AGENTS.md` into the subproject `b/ack` and makes the next

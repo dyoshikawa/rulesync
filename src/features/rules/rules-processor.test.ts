@@ -9,11 +9,14 @@ import {
   RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
+  RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
+import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AugmentcodeLegacyRule } from "./augmentcode-legacy-rule.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
@@ -1261,6 +1264,78 @@ describe("RulesProcessor", () => {
     });
   });
 
+  describe("additional conventions section", () => {
+    const heading = "# Additional Conventions Beyond the Built-in Functions";
+    const rootBody = "# Root rule content";
+
+    const generateAgentsMd = async (simulate: boolean): Promise<string> => {
+      const processor = new RulesProcessor({
+        logger,
+        toolTarget: "agentsmd",
+        simulateCommands: simulate,
+        simulateSubagents: simulate,
+        simulateSkills: simulate,
+        skills: [
+          new RulesyncSkill({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_SKILLS_RELATIVE_DIR_PATH,
+            dirName: "pdf",
+            frontmatter: { name: "pdf", description: "Extract text from PDFs", targets: ["*"] },
+            body: "Follow the PDF extraction steps.",
+          }),
+        ],
+      });
+      const result = await processor.convertRulesyncFilesToToolFiles([
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "overview.md",
+          frontmatter: { root: true, targets: ["*"] },
+          body: rootBody,
+        }),
+      ]);
+      const rootRule = result.find((rule) => rule instanceof AgentsMdRule && rule.isRoot());
+      return rootRule?.getFileContent() ?? "";
+    };
+
+    /** The generated section's lines: from its heading up to the root rule body. */
+    const sectionLines = (content: string): string[] => {
+      const start = content.indexOf(heading);
+      const end = content.indexOf(rootBody, start);
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      return content.slice(start, end).trimEnd().split("\n");
+    };
+
+    it("wraps the preamble at 80 columns without changing its wording", async () => {
+      const content = await generateAgentsMd(false);
+      expect(content).toContain(heading);
+
+      const lines = sectionLines(content);
+      const preamble = lines.slice(2);
+      expect(preamble.length).toBeGreaterThan(1);
+      expectMarkdownLinesWithin({ text: preamble.join("\n"), width: 80 });
+      expect(preamble.join(" ")).toBe(
+        "As this project's AI coding tool, you must follow the additional conventions below, in addition to the built-in functions.",
+      );
+    });
+
+    it("keeps every line of the section within 80 columns when commands, subagents and skills are simulated", async () => {
+      const content = await generateAgentsMd(true);
+      const lines = sectionLines(content);
+
+      expect(lines[0]).toBe(heading);
+      expect(lines.filter((line) => line.startsWith("## "))).toEqual([
+        "## Simulated Custom Slash Commands",
+        "## Simulated Subagents",
+        "## Simulated Skills",
+      ]);
+      expectMarkdownLinesWithin({ text: lines.join("\n"), width: 80 });
+      // The skill path in the TOON list uses forward slashes on every platform.
+      expect(lines.join("\n")).toContain("@.agents/skills/pdf/SKILL.md");
+    });
+  });
+
   describe("loadToolFiles", () => {
     it("should load nested non-root tool rules for cursor and claudecode", async () => {
       await ensureDir(join(testDir, ".cursor", "rules", "frontend"));
@@ -2108,6 +2183,37 @@ Start with findings.`,
       expect(paths).toContain(join("packages", "api", "AGENTS.md"));
       expect(paths).not.toContain(join("services", "api", "vendor", "dep", "AGENTS.md"));
     });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "should warn through its logger about an unreadable .gitignore above a nested file",
+      async () => {
+        // The nested scan skips unreadable files, so the rules in this one were
+        // not applied; the user is told instead of left to guess.
+        const gitignorePath = join(testDir, "services", "api", ".gitignore");
+        await writeFileContent(gitignorePath, "/vendor/\n");
+        await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+        await writeFileContent(
+          join(testDir, "services", "api", "vendor", "dep", "AGENTS.md"),
+          "# Vendored",
+        );
+        await chmod(gitignorePath, 0o000);
+        const nestedLogger = createMockLogger();
+        try {
+          const processor = new RulesProcessor({
+            logger: nestedLogger,
+            outputRoot: testDir,
+            toolTarget: "agentsmd",
+          });
+          await processor.loadToolFiles();
+        } finally {
+          await chmod(gitignorePath, 0o644);
+        }
+
+        expect(nestedLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Could not read "services/api/.gitignore"'),
+        );
+      },
+    );
 
     it("should skip nested AGENTS.md files inside other git repositories", async () => {
       // A workspace folder can hold separate clones and worktrees, each with

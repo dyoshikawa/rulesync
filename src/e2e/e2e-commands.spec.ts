@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { makiGlobalConfigDir } from "../constants/maki-paths.js";
 import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
+  RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
@@ -1034,10 +1035,14 @@ Check the PR diff and provide feedback.
     });
 
     expect(await readFileContent(filePath)).toBe("Personal content.\n");
-    expect(stderr).toContain("is not a skill directory");
-    expect(stderr).toContain("rename the command or move the file");
-    expect(stderr).not.toContain("import");
-    expect(stderr).not.toContain("--delete");
+    // Only the warning line itself is checked for skill advice, so another
+    // warning of the same run that mentions importing or --delete does not
+    // count against it.
+    const warning = stderr.split("\n").find((line) => line.includes("is not a skill directory"));
+    expect(warning).toBeDefined();
+    expect(warning).toContain("rename the command or move the file");
+    expect(warning).not.toContain("import");
+    expect(warning).not.toContain("--delete");
   });
 
   it("should warn that a blocked global copilot command does not protect a skill from deletion", async () => {
@@ -1062,8 +1067,38 @@ Check the PR diff and provide feedback.
     });
 
     expect(await fileExists(skillPath)).toBe(false);
-    expect(stderr).toContain("skills --delete");
-    expect(stderr).toContain("Import the skill before running --delete");
+    expect(stderr).toContain("a skills --delete run can still remove this directory as an orphan");
+    expect(stderr).toContain(
+      'To keep it, import the skill before running --delete, or set "preserveUnownedSkills": true',
+    );
+  });
+
+  it("should keep a hand-written personal skill blocking a global copilot command under --delete with preserveUnownedSkills", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedSkills: true }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\ndescription: Review a pull request\ntargets: ["copilot"]\n---\nReview it.\n',
+    );
+    const handWritten =
+      "---\nname: review-pr\ndescription: Personal review\n---\nPersonal content.\n";
+    const skillPath = join(homeDir, ".copilot", "skills", "review-pr", "SKILL.md");
+    await writeFileContent(skillPath, handWritten);
+
+    const { stderr } = await runGenerate({
+      target: "copilot",
+      features: "commands,skills",
+      deleteFiles: true,
+      global: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    expect(stderr).toContain("did not generate from a command");
+    expect(await readFileContent(skillPath)).toBe(handWritten);
   });
 
   it("should let an imported hand-written personal skill win over a same-named global copilot command", async () => {
