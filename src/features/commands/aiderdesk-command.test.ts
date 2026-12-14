@@ -137,6 +137,7 @@ describe("AiderdeskCommand", () => {
         "---",
         "!echo `date`",
         "!echo $(date)",
+        "!`whoami`",
         "![x](y.png)",
         "\\!`git diff` is the summary",
         "!git status",
@@ -154,18 +155,37 @@ describe("AiderdeskCommand", () => {
       await processor.loadToolFiles(),
     );
 
-    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+    const prefix = `AiderDesk command ${JSON.stringify(join(".aider-desk", "commands", "stamp.md"))}: AiderDesk runs the line`;
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
-        `AiderDesk command ${join(".aider-desk", "commands", "stamp.md")}: AiderDesk runs the line "!echo \`date\`" as a shell command`,
+        `${prefix} "!echo \`date\`" as a shell command, but Rulesync's \`!\`cmd\`\` syntax cannot hold its backtick, so the line is imported as written and read as text`,
       ),
     );
-    // What the warning is about: the line comes back escaped, so AiderDesk
-    // keeps it as text, while the `$(...)` form stays a shell command.
+    // A line that is exactly `` !`cmd` `` is Rulesync's own shell expansion,
+    // not text, so it gets its own message.
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `${prefix} "!\`whoami\`" as a shell command, so it runs the output of "whoami" as a command, but Rulesync reads the line as its \`!\`cmd\`\` expansion of "whoami": it is imported as written`,
+      ),
+    );
+    expect((rulesyncCommand as RulesyncCommand).getBody().split("\r\n").slice(0, 3)).toEqual([
+      "!echo `date`",
+      "!`echo $(date)`",
+      "!`whoami`",
+    ]);
+    // What the warnings are about: the first line comes back escaped, so
+    // AiderDesk keeps it as text, and the third one runs `whoami` itself; the
+    // `$(...)` form stays the same shell command.
     const regenerated = AiderdeskCommand.fromRulesyncCommand({
       outputRoot: testDir,
       rulesyncCommand: rulesyncCommand as RulesyncCommand,
     }).getBody();
-    expect(regenerated.split("\r\n").slice(0, 2)).toEqual(["\\!echo `date`", "!echo $(date)"]);
+    expect(regenerated.split("\r\n").slice(0, 3)).toEqual([
+      "\\!echo `date`",
+      "!echo $(date)",
+      "!whoami",
+    ]);
   });
 
   it("should keep CRLF line endings", () => {
