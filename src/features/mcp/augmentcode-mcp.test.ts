@@ -367,6 +367,105 @@ describe("toAugmentcodeMcpServers", () => {
     expect(logger.warn.mock.calls[0]?.[0]).toContain("Auggie 1.3.0+ starts stdio servers directly");
   });
 
+  it("should not warn about an executable path with spaces in its directories", () => {
+    const logger = createMockLogger();
+
+    toAugmentcodeMcpServers({
+      mcpServers: {
+        posix: { command: "/opt/My Tools (beta)/mcp-server" },
+        windows: { command: "C:\\Program Files\\nodejs\\node.exe", args: ["server.js"] },
+        array: { command: ["/opt/My Tools/mcp-server", "--stdio"] },
+        relative: { command: "./My Tools/mcp-server" },
+        variable: { command: "${HOME}/My Tools/mcp-server" },
+      },
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a program and its script", "node server.js"],
+    ["an absolute program and its script", "/usr/bin/node server.js"],
+    ["an absolute program and an absolute script", "/usr/bin/node /srv/server.js"],
+    ["an absolute program and an option", "/usr/bin/python3 -m server"],
+    ["a quoted path", '"C:\\Program Files\\Tool\\server.exe"'],
+  ])("should warn about a command line: %s", (_label, command) => {
+    const logger = createMockLogger();
+
+    expect(toAugmentcodeMcpServers({ mcpServers: { foo: { command } }, logger })).toEqual({
+      foo: { command },
+    });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[0]).toContain("looks like a command line");
+  });
+
+  it.each([
+    ["a leading space", { command: " node", args: ["server.js"] }],
+    ["a trailing space", { command: "node ", args: ["server.js"] }],
+    ["a trailing newline on a path", { command: "/opt/tools/mcp-server\n" }],
+    ["a trailing space in an array command", { command: ["npx ", "-y", "foo-mcp"] }],
+  ])("should warn about a command with %s", (_label, server) => {
+    const logger = createMockLogger();
+
+    toAugmentcodeMcpServers({ mcpServers: { foo: server }, logger });
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[0]).toContain("has leading or trailing whitespace");
+  });
+
+  it("should warn about an empty command array, which leaves no command to write", () => {
+    const logger = createMockLogger();
+
+    expect(
+      toAugmentcodeMcpServers({
+        mcpServers: { foo: { type: "stdio", command: [], args: ["--stdio"] } },
+        logger,
+      }),
+    ).toEqual({ foo: { type: "stdio", args: ["--stdio"] } });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[0]).toContain('the command of "foo" is empty');
+  });
+
+  it("should warn about an empty or blank string command", () => {
+    const logger = createMockLogger();
+
+    toAugmentcodeMcpServers({
+      mcpServers: { empty: { command: "" }, blank: { command: "  " } },
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(logger.warn.mock.calls.map(([message]) => message)).toEqual([
+      expect.stringContaining('the command of "empty" is empty'),
+      expect.stringContaining('the command of "blank" is empty'),
+    ]);
+  });
+
+  it("should keep a server named __proto__ as an own key without touching the prototype", () => {
+    const logger = createMockLogger();
+    // Parsed rather than written as a literal, so `__proto__` is an own key,
+    // as it is in a file read off disk.
+    const mcpServers = JSON.parse(
+      '{"__proto__": {"command": ["node", "server.js"]}, "toString": {"command": "uvx"}}',
+    );
+
+    const converted = toAugmentcodeMcpServers({ mcpServers, logger });
+
+    expect(Object.getPrototypeOf(converted)).toBe(Object.prototype);
+    expect(Object.keys(converted)).toEqual(["__proto__", "toString"]);
+    expect(Object.getOwnPropertyDescriptor(converted, "__proto__")?.value).toEqual({
+      command: "node",
+      args: ["server.js"],
+    });
+    expect(JSON.parse(JSON.stringify(converted))).toEqual(
+      JSON.parse(
+        '{"__proto__": {"command": "node", "args": ["server.js"]}, "toString": {"command": "uvx"}}',
+      ),
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("should warn about args entries that hold an option and its value", () => {
     const logger = createMockLogger();
 
