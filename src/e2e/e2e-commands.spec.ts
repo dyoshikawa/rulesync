@@ -54,6 +54,7 @@ const commandsGenerateTargets = [
   { target: "tabnine", outputPath: join(".tabnine", "agent", "commands", "review-pr.toml") },
   { target: "continue", outputPath: join(".continue", "prompts", "review-pr.md") },
   { target: "commandcode", outputPath: join(".commandcode", "commands", "review-pr.md") },
+  { target: "crush", outputPath: join(".crush", "commands", "review-pr.md") },
   { target: "qoder", outputPath: join(".qoder", "commands", "review-pr.md") },
   { target: "qodercn", outputPath: join(".qoder", "commands", "review-pr.md") },
   { target: "trae", outputPath: join(".trae", "commands", "review-pr.md") },
@@ -104,6 +105,7 @@ const commandsGlobalTargets = [
   { target: "tabnine", outputPath: join(".tabnine", "agent", "commands", "review-pr.toml") },
   { target: "continue", outputPath: join(".continue", "prompts", "review-pr.md") },
   { target: "commandcode", outputPath: join(".commandcode", "commands", "review-pr.md") },
+  { target: "crush", outputPath: join(".config", "crush", "commands", "review-pr.md") },
   { target: "qoder", outputPath: join(".qoder", "commands", "review-pr.md") },
   { target: "qodercn", outputPath: join(".qoder-cn", "commands", "review-pr.md") },
   { target: "trae", outputPath: join(".trae", "commands", "review-pr.md") },
@@ -234,6 +236,29 @@ Check the PR diff and provide feedback.
     expect(manifest).toContain("content_file: prompts/review-pr.md");
   });
 
+  it("should generate crush commands as bare Markdown and keep nested paths", async () => {
+    const testDir = getTestDir();
+
+    // Crush sends the whole file as the prompt, so no frontmatter is written,
+    // and `git/commit.md` is listed as `project:git:commit`.
+    await writeFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "git", "commit.md"),
+      `---
+description: "Write a commit message"
+targets: ["*"]
+---
+Write a commit message for $ARGUMENTS.
+`,
+    );
+
+    await runGenerate({ target: "crush", features: "commands" });
+
+    const generated = await readFileContent(
+      join(testDir, ".crush", "commands", "git", "commit.md"),
+    );
+    expect(generated.trim()).toBe("Write a commit message for $ARGUMENTS.");
+  });
+
   it.each([{ target: "agentsmd", outputPath: join(".agents", "commands", "review-pr.md") }])(
     "should generate $target simulated commands",
     async ({ target, outputPath }) => {
@@ -265,6 +290,7 @@ Check the PR diff and provide feedback.
     { target: "tabnine", orphanPath: join(".tabnine", "agent", "commands", "orphan.toml") },
     { target: "continue", orphanPath: join(".continue", "prompts", "orphan.md") },
     { target: "commandcode", orphanPath: join(".commandcode", "commands", "orphan.md") },
+    { target: "crush", orphanPath: join(".crush", "commands", "orphan.md") },
     { target: "qoder", orphanPath: join(".qoder", "commands", "orphan.md") },
     { target: "trae", orphanPath: join(".trae", "commands", "orphan.md") },
     { target: "copilot", orphanPath: join(".github", "prompts", "orphan.prompt.md") },
@@ -681,6 +707,7 @@ describe("E2E: commands (import)", () => {
     { target: "bob", sourcePath: join(".bob", "commands", "review-pr.md") },
     { target: "continue", sourcePath: join(".continue", "prompts", "review-pr.md") },
     { target: "commandcode", sourcePath: join(".commandcode", "commands", "review-pr.md") },
+    { target: "crush", sourcePath: join(".crush", "commands", "review-pr.md") },
     { target: "qoder", sourcePath: join(".qoder", "commands", "review-pr.md") },
     { target: "trae", sourcePath: join(".trae", "commands", "review-pr.md") },
     { target: "copilot", sourcePath: join(".github", "prompts", "review-pr.prompt.md") },

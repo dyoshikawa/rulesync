@@ -51,6 +51,7 @@ import { CommandcodeCommand } from "./commandcode-command.js";
 import { ContinueCommand } from "./continue-command.js";
 import { CopilotCommand } from "./copilot-command.js";
 import { CopilotcliPluginCommand } from "./copilotcli-plugin-command.js";
+import { CrushCommand } from "./crush-command.js";
 import { CursorCommand } from "./cursor-command.js";
 import { DevinCommand } from "./devin-command.js";
 import { FactorydroidCommand } from "./factorydroid-command.js";
@@ -563,6 +564,23 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         supportsGlobal: false,
         isSimulated: false,
         supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "crush",
+    {
+      // `.crush/commands/` (project) and `~/.config/crush/commands/` (global).
+      // Crush walks both recursively and joins the path segments with `:`
+      // (`git/commit.md` is `project:git:commit`), so nesting is kept.
+      // https://github.com/charmbracelet/crush/blob/v1.0.0/internal/commands/commands.go
+      class: CrushCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: true,
       },
     },
   ],
