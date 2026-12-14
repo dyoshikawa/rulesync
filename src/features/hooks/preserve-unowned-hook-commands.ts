@@ -1,9 +1,13 @@
+import { quoteForLog } from "../../utils/control-characters.js";
 import type { Logger } from "../../utils/logger.js";
 import {
   isPrototypePollutionKey,
   omitPrototypePollutionKeys,
 } from "../../utils/prototype-pollution.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
+import { truncateText } from "../../utils/truncate.js";
 import { isPlainObject } from "../../utils/type-guards.js";
+import { quoteUrlForLog } from "../../utils/url-for-log.js";
 import { type OwnedHookRef, ownedHookKey } from "./hooks-ownership-lock.js";
 
 type HookListShape = "matcher-groups" | "flat";
@@ -532,12 +536,42 @@ function shouldPreserve({
     return false;
   }
   if (previouslyOwned.has(key)) {
-    logger?.warn(`Removing hook rulesync no longer generates on ${event}: ${identity}`);
+    logger?.warn(
+      `Removing hook rulesync no longer generates on ${quoteForLog(event)}: ${describeHandlerForWarning(handler)}`,
+    );
     return false;
   }
   seen.add(key);
-  logger?.warn(`Preserving unowned hook on ${event}: ${identity}`);
+  logger?.warn(
+    `Preserving unowned hook on ${quoteForLog(event)}: ${describeHandlerForWarning(handler)}`,
+  );
   return true;
+}
+
+/**
+ * What a handler does, when it has one of the actions an identity is built
+ * from: the single value of a command, prompt, agent, function or http hook,
+ * or the server, tool and input of an mcp_tool hook.
+ */
+type HandlerAction =
+  | { kind: "command" | "prompt" | "agent" | "function" | "http"; value: string }
+  | { kind: "mcp_tool"; server: string; tool: string; input: unknown };
+
+function handlerAction(handler: Record<string, unknown>): HandlerAction | undefined {
+  const type = typeof handler.type === "string" ? handler.type : inferredType(handler);
+  switch (type) {
+    case "http":
+      return taggedAction("http", handler.url);
+    case "mcp_tool":
+      return mcpToolAction(handler);
+    case "prompt":
+    case "agent":
+      return taggedAction(type, handler.prompt);
+    case "function":
+      return taggedAction("function", handler.name);
+    default:
+      return taggedAction("command", handler.command) ?? taggedAction("prompt", handler.prompt);
+  }
 }
 
 /**
@@ -549,47 +583,75 @@ function shouldPreserve({
  * accumulate on every generate.
  */
 function handlerIdentity(handler: Record<string, unknown>): string {
-  const type = typeof handler.type === "string" ? handler.type : inferredType(handler);
-  switch (type) {
-    case "http":
-      return taggedIdentity("http", handler.url) ?? structuralIdentity(handler);
-    case "mcp_tool":
-      return mcpToolIdentity(handler) ?? structuralIdentity(handler);
-    case "prompt":
-    case "agent":
-      return taggedIdentity(type, handler.prompt) ?? structuralIdentity(handler);
-    case "function":
-      return taggedIdentity("function", handler.name) ?? structuralIdentity(handler);
-    default:
-      return (
-        taggedIdentity("command", handler.command) ??
-        taggedIdentity("prompt", handler.prompt) ??
-        structuralIdentity(handler)
-      );
+  const action = handlerAction(handler);
+  if (action === undefined) {
+    return `json:${stableStringify(handler)}`;
   }
+  if (action.kind === "mcp_tool") {
+    // `input` is part of what the hook does, so two calls to the same tool
+    // with different arguments are different hooks.
+    return `mcp_tool:${action.server}:${action.tool}:${stableStringify(action.input)}`;
+  }
+  return `${action.kind}:${action.value}`;
+}
+
+/** How long the key list of a handler with no recognizable action can get in a warning. */
+const MAX_DESCRIBED_FIELDS_LENGTH = 200;
+
+/**
+ * How a warning names a handler. Not by its identity, which is a stored owner
+ * key and stays as it is, but by a quoted form of it that leaves out what a
+ * value can carry: an http hook's URL is redacted (see `redactUrlForLog`), a
+ * command or prompt is cut like any other quoted value, an mcp_tool hook's
+ * input is left out, and a shape with no recognizable action shows its `type`
+ * and its key names only, since the rest of it can be header values.
+ */
+function describeHandlerForWarning(handler: Record<string, unknown>): string {
+  const action = handlerAction(handler);
+  if (action === undefined) {
+    const fields = Object.keys(handler)
+      .filter((key) => !isPrototypePollutionKey(key))
+      .toSorted()
+      .map((key) =>
+        key === "type" && typeof handler.type === "string"
+          ? `${quoteValueForWarning(key)}:${quoteValueForWarning(handler.type)}`
+          : `${quoteValueForWarning(key)}:…`,
+      );
+    // Each key is cut on its own, and so is the list, since a handler can
+    // carry any number of keys of any length.
+    return `json:{${truncateText({
+      text: fields.join(","),
+      maxLength: MAX_DESCRIBED_FIELDS_LENGTH,
+      suffix: "…(truncated)",
+    })}}`;
+  }
+  if (action.kind === "mcp_tool") {
+    return `mcp_tool:${quoteValueForWarning(action.server)}:${quoteValueForWarning(action.tool)}`;
+  }
+  if (action.kind === "http") {
+    return `http:${quoteUrlForLog(action.value)}`;
+  }
+  return `${action.kind}:${quoteValueForWarning(action.value)}`;
 }
 
 function inferredType(handler: Record<string, unknown>): string {
   return typeof handler.url === "string" ? "http" : "command";
 }
 
-function taggedIdentity(kind: string, value: unknown): string | undefined {
-  return typeof value === "string" && value !== "" ? `${kind}:${value}` : undefined;
+function taggedAction<Kind extends "command" | "prompt" | "agent" | "function" | "http">(
+  kind: Kind,
+  value: unknown,
+): { kind: Kind; value: string } | undefined {
+  return typeof value === "string" && value !== "" ? { kind, value } : undefined;
 }
 
-function mcpToolIdentity(handler: Record<string, unknown>): string | undefined {
+function mcpToolAction(handler: Record<string, unknown>): HandlerAction | undefined {
   const server = typeof handler.server === "string" ? handler.server : "";
   const tool = typeof handler.tool === "string" ? handler.tool : "";
   if (server === "" && tool === "") {
     return undefined;
   }
-  // `input` is part of what the hook does, so two calls to the same tool with
-  // different arguments are different hooks.
-  return `mcp_tool:${server}:${tool}:${stableStringify(handler.input)}`;
-}
-
-function structuralIdentity(handler: Record<string, unknown>): string {
-  return `json:${stableStringify(handler)}`;
+  return { kind: "mcp_tool", server, tool, input: handler.input };
 }
 
 /** Key-order-independent JSON, so an identity survives a rewritten file. */
@@ -670,5 +732,5 @@ function warnSkip({
   event: string;
   expected: string;
 }): void {
-  logger?.warn(`Skipping existing hook entry on ${event}: expected ${expected}`);
+  logger?.warn(`Skipping existing hook entry on ${quoteForLog(event)}: expected ${expected}`);
 }

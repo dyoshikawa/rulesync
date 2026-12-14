@@ -75,7 +75,7 @@ describe("GitlabduoPluginMcp", () => {
     expect(warnings).toEqual(
       expect.arrayContaining([
         expect.stringContaining('disabled gitlabduo-plugin MCP server "off"'),
-        expect.stringContaining("dropping timeout"),
+        expect.stringContaining(`dropping "timeout"`),
         expect.stringContaining("dropping env PLUGIN_ROOT"),
       ]),
     );

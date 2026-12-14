@@ -76,7 +76,7 @@ describe("VibePluginMcp", () => {
       expect.arrayContaining([
         expect.stringContaining('"events"'),
         expect.stringContaining('disabled vibe-plugin MCP server "off"'),
-        expect.stringContaining("dropping timeout"),
+        expect.stringContaining(`dropping "timeout"`),
         expect.stringContaining("dropping env PLUGIN_ROOT"),
       ]),
     );

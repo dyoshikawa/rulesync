@@ -96,7 +96,7 @@ describe("CopilotcliPluginMcp", () => {
       expect(warnings).toEqual(
         expect.arrayContaining([
           expect.stringContaining('Skipping disabled copilotcli-plugin MCP server "off"'),
-          expect.stringContaining("dropping timeout"),
+          expect.stringContaining(`dropping "timeout"`),
           expect.stringContaining("dropping env PLUGIN_ROOT"),
           expect.stringContaining("stdio, streamable-http and sse"),
         ]),

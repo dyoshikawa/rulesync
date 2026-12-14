@@ -96,6 +96,101 @@ describe("CodexcliPluginMcp", () => {
     }
   });
 
+  it.each([
+    [
+      "user information",
+      "https://user:PASSWORD-SECRET@example.com/mcp",
+      "https://***@example.com/mcp",
+    ],
+    [
+      "a '/' in the password",
+      "https://user:SECRET/PART@example.com/mcp",
+      "https://***@example.com/mcp",
+    ],
+    // Parsed as host "user" and port 12 with the rest as the query, so the
+    // parsed form would print part of the password; the raw string cannot
+    // tell it from a query string holding an "@", so nothing is shown.
+    ["a '?' in the password", "http://user:12?SECRET@example.com/mcp", "http://***…"],
+    [
+      "an '@' in the query string",
+      "http://example.com/mcp?email=a@b.com&key=SECRET",
+      "http://***…",
+    ],
+    ["an '@' in a ';'-separated query", "http://example.com/mcp?u=a@b;key=SECRET", "http://***…"],
+    ["an '@' in the fragment", "https://example.com/mcp#a@b&token=SECRET", "https://***…"],
+    ["a query string", "http://example.com/mcp?key=SECRET", "http://example.com/mcp?…"],
+    ["a fragment", "https://example.com/mcp#token=SECRET", "https://example.com/mcp"],
+    ["no scheme", "example.com/mcp?token=SECRET", "example.com/mcp?…"],
+  ])(
+    "keeps the secret in a rejected url with %s out of the warning",
+    async (_label, url, shown) => {
+      const { testDir, cleanup } = await setupTestDirectory();
+      try {
+        const logger = createMockLogger();
+        await CodexcliPluginMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp({ remote: { type: "http", url } }),
+          logger,
+        });
+
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        const message = String(logger.warn.mock.calls[0]?.[0]);
+        expect(message).toContain(`rejects the url ${JSON.stringify(shown)} because`);
+        expect(message).not.toContain("SECRET");
+        expect(message).not.toContain("PART");
+      } finally {
+        await cleanup();
+      }
+    },
+  );
+
+  it("quotes the server name in the warning without its control characters", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          'evil"\n[warn] forged': { type: "http", url: "http://example.com/mcp" },
+        }),
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'Skipping codexcli-plugin MCP server "evil\\"[warn] forged": Codex rejects',
+        ),
+      );
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("\n"));
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("quotes dropped keys, the command, cwd and transport without C1 or bidi characters", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          local: { command: "bin/server\u202e", cwd: "/ab\u009bs", "time\u202eout": 5 },
+          remote: { type: "w\u2066s", url: "https://example.com/mcp" },
+        }),
+        logger,
+      });
+
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toContainEqual(expect.stringContaining('dropping "timeout", which'));
+      expect(messages).toContainEqual(expect.stringContaining('so "bin/server" will be rejected'));
+      expect(messages).toContainEqual(expect.stringContaining('so "/abs" will be rejected'));
+      expect(messages).toContainEqual(expect.stringContaining('from a plugin, not "ws".'));
+      expect(messages.filter((message) => /[\u009b\u202e\u2066]/.test(message))).toEqual([]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it.each(["http://localhost:3000/mcp", "http://127.0.0.1:3000/mcp", "http://[::1]:3000/mcp"])(
     "keeps plain HTTP to the loopback host in %s",
     async (url) => {

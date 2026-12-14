@@ -16,6 +16,7 @@ import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
+import { redactUrlForLog } from "../../utils/url-for-log.js";
 import { anchorDotPaths, importProjectDirVariable } from "./hook-command-paths.js";
 
 type ToolMatcherEntry = {
@@ -987,6 +988,29 @@ function describeScalarConstraint({
   return `it does not satisfy the canonical "${canonical}" field${at}: ${issue.message}.`;
 }
 
+/**
+ * A hook's `url` as a warning shows it, redacted (see `redactUrlForLog`): its
+ * user information or query string can hold a token.
+ */
+const redactHookUrl = (url: string | undefined): string | undefined =>
+  url === undefined ? undefined : redactUrlForLog(url);
+
+/**
+ * A hook field's value quoted for a warning, with a `url` redacted first (see
+ * `redactHookUrl`).
+ */
+const quoteHookFieldForWarning = ({ field, value }: { field: string; value: unknown }): string =>
+  quoteValueForWarning(field === "url" && typeof value === "string" ? redactHookUrl(value) : value);
+
+/**
+ * What a warning names a hook by: its command, URL (redacted, see
+ * `redactHookUrl`), tool, prompt or model, the first one it has, quoted.
+ */
+const quoteHookLabelForWarning = (def: HooksConfig["hooks"][string][number]): string =>
+  quoteValueForWarning(
+    def.command ?? redactHookUrl(def.url) ?? def.tool ?? def.prompt ?? def.model,
+  );
+
 const describeInvalidScalar = ({
   tool,
   canonical,
@@ -996,7 +1020,7 @@ const describeInvalidScalar = ({
   canonical: string;
   value: unknown;
 }): string =>
-  `Dropping "${tool}" (${quoteValueForWarning(value)}) while importing a hook: ` +
+  `Dropping "${tool}" (${quoteHookFieldForWarning({ field: canonical, value })}) while importing a hook: ` +
   `${describeScalarConstraint({ canonical, value })} Importing it would fail validation on the ` +
   `next run.`;
 
@@ -1485,7 +1509,7 @@ function describeExportSkipReason({
   if (eventTypes !== undefined && isSkippedOnEvent({ hookType, eventName, converterConfig })) {
     return (
       `Skipping a "${eventName}" ${hookType} hook ` +
-      `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}): ` +
+      `(${quoteHookLabelForWarning(def)}): ` +
       `this tool does not run ${hookType} hooks on this event ` +
       `(supported types: ${[...eventTypes].join(", ")}).`
     );
@@ -1499,7 +1523,7 @@ function describeExportSkipReason({
     // session.
     return (
       `Skipping a "${eventName}" ${hookType} hook ` +
-      `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}): ` +
+      `(${quoteHookLabelForWarning(def)}): ` +
       `this tool does not support its "when" condition (${quoteValueForWarning(def.when)}), ` +
       `and without it the hook would run in every session.`
     );
@@ -1509,7 +1533,7 @@ function describeExportSkipReason({
     return undefined;
   }
   return (
-    `Skipping a "${eventName}" ${hookType} hook (${quoteValueForWarning(def.command ?? def.url)}): ` +
+    `Skipping a "${eventName}" ${hookType} hook (${quoteHookLabelForWarning(def)}): ` +
     `this tool does not support its "${field}" condition (${quoteValueForWarning(def[field])}), ` +
     `and without it the hook would run on every call its matcher selects.`
   );
@@ -1546,7 +1570,7 @@ function isEmittableDefinition({
     // Only reachable for a fail-closed event (see `isSkippedOnEvent`).
     warn?.(
       `Keeping a "${eventName}" ${hookType} hook ` +
-        `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}) ` +
+        `(${quoteHookLabelForWarning(def)}) ` +
         `although this tool cannot run ${hookType} hooks on this event ` +
         `(supported types: ${[...eventTypes].join(", ")}): it blocks everything the hook ` +
         `matches instead. Use one of the supported types to make the hook a working check.`,
@@ -1893,12 +1917,13 @@ function importTypePayloadFields({
     const url = importCanonicalString({ value: h.url, canonical: "url", warn });
     // The canonical check covers the header values too: they carry
     // `safeString`, which the shape check alone does not enforce — and a
-    // newline in a header value is the header-splitting shape.
+    // newline in a header value is the header-splitting shape. The warning
+    // names the offending header only: a header value is where a token sits.
     const headers =
       isStringRecord(h.headers) &&
       !satisfiesCanonicalField({ value: h.headers, canonical: "headers" })
         ? (warn?.(
-            describeInvalidScalar({ tool: "headers", canonical: "headers", value: h.headers }),
+            describeInvalidObject({ tool: "headers", canonical: "headers", value: h.headers }),
           ),
           undefined)
         : h.headers;
@@ -2255,7 +2280,7 @@ function describeHookSkipReason({
       continue;
     }
     return (
-      `Skipping a hook while importing: its "${field}" (${quoteValueForWarning(value)}) is unusable — ` +
+      `Skipping a hook while importing: its "${field}" (${quoteHookFieldForWarning({ field, value })}) is unusable — ` +
       `${describeScalarConstraint({ canonical: field, value })} Keeping the hook without it would ` +
       `change what it does, so the whole hook is skipped.`
     );
