@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildGeneratePlan, buildRefusedWrites, countRefusedFiles } from "./generate-plan.js";
+import {
+  buildGeneratePlan,
+  buildRefusedWrites,
+  countRefusedFiles,
+  type RefusedWrite,
+} from "./generate-plan.js";
 
 describe("buildGeneratePlan", () => {
   it("should list writes before deletes per feature, sorted, in feature order", () => {
@@ -114,5 +119,14 @@ describe("buildRefusedWrites", () => {
       { feature: "rules", path: "AGENTS.md" },
     ]);
     expect(countRefusedFiles(refused)).toBe(1);
+  });
+
+  it("should list and count the same file under two output roots apart", () => {
+    const refused: RefusedWrite[] = [
+      { feature: "checks", path: "a/AGENTS.md" },
+      { feature: "rules", path: "a/AGENTS.md" },
+      { feature: "rules", path: "b/AGENTS.md" },
+    ];
+    expect(countRefusedFiles(refused)).toBe(2);
   });
 });

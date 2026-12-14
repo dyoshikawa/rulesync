@@ -286,7 +286,14 @@ function logGenerateSummary({
         ? `${modePrefix} Would leave ${refusedCount} file(s) unchanged: their write was refused (see the warnings above)`
         : `Left ${refusedCount} file(s) unchanged: their write was refused (see the warnings above)`;
   const logRefused = (): void => {
-    if (refusedMessage !== undefined) logger.warn(refusedMessage);
+    if (refusedMessage === undefined) return;
+    // Under `--json`, `data.refused` already lists the files, and each one's
+    // own warning is in `warnings`: a summary there would read as one more.
+    if (logger.jsonMode) {
+      logger.info(refusedMessage);
+    } else {
+      logger.warn(refusedMessage);
+    }
   };
 
   if (totalGenerated > 0) {

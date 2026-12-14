@@ -107,11 +107,18 @@ Example:
   // A file without both markers is treated as entirely Rulesync's, since it is
   // what Rulesync wrote before the option was on: the first `generate` replaces
   // it with the fenced body only. Move hand edits outside the fence after that
-  // run. Deleting either marker makes the next `generate` replace the whole
-  // file again (with a warning when the start marker is still there). A code
-  // block the generated body leaves open is closed inside the fence, and an
-  // end marker an earlier version left inside such a block is still found, so
-  // the hand-written rest survives. With the option on, `rulesync import` (and the source side of
+  // run. Deleting the start marker makes the next `generate` replace the
+  // whole file again. A file whose start marker has no end-marker line after
+  // it is left as it is instead, with a warning, and `generate --check` fails
+  // on it: put the end marker back, or delete the start marker to let
+  // Rulesync replace the file. A start marker that only appears inside a code
+  // block (one left open above it, for example) is not a fence either: the
+  // file is replaced, with a warning naming the line. A code block the
+  // generated body leaves open is closed inside the fence. An end marker an
+  // earlier version left inside such a block is still found when the file is
+  // rewritten, with a warning naming the line taken, so the hand-written rest
+  // survives; check the warning if you quote the end marker in a code block
+  // below a deleted one. With the option on, `rulesync import` (and the source side of
   // `rulesync convert`) reads only the fenced part of a file that has both
   // markers, so hand-written content is not copied into `.rulesync/rules/`;
   // with it off, the whole file is imported.
@@ -119,7 +126,8 @@ Example:
   // When a root rule file stops being generated (the `--delete` sweep, or
   // `retireTargets`), a file carrying the fence loses only the fenced block and
   // keeps the hand-written rest; it is deleted only when nothing but
-  // whitespace is left. A root file without a fence is no longer treated as
+  // whitespace is left. An end marker inside a code block does not count
+  // here, so such a file is kept whole. A root file without a fence is no longer treated as
   // Rulesync's and is left in place, including one written before the option
   // was turned on: remove such a file by hand if you no longer want it.
   "preserveUnmanagedRuleContent": false,

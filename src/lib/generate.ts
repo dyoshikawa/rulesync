@@ -138,10 +138,12 @@ export type GenerateResult = {
   keyOperationsByFeature: Partial<Record<GenerationStepId, readonly KeyOperation[]>>;
   /**
    * The files whose write was refused (see `AiFile.describeWriteRefusal`) per
-   * feature, relative to the output root like the `*Paths` lists above and
-   * sorted: left as they are, with a warning, although they are not what this
-   * run would make them, so `hasDiff` is set and `--check` fails on them. A
-   * feature that refused nothing is absent.
+   * feature, sorted: left as they are, with a warning, although they are not
+   * what this run would make them, so `hasDiff` is set and `--check` fails on
+   * them. A feature that refused nothing is absent. Unlike the `*Paths` lists
+   * above, each path is named the way its warning names it: relative to the
+   * working directory when the file is inside it, absolute otherwise, so the
+   * same file under two output roots is listed for each.
    */
   refusedPathsByFeature: Partial<Record<GenerationStepId, readonly string[]>>;
 };

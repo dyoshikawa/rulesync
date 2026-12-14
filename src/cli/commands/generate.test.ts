@@ -1539,13 +1539,26 @@ describe("generateCommand", () => {
         setUpRefusal();
         mockConfig.getDryRun.mockReturnValue(dryRun);
         mockConfig.isPreviewMode.mockReturnValue(dryRun);
-        mockLogger = { ...mockLogger, jsonMode: true };
 
         await generateCommand(mockLogger, {});
 
         expect(mockLogger.warn).toHaveBeenCalledWith(message);
         expect(mockLogger.info).not.toHaveBeenCalledWith(
           expect.stringContaining("All files are up to date"),
+        );
+      });
+
+      it("leaves the summary out of the JSON warnings, which data.refused already covers", async () => {
+        setUpRefusal();
+        mockLogger = { ...mockLogger, jsonMode: true };
+
+        await generateCommand(mockLogger, {});
+
+        expect(mockLogger.warn).not.toHaveBeenCalledWith(
+          expect.stringContaining("file(s) unchanged"),
+        );
+        expect(mockLogger.info).toHaveBeenCalledWith(
+          "Left 1 file(s) unchanged: their write was refused (see the warnings above)",
         );
         expect(mockLogger.captureData).toHaveBeenCalledWith("hasDiff", true);
         expect(mockLogger.captureData).toHaveBeenCalledWith("refused", [

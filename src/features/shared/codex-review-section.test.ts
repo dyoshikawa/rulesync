@@ -190,6 +190,37 @@ describe("sections a code block left open above would misplace", () => {
     );
   });
 
+  it("refuses a quoted example section when a code block is left open at the end of the file", () => {
+    // A typo above the real section flips the fences: the real markers read as
+    // quoted, and a complete example quoted below reads as the section.
+    const real = renderCodexReviewSection(
+      `### check\n\nR text\n\n${F}\nR code\n${F}\n\nR after`,
+    ).trimEnd();
+    const content = [
+      `${F}bash`,
+      "U0 user text",
+      real,
+      "U1 user text",
+      F,
+      START,
+      "## Code Review Rules",
+      "U2 example body",
+      END,
+      F,
+      "U3 user text",
+      "",
+    ].join("\n");
+
+    expect(describeMalformedCodexReviewSection(content)).toContain(
+      "a code block is left open at the end of the file",
+    );
+    expect(extractCodexReviewSection(content)).toBeUndefined();
+    expect(removeCodexReviewSection(content)).toBeUndefined();
+    expect(spliceCodexReviewSection({ existingContent: content, section: replacement })).toBe(
+      content,
+    );
+  });
+
   it("refuses a section whose start marker is not followed by the heading", () => {
     const content = `# Hand\n\n${START}\n\nPRECIOUS USER TEXT\n${END}\n`;
     expect(describeMalformedCodexReviewSection(content)).toContain(

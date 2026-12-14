@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  describeRuleManagedBlockGuess,
   describeUnclosedRuleManagedBlock,
   extractRuleManagedBlock,
   hasRuleManagedBlock,
@@ -101,29 +102,96 @@ describe("spliceRuleManagedBlock", () => {
     const existing = `# Before\n${RULE_MANAGED_BLOCK_START}\n# Rules\n\n\`\`\`sh\necho unclosed\n${RULE_MANAGED_BLOCK_END}\n\n# My note\n`;
     const generatedContent = "# Rules\n\n```sh\necho unclosed\n";
 
-    expect(describeUnclosedRuleManagedBlock(existing)).toBeUndefined();
+    expect(
+      describeUnclosedRuleManagedBlock({ existingContent: existing, generatedContent }),
+    ).toBeUndefined();
+    // The guess is warned about, naming the line taken.
+    expect(
+      describeRuleManagedBlockGuess({ existingContent: existing, generatedContent }),
+    ).toContain("rulesync takes line 7, inside a code block, as the end marker");
     expect(extractRuleManagedBlock(existing)).toBe("# Rules\n\n```sh\necho unclosed\n");
     const spliced = spliceRuleManagedBlock({ existingContent: existing, generatedContent });
     expect(spliced).toBe(
       `# Before\n${fenced("# Rules\n\n```sh\necho unclosed\n```\n")}\n# My note\n`,
     );
-    // Stable from then on.
+    // Stable from then on, and nothing is guessed any more.
     expect(spliceRuleManagedBlock({ existingContent: spliced, generatedContent })).toBe(spliced);
+    expect(
+      describeRuleManagedBlockGuess({ existingContent: spliced, generatedContent }),
+    ).toBeUndefined();
   });
 
-  it("describes a start marker with no end marker after it, whose file is replaced", () => {
+  it("does not take an end marker from inside a code block when it removes the fence", () => {
+    // The end marker was deleted by hand; a later note quotes one in code.
+    const quotedLater = `# Before\n${RULE_MANAGED_BLOCK_START}\n# Rules\n# My note\n\`\`\`\n${RULE_MANAGED_BLOCK_END}\n\`\`\`\n# Tail\n`;
+    const quotedAtEof = `# Before\n${RULE_MANAGED_BLOCK_START}\n# Rules\n# My note\n\`\`\`\n${RULE_MANAGED_BLOCK_END}`;
+    // An earlier rulesync's open code block, as above.
+    const olderOpenBody = `${RULE_MANAGED_BLOCK_START}\n\`\`\`sh\necho\n${RULE_MANAGED_BLOCK_END}\n# My note\n`;
+
+    for (const existing of [quotedLater, quotedAtEof, olderOpenBody]) {
+      expect(removeRuleManagedBlock(existing)).toBeUndefined();
+      // A rewrite still takes it, with a warning.
+      expect(
+        describeRuleManagedBlockGuess({ existingContent: existing, generatedContent: "# Rules\n" }),
+      ).toContain("inside a code block, as the end marker");
+    }
+    expect(
+      describeRuleManagedBlockGuess({
+        existingContent: quotedLater,
+        generatedContent: "# Rules\n",
+      }),
+    ).toContain("(line 2), so rulesync takes line 6");
+  });
+
+  it("refuses a start marker with no end marker after it", () => {
     const existing = `${RULE_MANAGED_BLOCK_START}\n# Rules\n\n# My note\n`;
 
-    expect(describeUnclosedRuleManagedBlock(existing)).toContain(
-      `no \`${RULE_MANAGED_BLOCK_END}\` line after it`,
-    );
+    expect(
+      describeUnclosedRuleManagedBlock({
+        existingContent: existing,
+        generatedContent: "# Rules\n",
+      }),
+    ).toContain(`no \`${RULE_MANAGED_BLOCK_END}\` line after it`);
+    expect(removeRuleManagedBlock(existing)).toBeUndefined();
+    // A quoted start marker is not a fence, and is not refused.
+    expect(
+      describeUnclosedRuleManagedBlock({
+        existingContent: `\`\`\`\n${RULE_MANAGED_BLOCK_START}\n\`\`\`\n`,
+        generatedContent: "# Rules\n",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("warns about a start marker a code block left open above it hides", () => {
+    const existing = `# Before\n\`\`\`bash\necho\n${RULE_MANAGED_BLOCK_START}\n# Rules\n${RULE_MANAGED_BLOCK_END}\n# After\n`;
+
+    expect(
+      describeRuleManagedBlockGuess({ existingContent: existing, generatedContent: "# Rules\n" }),
+    ).toContain(`its \`${RULE_MANAGED_BLOCK_START}\` line (line 4) is inside a code block`);
+    expect(
+      describeUnclosedRuleManagedBlock({
+        existingContent: existing,
+        generatedContent: "# Rules\n",
+      }),
+    ).toBeUndefined();
+    // The whole file is still replaced, as before.
     expect(
       spliceRuleManagedBlock({ existingContent: existing, generatedContent: "# Rules\n" }),
     ).toBe(fenced("# Rules\n"));
-    // A quoted start marker is not a fence, and nothing is said about it.
+    // A file with no marker line at all is replaced without a word.
     expect(
-      describeUnclosedRuleManagedBlock(`\`\`\`\n${RULE_MANAGED_BLOCK_START}\n\`\`\`\n`),
+      describeRuleManagedBlockGuess({ existingContent: "# Old\n", generatedContent: "# Rules\n" }),
     ).toBeUndefined();
+  });
+
+  it("counts the lines it names from the top of the file, frontmatter included", () => {
+    const existing = `---\nold: true\n---\n${RULE_MANAGED_BLOCK_START}\n\`\`\`sh\n${RULE_MANAGED_BLOCK_END}\n`;
+    expect(
+      describeRuleManagedBlockGuess({
+        existingContent: existing,
+        generatedContent: "---\nnew: true\n---\n# Rules\n",
+      }),
+    ).toContain("(line 4), so rulesync takes line 6");
   });
 
   it("does not take markers inside a code block for a fence", () => {

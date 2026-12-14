@@ -132,7 +132,12 @@ export function buildGeneratePlanFromResult(result: GenerateResult): GeneratePla
 /** A file whose write a run refused (see `AiFile.describeWriteRefusal`). */
 export type RefusedWrite = {
   feature: string;
-  /** Relative to the output root, with `/` separators, like a plan operation's. */
+  /**
+   * The file as its warning names it, with `/` separators: relative to the
+   * working directory when it is inside it, absolute otherwise. With the
+   * working directory as the output root (the default) that is a plan
+   * operation's path; with several output roots it tells their files apart.
+   */
   path: string;
 };
 
@@ -152,7 +157,10 @@ export function buildRefusedWrites(result: GenerateResult): RefusedWrite[] {
   );
 }
 
-/** How many files `refused` names: a file several features refused counts once. */
+/**
+ * How many files `refused` names: a file several features refused counts once,
+ * and the same file under two output roots twice.
+ */
 export function countRefusedFiles(refused: readonly RefusedWrite[]): number {
   return new Set(refused.map(({ path }) => path)).size;
 }

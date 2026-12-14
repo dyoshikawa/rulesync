@@ -621,10 +621,11 @@ describe("FeatureProcessor", () => {
           writeRefusal: "its markers do not pair up",
         });
 
-      await processor.writeAiFiles([refused("a"), refused("b")]);
+      const result = await processor.writeAiFiles([refused("a"), refused("b")]);
 
-      // One warning per file: deduplicating on the root-relative path alone
-      // would leave the second output root unmentioned.
+      // One warning, and one refused path, per file: the root-relative path
+      // alone would fold the second output root into the first.
+      expect(result.refusedPaths).toEqual(["a/AGENTS.md", "b/AGENTS.md"]);
       expect(logger.warn).toHaveBeenCalledWith(
         "Left a/AGENTS.md as it is: its markers do not pair up",
       );

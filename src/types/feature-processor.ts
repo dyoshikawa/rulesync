@@ -259,14 +259,16 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     const generatedContent = addTrailingNewline(aiFile.getFileContent());
     const writeRefusal = aiFile.describeWriteRefusal({ existingContent, generatedContent });
     if (writeRefusal !== undefined) {
-      // Once per run: every target that writes a shared file refuses it for
-      // the same reason. Named from the working directory, so the file of
-      // each output root (`--output-roots a,b`) is warned about on its own.
+      // Named from the working directory, so the file of each output root
+      // (`--output-roots a,b`) is warned about, and reported, on its own.
+      // Warned once per run: every target that writes a shared file refuses
+      // it for the same reason.
+      const shownPath = displayPath({ filePath });
       warnOnceWithFallback(
         this.logger,
-        `Left ${stripControlCharacters(displayPath({ filePath }))} as it is: ${writeRefusal}`,
+        `Left ${stripControlCharacters(shownPath)} as it is: ${writeRefusal}`,
       );
-      refusedPaths.push(aiFile.getRelativePathFromCwd());
+      refusedPaths.push(shownPath);
       return undefined;
     }
     return { existingContent, generatedContent };

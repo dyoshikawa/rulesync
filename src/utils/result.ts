@@ -23,7 +23,9 @@ export type WriteResult = {
    * Files whose write was refused (see `AiFile.describeWriteRefusal`): left as
    * they are, with a warning, although they are not what this run would make
    * them. Not counted in `count` or listed in `paths`; absent when no write was
-   * refused.
+   * refused. Each is named the way its warning names it, from the working
+   * directory (absolute when outside it), so the same file under two output
+   * roots is two entries.
    */
   refusedPaths?: string[];
 };

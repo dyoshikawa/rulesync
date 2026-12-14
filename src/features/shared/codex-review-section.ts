@@ -71,7 +71,9 @@ const byPosition = (a: MarkerLine, b: MarkerLine): number => a.lineBegin - b.lin
  * A marker after a code block left open to the end of the file still counts,
  * so an unclosed block cannot hide the section.
  */
-const collectMarkerLines = (content: string): { all: MarkerLines; counted: MarkerLines } => {
+const collectMarkerLines = (
+  content: string,
+): { all: MarkerLines; counted: MarkerLines; openAtEnd: boolean } => {
   const all: MarkerLines = { starts: [], ends: [] };
   const counted: MarkerLines = { starts: [], ends: [] };
   // The markers seen inside the code block the scan is in: dropped when the
@@ -104,6 +106,7 @@ const collectMarkerLines = (content: string): { all: MarkerLines; counted: Marke
   }
   return {
     all,
+    openAtEnd: openCodeFence !== undefined,
     counted: {
       starts: counted.starts.concat(pending.starts).toSorted(byPosition),
       ends: counted.ends.concat(pending.ends).toSorted(byPosition),
@@ -216,7 +219,7 @@ const checkFoundSection = ({
  * `checkFoundSection`), or the file is malformed.
  */
 const scanSection = (content: string): SectionScan => {
-  const { all, counted } = collectMarkerLines(content);
+  const { all, counted, openAtEnd } = collectMarkerLines(content);
   let scan = scanMarkerLines(counted);
   if (scan.kind === "malformed") {
     const everyLine = scanMarkerLines(all);
@@ -224,9 +227,27 @@ const scanSection = (content: string): SectionScan => {
       scan = everyLine;
     }
   }
-  return scan.kind === "found"
-    ? checkFoundSection({ content, position: scan.position, all })
-    : scan;
+  if (scan.kind !== "found") {
+    return scan;
+  }
+  // Rulesync closes every code block before it writes the section, and a rule
+  // quoting the markers closes its example too, so a file that ends inside a
+  // code block was edited by hand somewhere — and a block left open higher up
+  // flips which fences open and which close. Which marker lines are quoted
+  // cannot be told then, so the pair found may be a quoted example.
+  const quotedMarkers =
+    all.starts.length + all.ends.length > counted.starts.length + counted.ends.length;
+  if (quotedMarkers && openAtEnd) {
+    return {
+      kind: "malformed",
+      reason:
+        `a code block is left open at the end of the file while some of its ` +
+        `\`${CODEX_REVIEW_SECTION_START}\` / \`${CODEX_REVIEW_SECTION_END}\` lines read as quoted ` +
+        `in code blocks, so which of them are the section's cannot be told; close the code block ` +
+        `left open`,
+    };
+  }
+  return checkFoundSection({ content, position: scan.position, all });
 };
 
 const findSection = (content: string): SectionPosition | undefined => {
@@ -330,11 +351,9 @@ export const extractCodexReviewSectionBody = (content: string): string | undefin
     .slice(section.startLineEnd, section.endLineBegin)
     .replaceAll("\r\n", "\n")
     .trim();
-  const [firstLine, ...rest] = inner.split("\n");
-  if (firstLine?.trim() === CODEX_REVIEW_SECTION_HEADING) {
-    return rest.join("\n").trim();
-  }
-  return inner;
+  // The first line is the heading: a section without it is malformed (see
+  // `checkFoundSection`), so `findSection` does not return one.
+  return inner.split("\n").slice(1).join("\n").trim();
 };
 
 /**
