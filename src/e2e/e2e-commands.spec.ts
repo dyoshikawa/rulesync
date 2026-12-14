@@ -988,6 +988,31 @@ Check the PR diff and provide feedback.
     expect(stderr).toContain("did not generate from a command");
   });
 
+  it("should give file-specific recovery advice for a blocked global copilot command", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review-pr.md"),
+      '---\ndescription: Review a pull request\ntargets: ["copilot"]\n---\nReview it.\n',
+    );
+    const filePath = join(homeDir, ".copilot", "skills", "review-pr");
+    await writeFileContent(filePath, "Personal content.\n");
+
+    const { stderr } = await runGenerate({
+      target: "copilot",
+      features: "commands,skills",
+      deleteFiles: true,
+      global: true,
+      env: { HOME_DIR: homeDir, NODE_ENV: "e2e" },
+    });
+
+    expect(await readFileContent(filePath)).toBe("Personal content.\n");
+    expect(stderr).toContain("is not a skill directory");
+    expect(stderr).toContain("rename the command or move the file");
+    expect(stderr).not.toContain("import");
+    expect(stderr).not.toContain("--delete");
+  });
+
   it("should warn that a blocked global copilot command does not protect a skill from deletion", async () => {
     const projectDir = getProjectDir();
     const homeDir = getHomeDir();

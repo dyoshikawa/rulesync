@@ -142,7 +142,10 @@ export async function globalCommandSkillDirWriteBlockReason({
       );
     }
     if (!dirStat.isDirectory()) {
-      return handWrittenReason;
+      return (
+        `${displayPath} in the home directory is not a skill directory, so rulesync does not ` +
+        "overwrite it; rename the command or move the file"
+      );
     }
     const entries = await readdir(skillDirPath);
     if (entries.some((entry) => entry !== SKILL_FILE_NAME && !entry.startsWith("."))) {
