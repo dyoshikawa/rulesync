@@ -1833,8 +1833,8 @@ export class CommandsProcessor extends FeatureProcessor {
    * Convention section describing how simulated custom slash commands are invoked,
    * embedded into a tool's root rule (e.g. AGENTS.md) by the rules feature.
    *
-   * The generated lines are wrapped at 80 columns so a generated root rule
-   * passes markdownlint's default MD013 line-length rule.
+   * The section's fixed prose is wrapped at 80 columns (markdownlint's MD013
+   * default), and its paths use forward slashes on every platform.
    */
   static getSimulatedConventionSection(): string {
     return `## Simulated Custom Slash Commands
@@ -1844,7 +1844,7 @@ files that you can execute.
 
 ### Syntax
 
-Users can use following syntax to invoke a custom command.
+Users can use the following syntax to invoke a custom command.
 
 \`\`\`txt
 s/<command> [arguments]
@@ -1855,8 +1855,8 @@ slash commands. The \`s\` in \`s/\` stands for *simulate*. Because custom slash
 commands are not built-in, this syntax provides a pseudo way to invoke them.
 
 When users call a custom slash command, you have to look for the markdown file,
-\`${join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "{command}.md")}\` (or, for a command installed from a declared
-source, \`${join(RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "{command}.md")}\`), then execute the contents
+\`${toPosixPath(join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "{command}.md"))}\` (or, for a command installed from a declared
+source, \`${toPosixPath(join(RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "{command}.md"))}\`), then execute the contents
 of that file as the block of operations.`;
   }
 

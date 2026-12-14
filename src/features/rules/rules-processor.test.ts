@@ -11,6 +11,7 @@ import {
   RULESYNC_RULES_RELATIVE_DIR_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
@@ -1313,9 +1314,7 @@ describe("RulesProcessor", () => {
       const lines = sectionLines(content);
       const preamble = lines.slice(2);
       expect(preamble.length).toBeGreaterThan(1);
-      for (const line of preamble) {
-        expect(line.length).toBeLessThanOrEqual(80);
-      }
+      expectMarkdownLinesWithin({ text: preamble.join("\n"), width: 80 });
       expect(preamble.join(" ")).toBe(
         "As this project's AI coding tool, you must follow the additional conventions below, in addition to the built-in functions.",
       );
@@ -1323,14 +1322,17 @@ describe("RulesProcessor", () => {
 
     it("keeps every line of the section within 80 columns when commands, subagents and skills are simulated", async () => {
       const content = await generateAgentsMd(true);
-      expect(content).toContain(heading);
-      expect(content).toContain("## Simulated Custom Slash Commands");
-      expect(content).toContain("## Simulated Subagents");
-      expect(content).toContain("## Simulated Skills");
+      const lines = sectionLines(content);
 
-      for (const line of sectionLines(content)) {
-        expect(line.length).toBeLessThanOrEqual(80);
-      }
+      expect(lines[0]).toBe(heading);
+      expect(lines.filter((line) => line.startsWith("## "))).toEqual([
+        "## Simulated Custom Slash Commands",
+        "## Simulated Subagents",
+        "## Simulated Skills",
+      ]);
+      expectMarkdownLinesWithin({ text: lines.join("\n"), width: 80 });
+      // The skill path in the TOON list uses forward slashes on every platform.
+      expect(lines.join("\n")).toContain("@.agents/skills/pdf/SKILL.md");
     });
   });
 

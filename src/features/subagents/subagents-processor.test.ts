@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  RULESYNC_CURATED_SUBAGENTS_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
@@ -2442,20 +2442,19 @@ Second global content`;
   describe("getSimulatedConventionSection", () => {
     it("wraps every line at 80 columns without splitting inline code or changing the wording", () => {
       const section = SubagentsProcessor.getSimulatedConventionSection();
-      const lines = section.split("\n");
 
-      for (const line of lines) {
-        expect(line.length).toBeLessThanOrEqual(80);
-        // An odd backtick count would mean a code span broken across lines.
-        expect(line.split("`").length % 2).toBe(1);
-      }
-      expect(lines[0]).toBe("## Simulated Subagents");
+      expectMarkdownLinesWithin({ text: section, width: 80 });
+      expect(section.split("\n")[0]).toBe("## Simulated Subagents");
       const paragraphs = section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "));
       expect(paragraphs).toContain(
-        `When users call a simulated subagent, it will look for the corresponding markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\` (or, for a subagent installed from a declared source, \`${join(RULESYNC_CURATED_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\`), and execute its contents as the block of operations.`,
+        "Simulated subagents are specialized AI assistants that can be invoked to handle specific types of tasks. In this case, it can simply look like a custom slash command. Simulated subagents can be called by custom slash commands.",
+      );
+      // The paths are written with forward slashes on every platform.
+      expect(paragraphs).toContain(
+        "When users call a simulated subagent, it will look for the corresponding markdown file, `.rulesync/subagents/{subagent}.md` (or, for a subagent installed from a declared source, `.rulesync/subagents/.curated/{subagent}.md`), and execute its contents as the block of operations.",
       );
       expect(paragraphs).toContain(
-        `For example, if the user instructs \`Call planner subagent to plan the refactoring\`, you have to look for the markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md")}\`, and execute its contents as the block of operations.`,
+        "For example, if the user instructs `Call planner subagent to plan the refactoring`, you have to look for the markdown file, `.rulesync/subagents/planner.md`, and execute its contents as the block of operations.",
       );
     });
   });
