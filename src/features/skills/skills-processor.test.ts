@@ -9,6 +9,7 @@ import {
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { TAKT_SKILLS_DIR_PATH } from "../../constants/takt-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import {
@@ -3507,6 +3508,32 @@ Content that would fail parsing`;
 
     it("should be callable without instance", () => {
       expect(() => SkillsProcessor.getToolTargets()).not.toThrow();
+    });
+  });
+
+  describe("getSimulatedConventionSection", () => {
+    it("returns an empty string when there are no skills to list", () => {
+      expect(SkillsProcessor.getSimulatedConventionSection({ skillList: [] })).toBe("");
+    });
+
+    it("wraps every line at 80 columns without changing the wording", () => {
+      // The TOON rows carry each skill's own name and description, so short
+      // ones are used here; only the fixed prose is wrapped by rulesync.
+      const section = SkillsProcessor.getSimulatedConventionSection({
+        skillList: [
+          {
+            name: "pdf",
+            description: "Extract text from PDFs",
+            path: ".agents/skills/pdf/SKILL.md",
+          },
+        ],
+      });
+      expectMarkdownLinesWithin({ text: section, width: 80 });
+      expect(section.split("\n")[0]).toBe("## Simulated Skills");
+      expect(section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "))).toContain(
+        "Simulated skills are specialized capabilities that can be invoked to handle specific types of tasks. When you determine that a skill would be helpful for the current task, read the corresponding SKILL.md file and execute its instructions.",
+      );
+      expect(section).toContain("pdf,Extract text from PDFs,@.agents/skills/pdf/SKILL.md");
     });
   });
 
