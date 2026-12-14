@@ -823,6 +823,15 @@ export function isFileNotFoundError(error: unknown): boolean {
   return someErrorInChain(error, (candidate) => "code" in candidate && candidate.code === "ENOENT");
 }
 
+/** Whether the failure is a permission problem: `EACCES` or `EPERM`. */
+export function isPermissionError(error: unknown): boolean {
+  return someErrorInChain(
+    error,
+    (candidate) =>
+      "code" in candidate && (candidate.code === "EACCES" || candidate.code === "EPERM"),
+  );
+}
+
 /**
  * `errno` codes are the whole alphabet-soup family, so they are recognized by
  * shape rather than enumerated: any new one a future Node release surfaces has
