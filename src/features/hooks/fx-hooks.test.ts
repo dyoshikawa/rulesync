@@ -12,6 +12,12 @@ import { FxHooks } from "./fx-hooks.js";
 import { HooksProcessor } from "./hooks-processor.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 
+const { getHomeDirectoryMock } = vi.hoisted(() => ({ getHomeDirectoryMock: vi.fn() }));
+vi.mock("../../utils/file.js", async () => {
+  const actual = await vi.importActual<typeof import("../../utils/file.js")>("../../utils/file.js");
+  return { ...actual, getHomeDirectory: getHomeDirectoryMock };
+});
+
 const buildRulesyncHooks = (testDir: string, config: Record<string, unknown>): RulesyncHooks =>
   new RulesyncHooks({
     outputRoot: testDir,
@@ -237,46 +243,69 @@ describe("FxHooks", () => {
     expect(project.getFileMode()).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")(
-    "should tighten an unchanged user hooks file that the group or others can write",
-    async () => {
-      const rulesyncHooks = buildRulesyncHooks(testDir, {
-        version: 1,
-        hooks: { stop: [{ command: "stop.sh" }] },
+  describe("file mode", () => {
+    let homeDir: string;
+    let cleanupHome: () => Promise<void>;
+
+    beforeEach(async () => {
+      ({ testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true }));
+      getHomeDirectoryMock.mockReturnValue(homeDir);
+    });
+
+    afterEach(async () => {
+      await cleanupHome();
+      getHomeDirectoryMock.mockReset();
+    });
+
+    const rulesyncHooks = () =>
+      buildRulesyncHooks(testDir, { version: 1, hooks: { stop: [{ command: "stop.sh" }] } });
+    const generate = async ({ outputRoot, global }: { outputRoot: string; global: boolean }) => {
+      const processor = new HooksProcessor({
+        outputRoot,
+        toolTarget: "fx",
+        global,
+        logger: createMockLogger(),
       });
-      const generate = async (global: boolean) => {
-        const processor = new HooksProcessor({
-          outputRoot: testDir,
-          toolTarget: "fx",
+      return processor.writeAiFiles([
+        await FxHooks.fromRulesyncHooks({
+          outputRoot,
+          rulesyncHooks: rulesyncHooks(),
+          validate: false,
           global,
-          logger: createMockLogger(),
-        });
-        return processor.writeAiFiles([
-          await FxHooks.fromRulesyncHooks({
-            outputRoot: testDir,
-            rulesyncHooks,
-            validate: false,
-            global,
-          }),
-        ]);
-      };
-      const filePath = join(testDir, ".fx", "hooks.json");
+        }),
+      ]);
+    };
+    const modeOf = async (filePath: string) => (await stat(filePath)).mode & 0o777;
 
-      await generate(true);
-      // 0775 carries an executable bit, so restoring a missing one alone
-      // would leave it group-writable.
-      for (const mode of [0o664, 0o775]) {
-        await chmod(filePath, mode);
-        const result = await generate(true);
-        // The content is unchanged, so nothing is reported as written.
-        expect(result.count).toBe(0);
-        expect((await stat(filePath)).mode & 0o777).toBe(0o600);
-      }
+    it.skipIf(process.platform === "win32")(
+      "should tighten an unchanged user hooks file that the group or others can write",
+      async () => {
+        const filePath = join(homeDir, ".fx", "hooks.json");
 
-      // The project file's mode is the user's.
-      await chmod(filePath, 0o664);
-      expect((await generate(false)).count).toBe(0);
-      expect((await stat(filePath)).mode & 0o777).toBe(0o664);
-    },
-  );
+        await generate({ outputRoot: homeDir, global: true });
+        expect(await modeOf(filePath)).toBe(0o600);
+        // 0775 carries an executable bit, so restoring a missing one alone
+        // would leave it group-writable.
+        for (const mode of [0o664, 0o775]) {
+          await chmod(filePath, mode);
+          const result = await generate({ outputRoot: homeDir, global: true });
+          // The content is unchanged, so nothing is reported as written.
+          expect(result.count).toBe(0);
+          expect(await modeOf(filePath)).toBe(0o600);
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "should leave the mode of an unchanged project hooks file alone",
+      async () => {
+        const filePath = join(testDir, ".fx", "hooks.json");
+
+        await generate({ outputRoot: testDir, global: false });
+        await chmod(filePath, 0o664);
+        expect((await generate({ outputRoot: testDir, global: false })).count).toBe(0);
+        expect(await modeOf(filePath)).toBe(0o664);
+      },
+    );
+  });
 });

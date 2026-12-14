@@ -16,6 +16,7 @@ import {
   fileExistsStrict,
   firstLinkBelowRoot,
   getHomeDirectory,
+  isFileNotFoundError,
   isSymlink,
   landingEntersVcsMetadata,
   pathEscapesRoot,
@@ -246,10 +247,16 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     filePath: string;
     fileMode: number;
   }): Promise<void> {
-    if (aiFile.enforcesFileMode?.() === true) {
-      await applyFileMode(filePath, fileMode);
-    } else {
+    if (aiFile.enforcesFileMode?.() !== true) {
       await restoreMissingExecutableBit(filePath, fileMode);
+      return;
+    }
+    try {
+      await applyFileMode(filePath, fileMode);
+    } catch (error) {
+      // The file can vanish between the read above and here, which leaves
+      // nothing to tighten (`restoreMissingExecutableBit` treats it the same).
+      if (!isFileNotFoundError(error)) throw error;
     }
   }
 
