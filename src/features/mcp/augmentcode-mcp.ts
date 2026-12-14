@@ -44,41 +44,94 @@ const COMBINED_OPTION_ARGUMENT = /^--?[^\s=-][^\s=]*\s+\S/;
 // `../`, a drive (`C:\`, `C:/`), or a `${VAR}` Auggie expands in `command`.
 const PATH_START = /^(?:[/\\]|~[/\\]|\.{1,2}[/\\]|[A-Za-z]:[/\\]|\$\{[^}]+\}[/\\])/;
 
+// Programs that are run with arguments rather than being an MCP server
+// themselves: interpreters, package runners, container engines and the like.
+const KNOWN_LAUNCHERS: ReadonlySet<string> = new Set([
+  "node",
+  "nodejs",
+  "python",
+  "python3",
+  "uv",
+  "uvx",
+  "npx",
+  "npm",
+  "pnpm",
+  "bun",
+  "bunx",
+  "deno",
+  "docker",
+  "podman",
+  "env",
+  "sh",
+  "bash",
+  "zsh",
+  "java",
+  "ruby",
+  "php",
+  "curl",
+  "go",
+  "cargo",
+  "dotnet",
+]);
+
 /**
  * Whether a `command` holding whitespace reads as one executable path with
  * spaces in its directories (`/opt/My Tools (beta)/mcp-server`,
  * `C:\Program Files\nodejs\node.exe`), which Auggie 1.3.0+ starts as is,
- * rather than as a program followed by arguments. The path must start from a
- * root, no later word may start like an option or another path, and the file
- * name after the last separator must hold no whitespace: `node server.js`,
- * `/usr/bin/node server.js` and `/usr/bin/node /srv/server.js` are command
- * lines.
+ * rather than as a program followed by arguments. It is a command line when
+ * the value does not start from a root; when its first word names a known
+ * launcher (`/usr/bin/node dist/index.js`, `C:\tools\node.exe dist\index.js`,
+ * `/usr/local/bin/docker run mcp/fetch`), ignoring case and a `.exe` / `.cmd`
+ * suffix; when its first word ends in `.exe`, `.cmd` or `.bat` and more words
+ * follow; when a later word starts like an option or another path, or holds
+ * `://`; or when the file name after the last separator holds whitespace
+ * (`/usr/bin/node server.js`). An unknown program followed by arguments that
+ * are relative paths (`/opt/tools/my-server config/settings.json`) still reads
+ * as a path with spaces, so it is not warned about.
  */
 function isExecutablePathWithSpaces(command: string): boolean {
   if (!PATH_START.test(command)) return false;
-  const laterWords = command.split(/\s+/).slice(1);
-  if (laterWords.some((word) => word.startsWith("-") || PATH_START.test(word))) return false;
+  const [firstWord = "", ...laterWords] = command.split(/\s+/);
+  const firstFileName = firstWord.split(/[/\\]/).pop() ?? "";
+  if (KNOWN_LAUNCHERS.has(firstFileName.toLowerCase().replace(/\.(?:exe|cmd)$/, ""))) {
+    return false;
+  }
+  if (/\.(?:exe|cmd|bat)$/i.test(firstWord) && laterWords.length > 0) return false;
+  if (
+    laterWords.some((word) => word.startsWith("-") || word.includes("://") || PATH_START.test(word))
+  ) {
+    return false;
+  }
   const lastSeparator = Math.max(command.lastIndexOf("/"), command.lastIndexOf("\\"));
   return !/\s/.test(command.slice(lastSeparator + 1));
 }
 
 /**
  * Why Auggie 1.3.0+ cannot start a stdio server whose executable (a string
- * `command`, or the first element of an array one) is `executable`, or
- * `undefined` when it can. 1.3.0 hands the value to the operating system as
- * the program name, without a shell to split or trim it.
+ * `command`, or the first element of an array one) is `executable`: one
+ * sentence per problem, none when it can. 1.3.0 hands the value to the
+ * operating system as the program name, without a shell to split or trim it,
+ * so a value with leading whitespace that is also a command line gets both.
  */
-function describeExecutableProblem(executable: string | undefined): string | undefined {
+function describeExecutableProblems(executable: string | undefined): string[] {
   if (executable === undefined || executable.trim() === "") {
-    return 'is empty, so Auggie reports the server as invalid and does not start it; set "command" to the program to run.';
+    return [
+      'is empty, so Auggie reports the server as invalid and does not start it; set "command" to the program to run.',
+    ];
   }
-  if (executable !== executable.trim()) {
-    return "has leading or trailing whitespace. Auggie 1.3.0+ starts stdio servers directly, so the whitespace becomes part of the executable name; remove it.";
+  const problems: string[] = [];
+  const trimmed = executable.trim();
+  if (executable !== trimmed) {
+    problems.push(
+      "has leading or trailing whitespace. Auggie 1.3.0+ starts stdio servers directly, so the whitespace becomes part of the executable name; remove it.",
+    );
   }
-  if (/\s/.test(executable) && !isExecutablePathWithSpaces(executable)) {
-    return 'looks like a command line rather than one executable. Auggie 1.3.0+ starts stdio servers directly, so it is read as one executable with that literal name; put the program in "command" and each argument in its own "args" entry, or use "/bin/sh" with "-c" for shell syntax.';
+  if (/\s/.test(trimmed) && !isExecutablePathWithSpaces(trimmed)) {
+    problems.push(
+      'looks like a command line rather than one executable. Auggie 1.3.0+ starts stdio servers directly, so it is read as one executable with that literal name; put the program in "command" and each argument in its own "args" entry, or use "/bin/sh" with "-c" for shell syntax.',
+    );
   }
-  return undefined;
+  return problems;
 }
 
 /**
@@ -98,8 +151,10 @@ function describeExecutableProblem(executable: string | undefined): string | und
  * 1.2.x but fail on 1.3.0+, so each is written as authored with a warning
  * rather than rewritten. An executable path with spaces in its directories
  * (`/opt/My Tools/mcp-server`) is what 1.3.0 starts without quoting, so it is
- * not warned about. An empty `command` (`""`, or `[]`, which leaves no
- * `command` to write) is warned about too, since Auggie rejects the server.
+ * not warned about (see `isExecutablePathWithSpaces` for how the two are told
+ * apart, and the case it misses). An empty `command` (`""`, or `[]`, which
+ * leaves no `command` to write) is warned about too, since Auggie rejects the
+ * server.
  * `useShellInterpolation` is not emitted, since Auggie discourages it and plans
  * to deprecate it.
  *
@@ -152,9 +207,8 @@ function toAugmentcodeStdioServer({
   const mergedArgs = [...inlineArgs, ...(args ?? [])];
   const quotedName = quoteValueForWarning(name);
 
-  const executableProblem = describeExecutableProblem(executable);
-  if (executableProblem !== undefined) {
-    warnWithFallback(logger, `${toolName} MCP: the command of ${quotedName} ${executableProblem}`);
+  for (const problem of describeExecutableProblems(executable)) {
+    warnWithFallback(logger, `${toolName} MCP: the command of ${quotedName} ${problem}`);
   }
   const combined = mergedArgs.filter((arg) => COMBINED_OPTION_ARGUMENT.test(arg));
   if (combined.length > 0) {

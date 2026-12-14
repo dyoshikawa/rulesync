@@ -374,6 +374,7 @@ describe("toAugmentcodeMcpServers", () => {
       mcpServers: {
         posix: { command: "/opt/My Tools (beta)/mcp-server" },
         windows: { command: "C:\\Program Files\\nodejs\\node.exe", args: ["server.js"] },
+        windowsX86: { command: "C:\\Program Files (x86)\\Tool\\mcp-server.exe" },
         array: { command: ["/opt/My Tools/mcp-server", "--stdio"] },
         relative: { command: "./My Tools/mcp-server" },
         variable: { command: "${HOME}/My Tools/mcp-server" },
@@ -390,6 +391,15 @@ describe("toAugmentcodeMcpServers", () => {
     ["an absolute program and an absolute script", "/usr/bin/node /srv/server.js"],
     ["an absolute program and an option", "/usr/bin/python3 -m server"],
     ["a quoted path", '"C:\\Program Files\\Tool\\server.exe"'],
+    ["an absolute launcher and a relative script", "/usr/bin/node dist/index.js"],
+    ["env and a relative script", "/usr/bin/env node build/index.js"],
+    ["an absolute python and a relative script", "/usr/bin/python3 scripts/server.py"],
+    ["a launcher under a variable", "${HOME}/.local/bin/uv run src/server.py"],
+    ["docker and an image name", "/usr/local/bin/docker run mcp/fetch"],
+    ["a launcher and a URL", "/usr/bin/curl https://example.com/x"],
+    ["a Windows launcher and a relative script", "C:\\tools\\node.exe dist\\index.js"],
+    ["an unknown .exe followed by more words", "C:\\tools\\server.exe config\\settings.json"],
+    ["an unknown program and a URL", "/opt/tools/proxy http://127.0.0.1:8080/x"],
   ])("should warn about a command line: %s", (_label, command) => {
     const logger = createMockLogger();
 
@@ -412,6 +422,30 @@ describe("toAugmentcodeMcpServers", () => {
 
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn.mock.calls[0]?.[0]).toContain("has leading or trailing whitespace");
+  });
+
+  it("should give both warnings for a command line with leading whitespace", () => {
+    const logger = createMockLogger();
+
+    toAugmentcodeMcpServers({ mcpServers: { foo: { command: " node server.js" } }, logger });
+
+    expect(logger.warn.mock.calls.map(([message]) => message)).toEqual([
+      expect.stringContaining("has leading or trailing whitespace"),
+      expect.stringContaining("looks like a command line"),
+    ]);
+  });
+
+  it("should not detect an unknown program followed by relative-path arguments", () => {
+    // The documented gap: nothing tells this apart from a path whose
+    // directories hold spaces.
+    const logger = createMockLogger();
+
+    toAugmentcodeMcpServers({
+      mcpServers: { foo: { command: "/opt/tools/my-server config/settings.json" } },
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should warn about an empty command array, which leaves no command to write", () => {
