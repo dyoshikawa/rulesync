@@ -116,16 +116,33 @@ function createCodexcliManifestDialect(
         );
         return;
       }
-      if (declared) {
+      if (!declared) {
+        return;
+      }
+      const declaration =
+        `The Codex plugin manifest ${quoteForLog(manifestPath)} declares ` +
+        `${quoteForLog(CODEXCLI_PLUGIN_HOOKS_MANIFEST_PATH)} under ` +
+        `extensions["${CODEXCLI_PLUGIN_EXTENSION_NAMESPACE}"].hooks`;
+      // `hasHooks` follows this run's output when the run generates hooks, so a
+      // file an earlier run (or a person) left there is not counted, yet Codex
+      // still loads it through the declaration.
+      if (await fileExists(hooksFilePath(outputRoot))) {
         warnOnceWithFallback(
           logger,
-          `The Codex plugin manifest ${quoteForLog(manifestPath)} declares ` +
-            `${quoteForLog(CODEXCLI_PLUGIN_HOOKS_MANIFEST_PATH)} under ` +
-            `extensions["${CODEXCLI_PLUGIN_EXTENSION_NAMESPACE}"].hooks, but the plugin has no ` +
-            `hooks file there, so Codex reports the missing hooks file. Rulesync leaves the ` +
-            `manifest unchanged; remove the declaration if the plugin has no hooks.`,
+          `${declaration}, and this run generates no hooks file there, but a ` +
+            `${quoteForLog(CODEXCLI_PLUGIN_HOOKS_MANIFEST_PATH)} left by an earlier run or ` +
+            `written by hand is still in the plugin, so Codex keeps running the hooks in it. ` +
+            `Rulesync leaves the manifest and that file unchanged; delete both the file and ` +
+            `the declaration if the plugin should have no hooks.`,
         );
+        return;
       }
+      warnOnceWithFallback(
+        logger,
+        `${declaration}, but the plugin has no hooks file there, so Codex reports the ` +
+          `missing hooks file. Rulesync leaves the manifest unchanged; remove the ` +
+          `declaration if the plugin has no hooks.`,
+      );
     },
   };
 }

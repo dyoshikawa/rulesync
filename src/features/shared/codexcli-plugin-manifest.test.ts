@@ -197,6 +197,39 @@ describe("ensureCodexcliPluginManifests", () => {
     }
   });
 
+  it("warns that Codex keeps running a stale hooks file the run no longer generates", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const content = JSON.stringify({
+        $schema: PLUGIN_SCHEMA,
+        name: "x",
+        extensions: { "com.openai": { hooks: "./hooks/hooks.json" } },
+      });
+      await writeFileContent(join(testDir, "plugin.json"), content);
+      const staleHooks =
+        '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"x"}]}]}}';
+      await writeFileContent(join(testDir, "hooks", "hooks.json"), staleHooks);
+      const logger = createMockLogger();
+
+      await ensureCodexcliPluginManifests({
+        outputRoots: [testDir],
+        generatedHooksFilePaths: [],
+        dryRun: false,
+        logger,
+      });
+
+      expect(await readFileContent(join(testDir, "plugin.json"))).toBe(content);
+      expect(await readFileContent(join(testDir, "hooks", "hooks.json"))).toBe(staleHooks);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain("this run generates no hooks file there");
+      expect(message).toContain("so Codex keeps running the hooks in it");
+      expect(message).not.toContain("has no hooks file there");
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("warns that Codex ignores a manifest without the Agent Plugins schema", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {
