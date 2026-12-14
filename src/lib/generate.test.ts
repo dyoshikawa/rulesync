@@ -1882,6 +1882,19 @@ describe("generate", () => {
       );
     });
 
+    it("passes the run's --delete setting", async () => {
+      mockConfig.getTargets.mockReturnValue(["codexcli-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/plugins/a"]);
+      mockConfig.getFeatures.mockReturnValue(["hooks"]);
+      mockConfig.getDelete.mockReturnValue(true);
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCodexcliPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ deleteOrphans: true }),
+      );
+    });
+
     it("ensures no manifest in global mode", async () => {
       mockConfig.getGlobal.mockReturnValue(true);
       mockConfig.getTargets.mockReturnValue(["codexcli-plugin"]);

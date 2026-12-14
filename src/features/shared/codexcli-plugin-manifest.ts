@@ -70,15 +70,21 @@ function declaresGeneratedHooks(hooks: unknown): boolean {
  * whose declaration does not match what the plugin holds is reported.
  *
  * `hasHooks` tells whether the output root holds (or, after this run, will
- * hold) the generated hooks file.
+ * hold) the generated hooks file. `previewsDelete` is set under
+ * `--dry-run`/`--check` with `--delete`, where a stale hooks file still on disk
+ * is one the applied run would sweep away before this check.
  *
  * @see https://developers.openai.com/plugins/build/plugins
  * @see https://github.com/openai/codex/blob/640a5d9e2442628656617620ff45059c2c2aacc2/codex-rs/plugin-materialization/src/agent_plugin_manifest.rs
  * @see https://github.com/openai/codex/blob/640a5d9e2442628656617620ff45059c2c2aacc2/codex-rs/utils/plugins/src/plugin_namespace.rs
  */
-function createCodexcliManifestDialect(
-  hasHooks: (outputRoot: string) => Promise<boolean>,
-): AgentPluginsManifestDialect {
+function createCodexcliManifestDialect({
+  hasHooks,
+  previewsDelete,
+}: {
+  hasHooks: (outputRoot: string) => Promise<boolean>;
+  previewsDelete: boolean;
+}): AgentPluginsManifestDialect {
   return {
     tool: "Codex",
     supportedVersions: new Set(["1.0.0"]),
@@ -125,15 +131,24 @@ function createCodexcliManifestDialect(
         `extensions["${CODEXCLI_PLUGIN_EXTENSION_NAMESPACE}"].hooks`;
       // `hasHooks` follows this run's output when the run generates hooks, so a
       // file an earlier run (or a person) left there is not counted, yet Codex
-      // still loads it through the declaration.
+      // still loads it through the declaration. A real `--delete` run sweeps
+      // that file before this check, and then the missing-file case below
+      // applies; a preview leaves it on disk, so it says what the run would do.
       if (await fileExists(hooksFilePath(outputRoot))) {
         warnOnceWithFallback(
           logger,
-          `${declaration}, and this run generates no hooks file there, but a ` +
-            `${quoteForLog(CODEXCLI_PLUGIN_HOOKS_MANIFEST_PATH)} left by an earlier run or ` +
-            `written by hand is still in the plugin, so Codex keeps running the hooks in it. ` +
-            `Rulesync leaves the manifest and that file unchanged; delete both the file and ` +
-            `the declaration if the plugin should have no hooks.`,
+          previewsDelete
+            ? `${declaration}, and this run generates no hooks file there, so ` +
+                `--delete would remove the ${quoteForLog(CODEXCLI_PLUGIN_HOOKS_MANIFEST_PATH)} ` +
+                `left by an earlier run or written by hand, and Codex would then report the ` +
+                `missing hooks file. Rulesync leaves the manifest unchanged; regenerate hooks, ` +
+                `or remove the declaration if the plugin should have no hooks.`
+            : `${declaration}, and this run generates no hooks file there, but a ` +
+                `${quoteForLog(CODEXCLI_PLUGIN_HOOKS_MANIFEST_PATH)} left by an earlier run or ` +
+                `written by hand is still in the plugin, so Codex keeps running the hooks in ` +
+                `it. Rulesync leaves the manifest and that file unchanged; regenerate hooks, ` +
+                `or delete the file and remove the declaration if the plugin should have no ` +
+                `hooks.`,
         );
         return;
       }
@@ -155,14 +170,16 @@ function createCodexcliManifestDialect(
  * unchanged, or under `--dry-run`/`--check` would-be written), so the manifest
  * matches the run even before anything lands on disk. Leave it `undefined`
  * when the run does not generate hooks for the target; the hooks file already
- * on disk is used then.
+ * on disk is used then. `deleteOrphans` is the run's `--delete`.
  */
 export async function ensureCodexcliPluginManifests({
   generatedHooksFilePaths,
+  deleteOrphans = false,
   ...params
 }: {
   outputRoots: readonly string[];
   generatedHooksFilePaths?: readonly string[];
+  deleteOrphans?: boolean;
   dryRun: boolean;
   logger: Logger;
 }): Promise<FeatureGenerateResult> {
@@ -176,6 +193,9 @@ export async function ensureCodexcliPluginManifests({
       : generated.has(resolve(hooksFilePath(outputRoot)));
   return ensureAgentPluginsManifests({
     ...params,
-    dialect: createCodexcliManifestDialect(hasHooks),
+    dialect: createCodexcliManifestDialect({
+      hasHooks,
+      previewsDelete: params.dryRun && deleteOrphans,
+    }),
   });
 }

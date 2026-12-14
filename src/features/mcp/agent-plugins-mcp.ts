@@ -326,7 +326,7 @@ function dropRejectedHeaders({
           : undefined;
     if (reason !== undefined) {
       logger?.warn(
-        `${dialect.target} MCP server "${name}": dropping header ${quoteForLog(header)}, ` +
+        `${dialect.target} MCP server ${quoteForLog(name)}: dropping header ${quoteForLog(header)}, ` +
           `since ${reason}, which would make ${dialect.tool} reject the whole server.`,
       );
       continue;

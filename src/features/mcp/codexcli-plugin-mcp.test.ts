@@ -213,6 +213,32 @@ describe("CodexcliPluginMcp", () => {
         expect.stringContaining('dropping header "Bad:Name", since its name is not a valid'),
       ]);
       expect(messages.every((message) => message.includes("reject the whole server"))).toBe(true);
+      expect(messages[0]).toContain('MCP server "remote": dropping header');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("escapes control characters in the server name of a header-drop warning", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          "evil\u001b[2J server": {
+            type: "http",
+            url: "https://example.com/mcp",
+            headers: { "Bad:Name": "x" },
+          },
+        }),
+        logger,
+      });
+
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      const headerWarning = messages.find((message) => message.includes("dropping header"));
+      expect(headerWarning).toBeDefined();
+      expect(headerWarning).not.toContain("\u001b");
     } finally {
       await cleanup();
     }
