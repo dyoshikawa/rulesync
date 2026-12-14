@@ -5,6 +5,7 @@ import {
   omitPrototypePollutionKeys,
 } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
+import { truncateText } from "../../utils/truncate.js";
 import { isPlainObject } from "../../utils/type-guards.js";
 import { quoteUrlForLog } from "../../utils/url-for-log.js";
 import { type OwnedHookRef, ownedHookKey } from "./hooks-ownership-lock.js";
@@ -536,12 +537,14 @@ function shouldPreserve({
   }
   if (previouslyOwned.has(key)) {
     logger?.warn(
-      `Removing hook rulesync no longer generates on ${event}: ${describeHandlerForWarning(handler)}`,
+      `Removing hook rulesync no longer generates on ${quoteForLog(event)}: ${describeHandlerForWarning(handler)}`,
     );
     return false;
   }
   seen.add(key);
-  logger?.warn(`Preserving unowned hook on ${event}: ${describeHandlerForWarning(handler)}`);
+  logger?.warn(
+    `Preserving unowned hook on ${quoteForLog(event)}: ${describeHandlerForWarning(handler)}`,
+  );
   return true;
 }
 
@@ -592,6 +595,9 @@ function handlerIdentity(handler: Record<string, unknown>): string {
   return `${action.kind}:${action.value}`;
 }
 
+/** How long the key list of a handler with no recognizable action can get in a warning. */
+const MAX_DESCRIBED_FIELDS_LENGTH = 200;
+
 /**
  * How a warning names a handler. Not by its identity, which is a stored owner
  * key and stays as it is, but by a quoted form of it that leaves out what a
@@ -608,10 +614,16 @@ function describeHandlerForWarning(handler: Record<string, unknown>): string {
       .toSorted()
       .map((key) =>
         key === "type" && typeof handler.type === "string"
-          ? `${quoteForLog(key)}:${quoteValueForWarning(handler.type)}`
-          : `${quoteForLog(key)}:…`,
+          ? `${quoteValueForWarning(key)}:${quoteValueForWarning(handler.type)}`
+          : `${quoteValueForWarning(key)}:…`,
       );
-    return `json:{${fields.join(",")}}`;
+    // Each key is cut on its own, and so is the list, since a handler can
+    // carry any number of keys of any length.
+    return `json:{${truncateText({
+      text: fields.join(","),
+      maxLength: MAX_DESCRIBED_FIELDS_LENGTH,
+      suffix: "…(truncated)",
+    })}}`;
   }
   if (action.kind === "mcp_tool") {
     return `mcp_tool:${quoteValueForWarning(action.server)}:${quoteValueForWarning(action.tool)}`;
@@ -720,5 +732,5 @@ function warnSkip({
   event: string;
   expected: string;
 }): void {
-  logger?.warn(`Skipping existing hook entry on ${event}: expected ${expected}`);
+  logger?.warn(`Skipping existing hook entry on ${quoteForLog(event)}: expected ${expected}`);
 }

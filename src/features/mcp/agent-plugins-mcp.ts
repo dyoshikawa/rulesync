@@ -181,7 +181,7 @@ function warnDroppedFields({
   );
   if (dropped.length > 0) {
     logger?.warn(
-      `${dialect.target} MCP server ${quoteForLog(name)}: dropping ${dropped.join(", ")}, ` +
+      `${dialect.target} MCP server ${quoteForLog(name)}: dropping ${dropped.map((key) => quoteForLog(key)).join(", ")}, ` +
         `which ${dialect.tool}'s plugin mcp.json does not accept.`,
     );
   }
@@ -218,7 +218,7 @@ function toStdioServer({
   if (!command.startsWith("./") && /[\\/]/.test(command)) {
     logger?.warn(
       `${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} accepts only a bare executable or a ` +
-        `"./"-relative path inside the plugin as the command, so ${JSON.stringify(command)} ` +
+        `"./"-relative path inside the plugin as the command, so ${quoteForLog(command)} ` +
         `will be rejected.`,
     );
   }
@@ -229,7 +229,7 @@ function toStdioServer({
   ) {
     logger?.warn(
       `${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} requires cwd to start with "./", ` +
-        `"\${PLUGIN_ROOT}" or "\${PLUGIN_DATA}", so ${JSON.stringify(server.cwd)} will be rejected.`,
+        `"\${PLUGIN_ROOT}" or "\${PLUGIN_DATA}", so ${quoteForLog(server.cwd)} will be rejected.`,
     );
   }
   const env = Object.fromEntries(
@@ -446,7 +446,7 @@ export function toAgentPluginsMcpServers({
     logger?.warn(
       `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} runs only ` +
         `${supportedTransports} servers from a plugin` +
-        (transport === undefined ? "." : `, not ${JSON.stringify(transport)}.`),
+        (transport === undefined ? "." : `, not ${quoteForLog(transport)}.`),
     );
   }
   return result;

@@ -452,10 +452,10 @@ describe("mergeGeneratedHookLists", () => {
 
       expect(merged.hooks.SessionStart).toEqual([{ hooks: theirs }]);
       expect(logger.warn).toHaveBeenCalledWith(
-        'Preserving unowned hook on SessionStart: http:"https://***@example.com/hook?…"',
+        'Preserving unowned hook on "SessionStart": http:"https://***@example.com/hook?…"',
       );
       expect(logger.warn).toHaveBeenCalledWith(
-        'Preserving unowned hook on SessionStart: command:"theirs.sh[warn] forged"',
+        'Preserving unowned hook on "SessionStart": command:"theirs.sh[warn] forged"',
       );
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
     });
@@ -473,9 +473,45 @@ describe("mergeGeneratedHookLists", () => {
 
       expect(Object.hasOwn(merged.hooks, "SessionStart")).toBe(false);
       expect(logger.warn).toHaveBeenCalledWith(
-        'Removing hook rulesync no longer generates on SessionStart: http:"https://***@example.com/hook?…"',
+        'Removing hook rulesync no longer generates on "SessionStart": http:"https://***@example.com/hook?…"',
       );
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
+    });
+
+    it("quotes the event name without its control characters", () => {
+      const logger = { warn: vi.fn() };
+      merge({
+        existing: {
+          "Session\u001b[31mStart\u202e": [{ hooks: [{ type: "command", command: "theirs.sh" }] }],
+          "Stop\u009b": { hooks: [] },
+        },
+        generated: {},
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Preserving unowned hook on "Session[31mStart": command:"theirs.sh"',
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Skipping existing hook entry on "Stop": expected an array of hook entries',
+      );
+    });
+
+    it("cuts the key list of a hook with no recognizable action", () => {
+      const logger = { warn: vi.fn() };
+      const handler = Object.fromEntries(
+        Array.from({ length: 1000 }, (_, index) => [`key-${index}-${"x".repeat(100)}`, index]),
+      );
+      merge({
+        existing: { SessionStart: [{ hooks: [{ type: "http", ...handler }] }] },
+        generated: {},
+        logger,
+      });
+
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message.startsWith('Preserving unowned hook on "SessionStart": json:{')).toBe(true);
+      expect(message.endsWith("…(truncated)}")).toBe(true);
+      expect(message.length).toBeLessThan(300);
     });
 
     it("names a hook with no recognizable action by its type and key names only", () => {
@@ -495,7 +531,7 @@ describe("mergeGeneratedHookLists", () => {
       });
 
       expect(logger.warn).toHaveBeenCalledWith(
-        'Preserving unowned hook on SessionStart: json:{"headers":…,"timeout":…,"type":"http"}',
+        'Preserving unowned hook on "SessionStart": json:{"headers":…,"timeout":…,"type":"http"}',
       );
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
     });

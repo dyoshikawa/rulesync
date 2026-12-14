@@ -167,6 +167,30 @@ describe("CodexcliPluginMcp", () => {
     }
   });
 
+  it("quotes dropped keys, the command, cwd and transport without C1 or bidi characters", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          local: { command: "bin/server\u202e", cwd: "/ab\u009bs", "time\u202eout": 5 },
+          remote: { type: "w\u2066s", url: "https://example.com/mcp" },
+        }),
+        logger,
+      });
+
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toContainEqual(expect.stringContaining('dropping "timeout", which'));
+      expect(messages).toContainEqual(expect.stringContaining('so "bin/server" will be rejected'));
+      expect(messages).toContainEqual(expect.stringContaining('so "/abs" will be rejected'));
+      expect(messages).toContainEqual(expect.stringContaining('from a plugin, not "ws".'));
+      expect(messages.filter((message) => /[\u009b\u202e\u2066]/.test(message))).toEqual([]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it.each(["http://localhost:3000/mcp", "http://127.0.0.1:3000/mcp", "http://[::1]:3000/mcp"])(
     "keeps plain HTTP to the loopback host in %s",
     async (url) => {
