@@ -436,6 +436,70 @@ describe("mergeGeneratedHookLists", () => {
       );
     });
 
+    const secretHookUrl = "https://user:PASSWORD-SECRET@example.com/hook?token=SECRET";
+
+    it("names a preserved hook in quotes, an http hook by its redacted url", () => {
+      const logger = { warn: vi.fn() };
+      const theirs = [
+        { type: "http", url: secretHookUrl },
+        { type: "command", command: "theirs.sh\n[warn] forged" },
+      ];
+      const merged = merge({
+        existing: { SessionStart: [{ hooks: theirs }] },
+        generated: {},
+        logger,
+      });
+
+      expect(merged.hooks.SessionStart).toEqual([{ hooks: theirs }]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Preserving unowned hook on SessionStart: http:"https://***@example.com/hook?…"',
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Preserving unowned hook on SessionStart: command:"theirs.sh[warn] forged"',
+      );
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
+    });
+
+    it("retracts an http hook by the identity of its raw url and names it redacted", () => {
+      const logger = { warn: vi.fn() };
+      const merged = merge({
+        existing: { SessionStart: [{ hooks: [{ type: "http", url: secretHookUrl }] }] },
+        generated: {},
+        previouslyOwned: new Set([
+          ownedHookKey({ event: "SessionStart", matcher: "", identity: `http:${secretHookUrl}` }),
+        ]),
+        logger,
+      });
+
+      expect(Object.hasOwn(merged.hooks, "SessionStart")).toBe(false);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Removing hook rulesync no longer generates on SessionStart: http:"https://***@example.com/hook?…"',
+      );
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
+    });
+
+    it("names a hook with no recognizable action by its type and key names only", () => {
+      const logger = { warn: vi.fn() };
+      merge({
+        existing: {
+          SessionStart: [
+            {
+              hooks: [
+                { type: "http", headers: { Authorization: "Bearer SECRET-TOKEN" }, timeout: 5 },
+              ],
+            },
+          ],
+        },
+        generated: {},
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Preserving unowned hook on SessionStart: json:{"headers":…,"timeout":…,"type":"http"}',
+      );
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
+    });
+
     it("drops the event entirely once its only hook is retracted", () => {
       const merged = merge({
         existing: {

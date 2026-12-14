@@ -17,9 +17,14 @@ describe("redactUrlForLog", () => {
     ["a '/' in the password", "https://user:SECRET/PART@example.com/mcp"],
     // Parsed as host "user" and port 1234, with the rest of the password as the path.
     ["digits and a '/' in the password", "https://user:1234/SECRET@example.com/mcp"],
-    ["a '?' in the password", "https://user:12?SECRET@example.com/mcp"],
-    ["a '#' in the password", "https://user:SECRET#PART@example.com/mcp"],
     ["an '@' in the password", "https://user:PASSWORD-SECRET@PART@example.com/mcp"],
+    [
+      "a percent-encoded ':' in the user information",
+      "https://user%3APASSWORD-SECRET@example.com/mcp",
+    ],
+    ["a percent-encoded '@' in the password", "https://user:PASSWORD%40SECRET@example.com/mcp"],
+    ["a fullwidth '@'", "https://user:PASSWORD-SECRET\uFF20example.com/mcp"],
+    ["a small '@'", "https://user:PASSWORD-SECRET\uFE6Bexample.com/mcp"],
   ])("should hide user information with %s", (_label, url) => {
     const redacted = redactUrlForLog(url);
 
@@ -27,6 +32,48 @@ describe("redactUrlForLog", () => {
     expect(redacted).not.toContain("user");
     expect(redacted).not.toContain("SECRET");
     expect(redacted).not.toContain("PART");
+  });
+
+  it.each([
+    // Parsed as host "user" and port 12, with the rest as the query string.
+    ["a '?' in the password", "https://user:12?SECRET@example.com/mcp"],
+    ["a '#' in the password", "https://user:SECRET#PART@example.com/mcp"],
+    ["an '@' in the query string", "https://example.com/mcp?email=a@b.com&key=SECRET"],
+    ["an '@' in a ';'-separated query string", "https://example.com/mcp?u=a@b;key=SECRET"],
+    ["an '@' in the fragment", "https://example.com/hook#a@b&token=SECRET"],
+  ])(
+    "should show nothing after the scheme when a '?' or '#' comes before the last '@': %s",
+    (_label, url) => {
+      const redacted = redactUrlForLog(url);
+
+      expect(redacted).toBe("https://***…");
+      expect(redacted).not.toContain("SECRET");
+      expect(redacted).not.toContain("PART");
+    },
+  );
+
+  it("should keep the host of an IPv6 address after user information", () => {
+    expect(redactUrlForLog("http://user:PASSWORD-SECRET@[::1]:3000/mcp?k=SECRET")).toBe(
+      "http://***@[::1]:3000/mcp?…",
+    );
+  });
+
+  it("should keep the '//' of a scheme-relative URL with user information", () => {
+    expect(redactUrlForLog("//user:PASSWORD-SECRET@example.com/mcp?key=SECRET")).toBe(
+      "//***@example.com/mcp?…",
+    );
+  });
+
+  it("should keep an uppercase scheme with user information as written", () => {
+    expect(redactUrlForLog("HTTPS://USER:PASSWORD-SECRET@EXAMPLE.COM/mcp")).toBe(
+      "HTTPS://***@EXAMPLE.COM/mcp",
+    );
+  });
+
+  it("should hide what follows an '@' in the path up to that '@'", () => {
+    expect(redactUrlForLog("https://example.com/users/@me/mcp?key=SECRET")).toBe(
+      "https://***@me/mcp?…",
+    );
   });
 
   it("should cut the query and fragment after user information", () => {
@@ -71,7 +118,7 @@ describe("redactUrlForLog", () => {
   });
 
   it("should strip control characters", () => {
-    expect(redactUrlForLog("https://example.com/m\u009bcp‮")).toBe("https://example.com/mcp");
+    expect(redactUrlForLog("https://example.com/m\u009bcp\u202e")).toBe("https://example.com/mcp");
     expect(redactUrlForLog("https://user:SECRET\u001b@example.com/\n[warn] forged")).toBe(
       "https://***@example.com/[warn] forged",
     );
@@ -84,6 +131,12 @@ describe("quoteUrlForLog", () => {
     expect(quoteUrlForLog("https://user:PASSWORD-SECRET@example.com/mcp?key=SECRET")).toBe(
       `"https://***@example.com/mcp?…"`,
     );
+  });
+
+  it("should cut a long URL", () => {
+    const quoted = quoteUrlForLog(`https://example.com/${"a".repeat(1_000_000)}?key=SECRET`);
+
+    expect(quoted).toBe(`"https://example.com/${"a".repeat(180)}…(truncated)"`);
   });
 
   it("should leave no control character to escape inside the quotes", () => {

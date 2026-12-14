@@ -181,7 +181,7 @@ function warnDroppedFields({
   );
   if (dropped.length > 0) {
     logger?.warn(
-      `${dialect.target} MCP server "${name}": dropping ${dropped.join(", ")}, ` +
+      `${dialect.target} MCP server ${quoteForLog(name)}: dropping ${dropped.join(", ")}, ` +
         `which ${dialect.tool}'s plugin mcp.json does not accept.`,
     );
   }
@@ -210,14 +210,14 @@ function toStdioServer({
       : rawCommand;
   if (command === undefined || command === "") {
     logger?.warn(
-      `Skipping ${dialect.target} MCP server "${name}": a stdio server needs a command.`,
+      `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: a stdio server needs a command.`,
     );
     return undefined;
   }
   // The spec resolves `./` against the plugin root and refuses any other path.
   if (!command.startsWith("./") && /[\\/]/.test(command)) {
     logger?.warn(
-      `${dialect.target} MCP server "${name}": ${dialect.tool} accepts only a bare executable or a ` +
+      `${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} accepts only a bare executable or a ` +
         `"./"-relative path inside the plugin as the command, so ${JSON.stringify(command)} ` +
         `will be rejected.`,
     );
@@ -228,7 +228,7 @@ function toStdioServer({
     !/^\$\{PLUGIN_(?:ROOT|DATA)\}(?:\/|$)/.test(server.cwd)
   ) {
     logger?.warn(
-      `${dialect.target} MCP server "${name}": ${dialect.tool} requires cwd to start with "./", ` +
+      `${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} requires cwd to start with "./", ` +
         `"\${PLUGIN_ROOT}" or "\${PLUGIN_DATA}", so ${JSON.stringify(server.cwd)} will be rejected.`,
     );
   }
@@ -236,7 +236,7 @@ function toStdioServer({
     Object.entries(server.env ?? {}).filter(([key]) => {
       if (!isReservedEnv(key)) return true;
       logger?.warn(
-        `${dialect.target} MCP server "${name}": dropping env ${key}, which ${dialect.tool} ` +
+        `${dialect.target} MCP server ${quoteForLog(name)}: dropping env ${key}, which ${dialect.tool} ` +
           `reserves for plugin servers.`,
       );
       return false;
@@ -272,7 +272,7 @@ function dropClientOwnedHeaders({
   );
   if (owned.length === 0) return headers;
   logger?.warn(
-    `${dialect.target} MCP server "${name}": dropping headers ${owned.join(", ")}, ` +
+    `${dialect.target} MCP server ${quoteForLog(name)}: dropping headers ${owned.join(", ")}, ` +
       `which ${dialect.tool} sets itself and strips from a plugin server.`,
   );
   const kept = Object.entries(headers).filter(([key]) => !owned.includes(key));
@@ -354,7 +354,9 @@ function toRemoteServer({
 }): AgentPluginsMcpServer | undefined {
   const url = server.url ?? server.httpUrl;
   if (url === undefined) {
-    logger?.warn(`Skipping ${dialect.target} MCP server "${name}": a remote server needs a url.`);
+    logger?.warn(
+      `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: a remote server needs a url.`,
+    );
     return undefined;
   }
   let headers = server.headers;
@@ -362,7 +364,7 @@ function toRemoteServer({
     const rejection = describeRejectedRemoteUrl(url);
     if (rejection !== undefined) {
       logger?.warn(
-        `Skipping ${dialect.target} MCP server "${name}": ${dialect.tool} rejects the url ` +
+        `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} rejects the url ` +
           `${quoteUrlForLog(url)} because ${rejection}.`,
       );
       return undefined;
@@ -402,12 +404,14 @@ export function toAgentPluginsMcpServers({
   const result: Record<string, AgentPluginsMcpServer> = {};
   for (const [name, server] of Object.entries(mcpServers)) {
     if (isPrototypePollutionKey(name)) {
-      logger?.warn(`Skipping ${dialect.target} MCP server "${name}": the name is reserved.`);
+      logger?.warn(
+        `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: the name is reserved.`,
+      );
       continue;
     }
     if (server.disabled === true) {
       logger?.warn(
-        `Skipping disabled ${dialect.target} MCP server "${name}": ${dialect.tool}'s plugin ` +
+        `Skipping disabled ${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool}'s plugin ` +
           `mcp.json has no per-server disable flag.`,
       );
       continue;
@@ -440,7 +444,7 @@ export function toAgentPluginsMcpServers({
       ? "stdio, streamable-http and sse"
       : "stdio and streamable-http";
     logger?.warn(
-      `Skipping ${dialect.target} MCP server "${name}": ${dialect.tool} runs only ` +
+      `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} runs only ` +
         `${supportedTransports} servers from a plugin` +
         (transport === undefined ? "." : `, not ${JSON.stringify(transport)}.`),
     );

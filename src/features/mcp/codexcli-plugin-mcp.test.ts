@@ -108,12 +108,16 @@ describe("CodexcliPluginMcp", () => {
       "https://***@example.com/mcp",
     ],
     // Parsed as host "user" and port 12 with the rest as the query, so the
-    // parsed form would print part of the password.
+    // parsed form would print part of the password; the raw string cannot
+    // tell it from a query string holding an "@", so nothing is shown.
+    ["a '?' in the password", "http://user:12?SECRET@example.com/mcp", "http://***…"],
     [
-      "a '?' in the password",
-      "http://user:12?SECRET@example.com/mcp",
-      "http://***@example.com/mcp",
+      "an '@' in the query string",
+      "http://example.com/mcp?email=a@b.com&key=SECRET",
+      "http://***…",
     ],
+    ["an '@' in a ';'-separated query", "http://example.com/mcp?u=a@b;key=SECRET", "http://***…"],
+    ["an '@' in the fragment", "https://example.com/mcp#a@b&token=SECRET", "https://***…"],
     ["a query string", "http://example.com/mcp?key=SECRET", "http://example.com/mcp?…"],
     ["a fragment", "https://example.com/mcp#token=SECRET", "https://example.com/mcp"],
     ["no scheme", "example.com/mcp?token=SECRET", "example.com/mcp?…"],
@@ -139,6 +143,29 @@ describe("CodexcliPluginMcp", () => {
       }
     },
   );
+
+  it("quotes the server name in the warning without its control characters", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({
+          'evil"\n[warn] forged': { type: "http", url: "http://example.com/mcp" },
+        }),
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'Skipping codexcli-plugin MCP server "evil\\"[warn] forged": Codex rejects',
+        ),
+      );
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("\n"));
+    } finally {
+      await cleanup();
+    }
+  });
 
   it.each(["http://localhost:3000/mcp", "http://127.0.0.1:3000/mcp", "http://[::1]:3000/mcp"])(
     "keeps plain HTTP to the loopback host in %s",
