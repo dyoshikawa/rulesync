@@ -7,6 +7,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
+import { quoteUrlForLog } from "../../utils/url-for-log.js";
 import { AGENT_PLUGINS_MCP_SCHEMA_URL } from "../shared/agent-plugins-schemas.js";
 import type { RulesyncMcp } from "./rulesync-mcp.js";
 import {
@@ -362,7 +363,7 @@ function toRemoteServer({
     if (rejection !== undefined) {
       logger?.warn(
         `Skipping ${dialect.target} MCP server "${name}": ${dialect.tool} rejects the url ` +
-          `${JSON.stringify(url)} because ${rejection}.`,
+          `${quoteUrlForLog(url)} because ${rejection}.`,
       );
       return undefined;
     }

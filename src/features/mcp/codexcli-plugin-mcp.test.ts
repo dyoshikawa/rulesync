@@ -96,6 +96,50 @@ describe("CodexcliPluginMcp", () => {
     }
   });
 
+  it.each([
+    [
+      "user information",
+      "https://user:PASSWORD-SECRET@example.com/mcp",
+      "https://***@example.com/mcp",
+    ],
+    [
+      "a '/' in the password",
+      "https://user:SECRET/PART@example.com/mcp",
+      "https://***@example.com/mcp",
+    ],
+    // Parsed as host "user" and port 12 with the rest as the query, so the
+    // parsed form would print part of the password.
+    [
+      "a '?' in the password",
+      "http://user:12?SECRET@example.com/mcp",
+      "http://***@example.com/mcp",
+    ],
+    ["a query string", "http://example.com/mcp?key=SECRET", "http://example.com/mcp?…"],
+    ["a fragment", "https://example.com/mcp#token=SECRET", "https://example.com/mcp"],
+    ["no scheme", "example.com/mcp?token=SECRET", "example.com/mcp?…"],
+  ])(
+    "keeps the secret in a rejected url with %s out of the warning",
+    async (_label, url, shown) => {
+      const { testDir, cleanup } = await setupTestDirectory();
+      try {
+        const logger = createMockLogger();
+        await CodexcliPluginMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp({ remote: { type: "http", url } }),
+          logger,
+        });
+
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        const message = String(logger.warn.mock.calls[0]?.[0]);
+        expect(message).toContain(`rejects the url ${JSON.stringify(shown)} because`);
+        expect(message).not.toContain("SECRET");
+        expect(message).not.toContain("PART");
+      } finally {
+        await cleanup();
+      }
+    },
+  );
+
   it.each(["http://localhost:3000/mcp", "http://127.0.0.1:3000/mcp", "http://[::1]:3000/mcp"])(
     "keeps plain HTTP to the loopback host in %s",
     async (url) => {

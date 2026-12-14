@@ -33,6 +33,7 @@ import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
+import { quoteUrlForLog } from "../../utils/url-for-log.js";
 import {
   applySharedConfigPatch,
   parseSharedConfigFile,
@@ -487,41 +488,6 @@ function isSameJunieEndpoint({
     return normalizeJunieEndpoint(existingApi) === normalizeJunieEndpoint(generatedApi);
   }
   return normalizeJunieEndpoint(existing.baseUrl) === normalizeJunieEndpoint(generated.baseUrl);
-}
-
-/**
- * A URL as a warning shows it, quoted and without control characters, and
- * without its user info, query string or fragment, since any of them can hold
- * a key (Google's REST API takes one as `?key=`).
- *
- * The raw string is read first: an unencoded `/`, `?` or `#` in a password
- * makes the parser take the part before it for the host, so a URL with an
- * `@` anywhere shows its scheme, `***@` and what follows its last `@`, cut at
- * the first `?` or `#` after it (an `@` in the path or query hides more than
- * it needs to). Only a URL without `@` shows its parsed form, with a query
- * string as `?…`; one that does not parse, or has no host, is cut at its
- * first `?` or `#`.
- */
-function quoteUrlForLog(url: string): string {
-  const at = url.lastIndexOf("@");
-  if (at !== -1) {
-    const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(url)?.[0] ?? "";
-    return quoteForLog(`${scheme}***@${cutAtQueryOrFragment(url.slice(at + 1))}`);
-  }
-  if (URL.canParse(url)) {
-    const parsed = new URL(url);
-    if (parsed.host !== "") {
-      const query = parsed.search === "" ? "" : "?…";
-      return quoteForLog(`${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`);
-    }
-  }
-  return quoteForLog(cutAtQueryOrFragment(url));
-}
-
-/** `text` up to its first `?` or `#`, with `…` in place of what is cut. */
-function cutAtQueryOrFragment(text: string): string {
-  const cut = text.search(/[?#]/);
-  return cut === -1 ? text : `${text.slice(0, cut)}…`;
 }
 
 const describeJunieEndpoint = (baseUrl: unknown): string =>

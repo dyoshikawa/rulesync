@@ -697,6 +697,21 @@ describe("toolHooksToCanonical for fields outside the passthrough kinds", () => 
     );
   });
 
+  it("names an unusable url without the credentials in it", () => {
+    const { definition, logger } = importHook({
+      hook: { type: "http", url: "https://user:PASSWORD-SECRET@example.com/\nhook?key=SECRET" },
+      converterConfig: BASE_CONFIG,
+    });
+
+    expect(definition).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Skipping a hook while importing: its "url" ("https://***@example.com/hook?…") is unusable',
+      ),
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
+  });
+
   it("skips a matcher group whose restricting field cannot be imported", () => {
     const logger = createMockLogger();
     const canonical = toolHooksToCanonical({
@@ -1068,6 +1083,28 @@ describe("eventHookTypes (per-event hook types)", () => {
       ),
     );
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("Skipping"));
+  });
+
+  it("names a skipped http hook by its url without the credentials in it", () => {
+    const { emitted, logger } = emit({
+      hooks: {
+        notification: [
+          {
+            type: "http",
+            url: "https://user:PASSWORD-SECRET@example.com/hook?token=SECRET#SECRET",
+          },
+        ],
+      },
+      converterConfig: { ...EVENT_CONFIG, supportedHookTypes: new Set(["command", "http"]) },
+    });
+
+    expect(emitted).not.toHaveProperty("Notification");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Skipping a "notification" http hook ("https://***@example.com/hook?…"): this tool does not run http hooks on this event',
+      ),
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
   });
 });
 
