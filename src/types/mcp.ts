@@ -206,10 +206,19 @@ export const McpServerSchema = z.looseObject({
   // `"client_credentials"`). Written under those names by `copilotcli-mcp.ts`
   // and stripped by `RulesyncMcp.getMcpServers()` together with the raw
   // spellings, like the `crush*` OAuth keys, so they never reach another
-  // tool's config.
+  // tool's config. Strict like those: a value of the wrong type, or a blank
+  // grant type, rejects the source file. The blank check is a refinement rather
+  // than `z.trim()`, so the generator, which parses servers through this
+  // schema, writes the value as authored.
   // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
   copilotcliOauthPublicClient: z.optional(z.boolean()),
-  copilotcliOauthGrantType: z.optional(z.string()),
+  copilotcliOauthGrantType: z.optional(
+    z.string().check(
+      z.refine((value) => value.trim() !== "", {
+        message: "copilotcliOauthGrantType must not be blank",
+      }),
+    ),
+  ),
   // Pool-specific: the per-server `allow` list of tool-name glob patterns Pool's
   // approval layer auto-approves (`deny` wins over it). Written as `allow` by
   // `pool-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()`, like

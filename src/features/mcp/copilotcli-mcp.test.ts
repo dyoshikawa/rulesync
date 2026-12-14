@@ -1174,31 +1174,75 @@ describe("CopilotcliMcp", () => {
         expect(warn).not.toHaveBeenCalled();
       });
 
-      it("should drop malformed values and fields on a local server with a warning", async () => {
+      it("should drop malformed raw spellings and fields on a local server with a warning", async () => {
         const { servers, warn } = await generate({
           remote: {
             type: "http",
             url: "https://example.com/mcp",
             oauthPublicClient: "false",
-            copilotcliOauthGrantType: "",
+            oauthGrantType: " ",
           },
           local: { command: "node", copilotcliOauthPublicClient: false },
+          rawLocal: { command: "uvx", oauthGrantType: "client_credentials" },
         });
 
         expect(servers).toEqual({
           remote: { type: "http", url: "https://example.com/mcp" },
           local: { type: "stdio", command: "node" },
+          rawLocal: { type: "stdio", command: "uvx" },
         });
         const messages = warn.mock.calls.map(([message]) => String(message));
         expect(messages).toEqual([
           expect.stringContaining("dropping malformed 'oauthPublicClient': expected true or false"),
           expect.stringContaining(
-            "dropping malformed 'copilotcliOauthGrantType': expected a non-empty string",
+            "dropping malformed 'oauthGrantType': expected a non-empty string",
           ),
           expect.stringContaining(
-            "dropping 'oauthPublicClient', which Copilot CLI reads only on remote (http/sse) servers",
+            "dropping 'copilotcliOauthPublicClient', which Copilot CLI reads only on remote (http/sse) servers",
+          ),
+          expect.stringContaining(
+            "dropping 'oauthGrantType', which Copilot CLI reads only on remote (http/sse) servers",
           ),
         ]);
+      });
+
+      it.each([
+        ["a non-boolean copilotcliOauthPublicClient", { copilotcliOauthPublicClient: "false" }],
+        ["a non-string copilotcliOauthGrantType", { copilotcliOauthGrantType: 1 }],
+        ["a blank copilotcliOauthGrantType", { copilotcliOauthGrantType: " " }],
+      ])("should reject a source with %s", (_label, fields) => {
+        expect(
+          () =>
+            new RulesyncMcp({
+              relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+              relativeFilePath: "mcp.json",
+              fileContent: JSON.stringify({
+                mcpServers: { remote: { type: "http", url: "https://example.com/mcp", ...fields } },
+              }),
+              validate: true,
+            }),
+        ).toThrow();
+      });
+
+      it("should accept a source with valid namespaced fields", () => {
+        expect(
+          () =>
+            new RulesyncMcp({
+              relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+              relativeFilePath: "mcp.json",
+              fileContent: JSON.stringify({
+                mcpServers: {
+                  remote: {
+                    type: "http",
+                    url: "https://example.com/mcp",
+                    copilotcliOauthPublicClient: false,
+                    copilotcliOauthGrantType: "client_credentials",
+                  },
+                },
+              }),
+              validate: true,
+            }),
+        ).not.toThrow();
       });
 
       it("should round-trip them through import and generate", async () => {
