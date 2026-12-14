@@ -761,7 +761,7 @@ This is the rule content
       expect(warnSpy).toHaveBeenCalledTimes(1);
     });
 
-    it("should refuse a frontmatter block over the size limit without quoting it", async () => {
+    it("should refuse a frontmatter block over the size limit", async () => {
       const filePath = join(testDir, ".cursor/rules", "huge.mdc");
       await writeFileContent(
         filePath,

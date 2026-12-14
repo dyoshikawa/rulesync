@@ -56,7 +56,9 @@ const CURSOR_VALUE_LEFT_TO_YAML_PATTERN = /^(?:null|~)$/i;
  * `*` as an alias), `[*.ts]` or `[*]`. Such a value starts with `[*`, or one of
  * its comma-separated patterns opens a bracket it never closes or closes one
  * it never opened. Character-class globs such as `[abc]*.ts,src/[x]` do
- * neither.
+ * neither. A few rare but valid classes trip it too, such as `[]a]*.ts` (a
+ * leading `]` is a literal member) or `[*?]x`; that is acceptable, since the
+ * check only adds a warning and the text is still imported as written.
  */
 function looksLikeMistypedGlobList(value: string): boolean {
   if (!value.startsWith("[")) {
