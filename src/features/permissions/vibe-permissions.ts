@@ -1094,6 +1094,50 @@ function describeAutoApprovingBase({
   return toolDefault === "allow" ? `Vibe's default for ${vibeToolName} ("always")` : undefined;
 }
 
+/**
+ * The skipped `web_fetch` deny hosts stay reachable under the base permission,
+ * so a base that auto-approves (a catch-all allow, or with no catch-all rule
+ * the `permission = "always"` already on disk) would approve exactly what the
+ * author denied: write `ask` instead, and warn. (`WebFetchConfig.permission`
+ * defaults to `ask`, so a table without one needs nothing.)
+ */
+function askOverSkippedWebFetchDenies({
+  category,
+  translated,
+  skippedDenies,
+  diskPermission,
+  logger,
+}: {
+  category: string;
+  translated: Record<string, PermissionAction>;
+  skippedDenies: string[];
+  diskPermission: unknown;
+  logger?: Logger;
+}): void {
+  const baseFromRules = translated[CATCH_ALL_PATTERN] !== undefined;
+  const autoApproves = describeAutoApprovingBase({
+    catchAll: translated[CATCH_ALL_PATTERN],
+    diskPermission,
+    toolDefault: "ask",
+    vibeToolName: VIBE_WEB_FETCH_TOOL,
+  });
+  if (autoApproves !== undefined) {
+    translated[CATCH_ALL_PATTERN] = "ask";
+  }
+  logger?.warn(
+    `Vibe's web_fetch denied_domains accepts an exact host, '*.sub' or '**.apex-and-sub' ` +
+      `only; skipping ${skippedDenies.length} '${category}' deny rule(s) that cannot be ` +
+      `written that way: ${displayVibeEntries(skippedDenies)}. Those hosts stay reachable ` +
+      `under the base permission` +
+      (autoApproves === undefined
+        ? ""
+        : `, so instead of leaving them auto-approved by ${autoApproves}, ` +
+          `[tools.web_fetch] is written as permission = "ask"`) +
+      `; restrict them in [tools.web_fetch] by hand.` +
+      (autoApproves === undefined || baseFromRules ? "" : keptAskNote(VIBE_WEB_FETCH_TOOL)),
+  );
+}
+
 function translateWebFetchRules({
   category,
   rules,
@@ -1146,33 +1190,7 @@ function translateWebFetchRules({
     );
   }
   if (skippedDenies.length > 0) {
-    // The skipped hosts stay reachable under the base permission, so a base
-    // that auto-approves — a catch-all allow, or with no catch-all rule the
-    // `permission = "always"` already on disk — would approve exactly what the
-    // author denied: prompt instead. (`WebFetchConfig.permission` defaults to
-    // `ask`, so a table without one needs nothing.)
-    const baseFromRules = translated[CATCH_ALL_PATTERN] !== undefined;
-    const autoApproves = describeAutoApprovingBase({
-      catchAll: translated[CATCH_ALL_PATTERN],
-      diskPermission,
-      toolDefault: "ask",
-      vibeToolName: VIBE_WEB_FETCH_TOOL,
-    });
-    if (autoApproves !== undefined) {
-      translated[CATCH_ALL_PATTERN] = "ask";
-    }
-    logger?.warn(
-      `Vibe's web_fetch denied_domains accepts an exact host, '*.sub' or '**.apex-and-sub' ` +
-        `only; skipping ${skippedDenies.length} '${category}' deny rule(s) that cannot be ` +
-        `written that way: ${displayVibeEntries(skippedDenies)}. Those hosts stay reachable ` +
-        `under the base permission` +
-        (autoApproves === undefined
-          ? ""
-          : `, so instead of leaving them auto-approved by ${autoApproves}, ` +
-            `[tools.web_fetch] is written as permission = "ask"`) +
-        `; restrict them in [tools.web_fetch] by hand.` +
-        (autoApproves === undefined || baseFromRules ? "" : keptAskNote(VIBE_WEB_FETCH_TOOL)),
-    );
+    askOverSkippedWebFetchDenies({ category, translated, skippedDenies, diskPermission, logger });
   }
   if (widenedDenies.length > 0) {
     logger?.warn(
