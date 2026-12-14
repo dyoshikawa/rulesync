@@ -200,6 +200,16 @@ export const McpServerSchema = z.looseObject({
   // key already carries Claude Code's `{ clientId }` object.
   // https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md#oauth
   dshOauth: z.optional(z.looseObject({})),
+  // GitHub Copilot CLI-specific: the OAuth fields of a remote server with no
+  // canonical counterpart — `oauthPublicClient` (`false` for a confidential
+  // client) and `oauthGrantType` (`"authorization_code"` or
+  // `"client_credentials"`). Written under those names by `copilotcli-mcp.ts`
+  // and stripped by `RulesyncMcp.getMcpServers()` together with the raw
+  // spellings, like the `crush*` OAuth keys, so they never reach another
+  // tool's config.
+  // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
+  copilotcliOauthPublicClient: z.optional(z.boolean()),
+  copilotcliOauthGrantType: z.optional(z.string()),
   // Pool-specific: the per-server `allow` list of tool-name glob patterns Pool's
   // approval layer auto-approves (`deny` wins over it). Written as `allow` by
   // `pool-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()`, like

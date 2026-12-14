@@ -10,6 +10,7 @@ import {
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, removeFile, writeFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import {
   CopilotcliMcp,
   CopilotcliMcpSettings,
@@ -1087,9 +1088,9 @@ describe("CopilotcliMcp", () => {
         remote: {
           type: "http",
           url: "https://example.com/mcp",
-          oauthPublicClient: false,
-          oauthGrantType: "client_credentials",
           oauth: { clientId: "client-1", scopes: ["read"], callbackPort: 8765 },
+          copilotcliOauthPublicClient: false,
+          copilotcliOauthGrantType: "client_credentials",
         },
       });
     });
@@ -1132,6 +1133,128 @@ describe("CopilotcliMcp", () => {
       const { servers } = await generate({ remote: canonical });
 
       expect(importServers(servers ?? {})).toEqual({ remote: canonical });
+    });
+
+    describe("Copilot-only OAuth fields (issue #4264)", () => {
+      const headless = {
+        type: "http",
+        url: "https://example.com/mcp",
+        oauthClientId: "client-1",
+        oauthPublicClient: false,
+        oauthGrantType: "client_credentials",
+      };
+
+      it("should write the namespaced fields under Copilot CLI's names on a remote server", async () => {
+        const { servers, warn } = await generate({
+          remote: {
+            type: "http",
+            url: "https://example.com/mcp",
+            oauth: { clientId: "client-1" },
+            copilotcliOauthPublicClient: false,
+            copilotcliOauthGrantType: "client_credentials",
+          },
+        });
+
+        expect(servers).toEqual({ remote: headless });
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("should honour the raw Copilot CLI spellings an earlier import left in the source", async () => {
+        const { servers, warn } = await generate({
+          remote: {
+            type: "http",
+            url: "https://example.com/mcp",
+            oauth: { clientId: "client-1" },
+            oauthPublicClient: false,
+            oauthGrantType: "client_credentials",
+          },
+        });
+
+        expect(servers).toEqual({ remote: headless });
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("should drop malformed values and fields on a local server with a warning", async () => {
+        const { servers, warn } = await generate({
+          remote: {
+            type: "http",
+            url: "https://example.com/mcp",
+            oauthPublicClient: "false",
+            copilotcliOauthGrantType: "",
+          },
+          local: { command: "node", copilotcliOauthPublicClient: false },
+        });
+
+        expect(servers).toEqual({
+          remote: { type: "http", url: "https://example.com/mcp" },
+          local: { type: "stdio", command: "node" },
+        });
+        const messages = warn.mock.calls.map(([message]) => String(message));
+        expect(messages).toEqual([
+          expect.stringContaining("dropping malformed 'oauthPublicClient': expected true or false"),
+          expect.stringContaining(
+            "dropping malformed 'copilotcliOauthGrantType': expected a non-empty string",
+          ),
+          expect.stringContaining(
+            "dropping 'oauthPublicClient', which Copilot CLI reads only on remote (http/sse) servers",
+          ),
+        ]);
+      });
+
+      it("should round-trip them through import and generate", async () => {
+        const imported = importServers({ remote: headless });
+
+        expect(imported).toEqual({
+          remote: {
+            type: "http",
+            url: "https://example.com/mcp",
+            oauth: { clientId: "client-1" },
+            copilotcliOauthPublicClient: false,
+            copilotcliOauthGrantType: "client_credentials",
+          },
+        });
+        const { servers } = await generate(imported);
+        expect(servers).toEqual({ remote: headless });
+      });
+
+      it("should keep them out of other targets' MCP output after an import", async () => {
+        const imported = importServers({ remote: headless });
+        const rulesyncMcp = new RulesyncMcp({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "mcp.json",
+          fileContent: JSON.stringify({ mcpServers: imported }),
+        });
+
+        const claudecodeMcp = await ClaudecodeMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp,
+        });
+
+        expect(claudecodeMcp.getJson().mcpServers).toEqual({
+          remote: { type: "http", url: "https://example.com/mcp", oauth: { clientId: "client-1" } },
+        });
+      });
+
+      it("should keep the raw spellings out of other targets' MCP output too", async () => {
+        const rulesyncMcp = new RulesyncMcp({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "mcp.json",
+          fileContent: JSON.stringify({
+            mcpServers: {
+              remote: {
+                type: "http",
+                url: "https://example.com/mcp",
+                oauthPublicClient: false,
+                oauthGrantType: "client_credentials",
+              },
+            },
+          }),
+        });
+
+        expect(rulesyncMcp.getMcpServers()).toEqual({
+          remote: { type: "http", url: "https://example.com/mcp" },
+        });
+      });
     });
   });
 
