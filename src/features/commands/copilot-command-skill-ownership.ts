@@ -11,6 +11,8 @@ import {
   CURATED_COMMANDS_FEATURE_SUBDIR,
 } from "../../constants/rulesync-paths.js";
 import { caseFoldIdentity } from "../../types/feature-processor.js";
+import { stripControlCharacters } from "../../utils/control-characters.js";
+import { formatError } from "../../utils/error.js";
 import { findFilesByGlobs, isFileNotFoundError, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
@@ -86,6 +88,13 @@ function isRulesyncCommandSkillContent({
   );
 }
 
+/** Whether `error` is the `EACCES` / `EPERM` a permission problem raises. */
+function isPermissionError(error: unknown): boolean {
+  const code =
+    typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+  return code === "EACCES" || code === "EPERM";
+}
+
 /** `lstat` that reads a missing path as `null` and rethrows anything else. */
 async function lstatOrNull(path: string) {
   try {
@@ -97,18 +106,20 @@ async function lstatOrNull(path: string) {
 }
 
 /**
- * What {@link inspectGlobalCommandSkillDir} found: the reason the command must
- * not write the directory (`null` when it may), and whether that reason is
- * that the directory or its `SKILL.md` could not be read.
+ * What {@link inspectGlobalCommandSkillDir} found: a directory the command may
+ * write, one it must not write (with the reason it logs), or one it must not
+ * write because the directory or its `SKILL.md` could not be read — kept apart
+ * because the skills side reports that case on its own, with the error.
  */
-type GlobalCommandSkillDirInspection = { reason: string | null; unreadable: boolean };
-
-const WRITABLE: GlobalCommandSkillDirInspection = { reason: null, unreadable: false };
+type GlobalCommandSkillDirInspection =
+  | { kind: "writable" }
+  | { kind: "blocked"; reason: string }
+  | { kind: "unreadable"; reason: string; displayPath: string; error: unknown };
 
 /**
  * Inspects the personal skill directory `~/.copilot/skills/<dirName>/` for
- * {@link globalCommandSkillDirWriteBlockReason}, keeping apart the case where
- * it could not be read, which the skills side reports on its own.
+ * {@link globalCommandSkillDirWriteBlockReason} and
+ * {@link isCopilotCommandSkillDir}.
  */
 async function inspectGlobalCommandSkillDir({
   outputRoot,
@@ -121,8 +132,8 @@ async function inspectGlobalCommandSkillDir({
   const skillDirPath = join(outputRoot, displayPath);
   const skillFilePath = join(skillDirPath, SKILL_FILE_NAME);
   const blocked = (reason: string): GlobalCommandSkillDirInspection => ({
+    kind: "blocked",
     reason,
-    unreadable: false,
   });
   const handWrittenReason =
     `${displayPath} in the home directory holds a skill rulesync did not generate from a ` +
@@ -132,11 +143,11 @@ async function inspectGlobalCommandSkillDir({
     "source directory), after which the rulesync skill takes precedence over the command. " +
     "This blocks only command generation: a skills --delete run can still remove this directory " +
     "as an orphan. To keep it, import the skill before running --delete, or set " +
-    "preserveUnownedSkills to true in rulesync.jsonc";
+    '"preserveUnownedSkills": true in rulesync.jsonc';
   try {
     const dirStat = await lstatOrNull(skillDirPath);
     if (dirStat === null) {
-      return WRITABLE;
+      return { kind: "writable" };
     }
     const fileStat = dirStat.isDirectory() ? await lstatOrNull(skillFilePath) : null;
     if (dirStat.isSymbolicLink() || fileStat?.isSymbolicLink()) {
@@ -156,21 +167,23 @@ async function inspectGlobalCommandSkillDir({
       return blocked(handWrittenReason);
     }
     if (fileStat === null) {
-      return WRITABLE;
+      return { kind: "writable" };
     }
     if (!fileStat.isFile()) {
       return blocked(handWrittenReason);
     }
     const content = await readFile(skillFilePath, "utf-8");
     return isRulesyncCommandSkillContent({ content, dirName })
-      ? WRITABLE
+      ? { kind: "writable" }
       : blocked(handWrittenReason);
-  } catch {
+  } catch (error) {
     return {
+      kind: "unreadable",
       reason:
         `${displayPath} in the home directory could not be read, so rulesync does not overwrite ` +
         "it; fix its permissions, or rename the command",
-      unreadable: true,
+      displayPath,
+      error,
     };
   }
 }
@@ -195,7 +208,8 @@ export async function globalCommandSkillDirWriteBlockReason({
   outputRoot: string;
   dirName: string;
 }): Promise<string | null> {
-  return (await inspectGlobalCommandSkillDir({ outputRoot, dirName })).reason;
+  const inspection = await inspectGlobalCommandSkillDir({ outputRoot, dirName });
+  return inspection.kind === "writable" ? null : inspection.reason;
 }
 
 /**
@@ -306,18 +320,21 @@ export async function isCopilotCommandSkillDir({
   if (!global) {
     return true;
   }
-  const { reason, unreadable } = await inspectGlobalCommandSkillDir({ outputRoot, dirName });
-  if (unreadable) {
+  const inspection = await inspectGlobalCommandSkillDir({ outputRoot, dirName });
+  if (inspection.kind === "unreadable") {
     // `dirName` matched a name `copilotCommandSkillName` produced above, so it
-    // is `[a-z0-9-]` only and safe to log verbatim. Both skills targets share
-    // the tree, and the text names the path, so it is reported once per run.
+    // is `[a-z0-9-]` only and safe to log verbatim; the error names a path
+    // under the output root, so it is stripped. Both skills targets share the
+    // tree and the text depends only on the path and the error, so it is
+    // reported once per run.
     warnOnceWithFallback(
       logger,
-      `${join(COPILOT_SKILLS_GLOBAL_DIR_PATH, dirName)} in the home directory could not be ` +
-        "read, so rulesync cannot tell whether a copilot command generated it and handles it " +
-        "like any other personal skill, which a skills --delete run can remove as an orphan; " +
-        "fix its permissions",
+      `${inspection.displayPath} in the home directory could not be read ` +
+        `(${stripControlCharacters(formatError(inspection.error))}), so rulesync cannot tell ` +
+        "whether a copilot command generated it and treats it like any other personal skill, " +
+        "which a skills --delete run treats as an orphan" +
+        (isPermissionError(inspection.error) ? "; fix its permissions" : ""),
     );
   }
-  return reason === null;
+  return inspection.kind === "writable";
 }

@@ -222,9 +222,10 @@ type ToolSkillFactory = {
      * may. A name another feature owns must not be written from a rulesync
      * skill, because `isDirOwned` then refuses to delete it again and the
      * directory outlives the source it came from — so the two hooks have to
-     * agree, and they take the same parameters to make keeping them in step
-     * straightforward. The reason is logged verbatim, so it must not embed
-     * anything read off disk.
+     * agree, and they take the same parameters (bar `isDirOwned`'s optional
+     * `logger`: a write block is reported by the processor itself) to make
+     * keeping them in step straightforward. The reason is logged verbatim, so
+     * it must not embed anything read off disk.
      */
     getDirWriteBlockReason?(params: {
       outputRoot: string;

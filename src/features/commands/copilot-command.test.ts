@@ -586,8 +586,8 @@ Body content`;
             "directory as an orphan.",
         );
         expect(reason).toContain(
-          "To keep it, import the skill before running --delete, or set preserveUnownedSkills " +
-            "to true in rulesync.jsonc",
+          'To keep it, import the skill before running --delete, or set "preserveUnownedSkills": ' +
+            "true in rulesync.jsonc",
         );
       });
 
