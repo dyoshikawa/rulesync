@@ -6,8 +6,7 @@ import { AGENTSMD_SKILLS_DIR_PATH } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { WARP_SKILLS_DIR_PATH } from "../../constants/warp-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
-import { firstNonHeadingParagraph } from "../../utils/markdown-paragraph.js";
-import { truncateText } from "../../utils/truncate.js";
+import { deriveDescriptionFromBody, isMissingText } from "../../utils/markdown-paragraph.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { rulesyncCommandSlugExists } from "../commands/command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
@@ -22,20 +21,54 @@ import {
 /** Warp truncates a body-derived skill description to this many characters. */
 const WARP_DERIVED_DESCRIPTION_MAX_LENGTH = 512;
 
-function deriveDescriptionFromBody(body: string): string | undefined {
-  const paragraph = firstNonHeadingParagraph(body);
-  if (paragraph === "") return undefined;
-  return truncateText({
-    text: paragraph,
+/** Matches any trailing fragment after the last `.`, `!`, or `?` sentence terminator. */
+const TRAILING_INCOMPLETE_SENTENCE = /[^.!?]*$/;
+
+/**
+ * Mirror Warp's `truncate_skill_description` in `crates/ai/src/skills/parse_skill.rs`:
+ * cut to 512 Unicode scalar values, drop a trailing incomplete sentence, and fall
+ * back to the last whitespace word boundary before keeping the raw 512-char cut.
+ */
+function truncateWarpDescription(description: string, maxLength: number): string {
+  const trimmed = description.trim();
+  if (trimmed === "") return "";
+
+  const chars = Array.from(trimmed);
+  if (chars.length <= maxLength) {
+    return trimmed;
+  }
+
+  const truncated = chars.slice(0, maxLength).join("");
+  const atSentence = truncated.replace(TRAILING_INCOMPLETE_SENTENCE, "").trim();
+  if (atSentence !== "") {
+    return atSentence;
+  }
+
+  for (let i = truncated.length - 1; i >= 0; i -= 1) {
+    if (/\s/.test(truncated[i] ?? "")) {
+      const atWord = truncated.slice(0, i).trim();
+      if (atWord !== "") {
+        return atWord;
+      }
+      break;
+    }
+  }
+  return truncated;
+}
+
+function deriveWarpDescriptionFromBody(body: string): string | undefined {
+  return deriveDescriptionFromBody({
+    body,
     maxLength: WARP_DERIVED_DESCRIPTION_MAX_LENGTH,
-    suffix: "",
+    truncate: truncateWarpDescription,
   });
 }
 
-function isMissingText(value: unknown): boolean {
-  return (
-    value === undefined || value === null || (typeof value === "string" && value.trim() === "")
-  );
+function extractNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string" || isMissingText(value)) {
+    return undefined;
+  }
+  return value.trim();
 }
 
 /**
@@ -68,10 +101,9 @@ export type WarpSkillParams = {
 /**
  * Represents a Warp Agent Skill directory.
  *
- * Each skill is a folder containing a `SKILL.md` (YAML frontmatter with the
- * required `name`/`description`, plus markdown instructions) and optional
- * supporting files. The layout mirrors the Claude Code / OpenCode skill
- * adapters.
+ * Each skill is a folder containing a `SKILL.md` (optional YAML frontmatter with
+ * `name`/`description`, plus markdown instructions) and optional supporting
+ * files. The layout mirrors the Claude Code / OpenCode skill adapters.
  */
 export class WarpSkill extends ToolSkill {
   constructor({
@@ -136,14 +168,11 @@ export class WarpSkill extends ToolSkill {
   toRulesyncSkill(): RulesyncSkill {
     const frontmatter = this.getFrontmatter();
     const rulesyncFrontmatter: RulesyncSkillFrontmatterInput = {
-      name:
-        frontmatter.name !== undefined && frontmatter.name.trim() !== ""
-          ? frontmatter.name
-          : this.getDirName(),
+      name: extractNonEmptyString(frontmatter.name) ?? this.getDirName(),
       description:
-        frontmatter.description !== undefined && frontmatter.description.trim() !== ""
-          ? frontmatter.description
-          : (deriveDescriptionFromBody(this.getBody()) ?? ""),
+        extractNonEmptyString(frontmatter.description) ??
+        deriveWarpDescriptionFromBody(this.getBody()) ??
+        "",
       targets: ["*"],
     };
 
@@ -209,20 +238,22 @@ export class WarpSkill extends ToolSkill {
       getSettablePaths: WarpSkill.getSettablePaths,
     });
 
-    // Warp treats `SKILL.md` frontmatter as optional: a missing `name` falls
-    // back to the skill's parent directory name, and a missing `description`
-    // falls back to the first non-heading paragraph of the body (up to 512
-    // characters). Fill them in before returning so imported skills stay valid
-    // in `.rulesync/skills/`, while keeping generate explicit.
+    // Warp treats `SKILL.md` frontmatter as optional: explicit string `name` and
+    // `description` values are trimmed, while missing, blank, or non-string values
+    // fall back to the skill's parent directory name and the first non-heading
+    // paragraph of the body (truncated to 512 characters at a sentence or word
+    // boundary). Fill them in before returning so imported skills stay valid in
+    // `.rulesync/skills/`, while keeping generate explicit.
     // @see https://docs.warp.dev/agents/capabilities/skills/
     let rawFrontmatter = loaded.frontmatter;
     if (isRecord(rawFrontmatter)) {
       const normalized: Record<string, unknown> = { ...rawFrontmatter };
-      if (isMissingText(normalized.name)) {
-        normalized.name = loaded.dirName;
-      }
-      if (isMissingText(normalized.description)) {
+      normalized.name = extractNonEmptyString(normalized.name) ?? loaded.dirName;
+      const explicitDescription = extractNonEmptyString(normalized.description);
+      if (explicitDescription === undefined) {
         delete normalized.description;
+      } else {
+        normalized.description = explicitDescription;
       }
       rawFrontmatter = normalized;
     }
@@ -234,15 +265,17 @@ export class WarpSkill extends ToolSkill {
 
     let frontmatter: WarpSkillFrontmatter = parsedFrontmatter;
     if (frontmatter.description === undefined) {
-      const derived = deriveDescriptionFromBody(loaded.body);
+      const derived = deriveWarpDescriptionFromBody(loaded.body);
       if (derived === undefined) {
-        // Warp drops a skill with no description and no derivable body
-        // paragraph. Throwing here — with `lenientImport` set for `warp` —
-        // skips only this skill with a warning instead of aborting the import.
+        // Warp keeps a skill with an empty description (`unwrap_or_default()`)
+        // when no paragraph can be derived, whereas rulesync requires a
+        // non-empty description. Throwing here — with `lenientImport` set for
+        // `warp` — skips only this skill with a warning instead of aborting
+        // the import.
         throw new Error(
           `Cannot import ${join(loaded.outputRoot, loaded.relativeDirPath, loaded.dirName, SKILL_FILE_NAME)}: ` +
-            `it has no description and its body has no paragraph to derive one from, so Warp ` +
-            `cannot load it either. Add a description to the frontmatter.`,
+            `it has no description and its body has no paragraph to derive one from; ` +
+            `rulesync requires a non-empty skill description. Add a description to the frontmatter.`,
         );
       }
       frontmatter = { ...parsedFrontmatter, description: derived };

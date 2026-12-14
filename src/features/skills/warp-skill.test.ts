@@ -140,6 +140,20 @@ describe("WarpSkill", () => {
       expect(rulesyncSkill.getFrontmatter().name).toBe("test-skill");
       expect(rulesyncSkill.getFrontmatter().description).toBe("Test description");
     });
+    it("should derive fallback name and description when converting a WarpSkill with omitted frontmatter fields", () => {
+      const skill = new WarpSkill({
+        outputRoot: testDir,
+        dirName: "fallback-skill",
+        frontmatter: {},
+        body: "# Heading\n\nDerived from body.",
+        validate: true,
+      });
+
+      const rulesyncSkill = skill.toRulesyncSkill();
+
+      expect(rulesyncSkill.getFrontmatter().name).toBe("fallback-skill");
+      expect(rulesyncSkill.getFrontmatter().description).toBe("Derived from body.");
+    });
   });
 
   describe("fromDir", () => {
@@ -226,7 +240,41 @@ Shared skill body.`;
       });
     });
 
-    it("should derive only missing description and truncate it to 512 characters", async () => {
+    it("should derive only missing description and drop a trailing incomplete sentence beyond 512 characters", async () => {
+      const skillDir = join(testDir, ".warp", "skills", "long-sentence");
+      await ensureDir(skillDir);
+      const firstSentence = `${"word ".repeat(60).trim()}.`;
+      const secondSentence = `${"detail ".repeat(50).trim()} without punctuation at the end`;
+      await writeFileContent(
+        join(skillDir, SKILL_FILE_NAME),
+        `---\nname: custom-name\n---\n\n# Heading\n\n${firstSentence} ${secondSentence}\n\nNext paragraph.`,
+      );
+
+      const skill = await WarpSkill.fromDir({ outputRoot: testDir, dirName: "long-sentence" });
+
+      expect(skill.getFrontmatter().name).toBe("custom-name");
+      expect(skill.getFrontmatter().description).toBe(firstSentence);
+    });
+
+    it("should fall back to a word boundary when a derived description exceeds 512 characters without sentence punctuation", async () => {
+      const skillDir = join(testDir, ".warp", "skills", "long-words");
+      await ensureDir(skillDir);
+      // 512 chars lands mid-word inside the 52nd "abcdefghij" token.
+      const paragraph = Array.from({ length: 60 }, () => "abcdefghij").join(" ");
+      await writeFileContent(
+        join(skillDir, SKILL_FILE_NAME),
+        `---\nname: word-cut\n---\n\n${paragraph}`,
+      );
+
+      const skill = await WarpSkill.fromDir({ outputRoot: testDir, dirName: "long-words" });
+      const description = skill.getFrontmatter().description!;
+
+      expect(description.length).toBeLessThanOrEqual(512);
+      expect(description.endsWith("abcdefghij")).toBe(true);
+      expect(description.split(" ").every((word) => word === "abcdefghij")).toBe(true);
+    });
+
+    it("should hard-cut a derived description at 512 characters when there is no sentence or word boundary", async () => {
       const skillDir = join(testDir, ".warp", "skills", "long-desc");
       await ensureDir(skillDir);
       const longParagraph = "a".repeat(600);
@@ -239,6 +287,37 @@ Shared skill body.`;
 
       expect(skill.getFrontmatter().name).toBe("custom-name");
       expect(skill.getFrontmatter().description).toBe("a".repeat(512));
+    });
+
+    it("should ignore non-string name and description values and trim explicit string values", async () => {
+      const nonStringDir = join(testDir, ".warp", "skills", "non-string");
+      await ensureDir(nonStringDir);
+      await writeFileContent(
+        join(nonStringDir, SKILL_FILE_NAME),
+        "---\nname: 2024\ndescription: 123\n---\n\nFallback description from body.",
+      );
+
+      const nonStringSkill = await WarpSkill.fromDir({
+        outputRoot: testDir,
+        dirName: "non-string",
+      });
+      expect(nonStringSkill.getFrontmatter()).toEqual({
+        name: "non-string",
+        description: "Fallback description from body.",
+      });
+
+      const paddedDir = join(testDir, ".warp", "skills", "padded");
+      await ensureDir(paddedDir);
+      await writeFileContent(
+        join(paddedDir, SKILL_FILE_NAME),
+        '---\nname: "  trimmed-name  "\ndescription: "  Trimmed description  "\n---\n\nBody.',
+      );
+
+      const paddedSkill = await WarpSkill.fromDir({ outputRoot: testDir, dirName: "padded" });
+      expect(paddedSkill.getFrontmatter()).toEqual({
+        name: "trimmed-name",
+        description: "Trimmed description",
+      });
     });
 
     it("should derive name and description when loading from the import-only .agents/skills root", async () => {
@@ -273,7 +352,10 @@ Shared skill body.`;
 
         await expect(
           WarpSkill.fromDir({ outputRoot: testDir, dirName: "empty-skill" }),
-        ).rejects.toThrow(/no description and its body has no paragraph/);
+        ).rejects.toThrow(/rulesync requires a non-empty skill description/);
+        await expect(
+          WarpSkill.fromDir({ outputRoot: testDir, dirName: "empty-skill" }),
+        ).rejects.not.toThrow(/Warp cannot load/);
       },
     );
   });

@@ -12,8 +12,7 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
-import { firstNonHeadingParagraph } from "../../utils/markdown-paragraph.js";
-import { truncateText } from "../../utils/truncate.js";
+import { deriveDescriptionFromBody, isMissingText } from "../../utils/markdown-paragraph.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
@@ -66,29 +65,6 @@ export type JunieSubagentFrontmatter = z.infer<typeof JunieSubagentFrontmatterSc
 
 /** Junie truncates a body-derived subagent description to this many characters. */
 const JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH = 1024;
-
-/**
- * Junie's fallback when a subagent's frontmatter has no `description`: the
- * first non-heading paragraph of the body, truncated to 1,024 characters.
- * Returns `undefined` when the body has no such paragraph.
- *
- * @see https://junie.jetbrains.com/docs/junie-cli-subagents.html
- */
-function deriveDescriptionFromBody(body: string): string | undefined {
-  const paragraph = firstNonHeadingParagraph(body);
-  if (paragraph === "") return undefined;
-  return truncateText({
-    text: paragraph,
-    maxLength: JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
-    suffix: "",
-  });
-}
-
-function isMissingDescription(value: unknown): boolean {
-  return (
-    value === undefined || value === null || (typeof value === "string" && value.trim() === "")
-  );
-}
 
 /**
  * Junie's fallback subagent name: the file name without its `.agent.md` or
@@ -301,9 +277,12 @@ export class JunieSubagent extends ToolSubagent {
     // applied before validation rather than failing a subagent Junie loads fine.
     let frontmatter = parsedFrontmatter;
     // A YAML null (`description:`) or a blank string counts as missing too.
-    if (isRecord(frontmatter) && isMissingDescription(frontmatter.description)) {
+    if (isRecord(frontmatter) && isMissingText(frontmatter.description)) {
       const { description: _missing, ...rest } = frontmatter;
-      const derived = deriveDescriptionFromBody(content);
+      const derived = deriveDescriptionFromBody({
+        body: content,
+        maxLength: JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
+      });
       frontmatter = derived === undefined ? rest : { ...rest, description: derived };
     }
 
