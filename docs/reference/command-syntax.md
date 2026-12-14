@@ -21,6 +21,7 @@ The table below shows how each placeholder is translated for the supported tools
 | Claude Code       | pass-through           | pass-through                |
 | CodeBuddy Code    | pass-through           | pass-through                |
 | Codex CLI[^codex] | pass-through (literal) | pass-through (literal)      |
+| Crush             | pass-through[^crush]   | pass-through (literal)      |
 | JetBrains Junie   | `$prompt`[^junie]      | pass-through (literal)      |
 | Pi                | pass-through           | pass-through (literal)[^pi] |
 | Tabnine CLI       | `{{args}}`             | `!{cmd}`                    |
@@ -29,6 +30,8 @@ The table below shows how each placeholder is translated for the supported tools
 [^1]: Tools not listed do not have a documented translation; their command body is emitted as-is.
 
 [^codex]: Codex CLI prompt files are forwarded to the LLM verbatim; the placeholders are passed to the model as literal text rather than being substituted by the engine.
+
+[^crush]: Crush turns every `$UPPER_CASE` token in a command file into a required argument, asks for its value when the command runs and substitutes it, so `$ARGUMENTS` is asked for as an argument named `ARGUMENTS`. A shell variable such as `$HOME` in the body is treated the same way. Crush does not expand `` !`cmd` ``. See [`internal/commands/commands.go`](https://github.com/charmbracelet/crush/blob/v1.0.0/internal/commands/commands.go).
 
 [^junie]: Junie treats every `$name` in a command template as a named argument and runs the command only once all of them are provided, so a literal `$ARGUMENTS` would become a required argument called `ARGUMENTS`. rulesync therefore rewrites it to Junie's free-form `$prompt` argument and adds `allowPromptArgument: true` to the generated frontmatter (an explicit `junie.allowPromptArgument` in the rulesync command takes precedence). The rewrite is skipped — `$ARGUMENTS` is emitted verbatim — when `junie.allowPromptArgument` is explicitly `false`, or when the body already contains any `$prompt` token, since merging the two would not survive a round-trip. On import, `$prompt` is rewritten back to `$ARGUMENTS` only when the command sets `allowPromptArgument: true` and the body holds no literal `$ARGUMENTS` — without that flag `$prompt` is an ordinary named argument and is kept as-is. Junie documents no shell expansion, so `` !`cmd` `` stays literal. See the [Junie custom slash commands docs](https://junie.jetbrains.com/docs/custom-slash-commands.html).
 
