@@ -2141,15 +2141,27 @@ export class SubagentsProcessor extends FeatureProcessor {
   /**
    * Convention section describing how simulated subagents are invoked, embedded
    * into a tool's root rule (e.g. AGENTS.md) by the rules feature.
+   *
+   * The generated lines are wrapped at 80 columns so a generated root rule
+   * passes markdownlint's default MD013 line-length rule.
    */
   static getSimulatedConventionSection(): string {
     return `## Simulated Subagents
 
-Simulated subagents are specialized AI assistants that can be invoked to handle specific types of tasks. In this case, it can be appear something like custom slash commands simply. Simulated subagents can be called by custom slash commands.
+Simulated subagents are specialized AI assistants that can be invoked to handle
+specific types of tasks. In this case, it can be appear something like custom
+slash commands simply. Simulated subagents can be called by custom slash
+commands.
 
-When users call a simulated subagent, it will look for the corresponding markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\` (or, for a subagent installed from a declared source, \`${join(RULESYNC_CURATED_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\`), and execute its contents as the block of operations.
+When users call a simulated subagent, it will look for the corresponding
+markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\` (or, for a subagent installed
+from a declared source, \`${join(RULESYNC_CURATED_SUBAGENTS_RELATIVE_DIR_PATH, "{subagent}.md")}\`), and
+execute its contents as the block of operations.
 
-For example, if the user instructs \`Call planner subagent to plan the refactoring\`, you have to look for the markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md")}\`, and execute its contents as the block of operations.`;
+For example, if the user instructs
+\`Call planner subagent to plan the refactoring\`, you have to look for the
+markdown file, \`${join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md")}\`, and execute its contents as the
+block of operations.`;
   }
 
   /**

@@ -3510,6 +3510,36 @@ Content that would fail parsing`;
     });
   });
 
+  describe("getSimulatedConventionSection", () => {
+    it("returns an empty string when there are no skills to list", () => {
+      expect(SkillsProcessor.getSimulatedConventionSection({ skillList: [] })).toBe("");
+    });
+
+    it("wraps every line at 80 columns without changing the wording", () => {
+      // The TOON rows carry each skill's own name and description, so short
+      // ones are used here; only the fixed prose is wrapped by rulesync.
+      const section = SkillsProcessor.getSimulatedConventionSection({
+        skillList: [
+          {
+            name: "pdf",
+            description: "Extract text from PDFs",
+            path: ".agents/skills/pdf/SKILL.md",
+          },
+        ],
+      });
+      const lines = section.split("\n");
+
+      for (const line of lines) {
+        expect(line.length).toBeLessThanOrEqual(80);
+      }
+      expect(lines[0]).toBe("## Simulated Skills");
+      expect(section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "))).toContain(
+        "Simulated skills are specialized capabilities that can be invoked to handle specific types of tasks. When you determine that a skill would be helpful for the current task, read the corresponding SKILL.md file and execute its instructions.",
+      );
+      expect(section).toContain("pdf,Extract text from PDFs,@.agents/skills/pdf/SKILL.md");
+    });
+  });
+
   describe("getToolTargetsSimulated", () => {
     it("should return simulated tool targets", () => {
       const targets = SkillsProcessor.getToolTargetsSimulated();

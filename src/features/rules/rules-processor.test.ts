@@ -9,11 +9,13 @@ import {
   RULESYNC_CURATED_RULES_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_RULES_RELATIVE_DIR_PATH,
+  RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
+import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AugmentcodeLegacyRule } from "./augmentcode-legacy-rule.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
@@ -1258,6 +1260,77 @@ describe("RulesProcessor", () => {
       expect(content).toContain(
         '@.claude/memories/multi-glob.md description: "Multiple glob patterns" applyTo: "src/**/*.ts,tests/**/*.test.ts,**/*.config.js"',
       );
+    });
+  });
+
+  describe("additional conventions section", () => {
+    const heading = "# Additional Conventions Beyond the Built-in Functions";
+    const rootBody = "# Root rule content";
+
+    const generateAgentsMd = async (simulate: boolean): Promise<string> => {
+      const processor = new RulesProcessor({
+        logger,
+        toolTarget: "agentsmd",
+        simulateCommands: simulate,
+        simulateSubagents: simulate,
+        simulateSkills: simulate,
+        skills: [
+          new RulesyncSkill({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_SKILLS_RELATIVE_DIR_PATH,
+            dirName: "pdf",
+            frontmatter: { name: "pdf", description: "Extract text from PDFs", targets: ["*"] },
+            body: "Follow the PDF extraction steps.",
+          }),
+        ],
+      });
+      const result = await processor.convertRulesyncFilesToToolFiles([
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "overview.md",
+          frontmatter: { root: true, targets: ["*"] },
+          body: rootBody,
+        }),
+      ]);
+      const rootRule = result.find((rule) => rule instanceof AgentsMdRule && rule.isRoot());
+      return rootRule?.getFileContent() ?? "";
+    };
+
+    /** The generated section's lines: from its heading up to the root rule body. */
+    const sectionLines = (content: string): string[] => {
+      const start = content.indexOf(heading);
+      const end = content.indexOf(rootBody, start);
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      return content.slice(start, end).trimEnd().split("\n");
+    };
+
+    it("wraps the preamble at 80 columns without changing its wording", async () => {
+      const content = await generateAgentsMd(false);
+      expect(content).toContain(heading);
+
+      const lines = sectionLines(content);
+      const preamble = lines.slice(2);
+      expect(preamble.length).toBeGreaterThan(1);
+      for (const line of preamble) {
+        expect(line.length).toBeLessThanOrEqual(80);
+      }
+      expect(preamble.join(" ")).toBe(
+        "As this project's AI coding tool, you must follow the additional conventions below, in addition to the built-in functions.",
+      );
+    });
+
+    it("keeps every line of the section within 80 columns when commands, subagents and skills are simulated", async () => {
+      const content = await generateAgentsMd(true);
+      expect(content).toContain(heading);
+      expect(content).toContain("## Simulated Custom Slash Commands");
+      expect(content).toContain("## Simulated Subagents");
+      expect(content).toContain("## Simulated Skills");
+
+      for (const line of sectionLines(content)) {
+        expect(line.length).toBeLessThanOrEqual(80);
+      }
     });
   });
 

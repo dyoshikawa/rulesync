@@ -1413,6 +1413,26 @@ describe("CommandsProcessor", () => {
     });
   });
 
+  describe("getSimulatedConventionSection", () => {
+    it("wraps every line at 80 columns without splitting inline code or changing the wording", () => {
+      const section = CommandsProcessor.getSimulatedConventionSection();
+      const lines = section.split("\n");
+
+      for (const line of lines) {
+        expect(line.length).toBeLessThanOrEqual(80);
+        // An odd backtick count would mean a code span broken across lines.
+        if (!line.startsWith("```")) {
+          expect(line.split("`").length % 2).toBe(1);
+        }
+      }
+      expect(lines[0]).toBe("## Simulated Custom Slash Commands");
+      expect(section).toContain("\n```txt\ns/<command> [arguments]\n```\n");
+      expect(section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "))).toContain(
+        `When users call a custom slash command, you have to look for the markdown file, \`${join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "{command}.md")}\` (or, for a command installed from a declared source, \`${join(RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "{command}.md")}\`), then execute the contents of that file as the block of operations.`,
+      );
+    });
+  });
+
   describe("getToolTargets", () => {
     it("should exclude simulated targets by default", () => {
       const targets = CommandsProcessor.getToolTargets();

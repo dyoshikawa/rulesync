@@ -2035,6 +2035,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
    * Convention section describing simulated skills, embedded into a tool's root
    * rule (e.g. AGENTS.md) by the rules feature. Returns an empty string when there
    * are no skills to list.
+   *
+   * The fixed prose is wrapped at 80 columns so a generated root rule passes
+   * markdownlint's default MD013 line-length rule. The TOON skill list rows
+   * carry each skill's own name and description and are left as encoded.
    */
   static getSimulatedConventionSection({
     skillList,
@@ -2053,7 +2057,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
 
     return `## Simulated Skills
 
-Simulated skills are specialized capabilities that can be invoked to handle specific types of tasks. When you determine that a skill would be helpful for the current task, read the corresponding SKILL.md file and execute its instructions.
+Simulated skills are specialized capabilities that can be invoked to handle
+specific types of tasks. When you determine that a skill would be helpful for
+the current task, read the corresponding SKILL.md file and execute its
+instructions.
 
 ${toonContent}`;
   }
