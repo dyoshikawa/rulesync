@@ -75,10 +75,11 @@ const LEFTOVER_CANONICAL_MCP_PATTERN = /(?<=^|[^\w\\-]|\\\w)mcp__/;
 // The same lookahead guards the exact-name pattern below, and in both it is a
 // deliberate choice: a Droid server whose own name starts with `mcp__` (one
 // literally named `mcp__srv`, whose tools Droid lists as `mcp__srv___x`) is
-// read as canonical, as server `srv`. Such a server cannot be spelled
-// canonically anyway, because the canonical prefix is matched shortest-first
-// (`mcp__mcp__srv__x` parses as server `mcp`), and generate never writes that
-// shape.
+// read as canonical, as server `srv` and tool `_x`. Rulesync cannot address
+// such a server in a regex anyway: the canonical prefix is matched
+// shortest-first, so `mcp__mcp__srv__x.*` is written as `mcp___srv__x.*`
+// (server `mcp`). An exact-name list is written as is, so the `mcp__srv___x`
+// that generate writes there is canonical and must stay so.
 const FACTORYDROID_MCP_PREFIX_PATTERN = /(?<=^|[^\w\\-]|\\\w)(?!mcp__[^_])([A-Za-z0-9][\w-]*?)___/g;
 // One Droid MCP tool name `<server>___<tool>` in an exact-name list.
 const FACTORYDROID_MCP_TOOL_NAME_PATTERN = /^(?!mcp__[^_])([A-Za-z0-9][\w-]*?)___(.+)$/;
