@@ -8386,7 +8386,7 @@ describe("RulesProcessor and the Codex review section in AGENTS.md", () => {
     expect(result.paths).not.toContain("AGENTS.md");
     expect(await fileExists(agentsMd)).toBe(false);
     expect(warnings.warn).toHaveBeenCalledWith(
-      expect.stringContaining("Left the rule content of AGENTS.md as it is"),
+      expect.stringContaining("Did not write the rule content of AGENTS.md: a root rule holds"),
     );
   });
 

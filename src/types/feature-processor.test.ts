@@ -614,6 +614,25 @@ describe("FeatureProcessor", () => {
       },
     );
 
+    it("should say a refused file that does not exist yet was not written", async () => {
+      vi.mocked(readFileContentOrNull).mockResolvedValue(null);
+      const logger = createMockLogger();
+      const processor = new TestProcessor({ logger, outputRoot: testDir });
+
+      const result = await processor.writeAiFiles([
+        createMockFile("/path/to/AGENTS.md", {
+          fileContent: "new",
+          writeRefusal: "its markers do not pair up",
+        }),
+      ]);
+
+      expect(result.refusedPaths).toEqual(["/path/to/AGENTS.md"]);
+      expect(writeFileContent).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Did not write /path/to/AGENTS.md: its markers do not pair up",
+      );
+    });
+
     it("should name the output root of each refused file it warns about", async () => {
       vi.mocked(readFileContentOrNull).mockResolvedValue("old");
       const logger = createMockLogger();
