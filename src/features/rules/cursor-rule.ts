@@ -138,12 +138,11 @@ export class CursorRule extends ToolRule {
 
   /**
    * Custom stringify function for Cursor MDC files
-   * MDC files don't support quotes in YAML, so globs patterns must be output without quotes.
+   * Glob patterns normally stay unquoted; quote values that would be read as YAML lists.
    * Also used by Trae, whose `.trae/rules/*.md` files carry the same frontmatter.
    */
   static stringifyCursorFrontmatter(body: string, frontmatter: CursorRuleFrontmatter): string {
-    // For cursor settings, manually build the YAML frontmatter
-    // to ensure they are output without quotes
+    // Build the frontmatter manually so ordinary glob patterns stay unquoted.
     const lines: string[] = ["---"];
 
     if (frontmatter.alwaysApply !== undefined) {
@@ -176,8 +175,7 @@ export class CursorRule extends ToolRule {
       lines.push(dump({ description }, { lineWidth: -1 }).trimEnd());
     }
     if (frontmatter.globs !== undefined) {
-      // Output globs without quotes, because Cursor's simplified MDC parser
-      // reads a pattern like `*.ts` literally rather than as YAML.
+      // Cursor reads ordinary patterns such as `*.ts` literally rather than as YAML.
       //
       // Unquoted means the value is interpolated straight into the document,
       // so newlines have to go: a glob carrying one would otherwise close this
@@ -199,7 +197,9 @@ export class CursorRule extends ToolRule {
       const globs = String(frontmatter.globs)
         .replace(/[\r\n\u0085\u2028\u2029]+/g, " ")
         .trim();
-      lines.push(`globs: ${globs}`);
+      // A character class such as `[a-z]` is also a valid YAML list. Quote
+      // the scalar so importing the generated file does not drop its brackets.
+      lines.push(`globs: ${isSingleLineFlowListValue(globs) ? JSON.stringify(globs) : globs}`);
     }
 
     lines.push("---");

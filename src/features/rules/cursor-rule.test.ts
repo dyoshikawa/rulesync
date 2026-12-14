@@ -181,6 +181,30 @@ Test content`;
   });
 
   describe("fromRulesyncRule", () => {
+    it.each(["[a-z]", "[0-9]", "[ab]"])(
+      "should preserve a character-class-only glob %s through generation and import",
+      async (glob) => {
+        const generated = CursorRule.fromRulesyncRule({
+          outputRoot: testDir,
+          rulesyncRule: new RulesyncRule({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+            relativeFilePath: "character-class.md",
+            frontmatter: { targets: ["cursor"], globs: [glob] },
+            body: "Rule body",
+          }),
+        });
+        await writeFileContent(generated.getFilePath(), generated.getFileContent());
+        const imported = await CursorRule.fromFile({
+          outputRoot: testDir,
+          relativeFilePath: generated.getRelativeFilePath(),
+        });
+
+        expect(imported.toRulesyncRule().getFrontmatter().globs).toEqual([glob]);
+        expect(imported.getBody()).toBe("Rule body");
+      },
+    );
+
     it("should convert RulesyncRule to CursorRule with basic frontmatter", () => {
       const rulesyncRule = new RulesyncRule({
         frontmatter: {
