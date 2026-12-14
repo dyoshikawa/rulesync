@@ -4,6 +4,7 @@ import { join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
+import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   addTrailingNewline,
@@ -770,6 +771,131 @@ describe("file utilities", () => {
           filterOutPathsInGitIgnoredDirectories({ rootDir: testDir, filePaths: [filePath] }),
         ).toEqual([filePath]);
       });
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should warn about an unreadable .gitignore that suppressErrors skips",
+        async () => {
+          const gitignorePath = join(testDir, "packages", "api", ".gitignore");
+          await writeFileContent(gitignorePath, "/gen/\n");
+          const filePath = join(testDir, "packages", "api", "gen", "AGENTS.md");
+          await writeFileContent(filePath, "keep");
+          await chmod(gitignorePath, 0o000);
+          const logger = createMockLogger();
+          try {
+            expect(
+              filterOutPathsInGitIgnoredDirectories({
+                rootDir: testDir,
+                filePaths: [filePath],
+                suppressErrors: true,
+                logger,
+              }),
+            ).toEqual([filePath]);
+          } finally {
+            await chmod(gitignorePath, 0o644);
+          }
+
+          expect(logger.warn).toHaveBeenCalledTimes(1);
+          expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining(
+              'Could not read "packages/api/.gitignore", so its ignore rules were not applied',
+            ),
+          );
+          expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("EACCES"));
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should keep the unreadable .gitignore warning on one line",
+        async () => {
+          // The error names the absolute path, so a line feed in a directory
+          // name would otherwise start a forged line of its own.
+          const gitignorePath = join(testDir, "a\nWARN forged", ".gitignore");
+          await writeFileContent(gitignorePath, "/gen/\n");
+          const filePath = join(testDir, "a\nWARN forged", "gen", "AGENTS.md");
+          await writeFileContent(filePath, "keep");
+          await chmod(gitignorePath, 0o000);
+          const logger = createMockLogger();
+          try {
+            filterOutPathsInGitIgnoredDirectories({
+              rootDir: testDir,
+              filePaths: [filePath],
+              suppressErrors: true,
+              logger,
+            });
+          } finally {
+            await chmod(gitignorePath, 0o644);
+          }
+
+          expect(logger.warn).toHaveBeenCalledTimes(1);
+          expect(logger.warn.mock.calls[0]?.[0]).not.toContain("\n");
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should not warn about an unreadable .gitignore inside an ignored directory",
+        async () => {
+          // Neither git nor globby reads a `.gitignore` below an ignored
+          // directory, so this one, above the dropped file, changes nothing.
+          await writeFileContent(join(testDir, ".gitignore"), "vendored/\n");
+          const gitignorePath = join(testDir, "vendored", "dep", ".gitignore");
+          await writeFileContent(gitignorePath, "*\n");
+          const kept = join(testDir, "packages", "api", "AGENTS.md");
+          const dropped = join(testDir, "vendored", "dep", "sub", "AGENTS.md");
+          await writeFileContent(kept, "keep");
+          await writeFileContent(dropped, "drop");
+          await chmod(gitignorePath, 0o000);
+          const logger = createMockLogger();
+          try {
+            expect(
+              filterOutPathsInGitIgnoredDirectories({
+                rootDir: testDir,
+                filePaths: [kept, dropped],
+                suppressErrors: true,
+                logger,
+              }),
+            ).toEqual([kept]);
+          } finally {
+            await chmod(gitignorePath, 0o644);
+          }
+
+          expect(logger.warn).not.toHaveBeenCalled();
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should not warn about the unreadable .gitignore of a tested directory itself",
+        async () => {
+          // A `.gitignore` covers what is below its directory, never the
+          // directory itself, so it cannot change whether that is ignored.
+          const ownGitignore = join(testDir, "packages", "api", ".gitignore");
+          const ownedGitignore = join(testDir, "pkg", ".trae", ".gitignore");
+          await writeFileContent(ownGitignore, "*\n");
+          await writeFileContent(ownedGitignore, "*\n");
+          const kept = join(testDir, "packages", "api", "AGENTS.md");
+          const keptTrae = join(testDir, "pkg", ".trae", "rules", "x.md");
+          await writeFileContent(kept, "keep");
+          await writeFileContent(keptTrae, "keep");
+          await chmod(ownGitignore, 0o000);
+          await chmod(ownedGitignore, 0o000);
+          const logger = createMockLogger();
+          try {
+            expect(
+              filterOutPathsInGitIgnoredDirectories({
+                rootDir: testDir,
+                filePaths: [kept, keptTrae],
+                ownedDirPath: join(".trae", "rules"),
+                suppressErrors: true,
+                logger,
+              }),
+            ).toEqual([kept, keptTrae]);
+          } finally {
+            await chmod(ownGitignore, 0o644);
+            await chmod(ownedGitignore, 0o644);
+          }
+
+          expect(logger.warn).not.toHaveBeenCalled();
+        },
+      );
     });
 
     describe("fileExists", () => {
