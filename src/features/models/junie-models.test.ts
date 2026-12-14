@@ -125,47 +125,97 @@ describe("Junie models mapping", () => {
       baseUrl: "http://x/chat/completions",
       apiType: "OpenAICompletion",
     });
-    // The list comes from the merge result, `apiKey` included.
+    // The list comes from the merge result; the kept `apiKey` has its own reason.
     expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
-      'Junie models: updating p.json with the generated profile; the file keeps "auth", "efforts", "fasterModel", "apiKey", which Rulesync has no slot for.',
+      'Junie models: updating p.json with the generated profile; the file keeps "auth", "efforts", "fasterModel", which Rulesync has no slot for, and keeps its hand-set `apiKey`, since the provider names no `env` to write in its place.',
+    );
+
+    const keepsNothing = createMockLogger();
+    mergeJunieProfile({
+      relativePath: "p--m.json",
+      existingContent: JSON.stringify({
+        id: "m",
+        baseUrl: "http://x/chat/completions",
+        apiType: "OpenAICompletion",
+        displayName: "stale",
+      }),
+      generated: { id: "m", baseUrl: "http://x/chat/completions", apiType: "OpenAICompletion" },
+      logger: keepsNothing,
+    });
+    expect(keepsNothing.warn).toHaveBeenCalledExactlyOnceWith(
+      "Junie models: updating p--m.json with the generated profile.",
     );
   });
 
-  it("does not carry credential fields over to a changed baseUrl", () => {
+  it("does not carry credential fields over to another endpoint", () => {
+    // Long URLs that differ only after the first 60 characters.
+    const path = `/${"deployments/".repeat(6)}v1/chat/completions`;
+    const oldUrl = `https://old.example.com${path}`;
+    const newUrl = `https://new.example.com${path}`;
     const logger = createMockLogger();
     const merged = mergeJunieProfile({
       relativePath: "p--m.json",
       existingContent: JSON.stringify({
         id: "m",
-        baseUrl: "http://old/v1/chat/completions",
+        baseUrl: oldUrl,
         apiType: "OpenAICompletion",
         apiKey: "${OLD_KEY}",
         auth: { command: "token" },
         extraHeaders: { Authorization: "Bearer ${OLD_TOKEN}" },
         extraBody: { tenant: "a" },
         efforts: ["low"],
+        // This role sends its key to the profile's `baseUrl`; the other one
+        // has an endpoint of its own.
+        primaryModel: { id: "big", apiKey: "${PRIMARY_KEY}", temperature: 0.2 },
+        fasterModel: {
+          id: "small",
+          baseUrl: "http://fast/v1/chat/completions",
+          auth: { command: "fast" },
+        },
+      }),
+      generated: { id: "m", baseUrl: newUrl, apiType: "OpenAICompletion" },
+      logger,
+    });
+    expect(merged).toEqual({
+      efforts: ["low"],
+      primaryModel: { id: "big", temperature: 0.2 },
+      fasterModel: {
+        id: "small",
+        baseUrl: "http://fast/v1/chat/completions",
+        auth: { command: "fast" },
+      },
+      id: "m",
+      baseUrl: newUrl,
+      apiType: "OpenAICompletion",
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      `Junie models: p--m.json moves from the endpoint "${oldUrl}" to "${newUrl}", so Rulesync does not carry over "apiKey", "auth", "extraHeaders", "extraBody", "primaryModel.apiKey", which were set for the old one. Set them again if the new endpoint needs them.`,
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Junie models: updating p--m.json with the generated profile; the file keeps "efforts", "primaryModel", "fasterModel", which Rulesync has no slot for.',
+    );
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages.every((m) => !m.includes("OLD_TOKEN"))).toBe(true);
+
+    const one = createMockLogger();
+    mergeJunieProfile({
+      relativePath: "p--m.json",
+      existingContent: JSON.stringify({
+        id: "m",
+        baseUrl: "http://old/v1/chat/completions",
+        apiType: "OpenAICompletion",
+        auth: { command: "token" },
       }),
       generated: {
         id: "m",
         baseUrl: "http://new/v1/chat/completions",
         apiType: "OpenAICompletion",
       },
-      logger,
+      logger: one,
     });
-    expect(merged).toEqual({
-      efforts: ["low"],
-      id: "m",
-      baseUrl: "http://new/v1/chat/completions",
-      apiType: "OpenAICompletion",
-    });
-    const messages = logger.warn.mock.calls.map(([message]) => String(message));
-    expect(messages).toContainEqual(
-      expect.stringContaining(
-        'does not carry over "apiKey", "auth", "extraHeaders", "extraBody", which were set for the old endpoint',
-      ),
+    expect(one.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"auth", which was set for the old one. Set it again'),
     );
-    expect(messages).toContainEqual(expect.stringContaining('the file keeps "efforts"'));
-    expect(messages.every((m) => !m.includes("OLD_TOKEN"))).toBe(true);
 
     // A generated `apiKey` replaces the old one, so it is not reported as dropped.
     const withKey = createMockLogger();
@@ -188,6 +238,96 @@ describe("Junie models mapping", () => {
       }),
     ).toMatchObject({ apiKey: "${NEW_KEY}" });
     expect(withKey.warn).not.toHaveBeenCalledWith(expect.stringContaining("carry over"));
+  });
+
+  it("treats a profile without a baseUrl as another endpoint", () => {
+    const existingContent = JSON.stringify({
+      id: "other",
+      apiType: "OpenAICompletion",
+      apiKey: "${OLD_KEY}",
+      auth: { command: "token" },
+    });
+    const generated = {
+      id: "m",
+      baseUrl: "http://x/v1/chat/completions",
+      apiType: "OpenAICompletion",
+    };
+    const logger = createMockLogger();
+
+    // Junie never loaded the file, so its credentials go to no endpoint.
+    expect(
+      mergeJunieProfile({ relativePath: "p--m.json", existingContent, generated, logger }),
+    ).toEqual(generated);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Junie models: p--m.json has no `baseUrl`, so Rulesync does not carry "apiKey", "auth" over to "http://x/v1/chat/completions": it is not known which endpoint they were set for. Set them again if the new endpoint needs them.',
+    );
+
+    // Under a provider-named profile ID, a file of another model is left alone.
+    const providerNamed = createMockLogger();
+    expect(
+      mergeJunieProfile({
+        relativePath: "p.json",
+        existingContent,
+        generated,
+        providerNamedProfileId: "p",
+        logger: providerNamed,
+      }),
+    ).toBeUndefined();
+    expect(providerNamed.warn).toHaveBeenCalledWith(
+      expect.stringContaining('holds a profile of the model "other" without a `baseUrl`'),
+    );
+  });
+
+  it("compares endpoints by their base URL, so a Google model id bump keeps the file's credentials", async () => {
+    const api = "https://generativelanguage.googleapis.com/v1beta";
+    const handWritten = (id: string) => ({
+      id,
+      baseUrl: `${api}/models/${id}:generateContent`,
+      apiType: "Google",
+      auth: { command: "gcloud-token" },
+      extraHeaders: { "X-Goog-User-Project": "proj" },
+    });
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "gem.json"),
+      JSON.stringify(handWritten("gemini-1.5-pro")),
+    );
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "gem--flash.json"),
+      JSON.stringify(handWritten("gemini-1.5-flash")),
+    );
+    await writeFileContent(
+      join(testDir, ".rulesync", "models.jsonc"),
+      JSON.stringify({
+        providers: {
+          gem: {
+            api,
+            npm: "@ai-sdk/google",
+            models: { gem: { id: "gemini-2.5-pro" }, flash: { id: "gemini-2.5-flash" } },
+          },
+        },
+        default: { provider: "gem", model: "gem" },
+      }),
+    );
+    const logger = createMockLogger();
+    const processor = new ModelsProcessor({ outputRoot: testDir, toolTarget: "junie", logger });
+
+    await processor.writeAiFiles(
+      await processor.convertRulesyncFilesToToolFiles(await processor.loadRulesyncFiles()),
+    );
+
+    for (const [file, id] of [
+      ["gem.json", "gemini-2.5-pro"],
+      ["gem--flash.json", "gemini-2.5-flash"],
+    ] as const) {
+      expect(JSON.parse(await readFileContent(join(testDir, PROFILES_DIR, file)))).toEqual(
+        handWritten(id),
+      );
+    }
+    expect(JSON.parse(await readFileContent(join(testDir, CONFIG_PATH)))).toEqual({
+      model: "custom:gem",
+    });
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages.filter((m) => m.includes("carry") || m.includes("not writing"))).toEqual([]);
   });
 
   it("writes the profiles and the default model, keeping other config.json keys", async () => {
@@ -347,6 +487,31 @@ describe("Junie models mapping", () => {
       logger: createMockLogger(),
     });
     expect(files).toEqual([]);
+  });
+
+  it("does not write a default that names a profile file Rulesync leaves alone", async () => {
+    await writeFileContent(join(testDir, PROFILES_DIR, "p--m.json"), "{");
+    await writeFileContent(
+      join(testDir, ".rulesync", "models.jsonc"),
+      JSON.stringify({
+        providers: { p: { api: "http://x/v1", models: { m: { id: "m" } } } },
+        default: { provider: "p", model: "m" },
+      }),
+    );
+    const logger = createMockLogger();
+    const processor = new ModelsProcessor({ outputRoot: testDir, toolTarget: "junie", logger });
+
+    await processor.writeAiFiles(
+      await processor.convertRulesyncFilesToToolFiles(await processor.loadRulesyncFiles()),
+    );
+
+    expect(await readFileContent(join(testDir, PROFILES_DIR, "p--m.json"))).toBe("{");
+    expect(await fileExists(join(testDir, CONFIG_PATH))).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `not writing the default model: Rulesync leaves ${join(PROFILES_DIR, "p--m.json")} alone (see the warning about that file), so \`custom:p--m\` would name a profile Rulesync did not write. If ${CONFIG_PATH} still sets \`model\` to \`custom:p--m\` from an earlier generate`,
+      ),
+    );
   });
 
   it("does not import a profile whose baseUrl lacks its API type's endpoint path", async () => {
@@ -509,7 +674,7 @@ describe("Junie models mapping", () => {
     });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringMatching(
-        /p\.json holds a profile of the model "someone-elses-model".*the file keeps "extraHeaders"\./,
+        /p\.json holds a profile of the model "someone-elses-model".*; the file keeps "extraHeaders", which Rulesync has no slot for\. If it is/,
       ),
     );
   });
@@ -536,18 +701,44 @@ describe("Junie models mapping", () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it("keeps a hand-written baseUrl with a trailing slash, and its credentials, through a round trip", async () => {
+    const original = {
+      id: "qwen3-coder:latest",
+      baseUrl: "http://localhost:11434/v1/chat/completions/",
+      apiType: "OpenAICompletion",
+      auth: { command: "token" },
+    };
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "local-ollama.json"),
+      JSON.stringify(original),
+    );
+    const imported = (await JunieModels.fromFile({ outputRoot: testDir })).toRulesyncModels();
+    const logger = createMockLogger();
+
+    const files = await JunieModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, imported.getJson()),
+      logger,
+    });
+
+    expect(JSON.parse(files[0]!.getFileContent())).toEqual(original);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("imports a model found under both profile names from the provider-named one only", async () => {
-    const profile = (id: string, host: string, providerName: string) =>
+    const profile = (id: string, host: string, providerName: string, extra = {}) =>
       JSON.stringify({
         id,
         baseUrl: `http://${host}/v1/chat/completions`,
         apiType: "OpenAICompletion",
         providerName,
+        ...extra,
       });
-    // `p--p.json` sorts first; it must not supply the provider's fields either.
+    // `p--p.json` sorts first; it must not supply the provider's fields either,
+    // nor warn about fields import would drop from it.
     await writeFileContent(
       join(testDir, PROFILES_DIR, "p--p.json"),
-      profile("old", "stale", "Stale name"),
+      profile("old", "stale", "Stale name", { apiKey: "literal-key", temperature: 0.5 }),
     );
     await writeFileContent(join(testDir, PROFILES_DIR, "p.json"), profile("new", "x", "Current"));
     await writeFileContent(
