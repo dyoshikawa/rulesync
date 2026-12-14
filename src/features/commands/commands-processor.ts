@@ -1388,7 +1388,7 @@ export class CommandsProcessor extends FeatureProcessor {
     );
 
     const rulesyncCommands = toolCommands.map((toolCommand) => {
-      return toolCommand.toRulesyncCommand();
+      return toolCommand.toRulesyncCommand({ logger: this.logger });
     });
 
     return rulesyncCommands;

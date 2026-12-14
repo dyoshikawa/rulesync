@@ -1,7 +1,11 @@
+import { join } from "node:path";
+
 import { z } from "zod/mini";
 
 import { AIDERDESK_COMMANDS_DIR_PATH } from "../../constants/aiderdesk-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import type { Logger } from "../../utils/logger.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 import type {
@@ -67,6 +71,22 @@ export function translateRulesyncBodyToAiderdesk(body: string): string {
   }).replace(/\$ARGUMENTS\b/g, "{{ARGUMENTS}}");
 }
 
+/**
+ * The lines AiderDesk runs as shell commands that import cannot carry as one:
+ * a line that starts with `!` (not a Markdown image) and holds a backtick.
+ * AiderDesk hands the rest of the line to the shell, where the backtick is a
+ * command substitution, but the universal `` !`cmd` `` form cannot hold one,
+ * so the line is imported as text and the next generate escapes it as `\!`
+ * (or, for a line that is exactly `` !`cmd` ``, rewrites it as `!cmd`).
+ * @see https://github.com/magiksoft/aider-desk/blob/v0.96.0/src/main/custom-commands/custom-command-manager.ts
+ */
+function findAiderdeskShellLinesWithBacktick(body: string): string[] {
+  return body
+    .split("\n")
+    .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line))
+    .filter((line) => line.startsWith("!") && !line.startsWith("![") && line.includes("`"));
+}
+
 /** Inverse of {@link translateRulesyncBodyToAiderdesk}, used on import. */
 export function translateAiderdeskBodyToRulesync(body: string): string {
   return mapLines(body.replace(/\{\{ARGUMENTS\}\}/g, "$ARGUMENTS"), (line) => {
@@ -107,7 +127,12 @@ export class AiderdeskCommand extends FrontmatterMarkdownToolCommand<AiderdeskCo
     });
   }
 
-  override toRulesyncCommand(): RulesyncCommand {
+  override toRulesyncCommand({ logger }: { logger?: Logger } = {}): RulesyncCommand {
+    for (const line of findAiderdeskShellLinesWithBacktick(this.body)) {
+      logger?.warn(
+        `AiderDesk command ${join(this.getRelativeDirPath(), this.getRelativeFilePath())}: AiderDesk runs the line ${quoteValueForWarning(line)} as a shell command, but Rulesync's \`!\`cmd\`\` syntax cannot hold its backtick, so it is imported as text and the next generate escapes or rewrites it: AiderDesk will no longer run it as written. Use $(...) instead of backticks to keep it a shell command.`,
+      );
+    }
     return new RulesyncCommand({
       outputRoot: this.getRulesyncOutputRoot(),
       frontmatter: this.toRulesyncFrontmatter(),

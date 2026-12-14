@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import {
@@ -10,6 +11,7 @@ import {
   translateAiderdeskBodyToRulesync,
   translateRulesyncBodyToAiderdesk,
 } from "./aiderdesk-command.js";
+import { CommandsProcessor } from "./commands-processor.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
 describe("AiderdeskCommand", () => {
@@ -124,6 +126,46 @@ describe("AiderdeskCommand", () => {
     expect(translateAiderdeskBodyToRulesync("![x](y.png)\n!echo `a`")).toBe(
       "![x](y.png)\n!echo `a`",
     );
+  });
+
+  it("should warn on import about a shell line whose backtick generate cannot keep", async () => {
+    await writeFileContent(
+      join(testDir, ".aider-desk", "commands", "stamp.md"),
+      [
+        "---",
+        "description: Stamp the prompt",
+        "---",
+        "!echo `date`",
+        "!echo $(date)",
+        "![x](y.png)",
+        "\\!`git diff` is the summary",
+        "!git status",
+        "Inline !`date` stays.",
+      ].join("\r\n"),
+    );
+    const logger = createMockLogger();
+    const processor = new CommandsProcessor({
+      outputRoot: testDir,
+      toolTarget: "aiderdesk",
+      logger,
+    });
+
+    const [rulesyncCommand] = await processor.convertToolFilesToRulesyncFiles(
+      await processor.loadToolFiles(),
+    );
+
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(
+        `AiderDesk command ${join(".aider-desk", "commands", "stamp.md")}: AiderDesk runs the line "!echo \`date\`" as a shell command`,
+      ),
+    );
+    // What the warning is about: the line comes back escaped, so AiderDesk
+    // keeps it as text, while the `$(...)` form stays a shell command.
+    const regenerated = AiderdeskCommand.fromRulesyncCommand({
+      outputRoot: testDir,
+      rulesyncCommand: rulesyncCommand as RulesyncCommand,
+    }).getBody();
+    expect(regenerated.split("\r\n").slice(0, 2)).toEqual(["\\!echo `date`", "!echo $(date)"]);
   });
 
   it("should keep CRLF line endings", () => {
