@@ -10,8 +10,30 @@ import { CopilotSkill } from "../skills/copilot-skill.js";
 import { CopilotcliSkill } from "../skills/copilotcli-skill.js";
 import {
   copilotCommandSkillName,
+  globalCommandSkillDirWriteBlockReason,
   isCopilotCommandSkillDir,
 } from "./copilot-command-skill-ownership.js";
+
+// Lets a test make `readdir` of one directory fail with an error code that a
+// real filesystem cannot be made to raise on demand (`ELOOP`, `EIO`); every
+// other call goes to the real implementation.
+const readdirFailure = vi.hoisted(() => ({
+  path: undefined as string | undefined,
+  code: "",
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const readdir = (async (...args: Parameters<typeof actual.readdir>) => {
+    if (readdirFailure.path !== undefined && args[0] === readdirFailure.path) {
+      throw Object.assign(
+        new Error(`${readdirFailure.code}: injected failure, readdir '${readdirFailure.path}'`),
+        { code: readdirFailure.code },
+      );
+    }
+    return await actual.readdir(...args);
+  }) as typeof actual.readdir;
+  return { ...actual, readdir };
+});
 
 describe("copilot-command-skill-ownership", () => {
   let testDir: string;
@@ -27,6 +49,7 @@ describe("copilot-command-skill-ownership", () => {
   });
 
   afterEach(async () => {
+    readdirFailure.path = undefined;
     await cleanup();
     vi.restoreAllMocks();
   });
@@ -380,7 +403,7 @@ describe("copilot-command-skill-ownership", () => {
       expect(message).toContain(failedPath);
       expect(
         message.endsWith(
-          "), so rulesync cannot tell whether a copilot command generated it and treats it like " +
+          "), so rulesync cannot tell whether a copilot command generated it and handles it like " +
             "any other personal skill, which a skills --delete run treats as an orphan; fix its " +
             "permissions",
         ),
@@ -425,6 +448,36 @@ describe("copilot-command-skill-ownership", () => {
           logger,
           failedPath: join(".copilot", "skills", "review", "SKILL.md"),
         });
+      },
+    );
+
+    it.each(["ELOOP", "EIO"])(
+      "reports a readdir %s failure with its code and without the permissions hint",
+      async (code) => {
+        await writeCommand("review.md", ["copilot"]);
+        await writeFileContent(join(skillDir(), "SKILL.md"), commandShapedSkill);
+        readdirFailure.path = skillDir();
+        readdirFailure.code = code;
+        const logger = createMockLogger();
+
+        await expect(isDirOwnedBy({ skillClass: CopilotSkill, logger })).resolves.toBe(true);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        const message = String(logger.warn.mock.calls[0]?.[0]);
+        expect(message).toContain(
+          `${join(".copilot", "skills", "review")} in the home directory could not be read (`,
+        );
+        expect(message).toContain(`${code}: injected failure`);
+        expect(message).toContain("which a skills --delete run treats as an orphan");
+        expect(message).not.toContain("fix its permissions");
+
+        const reason = await globalCommandSkillDirWriteBlockReason({
+          outputRoot: testDir,
+          dirName: "review",
+        });
+        expect(reason).toBe(
+          `${join(".copilot", "skills", "review")} in the home directory could not be read, so ` +
+            "rulesync does not overwrite it; rename the command",
+        );
       },
     );
 

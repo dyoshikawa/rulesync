@@ -13,7 +13,12 @@ import {
 import { caseFoldIdentity } from "../../types/feature-processor.js";
 import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
-import { findFilesByGlobs, isFileNotFoundError, toPosixPath } from "../../utils/file.js";
+import {
+  findFilesByGlobs,
+  isFileNotFoundError,
+  isPermissionError,
+  toPosixPath,
+} from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { rulesyncSkillTakesPrecedence } from "./antigravity-command-skill-name.js";
@@ -86,13 +91,6 @@ function isRulesyncCommandSkillContent({
     typeof frontmatter["disable-model-invocation"] === "boolean" &&
     Object.keys(frontmatter).every((key) => COPILOT_COMMAND_SKILL_FRONTMATTER_KEYS.has(key))
   );
-}
-
-/** Whether `error` is the `EACCES` / `EPERM` a permission problem raises. */
-function isPermissionError(error: unknown): boolean {
-  const code =
-    typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-  return code === "EACCES" || code === "EPERM";
 }
 
 /** `lstat` that reads a missing path as `null` and rethrows anything else. */
@@ -181,7 +179,7 @@ async function inspectGlobalCommandSkillDir({
       kind: "unreadable",
       reason:
         `${displayPath} in the home directory could not be read, so rulesync does not overwrite ` +
-        "it; fix its permissions, or rename the command",
+        `it; ${isPermissionError(error) ? "fix its permissions, or rename the command" : "rename the command"}`,
       displayPath,
       error,
     };
@@ -331,7 +329,7 @@ export async function isCopilotCommandSkillDir({
       logger,
       `${inspection.displayPath} in the home directory could not be read ` +
         `(${stripControlCharacters(formatError(inspection.error))}), so rulesync cannot tell ` +
-        "whether a copilot command generated it and treats it like any other personal skill, " +
+        "whether a copilot command generated it and handles it like any other personal skill, " +
         "which a skills --delete run treats as an orphan" +
         (isPermissionError(inspection.error) ? "; fix its permissions" : ""),
     );
