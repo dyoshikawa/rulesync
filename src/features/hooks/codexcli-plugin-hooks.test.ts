@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { CodexcliPluginHooks } from "./codexcli-plugin-hooks.js";
@@ -46,6 +47,31 @@ describe("CodexcliPluginHooks", () => {
           PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "./check.sh" }] }],
         },
       });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("names the plugin target and Codex when it explains an mcp_tool context limit clamp", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      await CodexcliPluginHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({
+          hooks: {
+            sessionStart: [
+              { type: "mcp_tool", server: "memory", tool: "big", additionalContextLimit: 10001 },
+            ],
+          },
+        }),
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain('A "mcp_tool" hook on Codex CLI plugin "SessionStart"');
+      expect(message).toContain('range Codex accepts on "mcp_tool" hooks, so Codex warns');
     } finally {
       await cleanup();
     }

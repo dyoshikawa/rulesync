@@ -301,6 +301,36 @@ const APPLY_PATCH_TOOL = "apply_patch";
 /** DeepCode's notebook tool, matched against its `notebook_path` argument. */
 const NOTEBOOK_EDIT_TOOL = "notebook_edit";
 
+/** The file tools whose restrictions are carried to DeepCode's other file tools. */
+const FILE_EDIT_SOURCE_TOOLS = ["write", "edit"] as const;
+
+/** The canonical category `notebook_edit` is imported into. */
+const NOTEBOOK_EDIT_CATEGORY = "notebookedit";
+
+/**
+ * The imported `notebookedit` patterns whose action is exactly the one
+ * generate carries to `notebook_edit` from the imported `write` / `edit`
+ * rules (see {@link coverFileEditTools}): what a DeepCode file rulesync
+ * generated holds for them, but also what a hand-written file that restricts
+ * notebooks like other edits holds. Import cannot tell the two apart, so the
+ * rules stay in the shared category, the side that restricts the other
+ * targets, and the caller warns about them instead.
+ */
+function notebookPatternsGenerateCarries(shared: Record<string, Rules>): string[] {
+  const notebookRules = shared[NOTEBOOK_EDIT_CATEGORY];
+  if (notebookRules === undefined) return [];
+  const carried: Rules = {};
+  for (const tool of FILE_EDIT_SOURCE_TOOLS) {
+    const rules = Object.fromEntries(
+      Object.entries(shared[tool] ?? {}).filter(([, action]) => action !== "allow"),
+    );
+    mergeStricter({ target: carried, rules });
+  }
+  return Object.entries(notebookRules)
+    .filter(([pattern, action]) => Object.hasOwn(carried, pattern) && carried[pattern] === action)
+    .map(([pattern]) => pattern);
+}
+
 /**
  * Carry `write` / `edit` restrictions over to DeepCode's other file tools,
  * which DeepCode lists with them (`write`, `edit`, `apply_patch`,
@@ -309,11 +339,19 @@ const NOTEBOOK_EDIT_TOOL = "notebook_edit";
  * - `notebook_edit` is matched by path like `write` / `edit`, so every
  *   `ask` / `deny` of theirs is merged into it (the stricter action on a
  *   shared pattern).
- * - `apply_patch` is matched against the whole call rather than a path in
- *   DeepCode 2.4.0, so only a catch-all reaches it. Path-specific `write` /
- *   `edit` restrictions are not carried over, which is warned about.
+ * - `apply_patch` is matched against the whole call (`patch=<payload>`)
+ *   rather than a path in DeepCode 2.4.0, the latest release, so only a
+ *   catch-all reaches it. Path-specific `write` / `edit` restrictions are not
+ *   carried over, which is warned about. DeepCode's main branch matches the
+ *   files a patch names since HKUDS/DeepCode@c91689221a, which no release
+ *   ships yet.
+ * - Only restrictions are carried, never an `allow`, so the carried tools
+ *   are never looser than without the carry. A rule of their own that a
+ *   carried restriction makes stricter, and an `allow` that `write` / `edit`
+ *   carve out of a carried catch-all, are both warned about.
  *
  * @see https://github.com/HKUDS/DeepCode/blob/main/docs/guide/security.md
+ * @see https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/permissions.py
  */
 function coverFileEditTools({
   byTool,
@@ -322,32 +360,118 @@ function coverFileEditTools({
   byTool: Map<string, Rules>;
   logger?: Logger;
 }): void {
-  const restrictions = ["write", "edit"].flatMap((tool) =>
-    Object.entries(byTool.get(tool) ?? {}).filter(([, action]) => action !== "allow"),
-  );
+  const restrictions = fileEditRestrictions(byTool);
   if (restrictions.length === 0) return;
 
-  const notebookRules = byTool.get(NOTEBOOK_EDIT_TOOL) ?? {};
-  for (const [pattern, action] of restrictions) {
-    mergeStricter({ target: notebookRules, rules: { [pattern]: action } });
-  }
-  byTool.set(NOTEBOOK_EDIT_TOOL, notebookRules);
+  warnOnAllowExclusionsNotCarried({ byTool, restrictions, logger });
+  const overridden: string[] = [];
+  carryRestrictions({ byTool, toolKey: NOTEBOOK_EDIT_TOOL, restrictions, overridden });
 
   const catchAllRestrictions = restrictions.filter(([pattern]) => pattern === CATCH_ALL_PATTERN);
   if (catchAllRestrictions.length > 0) {
-    const patchRules = byTool.get(APPLY_PATCH_TOOL) ?? {};
-    for (const [pattern, action] of catchAllRestrictions) {
-      mergeStricter({ target: patchRules, rules: { [pattern]: action } });
-    }
-    byTool.set(APPLY_PATCH_TOOL, patchRules);
+    carryRestrictions({
+      byTool,
+      toolKey: APPLY_PATCH_TOOL,
+      restrictions: catchAllRestrictions,
+      overridden,
+    });
   }
-  const pathRestrictions = restrictions.filter(([pattern]) => pattern !== CATCH_ALL_PATTERN);
-  if (pathRestrictions.length > 0) {
+  if (overridden.length > 0) {
     warnWithFallback(
       logger,
-      `${TOOL_LABEL}'s ${APPLY_PATCH_TOOL} tool is not matched by path, so the write/edit rule(s) for ${pathRestrictions.map(([pattern]) => quoteValueForWarning(pattern)).join(", ")} do not restrict it; add a "${DEEPCODE_OVERRIDE_KEY}.permission.${APPLY_PATCH_TOOL}" rule to restrict patches as well.`,
+      `${TOOL_LABEL}'s other file tools also get every write/edit ask or deny rule, and the stricter action wins on a shared pattern, so the looser rule(s) ${overridden.join(", ")} were written with the write/edit action instead. A narrower allow pattern can still carve an exception out of a carried catch-all.`,
     );
   }
+  const pathPatterns = [
+    ...new Set(
+      restrictions.map(([pattern]) => pattern).filter((pattern) => pattern !== CATCH_ALL_PATTERN),
+    ),
+  ];
+  if (pathPatterns.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL} 2.4.0 matches ${APPLY_PATCH_TOOL} rules against the whole call rather than the files the patch names, so only a catch-all write/edit rule is carried over to ${APPLY_PATCH_TOOL}, and the write/edit rule(s) for ${pathPatterns.map((pattern) => quoteValueForWarning(pattern)).join(", ")} do not restrict patches; add a "${DEEPCODE_OVERRIDE_KEY}.permission.${APPLY_PATCH_TOOL}" rule to restrict them as well.`,
+    );
+  }
+}
+
+/** Every `ask` / `deny` rule of `write` and `edit`, the ones carried to the other file tools. */
+function fileEditRestrictions(byTool: Map<string, Rules>): Array<[string, PermissionAction]> {
+  return FILE_EDIT_SOURCE_TOOLS.flatMap((tool) =>
+    Object.entries(byTool.get(tool) ?? {}).filter(([, action]) => action !== "allow"),
+  );
+}
+
+/**
+ * Merge `restrictions` into tool key `toolKey` (the stricter action on a
+ * shared pattern), recording in `overridden` each rule the key already had
+ * that a carried restriction made stricter, so it is not changed silently.
+ */
+function carryRestrictions({
+  byTool,
+  toolKey,
+  restrictions,
+  overridden,
+}: {
+  byTool: Map<string, Rules>;
+  toolKey: string;
+  restrictions: Array<[string, PermissionAction]>;
+  overridden: string[];
+}): void {
+  const target = byTool.get(toolKey) ?? {};
+  const own: Rules = { ...target };
+  for (const [pattern, action] of restrictions) {
+    mergeStricter({ target, rules: { [pattern]: action } });
+  }
+  for (const [pattern, action] of Object.entries(own)) {
+    if (target[pattern] !== action) {
+      overridden.push(`${describeRule(toolKey, pattern)} (${action})`);
+    }
+  }
+  byTool.set(toolKey, target);
+}
+
+/**
+ * Warn about the `allow` rules `write` / `edit` carve out of their own
+ * catch-all `ask` / `deny`: the catch-all is carried to `notebook_edit` (and
+ * `apply_patch`), but an `allow` never is, since that would loosen those
+ * tools, so notebook edits the exception names still follow the catch-all.
+ * Called before the carry. Not reported: an exception the `notebookedit`
+ * category already states, and one whose pattern also has a carried `ask` /
+ * `deny` (from the other of `write` / `edit`), which `notebook_edit` gets on
+ * that pattern whatever its own rule says, so a `notebookedit` allow would not
+ * exempt it.
+ */
+function warnOnAllowExclusionsNotCarried({
+  byTool,
+  restrictions,
+  logger,
+}: {
+  byTool: Map<string, Rules>;
+  restrictions: Array<[string, PermissionAction]>;
+  logger?: Logger;
+}): void {
+  const notebookRules = byTool.get(NOTEBOOK_EDIT_TOOL) ?? {};
+  const restricted = new Set(restrictions.map(([pattern]) => pattern));
+  const dropped = FILE_EDIT_SOURCE_TOOLS.flatMap((tool) => {
+    const rules = byTool.get(tool) ?? {};
+    const catchAll = Object.hasOwn(rules, CATCH_ALL_PATTERN) ? rules[CATCH_ALL_PATTERN] : undefined;
+    if (catchAll === undefined || catchAll === "allow") return [];
+    return Object.entries(rules)
+      .filter(
+        ([pattern, action]) =>
+          action === "allow" &&
+          pattern !== CATCH_ALL_PATTERN &&
+          !restricted.has(pattern) &&
+          !(Object.hasOwn(notebookRules, pattern) && notebookRules[pattern] === "allow"),
+      )
+      .map(([pattern]) => describeRule(tool, pattern));
+  });
+  if (dropped.length === 0) return;
+  warnWithFallback(
+    logger,
+    `${TOOL_LABEL}'s ${NOTEBOOK_EDIT_TOOL} tool gets the write/edit catch-all ask or deny, but not the allow rule(s) ${dropped.join(", ")} carved out of it, since carrying an allow would loosen ${NOTEBOOK_EDIT_TOOL}, so notebook edits there still follow the catch-all. Add a "notebookedit" allow rule with the same pattern to exempt them too.`,
+  );
 }
 
 /** Group the canonical categories by the DeepCode tool key they map to. */
@@ -523,7 +647,9 @@ function writesAfterOnRegenerate({
  * block; any other tool name (`apply_patch`, `multi_edit`, MCP tools,
  * wildcards) lands in the tool-scoped `deepcode.permission` block, so it is
  * written back for DeepCode only. Actions DeepCode does not know are skipped
- * with a warning.
+ * with a warning. `notebook_edit` rules that only repeat the `write` / `edit`
+ * restrictions generate carries to it stay in the shared `notebookedit`
+ * category too, with a warning (see {@link notebookPatternsGenerateCarries}).
  */
 export function convertFromDeepcodePermissions({
   permissions,
@@ -584,6 +710,13 @@ export function convertFromDeepcodePermissions({
     } else {
       toolScoped[toolKey] = rules;
     }
+  }
+  const carried = notebookPatternsGenerateCarries(shared);
+  if (carried.length > 0) {
+    warnWithFallback(
+      logger,
+      `${TOOL_LABEL} ${NOTEBOOK_EDIT_TOOL} rule(s) for ${carried.map((pattern) => quoteValueForWarning(pattern)).join(", ")} match the write/edit ask/deny rules that generate also writes for ${NOTEBOOK_EDIT_TOOL}, and were imported into the shared "${NOTEBOOK_EDIT_CATEGORY}" category, which other targets read too. If they came from a rulesync generate rather than being written for notebooks on purpose, remove them from "${NOTEBOOK_EDIT_CATEGORY}": generate keeps writing them for DeepCode from the write/edit rules.`,
+    );
   }
   if (widened.length > 0) {
     warnWithFallback(

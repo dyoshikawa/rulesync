@@ -412,6 +412,7 @@ export class VibePermissions extends ToolPermissions {
         vibeToolNames,
         category,
         rules,
+        tools,
         global,
         logger,
       });
@@ -966,6 +967,11 @@ function applyVibeSensitivePatterns({
  *   whole origin, or more than one, is skipped (writing its origin would widen it);
  *   a deny scoped to a port or path is widened to its whole host, the safe
  *   direction, and both are reported.
+ * - A deny either tool cannot express is skipped, and what it named then falls
+ *   to the tool's base permission. So a base permission that would auto-approve
+ *   it (`always`, from a `*` allow, from the table already on disk when the
+ *   category states no `*` rule, or from `web_search`'s own default) is
+ *   written as `ask` instead, with a warning.
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/core/tools/builtins/web_fetch.py
  * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.3/vibe/core/tools/builtins/web_search.py
  */
@@ -973,21 +979,25 @@ function translateVibeWebToolRules({
   vibeToolNames,
   category,
   rules,
+  tools,
   global,
   logger,
 }: {
   vibeToolNames: readonly string[];
   category: string;
   rules: Record<string, PermissionAction>;
+  tools: Record<string, VibeToolConfig>;
   global: boolean;
   logger?: Logger;
 }): Record<string, PermissionAction> {
   const [primaryToolName] = vibeToolNames;
   if (primaryToolName === VIBE_WEB_SEARCH_TOOL) {
-    return translateWebSearchRules({ category, rules, logger });
+    const diskPermission = readVibeToolConfig({ tools, vibeToolName: primaryToolName }).permission;
+    return translateWebSearchRules({ category, rules, diskPermission, logger });
   }
   if (primaryToolName === VIBE_WEB_FETCH_TOOL) {
-    return translateWebFetchRules({ category, rules, global, logger });
+    const diskPermission = readVibeToolConfig({ tools, vibeToolName: primaryToolName }).permission;
+    return translateWebFetchRules({ category, rules, diskPermission, global, logger });
   }
   return rules;
 }
@@ -995,39 +1005,149 @@ function translateVibeWebToolRules({
 function translateWebSearchRules({
   category,
   rules,
+  diskPermission,
   logger,
 }: {
   category: string;
   rules: Record<string, PermissionAction>;
+  diskPermission: unknown;
   logger?: Logger;
 }): Record<string, PermissionAction> {
   const translated: Record<string, PermissionAction> = Object.create(null);
   const skipped: string[] = [];
+  let skipsDeny = false;
   for (const [pattern, action] of Object.entries(rules)) {
     if (pattern === CATCH_ALL_PATTERN) {
       translated[pattern] = action;
     } else {
       skipped.push(pattern);
+      skipsDeny ||= action === "deny";
     }
+  }
+  // `WebSearchConfig.permission` defaults to `always`, so with no `*` rule and
+  // nothing on disk every query, the denied ones included, runs unasked.
+  const baseFromRules = translated[CATCH_ALL_PATTERN] !== undefined;
+  const autoApproves = skipsDeny
+    ? describeAutoApprovingBase({
+        catchAll: translated[CATCH_ALL_PATTERN],
+        diskPermission,
+        toolDefault: "allow",
+        vibeToolName: VIBE_WEB_SEARCH_TOOL,
+      })
+    : undefined;
+  if (autoApproves !== undefined) {
+    translated[CATCH_ALL_PATTERN] = "ask";
   }
   if (skipped.length > 0) {
     logger?.warn(
       `Vibe's web_search tool has a base permission only, so it cannot restrict single ` +
         `queries; skipping ${skipped.length} '${category}' pattern rule(s): ` +
-        `${displayVibeEntries(skipped)}. Use a '*' rule to set [tools.web_search] permission.`,
+        `${displayVibeEntries(skipped)}. Use a '*' rule to set [tools.web_search] permission.` +
+        (autoApproves === undefined
+          ? ""
+          : ` A deny among them would otherwise leave every query auto-approved by ` +
+            `${autoApproves}, so [tools.web_search] is written as permission = "ask".` +
+            (baseFromRules ? "" : keptAskNote(VIBE_WEB_SEARCH_TOOL))),
     );
   }
   return translated;
 }
 
+/**
+ * What would auto-approve the inputs a skipped deny named: the category's `*`
+ * allow, or, when the category states no `*` rule, the `permission =
+ * "always"` already on disk or the tool's own default. `undefined` when the
+ * base permission already asks or denies.
+ */
+function describeAutoApprovingBase({
+  catchAll,
+  diskPermission,
+  toolDefault,
+  vibeToolName,
+}: {
+  catchAll: PermissionAction | undefined;
+  diskPermission: unknown;
+  toolDefault: PermissionAction;
+  vibeToolName: string;
+}): string | undefined {
+  if (catchAll !== undefined) {
+    return catchAll === "allow" ? "the '*' allow" : undefined;
+  }
+  if (diskPermission !== undefined) {
+    return fromVibePermission(diskPermission) === "allow"
+      ? `the permission = ${JSON.stringify(diskPermission)} already in [tools.${vibeToolName}]`
+      : undefined;
+  }
+  return toolDefault === "allow" ? `Vibe's default for ${vibeToolName} ("always")` : undefined;
+}
+
+/**
+ * The note for a `permission = "ask"` written over a base that came from the
+ * file or the tool's default rather than from a `*` rule: the next generate
+ * reads that `ask` back as the base, so removing the skipped deny later does
+ * not restore the auto-approval.
+ */
+function keptAskNote(vibeToolName: string): string {
+  return (
+    ` Removing the deny later does not undo this, because that "ask" is then what ` +
+    `[tools.${vibeToolName}] holds: set it back by hand to auto-approve again.`
+  );
+}
+
+/**
+ * The skipped `web_fetch` deny hosts stay reachable under the base permission,
+ * so a base that auto-approves (a catch-all allow, or with no catch-all rule
+ * the `permission = "always"` already on disk) would approve exactly what the
+ * author denied: write `ask` instead, and warn. (`WebFetchConfig.permission`
+ * defaults to `ask`, so a table without one needs nothing.)
+ */
+function askOverSkippedWebFetchDenies({
+  category,
+  translated,
+  skippedDenies,
+  diskPermission,
+  logger,
+}: {
+  category: string;
+  translated: Record<string, PermissionAction>;
+  skippedDenies: string[];
+  diskPermission: unknown;
+  logger?: Logger;
+}): void {
+  const baseFromRules = translated[CATCH_ALL_PATTERN] !== undefined;
+  const autoApproves = describeAutoApprovingBase({
+    catchAll: translated[CATCH_ALL_PATTERN],
+    diskPermission,
+    toolDefault: "ask",
+    vibeToolName: VIBE_WEB_FETCH_TOOL,
+  });
+  if (autoApproves !== undefined) {
+    translated[CATCH_ALL_PATTERN] = "ask";
+  }
+  logger?.warn(
+    `Vibe's web_fetch denied_domains accepts an exact host, '*.sub' or '**.apex-and-sub' ` +
+      `only; skipping ${skippedDenies.length} '${category}' deny rule(s) that cannot be ` +
+      `written that way: ${displayVibeEntries(skippedDenies)}. Those hosts stay reachable ` +
+      `under the base permission` +
+      (autoApproves === undefined
+        ? ""
+        : `, so instead of leaving them auto-approved by ${autoApproves}, ` +
+          `[tools.web_fetch] is written as permission = "ask"`) +
+      `; restrict them in [tools.web_fetch] by hand.` +
+      (autoApproves === undefined || baseFromRules ? "" : keptAskNote(VIBE_WEB_FETCH_TOOL)),
+  );
+}
+
 function translateWebFetchRules({
   category,
   rules,
+  diskPermission,
   global,
   logger,
 }: {
   category: string;
   rules: Record<string, PermissionAction>;
+  diskPermission: unknown;
   global: boolean;
   logger?: Logger;
 }): Record<string, PermissionAction> {
@@ -1070,20 +1190,7 @@ function translateWebFetchRules({
     );
   }
   if (skippedDenies.length > 0) {
-    // The skipped hosts stay reachable under the base permission, so a catch-all
-    // allow would auto-approve exactly what the author denied: prompt instead.
-    const downgraded = translated[CATCH_ALL_PATTERN] === "allow";
-    if (downgraded) {
-      translated[CATCH_ALL_PATTERN] = "ask";
-    }
-    logger?.warn(
-      `Vibe's web_fetch denied_domains accepts an exact host, '*.sub' or '**.apex-and-sub' ` +
-        `only; skipping ${skippedDenies.length} '${category}' deny rule(s) that cannot be ` +
-        `written that way: ${displayVibeEntries(skippedDenies)}. Those hosts stay reachable ` +
-        `under the base permission` +
-        (downgraded ? `, so the '*' allow is written as permission = "ask"` : "") +
-        `; restrict them in [tools.web_fetch] by hand.`,
-    );
+    askOverSkippedWebFetchDenies({ category, translated, skippedDenies, diskPermission, logger });
   }
   if (widenedDenies.length > 0) {
     logger?.warn(

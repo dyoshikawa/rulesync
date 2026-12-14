@@ -75,6 +75,7 @@ export class CodexcliPluginHooks extends CodexcliHooks {
       toolOverrideHooks: rulesyncHooks.getJson().codexcli?.hooks,
       converterConfig: CODEXCLI_CONVERTER_CONFIG,
       toolLabel: "Codex CLI plugin",
+      toolName: "Codex",
       preserveUnowned: false,
       logger,
     });

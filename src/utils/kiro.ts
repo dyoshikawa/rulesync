@@ -180,6 +180,17 @@ export function getKiroCliHomeWarning(): string | undefined {
  * `configFilePaths` names the configuration files (`rulesync.jsonc` and
  * `rulesync.local.jsonc`) when `kiro-cli` is not in the run's own targets but
  * only in theirs, so the error says where it came from.
+ *
+ * Symbolic links are followed only through `isSameOrAncestorIncludingLinks`,
+ * which compares the two paths as spelled and then with links resolved
+ * (`realpathOfNearestExisting`, dangling links followed), and falls back to
+ * the spelled comparison alone when a side's links cannot be resolved. That
+ * fallback does not open a hole here: a `KIRO_HOME` whose links cannot be
+ * resolved never reaches this check, because {@link getKiroCliHome} already
+ * declines it (and {@link getKiroCliHomeWarning} says so), and the errors that
+ * stop link resolution on an input root (a link loop, a missing search
+ * permission) stop the run from reading its sources as well. The
+ * `CLAUDE_CONFIG_DIR` guard in `claudecode-config-dir.ts` works the same way.
  */
 export function assertKiroHomeOutsideInputRoots({
   inputRoots,
