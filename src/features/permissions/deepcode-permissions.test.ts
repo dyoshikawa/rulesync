@@ -325,7 +325,7 @@ describe("convertToDeepcodePermissions (wildcard tool keys and apply_patch)", ()
   });
 
   it("should not suggest a notebookedit allow for an exclusion another carried rule restricts", () => {
-    for (const notebookedit of [{ "src/**": "allow" }, undefined]) {
+    for (const notebookedit of [{ "src/**": "allow" as const }, undefined]) {
       const warn = vi.fn();
       const permissions = convertToDeepcodePermissions({
         permission: {
