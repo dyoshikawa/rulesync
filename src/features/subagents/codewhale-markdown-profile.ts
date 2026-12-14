@@ -1,5 +1,9 @@
 import { basename } from "node:path";
 
+import { CORE_SCHEMA } from "js-yaml";
+
+import { loadYaml } from "../../utils/yaml.js";
+
 /**
  * Helpers for the Markdown agent profiles (`.codewhale/agents/<id>.md`) that
  * Codewhale v0.10.5+ reads next to TOML profiles.
@@ -145,35 +149,57 @@ function readBlockSequence({
   return { value: items.join(", "), next };
 }
 
-/** A YAML scalar that does not load as a string (a number, boolean or null). */
-const NON_STRING_SCALAR =
-  /^(?:[-+]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|0x[\da-fA-F]+|0o[0-7]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)|true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
+/**
+ * The items of a flow sequence Codewhale cannot load, split at commas and
+ * unquoted: a best-effort value to keep next to the problem reported for it.
+ */
+function roughFlowItems(value: string): string {
+  const inner = value.slice(1).trimEnd();
+  return (inner.endsWith("]") ? inner.slice(0, -1) : inner)
+    .split(",")
+    .map((item) => unquote(item.trim()))
+    .filter((item) => item !== "")
+    .join(", ");
+}
 
 /**
  * A flow sequence (`[a, "b"]`) also becomes one comma-separated value.
- * Codewhale loads it as YAML, so a trailing ` # comment` is ignored, while an
- * unclosed sequence or an item that is not a string is an error that makes
- * it refuse the profile; such a problem is reported alongside the value.
+ * Codewhale loads the value as YAML (`parse_frontmatter` hands it to
+ * `yaml_rust2`) and so does this: a quoted item keeps its commas and a
+ * trailing ` # comment` is ignored, while a value that does not load as a
+ * sequence (unclosed, trailing text, an empty item) or an item that is not a
+ * string (a number, a boolean, a nested list or mapping) is an error that
+ * makes Codewhale refuse the profile; such a problem is reported alongside the
+ * value. The core schema is used, so a date-like item stays a string as it
+ * does for Codewhale.
  */
 function readFlowSequence({ key, value }: { key: string; value: string }): {
   value: string;
   problem?: string;
 } {
-  const closed = /^\[(.*)\](?:\s+#.*)?$/.exec(value);
-  const inner = closed?.[1] ?? value.slice(1);
-  const rawItems = inner
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item !== "");
-  const items = rawItems.map(unquote);
-  const joined = items.join(", ");
-  if (closed === null) {
-    return { value: joined, problem: `frontmatter \`${key}\` is not a closed flow sequence` };
+  let loaded: unknown;
+  try {
+    loaded = loadYaml(value, { schema: CORE_SCHEMA });
+  } catch {
+    return {
+      value: roughFlowItems(value),
+      problem: `frontmatter \`${key}\` is not a valid flow sequence`,
+    };
   }
-  if (rawItems.some((item) => NON_STRING_SCALAR.test(item) || /^[[{]/.test(item))) {
-    return { value: joined, problem: `frontmatter \`${key}\` sequence items must be strings` };
+  if (!Array.isArray(loaded)) {
+    return {
+      value: roughFlowItems(value),
+      problem: `frontmatter \`${key}\` is not a valid flow sequence`,
+    };
   }
-  return { value: joined };
+  const items: unknown[] = loaded;
+  if (!items.every((item): item is string => typeof item === "string")) {
+    return {
+      value: roughFlowItems(value),
+      problem: `frontmatter \`${key}\` sequence items must be strings`,
+    };
+  }
+  return { value: items.join(", ") };
 }
 
 /** A scalar; an unquoted one continues on deeper-indented lines. */
@@ -350,6 +376,26 @@ function lenientDescription(lines: readonly string[]): readonly string[] {
   ];
 }
 
+/** The index of the line closing the frontmatter that `lines[0]` opens, or -1. */
+const closingFenceIndex = (lines: readonly string[]): number =>
+  lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+
+const profileLines = (content: string): string[] =>
+  content
+    .replace(/^\uFEFF/, "")
+    .trimStart()
+    .split(/\r?\n/);
+
+/**
+ * Whether a Markdown profile that opens a frontmatter block (see
+ * {@link isMarkdownProfileContent}) also closes it. Codewhale's
+ * `parse_frontmatter` fails on one that does not ("missing frontmatter
+ * closing delimiter").
+ */
+export function hasClosedMarkdownProfileFrontmatter(content: string): boolean {
+  return closingFenceIndex(profileLines(content)) !== -1;
+}
+
 /**
  * Reads a Markdown profile the way Codewhale's `parse_markdown_agent` does:
  * the `lenient_claude_description` pre-pass, then `parse_frontmatter`.
@@ -363,11 +409,8 @@ export function parseCodewhaleMarkdownProfile(
   if (!isMarkdownProfileContent(content)) {
     return undefined;
   }
-  const lines = content
-    .replace(/^\uFEFF/, "")
-    .trimStart()
-    .split(/\r?\n/);
-  const close = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+  const lines = profileLines(content);
+  const close = closingFenceIndex(lines);
   if (close === -1) {
     throw new Error("missing frontmatter closing delimiter");
   }

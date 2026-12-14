@@ -11,13 +11,25 @@ import { isTargetedByTargets, ToolTarget } from "../../types/tool-targets.js";
 import { toPosixPath } from "../../utils/file.js";
 import {
   appendCodexReviewSection,
+  blankOutCodexReviewSection,
+  CODEX_REVIEW_SECTION_END,
   CODEX_REVIEW_SECTION_FILE_NAME,
+  CODEX_REVIEW_SECTION_START,
   describeMalformedCodexReviewSection,
   extractCodexReviewSection,
+  readsBackCodexReviewSection,
   removeCodexReviewSection,
 } from "../shared/codex-review-section.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
-import { removeRuleManagedBlock, spliceRuleManagedBlock } from "./rule-managed-block.js";
+import {
+  describeRuleManagedBlockGuess,
+  describeUnclosedRuleManagedBlock,
+  findRuleManagedBlockEndInCode,
+  removeRuleManagedBlock,
+  RULE_MANAGED_BLOCK_END,
+  RULE_MANAGED_BLOCK_START,
+  spliceRuleManagedBlock,
+} from "./rule-managed-block.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
 export type ToolRuleParams = AiFileParams & {
@@ -267,6 +279,87 @@ export abstract class ToolRule extends ToolFile {
     return !this.global && this.getRelativePathFromCwd() === CODEX_REVIEW_SECTION_FILE_NAME;
   }
 
+  /**
+   * A root rule file is left as it is when what rulesync owns in it could not
+   * be told apart from the rest: under `preserveUnmanagedRuleContent`, its
+   * fence has a start marker and no end marker. The project-root `AGENTS.md`
+   * is also left as it is when the Codex review section the checks feature
+   * keeps there could not be told apart from the rules afterwards: its marker
+   * lines do not form exactly one section, or the rules bring a marker line of
+   * their own (one outside a closed code block), which the next run would read
+   * as the section's boundary.
+   */
+  override describeWriteRefusal({
+    existingContent,
+    generatedContent,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string | undefined {
+    const existingRefusal =
+      existingContent === null
+        ? undefined
+        : this.describeExistingContentRefusal({ existingContent, generatedContent });
+    if (existingRefusal !== undefined) {
+      return existingRefusal;
+    }
+    if (!this.mayHoldCodexReviewSection()) {
+      return undefined;
+    }
+    // Also for a file that does not exist yet: the rules alone must not write
+    // a marker line the next run would read as the section's.
+    const written = this.composeWrittenContent({ existingContent, generatedContent });
+    const expected =
+      existingContent === null ? undefined : extractCodexReviewSection(existingContent);
+    if (readsBackCodexReviewSection({ written, expected })) {
+      return undefined;
+    }
+    return (
+      `a root rule holds a line that reads as one of the markers of the Codex review section ` +
+      `the checks feature keeps there (${CODEX_REVIEW_SECTION_START} / ${CODEX_REVIEW_SECTION_END}). ` +
+      `Remove or reword that line, or quote it inside a closed code block.`
+    );
+  }
+
+  /**
+   * The refusals that depend on what the file holds now: Codex review section
+   * markers that do not form exactly one section, and a fence whose end marker
+   * is gone (see {@link describeWriteRefusal}).
+   */
+  private describeExistingContentRefusal({
+    existingContent,
+    generatedContent,
+  }: {
+    existingContent: string;
+    generatedContent: string;
+  }): string | undefined {
+    const malformed = this.mayHoldCodexReviewSection()
+      ? describeMalformedCodexReviewSection(existingContent)
+      : undefined;
+    if (malformed !== undefined) {
+      return (
+        `${malformed}. Fix the Codex review section markers by hand so rulesync can tell the ` +
+        `checks section apart from the rules.`
+      );
+    }
+    if (!this.preservesUnmanagedContent) {
+      return undefined;
+    }
+    return describeUnclosedRuleManagedBlock({
+      existingContent: this.existingRuleContent(existingContent),
+      generatedContent,
+    });
+  }
+
+  /**
+   * The project-root `AGENTS.md` also holds the checks feature's Codex review
+   * section, which that feature may still write when the rules are refused, so
+   * the warning names the rules' part of the file only.
+   */
+  override describeRefusedWriteSubject(shownPath: string): string {
+    return this.mayHoldCodexReviewSection() ? `the rule content of ${shownPath}` : shownPath;
+  }
+
   override composeWrittenContent({
     existingContent,
     generatedContent,
@@ -278,8 +371,8 @@ export abstract class ToolRule extends ToolFile {
       return this.composeRuleContent({ existingContent, generatedContent });
     }
     // Marker lines that do not form exactly one section: which text belongs
-    // to the checks feature cannot be told, so the file is left as it is (the
-    // rules processor reports it) rather than rewritten over that text.
+    // to the checks feature cannot be told, so the file is left as it is (see
+    // describeWriteRefusal) rather than rewritten over that text.
     if (describeMalformedCodexReviewSection(existingContent) !== undefined) {
       return existingContent;
     }
@@ -291,7 +384,7 @@ export abstract class ToolRule extends ToolFile {
     // content is composed and put back at the end, so a rules-only generate
     // never drops it and a full generate (checks writes first) stays stable.
     const composed = this.composeRuleContent({
-      existingContent: removeCodexReviewSection(existingContent) ?? existingContent,
+      existingContent: this.existingRuleContent(existingContent),
       generatedContent,
     });
     return appendCodexReviewSection({ content: composed, section });
@@ -308,6 +401,76 @@ export abstract class ToolRule extends ToolFile {
       return generatedContent;
     }
     return spliceRuleManagedBlock({ existingContent, generatedContent });
+  }
+
+  /**
+   * Under `preserveUnmanagedRuleContent`, what the splice guesses about the
+   * fence (see `describeRuleManagedBlockGuess`), with line numbers of the file
+   * as it stands: the Codex review section the rules leave out of the splice
+   * is blanked out rather than taken out, so the lines after it keep theirs.
+   */
+  override describeWriteWarning({
+    existingContent,
+    generatedContent,
+    preview,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+    preview: boolean;
+  }): string | undefined {
+    if (!this.preservesUnmanagedContent || existingContent === null) {
+      return undefined;
+    }
+    return describeRuleManagedBlockGuess({
+      existingContent: this.ruleContentWithLineNumbers(existingContent),
+      generatedContent,
+      preview,
+    });
+  }
+
+  /**
+   * For `import` under `preserveUnmanagedRuleContent`: a warning when only the
+   * text up to an end-marker line inside a code block is read as the fenced
+   * part (see `extractRuleManagedBlock`), or `undefined`.
+   */
+  describeFencedImportWarning(): string | undefined {
+    const endInCode = findRuleManagedBlockEndInCode(
+      this.ruleContentWithLineNumbers(this.getFileContent()),
+    );
+    if (endInCode === undefined) {
+      return undefined;
+    }
+    const { startLine, endLine } = endInCode;
+    return (
+      `no \`${RULE_MANAGED_BLOCK_END}\` line outside code blocks follows its ` +
+      `\`${RULE_MANAGED_BLOCK_START}\` line (line ${startLine}), so line ${endLine}, inside a code ` +
+      `block, was taken as the end marker and only the text between them was imported. If line ` +
+      `${endLine} quotes the marker instead, put the end marker back where the generated block ` +
+      `ends and import again.`
+    );
+  }
+
+  /**
+   * `existingContent` as the rules splice reads it (see
+   * {@link existingRuleContent}), but with the Codex review section blanked
+   * out instead of taken out, so its line numbers are the file's.
+   */
+  private ruleContentWithLineNumbers(existingContent: string): string {
+    return this.mayHoldCodexReviewSection()
+      ? blankOutCodexReviewSection(existingContent)
+      : existingContent;
+  }
+
+  /**
+   * The part of `existingContent` the rules compose their content from: all
+   * of it but the Codex review section the checks feature keeps in the
+   * project-root `AGENTS.md` (see `composeWrittenContent`).
+   */
+  private existingRuleContent(existingContent: string): string {
+    if (!this.mayHoldCodexReviewSection()) {
+      return existingContent;
+    }
+    return removeCodexReviewSection(existingContent) ?? existingContent;
   }
 
   override keepsContentOnRemoval(): boolean {
@@ -340,7 +503,7 @@ export abstract class ToolRule extends ToolFile {
     // Removing the rules takes out what is theirs and leaves the checks
     // feature's Codex review section behind, alone if nothing else is left.
     const outcome = this.composeRuleContentAfterRemoval({
-      existingContent: removeCodexReviewSection(existingContent) ?? existingContent,
+      existingContent: this.existingRuleContent(existingContent),
     });
     switch (outcome.action) {
       case "keep":

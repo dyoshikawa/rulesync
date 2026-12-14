@@ -161,6 +161,48 @@ export abstract class AiFile {
   }
 
   /**
+   * Why the write phase has to leave this file as it is, given what it holds
+   * now (`null` when it does not exist) and the generated content (already
+   * ending in a newline), or `undefined` to let the write go ahead. A refused
+   * write is reported as a warning naming the file, and — since the file is
+   * then not what this run would make it — as a pending change, so
+   * `generate --check` fails. The file still counts as generated, so the
+   * `--delete` sweep does not take it for an orphan.
+   */
+  describeWriteRefusal(_params: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string | undefined {
+    return undefined;
+  }
+
+  /**
+   * A warning about how this write reads what the file holds now, for the
+   * write phase to give naming the file, or `undefined`: something it had to
+   * guess, such as where the part rulesync owns ends. Asked only of a write
+   * that is not refused. `preview` is set under `--dry-run`/`--check`, where
+   * nothing is written yet, so the warning can say what would happen rather
+   * than what did.
+   */
+  describeWriteWarning(_params: {
+    existingContent: string | null;
+    generatedContent: string;
+    preview: boolean;
+  }): string | undefined {
+    return undefined;
+  }
+
+  /**
+   * What the warning about a refused write says was left as it is, given the
+   * file as the warning names it: the whole file by default. A file another
+   * feature writes part of names only its own part, since the other feature
+   * may still change the file in the same run.
+   */
+  describeRefusedWriteSubject(shownPath: string): string {
+    return shownPath;
+  }
+
+  /**
    * Whether removing this file (the `--delete` sweep, `retireTargets`) has to
    * look at what it holds first, through {@link composeContentAfterRemoval}.
    */

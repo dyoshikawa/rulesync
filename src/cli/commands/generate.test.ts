@@ -1506,6 +1506,82 @@ describe("generateCommand", () => {
       expect(mockLogger.captureData).toHaveBeenCalledWith("plan", expectedPlan);
     });
 
+    describe("a refused write", () => {
+      const setUpRefusal = () => {
+        mockConfig.getFeatures.mockReturnValue(["rules"]);
+        vi.mocked(RulesProcessor).mockImplementation(function () {
+          return {
+            ...mockProcessorBase(),
+            loadToolFiles: vi.fn().mockResolvedValue([]),
+            removeOrphanAiFiles: vi.fn().mockResolvedValue(0),
+            loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
+            convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([
+              {
+                tool: "converted",
+                getFilePath: () => "/test/project/AGENTS.md",
+                getClaimedDirPaths: () => [],
+              },
+            ]),
+            writeAiFiles: vi
+              .fn()
+              .mockResolvedValue({ count: 0, paths: [], refusedPaths: ["AGENTS.md"] }),
+          } as any;
+        });
+      };
+
+      it.each([
+        [false, "Refused to write 1 file(s), which stay out of date (see the warnings above)"],
+        [
+          true,
+          "[DRY RUN] Would refuse to write 1 file(s), which would stay out of date (see the warnings above)",
+        ],
+      ])("is reported instead of 'up to date' (dryRun: %s)", async (dryRun, message) => {
+        setUpRefusal();
+        mockConfig.getDryRun.mockReturnValue(dryRun);
+        mockConfig.isPreviewMode.mockReturnValue(dryRun);
+
+        await generateCommand(mockLogger, {});
+
+        expect(mockLogger.warn).toHaveBeenCalledWith(message);
+        expect(mockLogger.info).not.toHaveBeenCalledWith(
+          expect.stringContaining("All files are up to date"),
+        );
+      });
+
+      it("leaves the summary out of the JSON warnings, which data.refused already covers", async () => {
+        setUpRefusal();
+        mockLogger = { ...mockLogger, jsonMode: true };
+
+        await generateCommand(mockLogger, {});
+
+        expect(mockLogger.warn).not.toHaveBeenCalledWith(
+          expect.stringContaining("Refused to write"),
+        );
+        expect(mockLogger.info).toHaveBeenCalledWith(
+          "Refused to write 1 file(s), which stay out of date (see the warnings above)",
+        );
+        expect(mockLogger.captureData).toHaveBeenCalledWith("hasDiff", true);
+        expect(mockLogger.captureData).toHaveBeenCalledWith("refused", [
+          { feature: "rules", path: "AGENTS.md" },
+        ]);
+      });
+
+      it("fails --check and carries the refused file in the error details", async () => {
+        setUpRefusal();
+        mockConfig.getCheck.mockReturnValue(true);
+        mockConfig.isPreviewMode.mockReturnValue(true);
+        mockLogger = { ...mockLogger, jsonMode: true };
+
+        await expect(generateCommand(mockLogger, {})).rejects.toMatchObject({
+          code: ErrorCodes.GENERATION_FAILED,
+          details: {
+            plan: { version: 4, operations: [] },
+            refused: [{ feature: "rules", path: "AGENTS.md" }],
+          },
+        });
+      });
+    });
+
     it("should fail when a rulesync source could not be loaded", async () => {
       // Regression test for #2789: a source that fails to load writes nothing,
       // which every counter reports exactly like "there was nothing to write".

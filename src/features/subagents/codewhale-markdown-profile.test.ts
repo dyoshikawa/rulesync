@@ -129,10 +129,35 @@ describe("parseCodewhaleMarkdownProfile", () => {
     expect(profile?.problems).toEqual([]);
   });
 
+  it("should keep a quoted flow item whole, commas and all", () => {
+    // The same list as Codewhale's own `flow_list_parsed` test (v0.10.5).
+    const profile = parseCodewhaleMarkdownProfile(
+      [
+        "---",
+        `allowed-tools: [Read, 'Bash(ls *)', "Grep, Glob"]`,
+        `other: ["a, 1", 'it''s, fine', "say \\"hi\\"", "]"] # c`,
+        "dates: [2001-12-14, 1_000]",
+        "---",
+        "",
+      ].join("\n"),
+    );
+
+    expect(profile?.metadata.get("allowed-tools")).toBe("Read, Bash(ls *), Grep, Glob");
+    expect(profile?.metadata.get("dates")).toBe("2001-12-14, 1_000");
+    expect(profile?.metadata.get("other")).toBe('a, 1, it\'s, fine, say "hi", ]');
+    expect(profile?.problems).toEqual([]);
+  });
+
   it.each([
-    ["[Read, Grep", "is not a closed flow sequence"],
+    ["[Read, Grep", "is not a valid flow sequence"],
+    ['[Read, "Grep]', "is not a valid flow sequence"],
+    ["[Read] trailing", "is not a valid flow sequence"],
+    ["[Read,,Grep]", "is not a valid flow sequence"],
+    ["[Bash(ls [a-z]*)]", "is not a valid flow sequence"],
     ["[Read, 1]", "sequence items must be strings"],
     ["[Read, true]", "sequence items must be strings"],
+    ["[Read, [Grep]]", "sequence items must be strings"],
+    ["[Read: Grep]", "sequence items must be strings"],
   ])("should report %j as a problem Codewhale refuses", (value, problem) => {
     const profile = parseCodewhaleMarkdownProfile(["---", `tools: ${value}`, "---", ""].join("\n"));
 

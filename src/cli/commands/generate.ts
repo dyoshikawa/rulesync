@@ -3,9 +3,17 @@ import type { Config } from "../../config/config.js";
 import {
   buildGenerateFeatureResults,
   buildGeneratePlanFromResult,
+  buildRefusedWrites,
+  countRefusedFiles,
   type GeneratePlan,
+  type RefusedWrite,
 } from "../../lib/generate-plan.js";
-import { formatSourceLoadFailure, generate, inspectInputRoots } from "../../lib/generate.js";
+import {
+  formatSourceLoadFailure,
+  generate,
+  type GenerateResult,
+  inspectInputRoots,
+} from "../../lib/generate.js";
 import {
   buildConfigFilePaths,
   buildWatchTargets,
@@ -187,6 +195,9 @@ async function generateOnce(
   }
 
   const plan = buildGeneratePlanFromResult(result);
+  // Files left as they are because their write was refused: not in the plan,
+  // since nothing is written or deleted for them, but not up to date either.
+  const refused = buildRefusedWrites(result);
 
   // Capture JSON data if in JSON mode
   if (logger.jsonMode) {
@@ -195,6 +206,7 @@ async function generateOnce(
     logger.captureData("hasDiff", result.hasDiff);
     logger.captureData("skills", result.skills ?? []);
     logger.captureData("plan", plan);
+    logger.captureData("refused", refused);
   }
 
   // A source file that failed to load was already reported as an error, but
@@ -219,11 +231,83 @@ async function generateOnce(
         "Files are not up to date. Run 'rulesync generate' to update.",
         ErrorCodes.GENERATION_FAILED,
         1,
-        { plan },
+        { plan, refused },
       );
     }
 
     logger.success("✓ All files are up to date.");
+    return;
+  }
+
+  logGenerateSummary({
+    logger,
+    result,
+    plan,
+    refused,
+    totalGenerated,
+    features,
+    isPreview,
+    modePrefix,
+  });
+}
+
+/**
+ * The closing line of a `generate` run that is not `--check`: what was (or
+ * would be) written or deleted, or that everything is up to date, and the
+ * files whose write was refused.
+ */
+function logGenerateSummary({
+  logger,
+  result,
+  plan,
+  refused,
+  totalGenerated,
+  features,
+  isPreview,
+  modePrefix,
+}: {
+  logger: Logger;
+  result: GenerateResult;
+  plan: GeneratePlan;
+  refused: readonly RefusedWrite[];
+  totalGenerated: number;
+  features: readonly string[];
+  isPreview: boolean;
+  modePrefix: string;
+}): void {
+  // A refused write leaves a file (or a feature's part of it) as it is,
+  // although it is not what this run would make it, so "up to date" would be
+  // wrong for it. Counted once per file, though several features (rules and
+  // checks for AGENTS.md) refuse it, and not called "unchanged": another
+  // feature may still write its own part of the same file.
+  const refusedCount = countRefusedFiles(refused);
+  const refusedMessage =
+    refusedCount === 0
+      ? undefined
+      : isPreview
+        ? `${modePrefix} Would refuse to write ${refusedCount} file(s), which would stay out of date (see the warnings above)`
+        : `Refused to write ${refusedCount} file(s), which stay out of date (see the warnings above)`;
+  const logRefused = (): void => {
+    if (refusedMessage === undefined) return;
+    // Under `--json`, `data.refused` already lists the files, and each one's
+    // own warning is in `warnings`: a summary there would read as one more.
+    if (logger.jsonMode) {
+      logger.info(refusedMessage);
+    } else {
+      logger.warn(refusedMessage);
+    }
+  };
+
+  if (totalGenerated > 0) {
+    const parts = buildFeatureCountSummaryParts(result);
+    if (isPreview) {
+      logger.info(
+        `${modePrefix} Would write ${totalGenerated} file(s) total (${parts.join(" + ")})`,
+      );
+    } else {
+      logger.success(`🎉 All done! Written ${totalGenerated} file(s) total (${parts.join(" + ")})`);
+    }
+    logRefused();
     return;
   }
 
@@ -232,28 +316,20 @@ async function generateOnce(
   const writeRemovedCount = plan.operations.filter(
     (operation) => operation.action === "delete" && operation.kind === "file",
   ).length;
-
-  if (totalGenerated === 0) {
-    if (writeRemovedCount > 0 && result.hasDiff) {
-      logger.info(
-        isPreview
-          ? `${modePrefix} Would delete ${writeRemovedCount} file(s) and write none`
-          : `✓ Deleted ${writeRemovedCount} file(s); nothing else needed writing`,
-      );
-      return;
-    }
-    const enabledFeatures = features.join(", ");
-    logger.info(`✓ All files are up to date (${enabledFeatures})`);
+  if (writeRemovedCount > 0 && result.hasDiff) {
+    logger.info(
+      isPreview
+        ? `${modePrefix} Would delete ${writeRemovedCount} file(s) and write none`
+        : `✓ Deleted ${writeRemovedCount} file(s); nothing else needed writing`,
+    );
+    logRefused();
     return;
   }
-
-  const parts = buildFeatureCountSummaryParts(result);
-
-  if (isPreview) {
-    logger.info(`${modePrefix} Would write ${totalGenerated} file(s) total (${parts.join(" + ")})`);
-  } else {
-    logger.success(`🎉 All done! Written ${totalGenerated} file(s) total (${parts.join(" + ")})`);
+  if (refusedMessage !== undefined) {
+    logRefused();
+    return;
   }
+  logger.info(`✓ All files are up to date (${features.join(", ")})`);
 }
 
 /**

@@ -20,5 +20,7 @@ rulesync generate --check --targets "*" --features "*"
 echo $?  # 0 if up to date, 1 if changes needed
 ```
 
+A file whose write Rulesync refuses, with a warning, counts as not up to date: `--check` exits with code 1 on it, and `--dry-run` (or a real run) reports how many files it refused to write that way instead of saying everything is up to date. The project-root `AGENTS.md` is refused, for example, while its Codex review section markers are malformed, and so is a root rule file under `preserveUnmanagedRuleContent` whose fence has lost its end marker. Fix the file by hand as the warning says. A write refused because its path leads out of the output root through a symbolic link is different: it is only warned about, and `--check` still passes.
+
 > [!NOTE]
 > `--dry-run` and `--check` cannot be used together.

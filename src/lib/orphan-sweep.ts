@@ -157,6 +157,17 @@ export type OrphanSweepPlan = {
    */
   recordDeletedPaths(deleted: readonly DeletedPath[]): void;
   /**
+   * Record files whose write was refused (see `AiFile.describeWriteRefusal`):
+   * left as they are, although they are not what this run would make them.
+   * Attributed to the feature of the {@link forFeature} view they were
+   * recorded through, like {@link recordDeletedPaths}.
+   */
+  recordRefusedPaths(paths: readonly string[]): void;
+  /**
+   * The recorded refused paths, keyed by feature, each listed once and sorted.
+   */
+  getRefusedPathsByFeature(): ReadonlyMap<string, readonly string[]>;
+  /**
    * The recorded key operations, keyed by feature and sorted within each by
    * path and then key path, so two previews of the same tree list them identically.
    */
@@ -193,6 +204,7 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
   const deletedPathsByFeature = new Map<string, DeletedPath[]>();
   const sweepWrittenPathsByFeature = new Map<string, string[]>();
   const keyOperationsByFeature = new Map<string, KeyOperation[]>();
+  const refusedPathsByFeature = new Map<string, string[]>();
   const addDeletedPaths = (feature: string, deleted: readonly DeletedPath[]): void => {
     if (deleted.length === 0) return;
     const existing = deletedPathsByFeature.get(feature) ?? [];
@@ -345,12 +357,28 @@ export function createOrphanSweepPlan({ logger }: { logger?: Logger } = {}): Orp
         recordDeletedPaths(deleted) {
           addDeletedPaths(feature, deleted);
         },
+        recordRefusedPaths(paths) {
+          if (paths.length === 0) return;
+          refusedPathsByFeature.set(feature, [
+            ...(refusedPathsByFeature.get(feature) ?? []),
+            ...paths,
+          ]);
+        },
       };
     },
     // Like a deferred sweep's deletions, operations recorded outside a
     // feature view have no feature to be reported under.
     recordKeyOperations() {},
     recordDeletedPaths() {},
+    recordRefusedPaths() {},
+    getRefusedPathsByFeature() {
+      return new Map(
+        [...refusedPathsByFeature].map(([feature, paths]) => [
+          feature,
+          [...new Set(paths)].toSorted(),
+        ]),
+      );
+    },
     getKeyOperationsByFeature() {
       return new Map(
         [...keyOperationsByFeature].map(([feature, operations]) => {

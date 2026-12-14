@@ -75,7 +75,15 @@ relative to the output root and sorted). It also lists, with or without
 configuration file Rulesync took its last content out of, and a file whose
 presence alone changes the tool's behavior left with an empty payload. Those
 removals are not counted in the `*Count`/`*Paths` fields, which list writes.
-A feature that deleted nothing is absent. `keyOperationsByFeature` lists, the same way but regardless of
+A feature that deleted nothing is absent. `refusedPathsByFeature` lists, per
+feature and sorted, the files whose write was refused with a warning (the
+project-root `AGENTS.md` while its Codex review section markers are malformed,
+for example): they are left as they are although they are not what the run
+would make them, so `hasDiff` is `true` (and `check` fails) on them. Each path
+names the file the way its warning does: relative to the working directory
+when the file is inside it, absolute otherwise, so the same file under two
+output roots is listed for each. A feature that refused nothing is absent.
+`keyOperationsByFeature` lists, the same way but regardless of
 `delete`, the keys of a shared configuration file (`.codex/config.toml`,
 `.claude/settings.json`, …) that a write added or changed (`action: "write"`)
 or removed (`action: "delete"`), as `{ action, path, key, keyPath }` entries

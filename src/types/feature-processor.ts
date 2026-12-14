@@ -13,10 +13,12 @@ import { formatError } from "../utils/error.js";
 import {
   addTrailingNewline,
   applyFileMode,
+  displayPath,
   fileExistsStrict,
   firstLinkBelowRoot,
   getHomeDirectory,
   isFileNotFoundError,
+  isSameFileOnDisk,
   isSymlink,
   landingEntersVcsMetadata,
   pathEscapesRoot,
@@ -101,6 +103,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     let changedCount = 0;
     const changedPaths: string[] = [];
     const deletedPaths: DeletedPath[] = [];
+    const refusedPaths: string[] = [];
     const keyOperations: KeyOperation[] = [];
     const recordKeyOperations = ({
       relativePath,
@@ -124,28 +127,14 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     for (const aiFile of aiFiles) {
       const filePath = aiFile.getFilePath();
 
-      // `getFilePath` judges the path as spelled; the link check happens
-      // before anything is read or written.
-      if (
-        await refusesWriteOutsideRoot({
-          logger: this.logger,
-          rootPath: aiFile.getOutputRoot(),
-          targetPath: filePath,
-        })
-      ) {
+      const prepared = await this.prepareWrite({ aiFile, refusedPaths });
+      if (prepared === undefined) {
         continue;
       }
-
-      const existingFileContent = await this.readExistingContent(filePath);
-
-      if (existingFileContent !== null && aiFile.shouldMergeExistingFileContent()) {
-        aiFile.setFileContent(existingFileContent);
-      }
-
-      const existingContent = existingFileContent;
+      const { existingContent, generatedContent } = prepared;
       const contentWithNewline = aiFile.composeWrittenContent({
         existingContent,
-        generatedContent: addTrailingNewline(aiFile.getFileContent()),
+        generatedContent,
       });
 
       // Never bring a shared, user-managed config file into existence just to
@@ -225,8 +214,68 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       count: changedCount,
       paths: changedPaths,
       ...(deletedPaths.length > 0 && { deletedPaths }),
+      ...(refusedPaths.length > 0 && { refusedPaths }),
       ...(keyOperations.length > 0 && { keyOperations }),
     };
+  }
+
+  /**
+   * The two contents a write of `aiFile` is composed from, or `undefined` when
+   * the write is refused: its path leads out of the output root through a
+   * link, or the file declines it (see `AiFile.describeWriteRefusal`; such a
+   * path is warned about and added to `refusedPaths`).
+   */
+  private async prepareWrite({
+    aiFile,
+    refusedPaths,
+  }: {
+    aiFile: AiFile;
+    refusedPaths: string[];
+  }): Promise<{ existingContent: string | null; generatedContent: string } | undefined> {
+    const filePath = aiFile.getFilePath();
+
+    // `getFilePath` judges the path as spelled; the link check happens
+    // before anything is read or written.
+    if (
+      await refusesWriteOutsideRoot({
+        logger: this.logger,
+        rootPath: aiFile.getOutputRoot(),
+        targetPath: filePath,
+      })
+    ) {
+      return undefined;
+    }
+
+    const existingContent = await this.readExistingContent(filePath);
+
+    if (existingContent !== null && aiFile.shouldMergeExistingFileContent()) {
+      aiFile.setFileContent(existingContent);
+    }
+
+    const generatedContent = addTrailingNewline(aiFile.getFileContent());
+    // Named from the working directory, so the file of each output root
+    // (`--output-roots a,b`) is warned about, and reported, on its own.
+    const shownPath = displayPath({ filePath });
+    const writeRefusal = aiFile.describeWriteRefusal({ existingContent, generatedContent });
+    if (writeRefusal !== undefined) {
+      // Warned once per run: every target that writes a shared file refuses
+      // it for the same reason.
+      warnOnceWithFallback(
+        this.logger,
+        `Left ${stripControlCharacters(aiFile.describeRefusedWriteSubject(shownPath))} as it is: ${writeRefusal}`,
+      );
+      refusedPaths.push(shownPath);
+      return undefined;
+    }
+    const writeWarning = aiFile.describeWriteWarning({
+      existingContent,
+      generatedContent,
+      preview: this.dryRun,
+    });
+    if (writeWarning !== undefined) {
+      warnOnceWithFallback(this.logger, `${stripControlCharacters(shownPath)}: ${writeWarning}`);
+    }
+    return { existingContent, generatedContent };
   }
 
   /**
@@ -374,10 +423,32 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     // on a case-insensitive filesystem the write already landed on the
     // existing path, and comparing exactly would classify it as an orphan and
     // delete the file that was just (re)written.
-    const generatedPaths = new Set(generatedFiles.map((f) => caseFoldIdentity(f.getFilePath())));
-    const orphanFiles = existingFiles.filter(
-      (f) => !generatedPaths.has(caseFoldIdentity(f.getFilePath())),
+    const generatedPaths = new Set(generatedFiles.map((f) => f.getFilePath()));
+    const generatedByIdentity = new Map(
+      generatedFiles.map((f) => [caseFoldIdentity(f.getFilePath()), f.getFilePath()]),
     );
+    const orphanFiles: AiFile[] = [];
+    for (const existingFile of existingFiles) {
+      const existingPath = existingFile.getFilePath();
+      const generatedPath = generatedByIdentity.get(caseFoldIdentity(existingPath));
+      if (generatedPath === undefined) {
+        orphanFiles.push(existingFile);
+        continue;
+      }
+      // Kept either way, since deleting it could delete the file just written.
+      // On a case-sensitive (or normalization-sensitive) filesystem it is a
+      // second file, though, which the tool may read beside the generated one
+      // (Codewhale refuses two agent profiles whose ids differ only in case),
+      // so it is reported.
+      if (
+        !generatedPaths.has(existingPath) &&
+        (await isSameFileOnDisk({ existingPath, otherPath: generatedPath })) === false
+      ) {
+        this.logger.warn(
+          `Kept ${quoteForLog(existingPath)}: its name differs only in case or Unicode normalization from ${quoteForLog(generatedPath)}, which this run generates, so it is not deleted as an orphan. On this file system the two are separate files; remove the old one by hand if it is a stale copy.`,
+        );
+      }
+    }
 
     // Keyed on the output root and the directory holding each orphan: every
     // file in one linked directory gets the same answer, so a large directory

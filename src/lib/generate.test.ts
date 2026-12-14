@@ -566,10 +566,12 @@ describe("generate", () => {
         cliTargets,
         diskMatches,
         sourceLoadFails = () => false,
+        refuses = () => false,
       }: {
         cliTargets: string[];
         diskMatches: (toolTarget: string) => boolean;
         sourceLoadFails?: (toolTarget: string) => boolean;
+        refuses?: (toolTarget: string) => boolean;
       }) => {
         const processors = new Map<string, { writeAiFiles: ReturnType<typeof vi.fn> }>();
         mockConfig.getCheck.mockReturnValue(true);
@@ -601,6 +603,9 @@ describe("generate", () => {
             loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
             convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([makeRootFile(toolTarget)]),
             writeAiFiles: vi.fn().mockImplementation(async (files: unknown[]) => {
+              if (files.length > 0 && refuses(toolTarget)) {
+                return { count: 0, paths: [], refusedPaths: ["AGENTS.md"] };
+              }
               const changed = files.length > 0 && !diskMatches(toolTarget) ? 1 : 0;
               return { count: changed, paths: changed ? ["AGENTS.md"] : [] };
             }),
@@ -634,6 +639,33 @@ describe("generate", () => {
         const [ownerFile] = processors.get("opencode")?.writeAiFiles.mock.calls[0]?.[0] ?? [];
         expect(ownerFile.getFileContent()).toBe("root for opencode");
         expect(result.hasDiff).toBe(true);
+      });
+
+      it("should report a diff, and the refused path, when the owner's write is refused", async () => {
+        setUp({
+          cliTargets: ["codexcli"],
+          diskMatches: () => true,
+          refuses: (toolTarget) => toolTarget === "opencode",
+        });
+
+        const result = await generate({ logger, config: mockConfig as never });
+
+        expect(result.hasDiff).toBe(true);
+        expect(result.refusedPathsByFeature).toEqual({ rules: ["AGENTS.md"] });
+      });
+
+      it("should report a diff, and the refused path, when a target's own write is refused", async () => {
+        setUp({
+          cliTargets: ["codexcli", "opencode"],
+          diskMatches: () => true,
+          refuses: (toolTarget) => toolTarget === "opencode",
+        });
+
+        const result = await generate({ logger, config: mockConfig as never });
+
+        expect(result.rulesCount).toBe(0);
+        expect(result.hasDiff).toBe(true);
+        expect(result.refusedPathsByFeature).toEqual({ rules: ["AGENTS.md"] });
       });
 
       it("should report no diff when the disk matches the owner's output", async () => {

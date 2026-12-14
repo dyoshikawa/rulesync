@@ -1031,6 +1031,44 @@ Review the code for security issues.
     expect(await readFileContent(markdownPath)).toBe(markdownContent);
   });
 
+  it("should warn about an unclosed codewhale Markdown profile and keep a case-only twin of a generated profile", async () => {
+    const testDir = getTestDir();
+    const agentsDir = join(testDir, ".codewhale", "agents");
+
+    await writeFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "Reviewer.md"),
+      "---\ntargets: ['*']\nname: Reviewer\ndescription: Reviews\n---\nReview.\n",
+    );
+    const brokenPath = join(agentsDir, "broken.md");
+    const brokenContent = "---\nname: broken\n\nNo closing fence.\n";
+    await writeFileContent(brokenPath, brokenContent);
+    const twinPath = join(agentsDir, "reviewer.toml");
+    const twinContent = 'name = "reviewer"\n';
+    await writeFileContent(twinPath, twinContent);
+    const caseSensitive = !(await fileExists(join(agentsDir, "Reviewer.toml")));
+
+    // NODE_ENV=test would suppress the warnings in the child process.
+    const { stderr } = await runGenerate({
+      target: "codewhale",
+      features: "subagents",
+      deleteFiles: true,
+      env: { NODE_ENV: "e2e" },
+    });
+
+    expect(stderr).toContain(
+      `${join(".codewhale", "agents", "broken.md")} opens a frontmatter block but has no closing`,
+    );
+    expect(await readFileContent(brokenPath)).toBe(brokenContent);
+    if (caseSensitive) {
+      // Two files on this filesystem: the twin is kept, never swept, and named.
+      expect(await readFileContent(twinPath)).toBe(twinContent);
+      expect(await readFileContent(join(agentsDir, "Reviewer.toml"))).toContain("Review.");
+      expect(stderr).toContain("its name differs only in case or Unicode normalization from");
+    } else {
+      expect(await readFileContent(twinPath)).toContain("Review.");
+    }
+  });
+
   it("should import junie subagents from the shared .agents directory", async () => {
     const testDir = getTestDir();
 

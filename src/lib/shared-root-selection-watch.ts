@@ -5,9 +5,8 @@ import { ToolRule } from "../features/rules/tool-rule.js";
 import { AiFile } from "../types/ai-file.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { toPosixPath } from "../utils/file.js";
+import { displayPath, toPosixPath } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
-import { displayPath } from "./fold-root-overwrite-watch.js";
 
 /** One target's take on a root file, in the order the targets were processed. */
 type SelectionWrite = {

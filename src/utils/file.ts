@@ -981,6 +981,19 @@ export async function getFileSizeAndExecutableBit(
   }
 }
 
+/**
+ * Names a file the way the rest of the run does: relative to the working
+ * directory when it lives under it (so `AGENTS.md`, or
+ * `packages/app/AGENTS.md` for a second output root), absolute otherwise.
+ */
+export function displayPath({ filePath }: { filePath: string }): string {
+  const rel = relative(process.cwd(), filePath);
+  // `relative` hands back an absolute path across Windows drives, and a
+  // sibling literally named `..x` must not read as "outside".
+  const outside = rel === "" || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`);
+  return outside ? filePath : toPosixPath(rel);
+}
+
 export async function isSymlink(filepath: string): Promise<boolean> {
   try {
     const stats = await lstat(filepath);
@@ -988,6 +1001,37 @@ export async function isSymlink(filepath: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether `existingPath`, which is on disk, and `otherPath` — a spelling of
+ * the same name that differs only in case — are one file: a case-insensitive
+ * file system resolves both to it, a case-sensitive one keeps them apart.
+ * `true` when `otherPath` resolves to the same device and inode, `false` when
+ * it resolves to another file or to nothing, and `undefined` when that cannot
+ * be told (a stat that fails otherwise, or a file system without inode
+ * numbers). Links are not followed.
+ */
+export async function isSameFileOnDisk({
+  existingPath,
+  otherPath,
+}: {
+  existingPath: string;
+  otherPath: string;
+}): Promise<boolean | undefined> {
+  const existing = await lstat(existingPath, { bigint: true }).catch(() => undefined);
+  if (existing === undefined || existing.ino === 0n) {
+    return undefined;
+  }
+  // `null` for a spelling that resolves to nothing: a separate name, then.
+  const other = await lstat(otherPath, { bigint: true }).then(
+    (stats) => stats,
+    (error: unknown) => (isFileNotFoundError(error) ? null : undefined),
+  );
+  if (other === undefined) {
+    return undefined;
+  }
+  return other !== null && other.dev === existing.dev && other.ino === existing.ino;
 }
 
 /**
