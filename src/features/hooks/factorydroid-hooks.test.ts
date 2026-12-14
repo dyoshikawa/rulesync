@@ -7,7 +7,7 @@ import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
-import { fallbackLogger } from "../../utils/logger.js";
+import { fallbackLogger, type Logger } from "../../utils/logger.js";
 import { FactorydroidHooks } from "./factorydroid-hooks.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
 import { canonicalToToolHooks, type ToolHooksConverterConfig } from "./tool-hooks-converter.js";
@@ -1248,9 +1248,12 @@ describe("FactorydroidHooks", () => {
         relativeFilePath: "hooks.json",
         fileContent: JSON.stringify({
           PreToolUse: [
+            // A hand-written Claude Code-style regex: generate never emits this
+            // shape (it writes the canonical `mcp__srv___x.*` as `srv____x.*`).
             { matcher: "mcp__srv___x.*", hooks: [{ type: "command", command: "regex.sh" }] },
             { matcher: "mcp___tool.*", hooks: [{ type: "command", command: "droid.sh" }] },
             { matcher: "mcp__srv___x|Read", hooks: [{ type: "command", command: "list.sh" }] },
+            { matcher: "mcp___tool|Read", hooks: [{ type: "command", command: "droid-list.sh" }] },
           ],
         }),
         validate: false,
@@ -1262,6 +1265,9 @@ describe("FactorydroidHooks", () => {
         // A Droid server literally named `mcp` still maps back.
         ["mcp__mcp__tool.*", "droid.sh"],
         ["mcp__srv___x|Read", "list.sh"],
+        // The same in an exact-name list, which pins the `[^_]` of the
+        // exact-name lookahead: a bare `(?!mcp__)` would keep `mcp___tool`.
+        ["mcp__mcp__tool|Read", "droid-list.sh"],
       ]);
     });
 
@@ -1536,76 +1542,95 @@ describe("FactorydroidHooks", () => {
   });
 
   describe("round-trip", () => {
-    it("should keep absolute and bare commands unchanged on disk and after import", async () => {
-      const commands = ["/tmp/notify.sh", "npx prettier --write ."];
+    /**
+     * Generate `.factory/hooks.json` from canonical hooks, write it, and import
+     * it back. `logger` goes to generate only. Returns the generated Droid file
+     * and the imported canonical config.
+     */
+    async function generateAndImport({
+      hooks,
+      logger,
+    }: {
+      hooks: Record<string, unknown>;
+      logger?: Logger;
+    }) {
       const rulesyncHooks = new RulesyncHooks({
         outputRoot: testDir,
         relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
         relativeFilePath: "hooks.json",
-        fileContent: JSON.stringify({
-          version: 1,
-          hooks: { sessionStart: commands.map((command) => ({ type: "command", command })) },
-        }),
+        fileContent: JSON.stringify({ version: 1, hooks }),
         validate: false,
       });
-
       const factorydroidHooks = await FactorydroidHooks.fromRulesyncHooks({
         outputRoot: testDir,
         rulesyncHooks,
         validate: false,
+        logger,
       });
-      const generatedCommands = JSON.parse(
-        factorydroidHooks.getFileContent(),
-      ).SessionStart[0].hooks.map((hook: { command: string }) => hook.command);
-      expect(generatedCommands).toEqual(commands);
+      const generated: Record<
+        string,
+        Array<{ matcher?: string; hooks: Array<{ command: string }> }>
+      > = JSON.parse(factorydroidHooks.getFileContent());
 
       await ensureDir(join(testDir, ".factory"));
       await writeFileContent(factorydroidHooks.getFilePath(), factorydroidHooks.getFileContent());
       const loaded = await FactorydroidHooks.fromFile({ outputRoot: testDir, validate: false });
-      const importedCommands = loaded
-        .toRulesyncHooks()
-        .getJson()
-        .hooks.sessionStart?.map((hook) => hook.command);
+      return { generated, imported: loaded.toRulesyncHooks().getJson() };
+    }
 
-      expect(importedCommands).toEqual(commands);
+    it("should keep absolute and bare commands unchanged on disk and after import", async () => {
+      const commands = ["/tmp/notify.sh", "npx prettier --write ."];
+      const { generated, imported } = await generateAndImport({
+        hooks: { sessionStart: commands.map((command) => ({ type: "command", command })) },
+      });
+
+      expect(generated.SessionStart?.[0]?.hooks.map((hook) => hook.command)).toEqual(commands);
+      expect(imported.hooks.sessionStart?.map((hook) => hook.command)).toEqual(commands);
     });
 
     it("should preserve hooks through fromRulesyncHooks -> write -> fromFile -> toRulesyncHooks", async () => {
-      const config = {
-        version: 1,
+      const { imported: json } = await generateAndImport({
         hooks: {
           sessionStart: [{ type: "command", command: ".rulesync/hooks/session-start.sh" }],
           preToolUse: [{ matcher: "Write|Edit", command: "format.sh" }],
         },
-      };
-      const rulesyncHooks = new RulesyncHooks({
-        outputRoot: testDir,
-        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
-        relativeFilePath: "hooks.json",
-        fileContent: JSON.stringify(config),
-        validate: false,
       });
 
-      const factorydroidHooks = await FactorydroidHooks.fromRulesyncHooks({
-        outputRoot: testDir,
-        rulesyncHooks,
-        validate: false,
-      });
-      await ensureDir(join(testDir, ".factory"));
-      await writeFileContent(factorydroidHooks.getFilePath(), factorydroidHooks.getFileContent());
-
-      const loaded = await FactorydroidHooks.fromFile({ outputRoot: testDir, validate: false });
-      const backToRulesync = loaded.toRulesyncHooks();
-      const json = backToRulesync.getJson();
       expect(json.hooks.sessionStart).toHaveLength(1);
       expect(json.hooks.sessionStart?.[0]?.command).toBe("./.rulesync/hooks/session-start.sh");
       expect(json.hooks.preToolUse).toHaveLength(1);
       expect(json.hooks.preToolUse?.[0]?.matcher).toBe("Write|Edit");
     });
 
+    it("should bring canonical MCP matchers near Droid's `___` separator back unchanged (issue #4264)", async () => {
+      const matchers = ["mcp__srv___x|Read", "mcp__srv___x.*", "mcp__mcp__tool.*", "mcp__mcp___x"];
+      const { generated, imported: json } = await generateAndImport({
+        hooks: {
+          preToolUse: matchers.map((matcher, index) => ({
+            matcher,
+            command: `guard-${index}.sh`,
+          })),
+        },
+        // Generate currently warns, falsely, that `mcp__mcp__tool.*` cannot be
+        // translated: `LEFTOVER_CANONICAL_MCP_PATTERN` checks the translated
+        // `mcp___tool.*`. That is deliberately not asserted here.
+        logger: createMockLogger(),
+      });
+
+      // Exact-name lists are written as is; regexes get Droid's `<server>___`.
+      expect(generated.PreToolUse?.map((entry) => entry.matcher)).toEqual([
+        "mcp__srv___x|Read",
+        "srv____x.*",
+        "mcp___tool.*",
+        "mcp__mcp___x",
+      ]);
+      expect(json.hooks.preToolUse?.map((hook) => [hook.matcher, hook.command])).toEqual(
+        matchers.map((matcher, index) => [matcher, `guard-${index}.sh`]),
+      );
+    });
+
     it("should preserve all supported event types through round-trip", async () => {
-      const config = {
-        version: 1,
+      const { imported: json } = await generateAndImport({
         hooks: {
           sessionStart: [{ command: "start.sh" }],
           sessionEnd: [{ command: "end.sh" }],
@@ -1619,26 +1644,7 @@ describe("FactorydroidHooks", () => {
           notification: [{ command: "notify.sh" }],
           setup: [{ command: "setup.sh" }],
         },
-      };
-      const rulesyncHooks = new RulesyncHooks({
-        outputRoot: testDir,
-        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
-        relativeFilePath: "hooks.json",
-        fileContent: JSON.stringify(config),
-        validate: false,
       });
-
-      const factorydroidHooks = await FactorydroidHooks.fromRulesyncHooks({
-        outputRoot: testDir,
-        rulesyncHooks,
-        validate: false,
-      });
-      await ensureDir(join(testDir, ".factory"));
-      await writeFileContent(factorydroidHooks.getFilePath(), factorydroidHooks.getFileContent());
-
-      const loaded = await FactorydroidHooks.fromFile({ outputRoot: testDir, validate: false });
-      const backToRulesync = loaded.toRulesyncHooks();
-      const json = backToRulesync.getJson();
 
       const expectedEvents = [
         "sessionStart",
