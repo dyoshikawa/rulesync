@@ -21,7 +21,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | GitHub Copilot            | copilot            | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     ✅      |        |           |
 | GitHub Copilot CLI        | copilotcli         | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | GitHub Copilot CLI plugin | copilotcli-plugin  |       |        |    ✅    |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
-| Crush                     | crush              | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |          |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
+| Crush                     | crush              | ✅ 🌏 |   ✅   | ✅ 🌏 🔧 |        |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | Goose                     | goose              | ✅ 🌏 |        |  ✅ 🌏   |   🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |   🌏   |           |
 | Hermes Agent              | hermesagent        |  ✅   |   ✅   |  🌏 🔧   |   🌏   |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |     🌏      |   ✅   |           |
 | jcode                     | jcode              | ✅ 🌏 |        |  ✅ 🌏   |        |          |           | ✅ 🌏  |  🌏   |             |        |           |
