@@ -1248,9 +1248,12 @@ describe("FactorydroidHooks", () => {
         relativeFilePath: "hooks.json",
         fileContent: JSON.stringify({
           PreToolUse: [
+            // A hand-written Claude Code-style regex: generate never emits this
+            // shape (it writes the canonical `mcp__srv___x.*` as `srv____x.*`).
             { matcher: "mcp__srv___x.*", hooks: [{ type: "command", command: "regex.sh" }] },
             { matcher: "mcp___tool.*", hooks: [{ type: "command", command: "droid.sh" }] },
             { matcher: "mcp__srv___x|Read", hooks: [{ type: "command", command: "list.sh" }] },
+            { matcher: "mcp___tool|Read", hooks: [{ type: "command", command: "droid-list.sh" }] },
           ],
         }),
         validate: false,
@@ -1262,6 +1265,9 @@ describe("FactorydroidHooks", () => {
         // A Droid server literally named `mcp` still maps back.
         ["mcp__mcp__tool.*", "droid.sh"],
         ["mcp__srv___x|Read", "list.sh"],
+        // The same in an exact-name list, which pins the `[^_]` of the
+        // exact-name lookahead: a bare `(?!mcp__)` would keep `mcp___tool`.
+        ["mcp__mcp__tool|Read", "droid-list.sh"],
       ]);
     });
 
@@ -1601,6 +1607,47 @@ describe("FactorydroidHooks", () => {
       expect(json.hooks.sessionStart?.[0]?.command).toBe("./.rulesync/hooks/session-start.sh");
       expect(json.hooks.preToolUse).toHaveLength(1);
       expect(json.hooks.preToolUse?.[0]?.matcher).toBe("Write|Edit");
+    });
+
+    it("should bring canonical MCP matchers near Droid's `___` separator back unchanged (issue #4264)", async () => {
+      const matchers = ["mcp__srv___x|Read", "mcp__srv___x.*", "mcp__mcp__tool.*", "mcp__mcp___x"];
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: {
+            preToolUse: matchers.map((matcher, index) => ({
+              matcher,
+              command: `guard-${index}.sh`,
+            })),
+          },
+        }),
+        validate: false,
+      });
+
+      const factorydroidHooks = await FactorydroidHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger: createMockLogger(),
+      });
+      // Exact-name lists are written as is; regexes get Droid's `<server>___`.
+      expect(
+        JSON.parse(factorydroidHooks.getFileContent()).PreToolUse.map(
+          (entry: { matcher: string }) => entry.matcher,
+        ),
+      ).toEqual(["mcp__srv___x|Read", "srv____x.*", "mcp___tool.*", "mcp__mcp___x"]);
+
+      await ensureDir(join(testDir, ".factory"));
+      await writeFileContent(factorydroidHooks.getFilePath(), factorydroidHooks.getFileContent());
+      const loaded = await FactorydroidHooks.fromFile({ outputRoot: testDir, validate: false });
+      const json = loaded.toRulesyncHooks().getJson();
+
+      expect(json.hooks.preToolUse?.map((hook) => [hook.matcher, hook.command])).toEqual(
+        matchers.map((matcher, index) => [matcher, `guard-${index}.sh`]),
+      );
     });
 
     it("should preserve all supported event types through round-trip", async () => {
