@@ -94,8 +94,10 @@ export const EMPTY_SKILL_DESCRIPTION_VIOLATION =
  * which target the user happened to enable. Every loader calls it — the
  * directory loader (`loadSkillDirContent`) and the flat-file one — so the form
  * a tool stores its skills in does not decide whether the problem is reported
- * either. The one exception is `WarpSkill.fromDir`, which may still skip the
- * skill after loading it, so it calls this itself once the skill is imported.
+ * either. `WarpSkill.fromDir` opts out because its own no-description skip
+ * would follow, and calls this itself once it accepts the skill. Other
+ * loaders can still skip a skill after this warning (a schema or
+ * directory-name mismatch, a shadowed duplicate).
  */
 export function warnOnEmptyLoadedDescription({
   skillFilePath,
@@ -333,8 +335,10 @@ export abstract class ToolSkill extends AiDir {
    * other files are collected, so an invalid skill fails without either.
    *
    * `warnOnEmptyDescription: false` leaves the empty-description warning to a
-   * caller that may still refuse the skill, so a skipped skill is not also
-   * reported as imported.
+   * caller whose own skip would follow (Warp's no-description skip), so that
+   * skip is not preceded by an "imports it anyway" warning. A skill can still
+   * be dropped after this warning elsewhere (a schema or directory-name
+   * mismatch, a shadowed duplicate).
    *
    * @param params - Parameters including settablePaths callback to get tool-specific paths
    * @returns Parsed skill directory content

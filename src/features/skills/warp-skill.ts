@@ -261,7 +261,7 @@ export class WarpSkill extends ToolSkill {
   static async fromDir(params: ToolSkillFromDirParams): Promise<WarpSkill> {
     // The shared empty-description warning says the skill is imported anyway,
     // which is not true when it is skipped below, so it is emitted only once
-    // the skill is actually imported.
+    // `fromDir` accepts the skill.
     const loaded = await this.loadSkillDirContent({
       ...params,
       getSettablePaths: WarpSkill.getSettablePaths,
@@ -332,8 +332,9 @@ export class WarpSkill extends ToolSkill {
       validate: true,
       global: loaded.global,
     });
-    // The source file still has an empty description that other clients
-    // reading the same tree skip, so report it like every other loader does.
+    // `fromDir` accepts the skill. Its source file still has an empty
+    // description that other clients reading the same tree skip, so report it
+    // like every other loader does.
     warnOnEmptyLoadedDescription({ skillFilePath, description: loaded.frontmatter.description });
     return skill;
   }
