@@ -320,6 +320,134 @@ describe("Junie models mapping", () => {
     expect(JSON.parse(files[0]!.getFileContent())).toEqual(original);
   });
 
+  it("keeps a provider-named model's profile name when the provider gains or loses models", async () => {
+    const provider = {
+      api: "http://localhost:11434/v1",
+      models: { "local-ollama": { id: "qwen3-coder:latest" } },
+    };
+    const generate = async (models: Record<string, { id: string }>) => {
+      const rulesyncModels = rulesyncModelsFixture(testDir, {
+        providers: { "local-ollama": { ...provider, models } },
+        default: { provider: "local-ollama", model: "local-ollama" },
+      });
+      const junie = await JunieModels.fromRulesyncModels({ outputRoot: testDir, rulesyncModels });
+      const files = await JunieModels.getAuxiliaryFiles({ outputRoot: testDir, rulesyncModels });
+      return {
+        model: JSON.parse(junie.getFileContent()).model,
+        files: files.map((file) => file.getRelativeFilePath()),
+      };
+    };
+
+    expect(await generate(provider.models)).toEqual({
+      model: "custom:local-ollama",
+      files: ["local-ollama.json"],
+    });
+    expect(await generate({ ...provider.models, big: { id: "qwen3-coder:480b" } })).toEqual({
+      model: "custom:local-ollama",
+      files: ["local-ollama.json", "local-ollama--big.json"],
+    });
+  });
+
+  it("warns about the same model left under its earlier <provider>--<provider> name, keeping the file", async () => {
+    const legacyPath = join(testDir, PROFILES_DIR, "p--p.json");
+    const legacy = JSON.stringify({
+      id: "m",
+      baseUrl: "http://x/v1/chat/completions",
+      apiType: "OpenAICompletion",
+    });
+    await writeFileContent(legacyPath, legacy);
+    await writeFileContent(
+      join(testDir, ".rulesync", "models.jsonc"),
+      JSON.stringify({
+        providers: { p: { api: "http://x/v1", models: { p: { id: "m" }, q: { id: "n" } } } },
+      }),
+    );
+    const logger = createMockLogger();
+    const processor = new ModelsProcessor({ outputRoot: testDir, toolTarget: "junie", logger });
+
+    const files = await processor.convertRulesyncFilesToToolFiles(
+      await processor.loadRulesyncFiles(),
+    );
+    await processor.writeAiFiles(files);
+
+    expect(
+      files
+        .filter((file) => file instanceof JunieModelProfile)
+        .map((file) => file.getRelativeFilePath()),
+    ).toEqual(["p.json", "p--q.json"]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(`${join(PROFILES_DIR, "p--p.json")} holds provider "p"'s model "p"`),
+    );
+    expect(await readFileContent(legacyPath)).toBe(legacy);
+  });
+
+  it("warns when a provider-named model's profile lands on a profile of another model", async () => {
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "p.json"),
+      JSON.stringify({
+        id: "someone-elses-model",
+        baseUrl: "http://elsewhere/v1/chat/completions",
+        apiType: "OpenAICompletion",
+        extraHeaders: { "X-Team": "a" },
+      }),
+    );
+    const logger = createMockLogger();
+
+    const files = await JunieModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, {
+        providers: { p: { api: "http://x/v1", models: { p: { id: "m" } } } },
+      }),
+      logger,
+    });
+
+    expect(files.map((file) => file.getRelativeFilePath())).toEqual(["p.json"]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /p\.json holds a profile of the model "someone-elses-model".*the file keeps `extraHeaders`/,
+      ),
+    );
+  });
+
+  it("does not warn when a provider-named model's profile is its own round trip", async () => {
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "local-ollama.json"),
+      JSON.stringify({
+        id: "qwen3-coder:latest",
+        baseUrl: "http://localhost:11434/v1/chat/completions",
+        apiType: "OpenAICompletion",
+        auth: { command: "token" },
+      }),
+    );
+    const imported = (await JunieModels.fromFile({ outputRoot: testDir })).toRulesyncModels();
+    const logger = createMockLogger();
+
+    await JunieModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, imported.getJson()),
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("imports a model found under both profile names once, keeping the provider-named one", async () => {
+    const profile = (id: string) =>
+      JSON.stringify({ id, baseUrl: "http://x/v1/chat/completions", apiType: "OpenAICompletion" });
+    await writeFileContent(join(testDir, PROFILES_DIR, "p--p.json"), profile("old"));
+    await writeFileContent(join(testDir, PROFILES_DIR, "p.json"), profile("new"));
+    const logger = createMockLogger();
+
+    const junie = await JunieModels.fromFile({ outputRoot: testDir, logger });
+
+    expect(junie.toRulesyncModels().getJson().providers).toEqual({
+      p: { api: "http://x/v1", npm: "@ai-sdk/openai-compatible", models: { p: { id: "new" } } },
+    });
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(`profiles "p--p" and "p" both stand for provider "p"'s model "p"`),
+    );
+  });
+
   it("reads nothing from an unrelated config.json", async () => {
     await writeFileContent(join(testDir, CONFIG_PATH), JSON.stringify({ hooks: {} }));
     const junie = await JunieModels.fromFile({ outputRoot: testDir });
