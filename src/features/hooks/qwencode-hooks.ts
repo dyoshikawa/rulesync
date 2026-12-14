@@ -9,6 +9,7 @@ import {
   QWENCODE_TO_CANONICAL_EVENT_NAMES,
   CANONICAL_TO_QWENCODE_EVENT_NAMES,
 } from "../../types/hooks.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
@@ -141,7 +142,7 @@ function hasIfCondition(value: unknown): value is string {
 
 /** The warning for an `if` on an event Qwen Code does not evaluate it on. */
 function formatToolLessIfWarning(eventName: string): string {
-  return `Qwen Code hook on '${eventName}' has an "if" condition, which Qwen Code evaluates only on ${[...QWENCODE_IF_EVENTS].map((name) => `'${name}'`).join(", ")}; it will load the hook and never run it.`;
+  return `Qwen Code hook on ${quoteForLog(eventName)} has an "if" condition, which Qwen Code evaluates only on ${[...QWENCODE_IF_EVENTS].map((name) => `'${name}'`).join(", ")}; it will load the hook and never run it.`;
 }
 
 /**
@@ -488,7 +489,7 @@ function warnOnIgnoredQwencodeIf({
   if (!QWENCODE_IF_HOOK_TYPES.has(hookType)) {
     if (value !== undefined && value !== "") {
       logger?.warn(
-        `Dropped the "if" condition (${quoteValueForWarning(value)}) of a Qwen Code "${hookType}" hook on '${eventName}': Qwen Code reads "if" on command, http and prompt hooks only.`,
+        `Dropped the "if" condition (${quoteValueForWarning(value)}) of a Qwen Code "${hookType}" hook on ${quoteForLog(eventName)}: Qwen Code reads "if" on command, http and prompt hooks only.`,
       );
     }
     return;

@@ -1578,7 +1578,7 @@ describe("QwencodeHooks", () => {
       ]);
       expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
         expect.stringContaining(
-          `Dropped the "if" condition ("Bash(rm *)") of a Qwen Code "function" hook on 'preToolUse'`,
+          `Dropped the "if" condition ("Bash(rm *)") of a Qwen Code "function" hook on "preToolUse"`,
         ),
       );
     });
@@ -1611,7 +1611,7 @@ describe("QwencodeHooks", () => {
       ]);
       // Only the tool-less event warns, with the same text generate uses.
       expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
-        expect.stringMatching(/^Qwen Code hook on 'stop' has an "if" condition.*never run it\.$/),
+        expect.stringMatching(/^Qwen Code hook on "stop" has an "if" condition.*never run it\.$/),
       );
     });
 
