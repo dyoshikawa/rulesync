@@ -12,6 +12,12 @@ let canonicalPathsDepth = 0;
  * Code adapters report their canonical `.claude/...` paths. Used where paths
  * are derived once for the whole process (the shared-file write order derived
  * at module load), which must not depend on the ambient environment.
+ *
+ * Synchronous callbacks only. The switch is a process-wide counter that is
+ * restored as soon as `fn` returns, so for an async `fn` only the part before
+ * its first `await` would see the canonical paths, and any other code that
+ * ran while it was set would see them too. Do not pass an async function or
+ * one that returns a promise.
  */
 export function withCanonicalClaudecodePaths<T>(fn: () => T): T {
   canonicalPathsDepth += 1;
@@ -129,6 +135,13 @@ export function getClaudecodeRelativeDirPath({
  * This throws instead of falling back to `~/.claude`: every Claude Code adapter
  * resolves its paths from the environment alone, so a fallback decided here
  * could not reach them. Failing before anything is written is the safe choice.
+ *
+ * Links are resolved only by `isSameOrAncestorIncludingLinks`, as in
+ * `assertKiroHomeOutsideInputRoots`: a side whose links cannot be resolved is
+ * compared as spelled. Unlike `KIRO_HOME`, such a value is not declined first,
+ * but the errors that stop link resolution (a link loop, a missing search
+ * permission) also stop the run from writing into that directory or reading
+ * the sources of that input root.
  */
 export function assertClaudecodeConfigDirOutsideInputRoots({
   inputRoots,

@@ -194,16 +194,26 @@ export function toAmpPluginRule({
  * - For a `reject`/`ask` rule on `cmd`, every command chained or nested in the
  *   command line (split on `;`, `&`, `|`, newlines, parentheses and
  *   backticks, so `&&`, `||` and `$(...)` too) is tested as well as the whole
- *   line, also with leading shell keywords, `{`, `!`, wrappers (`time`,
- *   `exec`, `command`, `builtin`, `nohup`, `sudo`, `env`) and `VAR=value`
- *   assignments stripped, so `true && rm -rf /` and `if x; then rm -rf /; fi`
- *   still hit a `rm *` rule. An `allow` rule is tested against the whole line
- *   only.
+ *   line, each also with its quotes and backslashes removed (`'rm'`, `"rm"`,
+ *   `\rm`) and with leading shell keywords, `{`, `!`, wrappers (`time`,
+ *   `exec`, `command`, `builtin`, `nohup`, `sudo`, `env`) together with their
+ *   options (`sudo -u root`, `env -i`; `env -S` reads its value as the
+ *   command) and `VAR=value` assignments stripped, so `true && rm -rf /`,
+ *   `if x; then rm -rf /; fi` and `sudo -u root 'rm' -rf /` still hit a
+ *   `rm *` rule. Every extra form only adds candidates for `reject`/`ask`
+ *   rules, which come before every `allow`; an `allow` rule is tested against
+ *   the whole line only.
  * - A value longer than 10,000 characters is not tested (bounding the cost of
  *   a slow regular expression): it counts as a match for a `reject`/`ask` rule
- *   and as no match for an `allow` rule.
- * - An error while matching counts as a match for a `reject`/`ask` rule and as
- *   no match for an `allow` rule (fail-closed).
+ *   and as no match for an `allow` rule. The refusal (or the ask dialog) then
+ *   says that the value was too long to check instead of quoting the rule.
+ * - A rule whose pattern failed to compile, or an error while matching, counts
+ *   as a match for a `reject`/`ask` rule and as no match for an `allow` rule
+ *   (fail-closed), and the refusal says the rule could not be checked. A
+ *   broken `reject`/`ask` rule therefore refuses every call of every tool
+ *   until the file is regenerated; generate validates every `/regex/` first,
+ *   so this only happens to a plugin edited by hand or a runtime whose regular
+ *   expressions differ from Node's.
  */
 const PLUGIN_RUNTIME = String.raw`type CompiledRule = {
   rule: Rule;
@@ -225,9 +235,39 @@ const MAX_VALUE_LENGTH = 10000;
 const SEPARATORS = /[;&|\n\r()\x60]/;
 
 // Leading words that run the command after them: shell keywords, grouping,
-// negation, wrappers and variable assignments.
-const PREFIX =
-  /^(?:if|then|do|else|elif|while|until|\{|!|time|exec|command|builtin|nohup|sudo|env|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+/;
+// negation and variable assignments.
+const PREFIX = /^(?:if|then|do|else|elif|while|until|\{|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+/;
+
+// Wrappers that run the command after their options, each with the options
+// that take the next word as their value ("sudo -u root rm" runs "rm").
+const WRAPPER_VALUE_OPTIONS: Record<string, string[]> = {
+  time: ["-f", "-o", "--format", "--output"],
+  exec: ["-a"],
+  command: [],
+  builtin: [],
+  nohup: [],
+  sudo: [
+    "-a", "-C", "-c", "-D", "-g", "-h", "-p", "-R", "-r", "-T", "-t", "-U", "-u",
+    "--auth-type", "--chdir", "--chroot", "--close-from", "--command-timeout", "--group",
+    "--host", "--login-class", "--other-user", "--prompt", "--role", "--type", "--user",
+  ],
+  env: [
+    "-a", "-C", "-f", "-u",
+    "--argv0", "--chdir", "--env0-from", "--file", "--quoting-style", "--unset",
+  ],
+};
+
+// Wrapper options whose value is the command line itself
+// ("env -S 'rm -rf /'").
+const WRAPPER_COMMAND_OPTIONS: Record<string, string[]> = {
+  env: ["-S", "--split-string"],
+};
+
+const WRAPPER = /^(time|exec|command|builtin|nohup|sudo|env)\s+/;
+
+// Why a rule matched: its patterns, a value too long to test, or a rule that
+// could not be evaluated. The last two count as a match for reject/ask only.
+type Match = "pattern" | "too-long" | "unchecked";
 
 function compile(pattern: string, regex: boolean): RegExp {
   if (regex && pattern.length > 2 && pattern.startsWith("/") && pattern.endsWith("/")) {
@@ -261,13 +301,79 @@ const COMPILED: CompiledRule[] = RULES.map((rule) => {
   }
 });
 
+// What follows a wrapper option: nothing more of its own ("flag"), its value
+// in the next word ("value"), or the command line itself ("command", starting
+// with any text attached to the option). A cluster of short options is read
+// up to its first letter that takes a value: "-Eu root" has its value next,
+// "-u0" has it attached.
+type OptionKind = { kind: "flag" | "value" } | { kind: "command"; attached: string };
+
+function readOption(
+  option: string,
+  valueOptions: string[],
+  commandOptions: string[],
+): OptionKind {
+  if (option.startsWith("--")) {
+    const equals = option.indexOf("=");
+    const name = equals === -1 ? option : option.slice(0, equals);
+    if (commandOptions.includes(name)) {
+      return { kind: "command", attached: equals === -1 ? "" : option.slice(equals + 1) };
+    }
+    return { kind: equals === -1 && valueOptions.includes(name) ? "value" : "flag" };
+  }
+  for (let index = 1; index < option.length; index += 1) {
+    const letter = "-" + option[index];
+    if (commandOptions.includes(letter)) {
+      return { kind: "command", attached: option.slice(index + 1) };
+    }
+    if (valueOptions.includes(letter)) {
+      return { kind: index === option.length - 1 ? "value" : "flag" };
+    }
+  }
+  return { kind: "flag" };
+}
+
+// The command a wrapper runs: its leading options (with their values) and a
+// "--" dropped.
+function stripWrapperOptions(rest: string, wrapper: string): string {
+  const valueOptions = WRAPPER_VALUE_OPTIONS[wrapper] ?? [];
+  const commandOptions = WRAPPER_COMMAND_OPTIONS[wrapper] ?? [];
+  let current = rest;
+  for (;;) {
+    const word = /^(\S+)(?:\s+|$)/.exec(current);
+    const option = word?.[1];
+    if (word === null || option === undefined || !option.startsWith("-")) return current;
+    current = current.slice(word[0].length);
+    if (option === "--") return current;
+    const read = readOption(option, valueOptions, commandOptions);
+    if (read.kind === "command") {
+      return read.attached === "" ? current : (read.attached + " " + current).trim();
+    }
+    if (read.kind === "value") {
+      const value = /^\S+(?:\s+|$)/.exec(current);
+      if (value !== null) current = current.slice(value[0].length);
+    }
+  }
+}
+
 function stripPrefixes(segment: string): string {
   let current = segment;
   for (;;) {
-    const next = current.replace(PREFIX, "");
+    let next = current.replace(PREFIX, "");
+    const wrapper = next === current ? WRAPPER.exec(current) : null;
+    if (wrapper !== null) {
+      next = stripWrapperOptions(current.slice(wrapper[0].length), wrapper[1] ?? "");
+    }
     if (next === current) return current;
     current = next;
   }
+}
+
+// The words as the shell reads them once quoting is removed: quotes and
+// backslashes dropped (and the $ of $'...' / $"..."), so 'rm', "rm", \rm and
+// r''m all read as rm.
+function unquote(text: string): string {
+  return text.replace(/\$(?=['"])/g, "").replace(/['"\\]/g, "");
 }
 
 function candidates(
@@ -282,32 +388,63 @@ function candidates(
       .split(SEPARATORS)
       .map((segment) => segment.trim())
       .filter((segment) => segment.length > 0);
-    const stripped = segments.map(stripPrefixes).filter((segment) => segment.length > 0);
-    return [shell.command.trim(), ...segments, ...stripped];
+    const forms = [shell.command.trim(), ...segments];
+    const unquoted = forms.map((form) => unquote(form).trim());
+    const stripped = [...forms, ...unquoted].map(stripPrefixes);
+    return [...new Set([...forms, ...unquoted, ...stripped])].filter(
+      (form) => form.length > 0,
+    );
   }
   const value = event.input[key];
   return typeof value === "string" ? [value] : [];
 }
 
-function valueMatches(rule: Rule, patterns: RegExp[], value: string): boolean {
-  if (value.length > MAX_VALUE_LENGTH) return rule.action !== "allow";
-  return patterns.some((pattern) => pattern.test(value));
+function valueMatch(rule: Rule, patterns: RegExp[], value: string): Match | null {
+  if (value.length > MAX_VALUE_LENGTH) return rule.action === "allow" ? null : "too-long";
+  return patterns.some((pattern) => pattern.test(value)) ? "pattern" : null;
 }
 
-function ruleMatches(compiled: CompiledRule, event: ToolCall, shell: ShellCommand | null): boolean {
+function ruleMatch(compiled: CompiledRule, event: ToolCall, shell: ShellCommand | null): Match | null {
   const { rule } = compiled;
-  if (compiled.broken) return rule.action !== "allow";
+  const restrictive = rule.action !== "allow";
+  if (compiled.broken) return restrictive ? "unchecked" : null;
   try {
     const toolMatches =
       compiled.tool.test(event.tool) ||
       (shell !== null && SHELL_TOOLS.has(rule.tool.toLowerCase()));
-    if (!toolMatches) return false;
-    return compiled.matchers.every(([key, patterns]) =>
-      candidates(rule, key, event, shell).some((value) => valueMatches(rule, patterns, value)),
-    );
+    if (!toolMatches) return null;
+    let match: Match = "pattern";
+    for (const [key, patterns] of compiled.matchers) {
+      let found: Match | null = null;
+      for (const value of candidates(rule, key, event, shell)) {
+        found = valueMatch(rule, patterns, value);
+        if (found !== null) break;
+      }
+      if (found === null) return null;
+      if (found !== "pattern") match = found;
+    }
+    return match;
   } catch {
-    return rule.action !== "allow";
+    return restrictive ? "unchecked" : null;
   }
+}
+
+// Why a reject/ask rule matched without its patterns deciding, or "" when
+// they did: shown in the ask dialog and returned when the call is refused.
+function uncheckedReason(match: Match, tool: string): string {
+  if (match === "too-long") {
+    return (
+      "This " + tool + " call has a value longer than " + MAX_VALUE_LENGTH +
+      " characters, too long for the rulesync permission rules to check."
+    );
+  }
+  if (match === "unchecked") {
+    return (
+      "A rulesync permission rule could not be checked against this " + tool +
+      " call (a pattern failed to compile or matching failed)."
+    );
+  }
+  return "";
 }
 
 function fenced(text: string): string {
@@ -324,13 +461,22 @@ export default function (amp: PluginAPI) {
     } catch {
       shell = null;
     }
-    const match = COMPILED.find((compiled) => ruleMatches(compiled, event, shell));
-    if (!match || match.rule.action === "allow") return { action: "allow" };
-    if (match.rule.action === "ask") {
+    let rule: Rule | undefined;
+    let reason = "";
+    for (const compiled of COMPILED) {
+      const match = ruleMatch(compiled, event, shell);
+      if (match === null) continue;
+      rule = compiled.rule;
+      reason = uncheckedReason(match, event.tool);
+      break;
+    }
+    if (rule === undefined || rule.action === "allow") return { action: "allow" };
+    if (rule.action === "ask") {
+      const call = fenced(shell?.command ?? JSON.stringify(event.input, null, 2));
       try {
         const confirmed = await ctx.ui.confirm({
           title: "Allow " + event.tool + "?",
-          message: fenced(shell?.command ?? JSON.stringify(event.input, null, 2)),
+          message: reason === "" ? call : reason + "\n\n" + call,
           confirmButtonText: "Allow",
           requireHuman: true,
         });
@@ -343,9 +489,12 @@ export default function (amp: PluginAPI) {
         message: "The user did not allow this " + event.tool + " call.",
       };
     }
+    if (reason !== "") {
+      return { action: "reject-and-continue", message: reason + " The call is refused." };
+    }
     return {
       action: "reject-and-continue",
-      message: match.rule.message ?? "A rulesync permission rule blocks this " + event.tool + " call.",
+      message: rule.message ?? "A rulesync permission rule blocks this " + event.tool + " call.",
     };
   });
 }

@@ -514,6 +514,50 @@ describe("AmpPermissions", () => {
       await expect(handler(shellCall("time git log"), noUi())).resolves.toEqual(allow);
     });
 
+    it("rejects a denied command behind wrapper options, quotes and backslashes", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "npm publish*": "ask" } },
+      });
+
+      for (const command of [
+        "env -i rm -rf /",
+        "env -i PATH=/usr/bin rm -rf /",
+        "env -u HOME -- rm -rf /",
+        "env -S 'rm -rf /'",
+        "env -S'rm -rf /'",
+        "env --split-string='rm -rf /'",
+        "env -a name -f .env rm -rf /",
+        "env --argv0 name --unset HOME rm -rf /",
+        "sudo -c staff -a pam rm -rf /",
+        "sudo -u root rm -rf /",
+        "sudo -E -u root -- rm -rf /",
+        "sudo -Eu root rm -rf /",
+        "sudo -u0 rm -rf /",
+        "sudo --user root rm -rf /",
+        "sudo --user=root rm -rf /",
+        "exec -a name rm -rf /",
+        "command -p rm -rf /",
+        "\\rm -rf /",
+        "'rm' -rf /",
+        '"rm" -rf /',
+        "r''m -rf /",
+        "$'rm' -rf /",
+        "\\sudo -u root 'rm' -rf /",
+        "git status && \\rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toMatchObject({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      const confirmed = ctxWith(() => Promise.resolve(true));
+      await expect(handler(shellCall("sudo -u ci 'npm' publish"), confirmed)).resolves.toEqual(
+        allow,
+      );
+      expect(confirmed.ui.confirm).toHaveBeenCalledOnce();
+      await expect(handler(shellCall("sudo -u root git status"), noUi())).resolves.toEqual(allow);
+    });
+
     it("matches slash-delimited canonical patterns as literal globs", async () => {
       const handler = await loadHandler({ permission: { bash: { "/etc/": "deny" } } });
 
@@ -539,9 +583,11 @@ describe("AmpPermissions", () => {
       const brokenReject = await loadHandler(json, (content) =>
         content.replace('"/^denied$/"', '"/[/"'),
       );
-      // The broken reject matches every call.
-      await expect(brokenReject(read("anything"), noUi())).resolves.toMatchObject({
+      // The broken reject matches every call, and says why.
+      await expect(brokenReject(read("anything"), noUi())).resolves.toEqual({
         action: "reject-and-continue",
+        message:
+          "A rulesync permission rule could not be checked against this Read call (a pattern failed to compile or matching failed). The call is refused.",
       });
       await expect(brokenReject({ tool: "edit_file", input: {} }, noUi())).resolves.toMatchObject({
         action: "reject-and-continue",
@@ -564,10 +610,37 @@ describe("AmpPermissions", () => {
       });
       const read = (path: string) => ({ tool: "Read", input: { path } });
 
-      await expect(handler(read("a".repeat(10_001)), noUi())).resolves.toMatchObject({
+      // The refusal names the length cap, not the rule it did not really match.
+      await expect(handler(read("a".repeat(10_001)), noUi())).resolves.toEqual({
         action: "reject-and-continue",
+        message:
+          "This Read call has a value longer than 10000 characters, too long for the rulesync permission rules to check. The call is refused.",
       });
       await expect(handler(read("a".repeat(10_000)), noUi())).resolves.toEqual(allow);
+    });
+
+    it("says an over-long shell command was too long to check, for reject and ask rules", async () => {
+      const long = "echo " + "a".repeat(10_000);
+
+      const deny = await loadHandler({ permission: { bash: { "rm *": "deny" } } });
+      await expect(deny(shellCall(long), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: expect.stringContaining("longer than 10000 characters"),
+      });
+      // A real pattern match keeps the rule's own message.
+      await expect(deny(shellCall("rm -rf /"), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "A rulesync permission rule blocks this shell_command call.",
+      });
+
+      const ask = await loadHandler({ permission: { bash: { "npm publish*": "ask" } } });
+      const confirmed = ctxWith(() => Promise.resolve(true));
+      await expect(ask(shellCall(long), confirmed)).resolves.toEqual(allow);
+      expect(confirmed.ui.confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringMatching(/^This shell_command call has a value longer than 10000/),
+        }),
+      );
     });
 
     it("matches glob metacharacters literally and only * as a wildcard", async () => {
