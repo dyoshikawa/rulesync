@@ -63,7 +63,12 @@ export const JunieSubagentFrontmatterSchema = z.looseObject({
 
 export type JunieSubagentFrontmatter = z.infer<typeof JunieSubagentFrontmatterSchema>;
 
-/** Junie truncates a body-derived subagent description to this many characters. */
+/**
+ * Junie's fallback when a subagent's frontmatter has no `description` is the
+ * first non-heading paragraph of the body, truncated to this many characters.
+ *
+ * @see https://junie.jetbrains.com/docs/junie-cli-subagents.html
+ */
 const JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH = 1024;
 
 /**
