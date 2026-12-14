@@ -1,4 +1,4 @@
-import { link, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -1023,6 +1023,81 @@ describe("FeatureProcessor", () => {
 
       expect(result).toEqual({ count: 0, paths: [] });
       expect(writeFileContent).not.toHaveBeenCalled();
+    });
+
+    describe("the mode of an unchanged file", () => {
+      const skipOnWindows = it.skipIf(process.platform === "win32");
+
+      /** A file on disk with `mode` whose content the read reports as unchanged. */
+      const setUpUnchangedFile = async ({ mode }: { mode: number }) => {
+        const filePath = join(testDir, "hook.sh");
+        await writeFile(filePath, "content\n");
+        await chmod(filePath, mode);
+        vi.mocked(readFileContentOrNull).mockResolvedValue("content\n");
+        return filePath;
+      };
+      const withMode = (
+        filePath: string,
+        { fileMode, enforcesFileMode }: { fileMode: number; enforcesFileMode: boolean },
+      ): AiFile =>
+        Object.assign(createMockFile(filePath, { outputRoot: testDir }), {
+          getFileMode: () => fileMode,
+          enforcesFileMode: () => enforcesFileMode,
+        });
+      const modeOf = async (filePath: string) => (await stat(filePath)).mode & 0o777;
+
+      skipOnWindows("keeps a stricter executable mode when the mode is not enforced", async () => {
+        const filePath = await setUpUnchangedFile({ mode: 0o700 });
+        const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: testDir });
+
+        const result = await processor.writeAiFiles([
+          withMode(filePath, { fileMode: 0o755, enforcesFileMode: false }),
+        ]);
+
+        expect(result).toEqual({ count: 0, paths: [] });
+        expect(await modeOf(filePath)).toBe(0o700);
+        expect(writeFileContent).not.toHaveBeenCalled();
+      });
+
+      skipOnWindows("applies the mode when the file enforces it", async () => {
+        const filePath = await setUpUnchangedFile({ mode: 0o775 });
+        const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: testDir });
+
+        const result = await processor.writeAiFiles([
+          withMode(filePath, { fileMode: 0o600, enforcesFileMode: true }),
+        ]);
+
+        expect(result).toEqual({ count: 0, paths: [] });
+        expect(await modeOf(filePath)).toBe(0o600);
+        expect(writeFileContent).not.toHaveBeenCalled();
+      });
+
+      skipOnWindows("does not change the mode in a dry run", async () => {
+        const filePath = await setUpUnchangedFile({ mode: 0o775 });
+        const processor = new TestProcessor({
+          logger: createMockLogger(),
+          outputRoot: testDir,
+          dryRun: true,
+        });
+
+        await processor.writeAiFiles([
+          withMode(filePath, { fileMode: 0o600, enforcesFileMode: true }),
+        ]);
+
+        expect(await modeOf(filePath)).toBe(0o775);
+      });
+
+      skipOnWindows("tolerates an enforced file that vanished after it was read", async () => {
+        // The read reports the content, but the file is gone by the chmod.
+        vi.mocked(readFileContentOrNull).mockResolvedValue("content\n");
+        const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: testDir });
+
+        await expect(
+          processor.writeAiFiles([
+            withMode(join(testDir, "gone.json"), { fileMode: 0o600, enforcesFileMode: true }),
+          ]),
+        ).resolves.toEqual({ count: 0, paths: [] });
+      });
     });
 
     it("should only write changed files and return changed count", async () => {

@@ -231,6 +231,17 @@ export abstract class AiFile {
   }
 
   /**
+   * Whether {@link getFileMode} is applied even when the file's content is
+   * already up to date. By default an unchanged file only gets a missing
+   * executable bit back, so a user who tightened a script's mode keeps it.
+   * Override for a file whose mode the tool itself checks, so a loose mode
+   * left from before is corrected on the next run too.
+   */
+  enforcesFileMode(): boolean {
+    return false;
+  }
+
+  /**
    * Returns whether this file can be deleted by rulesync.
    * Override in subclasses that should not be deleted (e.g., user-managed config files).
    */

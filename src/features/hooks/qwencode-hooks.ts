@@ -9,6 +9,7 @@ import {
   QWENCODE_TO_CANONICAL_EVENT_NAMES,
   CANONICAL_TO_QWENCODE_EVENT_NAMES,
 } from "../../types/hooks.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
@@ -139,6 +140,11 @@ function hasIfCondition(value: unknown): value is string {
   return typeof value === "string" && value !== "";
 }
 
+/** The warning for an `if` on an event Qwen Code does not evaluate it on. */
+function formatToolLessIfWarning(eventName: string): string {
+  return `Qwen Code hook on ${quoteForLog(eventName)} has an "if" condition, which Qwen Code evaluates only on ${[...QWENCODE_IF_EVENTS].map((name) => `'${name}'`).join(", ")}; it will load the hook and never run it.`;
+}
+
 /**
  * Build a single Qwen Code hook object from a canonical hook definition.
  * Command-only fields (`args`/`async`/`env`/`shell`) are emitted only on command hooks
@@ -229,9 +235,7 @@ function isIfConditionWritable({
     return false;
   }
   if (!QWENCODE_IF_EVENTS.has(eventName)) {
-    logger?.warn(
-      `Qwen Code hook on '${eventName}' has an "if" condition, which Qwen Code evaluates only on ${[...QWENCODE_IF_EVENTS].map((name) => `'${name}'`).join(", ")}; it will load the hook and never run it.`,
-    );
+    logger?.warn(formatToolLessIfWarning(eventName));
   }
   return true;
 }
@@ -458,6 +462,44 @@ function readQwencodeIf({
 }
 
 /**
+ * Warn about an imported `if` that Qwen Code does not act on, as generate
+ * does for the same hook:
+ * - On a hook type Qwen Code does not document `if` for (`function`), the
+ *   condition is dropped. Qwen Code skips a `function` hook without a
+ *   `callback`, which settings.json cannot give it, so dropping the condition
+ *   changes nothing Qwen Code runs.
+ * - On an event without a tool, Qwen Code loads the hook and never runs it;
+ *   the condition is kept so the hook round-trips as written.
+ * @see https://github.com/QwenLM/qwen-code/blob/v0.30.0/packages/core/src/hooks/hookRegistry.ts
+ * @see https://github.com/QwenLM/qwen-code/blob/v0.30.0/packages/core/src/hooks/hook-if-condition.ts
+ */
+function warnOnIgnoredQwencodeIf({
+  value,
+  hookType,
+  condition,
+  eventName,
+  logger,
+}: {
+  value: unknown;
+  hookType: string;
+  condition: string | undefined;
+  eventName: string;
+  logger?: Logger;
+}): void {
+  if (!QWENCODE_IF_HOOK_TYPES.has(hookType)) {
+    if (value !== undefined && value !== "") {
+      logger?.warn(
+        `Dropped the "if" condition (${quoteValueForWarning(value)}) of a Qwen Code "${hookType}" hook on ${quoteForLog(eventName)}: Qwen Code reads "if" on command, http and prompt hooks only.`,
+      );
+    }
+    return;
+  }
+  if (condition !== undefined && !QWENCODE_IF_EVENTS.has(eventName)) {
+    logger?.warn(formatToolLessIfWarning(eventName));
+  }
+}
+
+/**
  * Convert a single parsed Qwen Code matcher group into canonical hook definitions.
  * Returns `undefined` for a hook that must be skipped.
  */
@@ -494,6 +536,13 @@ function qwencodeHookEntryToCanonical({
     );
     return undefined;
   }
+  warnOnIgnoredQwencodeIf({
+    value: h.if,
+    hookType,
+    condition: ifResult.condition,
+    eventName,
+    logger,
+  });
   const timeout = readQwencodeTimeout(h.timeout);
   return {
     type: hookType,

@@ -8,7 +8,9 @@ import { writeFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { BbMcp } from "./bb-mcp.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
+import { CodebuddyMcp } from "./codebuddy-mcp.js";
 import { McpProcessor } from "./mcp-processor.js";
+import { QoderMcp } from "./qoder-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
 describe("BbMcp", () => {
@@ -159,6 +161,24 @@ describe("BbMcp", () => {
     const mcp = await BbMcp.fromFile({ outputRoot: testDir });
 
     expect(mcp.toRulesyncMcp().getMcpServers()).toEqual(servers);
+  });
+
+  it("should import the shared .mcp.json exactly as the codebuddy and qoder targets do", async () => {
+    await writeFileContent(
+      join(testDir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { ...servers, broken: "not-a-server" } }).replace(
+        '"broken"',
+        '"__proto__":{"command":"evil"},"broken"',
+      ),
+    );
+
+    const imported = await Promise.all(
+      [BbMcp, CodebuddyMcp, QoderMcp].map(async (tool) =>
+        (await tool.fromFile({ outputRoot: testDir })).toRulesyncMcp().getMcpServers(),
+      ),
+    );
+
+    expect(imported).toEqual([servers, servers, servers]);
   });
 
   it("should start from an empty server map when .mcp.json is missing", async () => {

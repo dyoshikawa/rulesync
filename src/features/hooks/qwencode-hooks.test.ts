@@ -1550,6 +1550,71 @@ describe("QwencodeHooks", () => {
       expect(logger.warn).toHaveBeenCalledTimes(2);
     });
 
+    it("should warn when it drops a function hook's if condition", () => {
+      const logger = createMockLogger();
+      const qwencodeHooks = new QwencodeHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              PreToolUse: [
+                {
+                  hooks: [
+                    { type: "function", command: "fn", if: "Bash(rm *)" },
+                    { type: "function", command: "fn-empty", if: "" },
+                    { type: "function", command: "fn-none" },
+                  ],
+                },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const parsed = qwencodeHooks.toRulesyncHooks({ logger }).getJson();
+      expect(parsed.hooks.preToolUse).toEqual([
+        { type: "function", command: "fn" },
+        { type: "function", command: "fn-empty" },
+        { type: "function", command: "fn-none" },
+      ]);
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(
+          `Dropped the "if" condition ("Bash(rm *)") of a Qwen Code "function" hook on "preToolUse"`,
+        ),
+      );
+    });
+
+    it("should keep an if condition on an event without a tool on import, with the generate warning", () => {
+      const logger = createMockLogger();
+      const qwencodeHooks = new QwencodeHooks(
+        createMockAiFileParams({
+          fileContent: JSON.stringify({
+            hooks: {
+              Stop: [{ hooks: [{ type: "command", command: "echo stop", if: "Bash(rm *)" }] }],
+              PreToolUse: [{ hooks: [{ type: "command", command: "echo pre", if: "Bash(rm *)" }] }],
+              PermissionDenied: [
+                { hooks: [{ type: "http", url: "https://x/denied", if: "Bash(rm *)" }] },
+              ],
+            },
+          }),
+        }),
+      );
+
+      const parsed = qwencodeHooks.toRulesyncHooks({ logger }).getJson();
+      expect(parsed.hooks.stop).toEqual([
+        { type: "command", command: "echo stop", if: "Bash(rm *)" },
+      ]);
+      expect(parsed.hooks.preToolUse).toEqual([
+        { type: "command", command: "echo pre", if: "Bash(rm *)" },
+      ]);
+      expect(parsed.hooks.permissionDenied).toEqual([
+        { type: "http", url: "https://x/denied", if: "Bash(rm *)" },
+      ]);
+      // Only the tool-less event warns, with the same text generate uses.
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^Qwen Code hook on "stop" has an "if" condition.*never run it\.$/),
+      );
+    });
+
     it("should ignore invalid entries", () => {
       const qwencodeHooks = new QwencodeHooks(
         createMockAiFileParams({

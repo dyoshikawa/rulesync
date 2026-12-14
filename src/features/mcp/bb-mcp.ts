@@ -1,15 +1,11 @@
 import { join } from "node:path";
 
 import { BB_MCP_FILE_NAME, BB_RESERVED_MCP_SERVER_NAME } from "../../constants/bb-paths.js";
-import { isMcpServers, type McpServers } from "../../types/mcp.js";
+import type { McpServers } from "../../types/mcp.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
-import {
-  omitPrototypePollutionKeys,
-  PROTOTYPE_POLLUTION_KEYS,
-} from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
-import { parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
+import { convertFromPassThroughMcpServers, parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -40,23 +36,6 @@ function parseBbMcpConfig({
     label: "bb",
     parse: JSON.parse,
   });
-}
-
-/**
- * Read the server map back into the canonical shape. The file uses Claude
- * Code's spelling, which is rulesync's own, so entries pass through with only
- * prototype-pollution keys dropped.
- */
-function convertFromBbFormat(mcpServers: unknown): McpServers {
-  if (!isMcpServers(mcpServers)) {
-    return {};
-  }
-  const result: McpServers = {};
-  for (const [serverName, serverConfig] of Object.entries(mcpServers)) {
-    if (PROTOTYPE_POLLUTION_KEYS.has(serverName) || !isRecord(serverConfig)) continue;
-    result[serverName] = omitPrototypePollutionKeys(serverConfig);
-  }
-  return result;
 }
 
 function isStringRecord(value: unknown): boolean {
@@ -244,7 +223,7 @@ export class BbMcp extends ToolMcp {
   }
 
   toRulesyncMcp(): RulesyncMcp {
-    const mcpServers = convertFromBbFormat(this.json.mcpServers);
+    const mcpServers = convertFromPassThroughMcpServers(this.json.mcpServers);
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),
     });

@@ -177,7 +177,7 @@ describe("HermesagentHooks", () => {
       });
     });
 
-    it("drops matcher (with a warning) on events other than pre_tool_call/post_tool_call", async () => {
+    it("drops matcher (with a warning) on events other than pre_tool_call/on_tool_start/post_tool_call", async () => {
       const warnSpy = vi.spyOn(logger, "warn");
       const rulesyncHooks = rulesyncHooksFrom({
         version: 1,
@@ -278,7 +278,8 @@ describe("HermesagentHooks", () => {
       const warnSpy = vi.spyOn(logger, "warn").mockClear();
       // The names `VALID_HOOKS` grew by between v2026.8.3 (23) and v0.23.4
       // (50), minus `transform_api_error_classification`, which shell hooks may
-      // not register for (covered by its own case below).
+      // not register for (covered by its own case below). v0.23.5 through
+      // v1.0.3 added only `on_tool_start`, which also has its own case below.
       const addedEvents = [
         "agent_loop_stopped",
         "on_room_member_activity",
