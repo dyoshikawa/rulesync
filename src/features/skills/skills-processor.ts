@@ -210,6 +210,11 @@ type ToolSkillFactory = {
        * directory name is an ordinary skill in global mode).
        */
       global: boolean;
+      /**
+       * For a hook that has to decide on a directory it cannot read (Copilot
+       * keeps an unreadable personal skill a skill, and says so).
+       */
+      logger?: Logger;
     }): Promise<boolean>;
     /**
      * Optional write-direction counterpart of `isDirOwned`: the reason this
@@ -217,9 +222,10 @@ type ToolSkillFactory = {
      * may. A name another feature owns must not be written from a rulesync
      * skill, because `isDirOwned` then refuses to delete it again and the
      * directory outlives the source it came from — so the two hooks have to
-     * agree, and they take the same parameters to make keeping them in step
-     * straightforward. The reason is logged verbatim, so it must not embed
-     * anything read off disk.
+     * agree, and they take the same parameters (bar `isDirOwned`'s optional
+     * `logger`: a write block is reported by the processor itself) to make
+     * keeping them in step straightforward. The reason is logged verbatim, so
+     * it must not embed anything read off disk.
      */
     getDirWriteBlockReason?(params: {
       outputRoot: string;
@@ -953,11 +959,12 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       class: WarpSkill,
       // Warp treats SKILL.md frontmatter as optional (`name` falls back to the
       // skill directory name; `description` falls back to the first non-heading
-      // paragraph up to 512 chars at a sentence or word boundary, or an empty
-      // string in Warp when none exists). Rulesync requires a non-empty
-      // description, so `lenientImport` skips any invalid Warp skill (such as
-      // one with no derivable description) with a warning instead of aborting
-      // the run.
+      // paragraph, truncated like Warp to 512 code points at a sentence or word
+      // boundary, or to an empty string in Warp when none exists). The `warp`
+      // import skips a skill with no derivable description rather than write
+      // an empty one, and `lenientImport` turns that skip, like any other
+      // invalid Warp skill (e.g. malformed frontmatter), into a warning
+      // instead of aborting the run.
       // https://docs.warp.dev/agents/capabilities/skills/
       meta: {
         supportsProject: true,
@@ -1797,6 +1804,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       dirName,
       inputRoots: this.inputRoots,
       global: this.global,
+      logger: this.logger,
     });
   }
 
