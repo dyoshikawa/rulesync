@@ -664,6 +664,118 @@ This is the rule content
       expect(rule.toRulesyncRule().getFrontmatter().globs).toEqual([]);
     });
 
+    it("should import a flow list written over several lines", async () => {
+      const filePath = join(testDir, ".cursor/rules", "multi-line-list.mdc");
+      await writeFileContent(
+        filePath,
+        '---\ndescription: Multi-line list\nglobs: [\n  "src/**",\n  "test/**"\n]\nalwaysApply: false\n---\nBody\n',
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "multi-line-list.mdc",
+      });
+
+      expect(rule.getFrontmatter().globs).toBe("src/**,test/**");
+    });
+
+    it("should import character-class globs as the text Cursor reads", async () => {
+      // A leading `[` alone does not make a YAML list: YAML rejects both
+      // values, which used to fail the whole import.
+      await writeFileContent(
+        join(testDir, ".cursor/rules", "class-dirs.mdc"),
+        "---\ndescription: Numbered dirs\nglobs: [a-z]/**/[0-9]\nalwaysApply: false\n---\nBody\n",
+      );
+      await writeFileContent(
+        join(testDir, ".cursor/rules", "class-list.mdc"),
+        "---\ndescription: Class list\nglobs: [abc]*.ts,src/[x]\nalwaysApply: false\n---\nBody\n",
+      );
+
+      const classDirs = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "class-dirs.mdc",
+      });
+      const classList = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "class-list.mdc",
+      });
+
+      expect(classDirs.getFrontmatter().globs).toBe("[a-z]/**/[0-9]");
+      expect(classDirs.toRulesyncRule().getFrontmatter().globs).toEqual(["[a-z]/**/[0-9]"]);
+      expect(classList.getFrontmatter().globs).toBe("[abc]*.ts,src/[x]");
+      expect(classList.toRulesyncRule().getFrontmatter().globs).toEqual(["[abc]*.ts", "src/[x]"]);
+    });
+
+    it("should keep reading an unclosed bracket glob as text", async () => {
+      // Not a list YAML can read, and not continued on the next line either.
+      const filePath = join(testDir, ".cursor/rules", "unclosed.mdc");
+      await writeFileContent(
+        filePath,
+        "---\ndescription: Unclosed\nglobs: [abc\nalwaysApply: false\n---\nBody\n",
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "unclosed.mdc",
+      });
+
+      expect(rule.getFrontmatter().globs).toBe("[abc");
+    });
+
+    it("should import a bracketed description as plain text", async () => {
+      const filePath = join(testDir, ".cursor/rules", "wip.mdc");
+      await writeFileContent(
+        filePath,
+        "---\ndescription: [WIP]\nglobs: src/**\nalwaysApply: false\n---\nBody\n",
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "wip.mdc",
+      });
+
+      expect(rule.getFrontmatter().description).toBe("[WIP]");
+      const rulesyncFrontmatter = rule.toRulesyncRule().getFrontmatter();
+      expect(rulesyncFrontmatter.description).toBe("[WIP]");
+      expect(rulesyncFrontmatter.cursor?.description).toBe("[WIP]");
+    });
+
+    it("should import a bracketed description with a comma as one string", async () => {
+      // YAML would read `[a, b]` as a two-item list.
+      const filePath = join(testDir, ".cursor/rules", "comma.mdc");
+      await writeFileContent(filePath, "---\ndescription: [a, b]\nalwaysApply: false\n---\nBody\n");
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "comma.mdc",
+      });
+
+      expect(rule.getFrontmatter().description).toBe("[a, b]");
+      expect(rule.toRulesyncRule().getFrontmatter().description).toBe("[a, b]");
+    });
+
+    it("should round-trip a bracketed description through generate and import", async () => {
+      const rulesyncRule = new RulesyncRule({
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath: "wip.md",
+        frontmatter: { targets: ["*"], description: "[WIP]", globs: ["src/**"] },
+        body: "Work in progress.",
+      });
+      const generated = CursorRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+      await writeFileContent(
+        join(testDir, generated.getRelativeDirPath(), generated.getRelativeFilePath()),
+        generated.getFileContent(),
+      );
+
+      const imported = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: generated.getRelativeFilePath(),
+      });
+
+      expect(imported.getFrontmatter()).toEqual({ description: "[WIP]", globs: "src/**" });
+      expect(imported.toRulesyncRule().getFrontmatter().description).toBe("[WIP]");
+    });
+
     it("should leave a null globs value to YAML", async () => {
       const filePath = join(testDir, ".cursor/rules", "null-globs.mdc");
       await writeFileContent(

@@ -5,6 +5,8 @@ import { z } from "zod/mini";
 
 import {
   findFrontmatterBlockBounds,
+  isFlowListValue,
+  isSingleLineFlowListValue,
   MAX_FRONTMATTER_DEPTH,
   MAX_FRONTMATTER_RAW_CHARS,
   MAX_FRONTMATTER_STRING_CHARS,
@@ -1308,6 +1310,46 @@ Body.`;
 
       expect(parseFrontmatterWithYamlRepair(content)).toEqual(parseFrontmatter(content));
     });
+  });
+});
+
+describe("isSingleLineFlowListValue", () => {
+  it("accepts a whole flow list, with or without a trailing comment", () => {
+    expect(isSingleLineFlowListValue('["*.ts", "*.md"]')).toBe(true);
+    expect(isSingleLineFlowListValue('["*.ts"] # note')).toBe(true);
+    expect(isSingleLineFlowListValue("[]")).toBe(true);
+  });
+
+  it("rejects character-class globs and other values YAML does not read as a list", () => {
+    expect(isSingleLineFlowListValue("[a-z]/**/[0-9]")).toBe(false);
+    expect(isSingleLineFlowListValue("[abc]*.ts,src/[x]")).toBe(false);
+    expect(isSingleLineFlowListValue("[*.ts, *.md]")).toBe(false);
+    expect(isSingleLineFlowListValue("[a]: b")).toBe(false);
+    expect(isSingleLineFlowListValue("[abc")).toBe(false);
+    expect(isSingleLineFlowListValue("*.ts")).toBe(false);
+  });
+
+  it("does not hand YAML a value longer than the frontmatter block may be", () => {
+    const items = Array.from({ length: MAX_FRONTMATTER_RAW_CHARS / 2 }, () => "a");
+    const value = `[${items.join(",")}]`;
+
+    expect(value.length).toBeGreaterThan(MAX_FRONTMATTER_RAW_CHARS);
+    expect(isSingleLineFlowListValue(value)).toBe(false);
+  });
+});
+
+describe("isFlowListValue", () => {
+  it("accepts a whole flow list and the first line of a multi-line one", () => {
+    expect(isFlowListValue('["*.ts", "*.md"]')).toBe(true);
+    expect(isFlowListValue("[")).toBe(true);
+    expect(isFlowListValue('["*.ts",')).toBe(true);
+    expect(isFlowListValue('["a]",')).toBe(true);
+  });
+
+  it("rejects character-class globs and values that do not start with a bracket", () => {
+    expect(isFlowListValue("[abc]*.ts")).toBe(false);
+    expect(isFlowListValue("[a-z]/**/[0-9]")).toBe(false);
+    expect(isFlowListValue("src/[x]")).toBe(false);
   });
 });
 

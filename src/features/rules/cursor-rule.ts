@@ -12,6 +12,7 @@ import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import {
   findFrontmatterBlockBounds,
+  isSingleLineFlowListValue,
   parseFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
@@ -44,12 +45,6 @@ const CURSOR_RAW_SCALAR_LINE_PATTERN = /^(description|globs):[ \t]+(\S.*)$/;
  * the first place).
  */
 const CURSOR_VALUE_LEFT_TO_YAML_PATTERN = /^(?:null|~)$/i;
-
-/**
- * A YAML flow sequence, left to YAML for `globs` only: Cursor shows a
- * `description` such as `[WIP]` as plain text.
- */
-const CURSOR_FLOW_SEQUENCE_PATTERN = /^\[.*\]$/;
 
 /**
  * Globs that match the whole project, and so say nothing `alwaysApply: true`
@@ -213,12 +208,17 @@ export class CursorRule extends ToolRule {
         }
         const [, key = "", rawValue = ""] = match;
         const value = rawValue.trimEnd();
-        // A value already quoted, or written as a block scalar or flow list, is
-        // read by YAML as its author intended and stays untouched.
+        // A value already quoted, a block scalar, a null keyword, or (for
+        // `globs` only) a one-line YAML flow list is read by YAML as its author
+        // intended and stays untouched. Cursor shows a `description` such as
+        // `[WIP]` as plain text, and a character-class glob such as
+        // `[a-z]/**/[0-9]` is not a list YAML can read, so both are quoted
+        // below like any other raw value. A flow list that goes on over more
+        // lines is left to YAML by the continuation check that follows.
         if (
           /^["'|>]/.test(value) ||
           CURSOR_VALUE_LEFT_TO_YAML_PATTERN.test(value) ||
-          (key === "globs" && CURSOR_FLOW_SEQUENCE_PATTERN.test(value))
+          (key === "globs" && isSingleLineFlowListValue(value))
         ) {
           return line;
         }

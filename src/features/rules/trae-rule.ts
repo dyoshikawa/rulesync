@@ -11,11 +11,11 @@ import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import {
   findFrontmatterBlockBounds,
+  isFlowListValue,
   parseFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { warnWithFallback } from "../../utils/logger.js";
-import { loadYaml } from "../../utils/yaml.js";
 import { CursorRule } from "./cursor-rule.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import { extractRulesDirSubprojectPath } from "./rules-dir-subproject-path.js";
@@ -60,24 +60,6 @@ type TraeRuleOutputFrontmatter = {
  */
 const UNQUOTED_GLOBS_LINE_REGEX =
   /^globs:[ \t]*(?!(?:null|Null|NULL|~|true|True|TRUE|false|False|FALSE)[ \t]*(?:#[^\r\n]*)?$)(?![|>])([^\s"'][^\r\n]*)$/m;
-
-/**
- * Whether a leading-`[` `globs:` value is a YAML flow list, which is left for
- * YAML to read: a single-line list (`["*.ts", "*.md"]`, optionally followed by
- * a comment), or the first line of a multi-line one (no `]` yet, or a trailing
- * `,` or `[`). Anything else, such as the character-class glob `[abc]*.ts`, is
- * quoted as a glob.
- */
-function isFlowListValue(value: string): boolean {
-  if (!value.includes("]") || /[,[]$/.test(value)) {
-    return true;
-  }
-  try {
-    return Array.isArray(loadYaml(value));
-  } catch {
-    return false;
-  }
-}
 
 /** Globs that match every file, and so add nothing to an always-applied rule. */
 const UNIVERSAL_GLOBS = new Set(["**/*", "*"]);
@@ -252,9 +234,9 @@ export class TraeRule extends ToolRule {
         // Trimmed here rather than in the regex, whose lazy value followed by
         // `[ \t]*$` backtracks quadratically on a long run of blanks.
         const value = rawValue.trimEnd();
-        return value.startsWith("[") && isFlowListValue(value)
-          ? match
-          : `globs: ${JSON.stringify(value)}`;
+        // A YAML flow list stays a list; a character-class glob such as
+        // `[abc]*.ts` is quoted like any other glob.
+        return isFlowListValue(value) ? match : `globs: ${JSON.stringify(value)}`;
       });
     return parseFrontmatter(fileContent.slice(0, start) + block + fileContent.slice(end), filePath);
   }

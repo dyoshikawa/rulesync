@@ -12,6 +12,7 @@ import { toPosixPath } from "./file.js";
 import { warnOnceWithFallback } from "./logger.js";
 import { isPrototypePollutionKey } from "./prototype-pollution.js";
 import { isPlainObject } from "./type-guards.js";
+import { loadYaml } from "./yaml.js";
 
 /**
  * Upper bound on the number of values a frontmatter document may expand to
@@ -532,6 +533,46 @@ function repairFrontmatterLine(line: string): RepairedLine {
     line: `${key}: ${JSON.stringify(value)}${carriageReturn}`,
     droppedComment: value !== rawValue.trimEnd(),
   };
+}
+
+/**
+ * Whether an unquoted frontmatter value is a whole YAML flow list on one line
+ * (`["*.ts", "*.md"]`, optionally followed by a comment): it starts with `[`
+ * and YAML actually reads it as a list. A character-class glob such as
+ * `[abc]*.ts` or `[a-z]/**\/[0-9]` also starts with `[`, but YAML rejects it
+ * (or reads it as something other than a list), so it is a glob for the
+ * caller to quote.
+ *
+ * The rule loaders ask this before `parseFrontmatter` measures the block, so a
+ * value longer than {@link MAX_FRONTMATTER_RAW_CHARS} is not handed to YAML
+ * here either; its block is refused by that guard whatever this answers.
+ */
+export function isSingleLineFlowListValue(value: string): boolean {
+  if (!value.startsWith("[") || value.length > MAX_FRONTMATTER_RAW_CHARS) {
+    return false;
+  }
+  try {
+    return Array.isArray(loadYaml(value));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether an unquoted `globs:` value is a YAML flow list, which the Trae rule
+ * loader leaves for YAML to read: a single-line list (see
+ * {@link isSingleLineFlowListValue}), or the first line of a multi-line one
+ * (no `]` yet, or a trailing `,` or `[`). Anything else, such as the
+ * character-class glob `[abc]*.ts`, is a glob for the caller to quote.
+ */
+export function isFlowListValue(value: string): boolean {
+  if (!value.startsWith("[")) {
+    return false;
+  }
+  if (!value.includes("]") || /[,[]$/.test(value)) {
+    return true;
+  }
+  return isSingleLineFlowListValue(value);
 }
 
 /**
