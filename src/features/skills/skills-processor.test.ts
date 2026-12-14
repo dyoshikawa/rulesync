@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
@@ -2784,6 +2785,46 @@ Test skill content`;
       expect(dirsToDelete[0]).toBeInstanceOf(ClaudecodeSkill);
       expect(dirsToDelete[0]?.getDirName()).toBe("test-skill");
     });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "should keep an unreadable global copilot skill named after a command a candidate, with a warning",
+      async () => {
+        // Whether a copilot command generated it cannot be told, so it stays
+        // an ordinary personal skill, as before; the skills side now says so,
+        // since the commands side only reports the command it skips.
+        const logger = createMockLogger();
+        const processor = new SkillsProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "copilot",
+          global: true,
+        });
+        await writeFileContent(
+          join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md"),
+          '---\ntargets: ["copilot"]\ndescription: Review\n---\nBody\n',
+        );
+        const skillDir = join(testDir, ".copilot", "skills", "review");
+        await writeFileContent(
+          join(skillDir, "SKILL.md"),
+          "---\nname: review\ndescription: Review\ndisable-model-invocation: true\n---\nBody\n",
+        );
+        await chmod(skillDir, 0o000);
+        let dirsToDelete: Awaited<ReturnType<SkillsProcessor["loadToolDirsToDelete"]>>;
+        try {
+          dirsToDelete = await processor.loadToolDirsToDelete();
+        } finally {
+          await chmod(skillDir, 0o755);
+        }
+
+        expect(dirsToDelete.map((dir) => dir.getDirName())).toEqual(["review"]);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `${join(".copilot", "skills", "review")} in the home directory could not be read`,
+          ),
+        );
+      },
+    );
 
     it.skipIf(process.platform === "win32")(
       "should skip a project skills root reached through a linked parent directory",
