@@ -20,11 +20,18 @@ import {
 } from "../../constants/junie-paths.js";
 import type { ValidationResult } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
+import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
-import { directoryExists, listFileNames, readFileContentOrNull } from "../../utils/file.js";
+import {
+  directoryExists,
+  fileExists,
+  listFileNames,
+  readFileContentOrNull,
+} from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
@@ -180,28 +187,44 @@ function isValidProviderId(id: string): boolean {
 
 /**
  * The profile ID of a model: `<provider>--<model-key>`, or the provider ID
- * alone when the provider's only model has the provider's own ID as its key.
- * That second form is how a hand-written profile without the separator is
- * imported (see {@link fromJunieProfileId}), so it keeps its file name and
- * the default that points at it.
+ * alone when the model's key is the provider's own ID. That second form is
+ * how a hand-written profile without the separator is imported (see
+ * {@link fromJunieProfileId}), so it keeps its file name and the default that
+ * points at it. It depends on the two IDs only, never on how many models the
+ * provider has, so adding or removing another model does not rename the
+ * profile and leave a copy under the old name behind.
  */
 export function toJunieProfileId({
   providerId,
   modelKey,
-  modelCount,
 }: {
   providerId: string;
   modelKey: string;
-  modelCount: number;
 }): string {
-  if (providerId === modelKey && modelCount === 1) return providerId;
+  if (providerId === modelKey) return providerId;
   return `${providerId}${JUNIE_PROFILE_ID_SEPARATOR}${modelKey}`;
+}
+
+/** Whether a profile ID is a provider ID alone, without a model key. */
+function isProviderNamedJunieProfileId(profileId: string): boolean {
+  return !profileId.includes(JUNIE_PROFILE_ID_SEPARATOR);
+}
+
+/**
+ * The profile ID an earlier Rulesync version gave a model whose key is the
+ * provider's own ID when the provider had more than one model, or `undefined`
+ * for a profile ID of the `<provider>--<model-key>` form.
+ */
+function toLegacyJunieProfileId(profileId: string): string | undefined {
+  return isProviderNamedJunieProfileId(profileId)
+    ? `${profileId}${JUNIE_PROFILE_ID_SEPARATOR}${profileId}`
+    : undefined;
 }
 
 /**
  * The provider ID and model key a profile ID stands for. A profile ID without
  * the separator (a hand-written profile) stands for itself on both sides, the
- * inverse of the single-model form of {@link toJunieProfileId}.
+ * inverse of the provider-ID-only form of {@link toJunieProfileId}.
  */
 function fromJunieProfileId(profileId: string): { providerId: string; modelKey: string } {
   const index = profileId.indexOf(JUNIE_PROFILE_ID_SEPARATOR);
@@ -323,32 +346,271 @@ export function toJunieProfiles({
         logger,
       });
       if (profile) {
-        out[toJunieProfileId({ providerId, modelKey, modelCount: models.length })] = profile;
+        out[toJunieProfileId({ providerId, modelKey })] = profile;
       }
     }
   }
   return out;
 }
 
+// Profile fields that authenticate to the endpoint. They belong to the
+// endpoint they were set for, so a merge that moves the profile to another
+// endpoint does not carry them over.
+const JUNIE_CREDENTIAL_PROFILE_FIELDS = ["apiKey", "auth", "extraHeaders", "extraBody"] as const;
+
+// The model roles a profile may configure on their own. A role can hold its
+// own credential fields, and one without its own `baseUrl` sends them to the
+// profile's `baseUrl`.
+// @see https://junie.jetbrains.com/docs/custom-llm-models.html
+const JUNIE_MODEL_ROLE_FIELDS = ["primaryModel", "fasterModel"] as const;
+
+const formatFieldList = (fields: readonly string[]): string =>
+  fields.map((field) => quoteForLog(field)).join(", ");
+
+const trimTrailingSlashes = (url: string): string => url.replace(/\/+$/, "");
+
+/**
+ * An endpoint URL reduced to where its requests go: the origin (scheme, host
+ * and port, which `URL` writes in lower case) and the path without trailing
+ * slashes. A URL that does not parse, or whose scheme has no origin, is
+ * compared as written, without trailing slashes.
+ */
+function normalizeJunieEndpoint(url: string): string {
+  if (URL.canParse(url)) {
+    const parsed = new URL(url);
+    if (parsed.origin !== "null") {
+      return `${parsed.origin}${trimTrailingSlashes(parsed.pathname)}`;
+    }
+  }
+  return trimTrailingSlashes(url);
+}
+
+/** The models.dev base URL a profile's endpoint comes from, when it has one. */
+function junieProfileApi({
+  apiType,
+  baseUrl,
+  id,
+}: {
+  apiType?: unknown;
+  baseUrl: string;
+  id?: unknown;
+}): string | undefined {
+  if (typeof apiType !== "string" || typeof id !== "string") return undefined;
+  return fromJunieBaseUrl({ apiType, baseUrl, modelId: id });
+}
+
+// Characters a URL parser drops or rewrites: whitespace and backslashes.
+const URL_REWRITTEN_CHARACTER = /[\s\\]/;
+// A `.` or `..` path segment, plain or percent-encoded, which the parser
+// resolves away.
+const URL_DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i;
+// The authority of a URL written with `//`.
+const URL_AUTHORITY = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/;
+
+/**
+ * Whether a `baseUrl` is written so that its parsed form, which the endpoint
+ * comparison reads, may not show where requests go: it holds user info or a
+ * fragment, a `.` or `..` path segment, a backslash, whitespace or a control
+ * character, a scheme without `//`, or a host written other than as it parses
+ * (see {@link hasAmbiguousJunieHost}). Such a URL is never taken for the
+ * endpoint of another URL.
+ */
+function isAmbiguousJunieEndpoint(url: string): boolean {
+  const authority = URL_AUTHORITY.exec(url)?.[1];
+  if (
+    URL_REWRITTEN_CHARACTER.test(url) ||
+    stripControlCharacters(url) !== url ||
+    url.includes("#") ||
+    authority?.includes("@") === true ||
+    URL_DOT_SEGMENT.test(url.split("?", 1)[0] ?? url)
+  ) {
+    return true;
+  }
+  if (!URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  return (
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    !url.toLowerCase().startsWith(`${parsed.protocol}//`) ||
+    hasAmbiguousJunieHost({ authority, hostname: parsed.hostname })
+  );
+}
+
+/**
+ * Whether the host a URL is written with is not, in lower case, the host it
+ * parses to: a non-ASCII or percent-encoded host (which IDNA maps, as it maps
+ * U+3002 to `.`) or one the parser rewrites (an IPv4 shorthand such as
+ * `0x7f.1`). Junie's JVM parser may resolve such a host differently.
+ */
+function hasAmbiguousJunieHost({
+  authority,
+  hostname,
+}: {
+  authority: string | undefined;
+  hostname: string;
+}): boolean {
+  if (authority === undefined) return true;
+  if (/[^\u0021-\u007e]/u.test(authority) || authority.includes("%")) return true;
+  const host = authority.startsWith("[")
+    ? authority.slice(0, authority.indexOf("]") + 1)
+    : authority.replace(/:[^:]*$/, "");
+  return host.toLowerCase() !== hostname;
+}
+
+/**
+ * Whether an existing profile sends its requests to the endpoint the generated
+ * profile names: the same origin (scheme, host and port) and path. Both sides
+ * are compared by the models.dev base URL their `baseUrl` comes from, so a
+ * Google model's `id` in the path, or a trailing slash, does not make another
+ * endpoint; a `baseUrl` that does not end with its API type's path is
+ * compared whole. The query string is not compared, since it does not change
+ * where requests go (and Azure's `api-key` would otherwise never carry over).
+ * An ambiguous `baseUrl` (see {@link isAmbiguousJunieEndpoint}) is the same
+ * endpoint only as the very same string. Junie requires `baseUrl`, so a file
+ * without a string one has no endpoint its credentials were used with.
+ */
+function isSameJunieEndpoint({
+  existing,
+  generated,
+}: {
+  existing: Record<string, unknown>;
+  generated: JunieProfile;
+}): boolean {
+  if (typeof existing.baseUrl !== "string" || generated.baseUrl === undefined) return false;
+  if (existing.baseUrl === generated.baseUrl) return true;
+  if (isAmbiguousJunieEndpoint(existing.baseUrl) || isAmbiguousJunieEndpoint(generated.baseUrl)) {
+    return false;
+  }
+  const existingApi = junieProfileApi({ ...existing, baseUrl: existing.baseUrl });
+  const generatedApi = junieProfileApi({ ...generated, baseUrl: generated.baseUrl });
+  if (existingApi !== undefined && generatedApi !== undefined) {
+    return normalizeJunieEndpoint(existingApi) === normalizeJunieEndpoint(generatedApi);
+  }
+  return normalizeJunieEndpoint(existing.baseUrl) === normalizeJunieEndpoint(generated.baseUrl);
+}
+
+/**
+ * A URL as a warning shows it, quoted and without control characters, and
+ * without its user info, query string or fragment, since any of them can hold
+ * a key (Google's REST API takes one as `?key=`).
+ *
+ * The raw string is read first: an unencoded `/`, `?` or `#` in a password
+ * makes the parser take the part before it for the host, so a URL with an
+ * `@` anywhere shows its scheme, `***@` and what follows its last `@`, cut at
+ * the first `?` or `#` after it (an `@` in the path or query hides more than
+ * it needs to). Only a URL without `@` shows its parsed form, with a query
+ * string as `?…`; one that does not parse, or has no host, is cut at its
+ * first `?` or `#`.
+ */
+function quoteUrlForLog(url: string): string {
+  const at = url.lastIndexOf("@");
+  if (at !== -1) {
+    const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(url)?.[0] ?? "";
+    return quoteForLog(`${scheme}***@${cutAtQueryOrFragment(url.slice(at + 1))}`);
+  }
+  if (URL.canParse(url)) {
+    const parsed = new URL(url);
+    if (parsed.host !== "") {
+      const query = parsed.search === "" ? "" : "?…";
+      return quoteForLog(`${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`);
+    }
+  }
+  return quoteForLog(cutAtQueryOrFragment(url));
+}
+
+/** `text` up to its first `?` or `#`, with `…` in place of what is cut. */
+function cutAtQueryOrFragment(text: string): string {
+  const cut = text.search(/[?#]/);
+  return cut === -1 ? text : `${text.slice(0, cut)}…`;
+}
+
+const describeJunieEndpoint = (baseUrl: unknown): string =>
+  typeof baseUrl === "string" ? `at ${quoteUrlForLog(baseUrl)}` : "without a `baseUrl`";
+
 /**
  * The generated profile merged over an existing profile file with the same
  * ID: the fields Rulesync maps are replaced, and every other field is kept. A
  * hand-set `apiKey` is kept as well when the source names no `env`, since
- * Rulesync has nothing to put in its place. An existing file that is not a
- * JSON object is left alone (`undefined`) rather than overwritten.
+ * Rulesync has nothing to put in its place, and a `baseUrl` that differs from
+ * the generated one only by trailing slashes is kept as written. When the
+ * merge moves the profile to another endpoint (see
+ * {@link isSameJunieEndpoint}), the credential fields (`apiKey`, `auth`,
+ * `extraHeaders`, `extraBody`) are not carried over, nor those of a
+ * `primaryModel` or `fasterModel` without its own `baseUrl`, with a warning,
+ * so they never follow the profile to an endpoint they were not set for.
+ *
+ * `providerNamedProfileId` is set for a profile named by its provider ID alone
+ * (a model whose key is the provider's own ID), the name a hand-written
+ * profile of another model can share. Such a file holding another model `id`
+ * at another endpoint is left alone, with a warning; one holding another `id`
+ * at the same endpoint is merged, with a warning.
+ *
+ * An existing file that is not a JSON object is left alone as well. Every
+ * file left alone is reported as `undefined`.
  */
 export function mergeJunieProfile({
   relativePath,
   existingContent,
   generated,
+  providerNamedProfileId,
   logger,
 }: {
   relativePath: string;
   existingContent: string | null;
   generated: JunieProfile;
+  providerNamedProfileId?: string;
   logger?: Logger;
 }): Record<string, unknown> | undefined {
   if (existingContent === null || existingContent.trim() === "") return generated;
+  const existing = parseExistingJunieProfile({ relativePath, existingContent, logger });
+  if (existing === undefined) return undefined;
+  const idChanged = existing.id !== undefined && existing.id !== generated.id;
+  const sameEndpoint = isSameJunieEndpoint({ existing, generated });
+  if (providerNamedProfileId !== undefined && idChanged && !sameEndpoint) {
+    const own = quoteForLog(providerNamedProfileId);
+    logger?.warn(
+      `Junie models: not writing ${relativePath}: it holds a profile of the model ${quoteValueForWarning(existing.id)} ${describeJunieEndpoint(existing.baseUrl)}, not of provider ${own}'s model ${own} (${quoteValueForWarning(generated.id)} ${describeJunieEndpoint(generated.baseUrl)}). A model whose key is the provider's own ID takes the provider ID alone as its profile ID; if the file is a hand-written profile of another model, rename the file, or give the model another key in .rulesync/models.jsonc.`,
+    );
+    return undefined;
+  }
+  const { carried, droppedCredentials } = carryJunieProfileFields({
+    existing,
+    generated,
+    sameEndpoint,
+  });
+  const keepsWrittenBaseUrl =
+    typeof existing.baseUrl === "string" &&
+    trimTrailingSlashes(existing.baseUrl) === generated.baseUrl;
+  const merged: Record<string, unknown> = {
+    ...carried,
+    ...generated,
+    ...(keepsWrittenBaseUrl && { baseUrl: existing.baseUrl }),
+  };
+  warnOnJunieProfileMerge({
+    relativePath,
+    existing,
+    generated,
+    merged,
+    sharedNameProviderId: idChanged ? providerNamedProfileId : undefined,
+    droppedCredentials,
+    logger,
+  });
+  return merged;
+}
+
+/**
+ * An existing profile file as a JSON object, or `undefined`, with a warning,
+ * when it is not one (it is then left alone).
+ */
+function parseExistingJunieProfile({
+  relativePath,
+  existingContent,
+  logger,
+}: {
+  relativePath: string;
+  existingContent: string;
+  logger?: Logger;
+}): Record<string, unknown> | undefined {
   let existing: unknown;
   try {
     existing = JSON.parse(existingContent);
@@ -365,18 +627,190 @@ export function mergeJunieProfile({
     );
     return undefined;
   }
-  const merged: Record<string, unknown> = {
+  return existing;
+}
+
+/**
+ * The fields of an existing profile that the merge carries over: every field
+ * Rulesync does not map, and a hand-set `apiKey` when the source names no
+ * `env`. When the endpoint changes, the credential fields among them are left
+ * out, and so are those of each model role that sends them to the profile's
+ * `baseUrl`; they are reported as dropped (`primaryModel.auth` for a role's).
+ */
+function carryJunieProfileFields({
+  existing,
+  generated,
+  sameEndpoint,
+}: {
+  existing: Record<string, unknown>;
+  generated: JunieProfile;
+  sameEndpoint: boolean;
+}): { carried: Record<string, unknown>; droppedCredentials: string[] } {
+  const keepsHandSetApiKey = generated.apiKey === undefined && typeof existing.apiKey === "string";
+  const carried: Record<string, unknown> = {
     ...withoutKeys(existing, JUNIE_MAPPED_PROFILE_FIELDS),
-    ...(generated.apiKey === undefined &&
-      typeof existing.apiKey === "string" && { apiKey: existing.apiKey }),
-    ...generated,
+    ...(keepsHandSetApiKey && { apiKey: existing.apiKey }),
   };
-  if (!isDeepStrictEqual(existing, merged)) {
-    logger?.warn(
-      `Junie models: updating ${relativePath} with the generated profile (fields Rulesync has no slot for are kept).`,
+  if (sameEndpoint) return { carried, droppedCredentials: [] };
+  const droppedCredentials: string[] = JUNIE_CREDENTIAL_PROFILE_FIELDS.filter((field) =>
+    Object.hasOwn(carried, field),
+  );
+  const stripped = withoutKeys(carried, JUNIE_CREDENTIAL_PROFILE_FIELDS);
+  for (const role of JUNIE_MODEL_ROLE_FIELDS) {
+    const value = stripped[role];
+    // A role with an endpoint of its own keeps the credentials set for it; a
+    // `baseUrl` that is not an absolute URL gives it none.
+    if (!isRecord(value)) continue;
+    if (typeof value.baseUrl === "string" && URL.canParse(value.baseUrl)) continue;
+    const roleCredentials = JUNIE_CREDENTIAL_PROFILE_FIELDS.filter((field) =>
+      Object.hasOwn(value, field),
+    );
+    if (roleCredentials.length === 0) continue;
+    stripped[role] = withoutKeys(value, JUNIE_CREDENTIAL_PROFILE_FIELDS);
+    droppedCredentials.push(...roleCredentials.map((field) => `${role}.${field}`));
+  }
+  return { carried: stripped, droppedCredentials };
+}
+
+/**
+ * What the file keeps of its own, as a clause for a warning, or `undefined`
+ * when it keeps nothing. `kept` comes from the merge result.
+ */
+function formatJunieKeptClause(kept: readonly string[]): string | undefined {
+  const unmapped = kept.filter((field) => field !== "apiKey");
+  const clauses = [
+    ...(unmapped.length > 0
+      ? [`keeps ${formatFieldList(unmapped)}, which Rulesync has no slot for`]
+      : []),
+    ...(kept.includes("apiKey")
+      ? ["keeps its hand-set `apiKey`, since the provider names no `env` to write in its place"]
+      : []),
+  ];
+  return clauses.length > 0 ? `the file ${clauses.join(", and ")}` : undefined;
+}
+
+/** The warning about credential fields a merge did not carry over. */
+function formatDroppedJunieCredentials({
+  relativePath,
+  existingBaseUrl,
+  generatedBaseUrl,
+  droppedCredentials,
+}: {
+  relativePath: string;
+  existingBaseUrl: unknown;
+  generatedBaseUrl: string | undefined;
+  droppedCredentials: readonly string[];
+}): string {
+  const [subject, object, verb] =
+    droppedCredentials.length === 1 ? ["it", "it", "was"] : ["they", "them", "were"];
+  const fields = formatFieldList(droppedCredentials);
+  const target = quoteUrlForLog(generatedBaseUrl ?? "");
+  const reason =
+    typeof existingBaseUrl === "string"
+      ? `moves from the endpoint ${quoteUrlForLog(existingBaseUrl)} to ${target}, so Rulesync does not carry over ${fields}, which ${verb} set for the old one`
+      : `has no \`baseUrl\`, so Rulesync does not carry ${fields} over to ${target}: it is not known which endpoint ${subject} ${verb} set for`;
+  return `Junie models: ${relativePath} ${reason}. Set ${object} again if the new endpoint needs ${object}.`;
+}
+
+/**
+ * Report what a merge into an existing profile did. The kept fields come from
+ * the merge result, so the warnings name exactly what stays in the file.
+ * `sharedNameProviderId` is set when a profile named by its provider ID alone
+ * held another model `id`.
+ */
+function warnOnJunieProfileMerge({
+  relativePath,
+  existing,
+  generated,
+  merged,
+  sharedNameProviderId,
+  droppedCredentials,
+  logger,
+}: {
+  relativePath: string;
+  existing: Record<string, unknown>;
+  generated: JunieProfile;
+  merged: Record<string, unknown>;
+  sharedNameProviderId: string | undefined;
+  droppedCredentials: readonly string[];
+  logger?: Logger;
+}): void {
+  if (!logger) return;
+  const keptClause = formatJunieKeptClause(
+    Object.keys(merged).filter((field) => !Object.hasOwn(generated, field)),
+  );
+  const keptSuffix = keptClause === undefined ? "" : `; ${keptClause}`;
+  if (sharedNameProviderId !== undefined) {
+    const own = quoteForLog(sharedNameProviderId);
+    logger.warn(
+      `Junie models: ${relativePath} holds a profile of the model ${quoteValueForWarning(existing.id)}, and Rulesync writes provider ${own}'s model ${own} (${quoteValueForWarning(generated.id)}) to it, because a model whose key is the provider's own ID takes the provider ID alone as its profile ID${keptSuffix}. If it is a hand-written profile of another model, rename it, or give the model another key in .rulesync/models.jsonc.`,
     );
   }
-  return merged;
+  if (droppedCredentials.length > 0) {
+    logger.warn(
+      formatDroppedJunieCredentials({
+        relativePath,
+        existingBaseUrl: existing.baseUrl,
+        generatedBaseUrl: generated.baseUrl,
+        droppedCredentials,
+      }),
+    );
+  }
+  if (!isDeepStrictEqual(existing, merged)) {
+    logger.warn(`Junie models: updating ${relativePath} with the generated profile${keptSuffix}.`);
+  }
+}
+
+/**
+ * The profile file Rulesync writes for `profileId`: the generated profile
+ * merged over the existing file, or `undefined` when the existing file is
+ * left alone (see {@link mergeJunieProfile}).
+ */
+async function readMergedJunieProfile({
+  outputRoot,
+  profileId,
+  generated,
+  logger,
+}: {
+  outputRoot: string;
+  profileId: string;
+  generated: JunieProfile;
+  logger?: Logger;
+}): Promise<Record<string, unknown> | undefined> {
+  const relativePath = join(JUNIE_MODELS_DIR_PATH, `${profileId}.json`);
+  return mergeJunieProfile({
+    relativePath,
+    existingContent: await readFileContentOrNull(join(outputRoot, relativePath)),
+    generated,
+    ...(isProviderNamedJunieProfileId(profileId) && { providerNamedProfileId: profileId }),
+    logger,
+  });
+}
+
+/**
+ * Warn about the same model left under the `<provider>--<provider>` name an
+ * earlier Rulesync version gave a model whose key is the provider's own ID
+ * while the provider had more than one model; Junie would offer both. Nothing
+ * is deleted, since the file may be the user's.
+ */
+async function warnOnLegacyJunieProfileName({
+  outputRoot,
+  profileId,
+  relativePath,
+  logger,
+}: {
+  outputRoot: string;
+  profileId: string;
+  relativePath: string;
+  logger?: Logger;
+}): Promise<void> {
+  const legacyProfileId = toLegacyJunieProfileId(profileId);
+  if (!logger || legacyProfileId === undefined) return;
+  const legacyRelativePath = join(JUNIE_MODELS_DIR_PATH, `${legacyProfileId}.json`);
+  if (!(await fileExists(join(outputRoot, legacyRelativePath)))) return;
+  logger.warn(
+    `Junie models: ${legacyRelativePath} holds provider "${profileId}"'s model "${profileId}" under the name an earlier Rulesync version gave it while the provider had more than one model. Rulesync now always writes that model as ${relativePath}, so Junie lists it twice: remove ${legacyRelativePath} (Rulesync never deletes a profile) and point any \`custom:${legacyProfileId}\` reference at \`custom:${profileId}\`.`,
+  );
 }
 
 /**
@@ -408,7 +842,7 @@ function toJunieDefaultProfileId({
   const profileId =
     modelKey === undefined || models === undefined
       ? undefined
-      : toJunieProfileId({ providerId, modelKey, modelCount: Object.keys(models).length });
+      : toJunieProfileId({ providerId, modelKey });
   if (profileId === undefined || !Object.hasOwn(profiles, profileId)) {
     logger?.warn(
       `Junie models: not writing the default model: "${providerId}/${defaultValue.model}" is not a model Rulesync writes a Junie profile for.`,
@@ -445,7 +879,7 @@ function fromJunieApiKey({
   const name = ENV_REFERENCE_PATTERN.exec(apiKey.trim())?.[1];
   if (name === undefined) {
     logger?.warn(
-      `Junie models: the \`apiKey\` of profile "${profileId}" is not a \`\${VAR}\` reference, so it is not imported. Set it as an \`env\` name in .rulesync/models.jsonc.`,
+      `Junie models: the \`apiKey\` of profile ${quoteForLog(profileId)} is not a \`\${VAR}\` reference, so it is not imported. Set it as an \`env\` name in .rulesync/models.jsonc.`,
     );
     return undefined;
   }
@@ -463,28 +897,28 @@ function fromJunieProfile({
   const { id, baseUrl, apiType } = profile;
   if (!id || !baseUrl || !apiType) {
     logger?.warn(
-      `Junie models: profile "${profileId}" lacks one of \`id\`, \`baseUrl\` and \`apiType\`, so it is not imported.`,
+      `Junie models: profile ${quoteForLog(profileId)} lacks one of \`id\`, \`baseUrl\` and \`apiType\`, so it is not imported.`,
     );
     return undefined;
   }
   const npm = NPM_BY_JUNIE_API_TYPE[apiType];
   if (npm === undefined) {
     logger?.warn(
-      `Junie models: profile "${profileId}" uses the \`apiType\` "${apiType}", which has no models.dev package, so it is not imported.`,
+      `Junie models: profile ${quoteForLog(profileId)} uses the \`apiType\` ${quoteForLog(apiType)}, which has no models.dev package, so it is not imported.`,
     );
     return undefined;
   }
   const api = fromJunieBaseUrl({ apiType, baseUrl, modelId: id });
   if (api === undefined) {
     logger?.warn(
-      `Junie models: profile "${profileId}" has a \`baseUrl\` that does not end with the "${endpointSuffix({ apiType, modelId: id })}" path of its \`apiType\` "${apiType}", so it is not imported (generate would append that path to it again).`,
+      `Junie models: profile ${quoteForLog(profileId)} has a \`baseUrl\` that does not end with the ${quoteForLog(endpointSuffix({ apiType, modelId: id }))} path of its \`apiType\` ${quoteForLog(apiType)}, so it is not imported (generate would append that path to it again).`,
     );
     return undefined;
   }
   const unmapped = JUNIE_UNMAPPED_PROFILE_FIELDS.filter((field) => Object.hasOwn(profile, field));
   if (unmapped.length > 0) {
     logger?.warn(
-      `Junie models: profile "${profileId}" sets ${unmapped.map((field) => `\`${field}\``).join(", ")}, which .rulesync/models.jsonc has no slot for, so ${unmapped.length === 1 ? "it is" : "they are"} not imported.`,
+      `Junie models: profile ${quoteForLog(profileId)} sets ${unmapped.map((field) => `\`${field}\``).join(", ")}, which .rulesync/models.jsonc has no slot for, so ${unmapped.length === 1 ? "it is" : "they are"} not imported.`,
     );
   }
   const env = fromJunieApiKey({ profileId, apiKey: profile.apiKey, logger });
@@ -519,10 +953,38 @@ function fromJunieProfiles({
   logger?: Logger;
 }): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
-  for (const imported of profiles) {
+  const converted = new Map<string, NonNullable<ReturnType<typeof fromJunieProfile>>>();
+  const convert = (imported: ImportedProfile): void => {
     const entry = fromJunieProfile({ ...imported, logger });
-    if (!entry) continue;
-    const { providerId, modelKey } = fromJunieProfileId(imported.profileId);
+    if (entry) converted.set(imported.profileId, entry);
+  };
+  // `<p>--<p>` stands for the same model as `<p>`, the name Rulesync writes.
+  // When `<p>` is importable, the older name is ignored before it is read, so
+  // it contributes nothing (neither the model nor the provider's endpoint, key
+  // or name) and gets no warning of its own.
+  const isLegacyName = (profileId: string): boolean => {
+    const { providerId, modelKey } = fromJunieProfileId(profileId);
+    return profileId !== providerId && providerId === modelKey;
+  };
+  for (const imported of profiles) {
+    if (!isLegacyName(imported.profileId)) convert(imported);
+  }
+  for (const imported of profiles) {
+    if (!isLegacyName(imported.profileId)) continue;
+    const { providerId } = fromJunieProfileId(imported.profileId);
+    if (!converted.has(providerId)) {
+      convert(imported);
+      continue;
+    }
+    logger?.warn(
+      `Junie models: ignoring profile ${quoteForLog(imported.profileId)}: it stands for the same model as profile ${quoteForLog(providerId)} (provider ${quoteForLog(providerId)}'s model ${quoteForLog(providerId)}), the name Rulesync writes, which is imported instead. Remove the one Junie should not list.`,
+    );
+  }
+  // Grouped in the profiles' order, so a provider keeps its first profile's values.
+  for (const { profileId } of profiles) {
+    const entry = converted.get(profileId);
+    if (entry === undefined) continue;
+    const { providerId, modelKey } = fromJunieProfileId(profileId);
     if (isPrototypePollutionKey(providerId) || isPrototypePollutionKey(modelKey)) continue;
     const existing = Object.hasOwn(out, providerId) ? out[providerId] : undefined;
     if (existing === undefined) {
@@ -532,7 +994,7 @@ function fromJunieProfiles({
     const { models, ...existingProvider } = existing;
     if (!isDeepStrictEqual(existingProvider, entry.provider)) {
       logger?.warn(
-        `Junie models: profile "${imported.profileId}" disagrees with another profile of provider "${providerId}" on its endpoint, API type, key or provider name; the provider keeps the first profile's values.`,
+        `Junie models: profile ${quoteForLog(profileId)} disagrees with another profile of provider ${quoteForLog(providerId)} on its endpoint, API type, key or provider name; the provider keeps the first profile's values.`,
       );
     }
     out[providerId] = { ...existing, models: { ...models, [modelKey]: entry.model } };
@@ -721,12 +1183,23 @@ export class JunieModels extends ToolModels {
     if (defaultValue) {
       // Profiles are recomputed silently here; their warnings come from
       // `getAuxiliaryFiles`, which writes them.
-      const profileId = toJunieDefaultProfileId({
-        defaultValue,
-        providers,
-        profiles: toJunieProfiles({ providers }),
-        logger,
-      });
+      const profiles = toJunieProfiles({ providers });
+      let profileId = toJunieDefaultProfileId({ defaultValue, providers, profiles, logger });
+      const generated = profileId === undefined ? undefined : profiles[profileId];
+      if (
+        profileId !== undefined &&
+        generated !== undefined &&
+        (await readMergedJunieProfile({ outputRoot, profileId, generated })) === undefined
+      ) {
+        // `custom:<id>` would name a profile Rulesync did not write: a
+        // hand-written profile of another model under the same name, or a file
+        // Junie cannot load.
+        const customModel = `${JUNIE_CUSTOM_MODEL_PREFIX}${profileId}`;
+        logger?.warn(
+          `Junie models: not writing the default model: Rulesync leaves ${join(JUNIE_MODELS_DIR_PATH, `${profileId}.json`)} alone (see the warning about that file), so \`${customModel}\` would name a profile Rulesync did not write. If ${join(paths.relativeDirPath, paths.relativeFilePath)} still sets \`model\` to \`${customModel}\` from an earlier generate, Junie uses that file as it is.`,
+        );
+        profileId = undefined;
+      }
       if (profileId !== undefined) {
         warnStaleJunieModelKeys({ existingContent, filePath, logger });
         fileContent = applySharedConfigPatch({
@@ -770,9 +1243,10 @@ export class JunieModels extends ToolModels {
     for (const [profileId, profile] of Object.entries(toJunieProfiles({ providers, logger }))) {
       const relativeFilePath = `${profileId}.json`;
       const relativePath = join(JUNIE_MODELS_DIR_PATH, relativeFilePath);
-      const merged = mergeJunieProfile({
-        relativePath,
-        existingContent: await readFileContentOrNull(join(outputRoot, relativePath)),
+      await warnOnLegacyJunieProfileName({ outputRoot, profileId, relativePath, logger });
+      const merged = await readMergedJunieProfile({
+        outputRoot,
+        profileId,
         generated: profile,
         logger,
       });

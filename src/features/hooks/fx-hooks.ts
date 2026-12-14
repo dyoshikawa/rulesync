@@ -106,4 +106,13 @@ export class FxHooks extends SettingsJsonHooks {
   override getFileMode(): number | undefined {
     return this.ownerOnly ? 0o600 : undefined;
   }
+
+  /**
+   * The user file gets 0600 even when its content is unchanged, so a file
+   * left group- or world-writable (0664, 0775, ...) is not kept as one fx
+   * ignores.
+   */
+  override enforcesFileMode(): boolean {
+    return this.ownerOnly;
+  }
 }

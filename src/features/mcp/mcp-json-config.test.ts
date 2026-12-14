@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { parseJsonc } from "../../utils/jsonc.js";
-import { parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
+import { convertFromPassThroughMcpServers, parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
 
 describe("parseMcpJsonObjectOrThrow", () => {
   it("returns the parsed root object", () => {
@@ -59,4 +59,33 @@ describe("parseMcpJsonObjectOrThrow", () => {
       ),
     );
   });
+});
+
+describe("convertFromPassThroughMcpServers", () => {
+  it("passes servers through, dropping prototype-pollution keys and non-object entries", () => {
+    const parsed: unknown = JSON.parse(
+      JSON.stringify({
+        git: { type: "stdio", command: "git-mcp", env: { A: "1" }, description: "Git" },
+        remote: { type: "http", url: "https://example.com/mcp", headers: { X: "y" } },
+        broken: "not-a-server",
+        list: ["not", "a", "server"],
+      }).replace('"broken"', '"__proto__":{"command":"evil"},"broken"'),
+    );
+    const nested: unknown = JSON.parse('{"git":{"command":"git-mcp","__proto__":{"x":1}}}');
+
+    expect(convertFromPassThroughMcpServers(parsed)).toEqual({
+      git: { type: "stdio", command: "git-mcp", env: { A: "1" }, description: "Git" },
+      remote: { type: "http", url: "https://example.com/mcp", headers: { X: "y" } },
+    });
+    const result = convertFromPassThroughMcpServers(nested);
+    expect(result).toEqual({ git: { command: "git-mcp" } });
+    expect(Object.hasOwn(result.git ?? {}, "__proto__")).toBe(false);
+  });
+
+  it.each([undefined, null, "servers", ["a"], 1])(
+    "yields no servers for a value that is not a server map: %s",
+    (value) => {
+      expect(convertFromPassThroughMcpServers(value)).toEqual({});
+    },
+  );
 });

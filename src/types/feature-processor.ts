@@ -16,6 +16,7 @@ import {
   fileExistsStrict,
   firstLinkBelowRoot,
   getHomeDirectory,
+  isFileNotFoundError,
   isSymlink,
   landingEntersVcsMetadata,
   pathEscapesRoot,
@@ -190,13 +191,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
           existing: existingContent,
         })
       ) {
-        // The content is already right, but the mode may not be: an interrupted
-        // run (or a file the user copied in) can leave an executable output
-        // without its executable bit, and the write that would have fixed it is
-        // the one being skipped here. Only a *missing* executable bit is
-        // restored, so a user who tightened the mode (0700) keeps it.
         if (fileMode !== undefined && !this.dryRun) {
-          await restoreMissingExecutableBit(filePath, fileMode);
+          await this.repairUnchangedFileMode({ aiFile, filePath, fileMode });
         }
         continue;
       }
@@ -231,6 +227,37 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       ...(deletedPaths.length > 0 && { deletedPaths }),
       ...(keyOperations.length > 0 && { keyOperations }),
     };
+  }
+
+  /**
+   * The content of an unchanged file is already right, but its mode may not
+   * be: an interrupted run (or a file the user copied in) can leave an
+   * executable output without its executable bit, and the write that would
+   * have fixed it is the one being skipped. Only a *missing* executable bit is
+   * restored, so a user who tightened the mode (0700) keeps it, unless the
+   * file enforces its mode (a tool that refuses the file when the group or
+   * others can write it), which is then applied as on a write.
+   */
+  private async repairUnchangedFileMode({
+    aiFile,
+    filePath,
+    fileMode,
+  }: {
+    aiFile: AiFile;
+    filePath: string;
+    fileMode: number;
+  }): Promise<void> {
+    if (aiFile.enforcesFileMode?.() !== true) {
+      await restoreMissingExecutableBit(filePath, fileMode);
+      return;
+    }
+    try {
+      await applyFileMode(filePath, fileMode);
+    } catch (error) {
+      // The file can vanish between the read above and here, which leaves
+      // nothing to tighten (`restoreMissingExecutableBit` treats it the same).
+      if (!isFileNotFoundError(error)) throw error;
+    }
   }
 
   /**
