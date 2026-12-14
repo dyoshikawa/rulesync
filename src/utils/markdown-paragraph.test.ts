@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   deriveDescriptionFromBody,
@@ -44,14 +44,33 @@ describe("deriveDescriptionFromBody", () => {
     );
   });
 
-  it("truncates to maxLength by default and supports a custom truncation function", () => {
+  it("truncates to maxLength by default", () => {
     expect(deriveDescriptionFromBody({ body: "# Title\n\nabcdef", maxLength: 4 })).toBe("abcd");
+  });
+
+  it("hands the paragraph and maxLength to a custom truncation function", () => {
+    const truncate = vi.fn(({ text }: { text: string; maxLength: number }) => text.split(".")[0]!);
+
     expect(
       deriveDescriptionFromBody({
         body: "# Title\n\nFirst sentence. Second sentence.",
         maxLength: 20,
-        truncate: (paragraph) => paragraph.split(".")[0] ?? "",
+        truncate,
       }),
     ).toBe("First sentence");
+    expect(truncate).toHaveBeenCalledTimes(1);
+    expect(truncate).toHaveBeenCalledWith({
+      text: "First sentence. Second sentence.",
+      maxLength: 20,
+    });
+  });
+
+  it("does not call the truncation function when there is no paragraph", () => {
+    const truncate = vi.fn(({ text }: { text: string; maxLength: number }) => text);
+
+    expect(deriveDescriptionFromBody({ body: "# Only a heading", maxLength: 20, truncate })).toBe(
+      undefined,
+    );
+    expect(truncate).not.toHaveBeenCalled();
   });
 });
