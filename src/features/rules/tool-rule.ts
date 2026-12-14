@@ -8,7 +8,9 @@ import {
 import { AiFileFromFileParams, AiFileParams, type RemovalOutcome } from "../../types/ai-file.js";
 import { ToolFile } from "../../types/tool-file.js";
 import { isTargetedByTargets, ToolTarget } from "../../types/tool-targets.js";
+import { stripControlCharacters } from "../../utils/control-characters.js";
 import { toPosixPath } from "../../utils/file.js";
+import { warnOnceWithFallback } from "../../utils/logger.js";
 import {
   appendCodexReviewSection,
   CODEX_REVIEW_SECTION_END,
@@ -20,7 +22,11 @@ import {
   removeCodexReviewSection,
 } from "../shared/codex-review-section.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
-import { removeRuleManagedBlock, spliceRuleManagedBlock } from "./rule-managed-block.js";
+import {
+  describeUnclosedRuleManagedBlock,
+  removeRuleManagedBlock,
+  spliceRuleManagedBlock,
+} from "./rule-managed-block.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 
 export type ToolRuleParams = AiFileParams & {
@@ -347,6 +353,14 @@ export abstract class ToolRule extends ToolFile {
   }): string {
     if (!this.preservesUnmanagedContent) {
       return generatedContent;
+    }
+    const unclosed =
+      existingContent === null ? undefined : describeUnclosedRuleManagedBlock(existingContent);
+    if (unclosed !== undefined) {
+      warnOnceWithFallback(
+        undefined,
+        `${stripControlCharacters(this.getRelativePathFromCwd())}: ${unclosed}`,
+      );
     }
     return spliceRuleManagedBlock({ existingContent, generatedContent });
   }

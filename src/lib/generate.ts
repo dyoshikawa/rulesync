@@ -136,6 +136,14 @@ export type GenerateResult = {
    * the write touched. A feature that touched no key is absent.
    */
   keyOperationsByFeature: Partial<Record<GenerationStepId, readonly KeyOperation[]>>;
+  /**
+   * The files whose write was refused (see `AiFile.describeWriteRefusal`) per
+   * feature, relative to the output root like the `*Paths` lists above and
+   * sorted: left as they are, with a warning, although they are not what this
+   * run would make them, so `hasDiff` is set and `--check` fails on them. A
+   * feature that refused nothing is absent.
+   */
+  refusedPathsByFeature: Partial<Record<GenerationStepId, readonly string[]>>;
 };
 
 /**
@@ -182,6 +190,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
   if (writeResultHasDiff(writeResult)) hasDiff = true;
   sweepPlan.recordKeyOperations(writeResult.keyOperations ?? []);
   sweepPlan.recordDeletedPaths(writeResult.deletedPaths ?? []);
+  sweepPlan.recordRefusedPaths(writeResult.refusedPaths ?? []);
 
   // Registered even when the write was a no-op (unchanged content), a dry run, or
   // skipped for root-file ownership: what protects a path from a sibling target's
@@ -1251,6 +1260,7 @@ async function generateInWriteLandingScope(params: {
     sourceLoadFailedFeatures,
     deletedPathsByFeature: Object.fromEntries(sweepPlan.getDeletedPathsByFeature()),
     keyOperationsByFeature: Object.fromEntries(sweepPlan.getKeyOperationsByFeature()),
+    refusedPathsByFeature: Object.fromEntries(sweepPlan.getRefusedPathsByFeature()),
   };
 }
 
@@ -1375,6 +1385,7 @@ function createSkippedRootFileCheck({
     verify: async ({ isOwnerProcessed, createOwnerProcessor }) => {
       let count = 0;
       const paths: string[] = [];
+      const refusedPaths: string[] = [];
       let hasDiff = false;
       let sourceLoadFailed = false;
 
@@ -1416,11 +1427,12 @@ function createSkippedRootFileCheck({
           const result = await expected.processor.writeAiFiles([expected.toolFile]);
           count += result.count;
           paths.push(...result.paths);
+          refusedPaths.push(...(result.refusedPaths ?? []));
           if (writeResultHasDiff(result)) hasDiff = true;
         }
       }
 
-      return { count, paths, hasDiff, sourceLoadFailed };
+      return { count, paths, refusedPaths, hasDiff, sourceLoadFailed };
     },
   };
 }
@@ -1627,6 +1639,7 @@ async function generateRulesCore(params: {
     });
     totalCount += skippedResult.count;
     allPaths.push(...skippedResult.paths);
+    sweepPlan.recordRefusedPaths(skippedResult.refusedPaths ?? []);
     if (skippedResult.hasDiff) hasDiff = true;
     if (skippedResult.sourceLoadFailed) sourceLoadFailed = true;
   }

@@ -1063,7 +1063,7 @@ Review the code for security issues.
       // Two files on this filesystem: the twin is kept, never swept, and named.
       expect(await readFileContent(twinPath)).toBe(twinContent);
       expect(await readFileContent(join(agentsDir, "Reviewer.toml"))).toContain("Review.");
-      expect(stderr).toContain("its name differs only in case from");
+      expect(stderr).toContain("its name differs only in case or Unicode normalization from");
     } else {
       expect(await readFileContent(twinPath)).toContain("Review.");
     }

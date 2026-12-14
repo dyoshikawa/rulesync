@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  describeUnclosedRuleManagedBlock,
   extractRuleManagedBlock,
   hasRuleManagedBlock,
   removeRuleManagedBlock,
@@ -92,6 +93,37 @@ describe("spliceRuleManagedBlock", () => {
     const withNote = `${first}\n# My note\n`;
     expect(spliceRuleManagedBlock({ existingContent: withNote, generatedContent })).toBe(withNote);
     expect(extractRuleManagedBlock(withNote)).toBe("# Rules\n\n```sh\necho unclosed\n```\n");
+  });
+
+  it("finds the end marker an earlier run left inside an unclosed code block", () => {
+    // The layout an earlier rulesync wrote: the body's code block was not
+    // closed, so the end marker sits in it, and the note after it is the user's.
+    const existing = `# Before\n${RULE_MANAGED_BLOCK_START}\n# Rules\n\n\`\`\`sh\necho unclosed\n${RULE_MANAGED_BLOCK_END}\n\n# My note\n`;
+    const generatedContent = "# Rules\n\n```sh\necho unclosed\n";
+
+    expect(describeUnclosedRuleManagedBlock(existing)).toBeUndefined();
+    expect(extractRuleManagedBlock(existing)).toBe("# Rules\n\n```sh\necho unclosed\n");
+    const spliced = spliceRuleManagedBlock({ existingContent: existing, generatedContent });
+    expect(spliced).toBe(
+      `# Before\n${fenced("# Rules\n\n```sh\necho unclosed\n```\n")}\n# My note\n`,
+    );
+    // Stable from then on.
+    expect(spliceRuleManagedBlock({ existingContent: spliced, generatedContent })).toBe(spliced);
+  });
+
+  it("describes a start marker with no end marker after it, whose file is replaced", () => {
+    const existing = `${RULE_MANAGED_BLOCK_START}\n# Rules\n\n# My note\n`;
+
+    expect(describeUnclosedRuleManagedBlock(existing)).toContain(
+      `no \`${RULE_MANAGED_BLOCK_END}\` line after it`,
+    );
+    expect(
+      spliceRuleManagedBlock({ existingContent: existing, generatedContent: "# Rules\n" }),
+    ).toBe(fenced("# Rules\n"));
+    // A quoted start marker is not a fence, and nothing is said about it.
+    expect(
+      describeUnclosedRuleManagedBlock(`\`\`\`\n${RULE_MANAGED_BLOCK_START}\n\`\`\`\n`),
+    ).toBeUndefined();
   });
 
   it("does not take markers inside a code block for a fence", () => {

@@ -4,7 +4,13 @@ import { z } from "zod/mini";
 
 import { ConfigResolver } from "../config/config-resolver.js";
 import { Config } from "../config/config.js";
-import { buildGeneratePlanFromResult, type GeneratePlan } from "../lib/generate-plan.js";
+import {
+  buildGeneratePlanFromResult,
+  buildRefusedWrites,
+  countRefusedFiles,
+  type GeneratePlan,
+  type RefusedWrite,
+} from "../lib/generate-plan.js";
 import {
   formatSourceLoadFailure,
   generate,
@@ -184,6 +190,13 @@ export type McpGenerateResult = {
    * run would perform, in the same shape as `rulesync generate --json`'s plan.
    */
   plan?: GeneratePlan;
+  /**
+   * Present only when some write was refused: the files left as they are,
+   * with a warning, although they are not what this run would make them (so a
+   * `check` run reports them as not up to date). Not in `plan`, since nothing
+   * is written or deleted for them.
+   */
+  refused?: RefusedWrite[];
   error?: string;
 } & McpWarnings;
 
@@ -322,42 +335,64 @@ async function assertResolvedRootsWithinCwd({
  */
 function buildGenerateMessage(params: {
   totalCount: number;
+  deletedCount: number;
+  refusedCount: number;
   hasDiff: boolean;
   config: Config;
 }): string {
-  const { totalCount, hasDiff, config } = params;
+  const { totalCount, deletedCount, refusedCount, hasDiff, config } = params;
   const targets = config.getTargets().join(", ");
   const features = config.getFeatures().join(", ");
+  const scope = `for targets [${targets}] and features [${features}]`;
+  // A refused write leaves a file as it is although it is not what the run
+  // would make it: not up to date, yet not something a run would change.
+  const refusedNote =
+    refusedCount > 0
+      ? ` ${refusedCount} file(s) were left unchanged because their write was refused; ` +
+        `'refused' lists them and 'warnings' says why.`
+      : "";
+  const changes = totalCount > 0 || deletedCount > 0;
 
   if (config.getCheck()) {
-    return hasDiff
-      ? `Files are not up to date for targets [${targets}] and features [${features}]. ` +
-          `Run generate without 'check' to update them; 'plan' lists the pending changes.`
-      : `All files are up to date for targets [${targets}] and features [${features}].`;
-  }
-
-  if (config.getDryRun()) {
-    return hasDiff
-      ? `[DRY RUN] Would ${totalCount > 0 ? `write ${totalCount} file(s)` : "delete files"} ` +
-          `for targets [${targets}] and features [${features}]. Nothing was written; 'plan' ` +
-          `lists the pending changes.`
-      : `[DRY RUN] No changes needed for targets [${targets}] and features [${features}]; ` +
-          `the outputs are already up to date.`;
-  }
-
-  if (totalCount > 0) {
-    return `Generated ${totalCount} file(s) for targets [${targets}] and features [${features}].`;
-  }
-
-  if (hasDiff) {
+    if (!hasDiff) {
+      return `All files are up to date ${scope}.`;
+    }
     return (
-      `Wrote no files but deleted files for targets [${targets}] and features [${features}]; ` +
-      `'plan' lists them.`
+      `Files are not up to date ${scope}.` +
+      (changes
+        ? ` Run generate without 'check' to update them; 'plan' lists the pending changes.`
+        : "") +
+      refusedNote
     );
   }
 
+  if (config.getDryRun()) {
+    if (!hasDiff) {
+      return `[DRY RUN] No changes needed ${scope}; the outputs are already up to date.`;
+    }
+    if (!changes) {
+      return `[DRY RUN] Nothing would be written or deleted ${scope}.${refusedNote}`;
+    }
+    return (
+      `[DRY RUN] Would ${totalCount > 0 ? `write ${totalCount} file(s)` : "delete files"} ` +
+      `${scope}. Nothing was written; 'plan' lists the pending changes.${refusedNote}`
+    );
+  }
+
+  if (totalCount > 0) {
+    return `Generated ${totalCount} file(s) ${scope}.${refusedNote}`;
+  }
+
+  if (deletedCount > 0) {
+    return `Wrote no files but deleted files ${scope}; 'plan' lists them.${refusedNote}`;
+  }
+
+  if (refusedCount > 0) {
+    return `Wrote no files ${scope}.${refusedNote}`;
+  }
+
   return (
-    `No files needed updating for targets [${targets}] and features [${features}]. ` +
+    `No files needed updating ${scope}. ` +
     `'generate' only writes files whose content changed, so a totalCount of 0 means the ` +
     `outputs are already up to date — this is a successful no-op, not a failure.`
   );
@@ -372,10 +407,21 @@ function buildSuccessResponse(params: {
 
   const totalCount = calculateTotalCount(generateResult);
   const isPreview = config.isPreviewMode();
+  const refused = buildRefusedWrites(generateResult);
+  const deletedCount = Object.values(generateResult.deletedPathsByFeature).reduce(
+    (sum, deleted) => sum + (deleted?.length ?? 0),
+    0,
+  );
 
   return {
     success: true,
-    message: buildGenerateMessage({ totalCount, hasDiff: generateResult.hasDiff, config }),
+    message: buildGenerateMessage({
+      totalCount,
+      deletedCount,
+      refusedCount: countRefusedFiles(refused),
+      hasDiff: generateResult.hasDiff,
+      config,
+    }),
     result: {
       ...pickFeatureCounts(generateResult),
       activationCount: generateResult.activationCount,
@@ -402,6 +448,7 @@ function buildSuccessResponse(params: {
           plan: buildGeneratePlanFromResult(generateResult),
         }
       : {}),
+    ...(refused.length > 0 && { refused }),
     ...warningsField(logger),
   };
 }

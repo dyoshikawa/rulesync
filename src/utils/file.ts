@@ -895,6 +895,19 @@ export async function getFileSizeAndExecutableBit(
   }
 }
 
+/**
+ * Names a file the way the rest of the run does: relative to the working
+ * directory when it lives under it (so `AGENTS.md`, or
+ * `packages/app/AGENTS.md` for a second output root), absolute otherwise.
+ */
+export function displayPath({ filePath }: { filePath: string }): string {
+  const rel = relative(process.cwd(), filePath);
+  // `relative` hands back an absolute path across Windows drives, and a
+  // sibling literally named `..x` must not read as "outside".
+  const outside = rel === "" || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`);
+  return outside ? filePath : toPosixPath(rel);
+}
+
 export async function isSymlink(filepath: string): Promise<boolean> {
   try {
     const stats = await lstat(filepath);

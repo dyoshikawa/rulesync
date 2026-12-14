@@ -128,3 +128,31 @@ export function buildGeneratePlanFromResult(result: GenerateResult): GeneratePla
     keyOperationsByFeature: result.keyOperationsByFeature,
   });
 }
+
+/** A file whose write a run refused (see `AiFile.describeWriteRefusal`). */
+export type RefusedWrite = {
+  feature: string;
+  /** Relative to the output root, with `/` separators, like a plan operation's. */
+  path: string;
+};
+
+/**
+ * The files whose write a run refused: left as they are, with a warning,
+ * although they are not what the run would make them, so `--check` fails on
+ * them. Features in summary order, paths sorted within each. Reported beside
+ * the plan rather than in it, since nothing is written or deleted for them.
+ */
+export function buildRefusedWrites(result: GenerateResult): RefusedWrite[] {
+  const refusedPathsByFeature: Readonly<Record<string, readonly string[] | undefined>> =
+    result.refusedPathsByFeature;
+  return Object.keys(buildGenerateFeatureResults(result)).flatMap((feature) =>
+    [...new Set((refusedPathsByFeature[feature] ?? []).map((path) => path.split(sep).join("/")))]
+      .toSorted()
+      .map((path) => ({ feature, path })),
+  );
+}
+
+/** How many files `refused` names: a file several features refused counts once. */
+export function countRefusedFiles(refused: readonly RefusedWrite[]): number {
+  return new Set(refused.map(({ path }) => path)).size;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildGeneratePlan } from "./generate-plan.js";
+import { buildGeneratePlan, buildRefusedWrites, countRefusedFiles } from "./generate-plan.js";
 
 describe("buildGeneratePlan", () => {
   it("should list writes before deletes per feature, sorted, in feature order", () => {
@@ -78,5 +78,41 @@ describe("buildGeneratePlan", () => {
     expect(plan.operations).toEqual([
       { action: "write", kind: "file", feature: "rules", path: "AGENTS.md" },
     ]);
+  });
+});
+
+describe("buildRefusedWrites", () => {
+  it("should list refused files in summary order and count a file several features refused once", () => {
+    const result = {
+      ...Object.fromEntries(
+        [
+          "ignore",
+          "mcp",
+          "models",
+          "commands",
+          "subagents",
+          "skills",
+          "hooks",
+          "permissions",
+          "checks",
+          "workflows",
+          "rules",
+          "activation",
+          "pluginManifest",
+        ].flatMap((feature) => [
+          [`${feature}Count`, 0],
+          [`${feature}Paths`, []],
+        ]),
+      ),
+      refusedPathsByFeature: { rules: ["AGENTS.md"], checks: ["AGENTS.md"] },
+    } as unknown as Parameters<typeof buildRefusedWrites>[0];
+
+    const refused = buildRefusedWrites(result);
+
+    expect(refused).toEqual([
+      { feature: "checks", path: "AGENTS.md" },
+      { feature: "rules", path: "AGENTS.md" },
+    ]);
+    expect(countRefusedFiles(refused)).toBe(1);
   });
 });

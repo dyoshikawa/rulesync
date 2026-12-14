@@ -1,10 +1,10 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { resolve } from "node:path";
 
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { ToolRule } from "../features/rules/tool-rule.js";
 import { AiFile } from "../types/ai-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { toPosixPath } from "../utils/file.js";
+import { displayPath } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 
 /** One target's take on a root file, in the order the targets were processed. */
@@ -20,19 +20,6 @@ type RootWrite = {
  */
 function foldsIntoRoot({ toolTarget }: { toolTarget: ToolTarget }): boolean {
   return RulesProcessor.getFactory(toolTarget)?.meta.collisionPolicy === "fold";
-}
-
-/**
- * Names the root file the way the rest of the run does: relative to the
- * working directory when it lives under it (so `AGENTS.md`, or
- * `packages/app/AGENTS.md` for a second output root), absolute otherwise.
- */
-export function displayPath({ filePath }: { filePath: string }): string {
-  const rel = relative(process.cwd(), filePath);
-  // `relative` hands back an absolute path across Windows drives, and a
-  // sibling literally named `..x` must not read as "outside".
-  const outside = rel === "" || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`);
-  return outside ? filePath : toPosixPath(rel);
 }
 
 /**

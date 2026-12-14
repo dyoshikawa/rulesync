@@ -359,6 +359,17 @@ Look for injection vulnerabilities.
         stderr: expect.stringContaining("Left AGENTS.md as it is"),
       });
     }
+    // A dry run says the file is left unchanged instead of "up to date".
+    const preview = await runGenerate({
+      target: "codexcli",
+      features: "rules,checks",
+      dryRun: true,
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(`${preview.stdout}${preview.stderr}`).toContain(
+      "Would leave 1 file(s) unchanged: their write was refused",
+    );
+    expect(preview.stdout).not.toContain("All files are up to date");
     // A plain run, with --delete too, leaves the file as it is.
     await runGenerate({ target: "codexcli", features: "rules,checks", deleteFiles: true });
     expect(await readFileContent(agentsMd)).toBe(original);

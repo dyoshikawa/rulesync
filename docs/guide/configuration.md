@@ -108,7 +108,10 @@ Example:
   // what Rulesync wrote before the option was on: the first `generate` replaces
   // it with the fenced body only. Move hand edits outside the fence after that
   // run. Deleting either marker makes the next `generate` replace the whole
-  // file again. With the option on, `rulesync import` (and the source side of
+  // file again (with a warning when the start marker is still there). A code
+  // block the generated body leaves open is closed inside the fence, and an
+  // end marker an earlier version left inside such a block is still found, so
+  // the hand-written rest survives. With the option on, `rulesync import` (and the source side of
   // `rulesync convert`) reads only the fenced part of a file that has both
   // markers, so hand-written content is not copied into `.rulesync/rules/`;
   // with it off, the whole file is imported.

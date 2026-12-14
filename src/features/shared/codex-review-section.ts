@@ -17,18 +17,20 @@ import { closeOpenCodeFence, followCodeFence } from "../rules/rule-managed-block
  *
  * The marker lines are HTML comments, invisible to Codex. Like the
  * `preserveUnmanagedRuleContent` fence, a marker line inside a closed Markdown
- * code block does not count, so a rule or a check may quote one in an example.
+ * code block does not count, so a root rule may quote one in an example.
  * Unlike that fence, a marker line after a code block left open to the end of
  * the file still counts: one unclosed code block would otherwise hide the
  * section, and then every run would append another copy or drop it (see
  * `scanSection` for a block opened by hand above the section). Neither writer
- * lets a counted marker line into what it writes (a check holding one is
- * skipped, and a root rule holding one leaves `AGENTS.md` unwritten, both with
- * a warning), so every counted marker line in the file is either the section's
- * own or one someone wrote by hand. A file whose marker lines do not form
- * exactly one section is not touched at all (see
- * {@link describeMalformedCodexReviewSection}): guessing which lines belong to
- * the section could replace or delete the text between them.
+ * lets a counted marker line into what it writes (a check holding any marker
+ * line is skipped, and a root rule holding a counted one leaves `AGENTS.md`
+ * unwritten, both with a warning), so every counted marker line in the file is
+ * either the section's own or one someone wrote by hand. A file whose marker
+ * lines do not form exactly one section that rulesync can have written — its
+ * heading under the start marker and no other marker line inside — is not
+ * touched at all (see {@link describeMalformedCodexReviewSection}): guessing
+ * which lines belong to the section could replace or delete the text between
+ * them.
  *
  * @see https://learn.chatgpt.com/docs/third-party/github.md
  */
@@ -61,19 +63,16 @@ type SectionScan =
 
 type MarkerLines = { starts: MarkerLine[]; ends: MarkerLine[] };
 
+const byPosition = (a: MarkerLine, b: MarkerLine): number => a.lineBegin - b.lineBegin;
+
 /**
- * The marker lines of `content`: every one of them, or with
- * `skipClosedCodeBlocks` all but those inside a code block that is closed
- * later on. A marker after a code block left open to the end of the file still
- * counts, so an unclosed block cannot hide the section.
+ * The marker lines of `content`: `all` of them, and those `counted` as
+ * markers — every one but those inside a code block that is closed later on.
+ * A marker after a code block left open to the end of the file still counts,
+ * so an unclosed block cannot hide the section.
  */
-const collectMarkerLines = ({
-  content,
-  skipClosedCodeBlocks,
-}: {
-  content: string;
-  skipClosedCodeBlocks: boolean;
-}): MarkerLines => {
+const collectMarkerLines = (content: string): { all: MarkerLines; counted: MarkerLines } => {
+  const all: MarkerLines = { starts: [], ends: [] };
   const counted: MarkerLines = { starts: [], ends: [] };
   // The markers seen inside the code block the scan is in: dropped when the
   // block closes, counted when the file ends with the block still open.
@@ -85,10 +84,12 @@ const collectMarkerLines = ({
     const lineEnd = newline === -1 ? content.length : newline + 1;
     const rawLine = content.slice(offset, newline === -1 ? content.length : newline);
     const line = rawLine.trim();
-    const target = skipClosedCodeBlocks && openCodeFence !== undefined ? pending : counted;
+    const target = openCodeFence === undefined ? counted : pending;
     if (line === CODEX_REVIEW_SECTION_START) {
+      all.starts.push({ lineBegin: offset, lineEnd });
       target.starts.push({ lineBegin: offset, lineEnd });
     } else if (line === CODEX_REVIEW_SECTION_END) {
+      all.ends.push({ lineBegin: offset, lineEnd });
       target.ends.push({ lineBegin: offset, lineEnd });
     }
     const wasInCodeBlock = openCodeFence !== undefined;
@@ -101,11 +102,13 @@ const collectMarkerLines = ({
     }
     offset = lineEnd;
   }
-  counted.starts.push(...pending.starts);
-  counted.ends.push(...pending.ends);
-  counted.starts.sort((a, b) => a.lineBegin - b.lineBegin);
-  counted.ends.sort((a, b) => a.lineBegin - b.lineBegin);
-  return counted;
+  return {
+    all,
+    counted: {
+      starts: counted.starts.concat(pending.starts).toSorted(byPosition),
+      ends: counted.ends.concat(pending.ends).toSorted(byPosition),
+    },
+  };
 };
 
 const scanMarkerLines = ({ starts, ends }: MarkerLines): SectionScan => {
@@ -140,22 +143,90 @@ const scanMarkerLines = ({ starts, ends }: MarkerLines): SectionScan => {
   };
 };
 
+/** The first line of `content[from, to)` that is not blank, trimmed. */
+const firstNonBlankLine = ({
+  content,
+  from,
+  to,
+}: {
+  content: string;
+  from: number;
+  to: number;
+}): string | undefined =>
+  content
+    .slice(from, to)
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line !== "");
+
+/**
+ * Whether the section found at `position` is one rulesync can have written:
+ * its start marker is followed by the `## Code Review Rules` heading, and no
+ * other marker line — quoted in a code block or not — sits between its two
+ * (the checks writer never writes one there). Anything else means the lines
+ * read as code were misjudged, typically because a code block left open
+ * higher up flips which fences open and which close, and the "section" would
+ * take in text that is not rulesync's.
+ */
+const checkFoundSection = ({
+  content,
+  position,
+  all,
+}: {
+  content: string;
+  position: SectionPosition;
+  all: MarkerLines;
+}): SectionScan => {
+  const inside = (marker: MarkerLine): boolean =>
+    marker.lineBegin > position.startLineBegin && marker.lineBegin < position.endLineBegin;
+  if (all.starts.some(inside) || all.ends.some(inside)) {
+    return {
+      kind: "malformed",
+      reason:
+        `another \`${CODEX_REVIEW_SECTION_START}\` or \`${CODEX_REVIEW_SECTION_END}\` line sits ` +
+        `inside its section (quoted in a code block or not), so where the section ends cannot be ` +
+        `told; a code block left open above it can cause this`,
+    };
+  }
+  const heading = firstNonBlankLine({
+    content,
+    from: position.startLineEnd,
+    to: position.endLineBegin,
+  });
+  if (heading !== CODEX_REVIEW_SECTION_HEADING) {
+    return {
+      kind: "malformed",
+      reason:
+        `its \`${CODEX_REVIEW_SECTION_START}\` line is not followed by the ` +
+        `\`${CODEX_REVIEW_SECTION_HEADING}\` heading rulesync writes under it`,
+    };
+  }
+  return { kind: "found", position };
+};
+
 /**
  * Where the section is in `content`. Marker lines inside a closed code block
- * are not counted, so a rule or a check may quote them in an example. A file
- * whose counted markers do not pair up, but whose markers do pair up when every
- * line counts, is read that second way: that is a code block opened above the
+ * are not counted, so a rule may quote them in an example. A file whose
+ * counted markers do not pair up, but whose markers do pair up when every line
+ * counts, is read that second way: that is a code block opened above the
  * section and closed by a fence inside it (rulesync closes any block left open
- * before it writes the section, so only a hand edit does this), and the writers
- * then close the block and put the section back outside it.
+ * before it writes the section, so only a hand edit does this), and the
+ * writers then close the block and put the section back outside it. Either
+ * way the section must be one rulesync can have written (see
+ * `checkFoundSection`), or the file is malformed.
  */
 const scanSection = (content: string): SectionScan => {
-  const scan = scanMarkerLines(collectMarkerLines({ content, skipClosedCodeBlocks: true }));
-  if (scan.kind !== "malformed") {
-    return scan;
+  const { all, counted } = collectMarkerLines(content);
+  let scan = scanMarkerLines(counted);
+  if (scan.kind === "malformed") {
+    const everyLine = scanMarkerLines(all);
+    if (everyLine.kind === "found") {
+      scan = everyLine;
+    }
   }
-  const everyLine = scanMarkerLines(collectMarkerLines({ content, skipClosedCodeBlocks: false }));
-  return everyLine.kind === "found" ? everyLine : scan;
+  return scan.kind === "found"
+    ? checkFoundSection({ content, position: scan.position, all })
+    : scan;
 };
 
 const findSection = (content: string): SectionPosition | undefined => {
@@ -176,13 +247,13 @@ export const describeMalformedCodexReviewSection = (content: string): string | u
 };
 
 /**
- * Whether `text` has a line that reads as one of the section's marker lines:
- * one outside a closed code block. A check carrying one would be mistaken for
- * the section's boundary on the next read, so the checks writer skips it.
+ * Whether `text` has a line that is one of the section's marker lines, quoted
+ * in a code block or not. The section holds no marker lines but its own two
+ * (see `checkFoundSection`), so the checks writer skips a check carrying one.
  */
 export const containsCodexReviewSectionMarker = (text: string): boolean => {
-  const { starts, ends } = collectMarkerLines({ content: text, skipClosedCodeBlocks: true });
-  return starts.length > 0 || ends.length > 0;
+  const { all } = collectMarkerLines(text);
+  return all.starts.length > 0 || all.ends.length > 0;
 };
 
 /**
@@ -272,7 +343,7 @@ export const extractCodexReviewSectionBody = (content: string): string | undefin
  */
 const joinAround = ({ before, after }: { before: string; after: string }): string => {
   const eol = before.includes("\r\n") || after.includes("\r\n") ? "\r\n" : "\n";
-  const head = before.replace(/\s+$/, "");
+  const head = before.trimEnd();
   const tail = after.replace(/^(?:[ \t]*\r?\n)+/, "");
   if (head.length === 0) {
     return tail;
@@ -311,7 +382,7 @@ export const appendCodexReviewSection = ({
   content: string;
   section: string;
 }): string => {
-  const head = closeOpenCodeFence(content.replace(/\s+$/, ""));
+  const head = closeOpenCodeFence(content.trimEnd());
   if (head.length === 0) {
     return section;
   }
@@ -347,8 +418,8 @@ export const spliceCodexReviewSection = ({
   let before = existingContent.slice(0, current.startLineBegin);
   // The section has to start outside any code block the text above leaves
   // open, or Codex would read it as code.
-  const closedBefore = closeOpenCodeFence(before.replace(/\s+$/, ""));
-  if (closedBefore !== before.replace(/\s+$/, "")) {
+  const closedBefore = closeOpenCodeFence(before.trimEnd());
+  if (closedBefore !== before.trimEnd()) {
     const eol = existingContent.includes("\r\n") ? "\r\n" : "\n";
     before = `${closedBefore}${eol}${eol}`;
   }

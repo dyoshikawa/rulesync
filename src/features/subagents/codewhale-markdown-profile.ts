@@ -1,5 +1,7 @@
 import { basename } from "node:path";
 
+import { CORE_SCHEMA } from "js-yaml";
+
 import { loadYaml } from "../../utils/yaml.js";
 
 /**
@@ -147,123 +149,57 @@ function readBlockSequence({
   return { value: items.join(", "), next };
 }
 
-/** A YAML scalar that does not load as a string (a number, boolean or null). */
-const NON_STRING_SCALAR =
-  /^(?:[-+]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|0x[\da-fA-F]+|0o[0-7]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)|true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
-
 /**
- * The index just past the quoted scalar that opens at `inner[start]` (`"` or
- * `'`), or `inner.length` when it is never closed: a double-quoted scalar
- * escapes with a backslash, a single-quoted one doubles its quote (`''`).
+ * The items of a flow sequence Codewhale cannot load, split at commas and
+ * unquoted: a best-effort value to keep next to the problem reported for it.
  */
-function quotedScalarEnd(inner: string, start: number): number {
-  const quote = inner[start];
-  let index = start + 1;
-  while (index < inner.length) {
-    const char = inner[index];
-    if (quote === '"' && char === "\\") {
-      index += 2;
-    } else if (char === quote && quote === "'" && inner[index + 1] === "'") {
-      index += 2;
-    } else if (char === quote) {
-      return index + 1;
-    } else {
-      index += 1;
-    }
-  }
-  return inner.length;
-}
-
-/**
- * Splits the text after a flow sequence's `[` into its raw items, at commas
- * outside quotes and nested brackets, and reports whether a `]` closes it
- * with nothing after it but a ` # comment`. A quote opens a quoted item only
- * at the start of an item, as in YAML (`it's` is a plain scalar).
- */
-function splitFlowSequence(inner: string): { rawItems: string[]; closed: boolean } {
-  const rawItems: string[] = [];
-  let current = "";
-  let depth = 0;
-  let index = 0;
-  while (index < inner.length) {
-    const char = inner[index] ?? "";
-    if ((char === '"' || char === "'") && current.trim() === "") {
-      const end = quotedScalarEnd(inner, index);
-      current += inner.slice(index, end);
-      index = end;
-      continue;
-    }
-    index += 1;
-    if (char === "]" && depth === 0) {
-      rawItems.push(current.trim());
-      const rest = inner.slice(index);
-      return { rawItems, closed: rest.trim() === "" || /^\s+#/.test(rest) };
-    }
-    if (char === "," && depth === 0) {
-      rawItems.push(current.trim());
-      current = "";
-      continue;
-    }
-    if (char === "[" || char === "{") {
-      depth += 1;
-    } else if (char === "]" || char === "}") {
-      depth = Math.max(0, depth - 1);
-    }
-    current += char;
-  }
-  rawItems.push(current.trim());
-  return { rawItems, closed: false };
-}
-
-/**
- * A quoted flow item as YAML loads it (`''` and backslash escapes resolved),
- * or `undefined` when it is not a well-formed quoted scalar.
- */
-function loadQuotedFlowItem(item: string): string | undefined {
-  try {
-    const loaded = loadYaml(item);
-    return typeof loaded === "string" ? loaded : undefined;
-  } catch {
-    return undefined;
-  }
+function roughFlowItems(value: string): string {
+  const inner = value.slice(1).trimEnd();
+  return (inner.endsWith("]") ? inner.slice(0, -1) : inner)
+    .split(",")
+    .map((item) => unquote(item.trim()))
+    .filter((item) => item !== "")
+    .join(", ");
 }
 
 /**
  * A flow sequence (`[a, "b"]`) also becomes one comma-separated value.
- * Codewhale loads it as YAML (`parse_frontmatter` hands it to `yaml_rust2`),
- * so a quoted item keeps its commas, a trailing ` # comment` is ignored, and
- * an unclosed sequence or an item that is not a string is an error that makes
- * it refuse the profile; such a problem is reported alongside the value.
+ * Codewhale loads the value as YAML (`parse_frontmatter` hands it to
+ * `yaml_rust2`) and so does this: a quoted item keeps its commas and a
+ * trailing ` # comment` is ignored, while a value that does not load as a
+ * sequence (unclosed, trailing text, an empty item) or an item that is not a
+ * string (a number, a boolean, a nested list or mapping) is an error that
+ * makes Codewhale refuse the profile; such a problem is reported alongside the
+ * value. The core schema is used, so a date-like item stays a string as it
+ * does for Codewhale.
  */
 function readFlowSequence({ key, value }: { key: string; value: string }): {
   value: string;
   problem?: string;
 } {
-  const { rawItems, closed } = splitFlowSequence(value.slice(1));
-  const items = rawItems.filter((item) => item !== "");
-  let notString = false;
-  const values = items.map((item) => {
-    if (item.startsWith('"') || item.startsWith("'")) {
-      const loaded = loadQuotedFlowItem(item);
-      if (loaded === undefined) {
-        notString = true;
-        return unquote(item);
-      }
-      return loaded;
-    }
-    if (NON_STRING_SCALAR.test(item) || /^[[{]/.test(item)) {
-      notString = true;
-    }
-    return item;
-  });
-  const joined = values.join(", ");
-  if (!closed) {
-    return { value: joined, problem: `frontmatter \`${key}\` is not a closed flow sequence` };
+  let loaded: unknown;
+  try {
+    loaded = loadYaml(value, { schema: CORE_SCHEMA });
+  } catch {
+    return {
+      value: roughFlowItems(value),
+      problem: `frontmatter \`${key}\` is not a valid flow sequence`,
+    };
   }
-  if (notString) {
-    return { value: joined, problem: `frontmatter \`${key}\` sequence items must be strings` };
+  if (!Array.isArray(loaded)) {
+    return {
+      value: roughFlowItems(value),
+      problem: `frontmatter \`${key}\` is not a valid flow sequence`,
+    };
   }
-  return { value: joined };
+  const items: unknown[] = loaded;
+  if (!items.every((item): item is string => typeof item === "string")) {
+    return {
+      value: roughFlowItems(value),
+      problem: `frontmatter \`${key}\` sequence items must be strings`,
+    };
+  }
+  return { value: items.join(", ") };
 }
 
 /** A scalar; an unquoted one continues on deeper-indented lines. */

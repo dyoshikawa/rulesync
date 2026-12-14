@@ -13,6 +13,7 @@ import { formatError } from "../utils/error.js";
 import {
   addTrailingNewline,
   applyFileMode,
+  displayPath,
   fileExistsStrict,
   firstLinkBelowRoot,
   getHomeDirectory,
@@ -258,14 +259,14 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     const generatedContent = addTrailingNewline(aiFile.getFileContent());
     const writeRefusal = aiFile.describeWriteRefusal({ existingContent, generatedContent });
     if (writeRefusal !== undefined) {
-      const relativePath = aiFile.getRelativePathFromCwd();
       // Once per run: every target that writes a shared file refuses it for
-      // the same reason.
+      // the same reason. Named from the working directory, so the file of
+      // each output root (`--output-roots a,b`) is warned about on its own.
       warnOnceWithFallback(
         this.logger,
-        `Left ${stripControlCharacters(relativePath)} as it is: ${writeRefusal}`,
+        `Left ${stripControlCharacters(displayPath({ filePath }))} as it is: ${writeRefusal}`,
       );
-      refusedPaths.push(relativePath);
+      refusedPaths.push(aiFile.getRelativePathFromCwd());
       return undefined;
     }
     return { existingContent, generatedContent };
@@ -398,15 +399,16 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         continue;
       }
       // Kept either way, since deleting it could delete the file just written.
-      // On a case-sensitive filesystem it is a second file, though, which the
-      // tool may read beside the generated one (Codewhale refuses two agent
-      // profiles whose ids differ only in case), so it is reported.
+      // On a case-sensitive (or normalization-sensitive) filesystem it is a
+      // second file, though, which the tool may read beside the generated one
+      // (Codewhale refuses two agent profiles whose ids differ only in case),
+      // so it is reported.
       if (
         !generatedPaths.has(existingPath) &&
         (await isSameFileOnDisk({ existingPath, otherPath: generatedPath })) === false
       ) {
         this.logger.warn(
-          `Kept ${quoteForLog(existingPath)}: its name differs only in case from ${quoteForLog(generatedPath)}, which this run generates, so it is not deleted as an orphan. On this case-sensitive file system the two are separate files; remove the old one by hand if it is a stale copy.`,
+          `Kept ${quoteForLog(existingPath)}: its name differs only in case or Unicode normalization from ${quoteForLog(generatedPath)}, which this run generates, so it is not deleted as an orphan. On this file system the two are separate files; remove the old one by hand if it is a stale copy.`,
         );
       }
     }

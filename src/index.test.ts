@@ -74,6 +74,7 @@ const mockGenerateResult: GenerateResult = {
   sourceLoadFailedFeatures: [],
   deletedPathsByFeature: {},
   keyOperationsByFeature: {},
+  refusedPathsByFeature: {},
 };
 
 const mockImportResult: ImportResult = {

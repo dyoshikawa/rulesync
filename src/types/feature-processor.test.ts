@@ -253,7 +253,7 @@ describe("FeatureProcessor", () => {
         expect(count).toBe(0);
         expect(removeFile).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
-          `Kept ${JSON.stringify(stale)}: its name differs only in case from ${JSON.stringify(generated)}, which this run generates, so it is not deleted as an orphan. On this case-sensitive file system the two are separate files; remove the old one by hand if it is a stale copy.`,
+          `Kept ${JSON.stringify(stale)}: its name differs only in case or Unicode normalization from ${JSON.stringify(generated)}, which this run generates, so it is not deleted as an orphan. On this file system the two are separate files; remove the old one by hand if it is a stale copy.`,
         );
       },
     );
@@ -610,6 +610,28 @@ describe("FeatureProcessor", () => {
         );
       },
     );
+
+    it("should name the output root of each refused file it warns about", async () => {
+      vi.mocked(readFileContentOrNull).mockResolvedValue("old");
+      const logger = createMockLogger();
+      const processor = new TestProcessor({ logger, outputRoot: testDir });
+      const refused = (root: string) =>
+        createMockFile(join(testDir, root, "AGENTS.md"), {
+          outputRoot: join(testDir, root),
+          writeRefusal: "its markers do not pair up",
+        });
+
+      await processor.writeAiFiles([refused("a"), refused("b")]);
+
+      // One warning per file: deduplicating on the root-relative path alone
+      // would leave the second output root unmentioned.
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Left a/AGENTS.md as it is: its markers do not pair up",
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Left b/AGENTS.md as it is: its markers do not pair up",
+      );
+    });
 
     it("should not create an opted-in file whose payload is empty, nor remove on a dry run", async () => {
       vi.mocked(readFileContentOrNull).mockResolvedValueOnce(null).mockResolvedValueOnce("{}");
