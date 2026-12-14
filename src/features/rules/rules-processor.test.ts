@@ -2185,6 +2185,37 @@ Start with findings.`,
       expect(paths).not.toContain(join("services", "api", "vendor", "dep", "AGENTS.md"));
     });
 
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "should warn through its logger about an unreadable .gitignore above a nested file",
+      async () => {
+        // The nested scan skips unreadable files, so the rules in this one were
+        // not applied; the user is told instead of left to guess.
+        const gitignorePath = join(testDir, "services", "api", ".gitignore");
+        await writeFileContent(gitignorePath, "/vendor/\n");
+        await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+        await writeFileContent(
+          join(testDir, "services", "api", "vendor", "dep", "AGENTS.md"),
+          "# Vendored",
+        );
+        await chmod(gitignorePath, 0o000);
+        const nestedLogger = createMockLogger();
+        try {
+          const processor = new RulesProcessor({
+            logger: nestedLogger,
+            outputRoot: testDir,
+            toolTarget: "agentsmd",
+          });
+          await processor.loadToolFiles();
+        } finally {
+          await chmod(gitignorePath, 0o644);
+        }
+
+        expect(nestedLogger.warn).toHaveBeenCalledWith(
+          expect.stringContaining('Could not read "services/api/.gitignore"'),
+        );
+      },
+    );
+
     it("should skip nested AGENTS.md files inside other git repositories", async () => {
       // A workspace folder can hold separate clones and worktrees, each with
       // its own AGENTS.md. They are not subprojects of the current project.

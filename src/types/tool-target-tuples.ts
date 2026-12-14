@@ -215,6 +215,7 @@ export const commandsProcessorToolTargetTuple = [
   "continue",
   "copilot",
   "copilotcli-plugin",
+  "crush",
   "cursor",
   "factorydroid",
   "gajaecode",

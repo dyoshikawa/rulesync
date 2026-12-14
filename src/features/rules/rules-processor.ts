@@ -2498,6 +2498,7 @@ below, in addition to the built-in functions.`;
       filePaths: outsideOtherRepositories,
       ownedDirPath: patterns.ownedDirPath,
       suppressErrors: true,
+      logger: this.logger,
     }).filter((filePath) => {
       // A name holding a backslash would be read back as a separator, which
       // turns `b\\ack/AGENTS.md` into the subproject `b/ack` and makes the next
