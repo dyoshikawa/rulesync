@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   describeRuleManagedBlockGuess,
   describeUnclosedRuleManagedBlock,
+  findRuleManagedBlockEndInCode,
   extractRuleManagedBlock,
   hasRuleManagedBlock,
   removeRuleManagedBlock,
@@ -107,7 +108,7 @@ describe("spliceRuleManagedBlock", () => {
     ).toBeUndefined();
     // The guess is warned about, naming the line taken.
     expect(
-      describeRuleManagedBlockGuess({ existingContent: existing, generatedContent }),
+      describeRuleManagedBlockGuess({ existingContent: existing, generatedContent, preview: true }),
     ).toContain("rulesync takes line 7, inside a code block, as the end marker");
     expect(extractRuleManagedBlock(existing)).toBe("# Rules\n\n```sh\necho unclosed\n");
     const spliced = spliceRuleManagedBlock({ existingContent: existing, generatedContent });
@@ -117,7 +118,7 @@ describe("spliceRuleManagedBlock", () => {
     // Stable from then on, and nothing is guessed any more.
     expect(spliceRuleManagedBlock({ existingContent: spliced, generatedContent })).toBe(spliced);
     expect(
-      describeRuleManagedBlockGuess({ existingContent: spliced, generatedContent }),
+      describeRuleManagedBlockGuess({ existingContent: spliced, generatedContent, preview: true }),
     ).toBeUndefined();
   });
 
@@ -132,15 +133,41 @@ describe("spliceRuleManagedBlock", () => {
       expect(removeRuleManagedBlock(existing)).toBeUndefined();
       // A rewrite still takes it, with a warning.
       expect(
-        describeRuleManagedBlockGuess({ existingContent: existing, generatedContent: "# Rules\n" }),
+        describeRuleManagedBlockGuess({
+          existingContent: existing,
+          generatedContent: "# Rules\n",
+          preview: true,
+        }),
       ).toContain("inside a code block, as the end marker");
     }
     expect(
       describeRuleManagedBlockGuess({
         existingContent: quotedLater,
         generatedContent: "# Rules\n",
+        preview: true,
       }),
     ).toContain("(line 2), so rulesync takes line 6");
+  });
+
+  it("words a guess for a write that has already replaced the text", () => {
+    const quotedLater = `# Before\n${RULE_MANAGED_BLOCK_START}\n# Rules\n# My note\n\`\`\`\n${RULE_MANAGED_BLOCK_END}\n\`\`\`\n# Tail\n`;
+    expect(
+      describeRuleManagedBlockGuess({
+        existingContent: quotedLater,
+        generatedContent: "# Rules\n",
+        preview: false,
+      }),
+    ).toContain("so rulesync took line 6, inside a code block, as the end marker");
+    expect(findRuleManagedBlockEndInCode(quotedLater)).toEqual({ startLine: 2, endLine: 6 });
+    expect(findRuleManagedBlockEndInCode(fenced("# Rules\n"))).toBeUndefined();
+    const hidden = `\`\`\`bash\n${RULE_MANAGED_BLOCK_START}\n# Rules\n${RULE_MANAGED_BLOCK_END}\n`;
+    expect(
+      describeRuleManagedBlockGuess({
+        existingContent: hidden,
+        generatedContent: "# Rules\n",
+        preview: false,
+      }),
+    ).toContain("restore the file from version control");
   });
 
   it("refuses a start marker with no end marker after it", () => {
@@ -166,7 +193,11 @@ describe("spliceRuleManagedBlock", () => {
     const existing = `# Before\n\`\`\`bash\necho\n${RULE_MANAGED_BLOCK_START}\n# Rules\n${RULE_MANAGED_BLOCK_END}\n# After\n`;
 
     expect(
-      describeRuleManagedBlockGuess({ existingContent: existing, generatedContent: "# Rules\n" }),
+      describeRuleManagedBlockGuess({
+        existingContent: existing,
+        generatedContent: "# Rules\n",
+        preview: true,
+      }),
     ).toContain(`its \`${RULE_MANAGED_BLOCK_START}\` line (line 4) is inside a code block`);
     expect(
       describeUnclosedRuleManagedBlock({
@@ -180,7 +211,11 @@ describe("spliceRuleManagedBlock", () => {
     ).toBe(fenced("# Rules\n"));
     // A file with no marker line at all is replaced without a word.
     expect(
-      describeRuleManagedBlockGuess({ existingContent: "# Old\n", generatedContent: "# Rules\n" }),
+      describeRuleManagedBlockGuess({
+        existingContent: "# Old\n",
+        generatedContent: "# Rules\n",
+        preview: true,
+      }),
     ).toBeUndefined();
   });
 
@@ -190,6 +225,7 @@ describe("spliceRuleManagedBlock", () => {
       describeRuleManagedBlockGuess({
         existingContent: existing,
         generatedContent: "---\nnew: true\n---\n# Rules\n",
+        preview: true,
       }),
     ).toContain("(line 4), so rulesync takes line 6");
   });

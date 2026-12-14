@@ -74,6 +74,9 @@ function createMockFile(
     composeWrittenContent: (params: Parameters<AiFile["composeWrittenContent"]>[0]) =>
       AiFile.prototype.composeWrittenContent.call(file, params),
     describeWriteRefusal: (_params: Parameters<AiFile["describeWriteRefusal"]>[0]) => writeRefusal,
+    describeRefusedWriteSubject: (shownPath: string) =>
+      AiFile.prototype.describeRefusedWriteSubject.call(file, shownPath),
+    describeWriteWarning: (_params: Parameters<AiFile["describeWriteWarning"]>[0]) => undefined,
     keepsContentOnRemoval: () => false,
     shouldSkipCreationWhenPayloadEmpty: () =>
       AiFile.prototype.shouldSkipCreationWhenPayloadEmpty.call(file),

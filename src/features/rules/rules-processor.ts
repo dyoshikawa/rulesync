@@ -28,6 +28,7 @@ import {
   addTrailingNewline,
   checkPathTraversal,
   directoryExistsStrict,
+  displayPath,
   fileExists,
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
@@ -1373,19 +1374,21 @@ below, in addition to the built-in functions.`;
       // scoped to this tool so the personal content does not spread to other
       // tools' (possibly committed) root files on the next generate.
       if (toolRule.isLocalRoot()) {
-        return this.withoutUnmanagedContent(
-          toolRule.toLocalRootRulesyncRule({ targets: [this.toolTarget] }),
-        );
+        return this.withoutUnmanagedContent({
+          toolRule,
+          rulesyncRule: toolRule.toLocalRootRulesyncRule({ targets: [this.toolTarget] }),
+        });
       }
       return this.withoutLanguageBlock({
         toolRule,
-        rulesyncRule: this.withoutUnmanagedContent(
-          withoutCodexReviewSection({
+        rulesyncRule: this.withoutUnmanagedContent({
+          toolRule,
+          rulesyncRule: withoutCodexReviewSection({
             toolRule,
             rulesyncRule: toolRule.toRulesyncRule(),
             logger: this.logger,
           }),
-        ),
+        }),
       });
     });
 
@@ -1420,10 +1423,27 @@ below, in addition to the built-in functions.`;
 
   /**
    * See {@link extractFencedRule}. Only under `preserveUnmanagedRuleContent`:
-   * without it a file that merely quotes the markers is imported whole.
+   * without it a file that merely quotes the markers is imported whole. Warns
+   * when the fence's end marker is taken from inside a code block, since the
+   * text after that line is then left out.
    */
-  private withoutUnmanagedContent(rulesyncRule: RulesyncRule): RulesyncRule {
-    return this.preserveUnmanagedContent ? extractFencedRule(rulesyncRule) : rulesyncRule;
+  private withoutUnmanagedContent({
+    toolRule,
+    rulesyncRule,
+  }: {
+    toolRule: ToolRule;
+    rulesyncRule: RulesyncRule;
+  }): RulesyncRule {
+    if (!this.preserveUnmanagedContent) {
+      return rulesyncRule;
+    }
+    const warning = toolRule.describeFencedImportWarning();
+    if (warning !== undefined) {
+      this.logger.warn(
+        `${stripControlCharacters(displayPath({ filePath: toolRule.getFilePath() }))}: ${warning}`,
+      );
+    }
+    return extractFencedRule(rulesyncRule);
   }
 
   /**

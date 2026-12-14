@@ -1530,10 +1530,10 @@ describe("generateCommand", () => {
       };
 
       it.each([
-        [false, "Left 1 file(s) unchanged: their write was refused (see the warnings above)"],
+        [false, "Refused to write 1 file(s), which stay out of date (see the warnings above)"],
         [
           true,
-          "[DRY RUN] Would leave 1 file(s) unchanged: their write was refused (see the warnings above)",
+          "[DRY RUN] Would refuse to write 1 file(s), which would stay out of date (see the warnings above)",
         ],
       ])("is reported instead of 'up to date' (dryRun: %s)", async (dryRun, message) => {
         setUpRefusal();
@@ -1555,10 +1555,10 @@ describe("generateCommand", () => {
         await generateCommand(mockLogger, {});
 
         expect(mockLogger.warn).not.toHaveBeenCalledWith(
-          expect.stringContaining("file(s) unchanged"),
+          expect.stringContaining("Refused to write"),
         );
         expect(mockLogger.info).toHaveBeenCalledWith(
-          "Left 1 file(s) unchanged: their write was refused (see the warnings above)",
+          "Refused to write 1 file(s), which stay out of date (see the warnings above)",
         );
         expect(mockLogger.captureData).toHaveBeenCalledWith("hasDiff", true);
         expect(mockLogger.captureData).toHaveBeenCalledWith("refused", [

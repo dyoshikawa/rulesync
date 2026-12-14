@@ -1,4 +1,4 @@
-import { sep } from "node:path";
+import { isAbsolute, sep } from "node:path";
 
 import type { GenerateResult } from "./generate.js";
 import type { DeletedPath, KeyOperation } from "./orphan-sweep.js";
@@ -133,13 +133,22 @@ export function buildGeneratePlanFromResult(result: GenerateResult): GeneratePla
 export type RefusedWrite = {
   feature: string;
   /**
-   * The file as its warning names it, with `/` separators: relative to the
-   * working directory when it is inside it, absolute otherwise. With the
-   * working directory as the output root (the default) that is a plan
-   * operation's path; with several output roots it tells their files apart.
+   * The file as its warning names it: relative to the working directory when
+   * it is inside it, with `/` separators, and absolute otherwise, in the
+   * platform's own form. With the working directory as the output root (the
+   * default) that is a plan operation's path; with several output roots it
+   * tells their files apart.
    */
   path: string;
 };
+
+/**
+ * A refused path as `RefusedWrite.path` holds it: `/` separators for a path
+ * relative to the working directory, and an absolute path as the warning
+ * spells it (`C:\…` on Windows).
+ */
+const toRefusedPath = (path: string): string =>
+  isAbsolute(path) ? path : path.split(sep).join("/");
 
 /**
  * The files whose write a run refused: left as they are, with a warning,
@@ -151,7 +160,7 @@ export function buildRefusedWrites(result: GenerateResult): RefusedWrite[] {
   const refusedPathsByFeature: Readonly<Record<string, readonly string[] | undefined>> =
     result.refusedPathsByFeature;
   return Object.keys(buildGenerateFeatureResults(result)).flatMap((feature) =>
-    [...new Set((refusedPathsByFeature[feature] ?? []).map((path) => path.split(sep).join("/")))]
+    [...new Set((refusedPathsByFeature[feature] ?? []).map(toRefusedPath))]
       .toSorted()
       .map((path) => ({ feature, path })),
   );

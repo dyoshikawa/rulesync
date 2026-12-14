@@ -254,7 +254,7 @@ async function generateOnce(
 /**
  * The closing line of a `generate` run that is not `--check`: what was (or
  * would be) written or deleted, or that everything is up to date, and the
- * files left unchanged because their write was refused.
+ * files whose write was refused.
  */
 function logGenerateSummary({
   logger,
@@ -275,16 +275,18 @@ function logGenerateSummary({
   isPreview: boolean;
   modePrefix: string;
 }): void {
-  // A refused write leaves a file as it is, although it is not what this run
-  // would make it, so "up to date" would be wrong for it. Counted once per
-  // file, though several features (rules and checks for AGENTS.md) refuse it.
+  // A refused write leaves a file (or a feature's part of it) as it is,
+  // although it is not what this run would make it, so "up to date" would be
+  // wrong for it. Counted once per file, though several features (rules and
+  // checks for AGENTS.md) refuse it, and not called "unchanged": another
+  // feature may still write its own part of the same file.
   const refusedCount = countRefusedFiles(refused);
   const refusedMessage =
     refusedCount === 0
       ? undefined
       : isPreview
-        ? `${modePrefix} Would leave ${refusedCount} file(s) unchanged: their write was refused (see the warnings above)`
-        : `Left ${refusedCount} file(s) unchanged: their write was refused (see the warnings above)`;
+        ? `${modePrefix} Would refuse to write ${refusedCount} file(s), which would stay out of date (see the warnings above)`
+        : `Refused to write ${refusedCount} file(s), which stay out of date (see the warnings above)`;
   const logRefused = (): void => {
     if (refusedMessage === undefined) return;
     // Under `--json`, `data.refused` already lists the files, and each one's

@@ -548,7 +548,7 @@ description: "Test rule"
         expect(result.success).toBe(true);
         expect(result.message).toContain(expected);
         expect(result.message).toContain(
-          "1 file(s) were left unchanged because their write was refused",
+          "1 file(s) are not up to date because their write was refused",
         );
         expect(result.message).not.toContain("delete files");
         expect(result.refused).toEqual([{ feature: "rules", path: "AGENTS.md" }]);
@@ -556,7 +556,9 @@ description: "Test rule"
           expect(result.upToDate).toBe(false);
           expect(result.plan?.operations).toEqual([]);
         }
-        expect(result.warnings).toEqual([expect.stringContaining("Left AGENTS.md as it is")]);
+        expect(result.warnings).toEqual([
+          expect.stringContaining("Left the rule content of AGENTS.md as it is"),
+        ]);
         expect(await readFileContent(join(testDir, "AGENTS.md"))).toBe(original);
       });
     });

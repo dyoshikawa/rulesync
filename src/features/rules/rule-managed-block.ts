@@ -286,18 +286,48 @@ export const describeUnclosedRuleManagedBlock = ({
     : undefined;
 
 /**
+ * The 1-based lines of `content`'s fence when its end marker is taken from
+ * inside a code block (see `scanFence`), or `undefined` otherwise. `import`
+ * warns with it, since it reads only the text between these lines.
+ */
+export const findRuleManagedBlockEndInCode = (
+  content: string,
+): { startLine: number; endLine: number } | undefined => {
+  const scan = scanFence({ content, endInCode: true });
+  if (scan.kind !== "found" || !scan.endInCode) {
+    return undefined;
+  }
+  return {
+    startLine: lineNumberAt({
+      existingContent: content,
+      target: content,
+      offset: scan.position.startLineBegin,
+    }),
+    endLine: lineNumberAt({
+      existingContent: content,
+      target: content,
+      offset: scan.position.endLineBegin,
+    }),
+  };
+};
+
+/**
  * What `spliceRuleManagedBlock` guesses about `existingContent`, for the
- * caller to warn about, or `undefined` when it guesses nothing: it took an end
- * marker from inside a code block (see `scanFence`), or it found no fence and
- * replaces the whole file although a start-marker line is there, inside a code
- * block (a code block left open above it hides it, or it is quoted).
+ * caller to warn about, or `undefined` when it guesses nothing: it takes an
+ * end marker from inside a code block (see `scanFence`), or it finds no fence
+ * and replaces the whole file although a start-marker line is there, inside a
+ * code block (a code block left open above it hides it, or it is quoted).
+ * Worded for a `preview` (`--dry-run`/`--check`), where the file is not
+ * written yet, or for a write that has already replaced the text.
  */
 export const describeRuleManagedBlockGuess = ({
   existingContent,
   generatedContent,
+  preview,
 }: {
   existingContent: string;
   generatedContent: string;
+  preview: boolean;
 }): string | undefined => {
   const target = spliceTarget({ existingContent, generatedContent });
   const scan = scanFence({ content: target, endInCode: true });
@@ -308,13 +338,19 @@ export const describeRuleManagedBlockGuess = ({
       offset: scan.position.startLineBegin,
     });
     const endLine = lineNumberAt({ existingContent, target, offset: scan.position.endLineBegin });
-    return (
-      `no \`${RULE_MANAGED_BLOCK_END}\` line outside code blocks follows its ` +
-      `\`${RULE_MANAGED_BLOCK_START}\` line (line ${startLine}), so rulesync takes line ` +
-      `${endLine}, inside a code block, as the end marker (an earlier version left a code block ` +
-      `of the generated body open) and rewrites the text between them. If line ${endLine} ` +
-      `quotes the marker instead, put the end marker back where the generated block ends.`
-    );
+    return preview
+      ? `no \`${RULE_MANAGED_BLOCK_END}\` line outside code blocks follows its ` +
+          `\`${RULE_MANAGED_BLOCK_START}\` line (line ${startLine}), so rulesync takes line ` +
+          `${endLine}, inside a code block, as the end marker (an earlier version left a code ` +
+          `block of the generated body open) and rewrites the text between them. If line ` +
+          `${endLine} quotes the marker instead, put the end marker back where the generated ` +
+          `block ends.`
+      : `no \`${RULE_MANAGED_BLOCK_END}\` line outside code blocks followed its ` +
+          `\`${RULE_MANAGED_BLOCK_START}\` line (line ${startLine}), so rulesync took line ` +
+          `${endLine}, inside a code block, as the end marker (an earlier version left a code ` +
+          `block of the generated body open) and replaced the text between line ${startLine} ` +
+          `and line ${endLine}. If line ${endLine} quoted the marker instead, restore that text ` +
+          `from version control and put the end marker back where the generated block ends.`;
   }
   if (scan.kind !== "none") {
     return undefined;
@@ -328,12 +364,15 @@ export const describeRuleManagedBlockGuess = ({
     return undefined;
   }
   const line = lineNumberAt({ existingContent, target, offset: quotedStart.lineBegin });
-  return (
-    `its \`${RULE_MANAGED_BLOCK_START}\` line (line ${line}) is inside a code block, so no ` +
-    `generated block is found and the whole file is taken as rulesync's and rewritten, which ` +
-    `replaces text written in it by hand. If a code block left open above that line hides it, ` +
-    `close that block to keep the text.`
-  );
+  return preview
+    ? `its \`${RULE_MANAGED_BLOCK_START}\` line (line ${line}) is inside a code block, so no ` +
+        `generated block is found and the whole file is taken as rulesync's and rewritten, ` +
+        `which replaces text written in it by hand. If a code block left open above that line ` +
+        `hides it, close that block to keep the text.`
+    : `its \`${RULE_MANAGED_BLOCK_START}\` line (line ${line}) was inside a code block, so no ` +
+        `generated block was found and the whole file was taken as rulesync's and rewritten, ` +
+        `which replaced text written in it by hand. If a code block left open above that line ` +
+        `hid it, restore the file from version control and close that block.`;
 };
 
 /**

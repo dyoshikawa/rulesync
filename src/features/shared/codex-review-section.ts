@@ -146,8 +146,8 @@ const scanMarkerLines = ({ starts, ends }: MarkerLines): SectionScan => {
   };
 };
 
-/** The first line of `content[from, to)` that is not blank, trimmed. */
-const firstNonBlankLine = ({
+/** The lines of `content[from, to)` that are not blank, trimmed. */
+const nonBlankLines = ({
   content,
   from,
   to,
@@ -155,12 +155,16 @@ const firstNonBlankLine = ({
   content: string;
   from: number;
   to: number;
-}): string | undefined =>
+}): string[] =>
   content
     .slice(from, to)
     .split("\n")
     .map((line) => line.trim())
-    .find((line) => line !== "");
+    .filter((line) => line !== "");
+
+// The line the checks writer puts at the top of each check
+// (`renderCheckMarker` in `checks/aggregated-check-file.ts`).
+const CHECK_MARKER_LINE_PATTERN = /^<!--\s*rulesync:check:.+?\s*-->$/;
 
 /**
  * Whether the section found at `position` is one rulesync can have written:
@@ -170,15 +174,23 @@ const firstNonBlankLine = ({
  * read as code were misjudged, typically because a code block left open
  * higher up flips which fences open and which close, and the "section" would
  * take in text that is not rulesync's.
+ *
+ * When some marker lines of the file read as quoted (`quotedMarkers`), fence
+ * typos that balance out further down can still make a quoted example section
+ * read as the real one, so the section must also start the way the checks
+ * writer starts it: with a check's `<!-- rulesync:check:<name> -->` line right
+ * under the heading, or with nothing at all (an empty section).
  */
 const checkFoundSection = ({
   content,
   position,
   all,
+  quotedMarkers,
 }: {
   content: string;
   position: SectionPosition;
   all: MarkerLines;
+  quotedMarkers: boolean;
 }): SectionScan => {
   const inside = (marker: MarkerLine): boolean =>
     marker.lineBegin > position.startLineBegin && marker.lineBegin < position.endLineBegin;
@@ -191,7 +203,7 @@ const checkFoundSection = ({
         `told; a code block left open above it can cause this`,
     };
   }
-  const heading = firstNonBlankLine({
+  const [heading, firstBodyLine] = nonBlankLines({
     content,
     from: position.startLineEnd,
     to: position.endLineBegin,
@@ -202,6 +214,20 @@ const checkFoundSection = ({
       reason:
         `its \`${CODEX_REVIEW_SECTION_START}\` line is not followed by the ` +
         `\`${CODEX_REVIEW_SECTION_HEADING}\` heading rulesync writes under it`,
+    };
+  }
+  if (
+    quotedMarkers &&
+    firstBodyLine !== undefined &&
+    !CHECK_MARKER_LINE_PATTERN.test(firstBodyLine)
+  ) {
+    return {
+      kind: "malformed",
+      reason:
+        `some of its \`${CODEX_REVIEW_SECTION_START}\` / \`${CODEX_REVIEW_SECTION_END}\` lines ` +
+        `read as quoted in code blocks, and the section found does not start with a check the ` +
+        `way rulesync writes it, so it may be a quoted example read as the section because ` +
+        `of a code block left open or closed by mistake`,
     };
   }
   return { kind: "found", position };
@@ -247,7 +273,7 @@ const scanSection = (content: string): SectionScan => {
         `left open`,
     };
   }
-  return checkFoundSection({ content, position: scan.position, all });
+  return checkFoundSection({ content, position: scan.position, all, quotedMarkers });
 };
 
 const findSection = (content: string): SectionPosition | undefined => {
@@ -386,6 +412,24 @@ export const removeCodexReviewSection = (content: string): string | undefined =>
     before: content.slice(0, section.startLineBegin),
     after: content.slice(section.endLineEnd),
   });
+};
+
+/**
+ * `content` with every line of its section left empty, so the rest reads as
+ * it does once the section is taken out, but keeps its line numbers: for
+ * messages that name a line of the file. `content` itself when it has no
+ * section or its markers are malformed.
+ */
+export const blankOutCodexReviewSection = (content: string): string => {
+  const section = findSection(content);
+  if (section === undefined) {
+    return content;
+  }
+  return (
+    content.slice(0, section.startLineBegin) +
+    content.slice(section.startLineBegin, section.endLineEnd).replace(/[^\n]/g, "") +
+    content.slice(section.endLineEnd)
+  );
 };
 
 /**

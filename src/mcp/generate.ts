@@ -344,11 +344,12 @@ function buildGenerateMessage(params: {
   const targets = config.getTargets().join(", ");
   const features = config.getFeatures().join(", ");
   const scope = `for targets [${targets}] and features [${features}]`;
-  // A refused write leaves a file as it is although it is not what the run
-  // would make it: not up to date, yet not something a run would change.
+  // A refused write leaves a file (or a feature's part of it) as it is
+  // although it is not what the run would make it: not up to date, yet not
+  // something a run would change.
   const refusedNote =
     refusedCount > 0
-      ? ` ${refusedCount} file(s) were left unchanged because their write was refused; ` +
+      ? ` ${refusedCount} file(s) are not up to date because their write was refused; ` +
         `'refused' lists them and 'warnings' says why.`
       : "";
   const changes = totalCount > 0 || deletedCount > 0;

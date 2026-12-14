@@ -118,7 +118,8 @@ Example:
   // earlier version left inside such a block is still found when the file is
   // rewritten, with a warning naming the line taken, so the hand-written rest
   // survives; check the warning if you quote the end marker in a code block
-  // below a deleted one. With the option on, `rulesync import` (and the source side of
+  // below a deleted one. `rulesync import` warns about such a line too, since
+  // it reads only the text up to it. With the option on, `rulesync import` (and the source side of
   // `rulesync convert`) reads only the fenced part of a file that has both
   // markers, so hand-written content is not copied into `.rulesync/rules/`;
   // with it off, the whole file is imported.

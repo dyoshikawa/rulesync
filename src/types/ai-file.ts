@@ -177,6 +177,32 @@ export abstract class AiFile {
   }
 
   /**
+   * A warning about how this write reads what the file holds now, for the
+   * write phase to give naming the file, or `undefined`: something it had to
+   * guess, such as where the part rulesync owns ends. Asked only of a write
+   * that is not refused. `preview` is set under `--dry-run`/`--check`, where
+   * nothing is written yet, so the warning can say what would happen rather
+   * than what did.
+   */
+  describeWriteWarning(_params: {
+    existingContent: string | null;
+    generatedContent: string;
+    preview: boolean;
+  }): string | undefined {
+    return undefined;
+  }
+
+  /**
+   * What the warning about a refused write says was left as it is, given the
+   * file as the warning names it: the whole file by default. A file another
+   * feature writes part of names only its own part, since the other feature
+   * may still change the file in the same run.
+   */
+  describeRefusedWriteSubject(shownPath: string): string {
+    return shownPath;
+  }
+
+  /**
    * Whether removing this file (the `--delete` sweep, `retireTargets`) has to
    * look at what it holds first, through {@link composeContentAfterRemoval}.
    */
