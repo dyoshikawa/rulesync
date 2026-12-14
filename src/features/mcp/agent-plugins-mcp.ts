@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import type { McpServer, McpServers } from "../../types/mcp.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -132,7 +133,8 @@ export type AgentPluginsMcpDialect = {
   /**
    * Apply Codex's remote endpoint rules: skip a server whose `url` the client
    * refuses (not absolute HTTP(S), user information, a fragment, or plain HTTP
-   * to a non-loopback host), and drop the client-owned `headers` it strips.
+   * to a non-loopback host), drop the client-owned `headers` it strips, and
+   * drop the headers whose name or value would make it refuse the server.
    */
   enforcesRemoteEndpointRules?: boolean;
 };
@@ -276,6 +278,66 @@ function dropClientOwnedHeaders({
   return kept.length > 0 ? Object.fromEntries(kept) : undefined;
 }
 
+/**
+ * A valid HTTP header name: a non-empty token of ASCII letters, digits and
+ * ``!#$%&'*+-.^_`|~``, as Codex checks it (`is_valid_http_header_name`).
+ */
+const HTTP_HEADER_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/;
+
+/** Whether a header value holds a control character other than tab, or DEL. */
+function hasControlCharacterInHeaderValue(value: string): boolean {
+  return Array.from(value).some((character) => {
+    const code = character.charCodeAt(0);
+    return (code < 0x20 && code !== 0x09) || code === 0x7f;
+  });
+}
+
+/**
+ * Drop, with a warning each, the headers that would make a client with strict
+ * remote endpoint rules reject the whole server: a name that is not a valid
+ * HTTP header name, a value holding a control character other than tab, and a
+ * name that repeats an earlier one in another letter case (the first, as
+ * authored, is kept). Codex checks all three on a plugin server and refuses the
+ * server on any of them; `undefined` when no header is left.
+ *
+ * @see https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/codex-mcp/src/agent_plugin_config.rs
+ */
+function dropRejectedHeaders({
+  name,
+  headers,
+  dialect,
+  logger,
+}: {
+  name: string;
+  headers: Record<string, string>;
+  dialect: AgentPluginsMcpDialect;
+  logger?: Logger;
+}): Record<string, string> | undefined {
+  const kept: [string, string][] = [];
+  const keptByLowerCaseName = new Map<string, string>();
+  for (const [header, value] of Object.entries(headers)) {
+    const earlier = keptByLowerCaseName.get(header.toLowerCase());
+    const reason = !HTTP_HEADER_NAME.test(header)
+      ? "its name is not a valid HTTP header name"
+      : hasControlCharacterInHeaderValue(value)
+        ? "its value holds a control character"
+        : earlier !== undefined
+          ? `its name repeats ${quoteForLog(earlier)} in another letter case`
+          : undefined;
+    if (reason !== undefined) {
+      logger?.warn(
+        `${dialect.target} MCP server ${quoteForLog(name)}: dropping header ${quoteForLog(header)}, ` +
+          `since ${reason}, which would make ${dialect.tool} reject the whole server.`,
+      );
+      continue;
+    }
+    keptByLowerCaseName.set(header.toLowerCase(), header);
+    kept.push([header, value]);
+  }
+  if (kept.length === Object.keys(headers).length) return headers;
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
 function toRemoteServer({
   name,
   server,
@@ -306,6 +368,9 @@ function toRemoteServer({
     }
     if (headers !== undefined) {
       headers = dropClientOwnedHeaders({ name, headers, dialect, logger });
+    }
+    if (headers !== undefined) {
+      headers = dropRejectedHeaders({ name, headers, dialect, logger });
     }
   }
   warnDroppedFields({
