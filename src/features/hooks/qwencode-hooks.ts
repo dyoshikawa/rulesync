@@ -463,10 +463,10 @@ function readQwencodeIf({
 /**
  * Warn about an imported `if` that Qwen Code does not act on, as generate
  * does for the same hook:
- * - On a hook type Qwen Code does not read `if` on (`function`), the
- *   condition is dropped. Qwen Code never evaluates it there (and cannot load
- *   a `function` hook from settings.json, which has no callback to give it),
- *   so dropping it changes nothing Qwen Code runs.
+ * - On a hook type Qwen Code does not document `if` for (`function`), the
+ *   condition is dropped. Qwen Code skips a `function` hook without a
+ *   `callback`, which settings.json cannot give it, so dropping the condition
+ *   changes nothing Qwen Code runs.
  * - On an event without a tool, Qwen Code loads the hook and never runs it;
  *   the condition is kept so the hook round-trips as written.
  * @see https://github.com/QwenLM/qwen-code/blob/v0.30.0/packages/core/src/hooks/hookRegistry.ts
@@ -488,7 +488,7 @@ function warnOnIgnoredQwencodeIf({
   if (!QWENCODE_IF_HOOK_TYPES.has(hookType)) {
     if (value !== undefined && value !== "") {
       logger?.warn(
-        `Dropped the "if" condition (${quoteValueForWarning(value)}) of a Qwen Code "${hookType}" hook on '${eventName}': Qwen Code reads "if" on command, http and prompt hooks only, so it never applies it there.`,
+        `Dropped the "if" condition (${quoteValueForWarning(value)}) of a Qwen Code "${hookType}" hook on '${eventName}': Qwen Code reads "if" on command, http and prompt hooks only.`,
       );
     }
     return;
