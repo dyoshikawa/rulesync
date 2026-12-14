@@ -1,5 +1,10 @@
+import { isMcpServers, type McpServers } from "../../types/mcp.js";
 import { formatError } from "../../utils/error.js";
-import { isPlainObject } from "../../utils/type-guards.js";
+import {
+  omitPrototypePollutionKeys,
+  PROTOTYPE_POLLUTION_KEYS,
+} from "../../utils/prototype-pollution.js";
+import { isPlainObject, isRecord } from "../../utils/type-guards.js";
 
 /**
  * Parse a hand-written MCP config file, wrapping a syntax error in a message
@@ -56,4 +61,23 @@ export function parseMcpJsonObjectOrThrow({
     );
   }
   return parsed;
+}
+
+/**
+ * Read a server map written in rulesync's own spelling (Claude Code's
+ * `.mcp.json` shape: `type`, `command`, `args`, `env`, `url`, `headers`, ...)
+ * back into the canonical shape. Entries pass through with only
+ * prototype-pollution keys dropped; a value that is not a server map yields no
+ * servers, and an entry that is not an object is skipped.
+ */
+export function convertFromPassThroughMcpServers(mcpServers: unknown): McpServers {
+  if (!isMcpServers(mcpServers)) {
+    return {};
+  }
+  const result: McpServers = {};
+  for (const [serverName, serverConfig] of Object.entries(mcpServers)) {
+    if (PROTOTYPE_POLLUTION_KEYS.has(serverName) || !isRecord(serverConfig)) continue;
+    result[serverName] = omitPrototypePollutionKeys(serverConfig);
+  }
+  return result;
 }
