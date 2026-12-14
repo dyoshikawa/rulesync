@@ -373,6 +373,7 @@ rulesync.local.jsonc
 **/.commandcode/commands/
 **/.continue/prompts/
 **/.github/prompts/
+**/.crush/commands/
 **/.cursor/commands/
 **/.factory/commands/
 **/.goose/recipes/

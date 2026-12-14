@@ -930,6 +930,7 @@ async function ensurePackagingPluginManifests({
     generatedHooksFilePaths: config.getFeatures("codexcli-plugin").includes("hooks")
       ? (resultsById.get("hooks")?.generatedFilePaths ?? [])
       : undefined,
+    deleteOrphans: config.getDelete(),
     dryRun: config.isPreviewMode(),
     logger,
   });

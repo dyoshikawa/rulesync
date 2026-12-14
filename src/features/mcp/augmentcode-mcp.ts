@@ -40,6 +40,110 @@ function parseAugmentcodeSettings(
 // An option whose value is attached with `=` (`--name=a b`) is one argument.
 const COMBINED_OPTION_ARGUMENT = /^--?[^\s=-][^\s=]*\s+\S/;
 
+// The start of a path written from a root: `/`, `\\server`, `~/`, `./`,
+// `../`, a drive (`C:\`, `C:/`), or a `${VAR}` Auggie expands in `command`.
+const PATH_START = /^(?:[/\\]|~[/\\]|\.{1,2}[/\\]|[A-Za-z]:[/\\]|\$\{[^}]+\}[/\\])/;
+
+// Programs that are run with arguments rather than being an MCP server
+// themselves: interpreters, package runners, container engines and the like.
+const KNOWN_LAUNCHERS: ReadonlySet<string> = new Set([
+  "node",
+  "nodejs",
+  "python",
+  "python3",
+  "uv",
+  "uvx",
+  "npx",
+  "npm",
+  "pnpm",
+  "bun",
+  "bunx",
+  "deno",
+  "docker",
+  "podman",
+  "env",
+  "sh",
+  "bash",
+  "zsh",
+  "java",
+  "ruby",
+  "php",
+  "curl",
+  "go",
+  "cargo",
+  "dotnet",
+  "tsx",
+  "ts-node",
+  "yarn",
+  "pipx", // cspell:disable-line -- the Python application runner
+  "perl",
+  "pwsh",
+]);
+
+/**
+ * Whether a `command` holding whitespace reads as one executable path with
+ * spaces in its directories (`/opt/My Tools (beta)/mcp-server`,
+ * `C:\Program Files\nodejs\node.exe`), which Auggie 1.3.0+ starts as is,
+ * rather than as a program followed by arguments. It is a command line when
+ * the value does not start from a root; when its first word names a known
+ * launcher (`/usr/bin/node dist/index.js`, `C:\tools\node.exe dist\index.js`,
+ * `/usr/local/bin/docker run mcp/fetch`), ignoring case, a `.exe` / `.cmd`
+ * suffix and a trailing version (`python3.12`, `node22`); a directory named
+ * like a launcher right before the first space
+ * (`/Applications/Python 3.12/bin/python3`) is caught too, so it is warned
+ * about; when its first word ends in `.exe`, `.cmd` or `.bat` and more words
+ * follow; when a later word starts like an option or another path, or holds
+ * `://`; or when the file name after the last separator holds whitespace
+ * (`/usr/bin/node server.js`). An unknown program followed by arguments that
+ * are relative paths (`/opt/tools/my-server config/settings.json`) still reads
+ * as a path with spaces, so it is not warned about.
+ */
+function isExecutablePathWithSpaces(command: string): boolean {
+  if (!PATH_START.test(command)) return false;
+  const [firstWord = "", ...laterWords] = command.split(/\s+/);
+  const firstFileName = firstWord.split(/[/\\]/).pop() ?? "";
+  const programName = firstFileName.toLowerCase().replace(/\.(?:exe|cmd)$/, "");
+  if (KNOWN_LAUNCHERS.has(programName) || KNOWN_LAUNCHERS.has(programName.replace(/[\d.]+$/, ""))) {
+    return false;
+  }
+  if (/\.(?:exe|cmd|bat)$/i.test(firstWord) && laterWords.length > 0) return false;
+  if (
+    laterWords.some((word) => word.startsWith("-") || word.includes("://") || PATH_START.test(word))
+  ) {
+    return false;
+  }
+  const lastSeparator = Math.max(command.lastIndexOf("/"), command.lastIndexOf("\\"));
+  return !/\s/.test(command.slice(lastSeparator + 1));
+}
+
+/**
+ * Why Auggie 1.3.0+ cannot start a stdio server whose executable (a string
+ * `command`, or the first element of an array one) is `executable`: one
+ * sentence per problem, none when it can. 1.3.0 hands the value to the
+ * operating system as the program name, without a shell to split or trim it,
+ * so a value with leading whitespace that is also a command line gets both.
+ */
+function describeExecutableProblems(executable: string | undefined): string[] {
+  if (executable === undefined || executable.trim() === "") {
+    return [
+      'is empty, so Auggie reports the server as invalid and does not start it; set "command" to the program to run.',
+    ];
+  }
+  const problems: string[] = [];
+  const trimmed = executable.trim();
+  if (executable !== trimmed) {
+    problems.push(
+      "has leading or trailing whitespace. Auggie 1.3.0+ starts stdio servers directly, so the whitespace becomes part of the executable name; remove it.",
+    );
+  }
+  if (/\s/.test(trimmed) && !isExecutablePathWithSpaces(trimmed)) {
+    problems.push(
+      'looks like a command line rather than one executable. Auggie 1.3.0+ starts stdio servers directly, so it is read as one executable with that literal name; put the program in "command" and each argument in its own "args" entry, or use "/bin/sh" with "-c" for shell syntax.',
+    );
+  }
+  return problems;
+}
+
 /**
  * Convert canonical MCP servers into the shape Auggie reads, for both
  * `.augment/settings.json` and a plugin's `.mcp.json`.
@@ -49,12 +153,18 @@ const COMBINED_OPTION_ARGUMENT = /^--?[^\s=-][^\s=]*\s+\S/;
  * element) and `args` (the rest, followed by any `args` already stated).
  *
  * Starting with Auggie 1.3.0, a stdio server is launched directly instead of
- * through a shell: `command` names one executable and each `args` entry is
- * passed as exactly one argument. A string `command` containing whitespace
- * (`"node server.js"`) or an `args` entry holding an option and its value
- * (`"--port 3000"`) keeps working on 1.2.x but fails on 1.3.0+, so each is
- * written as authored with a warning rather than rewritten: rulesync cannot
- * tell a command line from an executable path that contains a space.
+ * through a shell, from `.augment/settings.json` and a plugin's `.mcp.json`
+ * alike: `command` names one executable and each `args` entry is passed as
+ * exactly one argument. A `command` that reads as a command line
+ * (`"node server.js"`) or has leading or trailing whitespace, and an `args`
+ * entry holding an option and its value (`"--port 3000"`), keep working on
+ * 1.2.x but fail on 1.3.0+, so each is written as authored with a warning
+ * rather than rewritten. An executable path with spaces in its directories
+ * (`/opt/My Tools/mcp-server`) is what 1.3.0 starts without quoting, so it is
+ * not warned about (see `isExecutablePathWithSpaces` for how the two are told
+ * apart, and the case it misses). An empty `command` (`""`, or `[]`, which
+ * leaves no `command` to write) is warned about too, since Auggie rejects the
+ * server.
  * `useShellInterpolation` is not emitted, since Auggie discourages it and plans
  * to deprecate it.
  *
@@ -107,11 +217,8 @@ function toAugmentcodeStdioServer({
   const mergedArgs = [...inlineArgs, ...(args ?? [])];
   const quotedName = quoteValueForWarning(name);
 
-  if (typeof executable === "string" && /\s/.test(executable.trim())) {
-    warnWithFallback(
-      logger,
-      `${toolName} MCP: the command of ${quotedName} contains whitespace. Auggie 1.3.0+ starts stdio servers directly, so it is read as one executable with that literal name; put the program in "command" and each argument in its own "args" entry, or use "/bin/sh" with "-c" for shell syntax.`,
-    );
+  for (const problem of describeExecutableProblems(executable)) {
+    warnWithFallback(logger, `${toolName} MCP: the command of ${quotedName} ${problem}`);
   }
   const combined = mergedArgs.filter((arg) => COMBINED_OPTION_ARGUMENT.test(arg));
   if (combined.length > 0) {

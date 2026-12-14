@@ -771,6 +771,8 @@ describe("CodexcliHooks", () => {
         '"additionalContextLimit" 10001 is outside the 1..=10000 range',
       );
       expect(warnings[1]).toContain("uses 10000 instead");
+      expect(warnings[1]).toContain('A "mcp_tool" hook on Codex CLI "SessionStart"');
+      expect(warnings[1]).toContain('range Codex accepts on "mcp_tool" hooks, so Codex warns');
     });
 
     it("should skip mcp_tool hooks Codex cannot load, keeping the rest of the file", async () => {
@@ -901,6 +903,7 @@ describe("CodexcliHooks", () => {
         .filter((message) => message.includes('"SessionEnd"'));
       expect(sessionEndWarnings).toHaveLength(1);
       expect(sessionEndWarnings[0]).toContain("scanner/flush, scanner/close");
+      expect(sessionEndWarnings[0]).toMatch(/^Codex skips "mcp_tool" hooks on "SessionEnd"/);
     });
 
     it("should keep an existing third-party command when preserveUnowned is set", async () => {
