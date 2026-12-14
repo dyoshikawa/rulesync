@@ -331,7 +331,7 @@ const COPILOTCLI_ONLY_OAUTH_FIELDS: readonly {
     canonical: "copilotcliOauthGrantType",
     copilotcli: "oauthGrantType",
     accepts: (value) => typeof value === "string" && value.trim() !== "",
-    expected: "a non-empty string",
+    expected: "a non-blank string",
   },
 ];
 

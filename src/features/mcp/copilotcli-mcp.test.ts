@@ -1195,7 +1195,7 @@ describe("CopilotcliMcp", () => {
         expect(messages).toEqual([
           expect.stringContaining("dropping malformed 'oauthPublicClient': expected true or false"),
           expect.stringContaining(
-            "dropping malformed 'oauthGrantType': expected a non-empty string",
+            "dropping malformed 'oauthGrantType': expected a non-blank string",
           ),
           expect.stringContaining(
             "dropping 'copilotcliOauthPublicClient', which Copilot CLI reads only on remote (http/sse) servers",

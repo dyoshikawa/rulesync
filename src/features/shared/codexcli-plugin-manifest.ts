@@ -131,18 +131,21 @@ function createCodexcliManifestDialect({
         `extensions["${CODEXCLI_PLUGIN_EXTENSION_NAMESPACE}"].hooks`;
       // `hasHooks` follows this run's output when the run generates hooks, so a
       // file an earlier run (or a person) left there is not counted, yet Codex
-      // still loads it through the declaration. A real `--delete` run sweeps
-      // that file before this check, and then the missing-file case below
-      // applies; a preview leaves it on disk, so it says what the run would do.
+      // still loads it through the declaration. A real `--delete` run usually
+      // sweeps that file before this check, and then the missing-file case
+      // below applies; a preview leaves it on disk, so it says what the run
+      // would most likely do.
       if (await fileExists(hooksFilePath(outputRoot))) {
         warnOnceWithFallback(
           logger,
           previewsDelete
-            ? `${declaration}, and this run generates no hooks file there, so ` +
-                `--delete would remove the ${quoteForLog(CODEXCLI_PLUGIN_HOOKS_MANIFEST_PATH)} ` +
-                `left by an earlier run or written by hand, and Codex would then report the ` +
-                `missing hooks file. Rulesync leaves the manifest unchanged; regenerate hooks, ` +
-                `or remove the declaration if the plugin should have no hooks.`
+            ? `${declaration}, and this run generates no hooks file there. The ` +
+                `${quoteForLog(CODEXCLI_PLUGIN_HOOKS_MANIFEST_PATH)} left by an earlier run or ` +
+                `written by hand is still in the plugin; --delete removes it unless another ` +
+                `target writes the same path or the hooks source fails to load, and Codex then ` +
+                `reports the missing hooks file, while a file that stays keeps its hooks ` +
+                `running. Rulesync leaves the manifest unchanged; regenerate hooks, or remove ` +
+                `the declaration (and any remaining file) if the plugin should have no hooks.`
             : `${declaration}, and this run generates no hooks file there, but a ` +
                 `${quoteForLog(CODEXCLI_PLUGIN_HOOKS_MANIFEST_PATH)} left by an earlier run or ` +
                 `written by hand is still in the plugin, so Codex keeps running the hooks in ` +

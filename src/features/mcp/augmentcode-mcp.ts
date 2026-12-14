@@ -72,6 +72,12 @@ const KNOWN_LAUNCHERS: ReadonlySet<string> = new Set([
   "go",
   "cargo",
   "dotnet",
+  "tsx",
+  "ts-node",
+  "yarn",
+  "pipx", // cspell:disable-line -- the Python application runner
+  "perl",
+  "pwsh",
 ]);
 
 /**
@@ -81,8 +87,11 @@ const KNOWN_LAUNCHERS: ReadonlySet<string> = new Set([
  * rather than as a program followed by arguments. It is a command line when
  * the value does not start from a root; when its first word names a known
  * launcher (`/usr/bin/node dist/index.js`, `C:\tools\node.exe dist\index.js`,
- * `/usr/local/bin/docker run mcp/fetch`), ignoring case and a `.exe` / `.cmd`
- * suffix; when its first word ends in `.exe`, `.cmd` or `.bat` and more words
+ * `/usr/local/bin/docker run mcp/fetch`), ignoring case, a `.exe` / `.cmd`
+ * suffix and a trailing version (`python3.12`, `node22`); a directory named
+ * like a launcher right before the first space
+ * (`/Applications/Python 3.12/bin/python3`) is caught too, so it is warned
+ * about; when its first word ends in `.exe`, `.cmd` or `.bat` and more words
  * follow; when a later word starts like an option or another path, or holds
  * `://`; or when the file name after the last separator holds whitespace
  * (`/usr/bin/node server.js`). An unknown program followed by arguments that
@@ -93,7 +102,8 @@ function isExecutablePathWithSpaces(command: string): boolean {
   if (!PATH_START.test(command)) return false;
   const [firstWord = "", ...laterWords] = command.split(/\s+/);
   const firstFileName = firstWord.split(/[/\\]/).pop() ?? "";
-  if (KNOWN_LAUNCHERS.has(firstFileName.toLowerCase().replace(/\.(?:exe|cmd)$/, ""))) {
+  const programName = firstFileName.toLowerCase().replace(/\.(?:exe|cmd)$/, "");
+  if (KNOWN_LAUNCHERS.has(programName) || KNOWN_LAUNCHERS.has(programName.replace(/[\d.]+$/, ""))) {
     return false;
   }
   if (/\.(?:exe|cmd|bat)$/i.test(firstWord) && laterWords.length > 0) return false;

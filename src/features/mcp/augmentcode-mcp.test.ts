@@ -400,6 +400,10 @@ describe("toAugmentcodeMcpServers", () => {
     ["a Windows launcher and a relative script", "C:\\tools\\node.exe dist\\index.js"],
     ["an unknown .exe followed by more words", "C:\\tools\\server.exe config\\settings.json"],
     ["an unknown program and a URL", "/opt/tools/proxy http://127.0.0.1:8080/x"],
+    ["a versioned python and a relative script", "/usr/bin/python3.12 scripts/server.py"],
+    ["a versioned node and a relative script", "/usr/local/bin/node22 dist/index.js"],
+    ["tsx and a relative script", "/usr/local/bin/tsx src/server.ts"],
+    ["a launcher-named directory before a space", "/Applications/Python 3.12/bin/python3"],
   ])("should warn about a command line: %s", (_label, command) => {
     const logger = createMockLogger();
 

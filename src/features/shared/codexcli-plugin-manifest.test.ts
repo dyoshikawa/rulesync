@@ -262,8 +262,10 @@ describe("ensureCodexcliPluginManifests", () => {
       const message = String(logger.warn.mock.calls[0]?.[0]);
       expect(message).not.toContain("Codex keeps running");
       if (dryRun) {
-        expect(message).toContain("--delete would remove the");
-        expect(message).toContain("Codex would then report the missing hooks file");
+        expect(message).toContain(
+          "--delete removes it unless another target writes the same path or the hooks source fails to load",
+        );
+        expect(message).toContain("Codex then reports the missing hooks file");
       } else {
         expect(message).toContain("has no hooks file there, so Codex reports the missing");
       }
