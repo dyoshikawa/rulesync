@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { TAKT_SKILLS_DIR_PATH } from "../../constants/takt-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import {
@@ -2784,6 +2786,46 @@ Test skill content`;
       expect(dirsToDelete[0]?.getDirName()).toBe("test-skill");
     });
 
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "should keep an unreadable global copilot skill named after a command a candidate, with a warning",
+      async () => {
+        // Whether a copilot command generated it cannot be told, so it stays
+        // an ordinary personal skill, as before; the skills side now says so,
+        // since the commands side only reports the command it skips.
+        const logger = createMockLogger();
+        const processor = new SkillsProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "copilot",
+          global: true,
+        });
+        await writeFileContent(
+          join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md"),
+          '---\ntargets: ["copilot"]\ndescription: Review\n---\nBody\n',
+        );
+        const skillDir = join(testDir, ".copilot", "skills", "review");
+        await writeFileContent(
+          join(skillDir, "SKILL.md"),
+          "---\nname: review\ndescription: Review\ndisable-model-invocation: true\n---\nBody\n",
+        );
+        await chmod(skillDir, 0o000);
+        let dirsToDelete: Awaited<ReturnType<SkillsProcessor["loadToolDirsToDelete"]>>;
+        try {
+          dirsToDelete = await processor.loadToolDirsToDelete();
+        } finally {
+          await chmod(skillDir, 0o755);
+        }
+
+        expect(dirsToDelete.map((dir) => dir.getDirName())).toEqual(["review"]);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `${join(".copilot", "skills", "review")} in the home directory could not be read`,
+          ),
+        );
+      },
+    );
+
     it.skipIf(process.platform === "win32")(
       "should skip a project skills root reached through a linked parent directory",
       async () => {
@@ -3507,6 +3549,32 @@ Content that would fail parsing`;
 
     it("should be callable without instance", () => {
       expect(() => SkillsProcessor.getToolTargets()).not.toThrow();
+    });
+  });
+
+  describe("getSimulatedConventionSection", () => {
+    it("returns an empty string when there are no skills to list", () => {
+      expect(SkillsProcessor.getSimulatedConventionSection({ skillList: [] })).toBe("");
+    });
+
+    it("wraps every line at 80 columns without changing the wording", () => {
+      // The TOON rows carry each skill's own name and description, so short
+      // ones are used here; only the fixed prose is wrapped by rulesync.
+      const section = SkillsProcessor.getSimulatedConventionSection({
+        skillList: [
+          {
+            name: "pdf",
+            description: "Extract text from PDFs",
+            path: ".agents/skills/pdf/SKILL.md",
+          },
+        ],
+      });
+      expectMarkdownLinesWithin({ text: section, width: 80 });
+      expect(section.split("\n")[0]).toBe("## Simulated Skills");
+      expect(section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "))).toContain(
+        "Simulated skills are specialized capabilities that can be invoked to handle specific types of tasks. When you determine that a skill would be helpful for the current task, read the corresponding SKILL.md file and execute its instructions.",
+      );
+      expect(section).toContain("pdf,Extract text from PDFs,@.agents/skills/pdf/SKILL.md");
     });
   });
 

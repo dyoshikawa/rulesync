@@ -26,6 +26,7 @@ import {
   getFileSizeAndExecutableBit,
   getHomeDirectory,
   isFileNotFoundError,
+  isPermissionError,
   isFileSystemError,
   isPresentButUnresolvable,
   landingEntersVcsMetadata,
@@ -810,6 +811,26 @@ describe("file utilities", () => {
         );
         expect(isFileNotFoundError("ENOENT")).toBe(false);
         expect(isFileNotFoundError(undefined)).toBe(false);
+      });
+    });
+
+    describe("isPermissionError", () => {
+      it("should recognize EACCES and EPERM, also wrapped as a cause", () => {
+        const eacces = Object.assign(new Error("denied"), { code: "EACCES" });
+        const eperm = Object.assign(new Error("not permitted"), { code: "EPERM" });
+
+        expect(isPermissionError(eacces)).toBe(true);
+        expect(isPermissionError(eperm)).toBe(true);
+        expect(isPermissionError(new Error("failed to read", { cause: eacces }))).toBe(true);
+      });
+
+      it("should reject errors that are not about permissions", () => {
+        expect(isPermissionError(Object.assign(new Error("loop"), { code: "ELOOP" }))).toBe(false);
+        expect(isPermissionError(Object.assign(new Error("missing"), { code: "ENOENT" }))).toBe(
+          false,
+        );
+        expect(isPermissionError("EACCES")).toBe(false);
+        expect(isPermissionError(undefined)).toBe(false);
       });
     });
   });
