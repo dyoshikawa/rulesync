@@ -9,6 +9,7 @@ import {
 } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { fallbackLogger } from "../../utils/logger.js";
 import { RulesyncSkill } from "./rulesync-skill.js";
 import { WarpSkill, WarpSkillFrontmatter, WarpSkillFrontmatterSchema } from "./warp-skill.js";
 
@@ -156,23 +157,6 @@ describe("WarpSkill", () => {
 
       expect(rulesyncSkill.getFrontmatter().name).toBe("fallback-skill");
       expect(rulesyncSkill.getFrontmatter().description).toBe("");
-    });
-
-    it("should pass the description fromDir derived through to the RulesyncSkill", async () => {
-      const skillDir = join(testDir, ".warp", "skills", "derived-skill");
-      await ensureDir(skillDir);
-      await writeFileContent(
-        join(skillDir, SKILL_FILE_NAME),
-        '---\nname: "  derived-skill  "\n---\n\n# Heading\n\nDerived from body.',
-      );
-
-      const skill = await WarpSkill.fromDir({ outputRoot: testDir, dirName: "derived-skill" });
-
-      expect(skill.toRulesyncSkill().getFrontmatter()).toMatchObject({
-        name: "derived-skill",
-        description: "Derived from body.",
-        targets: ["*"],
-      });
     });
   });
 
@@ -378,6 +362,11 @@ Shared skill body.`;
         name: "trimmed-name",
         description: "Trimmed description",
       });
+      // `toRulesyncSkill` does not trim again; the values `fromDir` trimmed pass through.
+      expect(paddedSkill.toRulesyncSkill().getFrontmatter()).toMatchObject({
+        name: "trimmed-name",
+        description: "Trimmed description",
+      });
     });
 
     it("should fall back from a whitespace-only name and a null description", async () => {
@@ -434,20 +423,48 @@ Shared skill body.`;
     it.each([
       ["a headings-only body", "# Title\n\n## Section\n"],
       ["an empty body", "---\nname: empty-skill\n---\n"],
+      [
+        "an empty description and a headings-only body",
+        '---\nname: empty-skill\ndescription: ""\n---\n\n# Title\n',
+      ],
     ])(
       "should refuse to import a skill without description and with %s",
       async (_label, content) => {
         const skillDir = join(testDir, ".warp", "skills", "empty-skill");
         await ensureDir(skillDir);
         await writeFileContent(join(skillDir, SKILL_FILE_NAME), content);
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
 
         await expect(
           WarpSkill.fromDir({ outputRoot: testDir, dirName: "empty-skill" }),
         ).rejects.toThrow(
           /Warp keeps such a skill with an empty description, .*rulesync skips it here rather than import an empty description\. Add a description to the frontmatter\./,
         );
+        // The shared loader's "imports it anyway" warning would contradict the skip.
+        expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("imports it anyway"));
       },
     );
+
+    it("should keep the shared empty-description warning for a skill it imports", async () => {
+      // Other clients reading the same file still skip it, so the report stays.
+      const skillDir = join(testDir, ".warp", "skills", "empty-desc");
+      await ensureDir(skillDir);
+      await writeFileContent(
+        join(skillDir, SKILL_FILE_NAME),
+        '---\nname: empty-desc\ndescription: ""\n---\n\nDerived from body.',
+      );
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+
+      const skill = await WarpSkill.fromDir({ outputRoot: testDir, dirName: "empty-desc" });
+
+      expect(skill.getFrontmatter().description).toBe("Derived from body.");
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "`description` is required and must not be empty; conformant clients skip a skill without one. Rulesync imports it anyway",
+        ),
+      );
+    });
   });
 
   describe("isTargetedByRulesyncSkill", () => {

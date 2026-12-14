@@ -9,8 +9,9 @@ const HEADING_LINE = /^#{1,6}(\s|$)/;
  * JetBrains Junie falls back to this paragraph as the description of a skill
  * or subagent whose frontmatter omits one, and rulesync derives a missing Warp
  * skill description from it too. Warp's own extractor differs in edge cases
- * (it drops every `#`-leading line of the first block instead of stopping at a
- * heading; see `deriveWarpDescriptionFromBody` in `warp-skill.ts`). Heading
+ * (it drops every `#`-leading line from each blank-line-separated block and
+ * uses the first block that still has text, instead of stopping at a heading;
+ * see `deriveWarpDescriptionFromBody` in `warp-skill.ts`). Heading
  * lines are skipped rather than taken, so a body opening with `# Title` does
  * not yield the title. A paragraph runs to the first blank line or heading, and is
  * collapsed onto one line because callers store it as a YAML frontmatter value.

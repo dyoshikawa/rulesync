@@ -94,7 +94,8 @@ export const EMPTY_SKILL_DESCRIPTION_VIOLATION =
  * which target the user happened to enable. Every loader calls it — the
  * directory loader (`loadSkillDirContent`) and the flat-file one — so the form
  * a tool stores its skills in does not decide whether the problem is reported
- * either.
+ * either. The one exception is `WarpSkill.fromDir`, which may still skip the
+ * skill after loading it, so it calls this itself once the skill is imported.
  */
 export function warnOnEmptyLoadedDescription({
   skillFilePath,
@@ -331,6 +332,10 @@ export abstract class ToolSkill extends AiDir {
    * right after parsing, before the empty-description warning and before the
    * other files are collected, so an invalid skill fails without either.
    *
+   * `warnOnEmptyDescription: false` leaves the empty-description warning to a
+   * caller that may still refuse the skill, so a skipped skill is not also
+   * reported as imported.
+   *
    * @param params - Parameters including settablePaths callback to get tool-specific paths
    * @returns Parsed skill directory content
    */
@@ -341,9 +346,11 @@ export abstract class ToolSkill extends AiDir {
     global = false,
     getSettablePaths,
     frontmatterSchema,
+    warnOnEmptyDescription = true,
   }: ToolSkillFromDirParams & {
     getSettablePaths: (options: { global: boolean }) => ToolSkillSettablePaths;
     frontmatterSchema?: z.ZodMiniType<Record<string, unknown>>;
+    warnOnEmptyDescription?: boolean;
   }): Promise<LoadedSkillDirContent> {
     const settablePaths = getSettablePaths({ global });
     const actualRelativeDirPath = relativeDirPath ?? settablePaths.relativeDirPath;
@@ -369,7 +376,9 @@ export abstract class ToolSkill extends AiDir {
       frontmatter = result.data;
     }
 
-    warnOnEmptyLoadedDescription({ skillFilePath, description: frontmatter.description });
+    if (warnOnEmptyDescription) {
+      warnOnEmptyLoadedDescription({ skillFilePath, description: frontmatter.description });
+    }
 
     const otherFiles = await this.collectOtherFiles(
       outputRoot,

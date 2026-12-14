@@ -16,6 +16,7 @@ import {
   ToolSkillFromDirParams,
   ToolSkillFromRulesyncSkillParams,
   ToolSkillSettablePaths,
+  warnOnEmptyLoadedDescription,
 } from "./tool-skill.js";
 
 /** Warp truncates a body-derived skill description to this many code points. */
@@ -26,19 +27,31 @@ const WARP_DERIVED_DESCRIPTION_MAX_LENGTH = 512;
  * cut to `maxLength` Unicode code points, drop a trailing incomplete sentence
  * (everything after the last `.`, `!`, or `?`), and, when the cut holds no
  * sentence terminator, fall back to the last whitespace word boundary before
- * keeping the raw cut. Both scans are linear, so the helper stays cheap on
- * unbounded input.
+ * keeping the raw cut. Only the first `maxLength + 1` code points are walked
+ * and both scans are linear, so the helper stays cheap on unbounded input.
+ *
+ * Whitespace follows JavaScript's `trim()` and `\s`, which count U+FEFF but
+ * not U+0085, so it differs slightly from the Unicode `White_Space` property
+ * Rust's `trim()` and `char::is_whitespace` use in Warp.
  *
  * @see https://github.com/warpdotdev/warp/blob/abea51cd1e102b363935f1b25ef03d335bc7b36f/crates/ai/src/skills/parse_skill.rs
  */
 function truncateWarpDescription({ text, maxLength }: { text: string; maxLength: number }): string {
   const trimmed = text.trim();
-  const chars = Array.from(trimmed);
-  if (chars.length <= maxLength) {
+  // UTF-16 index just past the first `maxLength` code points, so a surrogate
+  // pair is never split.
+  let codePoints = 0;
+  let cutIndex = 0;
+  for (const char of trimmed) {
+    if (codePoints === maxLength) break;
+    codePoints += 1;
+    cutIndex += char.length;
+  }
+  if (cutIndex === trimmed.length) {
     return trimmed;
   }
 
-  const truncated = chars.slice(0, maxLength).join("");
+  const truncated = trimmed.slice(0, cutIndex);
   const lastTerminator = Math.max(
     truncated.lastIndexOf("."),
     truncated.lastIndexOf("!"),
@@ -56,14 +69,15 @@ function truncateWarpDescription({ text, maxLength }: { text: string; maxLength:
  * The body-derived description for a Warp skill. The truncation mirrors Warp,
  * but the paragraph comes from rulesync's shared `firstNonHeadingParagraph`
  * (also used for Junie), not from Warp's `first_paragraph_from_markdown`.
- * Warp takes the first blank-line-separated block with text and drops every
- * line starting with `#` inside it; the shared extractor skips leading ATX
- * headings and ends the paragraph at the next one. So an ATX heading after
- * paragraph text (a `# comment` line in a code fence included) ends the
- * paragraph here, while Warp drops it and reads on (`Intro\n## Usage\nRun it.`
- * gives `Intro` here and `Intro Run it.` in Warp), and a `#`-leading line that
- * is not an ATX heading (`#hashtag`, `####### x`) is kept here but dropped by
- * Warp.
+ * Warp walks the blank-line-separated blocks, drops every line starting with
+ * `#` from each, and uses the first block that still has text (so
+ * `# Title\n\nIntro` gives `Intro` in both); the shared extractor skips
+ * leading ATX headings and ends the paragraph at the next one. So an ATX
+ * heading after paragraph text (a `# comment` line in a code fence included)
+ * ends the paragraph here, while Warp drops it and reads on
+ * (`Intro\n## Usage\nRun it.` gives `Intro` here and `Intro Run it.` in
+ * Warp), and a `#`-leading line that is not an ATX heading (`#hashtag`,
+ * `####### x`) is kept here but dropped by Warp.
  */
 function deriveWarpDescriptionFromBody(body: string): string | undefined {
   return deriveDescriptionFromBody({
@@ -245,10 +259,20 @@ export class WarpSkill extends ToolSkill {
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<WarpSkill> {
+    // The shared empty-description warning says the skill is imported anyway,
+    // which is not true when it is skipped below, so it is emitted only once
+    // the skill is actually imported.
     const loaded = await this.loadSkillDirContent({
       ...params,
       getSettablePaths: WarpSkill.getSettablePaths,
+      warnOnEmptyDescription: false,
     });
+    const skillFilePath = join(
+      loaded.outputRoot,
+      loaded.relativeDirPath,
+      loaded.dirName,
+      SKILL_FILE_NAME,
+    );
 
     // Warp treats `SKILL.md` frontmatter as optional: explicit string `name` and
     // `description` values are trimmed, while missing, blank, or non-string values
@@ -288,7 +312,7 @@ export class WarpSkill extends ToolSkill {
         // pass on. Throwing here — with `lenientImport` set for `warp` — skips
         // only this skill with a warning instead of aborting the import.
         throw new Error(
-          `Cannot import ${join(loaded.outputRoot, loaded.relativeDirPath, loaded.dirName, SKILL_FILE_NAME)}: ` +
+          `Cannot import ${skillFilePath}: ` +
             `it has no description and its body has no paragraph to derive one from. ` +
             `Warp keeps such a skill with an empty description, but conformant Agent Skills clients ` +
             `skip a skill without one, so rulesync skips it here rather than import an empty description. ` +
@@ -298,7 +322,7 @@ export class WarpSkill extends ToolSkill {
       frontmatter = { ...parsedFrontmatter, description: derived };
     }
 
-    return new WarpSkill({
+    const skill = new WarpSkill({
       outputRoot: loaded.outputRoot,
       relativeDirPath: loaded.relativeDirPath,
       dirName: loaded.dirName,
@@ -308,6 +332,10 @@ export class WarpSkill extends ToolSkill {
       validate: true,
       global: loaded.global,
     });
+    // The source file still has an empty description that other clients
+    // reading the same tree skip, so report it like every other loader does.
+    warnOnEmptyLoadedDescription({ skillFilePath, description: loaded.frontmatter.description });
+    return skill;
   }
 
   static forDeletion(params: ToolSkillForDeletionParams): WarpSkill {
