@@ -6,6 +6,8 @@ import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-pa
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { fallbackLogger } from "../../utils/logger.js";
+import { resetRunWarningState } from "../../utils/warned-once.js";
 import { CommandsProcessor } from "./commands-processor.js";
 import { CrushCommand } from "./crush-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
@@ -35,6 +37,7 @@ describe("CrushCommand", () => {
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory());
     vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    resetRunWarningState();
   });
 
   afterEach(async () => {
@@ -115,7 +118,8 @@ describe("CrushCommand", () => {
   });
 
   describe("fromFile", () => {
-    it("should read a plain Markdown command", async () => {
+    it("should read a plain Markdown command without warning", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
       await writeFileContent(join(testDir, ".crush", "commands", "review.md"), `${body}\n`);
 
       const command = await CrushCommand.fromFile({
@@ -125,9 +129,11 @@ describe("CrushCommand", () => {
 
       expect(command).toBeInstanceOf(CrushCommand);
       expect(command.getFileContent()).toBe(body);
+      expect(warnSpy).not.toHaveBeenCalled();
     });
 
-    it("should drop a hand-written frontmatter block and keep the body", async () => {
+    it("should drop a hand-written frontmatter block with a warning and keep the body", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
       await writeFileContent(
         join(testDir, ".crush", "commands", "review.md"),
         `---\ndescription: Review a change\n---\n\n${body}\n`,
@@ -139,7 +145,49 @@ describe("CrushCommand", () => {
       });
 
       expect(command.getFileContent()).toBe(body);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Crush commands: dropping the frontmatter block of ".crush/commands/review.md" on import. Crush reads no frontmatter and sends it as part of the prompt, so only the body is kept.',
+      );
     });
+
+    it("should keep a frontmatter block that is not valid YAML as part of the body", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      // Crush reads the file fine; rulesync's YAML parser rejects `Fix: the bug`.
+      const fileContent = `---\ndescription: Fix: the bug\n---\n\n${body}`;
+      await writeFileContent(join(testDir, ".crush", "commands", "fix.md"), `${fileContent}\n`);
+
+      const command = await CrushCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "fix.md",
+      });
+
+      expect(command.getFileContent()).toBe(fileContent);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Crush commands: the frontmatter block of ".crush/commands/fix.md" is not valid YAML, so it is imported as part of the command body. Crush reads no frontmatter and sends the whole file as the prompt.',
+      );
+    });
+
+    // Windows does not allow control characters in file names.
+    it.skipIf(process.platform === "win32")(
+      "should strip control characters from the path in the warning",
+      async () => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const relativeFilePath = "bad\u001b[31mname.md";
+        await writeFileContent(
+          join(testDir, ".crush", "commands", relativeFilePath),
+          `---\ndescription: Fix: the bug\n---\n${body}\n`,
+        );
+
+        await CrushCommand.fromFile({ outputRoot: testDir, relativeFilePath });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const message = String(warnSpy.mock.calls[0]?.[0]);
+        expect(message).toContain('".crush/commands/bad[31mname.md"');
+        expect(message).not.toContain("\u001b");
+      },
+    );
 
     it("should read global commands from .config/crush/commands", async () => {
       await writeFileContent(
@@ -230,6 +278,28 @@ describe("CrushCommand", () => {
       );
     });
 
+    it("should not fail the import over a frontmatter block that is not valid YAML", async () => {
+      vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      await writeFileContent(join(testDir, ".crush", "commands", "review.md"), body);
+      await writeFileContent(
+        join(testDir, ".crush", "commands", "fix.md"),
+        `---\ndescription: Fix: the bug\n---\n${body}`,
+      );
+
+      const processor = new CommandsProcessor({
+        outputRoot: testDir,
+        toolTarget: "crush",
+        logger: createMockLogger(),
+      });
+      const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles(
+        await processor.loadToolFiles(),
+      );
+
+      expect(rulesyncFiles.map((file) => file.getRelativeFilePath()).toSorted()).toEqual(
+        ["fix.md", "review.md"].toSorted(),
+      );
+    });
+
     it("should only collect Markdown files under .crush/commands for deletion", async () => {
       await writeFileContent(join(testDir, ".crush", "commands", "orphan.md"), body);
       await writeFileContent(join(testDir, ".crush", "commands", "git", "stale.md"), body);
@@ -246,14 +316,15 @@ describe("CrushCommand", () => {
       const toolFiles = await processor.loadToolFiles({ forDeletion: true });
 
       expect(
-        toolFiles.map((file) => join(file.getRelativeDirPath(), file.getRelativeFilePath())),
+        toolFiles
+          .map((file) => join(file.getRelativeDirPath(), file.getRelativeFilePath()))
+          .toSorted(),
       ).toEqual(
-        expect.arrayContaining([
-          join(".crush", "commands", "orphan.md"),
+        [
           join(".crush", "commands", "git", "stale.md"),
-        ]),
+          join(".crush", "commands", "orphan.md"),
+        ].toSorted(),
       );
-      expect(toolFiles).toHaveLength(2);
     });
   });
 });

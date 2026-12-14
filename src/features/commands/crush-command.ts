@@ -5,8 +5,10 @@ import {
   CRUSH_COMMANDS_PROJECT_DIR,
 } from "../../constants/crush-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
-import { readFileContent } from "../../utils/file.js";
+import { quoteForLog } from "../../utils/control-characters.js";
+import { readFileContent, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
+import { warnOnceWithFallback } from "../../utils/logger.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
   ToolCommand,
@@ -29,9 +31,10 @@ import {
  * `$UPPER_CASE` token in it becomes a required argument that Crush asks for
  * and substitutes. rulesync therefore writes the bare body. On import a
  * hand-written frontmatter block (which Crush would send as prompt text) is
- * dropped and only the body is kept, as the Command Code target does. The
- * universal `$ARGUMENTS` placeholder already has Crush's shape, so the body is
- * not rewritten.
+ * dropped with a warning and only the body is kept, as the Command Code target
+ * does; a block that is not valid YAML stays in the body (see
+ * {@link CrushCommand.importBody}). The universal `$ARGUMENTS` placeholder
+ * already has Crush's shape, so the body is not rewritten.
  *
  * @see https://github.com/charmbracelet/crush/blob/v1.0.0/internal/commands/commands.go
  */
@@ -99,15 +102,52 @@ export class CrushCommand extends ToolCommand {
     const filePath = join(outputRoot, paths.relativeDirPath, relativeFilePath);
 
     const fileContent = await readFileContent(filePath);
-    const { body } = parseFrontmatter(fileContent, filePath);
 
     return new CrushCommand({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath,
-      fileContent: body.trim(),
+      fileContent: this.importBody({
+        fileContent,
+        displayPath: toPosixPath(join(paths.relativeDirPath, relativeFilePath)),
+      }),
       validate,
     });
+  }
+
+  /**
+   * The body an imported command keeps. Crush parses no frontmatter, so a
+   * leading `---` block is prompt text to Crush: a valid YAML block is dropped
+   * with a warning (the rulesync command carries its own frontmatter), and a
+   * block that is not valid YAML is kept as part of the body with a warning
+   * instead of failing the whole import over a file Crush reads fine.
+   */
+  private static importBody({
+    fileContent,
+    displayPath,
+  }: {
+    fileContent: string;
+    displayPath: string;
+  }): string {
+    let parsed: ReturnType<typeof parseFrontmatter>;
+    try {
+      parsed = parseFrontmatter(fileContent);
+    } catch {
+      warnOnceWithFallback(
+        undefined,
+        `Crush commands: the frontmatter block of ${quoteForLog(displayPath)} is not valid YAML, so it is imported as part of the command body. Crush reads no frontmatter and sends the whole file as the prompt.`,
+      );
+      return fileContent.trim();
+    }
+
+    const body = parsed.body.trim();
+    if (parsed.hasFrontmatter && body !== fileContent.trim()) {
+      warnOnceWithFallback(
+        undefined,
+        `Crush commands: dropping the frontmatter block of ${quoteForLog(displayPath)} on import. Crush reads no frontmatter and sends it as part of the prompt, so only the body is kept.`,
+      );
+    }
+    return body;
   }
 
   static forDeletion({
