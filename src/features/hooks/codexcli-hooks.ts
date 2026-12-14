@@ -214,11 +214,15 @@ function describeMcpContextLimitClamp({
 function filterCodexHandlers({
   hooks,
   toolLabel,
+  toolName,
   describeRejected,
   logger,
 }: {
   hooks: Record<string, unknown[]>;
+  /** The target the warnings are about (`Codex CLI`, `Codex CLI plugin`). */
   toolLabel: string;
+  /** The program whose behavior the warnings explain (`Codex`). */
+  toolName: string;
   describeRejected: (handler: Record<string, unknown>) => string | undefined;
   logger?: Logger;
 }): Record<string, unknown[]> {
@@ -240,7 +244,7 @@ function filterCodexHandlers({
           );
           return false;
         }
-        const clamp = describeMcpContextLimitClamp({ handler, toolName: toolLabel });
+        const clamp = describeMcpContextLimitClamp({ handler, toolName });
         if (clamp !== undefined) {
           logger?.warn(`A "mcp_tool" hook on ${toolLabel} "${eventName}": ${clamp}.`);
         }
@@ -259,7 +263,7 @@ function filterCodexHandlers({
   }
   if (skippedSessionEndTools.length > 0) {
     logger?.warn(
-      `Codex CLI skips "mcp_tool" hooks on "SessionEnd" with a startup warning, so these are written but will not run: ${skippedSessionEndTools.join(", ")}.`,
+      `${toolName} skips "mcp_tool" hooks on "SessionEnd" with a startup warning, so these are written but will not run: ${skippedSessionEndTools.join(", ")}.`,
     );
   }
   return result;
@@ -280,6 +284,7 @@ export async function buildCodexStyleHooksFile({
   toolOverrideHooks,
   converterConfig,
   toolLabel,
+  toolName,
   describeRejected = describeRejectedHandler,
   preserveUnowned,
   logger,
@@ -290,7 +295,13 @@ export async function buildCodexStyleHooksFile({
   rulesyncHooks: RulesyncHooks;
   toolOverrideHooks: HooksConfig["hooks"] | undefined;
   converterConfig: ToolHooksConverterConfig;
+  /** The target the warnings are about (`Codex CLI`, `OpenBitFun`). */
   toolLabel: string;
+  /**
+   * The program whose loading behavior the warnings explain: `Codex` for the
+   * Codex CLI target and plugin, `OpenBitFun` for OpenBitFun.
+   */
+  toolName: string;
   /**
    * Why the tool would refuse to load (or could never run) a generated
    * handler, or `undefined` when it is fine; such handlers are dropped with a
@@ -310,6 +321,7 @@ export async function buildCodexStyleHooksFile({
       logger,
     }),
     toolLabel,
+    toolName,
     describeRejected,
     logger,
   });
@@ -511,6 +523,7 @@ export class CodexcliHooks extends ToolHooks {
       toolOverrideHooks: rulesyncHooks.getJson().codexcli?.hooks,
       converterConfig: CODEXCLI_CONVERTER_CONFIG,
       toolLabel: "Codex CLI",
+      toolName: "Codex",
       preserveUnowned,
       logger,
     });

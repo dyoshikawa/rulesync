@@ -52,7 +52,7 @@ describe("CodexcliPluginHooks", () => {
     }
   });
 
-  it("names the plugin target when it explains an mcp_tool additionalContextLimit clamp", async () => {
+  it("names the plugin target and Codex when it explains an mcp_tool context limit clamp", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {
       const logger = createMockLogger();
@@ -69,9 +69,9 @@ describe("CodexcliPluginHooks", () => {
       });
 
       expect(logger.warn).toHaveBeenCalledTimes(1);
-      expect(logger.warn.mock.calls[0]?.[0]).toContain(
-        'range Codex CLI plugin accepts on "mcp_tool" hooks, so Codex CLI plugin warns',
-      );
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain('A "mcp_tool" hook on Codex CLI plugin "SessionStart"');
+      expect(message).toContain('range Codex accepts on "mcp_tool" hooks, so Codex warns');
     } finally {
       await cleanup();
     }
