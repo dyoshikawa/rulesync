@@ -771,6 +771,9 @@ describe("CodexcliHooks", () => {
         '"additionalContextLimit" 10001 is outside the 1..=10000 range',
       );
       expect(warnings[1]).toContain("uses 10000 instead");
+      expect(warnings[1]).toContain(
+        'range Codex CLI accepts on "mcp_tool" hooks, so Codex CLI warns',
+      );
     });
 
     it("should skip mcp_tool hooks Codex cannot load, keeping the rest of the file", async () => {

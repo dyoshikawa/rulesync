@@ -176,13 +176,21 @@ function describeRejectedHandler(handler: Record<string, unknown>): string | und
 const CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS = 10_000;
 
 /**
- * Why Codex will not use this `mcp_tool` handler's `additionalContextLimit`
+ * Why the tool will not use this `mcp_tool` handler's `additionalContextLimit`
  * as written, or `undefined` when it will. On `mcp_tool` handlers Codex takes
  * 1..=10000 and replaces `0` or anything above 10000 with 10000 and a warning
  * (openai/codex#63922), unlike `command` handlers where `0` turns spilling
  * off. The value is still written as authored; this only explains the clamp.
+ * `toolName` names the tool in the explanation, since the handler filter is
+ * shared with the other tools that read a Codex-shaped `hooks.json`.
  */
-function describeMcpContextLimitClamp(handler: Record<string, unknown>): string | undefined {
+function describeMcpContextLimitClamp({
+  handler,
+  toolName,
+}: {
+  handler: Record<string, unknown>;
+  toolName: string;
+}): string | undefined {
   const limit = handler.additionalContextLimit;
   if (handler.type !== "mcp_tool" || typeof limit !== "number") {
     return undefined;
@@ -192,7 +200,7 @@ function describeMcpContextLimitClamp(handler: Record<string, unknown>): string 
   }
   return (
     `its "additionalContextLimit" ${limit} is outside the 1..=${CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS} ` +
-    `range Codex accepts on "mcp_tool" hooks, so Codex warns and uses ${CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS} instead`
+    `range ${toolName} accepts on "mcp_tool" hooks, so ${toolName} warns and uses ${CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS} instead`
   );
 }
 
@@ -232,7 +240,7 @@ function filterCodexHandlers({
           );
           return false;
         }
-        const clamp = describeMcpContextLimitClamp(handler);
+        const clamp = describeMcpContextLimitClamp({ handler, toolName: toolLabel });
         if (clamp !== undefined) {
           logger?.warn(`A "mcp_tool" hook on ${toolLabel} "${eventName}": ${clamp}.`);
         }

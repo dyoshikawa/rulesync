@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { CodexcliPluginHooks } from "./codexcli-plugin-hooks.js";
@@ -46,6 +47,31 @@ describe("CodexcliPluginHooks", () => {
           PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "./check.sh" }] }],
         },
       });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("names the plugin target when it explains an mcp_tool additionalContextLimit clamp", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      await CodexcliPluginHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({
+          hooks: {
+            sessionStart: [
+              { type: "mcp_tool", server: "memory", tool: "big", additionalContextLimit: 10001 },
+            ],
+          },
+        }),
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls[0]?.[0]).toContain(
+        'range Codex CLI plugin accepts on "mcp_tool" hooks, so Codex CLI plugin warns',
+      );
     } finally {
       await cleanup();
     }
