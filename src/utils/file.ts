@@ -1,4 +1,5 @@
 import {
+  accessSync,
   constants,
   existsSync,
   lstatSync,
@@ -43,6 +44,7 @@ import { globbySync, isIgnoredByIgnoreFilesSync } from "globby";
 import { mapWithConcurrency } from "./concurrency.js";
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
 import { formatError } from "./error.js";
+import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { getPreviewWrite } from "./preview-write-overlay.js";
 import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
@@ -424,18 +426,23 @@ export function relativePathHoldsBackslashName({
  * parents (`<dir>/.trae`) still are, so a user's own ignore rule there holds.
  *
  * `suppressErrors` skips directories the `.gitignore` scan cannot read, as
- * `findFilesByGlobs` does; pass it when the paths came from such a walk.
+ * `findFilesByGlobs` does; pass it when the paths came from such a walk. It
+ * also makes globby skip a `.gitignore` file it cannot read, which would then
+ * leave that file's rules unapplied without a word, so each such file that
+ * could have changed the outcome is named in a warning through `logger`.
  */
 export function filterOutPathsInGitIgnoredDirectories({
   rootDir,
   filePaths,
   ownedDirPath,
   suppressErrors = false,
+  logger,
 }: {
   rootDir: string;
   filePaths: string[];
   ownedDirPath?: string;
   suppressErrors?: boolean;
+  logger?: Logger;
 }): string[] {
   if (filePaths.length === 0) {
     // Building the matcher scans the tree for `.gitignore` files, which is not
@@ -481,7 +488,66 @@ export function filterOutPathsInGitIgnoredDirectories({
     return index === -1 ? directory : directory.slice(0, index + 1 + ownedPosix.lastIndexOf("/"));
   };
 
+  if (suppressErrors) {
+    warnAboutUnreadableGitignoreFiles({
+      rootDir: resolvedRoot,
+      directories: filePaths.map(testedDirectory),
+      isIgnoredDirectory: isInIgnoredDirectory,
+      logger,
+    });
+  }
+
   return filePaths.filter((filePath) => !isInIgnoredDirectory(testedDirectory(filePath)));
+}
+
+/**
+ * Warn about each `.gitignore` the filter above would have read for these
+ * paths but cannot: one in a tested directory or an ancestor of it, at or
+ * below `rootDir`, in a directory globby searches (one that is not itself
+ * ignored, since neither globby nor git looks inside an ignored directory).
+ * Anything else, a missing file included, is what globby skips quietly
+ * without `suppressErrors` too. Warned once per file, since a run filters once
+ * per tool target.
+ */
+function warnAboutUnreadableGitignoreFiles({
+  rootDir,
+  directories,
+  isIgnoredDirectory,
+  logger,
+}: {
+  rootDir: string;
+  directories: string[];
+  isIgnoredDirectory: (directory: string) => boolean;
+  logger: Logger | undefined;
+}): void {
+  const checked = new Set<string>();
+  for (const start of directories) {
+    const fromRoot = relative(rootDir, start);
+    if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+      continue;
+    }
+    // Walking up from `start` reaches `rootDir`, so the loop ends there at the
+    // latest; it stops earlier at a directory an earlier path already covered.
+    for (let directory = start; !checked.has(directory); directory = dirname(directory)) {
+      checked.add(directory);
+      if (!isIgnoredDirectory(directory)) {
+        const gitignorePath = join(directory, ".gitignore");
+        try {
+          accessSync(gitignorePath, constants.R_OK);
+        } catch (error) {
+          if (!isFileNotFoundError(error) && !isNotADirectoryError(error)) {
+            warnOnceWithFallback(
+              logger,
+              `Could not read ${quoteForLog(toPosixPath(relative(rootDir, gitignorePath)))}, so its ignore rules were not applied to the paths below it: ${formatError(error)}`,
+            );
+          }
+        }
+      }
+      if (directory === rootDir) {
+        break;
+      }
+    }
+  }
 }
 
 /**
