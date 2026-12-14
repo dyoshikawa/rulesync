@@ -127,6 +127,13 @@ export async function runImport({
  * Call within a describe block to register beforeEach/afterEach automatically.
  * Returns a getter for the testDir path (available after beforeEach runs).
  *
+ * Every CLI child also gets an empty pseudo-home through `HOME_DIR`. A project
+ * run still reads some user-level files (Codex's `~/.codex/config.toml`, for
+ * one), and the child inherits `NODE_ENV=test` from vitest, under which
+ * `getHomeDirectory()` throws without `HOME_DIR`; the compiled binary CI runs
+ * ignores `NODE_ENV` and would read the runner's real home instead. A spec
+ * that passes its own `HOME_DIR` in `env` still wins.
+ *
  * NOTE: `process.chdir()` is a global operation that affects the entire Node.js process.
  * E2e tests must run serially (maxWorkers: 1, fileParallelism: false in vitest.e2e.config.ts)
  * to avoid race conditions between concurrent test files.
@@ -135,15 +142,28 @@ export function useTestDirectory(): { getTestDir: () => string } {
   let testDir = "";
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- default avoids undefined if beforeEach fails
   let cleanup: () => Promise<void> = async () => {};
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- default avoids undefined if beforeEach fails
+  let cleanupHome: () => Promise<void> = async () => {};
+  let previousHomeDir: string | undefined;
 
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory());
+    let homeDir: string;
+    ({ testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true }));
+    previousHomeDir = process.env.HOME_DIR;
+    process.env.HOME_DIR = homeDir;
     process.chdir(testDir);
   });
 
   afterEach(async () => {
     process.chdir(originalCwd);
+    if (previousHomeDir === undefined) {
+      delete process.env.HOME_DIR;
+    } else {
+      process.env.HOME_DIR = previousHomeDir;
+    }
     await cleanup();
+    await cleanupHome();
   });
 
   return {

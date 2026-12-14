@@ -37,27 +37,41 @@ type FencePosition = {
 const CODE_FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
 
 /**
+ * The code block a scan is in after `line`: the opening run (e.g. "```") of
+ * the block that line opens or leaves open, or `undefined` outside any block.
+ * `openCodeFence` is the state before the line. A closing fence uses the same
+ * character as the opening one, is at least as long, and carries nothing else.
+ */
+export const followCodeFence = ({
+  line,
+  openCodeFence,
+}: {
+  line: string;
+  openCodeFence: string | undefined;
+}): string | undefined => {
+  const codeFence = CODE_FENCE_PATTERN.exec(line.replace(/\r$/, ""))?.[1];
+  if (codeFence === undefined) {
+    return openCodeFence;
+  }
+  if (openCodeFence === undefined) {
+    return codeFence;
+  }
+  return codeFence[0] === openCodeFence[0] &&
+    codeFence.length >= openCodeFence.length &&
+    line.trim() === codeFence
+    ? undefined
+    : openCodeFence;
+};
+
+/**
  * The opening run (e.g. "```") of a Markdown code block `content` leaves open
  * at its end, or `undefined` when every code block in it is closed. Text
  * appended after an unclosed block would render as part of the code.
  */
 export const findOpenCodeFence = (content: string): string | undefined => {
   let openCodeFence: string | undefined;
-  for (const rawLine of content.split("\n")) {
-    const line = rawLine.replace(/\r$/, "");
-    const codeFence = CODE_FENCE_PATTERN.exec(line)?.[1];
-    if (codeFence === undefined) {
-      continue;
-    }
-    if (openCodeFence === undefined) {
-      openCodeFence = codeFence;
-    } else if (
-      codeFence[0] === openCodeFence[0] &&
-      codeFence.length >= openCodeFence.length &&
-      line.trim() === codeFence
-    ) {
-      openCodeFence = undefined;
-    }
+  for (const line of content.split("\n")) {
+    openCodeFence = followCodeFence({ line, openCodeFence });
   }
   return openCodeFence;
 };
@@ -176,7 +190,10 @@ export const spliceRuleManagedBlock = ({
   generatedContent: string;
 }): string => {
   const generated = splitLeadingFrontmatter(generatedContent);
-  const body = generated.rest.replace(/^\n+/, "");
+  // A code block the body leaves open is closed inside the fence: the end
+  // marker would otherwise sit in the code, so the next run (and `import`)
+  // could not find the fence and would take the whole file for rulesync's.
+  const body = closeOpenCodeFence(generated.rest.replace(/^\n+/, ""));
   const block = `${RULE_MANAGED_BLOCK_START}\n${body}${body === "" || body.endsWith("\n") ? "" : "\n"}${RULE_MANAGED_BLOCK_END}\n`;
 
   if (existingContent === null) {

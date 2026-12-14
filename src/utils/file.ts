@@ -905,6 +905,37 @@ export async function isSymlink(filepath: string): Promise<boolean> {
 }
 
 /**
+ * Whether `existingPath`, which is on disk, and `otherPath` — a spelling of
+ * the same name that differs only in case — are one file: a case-insensitive
+ * file system resolves both to it, a case-sensitive one keeps them apart.
+ * `true` when `otherPath` resolves to the same device and inode, `false` when
+ * it resolves to another file or to nothing, and `undefined` when that cannot
+ * be told (a stat that fails otherwise, or a file system without inode
+ * numbers). Links are not followed.
+ */
+export async function isSameFileOnDisk({
+  existingPath,
+  otherPath,
+}: {
+  existingPath: string;
+  otherPath: string;
+}): Promise<boolean | undefined> {
+  const existing = await lstat(existingPath, { bigint: true }).catch(() => undefined);
+  if (existing === undefined || existing.ino === 0n) {
+    return undefined;
+  }
+  // `null` for a spelling that resolves to nothing: a separate name, then.
+  const other = await lstat(otherPath, { bigint: true }).then(
+    (stats) => stats,
+    (error: unknown) => (isFileNotFoundError(error) ? null : undefined),
+  );
+  if (other === undefined) {
+    return undefined;
+  }
+  return other !== null && other.dev === existing.dev && other.ino === existing.ino;
+}
+
+/**
  * Every entry name directly under `dir`, of whatever kind, in the order the
  * filesystem reports them.
  *

@@ -275,10 +275,13 @@ describe("CodexcliCheck", () => {
         );
       };
 
-      expect((await run("First.")).count).toBe(0);
-      expect((await run("Second.")).count).toBe(0);
+      // Refused, and reported as a refused write so `generate --check` fails.
+      expect(await run("First.")).toEqual({ count: 0, paths: [], refusedPaths: ["AGENTS.md"] });
+      expect(await run("Second.")).toEqual({ count: 0, paths: [], refusedPaths: ["AGENTS.md"] });
       expect(await readFileContent(agentsMd)).toBe(original);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("was left as it is"));
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Left AGENTS.md as it is: no Codex CLI checks were written"),
+      );
 
       // The --delete sweep does not touch it either.
       const sweeper = processor();

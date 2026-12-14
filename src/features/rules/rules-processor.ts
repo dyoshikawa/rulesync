@@ -32,7 +32,6 @@ import {
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
   readFileContent,
-  readFileContentOrNull,
   relativePathHoldsBackslashName,
   resolvedRelativePath,
   toPosixPath,
@@ -40,9 +39,6 @@ import {
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { CommandsProcessor } from "../commands/commands-processor.js";
 import {
-  CODEX_REVIEW_SECTION_END,
-  CODEX_REVIEW_SECTION_START,
-  containsCodexReviewSectionMarker,
   describeMalformedCodexReviewSection,
   removeCodexReviewSection,
 } from "../shared/codex-review-section.js";
@@ -617,48 +613,7 @@ export class RulesProcessor extends FeatureProcessor {
     await this.warnForDeactivatedImportOnlyRoots({ toolRules, factory });
     await this.warnForToolGenerationWarnings({ toolRules, factory });
     await this.warnForInstructionBudget({ toolRules, meta });
-    return this.withoutCodexReviewSectionConflicts(outputFiles);
-  }
-
-  /**
-   * Guard the Codex review section the `checks` feature keeps in the root
-   * `AGENTS.md` (`codex-review-section.ts`):
-   *
-   * - A root rule whose text holds one of the section's marker lines is not
-   *   written: the line would read as the section's boundary, so the next
-   *   checks generate would replace or delete rule text, and `--check` would
-   *   never settle.
-   * - A file whose marker lines do not form exactly one section is reported;
-   *   the write leaves it as it is (see `ToolRule.composeWrittenContent`).
-   */
-  private async withoutCodexReviewSectionConflicts(outputFiles: ToolFile[]): Promise<ToolFile[]> {
-    const kept: ToolFile[] = [];
-    for (const file of outputFiles) {
-      if (!(file instanceof ToolRule) || !file.mayHoldCodexReviewSection()) {
-        kept.push(file);
-        continue;
-      }
-      const filePath = stripControlCharacters(file.getRelativePathFromCwd());
-      if (containsCodexReviewSectionMarker(file.getFileContent())) {
-        this.logger.warn(
-          `Skipped writing ${filePath}: a root rule holds a line that is one of the markers of ` +
-            `the Codex review section the checks feature keeps there ` +
-            `(${CODEX_REVIEW_SECTION_START} / ${CODEX_REVIEW_SECTION_END}). Remove or reword that line.`,
-        );
-        continue;
-      }
-      const existingContent = await readFileContentOrNull(file.getFilePath());
-      const malformed =
-        existingContent === null ? undefined : describeMalformedCodexReviewSection(existingContent);
-      if (malformed !== undefined) {
-        this.logger.warn(
-          `Left ${filePath} as it is: ${malformed}. Fix the Codex review section markers by hand ` +
-            `so rulesync can tell the checks section apart from the rules.`,
-        );
-      }
-      kept.push(file);
-    }
-    return kept;
+    return outputFiles;
   }
 
   /** Print the tool's own generate warnings (`getGenerationWarnings`). */

@@ -83,6 +83,17 @@ describe("spliceRuleManagedBlock", () => {
     expect(extractRuleManagedBlock(second)).toBe(generatedContent);
   });
 
+  it("closes a code block the body leaves open inside the fence, so the rest survives", () => {
+    const generatedContent = "# Rules\n\n```sh\necho unclosed\n";
+    const first = spliceRuleManagedBlock({ existingContent: null, generatedContent });
+    expect(first).toBe(fenced("# Rules\n\n```sh\necho unclosed\n```\n"));
+    // Without the closing line the end marker would sit in the code block, and
+    // the next run would take the whole file for rulesync's and drop the note.
+    const withNote = `${first}\n# My note\n`;
+    expect(spliceRuleManagedBlock({ existingContent: withNote, generatedContent })).toBe(withNote);
+    expect(extractRuleManagedBlock(withNote)).toBe("# Rules\n\n```sh\necho unclosed\n```\n");
+  });
+
   it("does not take markers inside a code block for a fence", () => {
     const existing = `\`\`\`\n${fenced("# quoted\n")}\`\`\`\n`;
     expect(hasRuleManagedBlock(existing)).toBe(false);

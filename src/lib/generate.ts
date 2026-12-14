@@ -61,7 +61,7 @@ import {
   isPackagingToolTarget,
 } from "../utils/plugin-root.js";
 import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
-import type { FeatureGenerateResult } from "../utils/result.js";
+import { type FeatureGenerateResult, writeResultHasDiff } from "../utils/result.js";
 import { getRulesyncSourceCandidates } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
@@ -178,7 +178,8 @@ async function processFeatureGeneration<T extends AiFile>(params: {
   const writeResult = await processor.writeAiFiles(filesToCheck);
   totalCount += writeResult.count;
   allPaths.push(...writeResult.paths);
-  if (writeResult.count > 0 || (writeResult.deletedPaths?.length ?? 0) > 0) hasDiff = true;
+  // A refused write counts too: the file is not what this run would make it.
+  if (writeResultHasDiff(writeResult)) hasDiff = true;
   sweepPlan.recordKeyOperations(writeResult.keyOperations ?? []);
   sweepPlan.recordDeletedPaths(writeResult.deletedPaths ?? []);
 
@@ -1374,7 +1375,7 @@ function createSkippedRootFileCheck({
     verify: async ({ isOwnerProcessed, createOwnerProcessor }) => {
       let count = 0;
       const paths: string[] = [];
-      let removedAny = false;
+      let hasDiff = false;
       let sourceLoadFailed = false;
 
       for (const [outputRoot, skipped] of skippedByRoot) {
@@ -1415,11 +1416,11 @@ function createSkippedRootFileCheck({
           const result = await expected.processor.writeAiFiles([expected.toolFile]);
           count += result.count;
           paths.push(...result.paths);
-          if ((result.deletedPaths?.length ?? 0) > 0) removedAny = true;
+          if (writeResultHasDiff(result)) hasDiff = true;
         }
       }
 
-      return { count, paths, hasDiff: count > 0 || removedAny, sourceLoadFailed };
+      return { count, paths, hasDiff, sourceLoadFailed };
     },
   };
 }

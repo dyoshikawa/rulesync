@@ -11,9 +11,12 @@ import { isTargetedByTargets, ToolTarget } from "../../types/tool-targets.js";
 import { toPosixPath } from "../../utils/file.js";
 import {
   appendCodexReviewSection,
+  CODEX_REVIEW_SECTION_END,
   CODEX_REVIEW_SECTION_FILE_NAME,
+  CODEX_REVIEW_SECTION_START,
   describeMalformedCodexReviewSection,
   extractCodexReviewSection,
+  readsBackCodexReviewSection,
   removeCodexReviewSection,
 } from "../shared/codex-review-section.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
@@ -267,6 +270,44 @@ export abstract class ToolRule extends ToolFile {
     return !this.global && this.getRelativePathFromCwd() === CODEX_REVIEW_SECTION_FILE_NAME;
   }
 
+  /**
+   * The project-root `AGENTS.md` is left as it is when the Codex review
+   * section the checks feature keeps there could not be told apart from the
+   * rules afterwards: its marker lines do not form exactly one section, or the
+   * rules bring a marker line of their own (one outside a closed code block),
+   * which the next run would read as the section's boundary.
+   */
+  override describeWriteRefusal({
+    existingContent,
+    generatedContent,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string | undefined {
+    if (!this.mayHoldCodexReviewSection()) {
+      return undefined;
+    }
+    const malformed =
+      existingContent === null ? undefined : describeMalformedCodexReviewSection(existingContent);
+    if (malformed !== undefined) {
+      return (
+        `${malformed}. Fix the Codex review section markers by hand so rulesync can tell the ` +
+        `checks section apart from the rules.`
+      );
+    }
+    const written = this.composeWrittenContent({ existingContent, generatedContent });
+    const expected =
+      existingContent === null ? undefined : extractCodexReviewSection(existingContent);
+    if (readsBackCodexReviewSection({ written, expected })) {
+      return undefined;
+    }
+    return (
+      `a root rule holds a line that reads as one of the markers of the Codex review section ` +
+      `the checks feature keeps there (${CODEX_REVIEW_SECTION_START} / ${CODEX_REVIEW_SECTION_END}). ` +
+      `Remove or reword that line, or quote it inside a closed code block.`
+    );
+  }
+
   override composeWrittenContent({
     existingContent,
     generatedContent,
@@ -278,8 +319,8 @@ export abstract class ToolRule extends ToolFile {
       return this.composeRuleContent({ existingContent, generatedContent });
     }
     // Marker lines that do not form exactly one section: which text belongs
-    // to the checks feature cannot be told, so the file is left as it is (the
-    // rules processor reports it) rather than rewritten over that text.
+    // to the checks feature cannot be told, so the file is left as it is (see
+    // describeWriteRefusal) rather than rewritten over that text.
     if (describeMalformedCodexReviewSection(existingContent) !== undefined) {
       return existingContent;
     }

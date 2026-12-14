@@ -161,6 +161,22 @@ export abstract class AiFile {
   }
 
   /**
+   * Why the write phase has to leave this file as it is, given what it holds
+   * now (`null` when it does not exist) and the generated content (already
+   * ending in a newline), or `undefined` to let the write go ahead. A refused
+   * write is reported as a warning naming the file, and — since the file is
+   * then not what this run would make it — as a pending change, so
+   * `generate --check` fails. The file still counts as generated, so the
+   * `--delete` sweep does not take it for an orphan.
+   */
+  describeWriteRefusal(_params: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string | undefined {
+    return undefined;
+  }
+
+  /**
    * Whether removing this file (the `--delete` sweep, `retireTargets`) has to
    * look at what it holds first, through {@link composeContentAfterRemoval}.
    */

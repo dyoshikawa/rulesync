@@ -1,4 +1,4 @@
-import { chmod, realpath, stat, symlink } from "node:fs/promises";
+import { chmod, link, realpath, stat, symlink } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -29,6 +29,7 @@ import {
   isPermissionError,
   isFileSystemError,
   isPresentButUnresolvable,
+  isSameFileOnDisk,
   landingEntersVcsMetadata,
   listDirectoryEntryNames,
   listFileNames,
@@ -831,6 +832,34 @@ describe("file utilities", () => {
         );
         expect(isPermissionError("EACCES")).toBe(false);
         expect(isPermissionError(undefined)).toBe(false);
+      });
+    });
+
+    describe("isSameFileOnDisk", () => {
+      it("should tell one file under two names from two files and from a missing name", async () => {
+        const existingPath = join(testDir, "reviewer.toml");
+        await writeFileContent(existingPath, "a\n");
+        await link(existingPath, join(testDir, "linked.toml"));
+        await writeFileContent(join(testDir, "other.toml"), "b\n");
+
+        expect(
+          await isSameFileOnDisk({ existingPath, otherPath: join(testDir, "linked.toml") }),
+        ).toBe(true);
+        expect(
+          await isSameFileOnDisk({ existingPath, otherPath: join(testDir, "other.toml") }),
+        ).toBe(false);
+        expect(
+          await isSameFileOnDisk({ existingPath, otherPath: join(testDir, "missing.toml") }),
+        ).toBe(false);
+      });
+
+      it("should not tell when the existing file is gone", async () => {
+        expect(
+          await isSameFileOnDisk({
+            existingPath: join(testDir, "missing.toml"),
+            otherPath: join(testDir, "other.toml"),
+          }),
+        ).toBeUndefined();
       });
     });
   });

@@ -1,4 +1,4 @@
-import { closeOpenCodeFence } from "../rules/rule-managed-block.js";
+import { closeOpenCodeFence, followCodeFence } from "../rules/rule-managed-block.js";
 
 /**
  * The `## Code Review Rules` section of the repository-root `AGENTS.md`, which
@@ -15,16 +15,20 @@ import { closeOpenCodeFence } from "../rules/rule-managed-block.js";
  *   `generate --features rules` alone does not drop it, and strips it on
  *   import, so it is not copied into a rule body.
  *
- * The marker lines are HTML comments, invisible to Codex. Unlike the
- * `preserveUnmanagedRuleContent` fence they are matched on every line, inside
- * Markdown code blocks too: one unclosed code block in a rule or a check would
- * otherwise hide the section, and then every run would append another copy or
- * drop it. Neither writer lets a marker line into what it writes (a check or a
- * root rule holding one is skipped with a warning), so every marker line in
- * the file is either the section's own or one someone wrote by hand. A file
- * whose marker lines do not form exactly one section is not touched at all
- * (see {@link describeMalformedCodexReviewSection}): guessing which lines
- * belong to the section could replace or delete the text between them.
+ * The marker lines are HTML comments, invisible to Codex. Like the
+ * `preserveUnmanagedRuleContent` fence, a marker line inside a closed Markdown
+ * code block does not count, so a rule or a check may quote one in an example.
+ * Unlike that fence, a marker line after a code block left open to the end of
+ * the file still counts: one unclosed code block would otherwise hide the
+ * section, and then every run would append another copy or drop it (see
+ * `scanSection` for a block opened by hand above the section). Neither writer
+ * lets a counted marker line into what it writes (a check holding one is
+ * skipped, and a root rule holding one leaves `AGENTS.md` unwritten, both with
+ * a warning), so every counted marker line in the file is either the section's
+ * own or one someone wrote by hand. A file whose marker lines do not form
+ * exactly one section is not touched at all (see
+ * {@link describeMalformedCodexReviewSection}): guessing which lines belong to
+ * the section could replace or delete the text between them.
  *
  * @see https://learn.chatgpt.com/docs/third-party/github.md
  */
@@ -55,25 +59,56 @@ type SectionScan =
   | { kind: "found"; position: SectionPosition }
   | { kind: "malformed"; reason: string };
 
-const scanSection = (content: string): SectionScan => {
-  const starts: MarkerLine[] = [];
-  const ends: MarkerLine[] = [];
+type MarkerLines = { starts: MarkerLine[]; ends: MarkerLine[] };
+
+/**
+ * The marker lines of `content`: every one of them, or with
+ * `skipClosedCodeBlocks` all but those inside a code block that is closed
+ * later on. A marker after a code block left open to the end of the file still
+ * counts, so an unclosed block cannot hide the section.
+ */
+const collectMarkerLines = ({
+  content,
+  skipClosedCodeBlocks,
+}: {
+  content: string;
+  skipClosedCodeBlocks: boolean;
+}): MarkerLines => {
+  const counted: MarkerLines = { starts: [], ends: [] };
+  // The markers seen inside the code block the scan is in: dropped when the
+  // block closes, counted when the file ends with the block still open.
+  let pending: MarkerLines = { starts: [], ends: [] };
+  let openCodeFence: string | undefined;
   let offset = 0;
   while (offset <= content.length) {
     const newline = content.indexOf("\n", offset);
     const lineEnd = newline === -1 ? content.length : newline + 1;
-    const line = content.slice(offset, newline === -1 ? content.length : newline).trim();
+    const rawLine = content.slice(offset, newline === -1 ? content.length : newline);
+    const line = rawLine.trim();
+    const target = skipClosedCodeBlocks && openCodeFence !== undefined ? pending : counted;
     if (line === CODEX_REVIEW_SECTION_START) {
-      starts.push({ lineBegin: offset, lineEnd });
+      target.starts.push({ lineBegin: offset, lineEnd });
     } else if (line === CODEX_REVIEW_SECTION_END) {
-      ends.push({ lineBegin: offset, lineEnd });
+      target.ends.push({ lineBegin: offset, lineEnd });
+    }
+    const wasInCodeBlock = openCodeFence !== undefined;
+    openCodeFence = followCodeFence({ line: rawLine, openCodeFence });
+    if (wasInCodeBlock && openCodeFence === undefined) {
+      pending = { starts: [], ends: [] };
     }
     if (newline === -1) {
       break;
     }
     offset = lineEnd;
   }
+  counted.starts.push(...pending.starts);
+  counted.ends.push(...pending.ends);
+  counted.starts.sort((a, b) => a.lineBegin - b.lineBegin);
+  counted.ends.sort((a, b) => a.lineBegin - b.lineBegin);
+  return counted;
+};
 
+const scanMarkerLines = ({ starts, ends }: MarkerLines): SectionScan => {
   if (starts.length === 0 && ends.length === 0) {
     return { kind: "none" };
   }
@@ -100,8 +135,27 @@ const scanSection = (content: string): SectionScan => {
     kind: "malformed",
     reason:
       `it has ${starts.length} \`${CODEX_REVIEW_SECTION_START}\` line(s) and ${ends.length} ` +
-      `\`${CODEX_REVIEW_SECTION_END}\` line(s), where one of each, in that order, is expected`,
+      `\`${CODEX_REVIEW_SECTION_END}\` line(s) outside closed code blocks, where one of each, ` +
+      `in that order, is expected`,
   };
+};
+
+/**
+ * Where the section is in `content`. Marker lines inside a closed code block
+ * are not counted, so a rule or a check may quote them in an example. A file
+ * whose counted markers do not pair up, but whose markers do pair up when every
+ * line counts, is read that second way: that is a code block opened above the
+ * section and closed by a fence inside it (rulesync closes any block left open
+ * before it writes the section, so only a hand edit does this), and the writers
+ * then close the block and put the section back outside it.
+ */
+const scanSection = (content: string): SectionScan => {
+  const scan = scanMarkerLines(collectMarkerLines({ content, skipClosedCodeBlocks: true }));
+  if (scan.kind !== "malformed") {
+    return scan;
+  }
+  const everyLine = scanMarkerLines(collectMarkerLines({ content, skipClosedCodeBlocks: false }));
+  return everyLine.kind === "found" ? everyLine : scan;
 };
 
 const findSection = (content: string): SectionPosition | undefined => {
@@ -122,14 +176,39 @@ export const describeMalformedCodexReviewSection = (content: string): string | u
 };
 
 /**
- * Whether `text` has a line that is one of the section's marker lines. A check
- * or a root rule carrying one would be mistaken for the section's boundary on
- * the next read, so neither writer writes such a text into `AGENTS.md`.
+ * Whether `text` has a line that reads as one of the section's marker lines:
+ * one outside a closed code block. A check carrying one would be mistaken for
+ * the section's boundary on the next read, so the checks writer skips it.
  */
-export const containsCodexReviewSectionMarker = (text: string): boolean =>
-  text
-    .split("\n")
-    .some((line) => [CODEX_REVIEW_SECTION_START, CODEX_REVIEW_SECTION_END].includes(line.trim()));
+export const containsCodexReviewSectionMarker = (text: string): boolean => {
+  const { starts, ends } = collectMarkerLines({ content: text, skipClosedCodeBlocks: true });
+  return starts.length > 0 || ends.length > 0;
+};
+
+/**
+ * Whether `written` holds exactly the section `expected` (marker lines
+ * included), or no section at all when `expected` is `undefined` — so that the
+ * next run reads the file back the way it was written. A root rule holding a
+ * marker line outside a closed code block breaks this: the line would read as
+ * the section's boundary, so the next checks generate would replace or delete
+ * rule text, and `--check` would never settle.
+ */
+export const readsBackCodexReviewSection = ({
+  written,
+  expected,
+}: {
+  written: string;
+  expected: string | undefined;
+}): boolean => {
+  const scan = scanSection(written);
+  if (expected === undefined) {
+    return scan.kind === "none";
+  }
+  const found = extractCodexReviewSection(written);
+  return (
+    found !== undefined && found.replaceAll("\r\n", "\n") === expected.replaceAll("\r\n", "\n")
+  );
+};
 
 /** `text` with the line breaks `like` uses: CRLF if it has any, LF otherwise. */
 const withLineEndingsOf = ({ text, like }: { text: string; like: string }): string => {

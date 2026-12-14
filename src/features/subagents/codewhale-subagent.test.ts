@@ -722,9 +722,39 @@ describe("CodewhaleSubagent", () => {
         logger,
       });
 
-      expect(logger.warn).toHaveBeenCalledTimes(2);
+      // The two clashes, and the unreadable profile itself.
+      expect(logger.warn).toHaveBeenCalledTimes(3);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('profile id "planner"'));
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('profile id "builder"'));
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `${join(".codewhale", "agents", "builder.md")} opens a frontmatter`,
+        ),
+      );
+    });
+
+    it("should warn about a Markdown profile whose frontmatter is never closed", async () => {
+      const dir = join(testDir, ".codewhale", "agents");
+      await writeFileContent(join(dir, "broken.md"), "---\nname: broken\ndescription: x\n\nBody\n");
+      await writeFileContent(join(dir, "fine.md"), "---\nname: fine\n---\nBody\n");
+      await writeFileContent(join(dir, "README.md"), "# Notes\n");
+      const logger = createMockLogger();
+
+      await CodewhaleSubagent.warnAboutConflictingFiles({
+        toolSubagents: [
+          CodewhaleSubagent.fromRulesyncSubagent({
+            outputRoot: testDir,
+            relativeDirPath: join(".codewhale", "agents"),
+            rulesyncSubagent: buildRulesyncSubagent(),
+          }),
+        ],
+        logger,
+      });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        `The Codewhale Markdown profile ${join(".codewhale", "agents", "broken.md")} opens a frontmatter block but has no closing \`---\` line. Codewhale cannot read it: it leaves the profile out, and refuses to save any agent profile in ${join(".codewhale", "agents")} while the file is there. Close the frontmatter, or remove the file.`,
+      );
     });
 
     it("should not warn when the agents directory does not exist", async () => {

@@ -118,22 +118,10 @@ export class CodexcliCheck extends SingleFileToolCheck {
       return [];
     }
 
-    const { relativeDirPath, relativeFilePath, filePath } = this.getSingleFilePath({
+    const { relativeDirPath, relativeFilePath } = this.getSingleFilePath({
       outputRoot,
       global,
     });
-    const existingContent = await readFileContentOrNull(filePath);
-    const malformed =
-      existingContent === null ? undefined : describeMalformedCodexReviewSection(existingContent);
-    if (malformed !== undefined) {
-      // Which lines are the section's cannot be told, so replacing "the
-      // section" could replace whatever text sits between stray markers.
-      logger?.warn(
-        `Codex CLI checks: ${stripControlCharacters(filePath)} was left as it is and no checks ` +
-          `were written to it: ${malformed}. Fix the markers by hand.`,
-      );
-      return [];
-    }
     if (await isRootAgentsMdGitignored({ outputRoot })) {
       logger?.warn(
         `Codex CLI checks: .gitignore ignores the root ${CODEX_REVIEW_SECTION_FILE_NAME}, but Codex ` +
@@ -151,6 +139,25 @@ export class CodexcliCheck extends SingleFileToolCheck {
         global,
       }),
     ];
+  }
+
+  /**
+   * A file whose marker lines do not form exactly one section is left as it
+   * is: which lines are the section's cannot be told, so replacing "the
+   * section" could replace whatever text sits between stray markers.
+   */
+  override describeWriteRefusal({
+    existingContent,
+  }: {
+    existingContent: string | null;
+    generatedContent: string;
+  }): string | undefined {
+    const malformed =
+      existingContent === null ? undefined : describeMalformedCodexReviewSection(existingContent);
+    if (malformed === undefined) {
+      return undefined;
+    }
+    return `no Codex CLI checks were written to it, because ${malformed}. Fix the markers by hand.`;
   }
 
   /**

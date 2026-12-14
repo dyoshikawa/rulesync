@@ -1,5 +1,7 @@
 import { basename } from "node:path";
 
+import { loadYaml } from "../../utils/yaml.js";
+
 /**
  * Helpers for the Markdown agent profiles (`.codewhale/agents/<id>.md`) that
  * Codewhale v0.10.5+ reads next to TOML profiles.
@@ -150,27 +152,115 @@ const NON_STRING_SCALAR =
   /^(?:[-+]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|0x[\da-fA-F]+|0o[0-7]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)|true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
 
 /**
+ * The index just past the quoted scalar that opens at `inner[start]` (`"` or
+ * `'`), or `inner.length` when it is never closed: a double-quoted scalar
+ * escapes with a backslash, a single-quoted one doubles its quote (`''`).
+ */
+function quotedScalarEnd(inner: string, start: number): number {
+  const quote = inner[start];
+  let index = start + 1;
+  while (index < inner.length) {
+    const char = inner[index];
+    if (quote === '"' && char === "\\") {
+      index += 2;
+    } else if (char === quote && quote === "'" && inner[index + 1] === "'") {
+      index += 2;
+    } else if (char === quote) {
+      return index + 1;
+    } else {
+      index += 1;
+    }
+  }
+  return inner.length;
+}
+
+/**
+ * Splits the text after a flow sequence's `[` into its raw items, at commas
+ * outside quotes and nested brackets, and reports whether a `]` closes it
+ * with nothing after it but a ` # comment`. A quote opens a quoted item only
+ * at the start of an item, as in YAML (`it's` is a plain scalar).
+ */
+function splitFlowSequence(inner: string): { rawItems: string[]; closed: boolean } {
+  const rawItems: string[] = [];
+  let current = "";
+  let depth = 0;
+  let index = 0;
+  while (index < inner.length) {
+    const char = inner[index] ?? "";
+    if ((char === '"' || char === "'") && current.trim() === "") {
+      const end = quotedScalarEnd(inner, index);
+      current += inner.slice(index, end);
+      index = end;
+      continue;
+    }
+    index += 1;
+    if (char === "]" && depth === 0) {
+      rawItems.push(current.trim());
+      const rest = inner.slice(index);
+      return { rawItems, closed: rest.trim() === "" || /^\s+#/.test(rest) };
+    }
+    if (char === "," && depth === 0) {
+      rawItems.push(current.trim());
+      current = "";
+      continue;
+    }
+    if (char === "[" || char === "{") {
+      depth += 1;
+    } else if (char === "]" || char === "}") {
+      depth = Math.max(0, depth - 1);
+    }
+    current += char;
+  }
+  rawItems.push(current.trim());
+  return { rawItems, closed: false };
+}
+
+/**
+ * A quoted flow item as YAML loads it (`''` and backslash escapes resolved),
+ * or `undefined` when it is not a well-formed quoted scalar.
+ */
+function loadQuotedFlowItem(item: string): string | undefined {
+  try {
+    const loaded = loadYaml(item);
+    return typeof loaded === "string" ? loaded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * A flow sequence (`[a, "b"]`) also becomes one comma-separated value.
- * Codewhale loads it as YAML, so a trailing ` # comment` is ignored, while an
- * unclosed sequence or an item that is not a string is an error that makes
+ * Codewhale loads it as YAML (`parse_frontmatter` hands it to `yaml_rust2`),
+ * so a quoted item keeps its commas, a trailing ` # comment` is ignored, and
+ * an unclosed sequence or an item that is not a string is an error that makes
  * it refuse the profile; such a problem is reported alongside the value.
  */
 function readFlowSequence({ key, value }: { key: string; value: string }): {
   value: string;
   problem?: string;
 } {
-  const closed = /^\[(.*)\](?:\s+#.*)?$/.exec(value);
-  const inner = closed?.[1] ?? value.slice(1);
-  const rawItems = inner
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item !== "");
-  const items = rawItems.map(unquote);
-  const joined = items.join(", ");
-  if (closed === null) {
+  const { rawItems, closed } = splitFlowSequence(value.slice(1));
+  const items = rawItems.filter((item) => item !== "");
+  let notString = false;
+  const values = items.map((item) => {
+    if (item.startsWith('"') || item.startsWith("'")) {
+      const loaded = loadQuotedFlowItem(item);
+      if (loaded === undefined) {
+        notString = true;
+        return unquote(item);
+      }
+      return loaded;
+    }
+    if (NON_STRING_SCALAR.test(item) || /^[[{]/.test(item)) {
+      notString = true;
+    }
+    return item;
+  });
+  const joined = values.join(", ");
+  if (!closed) {
     return { value: joined, problem: `frontmatter \`${key}\` is not a closed flow sequence` };
   }
-  if (rawItems.some((item) => NON_STRING_SCALAR.test(item) || /^[[{]/.test(item))) {
+  if (notString) {
     return { value: joined, problem: `frontmatter \`${key}\` sequence items must be strings` };
   }
   return { value: joined };
@@ -350,6 +440,26 @@ function lenientDescription(lines: readonly string[]): readonly string[] {
   ];
 }
 
+/** The index of the line closing the frontmatter that `lines[0]` opens, or -1. */
+const closingFenceIndex = (lines: readonly string[]): number =>
+  lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+
+const profileLines = (content: string): string[] =>
+  content
+    .replace(/^\uFEFF/, "")
+    .trimStart()
+    .split(/\r?\n/);
+
+/**
+ * Whether a Markdown profile that opens a frontmatter block (see
+ * {@link isMarkdownProfileContent}) also closes it. Codewhale's
+ * `parse_frontmatter` fails on one that does not ("missing frontmatter
+ * closing delimiter").
+ */
+export function hasClosedMarkdownProfileFrontmatter(content: string): boolean {
+  return closingFenceIndex(profileLines(content)) !== -1;
+}
+
 /**
  * Reads a Markdown profile the way Codewhale's `parse_markdown_agent` does:
  * the `lenient_claude_description` pre-pass, then `parse_frontmatter`.
@@ -363,11 +473,8 @@ export function parseCodewhaleMarkdownProfile(
   if (!isMarkdownProfileContent(content)) {
     return undefined;
   }
-  const lines = content
-    .replace(/^\uFEFF/, "")
-    .trimStart()
-    .split(/\r?\n/);
-  const close = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+  const lines = profileLines(content);
+  const close = closingFenceIndex(lines);
   if (close === -1) {
     throw new Error("missing frontmatter closing delimiter");
   }

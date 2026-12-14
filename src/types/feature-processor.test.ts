@@ -1,4 +1,4 @@
-import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -52,12 +52,14 @@ function createMockFile(
     outputRoot = "/",
     removeWhenEmpty = false,
     removalRefusal,
+    writeRefusal,
     leftEmptyRemovable = true,
   }: {
     fileContent?: string;
     outputRoot?: string;
     removeWhenEmpty?: boolean;
     removalRefusal?: string;
+    writeRefusal?: string;
     /** False stands for a global-scope file. */
     leftEmptyRemovable?: boolean;
   } = {},
@@ -71,6 +73,7 @@ function createMockFile(
     shouldMergeExistingFileContent: () => false,
     composeWrittenContent: (params: Parameters<AiFile["composeWrittenContent"]>[0]) =>
       AiFile.prototype.composeWrittenContent.call(file, params),
+    describeWriteRefusal: (_params: Parameters<AiFile["describeWriteRefusal"]>[0]) => writeRefusal,
     keepsContentOnRemoval: () => false,
     shouldSkipCreationWhenPayloadEmpty: () =>
       AiFile.prototype.shouldSkipCreationWhenPayloadEmpty.call(file),
@@ -221,6 +224,58 @@ describe("FeatureProcessor", () => {
 
       expect(count).toBe(0);
       expect(removeFile).not.toHaveBeenCalled();
+    });
+
+    it.for([false, true])(
+      "should keep but warn about a separate file whose name differs only in case (dryRun: %s)",
+      async (dryRun, { skip }) => {
+        const stale = join(testDir, "reviewer.toml");
+        const generated = join(testDir, "Reviewer.toml");
+        await writeFile(stale, "id = 'reviewer'\n");
+        // Only a case-sensitive filesystem keeps the two names apart.
+        await writeFile(generated, "id = 'Reviewer'\n");
+        if ((await readdir(testDir)).length !== 2) {
+          skip();
+        }
+        const logger = createMockLogger();
+        const processor = new TestProcessor({ logger, outputRoot: testDir, dryRun });
+
+        const count = await processor.removeOrphanAiFiles(
+          [
+            createMockFile(generated, { outputRoot: testDir }),
+            createMockFile(stale, { outputRoot: testDir }),
+          ],
+          [createMockFile(generated, { outputRoot: testDir })],
+        );
+
+        // Never deleted: on a case-insensitive filesystem it would be the file
+        // just written.
+        expect(count).toBe(0);
+        expect(removeFile).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+          `Kept ${JSON.stringify(stale)}: its name differs only in case from ${JSON.stringify(generated)}, which this run generates, so it is not deleted as an orphan. On this case-sensitive file system the two are separate files; remove the old one by hand if it is a stale copy.`,
+        );
+      },
+    );
+
+    it("should not warn when both spellings name one file", async () => {
+      const onDisk = join(testDir, "reviewer.toml");
+      const otherSpelling = join(testDir, "Reviewer.toml");
+      await writeFile(onDisk, "id = 'reviewer'\n");
+      // A second name for the same inode stands for what a case-insensitive
+      // filesystem does with the two spellings.
+      await link(onDisk, otherSpelling).catch(() => undefined);
+      const logger = createMockLogger();
+      const processor = new TestProcessor({ logger, outputRoot: testDir });
+
+      const count = await processor.removeOrphanAiFiles(
+        [createMockFile(onDisk, { outputRoot: testDir })],
+        [createMockFile(otherSpelling, { outputRoot: testDir })],
+      );
+
+      expect(count).toBe(0);
+      expect(removeFile).not.toHaveBeenCalled();
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it("should remove all files when generated is empty", async () => {
@@ -528,6 +583,33 @@ describe("FeatureProcessor", () => {
       expect(writeFileContent).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("it is the user file"));
     });
+
+    it.each([false, true])(
+      "should leave a file whose write is refused as it is and report it (dryRun: %s)",
+      async (dryRun) => {
+        vi.mocked(readFileContentOrNull).mockResolvedValue("old");
+        const logger = createMockLogger();
+        const processor = new TestProcessor({ logger, outputRoot: testDir, dryRun });
+
+        const result = await processor.writeAiFiles([
+          createMockFile("/path/to/AGENTS.md", {
+            fileContent: "new",
+            writeRefusal: "its markers do not pair up",
+          }),
+          createMockFile("/path/to/other.md", { fileContent: "new" }),
+        ]);
+
+        expect(result).toEqual({
+          count: 1,
+          paths: ["/path/to/other.md"],
+          refusedPaths: ["/path/to/AGENTS.md"],
+        });
+        expect(writeFileContent).not.toHaveBeenCalledWith("/path/to/AGENTS.md", expect.anything());
+        expect(logger.warn).toHaveBeenCalledWith(
+          "Left /path/to/AGENTS.md as it is: its markers do not pair up",
+        );
+      },
+    );
 
     it("should not create an opted-in file whose payload is empty, nor remove on a dry run", async () => {
       vi.mocked(readFileContentOrNull).mockResolvedValueOnce(null).mockResolvedValueOnce("{}");
