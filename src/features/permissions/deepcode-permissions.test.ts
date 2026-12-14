@@ -251,6 +251,119 @@ describe("convertToDeepcodePermissions (wildcard tool keys and apply_patch)", ()
     );
   });
 
+  it("should scope the apply_patch warning to DeepCode 2.4.0's whole-call matching", () => {
+    const warn = vi.fn();
+    convertToDeepcodePermissions({
+      permission: { edit: { "secrets/**": "deny" } },
+      logger: { warn } as never,
+    });
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /DeepCode 2\.4\.0 matches apply_patch rules against the whole call[\s\S]*"secrets\/\*\*"/,
+      ),
+    );
+  });
+
+  it("should keep a carried restriction over an explicit notebookedit allow, with a warning", () => {
+    const warn = vi.fn();
+    const permissions = convertToDeepcodePermissions({
+      permission: {
+        edit: { "*": "deny" },
+        notebookedit: { "*": "allow", "notebooks/**": "allow" },
+        apply_patch: { "*": "ask" },
+      },
+      logger: { warn } as never,
+    });
+
+    // Never looser than the write/edit restriction: the explicit catch-all
+    // allow loses, while the narrower allow still carves its exception out.
+    expect(permissions.notebook_edit).toEqual({ "*": "deny", "notebooks/**": "allow" });
+    expect(permissions.apply_patch).toEqual({ "*": "deny" });
+    expect(evaluateDeepcode({ permissions, tool: "notebook_edit", argument: "a.ipynb" })).toBe(
+      "deny",
+    );
+    expect(
+      evaluateDeepcode({ permissions, tool: "notebook_edit", argument: "notebooks/a.ipynb" }),
+    ).toBe("allow");
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/"notebook_edit" "\*" \(allow\), "apply_patch" "\*" \(ask\)/),
+    );
+  });
+
+  it("should not carry allow exclusions to notebook_edit, and warn about them", () => {
+    const warn = vi.fn();
+    const permissions = convertToDeepcodePermissions({
+      permission: { edit: { "*": "ask", "src/**": "allow" } },
+      logger: { warn } as never,
+    });
+
+    expect(permissions.edit).toEqual({ "*": "ask", "src/**": "allow" });
+    expect(permissions.notebook_edit).toEqual({ "*": "ask" });
+    // The exception is not carried: notebook edits under src/ still ask.
+    expect(evaluateDeepcode({ permissions, tool: "notebook_edit", argument: "src/a.ipynb" })).toBe(
+      "ask",
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/not the allow rule\(s\) "edit" "src\/\*\*"/),
+    );
+  });
+
+  it("should not warn about an allow exclusion the notebookedit category states", () => {
+    const warn = vi.fn();
+    const permissions = convertToDeepcodePermissions({
+      permission: {
+        edit: { "*": "ask", "src/**": "allow" },
+        notebookedit: { "src/**": "allow" },
+      },
+      logger: { warn } as never,
+    });
+
+    expect(permissions.notebook_edit).toEqual({ "*": "ask", "src/**": "allow" });
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not the allow rule(s)"));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("were written with"));
+  });
+
+  it("should not suggest a notebookedit allow for an exclusion another carried rule restricts", () => {
+    for (const notebookedit of [{ "src/**": "allow" as const }, undefined]) {
+      const warn = vi.fn();
+      const permissions = convertToDeepcodePermissions({
+        permission: {
+          write: { "*": "ask", "src/**": "allow" },
+          edit: { "src/**": "deny" },
+          ...(notebookedit === undefined ? {} : { notebookedit }),
+        },
+        logger: { warn } as never,
+      });
+
+      // edit's deny is carried on the same pattern, so a notebookedit allow
+      // could not exempt it: no advice to add one.
+      expect(permissions.notebook_edit).toEqual({ "*": "ask", "src/**": "deny" });
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not the allow rule(s)"));
+      if (notebookedit === undefined) {
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("were written with"));
+      } else {
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(/the looser rule\(s\) "notebook_edit" "src\/\*\*" \(allow\)/),
+        );
+      }
+    }
+  });
+
+  it("should list a pattern restricted by both write and edit once in the apply_patch warning", () => {
+    const warn = vi.fn();
+    convertToDeepcodePermissions({
+      permission: { write: { "secrets/**": "deny" }, edit: { "secrets/**": "ask" } },
+      logger: { warn } as never,
+    });
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'the write/edit rule(s) for "secrets/**" do not restrict patches; add a',
+      ),
+    );
+  });
+
   it("should not add notebook_edit when write/edit only allow", () => {
     const permissions = convertToDeepcodePermissions({
       permission: { write: { "*": "allow" }, edit: { "src/**": "allow" } },
@@ -406,6 +519,40 @@ describe("convertFromDeepcodePermissions", () => {
     });
 
     expect(shared.bash).toEqual({ ls: "allow", "git *": "deny", "git push*": "deny" });
+  });
+
+  it("should keep notebook_edit rules generate carries in the shared category, with a warning", () => {
+    const warn = vi.fn();
+    const generated = convertToDeepcodePermissions({
+      permission: { edit: { "*": "deny", "secrets/**": "deny" }, notebookedit: { "nb/**": "ask" } },
+    });
+    expect(generated.notebook_edit).toEqual({ "*": "deny", "nb/**": "ask", "secrets/**": "deny" });
+
+    const { shared } = convertFromDeepcodePermissions({
+      permissions: generated,
+      logger: { warn } as never,
+    });
+
+    // Import cannot tell a carried rule from one written for notebooks on
+    // purpose, so it keeps every restriction for the other targets.
+    expect(shared.notebookedit).toEqual({ "*": "deny", "nb/**": "ask", "secrets/**": "deny" });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /notebook_edit rule\(s\) for "\*", "secrets\/\*\*" match the write\/edit ask\/deny rules/,
+      ),
+    );
+    expect(convertToDeepcodePermissions({ permission: shared })).toEqual(generated);
+  });
+
+  it("should not warn about notebook_edit rules that differ from the write/edit restrictions", () => {
+    const warn = vi.fn();
+    const { shared } = convertFromDeepcodePermissions({
+      permissions: { edit: { "*": "ask" }, notebook_edit: { "*": "deny" } },
+      logger: { warn } as never,
+    });
+
+    expect(shared.notebookedit).toEqual({ "*": "deny" });
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("should skip unknown actions with a warning", () => {

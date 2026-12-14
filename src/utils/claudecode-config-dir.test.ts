@@ -135,6 +135,19 @@ describe("claudecode-config-dir", () => {
         ),
       ).toBe(join(".claude", "skills"));
     });
+
+    it("refuses a callback that returns a promise, after restoring the relocation", () => {
+      process.env.CLAUDE_CONFIG_DIR = join(homeDir, "claude-work");
+      expect(() => withCanonicalClaudecodePaths(() => Promise.resolve(1))).toThrow(
+        /synchronous callback only/,
+      );
+      expect(() =>
+        withCanonicalClaudecodePaths(async () => {
+          await Promise.resolve();
+        }),
+      ).toThrow(/synchronous callback only/);
+      expect(getClaudecodeConfigDir()).toBe(join(homeDir, "claude-work"));
+    });
   });
 
   describe("assertClaudecodeConfigDirOutsideInputRoots", () => {
