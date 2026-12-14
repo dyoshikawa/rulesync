@@ -210,6 +210,11 @@ type ToolSkillFactory = {
        * directory name is an ordinary skill in global mode).
        */
       global: boolean;
+      /**
+       * For a hook that has to decide on a directory it cannot read (Copilot
+       * keeps an unreadable personal skill a skill, and says so).
+       */
+      logger?: Logger;
     }): Promise<boolean>;
     /**
      * Optional write-direction counterpart of `isDirOwned`: the reason this
@@ -217,9 +222,10 @@ type ToolSkillFactory = {
      * may. A name another feature owns must not be written from a rulesync
      * skill, because `isDirOwned` then refuses to delete it again and the
      * directory outlives the source it came from — so the two hooks have to
-     * agree, and they take the same parameters to make keeping them in step
-     * straightforward. The reason is logged verbatim, so it must not embed
-     * anything read off disk.
+     * agree, and they take the same parameters (bar `isDirOwned`'s optional
+     * `logger`: a write block is reported by the processor itself) to make
+     * keeping them in step straightforward. The reason is logged verbatim, so
+     * it must not embed anything read off disk.
      */
     getDirWriteBlockReason?(params: {
       outputRoot: string;
@@ -1798,6 +1804,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       dirName,
       inputRoots: this.inputRoots,
       global: this.global,
+      logger: this.logger,
     });
   }
 
@@ -2036,6 +2043,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
    * Convention section describing simulated skills, embedded into a tool's root
    * rule (e.g. AGENTS.md) by the rules feature. Returns an empty string when there
    * are no skills to list.
+   *
+   * The section's fixed prose is wrapped at 80 columns (markdownlint's MD013
+   * default). The TOON skill list rows carry each skill's own name and
+   * description and are left as encoded.
    */
   static getSimulatedConventionSection({
     skillList,
@@ -2054,7 +2065,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
 
     return `## Simulated Skills
 
-Simulated skills are specialized capabilities that can be invoked to handle specific types of tasks. When you determine that a skill would be helpful for the current task, read the corresponding SKILL.md file and execute its instructions.
+Simulated skills are specialized capabilities that can be invoked to handle
+specific types of tasks. When you determine that a skill would be helpful for
+the current task, read the corresponding SKILL.md file and execute its
+instructions.
 
 ${toonContent}`;
   }
