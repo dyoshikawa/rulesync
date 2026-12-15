@@ -551,9 +551,15 @@ function readOption(option: string, options: WrapperOptions): OptionKind {
 //   take assignment words.
 // - shell: the reading shellForms gives (words is set too): the wrappers of
 //   SHELL_WRAPPER are unwrapped, with the operands of WRAPPER_OPERANDS, and
-//   after the "--" or the first assignment that ends env's options, a word
-//   with a "=" is an assignment even when it starts with "-".
-type Reading = { abbreviations: boolean; words: boolean; shell: boolean };
+//   after the "--" that ends env's options (and, when firstAssignment is
+//   set, after its first assignment, which ends them too), a word with a "="
+//   is an assignment even when it starts with "-".
+type Reading = {
+  abbreviations: boolean;
+  words: boolean;
+  shell: boolean;
+  firstAssignment: boolean;
+};
 
 // Where the command a wrapper runs starts in text, reading from index (just
 // past the wrapper's name): past its leading options, their values and a
@@ -655,7 +661,7 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
       index += assignment[0].length;
       if (assignments === "sudo") {
         index = skipWrapperOptions(text, index, assignments, reading).index;
-      } else if (reading.shell) {
+      } else if (reading.shell && reading.firstAssignment) {
         assignments = "env-operands";
       }
       continue;
@@ -1002,8 +1008,11 @@ function shellForms(command: string): string[] {
   for (const segment of segments) {
     const words = wordForm({ text: segment, ampersand: true });
     for (const abbreviations of LONG_OPTION.test(segment) ? [false, true] : [false]) {
-      for (const form of commandForms(words, true, { abbreviations, words: true, shell: true })) {
-        forms.push(form);
+      // Ending env's options at its first assignment is read next to the
+      // reading that does not, so the words it passes over stay a form too.
+      for (const firstAssignment of words.includes("env") ? [true, false] : [true]) {
+        const reading = { abbreviations, words: true, shell: true, firstAssignment };
+        for (const form of commandForms(words, true, reading)) forms.push(form);
       }
     }
   }
@@ -1048,7 +1057,7 @@ function commandCandidates(command: string): string[] {
   for (const words of [false, true]) {
     for (const base of words ? wordBases : bases) {
       for (const abbreviations of LONG_OPTION.test(base) ? [false, true] : [false]) {
-        for (const form of commandForms(base, true, { abbreviations, words, shell: false })) {
+        for (const form of commandForms(base, true, { abbreviations, words, shell: false, firstAssignment: false })) {
           forms.add(form);
         }
       }
