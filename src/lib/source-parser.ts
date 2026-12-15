@@ -47,8 +47,17 @@ export function parseSource(source: string): ParsedSource {
  * Parse URL format into components
  */
 function parseUrl(url: string): ParsedSource {
+  const shownUrl = redactSourceForLog(url);
+  if (!URL.canParse(url)) {
+    // `new URL` would throw an error that carries the whole input.
+    throw new Error(`Invalid URL: ${shownUrl}.`);
+  }
   const urlObj = new URL(url);
   const host = urlObj.hostname.toLowerCase();
+  // An unencoded "/" in a password or token makes the parser take what
+  // precedes it for the host (`https://token/x@github.com/...`), so the host
+  // is named only when the redacted URL shows it too.
+  const shownHost = shownUrl.toLowerCase().includes(host) ? host : "***";
 
   let provider: GitProvider;
   if (GITHUB_HOSTS.has(host)) {
@@ -57,7 +66,7 @@ function parseUrl(url: string): ParsedSource {
     provider = "gitlab";
   } else {
     throw new Error(
-      `Unknown Git provider for host: ${host}. Supported providers: ${ALL_GIT_PROVIDERS.join(", ")}`,
+      `Unknown Git provider for host: ${shownHost}. Supported providers: ${ALL_GIT_PROVIDERS.join(", ")}`,
     );
   }
 

@@ -24,7 +24,11 @@ import type { Logger } from "../../utils/logger.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
 import { isGitHubNotFoundError, listDirectoryRecursive, withSemaphore } from "../github-utils.js";
 import { computeInstallContentHash, RULESYNC_CONTENT_HASH_REGEX } from "../install-content-hash.js";
-import { sourceHasCredentials, stripSourceCredentials } from "../source-credentials.js";
+import {
+  redactSourceForLog,
+  sourceHasCredentials,
+  stripSourceCredentials,
+} from "../source-credentials.js";
 import { parseSource } from "../source-parser.js";
 import { injectSourceMetadata } from "./gh-frontmatter.js";
 import {
@@ -110,14 +114,24 @@ export async function installGh(params: {
   // frozen-mode coverage check below has a stable view of what installations
   // are required. We do not contact the API yet — that happens per-source.
   // GitHub is reached through the API with a token of its own, so credentials
-  // in a source URL are never used. Drop them here, which keeps them out of
-  // every message below and out of the `source` field of the lockfile.
-  const resolvedSources: ResolvedSource[] = sources.map((entry) =>
+  // in a source URL are never used. Each declaration is resolved without them
+  // and then carries the `source` its lockfile entries are stored under, which
+  // holds none either.
+  const declaredSources = sources.map((entry) =>
     resolveGhSource({ ...entry, source: stripSourceCredentials(entry.source) }),
   );
+  const lockSources = resolveGhLockSources({ sources, resolvedSources: declaredSources });
+  const resolvedSources: ResolvedSource[] = declaredSources.map((rs, index) => ({
+    ...rs,
+    entry: { ...rs.entry, source: lockSources[index] ?? rs.entry.source },
+  }));
 
   const storedLock = await readGhLock(projectRoot);
-  const existingLock = stripCredentialsFromGhLock(storedLock);
+  const existingLock = migrateGhLockCredentials({
+    lock: storedLock,
+    sources,
+    resolvedSources,
+  });
   const frozen = options.frozen ?? false;
   const update = options.update ?? false;
 
@@ -164,7 +178,9 @@ export async function installGh(params: {
           try {
             return await runOne(rs);
           } catch (error) {
-            logger.error(`Failed to install gh source "${rs.entry.source}": ${formatError(error)}`);
+            logger.error(
+              `Failed to install gh source "${redactSourceForLog(rs.entry.source)}": ${formatError(error)}`,
+            );
             if (error instanceof GitHubClientError) {
               logGitHubAuthHints({ error, logger });
             }
@@ -211,21 +227,83 @@ export async function installGh(params: {
 }
 
 /**
- * The lockfile with the URL credentials removed from every `source` field. A
- * version that wrote the declared source whole could leave them there; without
- * them the entries match the declared sources, which are stripped the same
- * way. Returns the same object when no field changes.
+ * The `source` each declaration's lockfile entries are stored under,
+ * index-aligned with `sources`: the declared source without its URL
+ * credentials.
+ *
+ * A version that stored the declared source whole told declarations of one
+ * repository apart by their credentials. When several declarations with the
+ * same agent and scope come down to the same source that way, the one
+ * declared without credentials keeps it (else the first one does), and each
+ * other gets `#entry=2`, `#entry=3`, ... appended, so that every declaration
+ * still has lock entries of its own. Declarations that were spelled the same
+ * share a source, as they always did.
  */
-function stripCredentialsFromGhLock(lock: GhLock | null): GhLock | null {
+function resolveGhLockSources(params: {
+  sources: SourceEntry[];
+  resolvedSources: ResolvedSource[];
+}): string[] {
+  const { sources, resolvedSources } = params;
+  const groups = new Map<string, string[]>();
+  const groupKeys = resolvedSources.map((rs, index) => {
+    const declared = (sources[index]?.source ?? rs.entry.source).toLowerCase();
+    const groupKey = [rs.entry.source.toLowerCase(), rs.agent, rs.scope].join("\0");
+    const spellings = groups.get(groupKey) ?? [];
+    if (!spellings.includes(declared)) {
+      // The spelling without credentials is the stripped source itself.
+      if (declared === rs.entry.source.toLowerCase()) {
+        spellings.unshift(declared);
+      } else {
+        spellings.push(declared);
+      }
+      groups.set(groupKey, spellings);
+    }
+    return { groupKey, declared };
+  });
+  return resolvedSources.map((rs, index) => {
+    const { groupKey, declared } = groupKeys[index] ?? { groupKey: "", declared: "" };
+    const position = (groups.get(groupKey) ?? []).indexOf(declared);
+    return position <= 0 ? rs.entry.source : `${rs.entry.source}#entry=${position + 1}`;
+  });
+}
+
+/**
+ * The lockfile with no URL credentials in its `source` fields, which a version
+ * that stored the declared source whole could leave there. Returns the same
+ * object when no field changes.
+ *
+ * An entry stored under exactly the source a declaration spells (with the same
+ * agent and scope) moves to that declaration's source. One that no declaration
+ * spells is stale; it is marked as such rather than stripped, so that it is
+ * not taken for the entry of a declaration of the same repository, and the
+ * stale-file cleanup still sees it.
+ */
+function migrateGhLockCredentials(params: {
+  lock: GhLock | null;
+  sources: SourceEntry[];
+  resolvedSources: ResolvedSource[];
+}): GhLock | null {
+  const { lock, sources, resolvedSources } = params;
   if (lock === null || !lock.installations.some((i) => sourceHasCredentials(i.source))) {
     return lock;
   }
   return {
     ...lock,
-    installations: lock.installations.map((i) => ({
-      ...i,
-      source: stripSourceCredentials(i.source),
-    })),
+    installations: lock.installations.map((installation) => {
+      if (!sourceHasCredentials(installation.source)) {
+        return installation;
+      }
+      const index = sources.findIndex(
+        (entry, i) =>
+          entry.source.toLowerCase() === installation.source.toLowerCase() &&
+          resolvedSources[i]?.agent === installation.agent &&
+          resolvedSources[i]?.scope === installation.scope,
+      );
+      const source =
+        resolvedSources[index]?.entry.source ??
+        `${stripSourceCredentials(installation.source)}#stale`;
+      return { ...installation, source };
+    }),
   };
 }
 
@@ -238,7 +316,7 @@ function resolveGhSource(entry: SourceEntry): ResolvedSource {
   const parsed = parseSource(entry.source);
   if (parsed.provider !== "github") {
     throw new Error(
-      `--mode gh only supports GitHub sources. "${entry.source}" resolves to provider "${parsed.provider}".`,
+      `--mode gh only supports GitHub sources. "${redactSourceForLog(entry.source)}" resolves to provider "${parsed.provider}".`,
     );
   }
   // gh mode does not honor these rulesync-mode-only SourceEntry fields.
@@ -247,12 +325,12 @@ function resolveGhSource(entry: SourceEntry): ResolvedSource {
   // with a message that names the offending field.
   if (entry.transport !== undefined && entry.transport !== "github") {
     throw new Error(
-      `--mode gh: field "transport" is not supported (got "${entry.transport}" for source "${entry.source}"). Drop the field or switch to --mode rulesync.`,
+      `--mode gh: field "transport" is not supported (got "${entry.transport}" for source "${redactSourceForLog(entry.source)}"). Drop the field or switch to --mode rulesync.`,
     );
   }
   if (entry.path !== undefined) {
     throw new Error(
-      `--mode gh: field "path" is not supported for source "${entry.source}". The remote layout is fixed to "skills/<name>/SKILL.md".`,
+      `--mode gh: field "path" is not supported for source "${redactSourceForLog(entry.source)}". The remote layout is fixed to "skills/<name>/SKILL.md".`,
     );
   }
   for (const [field, kind] of [
@@ -265,14 +343,14 @@ function resolveGhSource(entry: SourceEntry): ResolvedSource {
   ] as const) {
     if (entry[field] !== undefined) {
       throw new Error(
-        `--mode gh: field "${field}" is not supported for source "${entry.source}". Switch to --mode rulesync to install declarative ${kind}.`,
+        `--mode gh: field "${field}" is not supported for source "${redactSourceForLog(entry.source)}". Switch to --mode rulesync to install declarative ${kind}.`,
       );
     }
   }
   const agent = entry.agent ?? "github-copilot";
   if (!GH_AGENTS.includes(agent)) {
     throw new Error(
-      `--mode gh: unknown agent "${agent}" for source "${entry.source}". Valid agents: ${GH_AGENTS.join(", ")}.`,
+      `--mode gh: unknown agent "${agent}" for source "${redactSourceForLog(entry.source)}". Valid agents: ${GH_AGENTS.join(", ")}.`,
     );
   }
   const scope: GhScope = entry.scope ?? "project";
@@ -308,7 +386,9 @@ function assertFrozenLockCoversSources(params: {
         i.scope === rs.scope,
     );
     if (!hasAny) {
-      uncovered.push(`${rs.entry.source} (agent=${rs.agent}, scope=${rs.scope})`);
+      uncovered.push(
+        `${redactSourceForLog(rs.entry.source)} (agent=${rs.agent}, scope=${rs.scope})`,
+      );
     }
   }
   if (uncovered.length > 0) {
@@ -333,7 +413,7 @@ function assertFrozenLockCoversSources(params: {
     for (const m of matches) {
       if (m.requested_ref !== rs.ref) {
         drifted.push(
-          `${rs.entry.source} (manifest=${rs.ref ?? "<none>"}, lock=${m.requested_ref ?? "<none>"})`,
+          `${redactSourceForLog(rs.entry.source)} (manifest=${rs.ref ?? "<none>"}, lock=${m.requested_ref ?? "<none>"})`,
         );
         break;
       }
@@ -448,7 +528,7 @@ async function removeStaleGhFiles(params: {
     ) {
       if (prev.deployed_files.some((deployed) => !newDeployed.has(`${prev.scope}::${deployed}`))) {
         logger.warn(
-          `Not removing stale user-scope gh files of "${prev.source}" (skill "${prev.skill}"): the source is no longer installed at user scope. Remove them by hand if they are no longer wanted.`,
+          `Not removing stale user-scope gh files of "${redactSourceForLog(prev.source)}" (skill "${prev.skill}"): the source is no longer installed at user scope. Remove them by hand if they are no longer wanted.`,
         );
       }
       continue;
@@ -648,7 +728,7 @@ async function installSource(params: {
     results.push({ installation, deployed });
 
     logger.info(
-      `Installed gh skill "${sk.name}" from ${sourceKey} (agent=${agent}, scope=${scope}, ref=${resolvedRef})`,
+      `Installed gh skill "${sk.name}" from ${redactSourceForLog(sourceKey)} (agent=${agent}, scope=${scope}, ref=${resolvedRef})`,
     );
   }
 
@@ -690,12 +770,12 @@ async function resolveLockedGhRef(params: {
     )
   ) {
     throw new Error(
-      `rulesync-gh.lock.yaml pins ${sourceKey} (agent=${rs.agent}, scope=${rs.scope}) to more than one commit. Run 'rulesync install --mode gh --update' to re-resolve it.`,
+      `rulesync-gh.lock.yaml pins ${redactSourceForLog(sourceKey)} (agent=${rs.agent}, scope=${rs.scope}) to more than one commit. Run 'rulesync install --mode gh --update' to re-resolve it.`,
     );
   }
   const pinError = (detail: string, cause?: unknown): Error =>
     new Error(
-      `rulesync-gh.lock.yaml pins ${sourceKey} to ${first.resolved_commit} (ref ${first.resolved_ref}), but ${detail}. Run 'rulesync install --mode gh --update' to re-resolve it.`,
+      `rulesync-gh.lock.yaml pins ${redactSourceForLog(sourceKey)} to ${first.resolved_commit} (ref ${first.resolved_ref}), but ${detail}. Run 'rulesync install --mode gh --update' to re-resolve it.`,
       cause === undefined ? undefined : { cause },
     );
   // The ref the locked commit is checked against must not come from the lock
@@ -760,7 +840,7 @@ async function resolveLockedGhRef(params: {
     throw pinError(`that commit is not in the ref's history (${status})`);
   }
   logger.debug(
-    `Using locked commit for ${sourceKey}: ref=${first.resolved_ref} sha=${first.resolved_commit}`,
+    `Using locked commit for ${redactSourceForLog(sourceKey)}: ref=${first.resolved_ref} sha=${first.resolved_commit}`,
   );
   return { resolvedRef: first.resolved_ref, resolvedSha: first.resolved_commit, usedTag };
 }
@@ -801,7 +881,9 @@ async function resolveGhRef(params: {
     }
   }
   const resolvedSha = await client.resolveRefToSha(owner, repo, resolvedRef);
-  logger.debug(`Resolved ${sourceKey} -> ref=${resolvedRef} sha=${resolvedSha}`);
+  logger.debug(
+    `Resolved ${redactSourceForLog(sourceKey)} -> ref=${resolvedRef} sha=${resolvedSha}`,
+  );
   return { resolvedRef, resolvedSha, usedTag };
 }
 
@@ -826,7 +908,7 @@ async function discoverValidatedSkills(params: {
     topLevel = await client.listDirectory(owner, repo, SKILLS_REMOTE_DIR, resolvedSha);
   } catch (error) {
     if (isGitHubNotFoundError(error)) {
-      logger.warn(`No skills/ directory found in ${sourceKey}. Skipping.`);
+      logger.warn(`No skills/ directory found in ${redactSourceForLog(sourceKey)}. Skipping.`);
       return null;
     }
     throw error;
@@ -868,7 +950,9 @@ function selectSkills(params: {
   const presentNames = new Set(validatedSkills.map((s) => s.name));
   for (const want of entry.skills) {
     if (!presentNames.has(want)) {
-      logger.warn(`Requested skill "${want}" not found in ${sourceKey} under skills/. Skipping.`);
+      logger.warn(
+        `Requested skill "${want}" not found in ${redactSourceForLog(sourceKey)} under skills/. Skipping.`,
+      );
     }
   }
   return selected;
@@ -900,7 +984,7 @@ function assertFrozenSkillCoverage(params: {
   }
   if (missing.length > 0) {
     throw new Error(
-      `Frozen install failed: rulesync-gh.lock.yaml is missing entries for ${sourceKey} (agent=${agent}, scope=${scope}) skills: ${missing.join(", ")}. Run 'rulesync install --mode gh' to update the lockfile.`,
+      `Frozen install failed: rulesync-gh.lock.yaml is missing entries for ${redactSourceForLog(sourceKey)} (agent=${agent}, scope=${scope}) skills: ${missing.join(", ")}. Run 'rulesync install --mode gh' to update the lockfile.`,
     );
   }
 }
@@ -951,14 +1035,16 @@ async function buildSkillDeployment(params: {
   for (const file of allFiles) {
     if (file.size > MAX_FILE_SIZE) {
       logger.warn(
-        `Skipping "${file.path}" from ${sourceKey}: ${formatMegabytes(file.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit.`,
+        `Skipping "${file.path}" from ${redactSourceForLog(sourceKey)}: ${formatMegabytes(file.size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit.`,
       );
       continue;
     }
     // Path of the file relative to the skill directory root upstream.
     const relativeToSkill = posix.relative(sk.path, toPosixPath(file.path));
     if (!relativeToSkill || relativeToSkill.startsWith("..") || posix.isAbsolute(relativeToSkill)) {
-      logger.warn(`Skipping "${file.path}" from ${sourceKey}: resolved outside of "${sk.path}".`);
+      logger.warn(
+        `Skipping "${file.path}" from ${redactSourceForLog(sourceKey)}: resolved outside of "${sk.path}".`,
+      );
       continue;
     }
 
@@ -979,7 +1065,7 @@ async function buildSkillDeployment(params: {
     const byteLength = Buffer.byteLength(content, "utf8");
     if (byteLength > MAX_FILE_SIZE) {
       logger.warn(
-        `Skipping "${file.path}" from ${sourceKey}: fetched ${formatMegabytes(byteLength)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit.`,
+        `Skipping "${file.path}" from ${redactSourceForLog(sourceKey)}: fetched ${formatMegabytes(byteLength)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit.`,
       );
       continue;
     }
@@ -998,7 +1084,7 @@ async function buildSkillDeployment(params: {
         // Frontmatter exists but is not parseable. Fall back to a fresh
         // prepend so we still record provenance — but warn the user.
         logger.warn(
-          `Frontmatter in ${file.path} (${sourceKey}) is invalid. Prepending a fresh provenance block.`,
+          `Frontmatter in ${file.path} (${redactSourceForLog(sourceKey)}) is invalid. Prepending a fresh provenance block.`,
         );
         content = `---\nsource: ${sourceUrl}\nrepository: ${repository}\nref: ${provenanceRef}\n---\n${content}`;
       }
@@ -1048,12 +1134,12 @@ function assertFrozenSkillIntegrity(params: {
     if (RULESYNC_CONTENT_HASH_REGEX.test(locked.content_hash)) {
       if (locked.content_hash !== contentHash) {
         throw new Error(
-          `content_hash mismatch for ${sourceKey} skill "${skillName}" (agent=${agent}, scope=${scope}): lock=${locked.content_hash} computed=${contentHash}. Refuse to trust the deployment under --frozen.`,
+          `content_hash mismatch for ${redactSourceForLog(sourceKey)} skill "${skillName}" (agent=${agent}, scope=${scope}): lock=${locked.content_hash} computed=${contentHash}. Refuse to trust the deployment under --frozen.`,
         );
       }
     } else {
       logger.debug(
-        `Skipping content_hash integrity check for ${sourceKey} skill "${skillName}": recorded hash "${locked.content_hash}" was not written by rulesync.`,
+        `Skipping content_hash integrity check for ${redactSourceForLog(sourceKey)} skill "${skillName}": recorded hash "${locked.content_hash}" was not written by rulesync.`,
       );
     }
   }

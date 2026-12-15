@@ -245,6 +245,9 @@ dependencies:
         'shorthand ("http://***@github.com/owner/repo")',
       ],
       [`user:${SECRET}@github.com`, 'shorthand "***@github.com" must be'],
+      [`${SECRET}@github.com/owner/repo`, '("***@github.com/owner/repo")'],
+      [`https:/user:${SECRET}@github.com/owner/repo`, '("***@github.com/owner/repo")'],
+      [`"//user:${SECRET}@github.com/owner/repo"`, '("//***@github.com/owner/repo")'],
     ])("keeps them out of the error for %s", (dependency, expected) => {
       const message = messageFor(dependency);
 

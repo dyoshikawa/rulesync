@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 
 import type { Logger } from "../utils/logger.js";
 import { findControlCharacter } from "../utils/validation.js";
-import { redactRequestUrlForLog, redactSourceForLog } from "./source-credentials.js";
+import {
+  redactRequestUrlForLog,
+  redactSourceForLog,
+  redactSourceInError,
+} from "./source-credentials.js";
 
 /**
  * Minimal npm-compatible registry client for the EXPERIMENTAL `npm` transport.
@@ -242,8 +246,9 @@ async function fetchWithTimeout(params: {
       signal: AbortSignal.timeout(NPM_FETCH_TIMEOUT_MS),
     });
   } catch (error) {
+    // `fetch` quotes a URL it refuses, credentials included.
     throw new NpmClientError(`Network error while requesting ${urlForLog}`, {
-      cause: error,
+      cause: redactSourceInError({ error, source: url }),
     });
   }
 }

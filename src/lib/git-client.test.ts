@@ -20,7 +20,7 @@ vi.mock("../utils/file.js", async (importOriginal) => ({
   readFileContent: vi.fn(),
   resolvedRelativePath: vi.fn(),
 }));
-import { createMockLogger } from "../test-utils/mock-logger.js";
+import { createMockLogger, getErrorChainText } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   createTempDirectory,
@@ -836,14 +836,70 @@ describe("git-client", () => {
       });
     }
 
+    /** The message of the rejection, after checking its whole cause chain for the secret. */
     async function messageOf(promise: Promise<unknown>): Promise<string> {
       const error = await promise.then(
         () => undefined,
         (reason: unknown) => reason,
       );
       expect(error).toBeInstanceOf(GitClientError);
+      expect(getErrorChainText(error)).not.toContain(SECRET);
       return error instanceof Error ? error.message : "";
     }
+
+    it.each([
+      [` https://ci-user:${SECRET}@fake.invalid/o/r.git`],
+      [`\thttps://ci-user:${SECRET}@fake.invalid/o/r.git`],
+      [`https:/ci-user:${SECRET}@fake.invalid/o/r.git`],
+      [`//ci-user:${SECRET}@fake.invalid/o/r.git`],
+      [`${SECRET}@fake.invalid/o/r.git`],
+      [`ci-user:${SECRET}@fake.invalid/o/r.git`],
+      [`git+https://${SECRET}@fake.invalid/o/r.git`],
+      [`"https://ci-user:${SECRET}@fake.invalid/o/r.git"`],
+    ])("keeps them out of the error that refuses the malformed URL %j", (url) => {
+      let message = "";
+      try {
+        validateGitUrl(url, { logger });
+      } catch (error) {
+        expect(error).toBeInstanceOf(GitClientError);
+        message = getErrorChainText(error);
+      }
+
+      expect(message).toMatch(/Unsupported or unsafe git URL|contains control character/);
+      expect(message).not.toContain(SECRET);
+    });
+
+    it.each([
+      // An unencoded "/", "?" or "#" in the password ends the authority early.
+      [`https://ci-user:${SECRET}/x@fake.invalid/o/r.git`],
+      [`https://ci-user:${SECRET}?x@fake.invalid/o/r.git`],
+      [`https://ci-user:${SECRET}#x@fake.invalid/o/r.git`],
+      // A fullwidth "@" is not a separator, so the host would hold the credentials.
+      [`https://ci-user:${SECRET}＠fake.invalid/o/r.git`],
+    ])("refuses %s, whose authority is not a host, before running git", async (url) => {
+      const message = await messageOf(resolveDefaultRef(url));
+
+      expect(message).toContain("has no valid host or port");
+      expect(mockExecFileAsync).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["https://example.com:8443/team/repo.git"],
+      ["https://[::1]:8443/team/repo.git"],
+      ["ssh://git@example.com:2222/team/repo.git"],
+      ["https://example.com/team/repo@v1.git"],
+      ["file:///srv/git/repo.git"],
+    ])("still accepts %s", (url) => {
+      expect(() => validateGitUrl(url)).not.toThrow();
+    });
+
+    it("hides the user name of a git:// URL, which has no use for one", () => {
+      validateGitUrl(`git://${SECRET}@fake.invalid/o/r.git`, { logger });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        'URL "git://***@fake.invalid/o/r.git" uses an unencrypted protocol. Consider using https:// or ssh:// instead.',
+      );
+    });
 
     it("keeps them out of the unsupported-URL error", () => {
       const url = `ftp://ci-user:${SECRET}@example.com/team/repo.git`;

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createMockLogger } from "../test-utils/mock-logger.js";
+import { createMockLogger, getErrorChainText } from "../test-utils/mock-logger.js";
 import {
   ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
   buildPackumentUrl,
@@ -523,6 +523,7 @@ describe("credentials in a registry or tarball URL", () => {
       (reason: unknown) => reason,
     );
     expect(error).toBeInstanceOf(NpmClientError);
+    expect(getErrorChainText(error)).not.toContain(SECRET);
     return error instanceof Error ? error.message : "";
   }
 
@@ -536,6 +537,31 @@ describe("credentials in a registry or tarball URL", () => {
     expect(logger.warn).toHaveBeenCalledWith(
       'Registry URL "http://***@npm.acme.example" uses an unencrypted protocol. Consider using https:// instead.',
     );
+  });
+
+  it("keeps them out of the error for a registry URL with a leading space", () => {
+    let thrown: unknown;
+    try {
+      validateNpmRegistryUrl(` https://ci-user:${SECRET}@npm.acme.example`);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(getErrorChainText(thrown)).toContain(
+      'Unsupported registry URL: "https://***@npm.acme.example"',
+    );
+    expect(getErrorChainText(thrown)).not.toContain(SECRET);
+  });
+
+  it("keeps the path of a registry that serves one scope", () => {
+    vi.stubEnv("ACME_NPM_TOKEN", FAKE_TOKEN);
+
+    expect(() =>
+      resolveNpmToken({
+        tokenEnv: "ACME_NPM_TOKEN",
+        registryUrl: "https://npm.pkg.example.com/@acme/",
+      }),
+    ).toThrow("to registry https://npm.pkg.example.com/@acme/: the registry is not trusted");
   });
 
   it("keeps them out of the untrusted-registry messages", () => {

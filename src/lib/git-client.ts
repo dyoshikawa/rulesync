@@ -18,7 +18,7 @@ import {
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { findControlCharacter } from "../utils/validation.js";
-import { redactSourceForLog } from "./source-credentials.js";
+import { redactSourceForLog, redactSourceInError } from "./source-credentials.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -49,11 +49,38 @@ export function validateGitUrl(url: string, options?: { logger?: Logger }): void
       `Unsupported or unsafe git URL: "${redactSourceForLog(url)}". Use https, ssh, git, or file schemes.`,
     );
   }
+  const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(url)?.[1];
+  if (authority !== undefined && hasMalformedAuthority(authority)) {
+    throw new GitClientError(
+      `Git URL "${redactSourceForLog(url)}" has no valid host or port. If its user name or password holds "/", "?", "#" or "@", percent-encode them.`,
+    );
+  }
   if (INSECURE_URL_SCHEMES.test(url)) {
     options?.logger?.warn(
       `URL "${redactSourceForLog(url)}" uses an unencrypted protocol. Consider using https:// or ssh:// instead.`,
     );
   }
+}
+
+/**
+ * Whether the authority of a URL (what stands between `//` and the next `/`,
+ * `?` or `#`) cannot be a host with an optional port: it holds a fullwidth or
+ * small `@`, which no host name has, or what follows its `:` is not a port
+ * number although no `@` precedes it. The latter is what is left of
+ * `https://user:pass/word@host/...`, where the unencoded `/` of the password
+ * ends the authority early; git cannot reach such a URL either, and refusing
+ * it here keeps the password from being fetched, stored or reported as part
+ * of a path.
+ */
+function hasMalformedAuthority(authority: string): boolean {
+  if (/[＠﹫]/.test(authority)) {
+    return true;
+  }
+  if (authority.includes("@") || authority.startsWith("[")) {
+    return false;
+  }
+  const colon = authority.indexOf(":");
+  return colon !== -1 && !/^\d*$/.test(authority.slice(colon + 1));
 }
 
 /**
@@ -104,7 +131,10 @@ export async function resolveDefaultRef(url: string): Promise<{ ref: string; sha
     return { ref, sha };
   } catch (error) {
     if (error instanceof GitClientError) throw error;
-    throw new GitClientError(`Failed to resolve default ref for ${redactSourceForLog(url)}`, error);
+    throw new GitClientError(
+      `Failed to resolve default ref for ${redactSourceForLog(url)}`,
+      redactSourceInError({ error, source: url }),
+    );
   }
 }
 
@@ -137,7 +167,7 @@ export async function resolveRefToSha(url: string, ref: string): Promise<string>
   } catch (error) {
     throw new GitClientError(
       `Failed to resolve ref "${ref}" for ${redactSourceForLog(url)}`,
-      error,
+      redactSourceInError({ error, source: url }),
     );
   }
   const refs = parseLsRemote(stdout);
@@ -316,7 +346,10 @@ export async function fetchSkillFiles(params: {
     return await walkDirectory(skillsDir, skillsDir, 0, { totalFiles: 0, totalSize: 0 }, logger);
   } catch (error) {
     if (error instanceof GitClientError) throw error;
-    throw new GitClientError(`Failed to fetch skill files from ${redactSourceForLog(url)}`, error);
+    throw new GitClientError(
+      `Failed to fetch skill files from ${redactSourceForLog(url)}`,
+      redactSourceInError({ error, source: url }),
+    );
   } finally {
     await removeTempDirectory(tmpDir);
   }

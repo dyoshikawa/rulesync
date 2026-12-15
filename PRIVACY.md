@@ -85,9 +85,13 @@ Rulesync can use credentials to access private resources or authenticated APIs:
 Credentials are used for the requested resource access, not sent to a Rulesync
 maintainer-operated collection service. Credentials that you place directly in
 configuration files can remain in those files and in generated output.
-Credentials written into the URL of a declarative source are the exception for
-Rulesync's own output: they are left out of the messages it prints and of the
-lockfiles it writes, and stay only in the configuration file. Supplying
+For the URL of a declarative source, Rulesync's own output is narrower: its
+messages hide the user information, query string and fragment of the URL, and
+the lockfiles it writes from this version on leave out the user information. A
+query string is kept in the lockfile as written, so a token belongs in neither
+part of the URL. A lockfile written by an earlier version keeps the credentials
+it holds until the next install that is not frozen rewrites it, and the git
+transport passes the URL to `git` as a command-line argument. Supplying
 a token on a command line may also expose it through your shell history or the
 operating system's process information.
 

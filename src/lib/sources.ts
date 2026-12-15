@@ -70,8 +70,8 @@ import {
   normalizeLockKey,
   readLockFile,
   renameLockedSource,
+  migrateCredentialLockKeys,
   resolveSourceLockKeys,
-  stripCredentialsFromLockKeys,
   setLockedSource,
   toFileFeatureLockFields,
   writeLockFile,
@@ -196,14 +196,15 @@ export async function resolveAndFetchSources(params: {
   // lockfile (`rulesync-npm.lock.json`) because they lock a package version +
   // tarball integrity instead of a git commit SHA.
   const storedLock = await readLockFile({ projectRoot, logger });
-  // A lockfile written before source URLs were stripped of their credentials
-  // can hold them in its keys; move those entries to clean keys.
-  let lock: SourcesLock = stripCredentialsFromLockKeys(storedLock);
-  const lockKeysRewritten = lock !== storedLock;
   let npmLock: NpmSourcesLock = await readNpmLockFile({ projectRoot, logger });
   // Several entries may declare the same repository (e.g. different `path`s);
   // each gets its own lock entry under the key resolved here.
   const lockKeys = resolveSourceLockKeys(sources);
+  // A lockfile written before source URLs were stripped of their credentials
+  // can hold them in its keys; move those entries to clean keys first, so that
+  // no lookup below meets them.
+  let lock: SourcesLock = migrateCredentialLockKeys({ lock: storedLock, sources, lockKeys });
+  const lockKeysRewritten = lock !== storedLock;
   lock = migrateSourceLockKeys({ lock, sources, lockKeys, logger });
 
   // Frozen mode: validate lockfiles cover all declared sources.
@@ -485,7 +486,11 @@ export async function loadSourceLocks(params: {
   const npmLock = await readNpmLockFile({ projectRoot, logger });
   const lockKeys = resolveSourceLockKeys(sources);
   const lock = migrateSourceLockKeys({
-    lock: await readLockFile({ projectRoot, logger }),
+    lock: migrateCredentialLockKeys({
+      lock: await readLockFile({ projectRoot, logger }),
+      sources,
+      lockKeys,
+    }),
     sources,
     lockKeys,
     logger,

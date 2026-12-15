@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { getErrorChainText } from "../test-utils/mock-logger.js";
 import { parseSource } from "./source-parser.js";
 
 describe("parseSource", () => {
@@ -349,6 +350,38 @@ describe("parseSource", () => {
 
       expect(message).toContain(expectedStart);
       expect(message).not.toContain(SECRET);
+    });
+
+    it.each([
+      [` https://user:${SECRET}@github.com/owner/repo`],
+      [`https:/user:${SECRET}@github.com/owner/repo`],
+      [`//user:${SECRET}@github.com/owner/repo`],
+      [`${SECRET}@github.com/owner/repo`],
+      [`github:${SECRET}@github.com/owner/repo`],
+      // The URL parser takes what precedes an unencoded "/", "?" or "#" for the host.
+      [`https://user:${SECRET}/x@github.com/owner/repo`],
+      [`https://${SECRET}/x@github.com/owner/repo`],
+      [`https://user:${SECRET}?x@github.com/owner/repo`],
+      [`https://user:${SECRET}#x@github.com/owner/repo`],
+      [`https://user:12/${SECRET}@github.com/owner/repo`],
+      // A fullwidth "@" makes the host invalid.
+      [`https://user:${SECRET}＠github.com/owner/repo`],
+    ])("refuses the malformed source %j without printing them", (source) => {
+      let thrown: unknown;
+      try {
+        parseSource(source);
+      } catch (error) {
+        thrown = error;
+      }
+
+      expect(thrown).toBeInstanceOf(Error);
+      expect(getErrorChainText(thrown)).not.toContain(SECRET);
+    });
+
+    it("names the host it does not know when the URL is otherwise plain", () => {
+      expect(messageFor(`https://user:${SECRET}@bitbucket.org/owner/repo`)).toContain(
+        "Unknown Git provider for host: bitbucket.org.",
+      );
     });
 
     it("keeps naming a shorthand whose @ introduces a ref", () => {

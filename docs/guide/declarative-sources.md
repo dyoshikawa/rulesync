@@ -420,16 +420,16 @@ GITHUB_TOKEN=$(gh auth token) npx rulesync install
 
 ### Credentials in a source URL
 
-Do not write credentials into a source URL (`https://user:token@host/team/skills.git`); use one of the mechanisms above instead. `rulesync add` refuses such a URL. `rulesync install` still accepts one that was written into `rulesync.jsonc` by hand, so that a configuration that works today keeps working, and handles it as follows:
+Do not write credentials into a source URL (`https://user:token@host/team/skills.git`), and do not put a token into its query string either; use one of the mechanisms above instead. `rulesync add` refuses a URL with user information. `rulesync install` still accepts one that was written into `rulesync.jsonc` by hand, so that a configuration that works today keeps working, and handles it as follows:
 
-- It warns once per source whose URL carries credentials.
-- The credentials are left out of every message Rulesync prints: a URL is shown as `https://***@host/team/skills.git`, and a query string as `?…`.
-- The credentials are left out of the lockfiles (`rulesync-sources.lock.json`, `rulesync-gh.lock.yaml`). An entry that an earlier version stored with them is still found, and is rewritten without them by the next `rulesync install`; a `--frozen` install does not write the lockfile, so it warns instead.
+- It warns once per source whose URL carries user information. The login name of an SSH remote (`ssh://git@host/team/skills.git`, `git@host:team/skills.git`) is not a credential: it is kept and not warned about.
+- Messages hide the user information, the query string and the fragment of a source URL: it is shown as `https://***@host/team/skills.git`, and a query string as `?…`.
+- From this version on, user information is left out of what Rulesync writes to the lockfiles (`rulesync.lock`, `rulesync-gh.lock.yaml`). A query string is kept there as written, because it is part of what the source names; a token in it ends up in the lockfile.
+- A lockfile written by an earlier version keeps the credentials it holds until the next `rulesync install` without `--frozen`, which rewrites it without them and without resolving anything again. A `--frozen` install never writes the lockfile, so it only warns; a CI that runs nothing but `--frozen` keeps them until someone runs a plain install and commits the result.
 
-The credentials stay readable in the configuration file itself, so a `rulesync.jsonc` that holds them should not be committed. In the `registry` field of an npm source they do not work at all, because the request is refused before it is sent; set `tokenEnv` instead.
+What Rulesync does not change: the credentials stay readable in the configuration file itself, so a `rulesync.jsonc` that holds them should not be committed; and the git transport passes the URL to `git` as a command-line argument, where other processes of the machine can see it while `git` runs. In the `registry` field of an npm source, user information does not work at all, because the request is refused before it is sent; set `tokenEnv` instead.
 
-> [!TIP]
-> The `install` command also accepts a `--token` flag for explicit authentication: `rulesync install --token ghp_xxxx`.
+When a team mixes versions, the key of such a source in `rulesync.lock` goes back and forth: an earlier version does not find the entry stored without credentials, resolves the source again and stores it with them, and its `--frozen` install fails on a lockfile written by this version. Upgrade everyone together, or remove the credentials from the URL, which gives every version the same key.
 
 ## Curated vs Local Inputs
 

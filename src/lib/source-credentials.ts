@@ -1,4 +1,5 @@
 import type { SourceEntry } from "../config/config.js";
+import { ALL_GIT_PROVIDERS } from "../types/git-provider.js";
 import type { Logger } from "../utils/logger.js";
 import { redactUrlForLog } from "../utils/url-for-log.js";
 
@@ -6,65 +7,115 @@ import { redactUrlForLog } from "../utils/url-for-log.js";
 const URL_AUTHORITY_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*)/;
 
 /**
- * A source written as `user:token@host/owner/repo`: a URL whose scheme was
- * left out. No transport accepts it, so it only ever shows up in the error
- * that refuses it. Neither a shorthand (`owner/repo@ref:path`,
- * `github:owner/repo@ref`), an scp-like git remote (`git@host:owner/repo`) nor
- * an npm package (`@scope/name`) matches: each has a `/` or an `@` before the
- * place a password would take.
+ * The characters `redactUrlForLog` reads as the end of user information: `@`,
+ * and the fullwidth (U+FF20) and small (U+FE6B) commercial at.
  */
-const NO_SCHEME_USERINFO_PATTERN = /^[^/@:\s]+:[^/@\s]+@/;
+const AT_SIGN_PATTERN = /[@＠﹫]/;
 
 /**
  * The characters that mark something `redactUrlForLog` hides: the end of user
- * information, a query string or a fragment. The fullwidth (U+FF20) and small
- * (U+FE6B) `@` are the ones it also reads as the end of user information.
+ * information, a query string or a fragment.
  */
 const HIDDEN_PART_PATTERN = /[@＠﹫?#]/;
+
+/**
+ * The shapes of a source that are certainly not a URL, and so cannot hold a
+ * credential even though they hold an `@`:
+ *
+ * - a repository shorthand, `[provider:]owner/repo[@ref][:path]`, where the
+ *   `/` between owner and repository comes before the `@`;
+ * - an scp-like git remote, `user@host:path`, whose user is an SSH login;
+ * - an npm package, `@scope/name[@version]` or `name@version` (an apm
+ *   `plugin@marketplace` reads the same way).
+ *
+ * Anything else is taken for a URL, however it is spelled: a rejected source
+ * is printed by the error that rejects it, and a URL with a leading space, a
+ * single `/` after the scheme, or no scheme at all is rejected.
+ */
+const SHORTHAND_PATTERNS: readonly RegExp[] = [
+  new RegExp(
+    `^(?:(?:${ALL_GIT_PROVIDERS.join("|")}):)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:@[^\\s:@＠﹫?#]*)?(?::[^\\s@＠﹫?#]*)?$`,
+  ),
+  /^[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+:[A-Za-z0-9_.+/~-]+$/,
+  /^@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/[A-Za-z0-9~-][A-Za-z0-9._~-]*(?:@[A-Za-z0-9._~^<>=*+-]+)?$/,
+  /^[A-Za-z0-9._~-]+@[A-Za-z0-9._~^<>=*+-]+$/,
+];
+
+function isShorthand(source: string): boolean {
+  return SHORTHAND_PATTERNS.some((pattern) => pattern.test(source));
+}
+
+/**
+ * An authority that is plainly a host with an optional numeric port: empty
+ * (`file:///path`), `localhost`, a dotted name or address, or a bracketed IPv6
+ * address. An unencoded `/` in a password or a token ends the authority early
+ * (`https://token/rest@host/...`), and what is left then is rarely a dotted
+ * name, so only an authority of this shape is trusted to be the real host.
+ */
+const PLAIN_HOST_PATTERN =
+  /^(?:|localhost|(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?$/;
+
+/** The schemes whose user information is a login name rather than a secret. */
+function isSshScheme(scheme: string): boolean {
+  return /^(?:git\+)?ssh:\/\/$/i.test(scheme);
+}
+
+/**
+ * `text` up to its first `?` or `#`, followed by `?…` when what was cut starts
+ * with a non-empty query string (what `redactUrlForLog` does with them).
+ */
+function cutAtQueryOrFragment(text: string): string {
+  const cut = text.search(/[?#]/);
+  if (cut === -1) {
+    return text;
+  }
+  const next = text[cut + 1];
+  const hasQuery = text[cut] === "?" && next !== undefined && next !== "#";
+  return `${text.slice(0, cut)}${hasQuery ? "?…" : ""}`;
+}
 
 /**
  * `source` in the form a log line or an error message shows it.
  *
  * A source is a URL (`https://host/owner/repo`, a git remote, an npm registry
- * or tarball URL) or a shorthand (`owner/repo@ref:path`, `github:owner/repo`,
- * `git@host:owner/repo`, an npm package name). A URL goes through
- * `redactUrlForLog`, which hides its user information, query string and
- * fragment; a shorthand cannot hold a credential and is shown as it is, since
- * its `@` introduces a ref or belongs to an scp-like remote.
+ * URL) or a shorthand (see `SHORTHAND_PATTERNS`). A shorthand is shown as it
+ * is. Everything else with an `@`, `?` or `#` is trimmed and goes through
+ * `redactUrlForLog`, which hides user information, query string and fragment,
+ * with two exceptions that keep an ordinary source readable:
+ *
+ * - a URL whose authority is plainly a host (see `PLAIN_HOST_PATTERN`) keeps
+ *   an `@` in its path (`https://github.com/o/r/tree/release@1.0`,
+ *   `https://npm.pkg.example.com/@scope/`), and loses only its query string
+ *   and fragment;
+ * - an SSH URL keeps a user name without a password (`ssh://git@host/o/r`),
+ *   which is how the remote is addressed (see `findCredentials`).
  */
 export function redactSourceForLog(source: string): string {
-  // A URL with nothing to hide is shown as it was written, rather than in the
-  // normalized form `redactUrlForLog` gives it (lower-cased host, default port
-  // dropped), so that a message names the source the way the configuration
-  // does.
-  if (!HIDDEN_PART_PATTERN.test(source) || isUrlWithBareUserName(source)) {
+  // Nothing to hide: shown as written, rather than in the normalized form
+  // `redactUrlForLog` gives a URL (lower-cased host, default port dropped).
+  if (!HIDDEN_PART_PATTERN.test(source) || isShorthand(source)) {
     return source;
   }
-  if (URL_AUTHORITY_PATTERN.test(source) || NO_SCHEME_USERINFO_PATTERN.test(source)) {
-    return redactUrlForLog(source);
-  }
-  return source;
-}
-
-/**
- * Whether `source` is a URL of a scheme other than `http(s)` whose only `@`
- * ends a user name without a password, and which has no query string or
- * fragment: `ssh://git@host/owner/repo.git`. That user name is how the remote
- * is addressed rather than a credential (see `findCredentials`), so the URL
- * has nothing to hide.
- */
-function isUrlWithBareUserName(source: string): boolean {
-  const match = URL_AUTHORITY_PATTERN.exec(source);
+  const text = source.trim();
+  const match = URL_AUTHORITY_PATTERN.exec(text);
   const scheme = match?.[1];
   const authority = match?.[2];
-  if (scheme === undefined || authority === undefined || /^https?:\/\/$/i.test(scheme)) {
-    return false;
+  if (scheme !== undefined && authority !== undefined) {
+    const at = authority.indexOf("@");
+    const host = at === -1 ? authority : authority.slice(at + 1);
+    const hasOnlyLoginName =
+      at !== -1 && isSshScheme(scheme) && !/[:@＠﹫]/.test(authority.slice(0, at));
+    if (
+      (at === -1 || hasOnlyLoginName) &&
+      !AT_SIGN_PATTERN.test(host) &&
+      PLAIN_HOST_PATTERN.test(host) &&
+      (host !== "" || /^file:/i.test(scheme))
+    ) {
+      const shown = cutAtQueryOrFragment(text);
+      return shown === text ? source : shown;
+    }
   }
-  const at = authority.indexOf("@");
-  if (at === -1 || authority.slice(0, at).includes(":")) {
-    return false;
-  }
-  return !HIDDEN_PART_PATTERN.test(source.slice(scheme.length + at + 1));
+  return redactUrlForLog(text);
 }
 
 /**
@@ -73,11 +124,10 @@ function isUrlWithBareUserName(source: string): boolean {
  *
  * Such a URL is shown the way the URL parser reads it, because that reading is
  * where the request goes; so an `@` in its path stays (the tarball of a scoped
- * package is `https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz`), where
- * `redactSourceForLog` would take it for the end of user information and hide
- * the host. Only the query string is hidden, which is where a registry or a
- * CDN puts a download token. A URL that does carry user information, or does
- * not parse, falls back to `redactSourceForLog`.
+ * package is `https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz`)
+ * whatever its host looks like. Only the query string is hidden, which is
+ * where a registry or a CDN puts a download token. A URL that does carry user
+ * information, or does not parse, falls back to `redactSourceForLog`.
  */
 export function redactRequestUrlForLog(url: string): string {
   if (URL.canParse(url)) {
@@ -90,39 +140,153 @@ export function redactRequestUrlForLog(url: string): string {
   return redactSourceForLog(url);
 }
 
+/** A secret shorter than this is not searched for on its own: it would match ordinary words. */
+const MIN_STANDALONE_SECRET_LENGTH = 4;
+
 /**
- * `text` with every verbatim occurrence of `source` replaced by its redacted
- * form. For text rulesync did not write itself and forwards to the user, such
- * as the message of an error a library or a child process raised, which can
- * quote the URL it was given (`git` echoes the remote in `fatal: unable to
- * access '...'`, and a failed `execFile` lists its whole command line).
+ * The strings of `source` that must not show up anywhere: its user
+ * information, the password in it, and the percent-decoded form of each
+ * (a tool can print either spelling). Empty for a shorthand, for an SSH login
+ * name, and for a URL without user information.
+ */
+function findSecrets(source: string): string[] {
+  if (isShorthand(source)) {
+    return [];
+  }
+  const text = source.trim();
+  const match = URL_AUTHORITY_PATTERN.exec(text);
+  const scheme = match?.[1] ?? /^\/\//.exec(text)?.[0] ?? "";
+  const afterScheme = text.slice(scheme.length);
+  const authority = /^[^/?#]*/.exec(afterScheme)?.[0] ?? "";
+  let userInfo: string;
+  if (AT_SIGN_PATTERN.test(authority)) {
+    userInfo = authority.slice(
+      0,
+      Math.max(...["@", "＠", "﹫"].map((s) => authority.lastIndexOf(s))),
+    );
+    if (isSshScheme(scheme) && !userInfo.includes(":")) {
+      return [];
+    }
+  } else if (match !== null && !PLAIN_HOST_PATTERN.test(authority) && afterScheme.includes("@")) {
+    // An unencoded `/`, `?` or `#` in the password ended the authority early.
+    userInfo = afterScheme.slice(0, afterScheme.lastIndexOf("@"));
+  } else {
+    return [];
+  }
+  const candidates = [userInfo];
+  const colon = userInfo.indexOf(":");
+  if (colon !== -1) {
+    candidates.push(userInfo.slice(colon + 1));
+  }
+  const secrets = new Set<string>();
+  for (const candidate of candidates) {
+    for (const spelling of [candidate, safeDecode(candidate)]) {
+      const standalone = !spelling.includes(":");
+      if (spelling !== "" && (!standalone || spelling.length >= MIN_STANDALONE_SECRET_LENGTH)) {
+        secrets.add(spelling);
+      }
+    }
+  }
+  return [...secrets].toSorted((a, b) => b.length - a.length);
+}
+
+function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * `text` without the credentials of `source`: every verbatim occurrence of
+ * the source is replaced by its redacted form, and then the user information
+ * itself (and the password alone, and their percent-decoded forms) by `***`
+ * wherever it still occurs. For text rulesync did not write itself and
+ * forwards to the user, such as the message of an error a library or a child
+ * process raised: `git` echoes the remote in `fatal: unable to access '...'`,
+ * possibly normalized, and a failed `execFile` lists its whole command line.
  */
 export function redactSourceInText(params: { text: string; source: string }): string {
   const { text, source } = params;
   const shown = redactSourceForLog(source);
-  return shown === source ? text : text.replaceAll(source, shown);
+  let result = shown === source ? text : text.replaceAll(source, shown);
+  for (const secret of findSecrets(source)) {
+    result = result.replaceAll(secret, "***");
+  }
+  return result;
+}
+
+/** The own properties of a failed child process that can quote its command line. */
+const CHILD_PROCESS_TEXT_PROPERTIES = ["cmd", "stdout", "stderr"] as const;
+
+/**
+ * `error` in a form that is safe to keep as the `cause` of the error rulesync
+ * throws: a copy whose message, stack and child-process output went through
+ * `redactSourceInText`, and whose own `cause` was treated the same way. The
+ * `cause` chain is not printed by rulesync itself, but it travels with the
+ * error to whatever inspects it (`util.inspect`, a debugger, a programmatic
+ * caller). Returns `error` itself when it holds nothing to hide.
+ */
+export function redactSourceInError(params: { error: unknown; source: string }): unknown {
+  const { error, source } = params;
+  if (findSecrets(source).length === 0 && redactSourceForLog(source) === source) {
+    return error;
+  }
+  const redact = (text: string): string => redactSourceInText({ text, source });
+  if (typeof error === "string") {
+    return redact(error);
+  }
+  if (!(error instanceof Error)) {
+    return error;
+  }
+  const copy = new Error(redact(error.message), {
+    cause:
+      error.cause === undefined ? undefined : redactSourceInError({ error: error.cause, source }),
+  });
+  copy.name = error.name;
+  if (error.stack !== undefined) {
+    copy.stack = redact(error.stack);
+  }
+  const extras: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(error)) {
+    const isText = (CHILD_PROCESS_TEXT_PROPERTIES as readonly string[]).includes(key);
+    if (isText && typeof value === "string") {
+      extras[key] = redact(value);
+    } else if (key === "code" || key === "signal" || key === "killed" || key === "statusCode") {
+      extras[key] = value;
+    }
+  }
+  return Object.assign(copy, extras);
 }
 
 /**
- * Where the user information of a source URL ends, when that user information
- * is a credential: any user information of an `http(s)` URL (a token is
- * commonly written as the user name alone, `https://<token>@host/...`), and a
- * `user:password` pair of any other scheme. The bare user name of an SSH URL
- * (`ssh://git@host/...`) is not a credential.
+ * The user information of a source URL, when it is a credential, with what
+ * surrounds it.
+ *
+ * Any user information counts (a token is commonly written as the user name
+ * alone, `https://<token>@host/...`, also behind `git+https://`, and `git://`
+ * has no use for a user at all), except the login name of an SSH URL
+ * (`ssh://git@host/...`, `git+ssh://git@host/...`), which counts only together
+ * with a password.
+ *
+ * A URL whose authority holds a backslash is left alone: the URL parser reads
+ * `https://evil.example\@github.com/o/r` as the host `evil.example`, so what
+ * precedes the `@` there is the host rather than user information, and taking
+ * it away would turn a refused source into an accepted one.
  */
 function findCredentials(source: string): { scheme: string; rest: string } | undefined {
   const match = URL_AUTHORITY_PATTERN.exec(source);
   const scheme = match?.[1];
   const authority = match?.[2];
-  if (scheme === undefined || authority === undefined) {
+  if (scheme === undefined || authority === undefined || authority.includes("\\")) {
     return undefined;
   }
   const at = authority.lastIndexOf("@");
   if (at === -1) {
     return undefined;
   }
-  const isHttp = /^https?:\/\/$/i.test(scheme);
-  if (!isHttp && !authority.slice(0, at).includes(":")) {
+  if (isSshScheme(scheme) && !authority.slice(0, at).includes(":")) {
     return undefined;
   }
   return { scheme, rest: source.slice(scheme.length + at + 1) };
@@ -136,7 +300,8 @@ export function sourceHasCredentials(source: string): boolean {
 /**
  * `source` without the credential in its user information, for the places a
  * source is stored rather than fetched from (a lockfile key or field). A
- * source without a credential is returned unchanged.
+ * source without a credential is returned unchanged. The query string and the
+ * fragment are kept: they are part of what the source names.
  */
 export function stripSourceCredentials(source: string): string {
   const found = findCredentials(source);
