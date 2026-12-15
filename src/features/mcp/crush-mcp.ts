@@ -35,6 +35,11 @@ import {
   ToolMcpParams,
   ToolMcpSettablePaths,
 } from "./tool-mcp.js";
+import {
+  readToolOnlyMcpKeys,
+  type ToolOnlyMcpKey,
+  writeToolOnlyMcpKeys,
+} from "./tool-only-mcp-keys.js";
 
 /**
  * Crush-only MCP fields with no canonical counterpart, authored under a
@@ -51,10 +56,7 @@ import {
  * `{ clientId }` object and which only `crushOauth` can set.
  * @see https://github.com/charmbracelet/crush/blob/main/internal/config/config.go
  */
-const CRUSH_ONLY_KEYS: readonly {
-  canonical: string;
-  crush: string;
-  accepts: (value: unknown) => boolean;
+const CRUSH_ONLY_KEYS: readonly (ToolOnlyMcpKey & {
   /**
    * Whether a shared `mcpServers` entry spelled the Crush way is honoured.
    * Off for `oauth`: `RulesyncMcp.getMcpServers()` cannot strip that name
@@ -62,22 +64,22 @@ const CRUSH_ONLY_KEYS: readonly {
    * `oauth: true` would reach them and is never read here either.
    */
   rawFallback: boolean;
-}[] = [
+})[] = [
   {
     canonical: "crushOauth",
-    crush: "oauth",
+    native: "oauth",
     accepts: (v) => typeof v === "boolean",
     rawFallback: false,
   },
   {
     canonical: "crushOauthClientId",
-    crush: "oauth_client_id",
+    native: "oauth_client_id",
     accepts: (v) => typeof v === "string",
     rawFallback: true,
   },
   {
     canonical: "crushOauthClientSecret",
-    crush: "oauth_client_secret",
+    native: "oauth_client_secret",
     accepts: (v) => typeof v === "string",
     rawFallback: true,
   },
@@ -85,19 +87,19 @@ const CRUSH_ONLY_KEYS: readonly {
     // Crush decodes the port into a Go `int`, so a fraction would make the
     // whole config file fail to load.
     canonical: "crushOauthCallbackPort",
-    crush: "oauth_callback_port",
+    native: "oauth_callback_port",
     accepts: (v) => Number.isInteger(v),
     rawFallback: true,
   },
   {
     canonical: "crushSessionless",
-    crush: "sessionless",
+    native: "sessionless",
     accepts: (v) => typeof v === "boolean",
     rawFallback: true,
   },
   {
     canonical: "crushChannelEnabled",
-    crush: "channel_enabled",
+    native: "channel_enabled",
     accepts: (v) => typeof v === "boolean",
     rawFallback: true,
   },
@@ -106,7 +108,7 @@ const CRUSH_ONLY_KEYS: readonly {
     // routes, `message_param`, `suppress_tools`), so a value that does not fit
     // it is dropped with a warning instead of breaking the whole config.
     canonical: "crushChannelReply",
-    crush: "channel_reply",
+    native: "channel_reply",
     accepts: (v) => CrushChannelReplySchema.safeParse(v).success,
     rawFallback: true,
   },
@@ -128,38 +130,21 @@ function readCrushOnlyKeys({
 }): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   if (!isRecord(rawServer)) return result;
-  for (const { canonical, crush, accepts, rawFallback } of CRUSH_ONLY_KEYS) {
-    const value = accepts(rawServer[canonical])
-      ? rawServer[canonical]
-      : rawFallback && accepts(rawServer[crush])
-        ? rawServer[crush]
-        : undefined;
-    if (value !== undefined) {
-      result[canonical] = value;
-    } else if (canonical === "crushChannelReply") {
-      const rejected = [canonical, crush].find((key) => rawServer[key] !== undefined);
-      if (rejected !== undefined) {
-        logger?.warn(
-          `Crush MCP server "${serverName}": ignoring "${rejected}" because it does not match Crush's channel_reply shape ({ user?, group?: { tool, target_param?, target_meta? }, message_param?, suppress_tools? }).`,
-        );
-      }
-    }
+  const { found, rejected } = readToolOnlyMcpKeys({
+    keys: CRUSH_ONLY_KEYS,
+    rawServer,
+    invalidCanonical: "fallBackToNative",
+  });
+  for (const { entry, value } of found) {
+    result[entry.canonical] = value;
+  }
+  for (const { entry, key } of rejected) {
+    if (entry.canonical !== "crushChannelReply") continue;
+    logger?.warn(
+      `Crush MCP server "${serverName}": ignoring "${key}" because it does not match Crush's channel_reply shape ({ user?, group?: { tool, target_param?, target_meta? }, message_param?, suppress_tools? }).`,
+    );
   }
   return result;
-}
-
-function copyCrushOnlyKeys({
-  from,
-  to,
-}: {
-  from: Record<string, unknown>;
-  to: Record<string, unknown>;
-}): void {
-  for (const { canonical, crush, accepts } of CRUSH_ONLY_KEYS) {
-    if (accepts(from[canonical])) {
-      to[crush] = from[canonical];
-    }
-  }
 }
 
 /**
@@ -293,7 +278,7 @@ function convertToCrushFormat(mcpServers: McpServers, logger?: Logger): Record<s
       // less time than authored.
       converted.timeout = Math.ceil(config.timeout);
     }
-    copyCrushOnlyKeys({ from: config, to: converted });
+    writeToolOnlyMcpKeys({ keys: CRUSH_ONLY_KEYS, from: config, to: converted });
 
     result[name] = converted;
   }
@@ -342,7 +327,7 @@ function convertFromCrushFormat(crushServers: Record<string, unknown>): McpServe
           // (`jsonschema:"-"`); it is per-machine state, not configuration.
           break;
         default: {
-          const crushOnly = CRUSH_ONLY_KEYS.find((entry) => entry.crush === key);
+          const crushOnly = CRUSH_ONLY_KEYS.find((entry) => entry.native === key);
           if (crushOnly === undefined) {
             converted[key] = value;
           } else if (crushOnly.accepts(value)) {

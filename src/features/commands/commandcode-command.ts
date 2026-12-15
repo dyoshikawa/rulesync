@@ -1,17 +1,10 @@
-import { join } from "node:path";
-
 import { COMMANDCODE_COMMANDS_DIR_PATH } from "../../constants/commandcode-paths.js";
-import { ValidationResult } from "../../types/ai-file.js";
-import { readFileContent } from "../../utils/file.js";
-import { parseFrontmatter } from "../../utils/frontmatter.js";
-import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
-  ToolCommand,
-  ToolCommandForDeletionParams,
-  ToolCommandFromFileParams,
-  ToolCommandFromRulesyncCommandParams,
-  ToolCommandSettablePaths,
-} from "./tool-command.js";
+  PlainMarkdownCommand,
+  type PlainMarkdownCommandImportNotice,
+} from "./plain-markdown-command.js";
+import { RulesyncCommand } from "./rulesync-command.js";
+import { ToolCommandSettablePaths } from "./tool-command.js";
 
 /**
  * Custom slash command for Command Code.
@@ -22,12 +15,20 @@ import {
  * body is the prompt that runs — YAML frontmatter is not stripped, only
  * skipped when the slash menu picks a summary line — so rulesync writes the
  * bare body. On import a hand-written file's frontmatter block is dropped
- * (Command Code would send it as prompt text; a rulesync command carries its
- * own frontmatter) and only the body is kept.
+ * with a warning (Command Code would send it as prompt text; a rulesync
+ * command carries its own frontmatter) and only the body is kept; a block
+ * that is not valid YAML stays in the body (see {@link PlainMarkdownCommand}).
  *
  * @see https://commandcode.ai/docs/reference/slash-commands#custom-slash-commands
  */
-export class CommandcodeCommand extends ToolCommand {
+export class CommandcodeCommand extends PlainMarkdownCommand {
+  static readonly importNotice: PlainMarkdownCommandImportNotice = {
+    label: "Command Code commands",
+    keptReason: "Command Code does not strip frontmatter and sends the whole file as the prompt.",
+    droppedReason:
+      "Command Code does not strip frontmatter and sends it as part of the prompt, so only the body is kept.",
+  };
+
   // Both scopes share the same relative path; the home-directory root is
   // applied by the generate pipeline in global mode.
   static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {
@@ -36,83 +37,10 @@ export class CommandcodeCommand extends ToolCommand {
     };
   }
 
-  toRulesyncCommand(): RulesyncCommand {
-    const rulesyncFrontmatter: RulesyncCommandFrontmatter = {
-      targets: ["*"],
-    };
-
-    return new RulesyncCommand({
-      outputRoot: process.cwd(),
-      frontmatter: rulesyncFrontmatter,
-      body: this.getFileContent(),
-      relativeDirPath: RulesyncCommand.getSettablePaths().relativeDirPath,
-      relativeFilePath: this.relativeFilePath,
-      validate: true,
-    });
-  }
-
-  static fromRulesyncCommand({
-    outputRoot = process.cwd(),
-    rulesyncCommand,
-    validate = true,
-  }: ToolCommandFromRulesyncCommandParams): CommandcodeCommand {
-    const paths = this.getSettablePaths();
-
-    return new CommandcodeCommand({
-      outputRoot: outputRoot,
-      fileContent: rulesyncCommand.getBody(),
-      relativeDirPath: paths.relativeDirPath,
-      relativeFilePath: rulesyncCommand.getRelativeFilePath(),
-      validate,
-    });
-  }
-
-  validate(): ValidationResult {
-    return { success: true, error: null };
-  }
-
-  getBody(): string {
-    return this.getFileContent();
-  }
-
   static isTargetedByRulesyncCommand(rulesyncCommand: RulesyncCommand): boolean {
     return this.isTargetedByRulesyncCommandDefault({
       rulesyncCommand,
       toolTarget: "commandcode",
-    });
-  }
-
-  static async fromFile({
-    outputRoot = process.cwd(),
-    relativeFilePath,
-    validate = true,
-  }: ToolCommandFromFileParams): Promise<CommandcodeCommand> {
-    const paths = this.getSettablePaths();
-    const filePath = join(outputRoot, paths.relativeDirPath, relativeFilePath);
-
-    const fileContent = await readFileContent(filePath);
-    const { body: content } = parseFrontmatter(fileContent, filePath);
-
-    return new CommandcodeCommand({
-      outputRoot: outputRoot,
-      relativeDirPath: paths.relativeDirPath,
-      relativeFilePath,
-      fileContent: content.trim(),
-      validate,
-    });
-  }
-
-  static forDeletion({
-    outputRoot = process.cwd(),
-    relativeDirPath,
-    relativeFilePath,
-  }: ToolCommandForDeletionParams): CommandcodeCommand {
-    return new CommandcodeCommand({
-      outputRoot,
-      relativeDirPath,
-      relativeFilePath,
-      fileContent: "",
-      validate: false,
     });
   }
 }

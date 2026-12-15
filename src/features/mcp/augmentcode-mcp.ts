@@ -145,6 +145,14 @@ function describeExecutableProblems(executable: string | undefined): string[] {
 }
 
 /**
+ * Whether Auggie 1.3.0+ starts `command` as the one executable it names, rather
+ * than reading it as a command line or rejecting it.
+ */
+export function isAugmentcodeSingleExecutable(command: string): boolean {
+  return describeExecutableProblems(command).length === 0;
+}
+
+/**
  * Convert canonical MCP servers into the shape Auggie reads, for both
  * `.augment/settings.json` and a plugin's `.mcp.json`.
  *
