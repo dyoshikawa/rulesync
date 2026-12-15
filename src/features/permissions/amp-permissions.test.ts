@@ -1,4 +1,4 @@
-// cspell:ignore coproc redirections Senv -- the bash coproc keyword, shell redirections and "env -Senv" probes
+// cspell:ignore coproc redirections Senv chdi getopt -- the bash coproc keyword, shell redirections, "env -Senv" and "env --chdi" probes, and getopt_long
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -622,6 +622,147 @@ describe("AmpPermissions", () => {
       await expect(handler(shellCall("echo {rm,-rf,/}"), noUi())).resolves.toEqual(allow);
     });
 
+    it("rejects a denied command behind an abbreviated long option of a wrapper (issue #4289)", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "npm publish*": "ask" } },
+      });
+
+      for (const command of [
+        "env --ch /tmp rm -rf /",
+        "env --chdi /tmp rm -rf /",
+        "env --u HOME rm -rf /",
+        "env --uns HOME --a name rm -rf /",
+        "sudo --us root rm -rf /",
+        "sudo --u root rm -rf /",
+        "sudo --g wheel --o root rm -rf /",
+        "sudo --pro pw rm -rf /",
+        "sudo --login-c staff rm -rf /",
+        // Several options start with these, and every one of them takes a value.
+        "sudo --ch /tmp rm -rf /",
+        "sudo --c 3 rm -rf /",
+        "time --f %e rm -rf /",
+        // An abbreviated `--split-string`, whose value is the command line.
+        "env --s 'rm -rf /'",
+        "env --split='rm -rf /'",
+        "env --split-s=rm\\_-rf\\_/",
+        // Behind other forms, quoted, and next to an option with a quoted value.
+        "true && /usr/bin/env --ch /tmp rm -rf /",
+        "sudo --us root -- env --ch /tmp rm -rf /",
+        "{env,--ch,/tmp,rm,-rf,/}",
+        "'env' --ch /tmp rm -rf /",
+        "env '--ch' /tmp rm -rf /",
+        "env --'ch' /tmp rm -rf /",
+        "sudo --us 'a b' rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      const confirmed = ctxWith(() => Promise.resolve(true));
+      await expect(handler(shellCall("sudo --us ci npm publish"), confirmed)).resolves.toEqual(
+        allow,
+      );
+      expect(confirmed.ui.confirm).toHaveBeenCalledOnce();
+
+      // Not over-matched: an option spelled in full, an abbreviation of options
+      // that take no value, and one that could be either (which getopt_long
+      // rejects) leave the word after them as the command, as before.
+      for (const command of [
+        "sudo --us root git status",
+        "sudo --login echo rm -rf /",
+        "sudo --pre echo rm -rf /",
+        "sudo --p x echo rm -rf /",
+        "sudo --l x echo rm -rf /",
+        "sudo --r x echo rm -rf /",
+        "env --i echo rm -rf /",
+        "env --ignore echo rm -rf /",
+        "env --default-signal=INT echo rm -rf /",
+        "time --v echo rm -rf /",
+        "nohup --x echo rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+    });
+
+    it("rejects a denied command behind a wrapper option value or assignment with blanks (issue #4289)", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      });
+
+      for (const command of [
+        "sudo -p 'pw for %u: ' rm -rf /",
+        'sudo -p "a b" rm -rf /',
+        "sudo -p a\\ b rm -rf /",
+        "sudo -p'a b' rm -rf /",
+        "sudo -p $'a b' rm -rf /",
+        "sudo -p 'a\tb' rm -rf /",
+        "sudo -p '' rm -rf /",
+        "sudo -p ''\"\" rm -rf /",
+        "sudo --prompt 'a b' rm -rf /",
+        "sudo --prompt='a b' rm -rf /",
+        "sudo -u 'a b' -- rm -rf /",
+        "env -u 'A B' rm -rf /",
+        "env -C 'a b' rm -rf /",
+        "time -f '%e s' rm -rf /",
+        "env 'A=a b' rm -rf /",
+        'env "A=a b" rm -rf /',
+        "env -i 'A=a b' B='c d' rm -rf /",
+        "2> 'err log' rm -rf /",
+        // With the wrapper, the option or the command quoted as well.
+        "sudo '-u' 'a b' rm -rf /",
+        "s''udo -u 'a b' rm -rf /",
+        "sudo -p 'a b' r''m -rf /",
+        "sudo -p 'a b' \\rm -rf /",
+        "sudo -p 'a b' /bin/rm -rf /",
+        "sudo -p 'a b' r\\\nm -rf /",
+        'sudo -p "it\'s a" rm -rf /',
+        "sudo -p 'say \"hi there\"' rm -rf /",
+        'sudo -p "a \\" b" rm -rf /',
+        "sudo -p 'a b' env -u 'c d' rm -rf /",
+        "true && sudo -p 'a b' rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+
+      // Not over-matched: a quoted value does not turn the words after the
+      // command, or the value itself, into the command.
+      for (const command of [
+        "sudo -p 'rm now? ' git status",
+        "sudo -p 'a b' echo rm -rf /",
+        "env 'A=a b' echo rm -rf /",
+        "git commit -m 'rm -rf /'",
+        "echo 'a b' rm -rf /",
+        "'my prog' rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+    });
+
+    it("keeps every form it tested before reading abbreviations and quoted words", async () => {
+      const commandCandidates = await loadCommandCandidates();
+
+      // The earlier reading (the word after an unknown option is the command;
+      // a quoted value ends at its first blank) stays next to the new one, so
+      // a rule written against it matches as before.
+      expect(commandCandidates("env --ch rm ls")).toEqual(expect.arrayContaining(["rm ls", "ls"]));
+      expect(commandCandidates("sudo --us root rm -rf /")).toEqual(
+        expect.arrayContaining(["root rm -rf /", "rm -rf /", "--us root rm -rf /"]),
+      );
+      expect(commandCandidates("sudo -p 'a b' rm -rf /")).toEqual(
+        expect.arrayContaining(["b' rm -rf /", "b rm -rf /", "rm -rf /", "-p 'a b' rm -rf /"]),
+      );
+      // Nothing is added for a command with no long option, quote or backslash.
+      expect(commandCandidates("sudo -u root rm -rf /")).toEqual([
+        "sudo -u root rm -rf /",
+        "-u root rm -rf /",
+        "rm -rf /",
+      ]);
+    });
+
     it("asks for a wrapper reached through a leading brace expansion", async () => {
       const handler = await loadHandler({ permission: { bash: { "sudo *": "ask" } } });
       const declined = ctxWith(() => Promise.resolve(false));
@@ -731,6 +872,12 @@ describe("AmpPermissions", () => {
         "a;".repeat(4999),
         "{" + "a,".repeat(4999),
         "{echo" + ",x".repeat(4990) + "}",
+        "env --ch x ".repeat(909),
+        "sudo -p 'a b' --us x ".repeat(476),
+        // Quotes that never close, which scanning again from every quote would make slow.
+        '" \'\\" '.repeat(1666),
+        "' ".repeat(4999),
+        "\\ ".repeat(4999),
       ]) {
         expect(command.trim().length).toBeLessThanOrEqual(10_000);
         commandCandidates(command);

@@ -580,6 +580,62 @@ describe("FactorydroidHooks", () => {
       );
     });
 
+    it("should not warn about a translated server named `mcp`, and still warn about what is left (issue #4289)", async () => {
+      const generate = async (matchers: string[]) => {
+        const logger = createMockLogger();
+        const factorydroidHooks = await FactorydroidHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks: new RulesyncHooks({
+            outputRoot: testDir,
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: "hooks.json",
+            fileContent: JSON.stringify({
+              version: 1,
+              hooks: {
+                preToolUse: matchers.map((matcher, index) => ({
+                  matcher,
+                  command: `guard-${index}.sh`,
+                })),
+              },
+            }),
+            validate: false,
+          }),
+          validate: false,
+          logger,
+        });
+        const parsed = JSON.parse(factorydroidHooks.getFileContent());
+        return {
+          logger,
+          written: parsed.PreToolUse.map((entry: { matcher: string }) => entry.matcher),
+        };
+      };
+
+      // Every `mcp__<server>__` here is a literal, so each one is translated.
+      const translated = await generate([
+        "mcp__mcp__tool.*",
+        "^mcp__mcp__.*$",
+        "Read|mcp__mcp__a.*|mcp__github__.*",
+        "mcp__a__mcp__b.*",
+        "mcp__mcp__mcp__x.*",
+      ]);
+      expect(translated.written).toEqual([
+        "mcp___tool.*",
+        "^mcp___.*$",
+        "Read|mcp___a.*|github___.*",
+        "a___mcp__b.*",
+        "mcp___mcp__x.*",
+      ]);
+      expect(translated.logger.warn).not.toHaveBeenCalled();
+
+      // A `mcp__` with no literal server still warns, next to a translated one too.
+      for (const matcher of ["mcp__mcp__a.*|mcp__.*", "mcp__.*|mcp__mcp__a.*", "mcp___tool.*"]) {
+        const { logger } = await generate([matcher]);
+        expect(logger.warn, matcher).toHaveBeenCalledWith(
+          expect.stringContaining("has a `mcp__` part whose server name is not a literal"),
+        );
+      }
+    });
+
     it("should emit commandRegex on the matcher group, next to matcher", async () => {
       await ensureDir(join(testDir, ".factory"));
       await writeFileContent(join(testDir, ".factory", "settings.json"), JSON.stringify({}));
@@ -1259,7 +1315,17 @@ describe("FactorydroidHooks", () => {
         validate: false,
       });
 
-      const json = factorydroidHooks.toRulesyncHooks().getJson();
+      const logger = createMockLogger();
+      const json = factorydroidHooks.toRulesyncHooks({ logger }).getJson();
+      // Only the regex is warned about: on Droid it selects a server literally
+      // named `mcp__srv`, which the regenerated `srv____x.*` does not. The
+      // exact-name list is written back as is, and `mcp___tool` maps back.
+      expect(logger.warn).toHaveBeenCalledOnce();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /"preToolUse" matcher "mcp__srv___x\.\*" selects the tools of a server whose own name starts with `mcp__`.*writes "srv____x\.\*", which no longer selects that server/s,
+        ),
+      );
       expect(json.hooks.preToolUse?.map((hook) => [hook.matcher, hook.command])).toEqual([
         ["mcp__srv___x.*", "regex.sh"],
         // A Droid server literally named `mcp` still maps back.
@@ -1269,6 +1335,57 @@ describe("FactorydroidHooks", () => {
         // exact-name lookahead: a bare `(?!mcp__)` would keep `mcp___tool`.
         ["mcp__mcp__tool|Read", "droid-list.sh"],
       ]);
+    });
+
+    it("should warn on import only about a regex that names a server starting with `mcp__` (issue #4289)", () => {
+      const importMatchers = (matchers: string[], eventName = "PreToolUse") => {
+        const logger = createMockLogger();
+        const json = new FactorydroidHooks({
+          outputRoot: testDir,
+          relativeDirPath: ".factory",
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({
+            [eventName]: matchers.map((matcher, index) => ({
+              matcher,
+              hooks: [{ type: "command", command: `guard-${index}.sh` }],
+            })),
+          }),
+          validate: false,
+        })
+          .toRulesyncHooks({ logger })
+          .getJson();
+        return { logger, json };
+      };
+
+      const warned = importMatchers(["^mcp__srv___.*$", "Read|mcp__my-srv___tool.*"]);
+      expect(warned.json.hooks.preToolUse?.map((hook) => hook.matcher)).toEqual([
+        "^mcp__srv___.*$",
+        "Read|mcp__my-srv___tool.*",
+      ]);
+      expect(warned.logger.warn).toHaveBeenCalledTimes(2);
+      expect(warned.logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('writes "^srv____.*$", which no longer selects that server'),
+      );
+      expect(warned.logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('writes "Read|my-srv____tool.*", which no longer'),
+      );
+
+      // What generate writes for canonical matchers, Droid's own `<server>___`
+      // names (a server named `mcp` too), exact-name lists and canonical
+      // regexes with two underscores are all read without a warning.
+      const quiet = importMatchers([
+        "srv____x.*",
+        "mcp___tool.*",
+        "mcp___srv___x.*",
+        "github___.*",
+        "mcp__srv___x|Read",
+        "mcp__github__.*",
+        "x_mcp__srv___y.*",
+      ]);
+      expect(quiet.logger.warn).not.toHaveBeenCalled();
+
+      // Matchers of other events do not select a tool by name.
+      expect(importMatchers(["mcp__srv___x.*"], "SessionStart").logger.warn).not.toHaveBeenCalled();
     });
 
     it("should handle empty hooks object", () => {
@@ -1604,6 +1721,7 @@ describe("FactorydroidHooks", () => {
 
     it("should bring canonical MCP matchers near Droid's `___` separator back unchanged (issue #4264)", async () => {
       const matchers = ["mcp__srv___x|Read", "mcp__srv___x.*", "mcp__mcp__tool.*", "mcp__mcp___x"];
+      const logger = createMockLogger();
       const { generated, imported: json } = await generateAndImport({
         hooks: {
           preToolUse: matchers.map((matcher, index) => ({
@@ -1611,11 +1729,11 @@ describe("FactorydroidHooks", () => {
             command: `guard-${index}.sh`,
           })),
         },
-        // Generate currently warns, falsely, that `mcp__mcp__tool.*` cannot be
-        // translated: `LEFTOVER_CANONICAL_MCP_PATTERN` checks the translated
-        // `mcp___tool.*`. That is deliberately not asserted here.
-        logger: createMockLogger(),
+        logger,
       });
+      // `mcp__mcp__tool.*` is translated to `mcp___tool.*` (server `mcp`), so
+      // nothing is left untranslated to warn about.
+      expect(logger.warn).not.toHaveBeenCalled();
 
       // Exact-name lists are written as is; regexes get Droid's `<server>___`.
       expect(generated.PreToolUse?.map((entry) => entry.matcher)).toEqual([

@@ -1,4 +1,4 @@
-// cspell:ignore coproc redirections -- the bash coproc keyword and shell redirections
+// cspell:ignore coproc redirections getopt uutils askpass -- the bash coproc keyword, shell redirections, getopt_long, uutils coreutils and sudo --askpass
 import { join } from "node:path";
 
 import {
@@ -201,14 +201,22 @@ export function toAmpPluginRule({
  *   wrapper names and `VAR=value` words removed as plain words
  *   (`sudo -u root rm` also gives `-u root rm`). Each command is also tested
  *   with its quotes and backslashes removed (`'rm'`, `"rm"`, `\rm`), its lines
- *   joined at a backslash-newline, its runs of blanks read as one space, and
- *   with every leading word that only runs the command after it removed:
+ *   joined at a backslash-newline, its runs of blanks read as one space, as
+ *   the words the shell splits it into (a quoted or escaped blank stays inside
+ *   its word, so `sudo -p 'a b' rm` and `env 'A=a b' rm` are read past the
+ *   value), and with every leading word that only runs the command after it
+ *   removed:
  *   shell keywords, `{`, `!`, `function NAME`, `coproc`, `VAR=value`
  *   assignments (also `VAR='a b'`), redirections (`2>/dev/null`, `>x`), and
  *   the wrappers `time`, `exec`, `command`, `builtin`, `nohup`, `sudo` and
  *   `env` (also by path, as `/usr/bin/env`) together with their options
  *   (`sudo -u root`, `env -i`; `env -S` reads its value as the command line,
- *   with `\_` and `\t` splitting words). The command's own name is also tested
+ *   with `\_` and `\t` splitting words). A long option of `sudo`, `env` or
+ *   `time` may be abbreviated the way `getopt_long` reads it (`env --ch dir`,
+ *   `sudo --us root`, `env --split='rm -rf /'`): it takes a value when every
+ *   long option it could stand for does. That reading is added to the one
+ *   without abbreviations (the word after the option is the command), never
+ *   swapped for it. The command's own name is also tested
  *   without its directory (`/bin/rm` as `rm`) and without a redirection glued
  *   to it (`rm>x`), and a leading brace expansion is read as its words
  *   (`{rm,-rf,/}` as `rm -rf /`). So
@@ -216,9 +224,13 @@ export function toAmpPluginRule({
  *   `sudo -u root 'rm' -rf /` still hit a `rm *` rule. Every extra form only
  *   adds candidates for `reject`/`ask` rules, which come before every
  *   `allow`; an `allow` rule is tested against the whole line only.
- * - Known gaps: an abbreviated long option (`env --ch dir`, `sudo --us root`)
- *   is not understood, so when it takes a value, that value is read as the
- *   command and the command behind it is not found; brace expansion is read
+ * - Known gaps: an abbreviated long option is read only from the option lists
+ *   below (GNU and uutils `env`, `sudo`, GNU `time`), and one that could also
+ *   be an option without a value (`sudo --pr`, which `getopt_long` rejects as
+ *   ambiguous) is read as one without a value; a separator inside quotes
+ *   still splits the line, so a command behind a quoted separator is not found
+ *   when another command comes before it (`true; sudo -p 'a;b' rm`); brace
+ *   expansion is read
  *   only as a whole leading word without nested braces (not `r{m,}` or
  *   `{rm,{-rf,/}}`); and the docs list the shell forms a textual match cannot
  *   see through at all.
@@ -306,6 +318,36 @@ const WRAPPER_COMMAND_OPTIONS: Record<string, string[]> = {
   env: ["-S", "--split-string"],
 };
 
+// The wrappers' other long options, which take no value in the next word.
+// They are listed only to read an abbreviated long option: "--us" stands for
+// "--user" because no other long option of sudo starts with it, while "--pr"
+// could be "--prompt" or "--preserve-env" and "--login" is an option itself.
+const WRAPPER_FLAG_OPTIONS: Record<string, string[]> = {
+  time: ["--append", "--help", "--portability", "--quiet", "--verbose", "--version"],
+  sudo: [
+    "--askpass", "--background", "--bell", "--edit", "--help", "--list", "--login",
+    "--no-update", "--non-interactive", "--preserve-env", "--preserve-groups",
+    "--remove-timestamp", "--reset-timestamp", "--set-home", "--shell", "--stdin",
+    "--validate", "--version",
+  ],
+  env: [
+    "--block-signal", "--debug", "--default-signal", "--help", "--ignore-environment",
+    "--ignore-signal", "--list-signal-handling", "--null", "--version",
+  ],
+};
+
+// A long option somewhere in a command, the only place an abbreviation can be.
+const LONG_OPTION = /--[A-Za-z]/;
+
+// What stands for a blank inside one shell word ("a b" in quotes) in the form
+// wordForm gives, and for a word that is empty (""): not a blank, so the word
+// still reads as one word.
+const WORD_BLANK = "\x00";
+
+// A quoted part of a shell word, with its content.
+const SINGLE_QUOTED = /'([^']*)'/y;
+const DOUBLE_QUOTED = /"((?:[^"\\]|\\[\s\S])*)"/y;
+
 // A wrapper's name, also with a directory before it ("/usr/bin/env").
 const WRAPPER = /(?:[^\s<>]*\/)?(time|exec|command|builtin|nohup|sudo|env)\s+/y;
 
@@ -378,19 +420,45 @@ function skipBlanks(text: string, index: number): number {
 // has its value next, "-u0" has it attached.
 type OptionKind = { kind: "flag" | "value" } | { kind: "command"; start: number };
 
-function readOption(
-  option: string,
-  valueOptions: string[],
-  commandOptions: string[],
-): OptionKind {
+// The long options of one wrapper by what follows them. flag is null when
+// abbreviated names are not read, and a name is then only what it spells.
+type WrapperOptions = { value: string[]; command: string[]; flag: string[] | null };
+
+// What a long option name takes. A name that is not an option itself is read
+// as an abbreviation when flag is given, as getopt_long does: it stands for
+// the long options that start with it, and takes a value (or is the command
+// line) only when every one of them does. Any other name, and so one that
+// could also be an option without a value, takes none.
+function longOptionKind(name: string, options: WrapperOptions): "flag" | "value" | "command" {
+  if (options.command.includes(name)) return "command";
+  if (options.value.includes(name)) return "value";
+  if (options.flag === null || name.length < 3 || options.flag.includes(name)) return "flag";
+  let kind: "flag" | "value" | "command" | null = null;
+  const kinds: Array<[string[], "flag" | "value" | "command"]> = [
+    [options.command, "command"],
+    [options.value, "value"],
+    [options.flag, "flag"],
+  ];
+  for (const [known, knownKind] of kinds) {
+    if (!known.some((option) => option.startsWith(name))) continue;
+    if (kind !== null) return "flag";
+    kind = knownKind;
+  }
+  return kind ?? "flag";
+}
+
+function readOption(option: string, options: WrapperOptions): OptionKind {
   if (option.startsWith("--")) {
     const equals = option.indexOf("=");
     const name = equals === -1 ? option : option.slice(0, equals);
-    if (commandOptions.includes(name)) {
+    const kind = longOptionKind(name, options);
+    if (kind === "command") {
       return { kind: "command", start: equals === -1 ? option.length : equals + 1 };
     }
-    return { kind: equals === -1 && valueOptions.includes(name) ? "value" : "flag" };
+    return { kind: equals === -1 && kind === "value" ? "value" : "flag" };
   }
+  const valueOptions = options.value;
+  const commandOptions = options.command;
   for (let index = 1; index < option.length; index += 1) {
     const letter = "-" + option[index];
     if (commandOptions.includes(letter)) return { kind: "command", start: index + 1 };
@@ -404,14 +472,20 @@ function readOption(
 // Where the command a wrapper runs starts in text, reading from index (just
 // past the wrapper's name): past its leading options, their values and a
 // "--". command is set when an option's value is the command line itself
-// ("env -S 'rm -rf /'"), which then starts at that value.
+// ("env -S 'rm -rf /'"), which then starts at that value. abbreviations is
+// whether an abbreviated long option ("--us" for "--user") is read as the
+// option it stands for.
 function skipWrapperOptions(
   text: string,
   index: number,
   wrapper: string,
+  abbreviations: boolean,
 ): { index: number; command: boolean } {
-  const valueOptions = WRAPPER_VALUE_OPTIONS[wrapper] ?? [];
-  const commandOptions = WRAPPER_COMMAND_OPTIONS[wrapper] ?? [];
+  const options: WrapperOptions = {
+    value: WRAPPER_VALUE_OPTIONS[wrapper] ?? [],
+    command: WRAPPER_COMMAND_OPTIONS[wrapper] ?? [],
+    flag: abbreviations ? (WRAPPER_FLAG_OPTIONS[wrapper] ?? []) : null,
+  };
   let current = index;
   for (;;) {
     const word = matchAt(WORD, text, current);
@@ -421,7 +495,7 @@ function skipWrapperOptions(
     }
     const next = current + word[0].length;
     if (option === "--") return { index: next, command: false };
-    const read = readOption(option, valueOptions, commandOptions);
+    const read = readOption(option, options);
     if (read.kind === "command") {
       return { index: read.start < option.length ? current + read.start : next, command: true };
     }
@@ -441,8 +515,9 @@ function skipWrapperOptions(
 // removed. When the command starts with a brace expansion ("{rm,-rf,/}"), its
 // expanded words are read the same way, once (braces is false then). The text
 // is read from left to right, and the "env -S" value and the expansion are
-// each copied at most once, so the cost stays linear.
-function commandForms(form: string, braces = true): string[] {
+// each copied at most once, so the cost stays linear. abbreviations is passed
+// on to skipWrapperOptions.
+function commandForms(form: string, braces: boolean, abbreviations: boolean): string[] {
   const escapes = form.includes("\\");
   let text = form;
   let index = 0;
@@ -456,7 +531,12 @@ function commandForms(form: string, braces = true): string[] {
     }
     const wrapper = matchAt(WRAPPER, text, index);
     if (wrapper === null) break;
-    const skipped = skipWrapperOptions(text, index + wrapper[0].length, wrapper[1] ?? "");
+    const skipped = skipWrapperOptions(
+      text,
+      index + wrapper[0].length,
+      wrapper[1] ?? "",
+      abbreviations,
+    );
     index = skipped.index;
     if (skipped.command && escapes && !split) {
       text = unquote(text.slice(index).replace(/\\[_t]/g, " "));
@@ -479,7 +559,9 @@ function commandForms(form: string, braces = true): string[] {
   if (brace !== null) {
     const expanded = (brace[1] ?? "").split(",").join(" ") + text.slice(index + brace[0].length);
     forms.push(expanded);
-    for (const expandedForm of commandForms(expanded, false)) forms.push(expandedForm);
+    for (const expandedForm of commandForms(expanded, false, abbreviations)) {
+      forms.push(expandedForm);
+    }
   }
   return forms;
 }
@@ -509,12 +591,73 @@ function unquote(text: string): string {
   return text.replace(/\$(?=['"])/g, "").replace(/['"\\]/g, "");
 }
 
+// The words as the shell splits them, joined by one space each: quoting is
+// removed as unquote does, but a blank that is part of a word (quoted, or
+// after a backslash) becomes WORD_BLANK, and so does a word that is empty
+// (""). A wrapper option's value and an assignment then stay one word, so
+// "sudo -p 'a b' rm" reads as sudo, -p, one value and rm. A quote that is
+// never closed is dropped, and so is every later quote of its kind (none of
+// them can close either), which keeps the reading linear.
+function wordForm(text: string): string {
+  const words: string[] = [];
+  let word = "";
+  let quoted = false;
+  let singleCloses = true;
+  let doubleCloses = true;
+  let index = 0;
+  const endWord = () => {
+    if (word !== "" || quoted) words.push(word === "" ? WORD_BLANK : word);
+    word = "";
+    quoted = false;
+  };
+  while (index < text.length) {
+    const char = text[index] ?? "";
+    const next = text[index + 1] ?? "";
+    if (char === "'" || char === '"') {
+      const single = char === "'";
+      const closes = single ? singleCloses : doubleCloses;
+      const part = closes ? matchAt(single ? SINGLE_QUOTED : DOUBLE_QUOTED, text, index) : null;
+      if (part === null) {
+        if (single) singleCloses = false;
+        else doubleCloses = false;
+        index += 1;
+        continue;
+      }
+      const content = part[1] ?? "";
+      const read = single ? content : content.replace(/\\\r?\n/g, "").replace(/\\/g, "");
+      word += read.replace(/\s/g, WORD_BLANK);
+      quoted = true;
+      index += part[0].length;
+    } else if (char === "\\") {
+      // A backslash-newline joins two lines; any other escaped character is
+      // part of the word.
+      if (next === "\r" && text[index + 2] === "\n") index += 3;
+      else {
+        if (next !== "\n") word += /\s/.test(next) ? WORD_BLANK : next;
+        index += 2;
+      }
+    } else if (/\s/.test(char)) {
+      endWord();
+      index += 1;
+    } else {
+      // The $ of $'...' / $"..." is dropped with the quotes.
+      if (char !== "$" || (next !== "'" && next !== '"')) word += char;
+      index += 1;
+    }
+  }
+  endWord();
+  return words.join(" ");
+}
+
 // The values reject/ask rules test a shell command line against: the forms
 // the earlier plugin tested (the whole line, every segment, and every segment
 // with PLAIN_PREFIX removed), and for the line and every segment, also with
-// its lines joined at a backslash-newline and with its quotes removed, the
-// forms commandForms gives, each also with its runs of blanks read as one
-// space. A line longer than MAX_VALUE_LENGTH is tested only as a whole.
+// its lines joined at a backslash-newline, with its quotes removed and as the
+// words wordForm gives, the forms commandForms gives, each also with its runs
+// of blanks read as one space. A form with a long option is read twice: with
+// only the options spelled in full, as before, and with abbreviated ones
+// too, so reading an abbreviation never takes a form away. A line longer
+// than MAX_VALUE_LENGTH is tested only as a whole.
 function commandCandidates(command: string): string[] {
   const line = command.trim();
   if (line === "" || line.length > MAX_VALUE_LENGTH) return [line];
@@ -526,9 +669,15 @@ function commandCandidates(command: string): string[] {
     bases.add(joined.trim());
     for (const segment of segmentsOf(joined)) bases.add(segment);
   }
-  for (const base of [...bases]) bases.add(unquote(base).trim());
+  for (const base of [...bases]) {
+    bases.add(unquote(base).trim());
+    if (/['"\\]/.test(base)) bases.add(wordForm(base));
+  }
   for (const base of bases) {
-    for (const form of commandForms(base)) forms.add(form);
+    for (const form of commandForms(base, true, false)) forms.add(form);
+    if (LONG_OPTION.test(base)) {
+      for (const form of commandForms(base, true, true)) forms.add(form);
+    }
   }
   for (const form of [...forms]) forms.add(form.replace(/\s+/g, " ").trim());
   forms.delete("");

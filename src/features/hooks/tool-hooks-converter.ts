@@ -359,7 +359,8 @@ export type ToolHooksConverterConfig = {
    * generate, after the `wildcardMatcherMeansAll` normalization and only on
    * events that keep their matcher, and may warn about names it cannot
    * translate; `toCanonical` runs on import and gets the canonical event the
-   * matcher belongs to. Hooks whose matchers translate to the same tool matcher
+   * matcher belongs to, and may warn about a matcher it cannot read the way
+   * the tool does. Hooks whose matchers translate to the same tool matcher
    * share one group.
    */
   matcherTranslation?: {
@@ -368,7 +369,10 @@ export type ToolHooksConverterConfig = {
       eventName: string;
       warn: (message: string) => void;
     }) => string;
-    toCanonical: (matcher: string, context: { eventName: string }) => string;
+    toCanonical: (
+      matcher: string,
+      context: { eventName: string; warn?: (message: string) => void },
+    ) => string;
   };
   /**
    * The unit of the tool's per-hook `timeout` field. The canonical `timeout` is
@@ -2094,7 +2098,7 @@ function toolHookToCanonical({
   });
   const matcher =
     typeof rawEntry.matcher === "string" && converterConfig.matcherTranslation
-      ? converterConfig.matcherTranslation.toCanonical(rawEntry.matcher, { eventName })
+      ? converterConfig.matcherTranslation.toCanonical(rawEntry.matcher, { eventName, warn })
       : rawEntry.matcher;
   return {
     type: hookType,
