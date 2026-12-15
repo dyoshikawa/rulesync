@@ -2,7 +2,7 @@
 
 import { existsSync } from "node:fs";
 import { chmod, mkdir, symlink } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -2249,9 +2249,108 @@ Start with findings.`,
       expect(paths).not.toContain(join("clones", "app", "AGENTS.md"));
       expect(paths).not.toContain(join("clones", "worktree", "AGENTS.md"));
       expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
-        "Skipping rules in 2 directories on import, each of which holds its own .git: clones/app, clones/worktree.",
+        "Not scanning 2 directories for rules on import, because each holds its own .git: clones/app, clones/worktree.",
       ]);
     });
+
+    it("should name at most ten skipped repositories in the one line", async () => {
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      for (let index = 0; index < 13; index++) {
+        const name = `repo-${String(index).padStart(2, "0")}`;
+        await writeFileContent(join(testDir, "clones", name, ".git", "HEAD"), "ref: x\n");
+      }
+
+      logger.info.mockClear();
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+      await processor.loadToolFiles();
+
+      expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
+        "Not scanning 13 directories for rules on import, because each holds its own .git: " +
+          "clones/repo-00, clones/repo-01, clones/repo-02, clones/repo-03, clones/repo-04, " +
+          "clones/repo-05, clones/repo-06, clones/repo-07, clones/repo-08, clones/repo-09 and 3 more.",
+      ]);
+    });
+
+    describe.each(["antigravity-cli", "qoder", "trae"] as const)(
+      "repositories in hidden directories (%s)",
+      (toolTarget) => {
+        // These targets keep their rules in a hidden directory, so their scan
+        // walks hidden directories, and ignores a rules directory below any
+        // hidden directory but its own.
+        const rulesDirPath = {
+          "antigravity-cli": join(".agents", "rules"),
+          qoder: join(".qoder", "rules"),
+          trae: join(".trae", "rules"),
+        }[toolTarget];
+        const gitInfoLines = (): string[] =>
+          logger.info.mock.calls
+            .map(([message]) => message)
+            .filter((message) => message.includes("its own .git"));
+
+        it("should say nothing about checkouts a build tool keeps in a hidden directory", async () => {
+          await writeFileContent(join(testDir, ".git", "HEAD"), "ref: refs/heads/main\n");
+          await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+          for (let index = 0; index < 30; index++) {
+            await writeFileContent(
+              join(testDir, ".build", "checkouts", `swift-dependency-${index}`, ".git", "HEAD"),
+              "ref: x\n",
+            );
+          }
+          await writeFileContent(
+            join(testDir, ".claude", "worktrees", "feature-a", ".git"),
+            "gitdir: x\n",
+          );
+          await writeFileContent(
+            join(testDir, ".terraform", "modules", "vpc", ".git", "HEAD"),
+            "ref: x\n",
+          );
+          // Not importable either: its rules directory is below `.build`.
+          await writeFileContent(
+            join(testDir, ".build", "checkouts", "swift-dependency-0", rulesDirPath, "a.md"),
+            "# Dependency rule",
+          );
+
+          logger.info.mockClear();
+          const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+          const paths = (await processor.loadToolFiles()).map((file) =>
+            toPosixPath(join(file.getRelativeDirPath(), file.getRelativeFilePath())),
+          );
+
+          expect(paths.filter((path) => path.includes("swift-dependency"))).toEqual([]);
+          expect(gitInfoLines()).toEqual([]);
+        });
+
+        it("should still name a repository whose rules directory the scan would have read", async () => {
+          // The tool's own rules directory below an ordinary directory is the
+          // one hidden place a match can lie in.
+          await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+          await writeFileContent(join(testDir, "clones", "app", ".git", "HEAD"), "ref: x\n");
+          await writeFileContent(
+            join(testDir, "clones", "app", rulesDirPath, "a.md"),
+            "# Other repo",
+          );
+          const ownedRoot = join("packages", "api", dirname(rulesDirPath));
+          await writeFileContent(join(testDir, ownedRoot, ".git", "HEAD"), "ref: x\n");
+          await writeFileContent(
+            join(testDir, "packages", "api", rulesDirPath, "b.md"),
+            "# Rule in a rules directory that is a repository",
+          );
+
+          logger.info.mockClear();
+          const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+          const paths = (await processor.loadToolFiles()).map((file) =>
+            toPosixPath(join(file.getRelativeDirPath(), file.getRelativeFilePath())),
+          );
+
+          expect(paths.filter((path) => path.endsWith("a.md") || path.endsWith("b.md"))).toEqual(
+            [],
+          );
+          expect(gitInfoLines()).toEqual([
+            `Not scanning 2 directories for rules on import, because each holds its own .git: clones/app, ${toPosixPath(ownedRoot)}.`,
+          ]);
+        });
+      },
+    );
 
     it("should name a single skipped repository on its own", async () => {
       await writeFileContent(join(testDir, "AGENTS.md"), "# Root");

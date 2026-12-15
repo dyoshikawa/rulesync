@@ -1,4 +1,4 @@
-import { chmod, link, realpath, stat, symlink } from "node:fs/promises";
+import { chmod, link, lstat, realpath, stat, symlink } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -2595,11 +2595,46 @@ describe("file utilities", () => {
         expect(await tryRemoveDirectory(join(testDir, "nonexistent"))).toBeUndefined();
       });
 
-      it("should report nothing for the dangerous paths it refuses", async () => {
+      it("should hand back an error for the dangerous paths it refuses", async () => {
+        // The path is still there, so "nothing left to remove" would be wrong.
         for (const path of [".", "/", "~", "src", "node_modules", ""]) {
-          expect(await tryRemoveDirectory(path)).toBeUndefined();
+          const error = await tryRemoveDirectory(path);
+          expect(error).toBeInstanceOf(Error);
+          expect(error?.message).toBe(`Refusing to remove the directory ${JSON.stringify(path)}`);
         }
       });
+
+      it.skipIf(process.platform === "win32")(
+        "should remove a dangling link rather than read it as already gone",
+        async () => {
+          const linkPath = join(testDir, "dangling");
+          await symlink(join(testDir, "missing-target"), linkPath);
+
+          expect(await tryRemoveDirectory(linkPath)).toBeUndefined();
+          await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should hand back the error for a directory below one it may not search",
+        async () => {
+          // A following `stat` fails here too, which an existence check would
+          // have read as "already gone".
+          const parent = join(testDir, "sealed");
+          const dirPath = join(parent, "child");
+          await writeFileContent(join(dirPath, "file.txt"), "content");
+          await chmod(parent, 0o000);
+          try {
+            const error = await tryRemoveDirectory(dirPath);
+
+            expect(error).toBeInstanceOf(Error);
+            expect(error).toMatchObject({ code: "EACCES" });
+          } finally {
+            await chmod(parent, 0o755);
+          }
+          expect(await directoryExists(dirPath)).toBe(true);
+        },
+      );
 
       it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         "should hand back the error for a mode-000 directory it cannot empty",

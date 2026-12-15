@@ -2037,32 +2037,39 @@ async function deduplicateRelativePathsByFileIdentity({
 
 /**
  * Best-effort removal of a directory and everything below it: a failure is
- * swallowed. Use {@link tryRemoveDirectory} where the caller goes on to say
- * that the directory is gone.
+ * swallowed, and so is the refusal of a path this never deletes. Use
+ * {@link tryRemoveDirectory} where the caller goes on to say that the
+ * directory is gone.
  */
 export async function removeDirectory(dirPath: string): Promise<void> {
   await tryRemoveDirectory(dirPath);
 }
 
 /**
- * {@link removeDirectory}, handing back the error that kept the directory in
- * place instead of swallowing it; `undefined` when nothing is left to remove.
- * `rm` with `recursive` and `force` cannot empty a directory it may not read
- * or write (`EACCES` on a mode-000 directory, say), and a caller that reports
- * what it deleted has to know. A directory that is already gone is not a
- * failure: `force` ignores `ENOENT`.
+ * {@link removeDirectory}, handing back the reason the directory may still be
+ * there instead of swallowing it; `undefined` only when nothing is left at
+ * `dirPath`. `rm` with `recursive` and `force` cannot empty a directory it may
+ * not read or write (`EACCES` on a mode-000 directory, say), and a caller that
+ * reports what it deleted has to know.
+ *
+ * Nothing is asked of the path first: `rm` itself treats a path that is
+ * already gone as done (`force` ignores `ENOENT`), removes a link rather than
+ * what it points at, and reports a path it cannot reach. An existence check
+ * that follows links would read a dangling link, or an entry below a directory
+ * it may not search, as absent and call that success.
+ *
+ * A path this never deletes is refused with an error as well, since it is
+ * still there.
  */
 export async function tryRemoveDirectory(dirPath: string): Promise<Error | undefined> {
   // Safety check: prevent deletion of dangerous paths
   const dangerousPaths = [".", "/", "~", "src", "node_modules"];
   if (dangerousPaths.includes(dirPath) || dirPath === "") {
-    return undefined;
+    return new Error(`Refusing to remove the directory ${JSON.stringify(dirPath)}`);
   }
 
   try {
-    if (await fileExists(dirPath)) {
-      await rm(dirPath, { recursive: true, force: true });
-    }
+    await rm(dirPath, { recursive: true, force: true });
     return undefined;
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error));

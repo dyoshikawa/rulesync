@@ -2625,40 +2625,11 @@ Missing description`,
       expect(importsAnywayWarnings(logger)).toEqual([]);
     });
 
-    it("warns once for every target that imports the skill and never for one that drops it", async () => {
-      // Guards the path from each tool's loader to the processor: a loader that
-      // stopped handing `onEmptyDescription` down would import without a word.
-      const warnedTargets: string[] = [];
-      for (const [target, factory] of toolSkillFactories) {
-        if (!factory.meta.supportsProject) {
-          continue;
-        }
-        const rootDir = join(testDir, "per-target", target);
-        const logger = createMockLogger();
-        const processor = new SkillsProcessor({ logger, outputRoot: rootDir, toolTarget: target });
-        let importedCount = 0;
-        try {
-          const { relativeDirPath } = await (processor as any).getToolSettablePaths();
-          await writeEmptyDescriptionSkill({ rootDir, base: relativeDirPath, dirName: "empty" });
-          importedCount = (
-            await processor.convertToolDirsToRulesyncDirs(await processor.loadToolDirs())
-          ).length;
-        } catch {
-          // A target that refuses the skill, or cannot be imported from at all,
-          // imports nothing; it must not claim otherwise.
-        }
-
-        expect({ target, warnings: importsAnywayWarnings(logger).length }).toEqual({
-          target,
-          warnings: importedCount,
-        });
-        if (importedCount > 0) {
-          warnedTargets.push(target);
-        }
-      }
-
-      expect(warnedTargets).toEqual(
-        expect.arrayContaining([
+    it.each([
+      {
+        scope: "project",
+        global: false,
+        expectedTargets: [
           "agentsskills",
           "claudecode",
           "codexcli",
@@ -2667,9 +2638,56 @@ Missing description`,
           "junie",
           "opencode",
           "warp",
-        ]),
-      );
-    });
+        ],
+      },
+      {
+        scope: "global",
+        global: true,
+        // `fx` and `zero` have no project scope, so only this run reaches them.
+        expectedTargets: ["claudecode", "codexcli", "cursor", "fx", "zero"],
+      },
+    ])(
+      "warns once for every $scope-scope target that imports the skill and never for one that drops it",
+      async ({ scope, global, expectedTargets }) => {
+        // Guards the path from each tool's loader to the processor: a loader that
+        // stopped handing `onEmptyDescription` down would import without a word.
+        const warnedTargets: string[] = [];
+        for (const [target, factory] of toolSkillFactories) {
+          if (!(global ? factory.meta.supportsGlobal : factory.meta.supportsProject)) {
+            continue;
+          }
+          const rootDir = join(testDir, "per-target", scope, target);
+          const logger = createMockLogger();
+          const processor = new SkillsProcessor({
+            logger,
+            outputRoot: rootDir,
+            toolTarget: target,
+            global,
+          });
+          let importedCount = 0;
+          try {
+            const { relativeDirPath } = await (processor as any).getToolSettablePaths();
+            await writeEmptyDescriptionSkill({ rootDir, base: relativeDirPath, dirName: "empty" });
+            importedCount = (
+              await processor.convertToolDirsToRulesyncDirs(await processor.loadToolDirs())
+            ).length;
+          } catch {
+            // A target that refuses the skill, or cannot be imported from at all,
+            // imports nothing; it must not claim otherwise.
+          }
+
+          expect({ target, warnings: importsAnywayWarnings(logger).length }).toEqual({
+            target,
+            warnings: importedCount,
+          });
+          if (importedCount > 0) {
+            warnedTargets.push(target);
+          }
+        }
+
+        expect(warnedTargets).toEqual(expect.arrayContaining(expectedTargets));
+      },
+    );
   });
 
   describe("loadReasonixSkills", () => {

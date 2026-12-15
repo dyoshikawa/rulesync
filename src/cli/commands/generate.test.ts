@@ -670,6 +670,54 @@ describe("generateCommand", () => {
   });
 
   describe("output counting and final messages", () => {
+    describe("when a change the run decided on could not be applied", () => {
+      // A sweep that reports a difference and has nothing to show for it, as
+      // the skills sweep does for an orphan directory it could not delete: no
+      // file written, nothing deleted, nothing refused.
+      const PENDING_MESSAGE =
+        "Some changes could not be applied, so the outputs are not up to date (see the warnings above)";
+      beforeEach(() => {
+        mockConfig.getFeatures.mockReturnValue(["rules"]);
+        mockConfig.getDelete.mockReturnValue(true);
+        vi.mocked(RulesProcessor).mockImplementation(function () {
+          return {
+            ...mockProcessorBase(),
+            loadToolFiles: vi.fn().mockResolvedValue([]),
+            removeOrphanAiFiles: vi.fn().mockResolvedValue(1),
+            getRemovedPaths: vi.fn().mockReturnValue([]),
+            loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
+            convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([
+              {
+                tool: "converted",
+                getFilePath: () => "/path/to/converted",
+                getClaimedDirPaths: () => [],
+              },
+            ]),
+            writeAiFiles: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+          } as any;
+        });
+      });
+
+      it("says so instead of 'up to date'", async () => {
+        await generateCommand(mockLogger, {});
+
+        expect(mockLogger.warn).toHaveBeenCalledWith(PENDING_MESSAGE);
+        expect(mockLogger.info).not.toHaveBeenCalledWith(
+          expect.stringContaining("All files are up to date"),
+        );
+      });
+
+      it("keeps the summary out of the JSON warnings", async () => {
+        mockLogger = { ...mockLogger, jsonMode: true };
+
+        await generateCommand(mockLogger, {});
+
+        expect(mockLogger.warn).not.toHaveBeenCalledWith(PENDING_MESSAGE);
+        expect(mockLogger.info).toHaveBeenCalledWith(PENDING_MESSAGE);
+        expect(mockLogger.captureData).toHaveBeenCalledWith("hasDiff", true);
+      });
+    });
+
     it("should show info when no files are written", async () => {
       mockConfig.getFeatures.mockReturnValue(["rules"]);
 

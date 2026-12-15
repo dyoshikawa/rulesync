@@ -623,6 +623,19 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
   }
 
   /**
+   * True once a sweep of this processor could not delete a directory it
+   * decided on. That directory is not among {@link getRemovedPaths} and not in
+   * any count a sweep returns, so those alone would read as "nothing to do":
+   * the caller that reports the run asks here before saying the outputs are up
+   * to date.
+   */
+  hasFailedRemoval(): boolean {
+    return this.failedRemoval;
+  }
+
+  private failedRemoval = false;
+
+  /**
    * Delete the paths the sweeps decided on, or report what a real run would
    * have deleted. Shared by both halves so the dry-run wording, the quoting of
    * a name that came off disk, and the count they return stay one behavior
@@ -650,6 +663,7 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
           this.logger.warn(
             `Could not delete directory ${loggedPath}: ${stripControlCharacters(formatError(error))}`,
           );
+          this.failedRemoval = true;
           continue;
         }
         this.logger.info(`Deleted ${kind}: ${loggedPath}`);

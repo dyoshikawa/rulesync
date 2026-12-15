@@ -229,7 +229,9 @@ describe("DirFeatureProcessor", () => {
         [],
       );
 
-      // Only the directory that is really gone is counted, logged and recorded.
+      // Only the directory that is really gone is counted, logged and recorded,
+      // and the processor says that one is still owed.
+      expect(processor.hasFailedRemoval()).toBe(true);
       expect(count).toBe(1);
       expect(logger.info).toHaveBeenCalledWith('Deleted directory: "/path/to/orphan"');
       expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("locked"));
@@ -252,6 +254,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(1);
+      expect(processor.hasFailedRemoval()).toBe(false);
       expect(logger.info).toHaveBeenCalledWith('Deleted directory: "/path/to/gone"');
       expect(logger.warn).not.toHaveBeenCalled();
     });

@@ -405,6 +405,47 @@ function holdsGitEntrySync(directory: string): boolean {
   }
 }
 
+/** How many skipped nested repositories one import log line names. */
+const MAX_LISTED_SKIPPED_REPOSITORIES = 10;
+
+/**
+ * Whether the nested scan could have matched a file below `relativeDirPath`,
+ * going by the hidden directories on the way to it. The walk enters hidden
+ * directories for the targets whose rules live in one (`<dir>/.trae/rules`),
+ * and every such target ignores a rules directory below any other hidden
+ * directory, so a repository under `.build/checkouts` or `.terraform/modules`
+ * holds nothing the scan would import. Saying that it was skipped would
+ * report, for every checkout a build tool keeps, a decision that was never
+ * there to make.
+ *
+ * The one hidden stretch a match can lie in is the tool's own rules directory
+ * (`ownedDirPath`) below an ordinary directory, with nothing hidden under it.
+ */
+function nestedMatchPossibleBelow({
+  relativeDirPath,
+  ownedDirPath,
+}: {
+  relativeDirPath: string;
+  ownedDirPath: string | undefined;
+}): boolean {
+  const segments = toPosixPath(relativeDirPath).split("/");
+  const hiddenIndex = segments.findIndex((segment) => segment.startsWith("."));
+  if (hiddenIndex === -1) {
+    return true;
+  }
+  // No rules directory to be inside of, or the project root's own, which is
+  // read as the tool's `nonRoot` directory rather than by this scan.
+  if (ownedDirPath === undefined || hiddenIndex === 0) {
+    return false;
+  }
+  const ownedSegments = toPosixPath(ownedDirPath).split("/");
+  return segments
+    .slice(hiddenIndex)
+    .every((segment, index) =>
+      index < ownedSegments.length ? segment === ownedSegments[index] : !segment.startsWith("."),
+    );
+}
+
 export class RulesProcessor extends FeatureProcessor {
   private readonly toolTarget: RulesProcessorToolTarget;
   private readonly simulateCommands: boolean;
@@ -2510,7 +2551,16 @@ below, in addition to the built-in functions.`;
         if (dirPath === rootDir || !holdsGitEntrySync(dirPath)) {
           return false;
         }
-        skippedRepositories.add(dirPath);
+        // Cut out of the walk either way; named in the log only where the
+        // scan could have found something.
+        if (
+          nestedMatchPossibleBelow({
+            relativeDirPath: relative(rootDir, dirPath),
+            ownedDirPath: patterns.ownedDirPath,
+          })
+        ) {
+          skippedRepositories.add(dirPath);
+        }
         return true;
       },
     });
@@ -2535,10 +2585,15 @@ below, in addition to the built-in functions.`;
         skippedRepositories.add(repository);
       }
     }
-    // One line however many there are: a directory is named here whether or not
-    // it holds a rule file, since it is never read to find out, and a tree of
-    // submodules would otherwise print a line each. Sorted, because the walk
-    // meets directories in the order the filesystem lists them.
+    // One line however many there are, and at most
+    // `MAX_LISTED_SKIPPED_REPOSITORIES` names in it: a tree of submodules would
+    // otherwise print a line each, or one line of any length. Sorted, because
+    // the walk meets directories in the order the filesystem lists them.
+    //
+    // A directory cut out of the walk is named whether or not it holds a rule
+    // file, since it is never read to find out, so the line for several says
+    // what was done (they were not scanned) rather than that rules were found
+    // and skipped.
     const skippedRepositoryPaths = [...skippedRepositories]
       .map((repository) => stripControlCharacters(toPosixPath(relative(rootDir, repository))))
       .toSorted();
@@ -2547,8 +2602,10 @@ below, in addition to the built-in functions.`;
         `Skipping rules in ${skippedRepositoryPaths[0]} on import: the directory holds its own .git.`,
       );
     } else if (skippedRepositoryPaths.length > 1) {
+      const listedPaths = skippedRepositoryPaths.slice(0, MAX_LISTED_SKIPPED_REPOSITORIES);
+      const remainingCount = skippedRepositoryPaths.length - listedPaths.length;
       this.logger.info(
-        `Skipping rules in ${skippedRepositoryPaths.length} directories on import, each of which holds its own .git: ${skippedRepositoryPaths.join(", ")}.`,
+        `Not scanning ${skippedRepositoryPaths.length} directories for rules on import, because each holds its own .git: ${listedPaths.join(", ")}${remainingCount > 0 ? ` and ${remainingCount} more` : ""}.`,
       );
     }
 
