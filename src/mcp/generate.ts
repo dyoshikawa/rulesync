@@ -412,7 +412,8 @@ function buildGenerateMessage(params: {
 
   // The run reports a difference and neither wrote, deleted nor refused
   // anything: a change it decided on could not be applied. Not a no-op, and
-  // not up to date.
+  // not up to date. Defensive: no known path reaches it, since failed
+  // removals are handled above.
   if (hasDiff) {
     return (
       `Wrote no files ${scope}, but some changes could not be applied, so the outputs ` +

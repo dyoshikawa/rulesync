@@ -361,6 +361,7 @@ function logGenerateSummary({
   // The run reports a difference and has nothing to show for it: a change it
   // decided on could not be applied, which its own warning has already named.
   // "Up to date" would be wrong, and a `--check` right after would say so.
+  // Defensive: no known path reaches it, since failed removals are handled above.
   if (!isPreview && result.hasDiff && plan.operations.length === 0) {
     const pendingMessage =
       "Some changes could not be applied, so the outputs are not up to date (see the warnings above)";

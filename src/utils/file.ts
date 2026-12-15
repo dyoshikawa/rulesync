@@ -2108,14 +2108,17 @@ export async function removeFile(filepath: string): Promise<void> {
  * removes a link rather than what it points at, where an existence check that
  * follows links would read a dangling link as absent and call that success.
  * A path one of whose parents is a file (`ENOTDIR`) cannot hold a file either,
- * so it counts as already gone too, and removal stays idempotent.
+ * so it counts as already gone too, and removal stays idempotent; not when the
+ * path ends in a separator, where `ENOTDIR` means a file is there.
  */
 export async function tryRemoveFile(filePath: string): Promise<Error | undefined> {
   try {
     await rm(filePath, { force: true });
     return undefined;
   } catch (error) {
-    if (isNotDirectoryError(error)) {
+    // A trailing separator names the path as a directory, and `rm` answers
+    // ENOTDIR for an existing file spelled that way: that file is still there.
+    if (isNotDirectoryError(error) && !filePath.endsWith("/") && !filePath.endsWith(sep)) {
       return undefined;
     }
     return toRemovalError(error);

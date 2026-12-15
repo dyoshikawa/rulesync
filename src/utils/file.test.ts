@@ -2581,6 +2581,21 @@ describe("file utilities", () => {
         expect(await readFileContent(parentFile)).toBe("content");
       });
 
+      it("should hand back the error for an existing file named with a trailing separator", async () => {
+        // `rm` answers ENOTDIR here too, but the file is still there.
+        const filePath = join(testDir, "kept.md");
+        await writeFileContent(filePath, "content");
+
+        for (const spelled of [
+          `${filePath}/`,
+          ...(process.platform === "win32" ? [`${filePath}\\`] : []),
+        ]) {
+          expect(await tryRemoveFile(spelled), spelled).toBeInstanceOf(Error);
+          await expect(removeFileOrThrow(spelled)).rejects.toBeInstanceOf(Error);
+        }
+        expect(await readFileContent(filePath)).toBe("content");
+      });
+
       it("should hand back an error for a directory and leave it", async () => {
         const dirPath = join(testDir, "a-directory");
         await writeFileContent(join(dirPath, "file.txt"), "content");
