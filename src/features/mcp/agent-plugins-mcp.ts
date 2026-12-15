@@ -94,8 +94,17 @@ function describeRejectedRemoteUrl(url: string): string | undefined {
 const RAW_HTTP_AUTHORITY_PATTERN = /^\s*https?:\/\/([^/\\?#]*)/i;
 
 /**
+ * The characters read as the end of user information: `@`, and the fullwidth
+ * (U+FF20) and small (U+FE6B) commercial at an input method or a pasted
+ * document can leave in a URL. The same three as `AT_SIGNS` in
+ * `src/utils/url-for-log.ts`, which redacts the URL the warning shows; a
+ * percent-encoded `%40` is not one of them.
+ */
+const AT_SIGNS = ["@", "\uFF20", "\uFE6B"] as const;
+
+/**
  * Whether an accepted `url` looks like `user:password@host` whose password
- * holds an unencoded `/`, `?` or `#`. The URL parser ends the authority at that
+ * holds an unencoded `/` or `?`. The URL parser ends the authority at that
  * character, so it reads the user name as the host and the digits before the
  * character as the port (`https://user:12?x@host/mcp` is host `user`, port
  * `12`, query `x@host/mcp`): the URL parses, carries no user information and
@@ -109,11 +118,12 @@ const RAW_HTTP_AUTHORITY_PATTERN = /^\s*https?:\/\/([^/\\?#]*)/i;
  * - `name` has no dot and is not `localhost` or an IP literal, since a host
  *   reached over HTTPS is almost always a dotted name while a user name
  *   rarely is, which leaves `https://api.example.com:8443/users/@me` alone;
- * - a host can be read right after the last `@`.
+ * - a host can be read right after the last `@` (see `AT_SIGNS`).
  *
  * A dotless host with a port and an `@` later (`https://intranet:8443/@me`)
  * cannot be told from the mistyped form, so it warns too; the URL is written
- * either way.
+ * either way, and writing the `@` as `%40` keeps it quiet. A `#` in the
+ * password never gets here: a URL with a fragment is refused before.
  */
 function looksLikeMistypedUserInfo(url: string): boolean {
   const authority = RAW_HTTP_AUTHORITY_PATTERN.exec(url)?.[1];
@@ -122,7 +132,7 @@ function looksLikeMistypedUserInfo(url: string): boolean {
   if (separator <= 0) return false;
   const name = authority.slice(0, separator);
   if (name.includes(".") || name.includes("[") || name.toLowerCase() === "localhost") return false;
-  const at = url.lastIndexOf("@");
+  const at = Math.max(...AT_SIGNS.map((sign) => url.lastIndexOf(sign)));
   if (at === -1) return false;
   const candidateHost = /^[^/\\?#]*/.exec(url.slice(at + 1))?.[0] ?? "";
   if (candidateHost === "" || !URL.canParse(`https://${candidateHost}/`)) return false;
@@ -416,11 +426,12 @@ function toRemoteServer({
       // Warning only: the URL is valid and is written as authored.
       logger?.warn(
         `${dialect.target} MCP server ${quoteForLog(name)}: the url ${quoteUrlForLog(url)} has an "@" after ` +
-          `a "/", "?" or "#", so what stands before that character is read as the host and port, ` +
+          `a "/" or "?", so what stands before that character is read as the host and port, ` +
           `not as a user name and password, and the server would be reached at the wrong host. ` +
           `If user information was meant, percent-encode those characters in it ` +
-          `("/" as %2F, "?" as %3F, "#" as %23); note that ${dialect.tool} rejects a url that ` +
-          `contains user information, so a credential belongs in \`headers\`.`,
+          `("/" as %2F, "?" as %3F); note that ${dialect.tool} rejects a url that ` +
+          `contains user information, so a credential belongs in \`headers\`. ` +
+          `If the host is the one meant, write the "@" as %40 to silence this warning.`,
       );
     }
     if (headers !== undefined) {

@@ -103,6 +103,9 @@ export class QoderMcp extends ToolMcp {
   /** The user-level config directory; Qoder CN reads `~/.qoder-cn/`. */
   protected static readonly globalConfigDir: string = QODER_DIR;
 
+  /** The tool named in warnings; Qoder CN names itself. */
+  protected static readonly toolDisplayName: string = "Qoder";
+
   static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolMcpSettablePaths {
     // Project: `<project>/.mcp.json`; global: `~/.qoder/settings.json`, or
     // `~/.qoder-cn/settings.json` for Qoder CN (the processor supplies the
@@ -148,7 +151,7 @@ export class QoderMcp extends ToolMcp {
     // canonical array form is split, exactly as the other `.mcp.json` writers do.
     const mcpServers = splitArrayCommandsInMcpServers({
       mcpServers: rulesyncMcp.getMcpServers(),
-      toolName: "Qoder",
+      toolName: this.toolDisplayName,
       relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
       logger,
     });

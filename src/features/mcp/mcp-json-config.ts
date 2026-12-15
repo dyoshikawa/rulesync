@@ -84,19 +84,32 @@ export function convertFromPassThroughMcpServers(mcpServers: unknown): McpServer
   return result;
 }
 
+const COMMAND_ADVICE = "Write `command` as a string, or as a non-empty list of strings.";
+
 /**
  * Why an array `command` cannot be split into a string `command` and `args`,
- * or `undefined` when it can.
+ * with what to change in the source, or `undefined` when it can.
  */
-function describeCommandSplitBlocker(server: Record<string, unknown>): string | undefined {
+function describeCommandSplitBlocker(
+  server: Record<string, unknown>,
+): { reason: string; advice: string } | undefined {
   const parts: unknown[] = Array.isArray(server.command) ? server.command : [];
-  if (parts.length === 0) return "its `command` list is empty";
+  if (parts.length === 0) return { reason: "its `command` list is empty", advice: COMMAND_ADVICE };
   if (!parts.every((part) => typeof part === "string")) {
-    return "its `command` list holds a value that is not a string";
+    return {
+      reason: "its `command` list holds a value that is not a string",
+      advice: COMMAND_ADVICE,
+    };
   }
-  if (parts[0] === "") return "its `command` list starts with an empty string";
+  if (parts[0] === "") {
+    return { reason: "its `command` list starts with an empty string", advice: COMMAND_ADVICE };
+  }
   if (server.args !== undefined && !Array.isArray(server.args)) {
-    return "its `args` is not a list, so the arguments in its `command` list cannot be joined to it";
+    return {
+      reason:
+        "its `args` is not a list, so the arguments in its `command` list cannot be joined to it",
+      advice: "Write `args` as a list of strings, or remove it.",
+    };
   }
   return undefined;
 }
@@ -113,8 +126,9 @@ function describeCommandSplitBlocker(server: Record<string, unknown>): string | 
  * gives it, or follows `command` when the server has none. A server whose
  * `command` is a string or absent is returned as it is.
  *
- * An array that cannot be split (it is empty, holds a non-string, or starts
- * with an empty string) is written as authored, with a warning when a
+ * An array that cannot be split (it is empty, holds a non-string, starts with
+ * an empty string, or stands beside an `args` that is not a list to join the
+ * arguments to) is written as authored, with a warning when a
  * `logger` is given: the file is shared between tools, which each read an
  * entry on their own terms, and an entry left out would say nothing about why.
  *
@@ -135,12 +149,12 @@ export function splitArrayCommandsInMcpServers({
   return Object.fromEntries(
     Object.entries(mcpServers).map(([serverName, server]) => {
       if (!isRecord(server) || !Array.isArray(server.command)) return [serverName, server];
-      const reason = describeCommandSplitBlocker(server);
-      if (reason !== undefined) {
+      const blocker = describeCommandSplitBlocker(server);
+      if (blocker !== undefined) {
         logger?.warn(
           `${toolName} MCP: server ${quoteValueForWarning(serverName)} in ${relativePath} is written as authored, ` +
-            `but ${reason}, and ${toolName} reads \`command\` as a single non-empty string. ` +
-            "Write `command` as a string, or as a non-empty list of strings.",
+            `but ${blocker.reason}, and ${toolName} reads \`command\` as a single non-empty string. ` +
+            blocker.advice,
         );
         return [serverName, server];
       }
@@ -148,6 +162,8 @@ export function splitArrayCommandsInMcpServers({
       const args = [...inlineArgs, ...(server.args ?? [])];
       const split: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(server)) {
+        // An own `__proto__` key would replace the prototype of `split`.
+        if (PROTOTYPE_POLLUTION_KEYS.has(key)) continue;
         if (key === "command") {
           split.command = command;
           if (server.args === undefined && args.length > 0) split.args = args;

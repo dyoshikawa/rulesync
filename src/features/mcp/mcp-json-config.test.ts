@@ -175,12 +175,22 @@ describe("splitArrayCommandsInMcpServers", () => {
   });
 
   it.each([
-    ["an empty array", { command: [] }, "is empty"],
-    ["a non-string member", { command: ["node", 1] }, "not a string"],
-    ["a non-string first member", { command: [null, "x"] }, "not a string"],
-    ["an empty first member", { command: ["", "x"] }, "starts with an empty string"],
-    ["args that is not a list", { command: ["node", "x"], args: "y" }, "`args` is not a list"],
-  ])("warns about, and writes as authored, %s", (_label, server, reason) => {
+    ["an empty array", { command: [] }, "is empty", "Write `command` as"],
+    ["a non-string member", { command: ["node", 1] }, "not a string", "Write `command` as"],
+    ["a non-string first member", { command: [null, "x"] }, "not a string", "Write `command` as"],
+    [
+      "an empty first member",
+      { command: ["", "x"] },
+      "starts with an empty string",
+      "Write `command` as",
+    ],
+    [
+      "args that is not a list",
+      { command: ["node", "x"], args: "y" },
+      "`args` is not a list",
+      "Write `args` as a list of strings, or remove it.",
+    ],
+  ])("warns about, and writes as authored, %s", (_label, server, reason, advice) => {
     const { logger, warn } = makeLogger();
 
     const result = split({ ok: { command: ["node", "x"] }, broken: server }, logger);
@@ -190,6 +200,21 @@ describe("splitArrayCommandsInMcpServers", () => {
     const message = String(warn.mock.calls[0]?.[0]);
     expect(message).toContain('Tool MCP: server "broken" in .mcp.json');
     expect(message).toContain(reason);
+    expect(message).toContain(advice);
+    // One piece of advice only: the one that fits the reason.
+    expect(message.match(/Write `/g)).toHaveLength(1);
+  });
+
+  it("drops an own __proto__ key of a server instead of making it the prototype", () => {
+    const servers = JSON.parse(
+      '{"s":{"command":["node","x"],"__proto__":{"polluted":true},"constructor":1,"env":{"A":"1"}}}',
+    );
+
+    const result = split(servers);
+
+    expect(Object.getPrototypeOf(result.s)).toBe(Object.prototype);
+    expect(Object.keys(result.s ?? {})).toEqual(["command", "args", "env"]);
+    expect("polluted" in (result.s ?? {})).toBe(false);
   });
 
   it("quotes the server name in the warning", () => {
@@ -310,6 +335,26 @@ describe("the Claude-format .mcp.json writers", () => {
       expect(messages, target).toHaveLength(1);
       expect(messages[0], target).toContain('"empty"');
     }
+  });
+
+  it("qoder and qodercn warn under their own names", async () => {
+    const warnings = new Map<string, string>();
+    for (const [target, writer] of [
+      ["qoder", QoderMcp],
+      ["qodercn", QodercnMcp],
+    ] as const) {
+      const warn = vi.fn();
+      await writer.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: makeRulesyncMcp(),
+        logger: { warn } as unknown as Logger,
+      });
+      warnings.set(target, String(warn.mock.calls[0]?.[0]));
+    }
+
+    expect(warnings.get("qoder")).toMatch(/^Qoder MCP: server "empty"/);
+    expect(warnings.get("qodercn")).toMatch(/^Qoder CN MCP: server "empty"/);
+    expect(warnings.get("qodercn")).toContain("and Qoder CN reads `command`");
   });
 
   it("read the split server back as a string command with its args", async () => {
