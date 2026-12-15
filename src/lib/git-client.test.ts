@@ -810,4 +810,115 @@ describe("git-client", () => {
       );
     });
   });
+
+  describe("credentials in the URL", () => {
+    const SECRET = "s3cr3t-t0ken";
+    const URL_WITH_SECRET = `https://ci-user:${SECRET}@example.com/team/repo.git`;
+    const REDACTED_URL = "https://***@example.com/team/repo.git";
+
+    /** The error `execFile` rejects with: its message lists the whole command line. */
+    function gitFailure(args: string[]): Error {
+      return Object.assign(
+        new Error(
+          `Command failed: git ${args.join(" ")}\nfatal: unable to access '${URL_WITH_SECRET}/'`,
+        ),
+        { stderr: `fatal: unable to access '${URL_WITH_SECRET}/'` },
+      );
+    }
+
+    /** `git --version` succeeds and every other git command fails. */
+    function failEveryGitCommand(): void {
+      mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
+        if (args.includes("--version")) {
+          return { stdout: "git version 2.40.0", stderr: "" };
+        }
+        throw gitFailure(args);
+      });
+    }
+
+    async function messageOf(promise: Promise<unknown>): Promise<string> {
+      const error = await promise.then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+      expect(error).toBeInstanceOf(GitClientError);
+      return error instanceof Error ? error.message : "";
+    }
+
+    it("keeps them out of the unsupported-URL error", () => {
+      const url = `ftp://ci-user:${SECRET}@example.com/team/repo.git`;
+
+      expect(() => validateGitUrl(url)).toThrow(
+        'Unsupported or unsafe git URL: "ftp://***@example.com/team/repo.git"',
+      );
+      expect(() => validateGitUrl(url)).not.toThrow(SECRET);
+    });
+
+    it("keeps them out of the unencrypted-protocol warning", () => {
+      validateGitUrl(`http://ci-user:${SECRET}@example.com/team/repo.git`, { logger });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        'URL "http://***@example.com/team/repo.git" uses an unencrypted protocol. Consider using https:// or ssh:// instead.',
+      );
+    });
+
+    it("keeps them out of the errors of resolveDefaultRef", async () => {
+      failEveryGitCommand();
+      const failed = await messageOf(resolveDefaultRef(URL_WITH_SECRET));
+      expect(failed).toBe(`Failed to resolve default ref for ${REDACTED_URL}`);
+
+      mockExecFileAsync.mockResolvedValue({ stdout: "", stderr: "" });
+      const unparsed = await messageOf(resolveDefaultRef(URL_WITH_SECRET));
+      expect(unparsed).toBe(`Could not parse default branch from: ${REDACTED_URL}`);
+    });
+
+    it("keeps them out of the errors of resolveRefToSha", async () => {
+      failEveryGitCommand();
+      const failed = await messageOf(resolveRefToSha(URL_WITH_SECRET, "main"));
+      expect(failed).toBe(`Failed to resolve ref "main" for ${REDACTED_URL}`);
+
+      mockExecFileAsync.mockResolvedValue({ stdout: "", stderr: "" });
+      const missing = await messageOf(resolveRefToSha(URL_WITH_SECRET, "main"));
+      expect(missing).toBe(`Ref "main" not found in ${REDACTED_URL}`);
+
+      mockExecFileAsync.mockResolvedValue({
+        stdout: `${"b".repeat(40)}\trefs/heads/v1\n${"c".repeat(40)}\trefs/tags/v1\n`,
+        stderr: "",
+      });
+      const ambiguous = await messageOf(resolveRefToSha(URL_WITH_SECRET, "v1"));
+      expect(ambiguous).toContain(`is ambiguous in ${REDACTED_URL}:`);
+      expect(ambiguous).not.toContain(SECRET);
+    });
+
+    it("keeps them out of the error of a failed clone", async () => {
+      failEveryGitCommand();
+      vi.mocked(createTempDirectory).mockResolvedValue("/tmp/test");
+      vi.mocked(removeTempDirectory).mockResolvedValue(undefined);
+
+      const message = await messageOf(
+        fetchSkillFiles({ url: URL_WITH_SECRET, ref: "main", skillsPath: "skills", logger }),
+      );
+
+      expect(message).toBe(`Failed to fetch skill files from ${REDACTED_URL}`);
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        "git",
+        expect.arrayContaining(["clone", URL_WITH_SECRET]),
+        expect.any(Object),
+      );
+    });
+
+    it("keeps them out of the warning for an unsafe start directory", async () => {
+      mockExecFileAsync.mockResolvedValue({ stdout: "", stderr: "" });
+      vi.mocked(createTempDirectory).mockResolvedValue("/tmp/test");
+      vi.mocked(removeTempDirectory).mockResolvedValue(undefined);
+      vi.mocked(directoryExists).mockResolvedValue(true);
+      vi.mocked(resolvedRelativePath).mockResolvedValue("../outside");
+
+      await fetchSkillFiles({ url: URL_WITH_SECRET, ref: "main", skillsPath: "skills", logger });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        `Skipping "skills" from ${REDACTED_URL}: it resolves outside the repository through a symlink.`,
+      );
+    });
+  });
 });

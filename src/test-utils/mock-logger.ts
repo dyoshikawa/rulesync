@@ -25,3 +25,22 @@ export function createMockLogger(): MockLogger {
     outputJson: vi.fn(),
   } satisfies Logger;
 }
+
+/**
+ * Everything a mock logger was handed, as one text: each message with its
+ * arguments, and each value captured for the `--json` document. For asserting
+ * that something (a credential, say) appears in none of a run's output.
+ */
+export function getLoggedText(logger: MockLogger): string {
+  const calls: unknown[][] = [
+    ...logger.info.mock.calls,
+    ...logger.success.mock.calls,
+    ...logger.warn.mock.calls,
+    ...logger.error.mock.calls,
+    ...logger.debug.mock.calls,
+  ];
+  const captured = logger.captureData.mock.calls.map(
+    ([key, value]) => `${key}=${JSON.stringify(value)}`,
+  );
+  return [...calls.map((args) => args.map(String).join(" ")), ...captured].join("\n");
+}

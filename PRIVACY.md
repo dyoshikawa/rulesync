@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 10, 2026
+Last updated: December 15, 2026
 
 This policy describes how the Rulesync command-line application and its Model
 Context Protocol (MCP) server handle information. It covers the standalone
@@ -84,7 +84,10 @@ Rulesync can use credentials to access private resources or authenticated APIs:
 
 Credentials are used for the requested resource access, not sent to a Rulesync
 maintainer-operated collection service. Credentials that you place directly in
-configuration files can remain in those files and in generated output. Supplying
+configuration files can remain in those files and in generated output.
+Credentials written into the URL of a declarative source are the exception for
+Rulesync's own output: they are left out of the messages it prints and of the
+lockfiles it writes, and stay only in the configuration file. Supplying
 a token on a command line may also expose it through your shell history or the
 operating system's process information.
 

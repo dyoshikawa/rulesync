@@ -24,6 +24,7 @@ import type { Logger } from "../../utils/logger.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "../github-client.js";
 import { isGitHubNotFoundError, listDirectoryRecursive, withSemaphore } from "../github-utils.js";
 import { computeInstallContentHash, RULESYNC_CONTENT_HASH_REGEX } from "../install-content-hash.js";
+import { sourceHasCredentials, stripSourceCredentials } from "../source-credentials.js";
 import { parseSource } from "../source-parser.js";
 import { injectSourceMetadata } from "./gh-frontmatter.js";
 import {
@@ -108,11 +109,23 @@ export async function installGh(params: {
   // Pre-resolve every source's owner/repo + agent/scope defaults so the
   // frozen-mode coverage check below has a stable view of what installations
   // are required. We do not contact the API yet — that happens per-source.
-  const resolvedSources: ResolvedSource[] = sources.map(resolveGhSource);
+  // GitHub is reached through the API with a token of its own, so credentials
+  // in a source URL are never used. Drop them here, which keeps them out of
+  // every message below and out of the `source` field of the lockfile.
+  const resolvedSources: ResolvedSource[] = sources.map((entry) =>
+    resolveGhSource({ ...entry, source: stripSourceCredentials(entry.source) }),
+  );
 
-  const existingLock = await readGhLock(projectRoot);
+  const storedLock = await readGhLock(projectRoot);
+  const existingLock = stripCredentialsFromGhLock(storedLock);
   const frozen = options.frozen ?? false;
   const update = options.update ?? false;
+
+  if (frozen && existingLock !== storedLock) {
+    logger.warn(
+      "rulesync-gh.lock.yaml has credentials in a source URL, and a frozen install does not rewrite it. Run 'rulesync install --mode gh' without --frozen to remove them from the lockfile.",
+    );
+  }
 
   if (frozen && !existingLock) {
     throw new Error(
@@ -194,6 +207,25 @@ export async function installGh(params: {
     sourcesProcessed: sources.length,
     installedSkillCount: totalInstalled,
     failedSourceCount: failedCount,
+  };
+}
+
+/**
+ * The lockfile with the URL credentials removed from every `source` field. A
+ * version that wrote the declared source whole could leave them there; without
+ * them the entries match the declared sources, which are stripped the same
+ * way. Returns the same object when no field changes.
+ */
+function stripCredentialsFromGhLock(lock: GhLock | null): GhLock | null {
+  if (lock === null || !lock.installations.some((i) => sourceHasCredentials(i.source))) {
+    return lock;
+  }
+  return {
+    ...lock,
+    installations: lock.installations.map((i) => ({
+      ...i,
+      source: stripSourceCredentials(i.source),
+    })),
   };
 }
 

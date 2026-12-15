@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { ConfigResolver } from "../config/config-resolver.js";
 import type { SourceEntry } from "../config/config.js";
 import { Config } from "../config/config.js";
-import { createMockLogger } from "../test-utils/mock-logger.js";
+import { createMockLogger, getLoggedText } from "../test-utils/mock-logger.js";
 import { installApm } from "./apm/apm-install.js";
 import { apmManifestExists } from "./apm/apm-manifest.js";
 import { installGh } from "./gh/gh-install.js";
@@ -465,6 +465,70 @@ describe("installCommand", () => {
       vi.mocked(resolveAndFetchSources).mockRejectedValue(new Error("Network error"));
 
       await expect(installCommand(mockLogger, {})).rejects.toThrow("Network error");
+    });
+  });
+  describe("credentials in a source URL", () => {
+    const SECRET = "s3cr3t-t0ken";
+    const sources: SourceEntry[] = [
+      { source: "owner/repo" },
+      { source: `https://ci-user:${SECRET}@example.com/team/skills.git`, transport: "git" },
+    ];
+    const expectedWarning =
+      'Source "https://***@example.com/team/skills.git" has credentials in its URL. Rulesync keeps them out of its messages and lockfiles, but they stay readable in the configuration file. Use a credential helper, SSH authentication or a token environment variable instead.';
+
+    beforeEach(() => {
+      vi.mocked(ConfigResolver.resolve).mockResolvedValue(createMockConfig(sources));
+    });
+
+    it("warns and still installs in rulesync mode", async () => {
+      vi.mocked(resolveAndFetchSources).mockResolvedValue({
+        fetchedSkillCount: 1,
+        fetchedRuleCount: 0,
+        fetchedCommandCount: 0,
+        fetchedSubagentCount: 0,
+        sourcesProcessed: 2,
+        failedSourceCount: 0,
+      });
+
+      await installCommand(mockLogger, {});
+
+      expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+      expect(mockLogger.warn).toHaveBeenCalledWith(expectedWarning);
+      expect(resolveAndFetchSources).toHaveBeenCalledWith(expect.objectContaining({ sources }));
+      expect(getLoggedText(mockLogger)).not.toContain(SECRET);
+    });
+
+    it("warns and still installs in gh mode", async () => {
+      vi.mocked(installGh).mockResolvedValue({
+        sourcesProcessed: 2,
+        installedSkillCount: 1,
+        failedSourceCount: 0,
+      });
+
+      await installCommand(mockLogger, { mode: "gh" });
+
+      expect(mockLogger.warn).toHaveBeenCalledWith(expectedWarning);
+      expect(installGh).toHaveBeenCalledWith(expect.objectContaining({ sources }));
+      expect(getLoggedText(mockLogger)).not.toContain(SECRET);
+    });
+
+    it("warns and still checks with --outdated", async () => {
+      vi.mocked(checkOutdatedSources).mockResolvedValue([
+        {
+          source: "https://***@example.com/team/skills.git",
+          transport: "git",
+          status: "up-to-date",
+          requestedRef: "main",
+          lockedRef: "a".repeat(40),
+          latestRef: "a".repeat(40),
+        },
+      ]);
+
+      await installCommand(mockLogger, { outdated: true });
+
+      expect(mockLogger.warn).toHaveBeenCalledWith(expectedWarning);
+      expect(checkOutdatedSources).toHaveBeenCalledWith(expect.objectContaining({ sources }));
+      expect(getLoggedText(mockLogger)).not.toContain(SECRET);
     });
   });
 });

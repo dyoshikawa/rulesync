@@ -305,4 +305,54 @@ describe("parseSource", () => {
       );
     });
   });
+
+  describe("credentials in the source", () => {
+    const SECRET = "s3cr3t-t0ken";
+
+    function messageFor(source: string): string {
+      try {
+        parseSource(source);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      throw new Error(`Expected ${JSON.stringify(source)} to be refused`);
+    }
+
+    it("ignores them when the URL is otherwise valid", () => {
+      expect(parseSource(`https://x-access-token:${SECRET}@github.com/owner/repo`)).toEqual({
+        provider: "github",
+        owner: "owner",
+        repo: "repo",
+      });
+    });
+
+    it.each([
+      // Too few path segments.
+      [
+        `https://user:${SECRET}@github.com/owner`,
+        "Invalid github URL: https://***@github.com/owner.",
+      ],
+      // A ".." segment in the path.
+      [
+        `https://user:${SECRET}@github.com/owner/repo/tree/main/a%2F..%2Fb`,
+        "Invalid github URL: https://***@github.com/owner/repo/tree/main/a%2F..%2Fb.",
+      ],
+      // Malformed percent-encoding.
+      [
+        `https://user:${SECRET}@github.com/owner/repo/tree/main/%E0%A4%A`,
+        "Invalid github URL: https://***@github.com/owner/repo/tree/main/%E0%A4%A.",
+      ],
+      // A URL whose scheme was left out is read as a shorthand.
+      [`user:${SECRET}@github.com/owner/repo`, "Invalid source: ***@github.com/owner/repo."],
+    ])("keeps them out of the error for %s", (source, expectedStart) => {
+      const message = messageFor(source);
+
+      expect(message).toContain(expectedStart);
+      expect(message).not.toContain(SECRET);
+    });
+
+    it("keeps naming a shorthand whose @ introduces a ref", () => {
+      expect(messageFor("owner/repo@")).toContain("Invalid source: owner/repo@.");
+    });
+  });
 });

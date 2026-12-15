@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createMockLogger } from "../test-utils/mock-logger.js";
+import { createMockLogger, getLoggedText } from "../test-utils/mock-logger.js";
 import type { FetchSummary } from "../types/fetch.js";
 import { fetchCommand } from "./fetch-command.js";
 import { fetchFiles, formatFetchSummary } from "./fetch.js";
@@ -174,6 +174,35 @@ describe("fetchCommand", () => {
       await expect(fetchCommand(mockLogger, { source: "owner/repo" })).rejects.toThrow(
         "Network error",
       );
+    });
+  });
+  describe("credentials in the source URL", () => {
+    it("keeps them out of the log and the JSON data", async () => {
+      const secret = "s3cr3t-t0ken";
+      const source = `https://x-access-token:${secret}@github.com/owner/repo`;
+      const jsonLogger = { ...mockLogger, jsonMode: true };
+      vi.mocked(fetchFiles).mockResolvedValue({
+        source: "owner/repo",
+        ref: "main",
+        files: [{ relativePath: "rules/overview.md", status: "created" }],
+        created: 1,
+        overwritten: 0,
+        skipped: 0,
+        deleted: 0,
+      });
+      vi.mocked(formatFetchSummary).mockReturnValue("Fetched 1 file");
+
+      await fetchCommand(jsonLogger, { source });
+
+      expect(fetchFiles).toHaveBeenCalledWith(expect.objectContaining({ source }));
+      expect(jsonLogger.debug).toHaveBeenCalledWith(
+        "Fetching files from https://***@github.com/owner/repo...",
+      );
+      expect(jsonLogger.captureData).toHaveBeenCalledWith(
+        "source",
+        "https://***@github.com/owner/repo",
+      );
+      expect(getLoggedText(jsonLogger)).not.toContain(secret);
     });
   });
 });

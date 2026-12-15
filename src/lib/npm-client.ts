@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { Logger } from "../utils/logger.js";
 import { findControlCharacter } from "../utils/validation.js";
+import { redactRequestUrlForLog, redactSourceForLog } from "./source-credentials.js";
 
 /**
  * Minimal npm-compatible registry client for the EXPERIMENTAL `npm` transport.
@@ -71,11 +72,13 @@ export function validateNpmRegistryUrl(url: string, options?: { logger?: Logger 
     );
   }
   if (!url.startsWith("https://") && !url.startsWith("http://")) {
-    throw new NpmClientError(`Unsupported registry URL: "${url}". Use https:// (or http://).`);
+    throw new NpmClientError(
+      `Unsupported registry URL: "${redactSourceForLog(url)}". Use https:// (or http://).`,
+    );
   }
   if (url.startsWith("http://")) {
     options?.logger?.warn(
-      `Registry URL "${url}" uses an unencrypted protocol. Consider using https:// instead.`,
+      `Registry URL "${redactSourceForLog(url)}" uses an unencrypted protocol. Consider using https:// instead.`,
     );
   }
 }
@@ -142,7 +145,7 @@ export function isTrustedNpmRegistry(
     // but its origin is the opaque "null".
     if (entryOrigin === undefined || entryOrigin === "null") {
       logger?.warn(
-        `Ignoring ${NPM_TRUSTED_REGISTRIES_ENV} entry ${JSON.stringify(trimmed)}: it is not a registry URL with an origin (e.g. "https://acme.jfrog.io").`,
+        `Ignoring ${NPM_TRUSTED_REGISTRIES_ENV} entry ${JSON.stringify(redactSourceForLog(trimmed))}: it is not a registry URL with an origin (e.g. "https://acme.jfrog.io").`,
       );
       continue;
     }
@@ -176,7 +179,7 @@ export function resolveNpmToken(params: {
   if (tokenEnv !== undefined) {
     if (!trusted) {
       throw new NpmClientError(
-        `Refusing to send the token from "${tokenEnv}" to registry ${registryUrl}: the registry is not trusted. Add its origin to the ${NPM_TRUSTED_REGISTRIES_ENV} environment variable (comma-separated) to allow it.`,
+        `Refusing to send the token from "${tokenEnv}" to registry ${redactSourceForLog(registryUrl)}: the registry is not trusted. Add its origin to the ${NPM_TRUSTED_REGISTRIES_ENV} environment variable (comma-separated) to allow it.`,
       );
     }
     const value = process.env[tokenEnv];
@@ -194,7 +197,7 @@ export function resolveNpmToken(params: {
   }
   if (!trusted) {
     logger?.warn(
-      `Not sending ${DEFAULT_NPM_TOKEN_ENV} to registry ${registryUrl}: the registry is not trusted. Add its origin to the ${NPM_TRUSTED_REGISTRIES_ENV} environment variable (comma-separated) to allow it.`,
+      `Not sending ${DEFAULT_NPM_TOKEN_ENV} to registry ${redactSourceForLog(registryUrl)}: the registry is not trusted. Add its origin to the ${NPM_TRUSTED_REGISTRIES_ENV} environment variable (comma-separated) to allow it.`,
     );
     return undefined;
   }
@@ -213,7 +216,25 @@ export function buildPackumentUrl(params: { registryUrl: string; packageName: st
   return new URL(encodedName, base).toString();
 }
 
-async function fetchWithTimeout(url: string, headers: Record<string, string>): Promise<Response> {
+/**
+ * The packument URL as a message shows it: the registry URL without its
+ * credentials, followed by the package name. Built from the two parts rather
+ * than by redacting the whole URL, where the `@` of a scoped package would
+ * read as the end of user information.
+ */
+function packumentUrlForLog(params: { registryUrl: string; packageName: string }): string {
+  const { registryUrl, packageName } = params;
+  const base = registryUrl.endsWith("/") ? registryUrl : `${registryUrl}/`;
+  return `${redactSourceForLog(base)}${packageName.replaceAll("/", "%2F")}`;
+}
+
+async function fetchWithTimeout(params: {
+  url: string;
+  /** `url` in the form the error message shows it. */
+  urlForLog: string;
+  headers: Record<string, string>;
+}): Promise<Response> {
+  const { url, urlForLog, headers } = params;
   try {
     return await fetch(url, {
       headers,
@@ -221,7 +242,9 @@ async function fetchWithTimeout(url: string, headers: Record<string, string>): P
       signal: AbortSignal.timeout(NPM_FETCH_TIMEOUT_MS),
     });
   } catch (error) {
-    throw new NpmClientError(`Network error while requesting ${url}`, { cause: error });
+    throw new NpmClientError(`Network error while requesting ${urlForLog}`, {
+      cause: error,
+    });
   }
 }
 
@@ -242,10 +265,14 @@ export async function fetchPackument(params: {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetchWithTimeout(url, headers);
+  const response = await fetchWithTimeout({
+    url,
+    urlForLog: packumentUrlForLog({ registryUrl, packageName }),
+    headers,
+  });
   if (!response.ok) {
     throw new NpmClientError(
-      `Failed to fetch package metadata for "${packageName}" from ${registryUrl}: HTTP ${response.status}`,
+      `Failed to fetch package metadata for "${packageName}" from ${redactSourceForLog(registryUrl)}: HTTP ${response.status}`,
       { statusCode: response.status },
     );
   }
@@ -253,7 +280,7 @@ export async function fetchPackument(params: {
     return (await response.json()) as NpmPackument;
   } catch (error) {
     throw new NpmClientError(
-      `Failed to parse package metadata for "${packageName}" from ${registryUrl}`,
+      `Failed to parse package metadata for "${packageName}" from ${redactSourceForLog(registryUrl)}`,
       { cause: error },
     );
   }
@@ -322,7 +349,7 @@ export async function fetchTarball(params: {
   const maxSize = params.maxSize ?? MAX_TARBALL_SIZE;
   if (!tarballUrl.startsWith("https://") && !tarballUrl.startsWith("http://")) {
     throw new NpmClientError(
-      `Unsupported tarball URL: "${tarballUrl}". Use https:// (or http://).`,
+      `Unsupported tarball URL: "${redactRequestUrlForLog(tarballUrl)}". Use https:// (or http://).`,
     );
   }
 
@@ -331,11 +358,18 @@ export async function fetchTarball(params: {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetchWithTimeout(tarballUrl, headers);
+  const response = await fetchWithTimeout({
+    url: tarballUrl,
+    urlForLog: redactRequestUrlForLog(tarballUrl),
+    headers,
+  });
   if (!response.ok) {
-    throw new NpmClientError(`Failed to download tarball ${tarballUrl}: HTTP ${response.status}`, {
-      statusCode: response.status,
-    });
+    throw new NpmClientError(
+      `Failed to download tarball ${redactRequestUrlForLog(tarballUrl)}: HTTP ${response.status}`,
+      {
+        statusCode: response.status,
+      },
+    );
   }
   const contentLength = Number.parseInt(response.headers.get("content-length") ?? "", 10);
   if (Number.isFinite(contentLength) && contentLength > maxSize) {
@@ -345,7 +379,7 @@ export async function fetchTarball(params: {
 }
 
 function oversizedTarballMessage(tarballUrl: string, maxSize: number): string {
-  return `Tarball ${tarballUrl} exceeds max size of ${maxSize / 1024 / 1024}MB.`;
+  return `Tarball ${redactRequestUrlForLog(tarballUrl)} exceeds max size of ${maxSize / 1024 / 1024}MB.`;
 }
 
 /**

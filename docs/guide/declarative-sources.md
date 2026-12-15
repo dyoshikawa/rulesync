@@ -418,6 +418,16 @@ npx rulesync install
 GITHUB_TOKEN=$(gh auth token) npx rulesync install
 ```
 
+### Credentials in a source URL
+
+Do not write credentials into a source URL (`https://user:token@host/team/skills.git`); use one of the mechanisms above instead. `rulesync add` refuses such a URL. `rulesync install` still accepts one that was written into `rulesync.jsonc` by hand, so that a configuration that works today keeps working, and handles it as follows:
+
+- It warns once per source whose URL carries credentials.
+- The credentials are left out of every message Rulesync prints: a URL is shown as `https://***@host/team/skills.git`, and a query string as `?…`.
+- The credentials are left out of the lockfiles (`rulesync-sources.lock.json`, `rulesync-gh.lock.yaml`). An entry that an earlier version stored with them is still found, and is rewritten without them by the next `rulesync install`; a `--frozen` install does not write the lockfile, so it warns instead.
+
+The credentials stay readable in the configuration file itself, so a `rulesync.jsonc` that holds them should not be committed. In the `registry` field of an npm source they do not work at all, because the request is refused before it is sent; set `tokenEnv` instead.
+
 > [!TIP]
 > The `install` command also accepts a `--token` flag for explicit authentication: `rulesync install --token ghp_xxxx`.
 

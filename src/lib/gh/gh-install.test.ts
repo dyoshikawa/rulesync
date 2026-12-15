@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { SourceEntry } from "../../config/config.js";
-import { createMockLogger } from "../../test-utils/mock-logger.js";
+import { createMockLogger, getLoggedText } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import { installGh } from "./gh-install.js";
@@ -1043,4 +1043,114 @@ describe("installGh", () => {
       expect(warnMessages.some((m) => m.includes("symbolic link"))).toBe(false);
     },
   );
+
+  describe("credentials in a source URL", () => {
+    const SECRET = "s3cr3t-t0ken";
+    const SOURCE_WITH_SECRET = `https://x-access-token:${SECRET}@github.com/owner/repo`;
+
+    it("installs the source and keeps the credentials out of the lockfile, the files and the log", async () => {
+      setupSingleSkill("git-commit");
+
+      const result = await installGh({
+        projectRoot: testDir,
+        sources: [source({ source: SOURCE_WITH_SECRET })],
+        logger,
+      });
+
+      expect(result).toMatchObject({ installedSkillCount: 1, failedSourceCount: 0 });
+      const lock = await readGhLock(testDir);
+      expect(lock?.installations[0]?.source).toBe("https://github.com/owner/repo");
+      expect(await readFileContent(getGhLockPath(testDir))).not.toContain(SECRET);
+      expect(
+        await readFileContent(join(testDir, ".agents/skills/git-commit/SKILL.md")),
+      ).not.toContain(SECRET);
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    });
+
+    it("reuses a lock entry that an earlier version wrote with the credentials, and rewrites it", async () => {
+      setupSingleSkill("git-commit");
+      await installGh({
+        projectRoot: testDir,
+        sources: [source({ source: "https://github.com/owner/repo" })],
+        logger,
+      });
+      const cleanLock = await readGhLock(testDir);
+      if (!cleanLock) throw new Error("Expected a lockfile");
+      await writeGhLock({
+        projectRoot: testDir,
+        lock: {
+          ...cleanLock,
+          installations: cleanLock.installations.map((installation) => ({
+            ...installation,
+            source: SOURCE_WITH_SECRET,
+          })),
+        },
+      });
+      expect(await readFileContent(getGhLockPath(testDir))).toContain(SECRET);
+
+      // The lock entry still covers the declared source under --frozen.
+      await expect(
+        installGh({
+          projectRoot: testDir,
+          sources: [source({ source: SOURCE_WITH_SECRET })],
+          options: { frozen: true },
+          logger,
+        }),
+      ).resolves.toMatchObject({ failedSourceCount: 0 });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("rulesync-gh.lock.yaml has credentials in a source URL"),
+      );
+      expect(await readFileContent(getGhLockPath(testDir))).toContain(SECRET);
+
+      mockClientInstance.getLatestRelease.mockClear();
+      await installGh({
+        projectRoot: testDir,
+        sources: [source({ source: SOURCE_WITH_SECRET })],
+        logger,
+      });
+
+      // The locked commit was reused rather than resolved afresh.
+      expect(mockClientInstance.getLatestRelease).not.toHaveBeenCalled();
+      const lock = await readGhLock(testDir);
+      expect(lock?.installations).toHaveLength(1);
+      expect(lock?.installations[0]).toMatchObject({
+        source: "https://github.com/owner/repo",
+        resolved_commit: VALID_SHA,
+      });
+      expect(await readFileContent(getGhLockPath(testDir))).not.toContain(SECRET);
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    });
+
+    it("keeps them out of the error for a source it refuses", async () => {
+      const error = await installGh({
+        projectRoot: testDir,
+        sources: [source({ source: `https://user:${SECRET}@gitlab.com/owner/repo` })],
+        logger,
+      }).then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+
+      expect(error).toBeInstanceOf(Error);
+      const message = error instanceof Error ? error.message : "";
+      expect(message).toContain('"https://gitlab.com/owner/repo" resolves to provider "gitlab"');
+      expect(message).not.toContain(SECRET);
+    });
+
+    it("keeps them out of the error for a source that fails to install", async () => {
+      mockClientInstance.listDirectory.mockRejectedValue(new Error("boom"));
+
+      const result = await installGh({
+        projectRoot: testDir,
+        sources: [source({ source: SOURCE_WITH_SECRET })],
+        logger,
+      });
+
+      expect(result.failedSourceCount).toBe(1);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to install gh source "https://github.com/owner/repo"'),
+      );
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    });
+  });
 });

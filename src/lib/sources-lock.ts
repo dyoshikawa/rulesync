@@ -12,6 +12,7 @@ import {
   writeFileContent,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
+import { sourceHasCredentials, stripSourceCredentials } from "./source-credentials.js";
 
 /** Current lockfile format version. Bump when the schema changes. */
 export const LOCKFILE_VERSION = 1;
@@ -207,10 +208,16 @@ export function computeRuleIntegrity(content: string): string {
 
 /**
  * Normalize a source key for consistent lockfile lookups.
- * Strips URL prefixes, provider prefixes, trailing slashes, .git suffix, and lowercases.
+ * Strips URL credentials, URL prefixes, provider prefixes, trailing slashes,
+ * .git suffix, and lowercases.
+ *
+ * The credentials of a source URL (`https://user:token@host/owner/repo`) are
+ * dropped so that they are never written to the lockfile, which is meant to
+ * be committed. A key written with them by an earlier version still matches,
+ * since both sides of every lookup are normalized.
  */
 export function normalizeSourceKey(source: string): string {
-  let key = source;
+  let key = stripSourceCredentials(source);
 
   // Strip common URL prefixes
   for (const prefix of [
@@ -347,6 +354,33 @@ export function resolveSourceLockKeys(sources: SourceEntry[]): string[] {
     const joiner = qualifier === "" ? LOCK_KEY_QUALIFIER_SEPARATOR : "&";
     return `${base}${joiner}entry=${occurrence}`;
   });
+}
+
+/**
+ * Move the lock entries whose key carries URL credentials (written by a
+ * version that kept the source URL whole) to the key they normalize to now
+ * (immutable — returns the same object when no key changes).
+ *
+ * An entry stays where it is when another entry already has that key, which
+ * takes two declarations of one repository that differed only in credentials.
+ */
+export function stripCredentialsFromLockKeys(lock: SourcesLock): SourcesLock {
+  const sources: Record<string, LockedSource> = {};
+  let changed = false;
+  for (const [key, entry] of Object.entries(lock.sources)) {
+    const cleanKey = sourceHasCredentials(key) ? normalizeLockKey(key) : key;
+    if (
+      cleanKey !== key &&
+      !Object.hasOwn(lock.sources, cleanKey) &&
+      !Object.hasOwn(sources, cleanKey)
+    ) {
+      sources[cleanKey] = entry;
+      changed = true;
+    } else {
+      sources[key] = entry;
+    }
+  }
+  return changed ? { lockfileVersion: lock.lockfileVersion, sources } : lock;
 }
 
 /**

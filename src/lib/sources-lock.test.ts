@@ -22,12 +22,16 @@ import {
   renameLockedSource,
   resolveSourceLockKeys,
   setLockedSource,
+  stripCredentialsFromLockKeys,
   writeLockFile,
 } from "./sources-lock.js";
 
 const logger = createMockLogger();
 
 const VALID_SHA = "a".repeat(40);
+
+// Obviously-fake placeholder for a credential in a source URL.
+const SECRET = "s3cr3t";
 
 describe("sources-lock", () => {
   afterEach(() => {
@@ -298,6 +302,98 @@ describe("sources-lock", () => {
 
     it("should strip gitlab: prefix", () => {
       expect(normalizeSourceKey("gitlab:org/repo")).toBe("org/repo");
+    });
+
+    it("should strip the credentials of a source URL", () => {
+      expect(normalizeSourceKey(`https://x-access-token:${SECRET}@github.com/Org/Repo.git`)).toBe(
+        "org/repo",
+      );
+      expect(normalizeSourceKey(`https://${SECRET}@example.com/team/skills.git`)).toBe(
+        "https://example.com/team/skills",
+      );
+      expect(normalizeSourceKey(`ssh://deploy:${SECRET}@example.com/team/skills.git`)).toBe(
+        "ssh://example.com/team/skills",
+      );
+    });
+
+    it("should keep the user name of an SSH remote, which is not a credential", () => {
+      expect(normalizeSourceKey("ssh://git@example.com/team/skills.git")).toBe(
+        "ssh://git@example.com/team/skills",
+      );
+      expect(normalizeSourceKey("git@example.com:team/skills.git")).toBe(
+        "git@example.com:team/skills",
+      );
+    });
+  });
+
+  describe("credentials in a lock key", () => {
+    const entry = { resolvedRef: VALID_SHA, skills: {} };
+    const otherEntry = { resolvedRef: "b".repeat(40), skills: {} };
+
+    it("finds an entry that an earlier version stored with the credentials", () => {
+      const lock = {
+        lockfileVersion: LOCKFILE_VERSION,
+        sources: { [`https://user:${SECRET}@example.com/team/skills`]: entry },
+      };
+
+      expect(getLockedSource(lock, `https://user:${SECRET}@example.com/team/skills.git`)).toBe(
+        entry,
+      );
+      expect(getLockedSource(lock, "https://example.com/team/skills.git")).toBe(entry);
+    });
+
+    it("stores an entry without the credentials, replacing the one stored with them", () => {
+      const lock = {
+        lockfileVersion: LOCKFILE_VERSION,
+        sources: { [`https://user:${SECRET}@example.com/team/skills`]: entry },
+      };
+
+      const updated = setLockedSource(
+        lock,
+        normalizeSourceKey(`https://user:${SECRET}@example.com/team/skills.git`),
+        otherEntry,
+      );
+
+      expect(updated.sources).toEqual({ "https://example.com/team/skills": otherEntry });
+    });
+
+    it("moves the entries stored with credentials to clean keys, qualifier included", () => {
+      const lock = {
+        lockfileVersion: LOCKFILE_VERSION,
+        sources: {
+          "org/repo": entry,
+          [`https://user:${SECRET}@example.com/team/skills#path=a&ref=Main`]: otherEntry,
+        },
+      };
+
+      expect(stripCredentialsFromLockKeys(lock)).toEqual({
+        lockfileVersion: LOCKFILE_VERSION,
+        sources: {
+          "org/repo": entry,
+          "https://example.com/team/skills#path=a&ref=Main": otherEntry,
+        },
+      });
+    });
+
+    it("returns the same lock when no key carries credentials", () => {
+      const lock = {
+        lockfileVersion: LOCKFILE_VERSION,
+        sources: { "org/repo": entry, "ssh://git@example.com/team/skills": otherEntry },
+      };
+
+      expect(stripCredentialsFromLockKeys(lock)).toBe(lock);
+    });
+
+    it("leaves an entry in place when its clean key is already taken", () => {
+      const lock = {
+        lockfileVersion: LOCKFILE_VERSION,
+        sources: {
+          "https://example.com/team/skills": entry,
+          [`https://user:${SECRET}@example.com/team/skills`]: otherEntry,
+        },
+      };
+
+      expect(stripCredentialsFromLockKeys(lock)).toBe(lock);
     });
   });
 

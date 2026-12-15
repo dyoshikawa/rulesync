@@ -33,6 +33,11 @@ import {
   readNpmLockFile,
   writeNpmLockFile,
 } from "./npm-sources-lock.js";
+import {
+  redactSourceForLog,
+  redactSourceInText,
+  stripSourceCredentials,
+} from "./source-credentials.js";
 import { parseSource } from "./source-parser.js";
 import {
   checkLockedFilesAreValid,
@@ -66,6 +71,7 @@ import {
   readLockFile,
   renameLockedSource,
   resolveSourceLockKeys,
+  stripCredentialsFromLockKeys,
   setLockedSource,
   toFileFeatureLockFields,
   writeLockFile,
@@ -189,7 +195,11 @@ export async function resolveAndFetchSources(params: {
   // Read existing lockfiles. npm-transport sources are pinned in a separate
   // lockfile (`rulesync-npm.lock.json`) because they lock a package version +
   // tarball integrity instead of a git commit SHA.
-  let lock: SourcesLock = await readLockFile({ projectRoot, logger });
+  const storedLock = await readLockFile({ projectRoot, logger });
+  // A lockfile written before source URLs were stripped of their credentials
+  // can hold them in its keys; move those entries to clean keys.
+  let lock: SourcesLock = stripCredentialsFromLockKeys(storedLock);
+  const lockKeysRewritten = lock !== storedLock;
   let npmLock: NpmSourcesLock = await readNpmLockFile({ projectRoot, logger });
   // Several entries may declare the same repository (e.g. different `path`s);
   // each gets its own lock entry under the key resolved here.
@@ -202,7 +212,15 @@ export async function resolveAndFetchSources(params: {
     assertFrozenLockCoversSources({ lock, npmLock, sources });
   }
 
-  const originalLockJson = JSON.stringify(lock);
+  if (frozen && lockKeysRewritten) {
+    logger.warn(
+      `${RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH} has credentials in a source key, and a frozen install does not rewrite it. Run 'rulesync install' without --frozen to remove them from the lockfile.`,
+    );
+  }
+
+  // The empty string equals no serialized lockfile, so a lockfile whose keys
+  // were rewritten above is written even when nothing else changes.
+  const originalLockJson = lockKeysRewritten ? "" : JSON.stringify(lock);
   const originalNpmLockJson = JSON.stringify(npmLock);
 
   // Resolve GitHub token. The client holds every answer for this run, so the
@@ -518,7 +536,7 @@ export async function getInstalledSourceSkillNames({
       }))
     ) {
       throw new Error(
-        `Existing source "${source.source}" is not fully installed. Run 'rulesync install' before adding another source.`,
+        `Existing source "${redactSourceForLog(source.source)}" is not fully installed. Run 'rulesync install' before adding another source.`,
       );
     }
     lockedSkillNames.forEach((skillName) => skillNames.add(skillName));
@@ -557,7 +575,7 @@ export async function getInstalledSourceFileNames({
       !(await checkLockedFilesAreValid({ feature, curatedDir, locked: entry }))
     ) {
       throw new Error(
-        `Existing source "${source.source}" is not fully installed. Run 'rulesync install' before adding another source.`,
+        `Existing source "${redactSourceForLog(source.source)}" is not fully installed. Run 'rulesync install' before adding another source.`,
       );
     }
     getLockedFileNames(entry, feature).forEach((name) => names.add(name));
@@ -620,7 +638,7 @@ function migrateSourceLockKeys(params: {
       continue;
     }
     const [fromKey] = candidate;
-    logger.debug(`Moved lockfile entry "${fromKey}" to "${lockKey}".`);
+    logger.debug(`Moved lockfile entry "${stripSourceCredentials(fromKey)}" to "${lockKey}".`);
     lock = renameLockedSource({ lock, fromKey, toKey: lockKey });
   }
   return lock;
@@ -664,7 +682,7 @@ function lockedLocationMatches(params: {
  * selection that matched nothing.
  */
 function assertNonEmptySelections(sourceEntry: SourceEntry): void {
-  const { source } = sourceEntry;
+  const source = redactSourceForLog(sourceEntry.source);
   const emptyFields = getEmptySelectionFields(sourceEntry);
   const [firstEmpty] = emptyFields;
   if (firstEmpty === undefined) {
@@ -869,7 +887,9 @@ function logSourceFetchFailure(params: {
   logger: Logger;
 }): void {
   const { sourceEntry, error, logger } = params;
-  logger.error(`Failed to fetch source "${sourceEntry.source}": ${formatError(error)}`);
+  logger.error(
+    `Failed to fetch source "${redactSourceForLog(sourceEntry.source)}": ${redactSourceInText({ text: formatError(error), source: sourceEntry.source })}`,
+  );
   if (error instanceof GitHubClientError) {
     logGitHubAuthHints({ error, logger });
   } else if (error instanceof GitClientError) {
@@ -941,7 +961,7 @@ function describeDriftedSourceRefs(params: {
     const declaredRef = getDeclaredSourceRef(source);
     if (locked && !lockedRefMatchesDeclared({ locked, declaredRef })) {
       drifted.push(
-        `${source.source} (declared=${declaredRef}, lock=${locked.requestedRef ?? "(none)"})`,
+        `${redactSourceForLog(source.source)} (declared=${declaredRef}, lock=${locked.requestedRef ?? "(none)"})`,
       );
     }
   }
@@ -982,7 +1002,7 @@ function assertFrozenLockCoversSources(params: {
         (locked !== undefined && lockedFileConfigMatches({ feature, locked, sourceEntry: source })),
     );
     if (!locked || !skillsCovered || !filesCovered) {
-      missingKeys.push(source.source);
+      missingKeys.push(redactSourceForLog(source.source));
     }
   }
   if (missingKeys.length > 0) {
@@ -1071,7 +1091,7 @@ function pruneStaleLockEntries(params: {
     if (sourceKeys.has(normalizeLockKey(key))) {
       prunedSources[key] = value;
     } else {
-      logger.debug(`Pruned stale lockfile entry: ${key}`);
+      logger.debug(`Pruned stale lockfile entry: ${stripSourceCredentials(key)}`);
     }
   }
   return { lockfileVersion: lock.lockfileVersion, sources: prunedSources };

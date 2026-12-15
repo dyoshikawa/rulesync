@@ -18,6 +18,7 @@ import {
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { findControlCharacter } from "../utils/validation.js";
+import { redactSourceForLog } from "./source-credentials.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -45,12 +46,12 @@ export function validateGitUrl(url: string, options?: { logger?: Logger }): void
   }
   if (!ALLOWED_URL_SCHEMES.test(url)) {
     throw new GitClientError(
-      `Unsupported or unsafe git URL: "${url}". Use https, ssh, git, or file schemes.`,
+      `Unsupported or unsafe git URL: "${redactSourceForLog(url)}". Use https, ssh, git, or file schemes.`,
     );
   }
   if (INSECURE_URL_SCHEMES.test(url)) {
     options?.logger?.warn(
-      `URL "${url}" uses an unencrypted protocol. Consider using https:// or ssh:// instead.`,
+      `URL "${redactSourceForLog(url)}" uses an unencrypted protocol. Consider using https:// or ssh:// instead.`,
     );
   }
 }
@@ -97,12 +98,13 @@ export async function resolveDefaultRef(url: string): Promise<{ ref: string; sha
     });
     const ref = stdout.match(/^ref: refs\/heads\/(.+)\tHEAD$/m)?.[1];
     const sha = stdout.match(/^([0-9a-f]{40})\tHEAD$/m)?.[1];
-    if (!ref || !sha) throw new GitClientError(`Could not parse default branch from: ${url}`);
+    if (!ref || !sha)
+      throw new GitClientError(`Could not parse default branch from: ${redactSourceForLog(url)}`);
     validateRef(ref);
     return { ref, sha };
   } catch (error) {
     if (error instanceof GitClientError) throw error;
-    throw new GitClientError(`Failed to resolve default ref for ${url}`, error);
+    throw new GitClientError(`Failed to resolve default ref for ${redactSourceForLog(url)}`, error);
   }
 }
 
@@ -133,18 +135,21 @@ export async function resolveRefToSha(url: string, ref: string): Promise<string>
       { timeout: GIT_TIMEOUT_MS },
     ));
   } catch (error) {
-    throw new GitClientError(`Failed to resolve ref "${ref}" for ${url}`, error);
+    throw new GitClientError(
+      `Failed to resolve ref "${ref}" for ${redactSourceForLog(url)}`,
+      error,
+    );
   }
   const refs = parseLsRemote(stdout);
   const branchSha = refs.get(branchRef);
   const tagSha = refs.get(`${tagRef}^{}`) ?? refs.get(tagRef);
   if (branchSha && tagSha && branchSha !== tagSha) {
     throw new GitClientError(
-      `Ref "${ref}" is ambiguous in ${url}: a branch and a tag of that name point at different commits.`,
+      `Ref "${ref}" is ambiguous in ${redactSourceForLog(url)}: a branch and a tag of that name point at different commits.`,
     );
   }
   const sha = tagSha ?? branchSha;
-  if (!sha) throw new GitClientError(`Ref "${ref}" not found in ${url}`);
+  if (!sha) throw new GitClientError(`Ref "${ref}" not found in ${redactSourceForLog(url)}`);
   return sha;
 }
 
@@ -305,13 +310,13 @@ export async function fetchSkillFiles(params: {
       targetPath: skillsDir,
     });
     if (unsafeReason !== undefined) {
-      logger?.warn(`Skipping "${skillsPath}" from ${url}: ${unsafeReason}.`);
+      logger?.warn(`Skipping "${skillsPath}" from ${redactSourceForLog(url)}: ${unsafeReason}.`);
       return [];
     }
     return await walkDirectory(skillsDir, skillsDir, 0, { totalFiles: 0, totalSize: 0 }, logger);
   } catch (error) {
     if (error instanceof GitClientError) throw error;
-    throw new GitClientError(`Failed to fetch skill files from ${url}`, error);
+    throw new GitClientError(`Failed to fetch skill files from ${redactSourceForLog(url)}`, error);
   } finally {
     await removeTempDirectory(tmpDir);
   }
