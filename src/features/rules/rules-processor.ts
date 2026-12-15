@@ -2591,15 +2591,14 @@ below, in addition to the built-in functions.`;
     // the walk meets directories in the order the filesystem lists them.
     //
     // A directory cut out of the walk is named whether or not it holds a rule
-    // file, since it is never read to find out, so the line for several says
-    // what was done (they were not scanned) rather than that rules were found
-    // and skipped.
+    // file, since it is never read to find out, so the line says what was done
+    // (it was not scanned) rather than that rules were found and skipped.
     const skippedRepositoryPaths = [...skippedRepositories]
       .map((repository) => stripControlCharacters(toPosixPath(relative(rootDir, repository))))
       .toSorted();
     if (skippedRepositoryPaths.length === 1) {
       this.logger.info(
-        `Skipping rules in ${skippedRepositoryPaths[0]} on import: the directory holds its own .git.`,
+        `Not scanning ${skippedRepositoryPaths[0]} for rules on import, because it holds its own .git.`,
       );
     } else if (skippedRepositoryPaths.length > 1) {
       const listedPaths = skippedRepositoryPaths.slice(0, MAX_LISTED_SKIPPED_REPOSITORIES);

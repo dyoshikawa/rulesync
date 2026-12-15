@@ -2365,7 +2365,7 @@ Start with findings.`,
       await processor.loadToolFiles();
 
       expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
-        "Skipping rules in clones/app on import: the directory holds its own .git.",
+        "Not scanning clones/app for rules on import, because it holds its own .git.",
       ]);
     });
 
@@ -2388,7 +2388,7 @@ Start with findings.`,
 
       expect(paths).toContain(join("packages", "api", "AGENTS.md"));
       expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
-        "Skipping rules in clones/empty on import: the directory holds its own .git.",
+        "Not scanning clones/empty for rules on import, because it holds its own .git.",
       ]);
     });
 
@@ -2516,7 +2516,7 @@ Start with findings.`,
       expect(paths).toContain("packages/api/AGENTS.md");
       expect(paths).not.toContain("clones/app/packages/web/AGENTS.md");
       expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
-        "Skipping rules in clones/app on import: the directory holds its own .git.",
+        "Not scanning clones/app for rules on import, because it holds its own .git.",
       ]);
     });
 

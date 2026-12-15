@@ -676,7 +676,7 @@ describe("generateCommand", () => {
       // file written, nothing deleted, nothing refused.
       const PENDING_MESSAGE =
         "Some changes could not be applied, so the outputs are not up to date (see the warnings above)";
-      beforeEach(() => {
+      const setUpSweepWithDiff = (removedPaths: { path: string; kind: string }[]): void => {
         mockConfig.getFeatures.mockReturnValue(["rules"]);
         mockConfig.getDelete.mockReturnValue(true);
         vi.mocked(RulesProcessor).mockImplementation(function () {
@@ -684,7 +684,7 @@ describe("generateCommand", () => {
             ...mockProcessorBase(),
             loadToolFiles: vi.fn().mockResolvedValue([]),
             removeOrphanAiFiles: vi.fn().mockResolvedValue(1),
-            getRemovedPaths: vi.fn().mockReturnValue([]),
+            getRemovedPaths: vi.fn().mockReturnValue(removedPaths),
             loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
             convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([
               {
@@ -696,9 +696,11 @@ describe("generateCommand", () => {
             writeAiFiles: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
           } as any;
         });
-      });
+      };
 
       it("says so instead of 'up to date'", async () => {
+        setUpSweepWithDiff([]);
+
         await generateCommand(mockLogger, {});
 
         expect(mockLogger.warn).toHaveBeenCalledWith(PENDING_MESSAGE);
@@ -707,7 +709,20 @@ describe("generateCommand", () => {
         );
       });
 
+      it("stays quiet when the diff is a directory the run did delete", async () => {
+        // The same diff with nothing written, but the plan holds the deletion:
+        // everything the run decided on was applied, so nothing is pending.
+        setUpSweepWithDiff([{ path: ".claude/skills/stale", kind: "directory" }]);
+
+        await generateCommand(mockLogger, {});
+
+        expect(mockLogger.info).toHaveBeenCalledWith("✓ All files are up to date (rules)");
+        expect(mockLogger.warn).not.toHaveBeenCalledWith(PENDING_MESSAGE);
+        expect(mockLogger.info).not.toHaveBeenCalledWith(PENDING_MESSAGE);
+      });
+
       it("keeps the summary out of the JSON warnings", async () => {
+        setUpSweepWithDiff([]);
         mockLogger = { ...mockLogger, jsonMode: true };
 
         await generateCommand(mockLogger, {});
