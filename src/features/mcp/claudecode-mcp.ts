@@ -7,6 +7,7 @@ import {
 } from "../../constants/claudecode-paths.js";
 import { getClaudecodeConfigDir } from "../../utils/claudecode-config-dir.js";
 import { fileExists, readFileContent, readFileContentOrNull } from "../../utils/file.js";
+import { splitArrayCommandsInMcpServers } from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -47,6 +48,14 @@ export class ClaudecodeMcp extends ToolMcp {
    */
   private static readonly LEGACY_GLOBAL_DIR = CLAUDECODE_DIR;
   private static readonly LEGACY_GLOBAL_FILE = CLAUDECODE_GLOBAL_MCP_FILE_NAME;
+
+  /**
+   * Whether `fromRulesyncMcp` splits an array `command` into `command` and
+   * `args`. The plugin subclasses turn it off: they rewrite the servers
+   * themselves, and are not the `.mcp.json` this class shares with the other
+   * Claude-format writers.
+   */
+  protected static readonly splitsArrayCommand: boolean = true;
 
   static getSettablePaths({ global }: { global?: boolean } = {}): ToolMcpSettablePaths {
     if (global) {
@@ -133,6 +142,7 @@ export class ClaudecodeMcp extends ToolMcp {
     rulesyncMcp,
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<ClaudecodeMcp> {
     const paths = this.getSettablePaths({ global });
 
@@ -142,7 +152,17 @@ export class ClaudecodeMcp extends ToolMcp {
       )) ?? JSON.stringify({ mcpServers: {} }, null, 2);
     const json = JSON.parse(fileContent);
 
-    const mcpJson = { ...json, mcpServers: rulesyncMcp.getMcpServers() };
+    // Claude Code types `command` as a string and skips a server whose
+    // `command` is an array, so the canonical array form is split.
+    const mcpServers = this.splitsArrayCommand
+      ? splitArrayCommandsInMcpServers({
+          mcpServers: rulesyncMcp.getMcpServers(),
+          toolName: "Claude Code",
+          relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
+          logger,
+        })
+      : rulesyncMcp.getMcpServers();
+    const mcpJson = { ...json, mcpServers };
 
     // The legacy path `~/.claude/.claude.json` is intentionally not touched
     // here — see the LEGACY_GLOBAL_* docstring above for the rationale.
