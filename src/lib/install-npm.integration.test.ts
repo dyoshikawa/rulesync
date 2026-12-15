@@ -271,6 +271,62 @@ describe("installCommand with npm-transport sources (happy path)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("removes a query token an earlier version wrote to the npm lockfile, on a plain install only", async () => {
+    const queryToken = "query-token-placeholder";
+    await writeFileContent(
+      join(testDir, "rulesync.jsonc"),
+      `{
+  "targets": ["claudecode"],
+  "features": ["skills"],
+  "sources": [
+    { "source": "acme-skills", "transport": "npm", "registry": "${REGISTRY_URL}/?access_token=${queryToken}" }
+  ]
+}
+`,
+    );
+    const tarball = buildTarball([
+      { name: "package/skills/git-commit/SKILL.md", content: "# Git Commit Skill\n" },
+    ]);
+    const tarballUrl = `${REGISTRY_URL}/acme-skills/-/acme-skills-1.0.0.tgz`;
+    const packument = {
+      "dist-tags": { latest: "1.0.0" },
+      versions: { "1.0.0": { dist: { tarball: tarballUrl, integrity: sriOf(tarball) } } },
+    };
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === `${REGISTRY_URL}/acme-skills`) return jsonResponse(packument);
+      if (url === tarballUrl) return tarballResponse(tarball);
+      return new Response("not found", { status: 404 });
+    });
+    await installCommand(logger, {});
+
+    // The lockfile as an earlier version wrote it: the registry as declared.
+    const lockPath = join(testDir, RULESYNC_NPM_SOURCES_LOCK_RELATIVE_FILE_PATH);
+    const lock = JSON.parse(await readFileContent(lockPath));
+    lock.sources["acme-skills"].registry = `${REGISTRY_URL}/?access_token=${queryToken}`;
+    const earlierLockContent = `${JSON.stringify(lock, null, 2)}\n`;
+    await writeFileContent(lockPath, earlierLockContent);
+    fetchMock.mockClear();
+
+    // A frozen install never writes the lockfile, so it only warns.
+    await installCommand(logger, { frozen: true });
+    expect(await readFileContent(lockPath)).toBe(earlierLockContent);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `${RULESYNC_NPM_SOURCES_LOCK_RELATIVE_FILE_PATH} has a query string, a fragment or credentials in a registry URL`,
+      ),
+    );
+
+    // A plain install reuses the locked entry and still rewrites the lockfile.
+    await installCommand(logger, {});
+    expect(fetchMock).not.toHaveBeenCalled();
+    const rewritten = await readFileContent(lockPath);
+    expect(rewritten).not.toContain(queryToken);
+    expect(JSON.parse(rewritten).sources["acme-skills"]).toMatchObject({
+      registry: `${REGISTRY_URL}/`,
+      resolvedVersion: "1.0.0",
+    });
+  });
+
   it("fails a frozen install when the npm lockfile is missing", async () => {
     await writeFileContent(
       join(testDir, "rulesync.jsonc"),

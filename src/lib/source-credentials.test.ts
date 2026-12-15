@@ -8,6 +8,7 @@ import {
   redactSourceInText,
   sourceHasCredentials,
   stripSourceCredentials,
+  stripSourceQueryAndFragment,
   warnAboutSourceCredentials,
 } from "./source-credentials.js";
 
@@ -212,6 +213,40 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     );
   });
 
+  it("hides a long piece even where it is harmless, and leaves a short one visible", () => {
+    // Accepted: the dotless host of a harmless URL is as long as a token piece.
+    expect(
+      redactSourceInText({
+        text: "Could not resolve host: gitserver",
+        source: "https://gitserver/team/skills@v1",
+      }),
+    ).toBe("Could not resolve host: ***");
+    // A piece under 8 characters is not searched for on its own.
+    expect(
+      redactSourceInText({
+        text: `Could not resolve host: to.ken; invalid token ${SECRET}`,
+        source: `https://to.ken/${SECRET}@host.example/o/r`,
+      }),
+    ).toBe("Could not resolve host: to.ken; invalid token ***");
+  });
+
+  it("searches for a bounded number of pieces, the first and the last ones", () => {
+    const pieces = Array.from(
+      { length: 12_000 },
+      (_, index) => `piece-${String(index).padStart(5, "0")}`,
+    );
+    const source = `https://h.example/${pieces.join("/")}/${SECRET}@host.example/o/r`;
+    const text = `${"x".repeat(1_000_000)} piece-00000 piece-06000 ${SECRET}`;
+    const start = performance.now();
+
+    const redacted = redactSourceInText({ text, source });
+
+    expect(performance.now() - start).toBeLessThan(1500);
+    expect(redacted).not.toContain(SECRET);
+    expect(redacted).not.toContain("piece-00000");
+    expect(redacted).toContain("piece-06000");
+  });
+
   it("decides whether a path ends in a host in time proportional to its length", () => {
     const source = `https://h.example/x@${"a.".repeat(400_000)}!`;
     const start = performance.now();
@@ -344,6 +379,21 @@ describe("redactSourceInText", () => {
     );
   });
 
+  it.each([
+    ["https://host.example/o/r.git?=", "data=1 a=b == x"],
+    ["https://host.example/o/r.git?a=", "data=1 a=b == x"],
+    ["https://host.example/o/r.git?x=1&y=2", "x=1&y=2 and x=1"],
+    ["https://host.example/o/r.git?&&", "a&&b"],
+  ])("does not search for a query string of short values: %s", (source, text) => {
+    expect(redactSourceInText({ text, source })).toBe(text);
+  });
+
+  it("searches for a query string with one long value", () => {
+    const source = `https://host.example/o/r.git?x=1&token=${SECRET}`;
+
+    expect(redactSourceInText({ text: `query x=1&token=${SECRET}`, source })).toBe("query ***");
+  });
+
   it("replaces a query string token in its percent-decoded and parsed spellings", () => {
     const source = `https://host.example/o/r.git?token=${SECRET}%2Fx&a=b c`;
     const text = [
@@ -460,6 +510,20 @@ describe("redactSourceInError", () => {
     });
   });
 
+  it("treats an object that only claims to be a String as an object", () => {
+    const spoof = {
+      [Symbol.toStringTag]: "String",
+      toString(): string {
+        throw new Error("boom");
+      },
+      stderr: `fatal: ${source}`,
+    };
+
+    expect(
+      redactSourceInError({ error: new Error("outer", { cause: spoof }), source }),
+    ).toMatchObject({ cause: { stderr: "fatal: https://***@example.com/team/repo.git" } });
+  });
+
   it("leaves raw bytes, maps and sets out of the copy of a cause", () => {
     const failure = new Error("outer", {
       cause: {
@@ -546,6 +610,18 @@ describe("sourceHasCredentials and stripSourceCredentials", () => {
   ])("finds no credentials in %s", (source) => {
     expect(sourceHasCredentials(source)).toBe(false);
     expect(stripSourceCredentials(source)).toBe(source);
+  });
+});
+
+describe("stripSourceQueryAndFragment", () => {
+  it.each([
+    ["https://registry.example.com/npm/", "https://registry.example.com/npm/"],
+    ["https://registry.example.com/npm/#frag", "https://registry.example.com/npm/"],
+    [`https://registry.example.com/npm/?token=${SECRET}`, "https://registry.example.com/npm/"],
+    [`https://registry.example.com/npm/?token=${SECRET}#frag`, "https://registry.example.com/npm/"],
+    [`https://registry.example.com/npm/#a?token=${SECRET}`, "https://registry.example.com/npm/"],
+  ])("cuts %s at its first ? or #", (source, expected) => {
+    expect(stripSourceQueryAndFragment(source)).toBe(expected);
   });
 });
 
