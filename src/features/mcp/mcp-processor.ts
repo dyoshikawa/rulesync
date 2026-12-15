@@ -32,7 +32,11 @@ import { CommandcodeMcp } from "./commandcode-mcp.js";
 import { CommandcodePluginMcp } from "./commandcode-plugin-mcp.js";
 import { ContinueMcp } from "./continue-mcp.js";
 import { CopilotMcp } from "./copilot-mcp.js";
-import { CopilotcliMcp, warnCopilotcliOidcNotWritten } from "./copilotcli-mcp.js";
+import {
+  CopilotcliMcp,
+  dropOidcImportedFromOtherTools,
+  warnCopilotcliOidcNotWritten,
+} from "./copilotcli-mcp.js";
 import { CopilotcliPluginMcp } from "./copilotcli-plugin-mcp.js";
 import { CortexcodeMcp } from "./cortexcode-mcp.js";
 import { CrushMcp } from "./crush-mcp.js";
@@ -1610,9 +1614,16 @@ export class McpProcessor extends FeatureProcessor {
   async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
     const toolMcps = toolFiles.filter((file): file is ToolMcp => file instanceof ToolMcp);
 
-    const rulesyncMcps = toolMcps.map((toolMcp) => {
-      return toolMcp.toRulesyncMcp();
-    });
+    // `oidc` turns on Copilot CLI's OIDC token injection, so only Copilot
+    // CLI's own config may bring it into the canonical source.
+    const rulesyncMcps = toolMcps.map((toolMcp) =>
+      dropOidcImportedFromOtherTools({
+        rulesyncMcp: toolMcp.toRulesyncMcp(),
+        toolTarget: this.toolTarget,
+        global: this.global,
+        logger: this.logger,
+      }),
+    );
 
     return rulesyncMcps;
   }

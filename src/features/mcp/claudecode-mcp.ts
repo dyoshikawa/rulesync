@@ -51,11 +51,13 @@ export class ClaudecodeMcp extends ToolMcp {
 
   /**
    * Whether `fromRulesyncMcp` splits an array `command` into `command` and
-   * `args`. The plugin subclasses turn it off: they rewrite the servers
-   * themselves, and are not the `.mcp.json` this class shares with the other
-   * Claude-format writers.
+   * `args`. `augmentcode-plugin` turns it off: it splits the servers itself,
+   * through the `.augment/settings.json` conversion.
    */
   protected static readonly splitsArrayCommand: boolean = true;
+
+  /** The tool named in the warning about an array `command` that cannot be split. */
+  protected static readonly toolDisplayName: string = "Claude Code";
 
   static getSettablePaths({ global }: { global?: boolean } = {}): ToolMcpSettablePaths {
     if (global) {
@@ -157,7 +159,7 @@ export class ClaudecodeMcp extends ToolMcp {
     const mcpServers = this.splitsArrayCommand
       ? splitArrayCommandsInMcpServers({
           mcpServers: rulesyncMcp.getMcpServers(),
-          toolName: "Claude Code",
+          toolName: this.toolDisplayName,
           relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
           logger,
         })

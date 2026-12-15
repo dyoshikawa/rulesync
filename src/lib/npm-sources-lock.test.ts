@@ -10,8 +10,10 @@ import {
   createEmptyNpmLock,
   getNpmLockedSkillNames,
   getNpmLockedSource,
+  normalizeNpmLockRegistries,
   NPM_LOCKFILE_VERSION,
   readNpmLockFile,
+  registryForLockfile,
   setNpmLockedSource,
   writeNpmLockFile,
 } from "./npm-sources-lock.js";
@@ -90,5 +92,54 @@ describe("npm-sources-lock", () => {
     });
     expect(getNpmLockedSource(lock, "my-pkg")?.resolvedVersion).toBe("1.0.0");
     expect(getNpmLockedSource(lock, "other-pkg")).toBeUndefined();
+  });
+});
+
+// Obviously-fake placeholder (never a real credential).
+const MADE_UP_PASSWORD = "made-up";
+
+describe("registryForLockfile and normalizeNpmLockRegistries", () => {
+  it.each([
+    ["https://registry.example.com/npm/", "https://registry.example.com/npm/"],
+    [
+      "https://registry.example.com/npm/?access_token=made-up#frag",
+      "https://registry.example.com/npm/",
+    ],
+    [
+      `https://user:${MADE_UP_PASSWORD}@registry.example.com/npm/`,
+      "https://registry.example.com/npm/",
+    ],
+  ])("records %s as %s", (registry, expected) => {
+    expect(registryForLockfile(registry)).toBe(expected);
+  });
+
+  it("rewrites only the registries that are not in that form", () => {
+    const entry = { resolvedVersion: "1.0.0", skills: {} };
+    const lock = {
+      lockfileVersion: NPM_LOCKFILE_VERSION,
+      sources: {
+        a: { ...entry, registry: "https://registry.example.com/?access_token=made-up" },
+        b: { ...entry, registry: "https://registry.example.com/" },
+        c: entry,
+      },
+    };
+
+    expect(normalizeNpmLockRegistries(lock)).toEqual({
+      lockfileVersion: NPM_LOCKFILE_VERSION,
+      sources: {
+        a: { ...entry, registry: "https://registry.example.com/" },
+        b: { ...entry, registry: "https://registry.example.com/" },
+        c: entry,
+      },
+    });
+  });
+
+  it("returns the lockfile itself when nothing needs rewriting", () => {
+    const lock = {
+      lockfileVersion: NPM_LOCKFILE_VERSION,
+      sources: { a: { resolvedVersion: "1.0.0", skills: {}, registry: "https://r.example/" } },
+    };
+
+    expect(normalizeNpmLockRegistries(lock)).toBe(lock);
   });
 });

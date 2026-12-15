@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
-import { parseFrontmatter } from "../../utils/frontmatter.js";
+import { inspectFrontmatterFence, parseFrontmatter } from "../../utils/frontmatter.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
@@ -136,9 +136,11 @@ export abstract class PlainMarkdownCommand extends ToolCommand {
  * The body an imported plain-Markdown command keeps. The tool parses no
  * frontmatter, so a leading `---` block is prompt text to it: a valid YAML
  * block is dropped with a warning (the rulesync command carries its own
- * frontmatter), and a block that is not valid YAML is kept as part of the body
+ * frontmatter), and a block that cannot be read is kept as part of the body
  * with a warning instead of failing the whole import over a file the tool
- * reads fine.
+ * reads fine. A leading `---` line that nothing closes is no block at all
+ * (the parser would take the whole file for one and leave the body empty), so
+ * the file is kept whole, with a warning.
  */
 function importPlainMarkdownCommandBody({
   fileContent,
@@ -149,13 +151,22 @@ function importPlainMarkdownCommandBody({
   displayPath: string;
   notice: PlainMarkdownCommandImportNotice;
 }): string {
+  const fence = inspectFrontmatterFence(fileContent);
+  if (fence !== undefined && !fence.closed) {
+    warnOnceWithFallback(
+      undefined,
+      `${notice.label}: ${quoteForLog(displayPath)} opens with a \`---\` line that no \`---\` line closes, so it is imported whole as the command body. ${notice.keptReason}`,
+    );
+    return fileContent.trim();
+  }
+
   let parsed: ReturnType<typeof parseFrontmatter>;
   try {
     parsed = parseFrontmatter(fileContent);
-  } catch {
+  } catch (error) {
     warnOnceWithFallback(
       undefined,
-      `${notice.label}: the frontmatter block of ${quoteForLog(displayPath)} is not valid YAML, so it is imported as part of the command body. ${notice.keptReason}`,
+      `${notice.label}: the frontmatter block of ${quoteForLog(displayPath)} ${describeUnreadableBlock({ error, fence })}, so it is imported as part of the command body. ${notice.keptReason}`,
     );
     return fileContent.trim();
   }
@@ -168,4 +179,24 @@ function importPlainMarkdownCommandBody({
     );
   }
   return body;
+}
+
+/**
+ * Why a closed frontmatter block could not be read, as a message clause: a
+ * YAML error, a fence naming another language (`---json`), or a block over the
+ * parser's size, value or depth limits. The parser's own message is not
+ * repeated, since a YAML error quotes part of the block.
+ */
+function describeUnreadableBlock({
+  error,
+  fence,
+}: {
+  error: unknown;
+  fence: ReturnType<typeof inspectFrontmatterFence>;
+}): string {
+  if (fence !== undefined && !fence.yaml) {
+    return `is fenced as ${quoteForLog(`---${fence.language.slice(0, 40)}`)}, not as YAML`;
+  }
+  if (error instanceof Error && error.name === "YAMLException") return "is not valid YAML";
+  return "is too large or too deeply nested to read";
 }
