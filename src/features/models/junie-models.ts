@@ -585,8 +585,12 @@ function hasAmbiguousJunieHost({
  * are compared by the models.dev base URL their `baseUrl` comes from, so a
  * Google model's `id` in the path, or a trailing slash, does not make another
  * endpoint; a `baseUrl` that does not end with its API type's path is
- * compared whole. The query string is not compared, since it does not change
- * where requests go (and Azure's `api-key` would otherwise never carry over).
+ * compared whole. Their query strings must match too, apart from the
+ * parameters the import allow list trusts (see {@link untrustedJunieQuery}):
+ * any other parameter may say where requests go (a forwarding proxy's target,
+ * in whatever spelling), so a change in it makes another endpoint, while
+ * Azure's `api-version` and a `${VAR}` reference do not (and Azure's
+ * `api-key` would otherwise never carry over).
  * An ambiguous `baseUrl` (see {@link isAmbiguousJunieEndpoint}) is the same
  * endpoint only as the very same string. Junie requires `baseUrl`, so a file
  * without a string one has no endpoint its credentials were used with.
@@ -603,8 +607,8 @@ function isSameJunieEndpoint({
   if (isAmbiguousJunieEndpoint(existing.baseUrl) || isAmbiguousJunieEndpoint(generated.baseUrl)) {
     return false;
   }
-  if (hasJunieProxyTarget(existing.baseUrl) || hasJunieProxyTarget(generated.baseUrl)) {
-    return junieEndpointWithQuery(existing.baseUrl) === junieEndpointWithQuery(generated.baseUrl);
+  if (untrustedJunieQuery(existing.baseUrl) !== untrustedJunieQuery(generated.baseUrl)) {
+    return false;
   }
   const existingApi = junieProfileApi({ ...existing, baseUrl: existing.baseUrl });
   const generatedApi = junieProfileApi({ ...generated, baseUrl: generated.baseUrl });
@@ -644,23 +648,23 @@ function isV49JunieBaseUrl({
 const URL_IN_QUERY_PATTERN = /:\/\/|%3A%2F%2F/i;
 
 /**
- * Whether the query string of a `baseUrl` holds a URL, as a forwarding proxy's
- * does: the proxy sends the request there, so the query string is part of
- * where requests go.
+ * The query string of a `baseUrl` without the parameters the import allow
+ * list trusts as settings rather than a destination: `api-version` with an
+ * Azure-shaped value and a parameter whose value is a whole `${VAR}`
+ * reference (see {@link isTrustedJunieQueryParameter}). What is left is kept
+ * as written, in order and without trailing slashes; `""` when nothing is.
  */
-function hasJunieProxyTarget(baseUrl: string): boolean {
+function untrustedJunieQuery(baseUrl: string): string {
   const { rest } = splitJunieUrl({ url: baseUrl, suffix: "" });
-  return rest.startsWith("?") && URL_IN_QUERY_PATTERN.test(rest);
-}
-
-/**
- * A `baseUrl` reduced to where a forwarding proxy sends its requests: the
- * endpoint of its path (see {@link normalizeJunieEndpoint}) followed by its
- * query string as written, without trailing slashes.
- */
-function junieEndpointWithQuery(baseUrl: string): string {
-  const { path, rest } = splitJunieUrl({ url: baseUrl, suffix: "" });
-  return `${normalizeJunieEndpoint(path)}${trimTrailingSlashes(rest)}`;
+  if (rest === "") return "";
+  if (!rest.startsWith("?")) return trimTrailingSlashes(rest);
+  return trimTrailingSlashes(
+    rest
+      .slice(1)
+      .split("&")
+      .filter((parameter) => !isTrustedJunieQueryParameter(parameter))
+      .join("&"),
+  );
 }
 
 /** The endpoint path a generated profile's `baseUrl` ends its path with. */
@@ -1228,16 +1232,23 @@ function isImportableJunieUrlRest({ path, rest }: { path: string; rest: string }
   return rest
     .slice(1)
     .split("&")
-    .every((parameter) => {
-      const separator = parameter.indexOf("=");
-      if (separator <= 0) return false;
-      const name = parameter.slice(0, separator);
-      const value = parameter.slice(separator + 1);
-      return (
-        ENV_REFERENCE_PATTERN.test(value) ||
-        (JUNIE_NON_SECRET_QUERY_PARAMETERS.has(name) && JUNIE_API_VERSION_VALUE_PATTERN.test(value))
-      );
-    });
+    .every((parameter) => isTrustedJunieQueryParameter(parameter));
+}
+
+/**
+ * Whether one `name=value` query parameter is a setting the import allow list
+ * trusts: a value that is exactly a `${VAR}` reference, or a name from
+ * {@link JUNIE_NON_SECRET_QUERY_PARAMETERS} with a documented value shape.
+ */
+function isTrustedJunieQueryParameter(parameter: string): boolean {
+  const separator = parameter.indexOf("=");
+  if (separator <= 0) return false;
+  const name = parameter.slice(0, separator);
+  const value = parameter.slice(separator + 1);
+  return (
+    ENV_REFERENCE_PATTERN.test(value) ||
+    (JUNIE_NON_SECRET_QUERY_PARAMETERS.has(name) && JUNIE_API_VERSION_VALUE_PATTERN.test(value))
+  );
 }
 
 // The way out every refused `baseUrl` shares, and the form a refused query

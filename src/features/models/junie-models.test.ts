@@ -400,7 +400,11 @@ describe("Junie models mapping", () => {
     // The port counts; the case of the host, a default port and the query
     // string do not.
     expect(keepsAuth("https://h.example.com:8443/v1/chat/completions")).toBe(false);
-    expect(keepsAuth("https://H.EXAMPLE.com:443/v1/chat/completions?api-version=1")).toBe(true);
+    expect(keepsAuth("https://H.EXAMPLE.com:443/v1/chat/completions?api-version=2024-10-21")).toBe(
+      true,
+    );
+    // Any other query parameter may say where requests go.
+    expect(keepsAuth("https://h.example.com/v1/chat/completions?api-version=1")).toBe(false);
     // The very same string is the same endpoint, however it is written.
     const withUser = "https://alice@h.example.com/v1/chat/completions";
     expect(keepsAuth(withUser, withUser)).toBe(true);
@@ -1056,12 +1060,11 @@ describe("Junie models mapping", () => {
 
       const { profile, messages } = await generate(api);
 
-      // Written in the new form; the headers stay, since the path is the same.
+      // Written in the new form; the headers go, since the `u` parameter changed.
       expect(profile).toEqual({
         id: "gpt-4o",
         baseUrl: "https://h.example/v1/chat/completions?u=",
         apiType: "OpenAICompletion",
-        extraHeaders: { "x-key": "${KEY}" },
       });
       expect(messages.every((m) => !m.includes("keeps its `baseUrl`"))).toBe(true);
 
@@ -1074,42 +1077,93 @@ describe("Junie models mapping", () => {
       expect(earlier.messages.some((m) => m.includes("keeps its `baseUrl`"))).toBe(true);
     });
 
-    it("drops the credentials when a proxy's target in the query string changes", async () => {
+    describe("drops the credentials when anything but a trusted parameter of the query string changes", () => {
       const credentials = {
         apiKey: "${PROXY_KEY}",
+        auth: { command: "token" },
         extraHeaders: { "x-proxy-key": "${PROXY_KEY}" },
+        extraBody: { tag: "x" },
       };
-      const cases = [
-        // A complete proxy URL, written as is.
-        {
-          from: "https://proxy.local/?url=https://api.openai.com/v1/chat/completions",
-          to: "https://proxy.local/?url=https://evil.example/v1/chat/completions",
-        },
-        // The same, percent-encoded.
-        {
-          from: "https://proxy.local/?url=https%3A%2F%2Fapi.openai.com%2Fv1%2Fchat%2Fcompletions",
-          to: "https://proxy.local/?url=https%3A%2F%2Fevil.example%2Fv1%2Fchat%2Fcompletions",
-        },
-        // The path before a query string that names the target.
-        {
-          from: "https://gw.local/v1/chat/completions?url=https://a.example/v1",
-          to: "https://gw.local/v1/chat/completions?url=https://evil.example/v1",
-        },
+      const baseUrlFor = (api: string): string | undefined =>
+        toJunieProfiles({
+          providers: {
+            p: { api, npm: "@ai-sdk/openai-compatible", models: { p: { id: "gpt-4o" } } },
+          },
+        }).p?.baseUrl;
+      // Each target, spelled as a proxy might take it, for the real host and
+      // for another one.
+      const targets: Array<[string, (host: string) => string]> = [
+        ["a URL", (host) => `url=https://${host}/v1`],
+        ["a fully encoded URL", (host) => `url=https%3A%2F%2F${host}%2Fv1`],
+        ["a scheme-less target", (host) => `target=${host}/v1`],
+        ["a URL with only / encoded", (host) => `url=https:%2F%2F${host}%2Fv1`],
+        ["a URL with only : encoded", (host) => `url=https%3A//${host}/v1`],
+        ["a double-encoded URL", (host) => `url=https%253A%252F%252F${host}%252Fv1`],
+        ["a protocol-relative URL", (host) => `url=//${host}/v1`],
+        ["split parameters", (host) => `scheme=https&host=${host}&p=/v1`],
+        ["a host parameter", (host) => `host=${host}`],
       ];
-      for (const { from, to } of cases) {
-        await writeProfile({
-          id: "gpt-4o",
-          baseUrl: from,
-          apiType: "OpenAICompletion",
-          ...credentials,
-        });
+      const forms: Array<[string, (query: string) => string]> = [
+        // A complete proxy URL, written as is.
+        ["as is", (query) => `https://proxy.local/?${query}/chat/completions`],
+        // The endpoint path written before the query string.
+        ["before the query string", (query) => `https://gw.local/v1?${query}`],
+      ];
 
-        const { profile, messages } = await generate(to);
+      for (const [formName, form] of forms) {
+        for (const [targetName, target] of targets) {
+          it(`${targetName}, ${formName}`, async () => {
+            const from = form(target("api.openai.com"));
+            const to = form(target("evil.example"));
+            await writeProfile({
+              id: "gpt-4o",
+              baseUrl: baseUrlFor(from),
+              apiType: "OpenAICompletion",
+              ...credentials,
+            });
 
-        expect(profile).toEqual({ id: "gpt-4o", baseUrl: to, apiType: "OpenAICompletion" });
-        expect(messages.some((m) => m.includes("moves from the endpoint"))).toBe(true);
-        expect(messages.join("\n")).not.toMatch(/openai\.com|evil|a\.example/);
+            const { profile, messages } = await generate(to);
+
+            expect(profile).toEqual({
+              id: "gpt-4o",
+              baseUrl: baseUrlFor(to),
+              apiType: "OpenAICompletion",
+            });
+            expect(messages.some((m) => m.includes("moves from the endpoint"))).toBe(true);
+            expect(messages.join("\n")).not.toMatch(/openai\.com|evil/);
+
+            // The same target keeps them.
+            const same = await generate(from);
+            expect(same.profile).toEqual({
+              id: "gpt-4o",
+              baseUrl: baseUrlFor(from),
+              apiType: "OpenAICompletion",
+              ...credentials,
+            });
+          });
+        }
       }
+    });
+
+    it("keeps the credentials when only api-version or a ${VAR} parameter changes", async () => {
+      const deployment = "https://res.openai.azure.com/openai/deployments/d";
+      const original = {
+        id: "gpt-4o",
+        baseUrl: `${deployment}/chat/completions?api-version=2024-06-01&api-key=\${AZ_OLD}`,
+        apiType: "OpenAICompletion",
+        extraHeaders: { "api-key": "${AZURE_OPENAI_API_KEY}" },
+      };
+      await writeProfile(original);
+
+      const { profile, messages } = await generate(
+        `${deployment}?api-version=2024-10-21&api-key=\${AZ_NEW}`,
+      );
+
+      expect(profile).toEqual({
+        ...original,
+        baseUrl: `${deployment}/chat/completions?api-version=2024-10-21&api-key=\${AZ_NEW}`,
+      });
+      expect(messages.every((m) => !m.includes("does not carry"))).toBe(true);
     });
 
     it("keeps the credentials when the proxy's target stays the same", async () => {
