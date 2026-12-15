@@ -70,6 +70,123 @@ describe("AugmentcodePluginMcp", () => {
     });
   });
 
+  describe("plugin-root anchoring", () => {
+    const generate = async (mcpServers: Record<string, unknown>) => {
+      const logger = createMockLogger();
+      const mcp = await AugmentcodePluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: rulesyncMcpOf(mcpServers),
+        logger,
+      });
+      return { mcp, servers: JSON.parse(mcp.getFileContent()).mcpServers, logger };
+    };
+
+    it("should anchor a relative command and the script a runner executes", async () => {
+      const { servers, logger } = await generate({
+        bundled: { command: "./servers/db-server", args: ["--config", "./config.json"] },
+        bare: { command: "servers/db-server" },
+        script: { command: "node", args: ["./dist/server.js", "./docs"] },
+        inline: { command: ["uv", "run", "./server.py"] },
+        spaced: { command: "./My Tools/server" },
+      });
+
+      expect(servers).toEqual({
+        bundled: {
+          command: "${AUGMENT_PLUGIN_ROOT}/servers/db-server",
+          args: ["--config", "./config.json"],
+        },
+        bare: { command: "${AUGMENT_PLUGIN_ROOT}/servers/db-server" },
+        script: { command: "node", args: ["${AUGMENT_PLUGIN_ROOT}/dist/server.js", "./docs"] },
+        inline: { command: "uv", args: ["run", "${AUGMENT_PLUGIN_ROOT}/server.py"] },
+        spaced: { command: "${AUGMENT_PLUGIN_ROOT}/My Tools/server" },
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should leave executables on PATH, outside paths, variables and other fields as written", async () => {
+      const mcpServers = {
+        npx: { command: "npx", args: ["-y", "@upstash/context7-mcp"] },
+        absolute: { command: "/usr/local/bin/server" },
+        home: { command: "~/bin/server" },
+        parent: { command: "../shared/server" },
+        variable: { command: "${AUGGIE_PLUGIN_ROOT}/bin/server" },
+        data: { command: "npx", args: ["-y", "server-filesystem", "./docs"] },
+        fields: {
+          command: "node",
+          args: ["-e", "./not-a-script.js"],
+          env: { CONFIG: "./config.json" },
+          cwd: "./work",
+        },
+        remote: { type: "http", url: "https://example.com/mcp", headers: { "X-Path": "./x" } },
+      };
+
+      const { servers } = await generate(mcpServers);
+
+      expect(servers).toEqual(mcpServers);
+    });
+
+    it("should not anchor a command line, which Auggie 1.3.0+ reads as one executable name", async () => {
+      const { servers, logger } = await generate({
+        scoped: { command: "npx -y @upstash/context7-mcp" },
+        script: { command: "node ./dist/server.js" },
+        padded: { command: " ./servers/db-server" },
+      });
+
+      expect(servers).toEqual({
+        scoped: { command: "npx -y @upstash/context7-mcp" },
+        script: { command: "node ./dist/server.js" },
+        padded: { command: " ./servers/db-server" },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+    });
+
+    it("should import every braced plugin-root spelling back as a ./ path", async () => {
+      const mcp = new AugmentcodePluginMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: {
+            augment: { command: "${AUGMENT_PLUGIN_ROOT}/servers/db-server" },
+            auggie: { command: "node", args: ["${AUGGIE_PLUGIN_ROOT}/dist/server.js"] },
+            claude: { command: "uv", args: ["run", "${CLAUDE_PLUGIN_ROOT}/server.py"] },
+            data: {
+              command: "npx",
+              args: ["-y", "server-filesystem", "${AUGMENT_PLUGIN_ROOT}/docs"],
+              env: { CONFIG: "${AUGMENT_PLUGIN_ROOT}/config.json" },
+            },
+            shell: { command: "$AUGMENT_PLUGIN_ROOT/servers/db-server" },
+          },
+        }),
+      });
+
+      expect(JSON.parse(mcp.toRulesyncMcp().getFileContent()).mcpServers).toEqual({
+        augment: { command: "./servers/db-server" },
+        auggie: { command: "node", args: ["./dist/server.js"] },
+        claude: { command: "uv", args: ["run", "./server.py"] },
+        // A data argument and an `env` value generate never anchors, and the
+        // unbraced spelling Auggie does not replace, stay as written.
+        data: {
+          command: "npx",
+          args: ["-y", "server-filesystem", "${AUGMENT_PLUGIN_ROOT}/docs"],
+          env: { CONFIG: "${AUGMENT_PLUGIN_ROOT}/config.json" },
+        },
+        shell: { command: "$AUGMENT_PLUGIN_ROOT/servers/db-server" },
+      });
+    });
+
+    it("should round-trip anchored paths through generate and import", async () => {
+      const source = {
+        bundled: { command: "./servers/db-server" },
+        script: { command: "node", args: ["./dist/server.js", "./docs"] },
+      };
+
+      const { mcp } = await generate(source);
+
+      expect(JSON.parse(mcp.toRulesyncMcp().getFileContent()).mcpServers).toEqual(source);
+    });
+  });
+
   it("should return an AugmentcodePluginMcp for deletion", () => {
     const mcp = AugmentcodePluginMcp.forDeletion({
       outputRoot: testDir,

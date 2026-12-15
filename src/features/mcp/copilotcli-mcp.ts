@@ -40,6 +40,12 @@ import {
   type ToolMcpParams,
   ToolMcpSettablePaths,
 } from "./tool-mcp.js";
+import {
+  namespaceToolOnlyMcpKeys,
+  readToolOnlyMcpKeys,
+  takeToolOnlyMcpKeys,
+  type ToolOnlyMcpKey,
+} from "./tool-only-mcp-keys.js";
 
 type CopilotcliMcpConfig = {
   mcpServers?: Record<string, McpServer & Record<string, unknown>>;
@@ -302,10 +308,15 @@ function flattenOauthForCopilotcli({
 }
 
 /**
- * Copilot CLI OAuth fields of a remote server with no canonical counterpart:
- * `oauthPublicClient` (`false` for a confidential client with a stored secret)
- * and `oauthGrantType` (`"authorization_code"` by default, or
- * `"client_credentials"` for the headless flow). They are authored under a
+ * Copilot CLI fields with no canonical counterpart: the OAuth fields of a
+ * remote server, `oauthPublicClient` (`false` for a confidential client with a
+ * stored secret) and `oauthGrantType` (`"authorization_code"` by default, or
+ * `"client_credentials"` for the headless flow), and `oidc`, which turns on
+ * OIDC token injection. With `oidc: true` Copilot CLI sends the token as a
+ * `Bearer` `Authorization` header to a remote server, and fills in any
+ * `GITHUB_COPILOT_OIDC_MCP_TOKEN` / `GITHUB_COPILOT_OIDC_MCP_TOKEN_<SUFFIX>`
+ * variable the `env` block of a local server references, so `oidc` is the one
+ * field here a local server keeps. They are authored under a
  * `copilotcli`-prefixed key, which import writes, and
  * `RulesyncMcp.getMcpServers()` strips both spellings, so no other tool's
  * config receives them; the generator here reads them back off the unfiltered
@@ -315,30 +326,41 @@ function flattenOauthForCopilotcli({
  *
  * @see https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
  */
-const COPILOTCLI_ONLY_OAUTH_FIELDS: readonly {
-  canonical: "copilotcliOauthPublicClient" | "copilotcliOauthGrantType";
-  copilotcli: string;
-  accepts: (value: unknown) => boolean;
+const COPILOTCLI_ONLY_FIELDS: readonly (ToolOnlyMcpKey & {
   expected: string;
-}[] = [
+  /** Whether Copilot CLI reads the field on remote (http/sse) servers only. */
+  remoteOnly: boolean;
+})[] = [
   {
     canonical: "copilotcliOauthPublicClient",
-    copilotcli: "oauthPublicClient",
+    native: "oauthPublicClient",
     accepts: (value) => typeof value === "boolean",
     expected: "true or false",
+    remoteOnly: true,
   },
   {
     canonical: "copilotcliOauthGrantType",
-    copilotcli: "oauthGrantType",
+    native: "oauthGrantType",
     accepts: (value) => typeof value === "string" && value.trim() !== "",
     expected: "a non-blank string",
+    remoteOnly: true,
+  },
+  {
+    canonical: "copilotcliOidc",
+    native: "oidc",
+    accepts: (value) => typeof value === "boolean",
+    expected: "true or false",
+    remoteOnly: false,
   },
 ];
 
+/** The Copilot-only fields a local (stdio) server keeps as well. */
+const COPILOTCLI_ONLY_LOCAL_FIELDS = COPILOTCLI_ONLY_FIELDS.filter((field) => !field.remoteOnly);
+
 /**
- * The Copilot-only OAuth fields of one raw canonical server entry, so the
- * generator sees them after the shared map stripped them. Each is kept under
- * the key it was written with (the namespaced one wins over the raw Copilot CLI
+ * The Copilot-only fields of one raw canonical server entry, so the generator
+ * sees them after the shared map stripped them. Each is kept under the key it
+ * was written with (the namespaced one wins over the raw Copilot CLI
  * spelling), so a later warning names the key the author wrote.
  *
  * A namespaced value of the wrong type, or a blank `copilotcliOauthGrantType`,
@@ -347,7 +369,7 @@ const COPILOTCLI_ONLY_OAUTH_FIELDS: readonly {
  * value of the wrong type, or a blank raw grant type, is dropped here with a
  * warning.
  */
-function readCopilotcliOnlyOauthFields({
+function readCopilotcliOnlyFields({
   serverName,
   rawServer,
   logger,
@@ -358,71 +380,50 @@ function readCopilotcliOnlyOauthFields({
 }): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   if (!isPlainObject(rawServer)) return result;
-  for (const { canonical, copilotcli, accepts, expected } of COPILOTCLI_ONLY_OAUTH_FIELDS) {
-    const key = rawServer[canonical] !== undefined ? canonical : copilotcli;
-    const value = rawServer[key];
-    if (value === undefined) continue;
-    if (accepts(value)) {
-      result[key] = value;
-      continue;
-    }
+  const { found, rejected } = readToolOnlyMcpKeys({
+    keys: COPILOTCLI_ONLY_FIELDS,
+    rawServer,
+    invalidCanonical: "reject",
+  });
+  for (const { key, value } of found) {
+    result[key] = value;
+  }
+  for (const { entry, key } of rejected) {
     logger?.warn(
-      `[CopilotcliMcp] MCP server ${quoteForLog(serverName)}: dropping malformed '${key}': expected ${expected}.`,
+      `[CopilotcliMcp] MCP server ${quoteForLog(serverName)}: dropping malformed '${key}': expected ${entry.expected}.`,
     );
   }
   return result;
 }
 
 /**
- * Split the Copilot-only OAuth fields that `readCopilotcliOnlyOauthFields`
- * merged back off a server: `fields` holds them under the names Copilot CLI
- * reads, `authoredKeys` the keys they were written with, `rest` everything
- * else.
+ * Split the Copilot-only fields that `readCopilotcliOnlyFields` merged back off
+ * a server: `fields` holds the ones this kind of server keeps, under the names
+ * Copilot CLI reads, `droppedKeys` the keys (as they were written) of the
+ * remote-only ones a local server cannot carry, `rest` everything else.
  */
-function takeCopilotcliOnlyOauthFields<T extends Record<string, unknown>>(
-  server: T,
-): {
+function takeCopilotcliOnlyFields<T extends Record<string, unknown>>({
+  server,
+  remote,
+}: {
+  server: T;
+  remote: boolean;
+}): {
   fields: Record<string, unknown>;
-  authoredKeys: string[];
+  droppedKeys: string[];
   rest: T;
 } {
+  const { taken, rest } = takeToolOnlyMcpKeys({ keys: COPILOTCLI_ONLY_FIELDS, server });
   const fields: Record<string, unknown> = {};
-  const authoredKeys: string[] = [];
-  const rest: T = { ...server };
-  for (const { canonical, copilotcli } of COPILOTCLI_ONLY_OAUTH_FIELDS) {
-    const key =
-      rest[canonical] !== undefined
-        ? canonical
-        : rest[copilotcli] !== undefined
-          ? copilotcli
-          : undefined;
-    if (key !== undefined) {
-      fields[copilotcli] = rest[key];
-      authoredKeys.push(key);
+  const droppedKeys: string[] = [];
+  for (const { entry, key, value } of taken) {
+    if (remote || !entry.remoteOnly) {
+      fields[entry.native] = value;
+    } else {
+      droppedKeys.push(key);
     }
-    delete rest[canonical];
-    delete rest[copilotcli];
   }
-  return { fields, authoredKeys, rest };
-}
-
-/**
- * Reverse of {@link takeCopilotcliOnlyOauthFields} for import: move Copilot
- * CLI's `oauthPublicClient` / `oauthGrantType` to their namespaced canonical
- * keys. A value of the wrong type keeps its Copilot CLI spelling, which
- * `getMcpServers()` strips as well, so it reaches no other tool either; the
- * next generate reports it.
- */
-function namespaceCopilotcliOnlyOauthFields(
-  server: Record<string, unknown>,
-): Record<string, unknown> {
-  const result: Record<string, unknown> = { ...server };
-  for (const { canonical, copilotcli, accepts } of COPILOTCLI_ONLY_OAUTH_FIELDS) {
-    if (!accepts(result[copilotcli])) continue;
-    result[canonical] = result[copilotcli];
-    delete result[copilotcli];
-  }
-  return result;
+  return { fields, droppedKeys, rest };
 }
 
 /**
@@ -433,8 +434,10 @@ function namespaceCopilotcliOnlyOauthFields(
  * the file still carries is kept as the base, with the flat fields winning, as
  * Copilot CLI's own migration does. `auth` is removed once `redirectPort` was
  * its only key. The Copilot-only fields with no canonical counterpart
- * (`oauthPublicClient`, `oauthGrantType`) move to their namespaced keys (see
- * `COPILOTCLI_ONLY_OAUTH_FIELDS`), so they do not reach other tools.
+ * (`oauthPublicClient`, `oauthGrantType`, `oidc`) move to their namespaced keys
+ * (see `COPILOTCLI_ONLY_FIELDS`), so they do not reach other tools. A value of
+ * the wrong type keeps its Copilot CLI spelling, which `getMcpServers()` strips
+ * as well, so it reaches no other tool either; the next generate reports it.
  */
 function nestOauthFromCopilotcli(server: Record<string, unknown>): Record<string, unknown> {
   const { oauthClientId, oauthScopes, auth, oauth: legacyOauth, ...rest } = server;
@@ -468,7 +471,7 @@ function nestOauthFromCopilotcli(server: Record<string, unknown>): Record<string
   } else if (legacyOauth !== undefined) {
     result["oauth"] = legacyOauth;
   }
-  return namespaceCopilotcliOnlyOauthFields(result);
+  return namespaceToolOnlyMcpKeys({ keys: COPILOTCLI_ONLY_FIELDS, server: result });
 }
 
 /**
@@ -529,19 +532,21 @@ function addTypeField(mcpServers: McpServers, logger?: Logger): CopilotcliMcpCon
       // through `disabledMcpServers` in its settings file, written by
       // `CopilotcliMcp.getAuxiliaryFiles`.
       const { httpUrl: _httpUrl, disabled: _disabled, ...rest } = parsed;
-      const { fields: copilotcliOnlyOauth, rest: withoutCopilotcliOnlyOauth } =
-        takeCopilotcliOnlyOauthFields(rest);
+      const { fields: copilotcliOnly, rest: withoutCopilotcliOnly } = takeCopilotcliOnlyFields({
+        server: rest,
+        remote: true,
+      });
       result[name] = {
         ...flattenOauthForCopilotcli({
           server: renameEnabledToolsToTools({
-            server: withoutCopilotcliOnlyOauth,
+            server: withoutCopilotcliOnly,
             serverName: name,
             logger,
           }),
           serverName: name,
           logger,
         }),
-        ...copilotcliOnlyOauth,
+        ...copilotcliOnly,
         type,
         url,
       };
@@ -563,9 +568,15 @@ function addTypeField(mcpServers: McpServers, logger?: Logger): CopilotcliMcpCon
         `[CopilotcliMcp] MCP server ${quoteForLog(name)}: dropping 'oauth', which Copilot CLI reads only on remote (http/sse) servers.`,
       );
     }
-    const { authoredKeys: localCopilotcliOnlyOauthKeys, rest: localWithoutCopilotcliOnlyOauth } =
-      takeCopilotcliOnlyOauthFields(local);
-    for (const key of localCopilotcliOnlyOauthKeys) {
+    // `oidc` is the one Copilot-only field a local server keeps: Copilot CLI
+    // injects the token into the `GITHUB_COPILOT_OIDC_MCP_TOKEN*` variables its
+    // `env` block references.
+    const {
+      fields: localCopilotcliOnly,
+      droppedKeys: localRemoteOnlyKeys,
+      rest: localWithoutCopilotcliOnly,
+    } = takeCopilotcliOnlyFields({ server: local, remote: false });
+    for (const key of localRemoteOnlyKeys) {
       logger?.warn(
         `[CopilotcliMcp] MCP server ${quoteForLog(name)}: dropping '${key}', which Copilot CLI reads only on remote (http/sse) servers.`,
       );
@@ -584,10 +595,11 @@ function addTypeField(mcpServers: McpServers, logger?: Logger): CopilotcliMcpCon
 
     result[name] = {
       ...renameEnabledToolsToTools({
-        server: localWithoutCopilotcliOnlyOauth,
+        server: localWithoutCopilotcliOnly,
         serverName: name,
         logger,
       }),
+      ...localCopilotcliOnly,
       type,
       command: head,
       ...(tail.length > 0 && { args: tail }),
@@ -618,9 +630,12 @@ function removeTypeField(config: CopilotcliMcpConfig): McpServers {
     // Copilot CLI's flat OAuth fields are folded back into the canonical
     // `oauth` object first (see `nestOauthFromCopilotcli`). Only a remote
     // server (one with a url) is folded, matching generate, which writes
-    // OAuth for remote servers only; a local entry is left as it is.
+    // OAuth for remote servers only; a local entry is left as it is, apart from
+    // `oidc`, the one Copilot-only field a local server carries too.
     const { tools, ...withoutTools } =
-      server.url !== undefined ? nestOauthFromCopilotcli(server) : server;
+      server.url !== undefined
+        ? nestOauthFromCopilotcli(server)
+        : namespaceToolOnlyMcpKeys({ keys: COPILOTCLI_ONLY_LOCAL_FIELDS, server });
     const restored = (
       isStringArray(tools)
         ? { ...withoutTools, enabledTools: tools }
@@ -1080,7 +1095,7 @@ export class CopilotcliMcp extends ToolMcp {
         : existingDisabled !== undefined && !isStringArray(existingDisabled)
           ? "has a disabledMcpServers value that is not an array of server names"
           : undefined;
-    // The Copilot-only OAuth fields are stripped by `getMcpServers()` so they
+    // The Copilot-only fields are stripped by `getMcpServers()` so they
     // cannot leak into other tools' configs; read them back off the unfiltered
     // source JSON.
     const mcpServers = Object.fromEntries(
@@ -1100,7 +1115,7 @@ export class CopilotcliMcp extends ToolMcp {
           name,
           {
             ...server,
-            ...readCopilotcliOnlyOauthFields({
+            ...readCopilotcliOnlyFields({
               serverName: name,
               rawServer: rulesyncMcp.getRawMcpServer(name),
               logger,

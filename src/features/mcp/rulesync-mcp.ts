@@ -709,7 +709,9 @@ export class RulesyncMcp extends RulesyncFile {
           // keys — and the raw `oauthPublicClient` / `oauthGrantType` an earlier
           // Copilot CLI import left or a copied Copilot CLI entry holds — are
           // re-merged by the copilotcli generator; only Copilot CLI's OAuth flow
-          // reads them.
+          // reads them. `copilotcliOidc` and the raw `oidc` are the same
+          // arrangement: the flag makes Copilot CLI attach an OIDC token to
+          // the server, which no other tool's config should ask for.
           // `enabled` is stripped because OpenCode, Kilo, Grok Build
           // and Goose have a NATIVE `enabled` field with different semantics a
           // leaked value would silently collide with.
@@ -742,6 +744,8 @@ export class RulesyncMcp extends RulesyncFile {
               "copilotcliOauthGrantType",
               "oauthPublicClient",
               "oauthGrantType",
+              "copilotcliOidc",
+              "oidc",
               "oauth_client_id",
               "oauth_client_secret",
               "oauth_callback_port",

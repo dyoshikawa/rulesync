@@ -1300,6 +1300,117 @@ describe("CopilotcliMcp", () => {
         });
       });
     });
+
+    describe("Copilot-only oidc field (issue #4289)", () => {
+      it("should write copilotcliOidc as oidc on remote and local servers", async () => {
+        const { servers, warn } = await generate({
+          remote: { type: "http", url: "https://example.com/mcp", copilotcliOidc: true },
+          local: {
+            command: "node",
+            args: ["server.js"],
+            env: { TOKEN: "${GITHUB_COPILOT_OIDC_MCP_TOKEN_MY_SVC}" },
+            copilotcliOidc: true,
+          },
+          off: { command: "uvx", copilotcliOidc: false },
+        });
+
+        expect(servers).toEqual({
+          remote: { type: "http", url: "https://example.com/mcp", oidc: true },
+          local: {
+            type: "stdio",
+            command: "node",
+            args: ["server.js"],
+            env: { TOKEN: "${GITHUB_COPILOT_OIDC_MCP_TOKEN_MY_SVC}" },
+            oidc: true,
+          },
+          off: { type: "stdio", command: "uvx", oidc: false },
+        });
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("should honour the raw oidc spelling and let the namespaced key win over it", async () => {
+        const { servers, warn } = await generate({
+          raw: { type: "http", url: "https://example.com/mcp", oidc: true },
+          both: { command: "node", copilotcliOidc: false, oidc: true },
+        });
+
+        expect(servers).toEqual({
+          raw: { type: "http", url: "https://example.com/mcp", oidc: true },
+          both: { type: "stdio", command: "node", oidc: false },
+        });
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("should drop a malformed raw oidc with a warning", async () => {
+        const { servers, warn } = await generate({
+          remote: { type: "http", url: "https://example.com/mcp", oidc: "true" },
+        });
+
+        expect(servers).toEqual({ remote: { type: "http", url: "https://example.com/mcp" } });
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining("dropping malformed 'oidc': expected true or false"),
+        );
+      });
+
+      it("should reject a source with a non-boolean copilotcliOidc", () => {
+        expect(
+          () =>
+            new RulesyncMcp({
+              relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+              relativeFilePath: "mcp.json",
+              fileContent: JSON.stringify({
+                mcpServers: { local: { command: "node", copilotcliOidc: "true" } },
+              }),
+              validate: true,
+            }),
+        ).toThrow();
+      });
+
+      it("should round-trip oidc through import and generate on remote and local servers", async () => {
+        const native = {
+          remote: { type: "http", url: "https://example.com/mcp", oidc: true },
+          local: { type: "stdio", command: "node", oidc: true },
+        };
+
+        const imported = importServers(native);
+
+        expect(imported).toEqual({
+          remote: { type: "http", url: "https://example.com/mcp", copilotcliOidc: true },
+          local: { command: "node", copilotcliOidc: true },
+        });
+        const { servers } = await generate(imported);
+        expect(servers).toEqual(native);
+      });
+
+      it("should keep a malformed oidc under its raw key on import", () => {
+        expect(importServers({ local: { type: "stdio", command: "node", oidc: "yes" } })).toEqual({
+          local: { command: "node", oidc: "yes" },
+        });
+      });
+
+      it("should keep both spellings out of other targets' MCP output", async () => {
+        const rulesyncMcp = new RulesyncMcp({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "mcp.json",
+          fileContent: JSON.stringify({
+            mcpServers: {
+              namespaced: { type: "http", url: "https://example.com/mcp", copilotcliOidc: true },
+              raw: { command: "node", oidc: true },
+            },
+          }),
+        });
+
+        expect(rulesyncMcp.getMcpServers()).toEqual({
+          namespaced: { type: "http", url: "https://example.com/mcp" },
+          raw: { command: "node" },
+        });
+        const claudecodeMcp = await ClaudecodeMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp,
+        });
+        expect(JSON.stringify(claudecodeMcp.getJson())).not.toMatch(/oidc/i);
+      });
+    });
   });
 
   describe("validate", () => {
