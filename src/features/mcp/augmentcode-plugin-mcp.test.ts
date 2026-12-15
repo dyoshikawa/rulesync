@@ -175,6 +175,74 @@ describe("AugmentcodePluginMcp", () => {
       });
     });
 
+    const importServers = (mcpServers: Record<string, unknown>) =>
+      JSON.parse(
+        new AugmentcodePluginMcp({
+          outputRoot: testDir,
+          relativeDirPath: ".",
+          relativeFilePath: ".mcp.json",
+          fileContent: JSON.stringify({ mcpServers }),
+        })
+          .toRulesyncMcp()
+          .getFileContent(),
+      ).mcpServers;
+
+    it("should keep an anchored command line as written through import and generate", async () => {
+      // Works on Auggie 1.2.x, which runs it through a shell. Its `./` form is
+      // a command line generate would not anchor again.
+      const native = {
+        shell: { command: "${AUGMENT_PLUGIN_ROOT}/bin/server --port 3000" },
+        runner: { command: "${CLAUDE_PLUGIN_ROOT}/bin/node ./dist/server.js" },
+      };
+
+      const imported = importServers(native);
+      const { mcp, servers } = await generate(imported);
+
+      expect(imported).toEqual(native);
+      expect(servers).toEqual(native);
+      expect(importServers(JSON.parse(mcp.getFileContent()).mcpServers)).toEqual(native);
+      const { servers: regenerated } = await generate(importServers(servers));
+      expect(regenerated).toEqual(native);
+    });
+
+    it("should not anchor a path whose .. segments lead out of the plugin", async () => {
+      const source = {
+        dotParent: { command: "./../evil" },
+        nested: { command: "servers/../../evil" },
+        windows: { command: ".\\..\\evil.exe" },
+        script: { command: "node", args: ["./dist/../../s.js"] },
+        inside: { command: "./servers/../bin/server" },
+      };
+
+      const { mcp, servers } = await generate(source);
+
+      expect(servers).toEqual({
+        ...source,
+        inside: { command: "${AUGMENT_PLUGIN_ROOT}/servers/../bin/server" },
+      });
+      // What generate left alone imports unchanged; the anchored path with a
+      // `..` segment keeps its placeholder, which generate then passes through.
+      const imported = importServers(JSON.parse(mcp.getFileContent()).mcpServers);
+      expect(imported).toEqual(servers);
+      const { servers: regenerated } = await generate(imported);
+      expect(regenerated).toEqual(servers);
+    });
+
+    it("should not relativize a plugin-root path with a .. segment on import", async () => {
+      const native = {
+        command: { command: "${CLAUDE_PLUGIN_ROOT}/../../evil" },
+        middle: { command: "${AUGMENT_PLUGIN_ROOT}/bin/../../evil" },
+        script: { command: "node", args: ["${AUGGIE_PLUGIN_ROOT}/../s.js"] },
+        windows: { command: "${AUGMENT_PLUGIN_ROOT}/..\\evil.exe" },
+      };
+
+      const imported = importServers(native);
+
+      expect(imported).toEqual(native);
+      const { servers } = await generate(imported);
+      expect(servers).toEqual(native);
+    });
+
     it("should round-trip anchored paths through generate and import", async () => {
       const source = {
         bundled: { command: "./servers/db-server" },

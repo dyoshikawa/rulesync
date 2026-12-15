@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 import { isMcpServers } from "../../types/mcp.js";
 import { isAugmentcodeSingleExecutable, toAugmentcodeMcpServers } from "./augmentcode-mcp.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
@@ -31,6 +33,33 @@ const PLUGIN_ROOT_PLACEHOLDER = "${AUGMENT_PLUGIN_ROOT}";
 const PLUGIN_ROOT_PREFIX = /^\$\{(?:AUGMENT|AUGGIE|CLAUDE)_PLUGIN_ROOT\}\//;
 
 /**
+ * Whether a relative path stays inside the plugin once its `..` segments are
+ * resolved. `./../x` and `servers/../../x` name a file outside the plugin, so
+ * they are left as written like a leading `../`.
+ */
+function staysInsidePlugin(path: string): boolean {
+  const normalized = posix.normalize(path.replaceAll("\\", "/"));
+  return normalized !== ".." && !normalized.startsWith("../");
+}
+
+/**
+ * Whether generate anchors this `command`: a path inside the plugin that
+ * Auggie 1.3.0+ starts as one executable. Import asks the same question of the
+ * `./` form before relativizing, so the two stay each other's reverse.
+ */
+function isAnchoredCommand(command: string): boolean {
+  return (
+    isPluginRelativeCommand(command) &&
+    isAugmentcodeSingleExecutable(command) &&
+    staysInsidePlugin(command)
+  );
+}
+
+function hasParentSegment(path: string): boolean {
+  return path.split(/[\\/]/).includes("..");
+}
+
+/**
  * MCP servers bundled in an Auggie plugin (`.mcp.json` at the plugin root,
  * Claude-style `mcpServers`).
  *
@@ -41,21 +70,35 @@ const PLUGIN_ROOT_PREFIX = /^\$\{(?:AUGMENT|AUGGIE|CLAUDE)_PLUGIN_ROOT\}\//;
  * `args`, and a command line or combined argument that 1.3.0 cannot start is
  * warned about.
  *
- * Auggie starts a plugin's stdio server in its own working directory (the
- * consumer's workspace) unless the server sets `cwd`, so a relative `command`
- * such as `./servers/db-server` would be looked up in the consumer's
- * repository, where the bundled binary does not exist. Generate therefore
- * anchors a relative `command`, and the `./` script a script runner executes
- * (`node ./dist/server.js`, `uv run ./server.py`), to
- * `${AUGMENT_PLUGIN_ROOT}/…`, by the rules `claudecode-plugin` follows (see
- * `ClaudecodePluginMcp`): other `./` arguments are data the server reads
- * relative to the consumer's project and stay as written, as do bare
- * executables, absolute paths, values that already start with a variable, and
- * `env`, `cwd`, `url` and `headers`. A `command` Auggie 1.3.0+ would not start
- * as one executable (a command line such as `node ./server.js`, already warned
- * about) is left as written too, since prefixing it would rename the program.
+ * Auggie starts a plugin's stdio server in the workspace root unless the
+ * server sets `cwd`, so a relative `command` such as `./servers/db-server`
+ * would be looked up in the consumer's repository, where the bundled binary
+ * does not exist. Generate therefore anchors a relative `command`, and the
+ * `./` script a script runner executes (`node ./dist/server.js`,
+ * `uv run ./server.py`), to `${AUGMENT_PLUGIN_ROOT}/…`, by the rules
+ * `claudecode-plugin` follows (see `ClaudecodePluginMcp`): other `./`
+ * arguments are data the server reads relative to the consumer's project and
+ * stay as written, as do bare executables, absolute paths, values that already
+ * start with a variable (`${workspaceFolder}/…`, which Auggie expands, points
+ * at a file in the consumer's repository), and `env`, `cwd`, `url` and
+ * `headers`. Two more kinds of value are left as written: a `command` Auggie
+ * 1.3.0+ would not start as one executable (a command line such as
+ * `node ./server.js`, already warned about), since prefixing it would rename
+ * the program, and a path whose `..` segments lead out of the plugin
+ * (`./../x`, `servers/../../x`).
+ *
  * Import turns the three braced plugin-root spellings back into `./` at the
- * same positions.
+ * same positions, under the same conditions: a `command` whose `./` form
+ * generate would not anchor again keeps its spelling (a command line such as
+ * `${AUGMENT_PLUGIN_ROOT}/bin/server --verbose`, which Auggie 1.2.x runs
+ * through a shell), and so does any value with a `..` segment after the
+ * placeholder, which would otherwise become a path other targets resolve
+ * outside the project.
+ *
+ * On Auggie 1.2.x, where a stdio server is started through `/bin/sh -c` or
+ * `cmd.exe /c` by default, the substituted plugin root reaches the shell
+ * unquoted, so a plugin root or path holding a space does not start unless the
+ * server sets `"useShellInterpolation": false`.
  *
  * @see https://docs.augmentcode.com/cli/plugins
  * @see https://docs.augmentcode.com/cli/integrations
@@ -79,8 +122,8 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
         anchorPluginServer({
           server,
           placeholder: PLUGIN_ROOT_PLACEHOLDER,
-          shouldAnchorCommand: (command) =>
-            isPluginRelativeCommand(command) && isAugmentcodeSingleExecutable(command),
+          shouldAnchorCommand: isAnchoredCommand,
+          shouldAnchorPath: staysInsidePlugin,
         }),
     });
     return new AugmentcodePluginMcp({
@@ -108,7 +151,13 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
   override toRulesyncMcp(): RulesyncMcp {
     const mcpServers = mapPluginServers({
       mcpServers: this.getJson().mcpServers ?? {},
-      transform: (server) => relativizePluginServer({ server, prefix: PLUGIN_ROOT_PREFIX }),
+      transform: (server) =>
+        relativizePluginServer({
+          server,
+          prefix: PLUGIN_ROOT_PREFIX,
+          shouldRelativize: ({ relativized, isCommand }) =>
+            !hasParentSegment(relativized) && (!isCommand || isAnchoredCommand(relativized)),
+        }),
     });
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),

@@ -193,22 +193,25 @@ function rewriteServer({
  * Anchor a server's plugin-relative command and the files its runner executes
  * to `placeholder`, the plugin-root placeholder the tool substitutes (Claude
  * Code's by default). `shouldAnchorCommand` narrows which commands are
- * rewritten, for a tool that reads `command` differently.
+ * rewritten, for a tool that reads `command` differently, and
+ * `shouldAnchorPath` which `./` file arguments are.
  */
 export function anchorPluginServer({
   server,
   placeholder = PLUGIN_ROOT_PLACEHOLDER,
   shouldAnchorCommand = isPluginRelativeCommand,
+  shouldAnchorPath = () => true,
 }: {
   server: Record<string, unknown>;
   placeholder?: string;
   shouldAnchorCommand?: (command: string) => boolean;
+  shouldAnchorPath?: (path: string) => boolean;
 }): Record<string, unknown> {
   return rewriteServer({
     server,
     rewriteCommand: (command) =>
       shouldAnchorCommand(command) ? anchorToPluginRoot({ path: command, placeholder }) : command,
-    isPath: isDotRelative,
+    isPath: (value) => isDotRelative(value) && shouldAnchorPath(value),
     rewritePath: (path) => anchorToPluginRoot({ path, placeholder }),
   });
 }
@@ -216,20 +219,28 @@ export function anchorPluginServer({
 /**
  * Turn the plugin-root forms generate writes back into `./`. `prefix` matches
  * the spellings of the plugin root, up to and including the separator after
- * it (Claude Code's by default).
+ * it (Claude Code's by default). `shouldRelativize` can keep a value as
+ * written: it is asked with the `./` form the value would become and whether
+ * the value is the server's `command`.
  */
 export function relativizePluginServer({
   server,
   prefix = PLUGIN_ROOT_PREFIX,
+  shouldRelativize = () => true,
 }: {
   server: Record<string, unknown>;
   prefix?: RegExp;
+  shouldRelativize?: (params: { relativized: string; isCommand: boolean }) => boolean;
 }): Record<string, unknown> {
+  const relativize = (value: string): string => relativizeFromPluginRoot({ value, prefix });
+  const isRelativized = ({ value, isCommand }: { value: string; isCommand: boolean }): boolean =>
+    prefix.test(value) && shouldRelativize({ relativized: relativize(value), isCommand });
   return rewriteServer({
     server,
-    rewriteCommand: (value) => relativizeFromPluginRoot({ value, prefix }),
-    isPath: (value) => prefix.test(value),
-    rewritePath: (value) => relativizeFromPluginRoot({ value, prefix }),
+    rewriteCommand: (value) =>
+      isRelativized({ value, isCommand: true }) ? relativize(value) : value,
+    isPath: (value) => isRelativized({ value, isCommand: false }),
+    rewritePath: relativize,
   });
 }
 

@@ -427,6 +427,56 @@ function takeCopilotcliOnlyFields<T extends Record<string, unknown>>({
 }
 
 /**
+ * Say so when a target other than Copilot CLI's own config drops `oidc`.
+ *
+ * `oidc` makes a client attach an OIDC token to its requests to the server, so
+ * it goes out only where Copilot CLI is documented to read it: the
+ * `copilotcli` target's files and the global `copilot` target, which writes
+ * the same file. Every other target loses the key in
+ * `RulesyncMcp.getMcpServers()`. A raw `oidc` used to pass through to those
+ * targets, so each server that still spells it that way is named once per
+ * target; the namespaced `copilotcliOidc` states the intent and stays quiet.
+ * `copilotcli-plugin` keeps the warning its field check gave before the key
+ * was stripped, for both spellings. The server's url is never printed.
+ */
+export function warnCopilotcliOidcNotWritten({
+  rulesyncMcp,
+  toolTarget,
+  global,
+  logger,
+}: {
+  rulesyncMcp: RulesyncMcp;
+  toolTarget: string;
+  global: boolean;
+  logger: Logger;
+}): void {
+  if (toolTarget === "copilotcli" || (toolTarget === "copilot" && global)) return;
+  const [oidc] = COPILOTCLI_ONLY_FIELDS.filter((field) => field.canonical === "copilotcliOidc");
+  if (oidc === undefined) return;
+  for (const [name, server] of Object.entries(rulesyncMcp.getMcpServers())) {
+    const rawServer = rulesyncMcp.getRawMcpServer(name);
+    if (!isPlainObject(rawServer)) continue;
+    if (toolTarget === "copilotcli-plugin") {
+      if (server.disabled === true) continue;
+      const dropped = [oidc.native, oidc.canonical].filter((key) => rawServer[key] !== undefined);
+      if (dropped.length > 0) {
+        logger.warn(
+          `${toolTarget} MCP server ${quoteForLog(name)}: dropping ${dropped.map((key) => quoteForLog(key)).join(", ")}, ` +
+            `which Copilot CLI's plugin mcp.json does not accept.`,
+        );
+      }
+      continue;
+    }
+    if (rawServer[oidc.native] === undefined) continue;
+    logger.warn(
+      `${toolTarget} MCP server ${quoteForLog(name)}: dropping '${oidc.native}', which only the copilotcli target writes, ` +
+        `because it makes GitHub Copilot CLI send an OIDC token to the server. ` +
+        `Write it as '${oidc.canonical}' and generate the copilotcli target to keep it.`,
+    );
+  }
+}
+
+/**
  * Reverse of {@link flattenOauthForCopilotcli}: gather Copilot CLI's flat
  * `oauthClientId`, `auth.redirectPort` and `oauthScopes` back into the
  * canonical `oauth` object, so they reach other tools on the next generate in
@@ -670,6 +720,28 @@ const WORKSPACE_MCP_FILE_NAME = CLAUDECODE_MCP_FILE_NAME;
  * object, or has an `mcpServers` key that is not an object, so the caller can
  * say so instead of guessing.
  */
+/**
+ * The names of the servers in an MCP file (wrapped or bare, as
+ * `workspaceMcpServerNames` reads it) that turn on `oidc`. Empty when the file
+ * cannot be read as one.
+ */
+function oidcServerNames(content: string): Set<string> {
+  let parsed: unknown;
+  try {
+    parsed = parseJsonc(content);
+  } catch {
+    return new Set();
+  }
+  if (!isPlainObject(parsed)) return new Set();
+  const servers = Object.hasOwn(parsed, "mcpServers") ? parsed.mcpServers : parsed;
+  if (!isPlainObject(servers)) return new Set();
+  return new Set(
+    Object.entries(servers)
+      .filter(([, server]) => isPlainObject(server) && server.oidc === true)
+      .map(([name]) => name),
+  );
+}
+
 function workspaceMcpServerNames(content: string): Set<string> | null {
   let parsed: unknown;
   try {
@@ -703,8 +775,10 @@ function workspaceMcpServerNames(content: string): Set<string> | null {
  * reported, since Copilot CLI really will not load it.
  *
  * The warning fires only when the `.mcp.json` lacks a server name in
- * `.github/mcp.json`. The check only ever warns: a file it cannot read is
- * reported, never thrown.
+ * `.github/mcp.json`, or when a server there turns on `oidc` and the
+ * `.mcp.json` does not: Rulesync writes `oidc` to `.github/mcp.json` only, so
+ * the shadowing file silently switches the token injection off. The check
+ * only ever warns: a file it cannot read is reported, never thrown.
  *
  * @see https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers
  * @see https://github.com/github/copilot-cli/blob/main/changelog.md
@@ -744,6 +818,21 @@ export async function warnIfCopilotcliMcpShadowed({
         `so the servers there will not load. Fix or remove ${WORKSPACE_MCP_FILE_NAME}.`,
     );
     return;
+  }
+  // A server listed in both files loads from the workspace file, where no
+  // other target writes `oidc`, so the token injection asked for in the
+  // generated file silently does not happen.
+  const workspaceOidcNames = oidcServerNames(workspaceContent);
+  const oidcLost = [...oidcServerNames(generatedContent)].filter(
+    (name) => !workspaceOidcNames.has(name),
+  );
+  if (oidcLost.length > 0) {
+    logger.warn(
+      `[CopilotcliMcp] ${WORKSPACE_MCP_FILE_NAME} takes precedence over ${generatedPath} in GitHub Copilot CLI, ` +
+        `which then ignores ${generatedPath}, so 'oidc' is not in effect for these servers and no OIDC token is injected: ` +
+        `${oidcLost.map((name) => quoteForLog(name)).join(", ")}. ` +
+        `Rulesync writes 'oidc' to ${generatedPath} only; remove ${WORKSPACE_MCP_FILE_NAME} to have GitHub Copilot CLI read it.`,
+    );
   }
   const missing = [...generatedNames].filter((name) => !workspaceNames.has(name));
   if (missing.length === 0) {

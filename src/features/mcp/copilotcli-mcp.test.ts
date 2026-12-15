@@ -14,6 +14,7 @@ import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import {
   CopilotcliMcp,
   CopilotcliMcpSettings,
+  warnCopilotcliOidcNotWritten,
   warnIfCopilotcliMcpShadowed,
 } from "./copilotcli-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -1935,6 +1936,81 @@ describe("CopilotcliMcp", () => {
       ]);
     });
   });
+  describe("warnCopilotcliOidcNotWritten (issue #4289)", () => {
+    const sourceOf = (mcpServers: Record<string, unknown>) =>
+      new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      });
+    const warningsFor = ({
+      toolTarget,
+      global = false,
+      mcpServers,
+    }: {
+      toolTarget: string;
+      global?: boolean;
+      mcpServers: Record<string, unknown>;
+    }): string[] => {
+      const logger = { warn: vi.fn() } as unknown as Logger & { warn: ReturnType<typeof vi.fn> };
+      warnCopilotcliOidcNotWritten({
+        rulesyncMcp: sourceOf(mcpServers),
+        toolTarget,
+        global,
+        logger,
+      });
+      return logger.warn.mock.calls.map(([message]) => String(message));
+    };
+    const mcpServers = {
+      raw: { type: "http", url: "https://secret.example.com/mcp", oidc: true },
+      namespaced: { command: "node", copilotcliOidc: true },
+      plain: { command: "uvx" },
+    };
+
+    it("should name each server whose raw oidc another target drops, without its url", () => {
+      const messages = warningsFor({ toolTarget: "claudecode", mcpServers });
+
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(`claudecode MCP server "raw": dropping 'oidc'`);
+      expect(messages[0]).toContain("copilotcliOidc");
+      expect(messages[0]).toContain("copilotcli target");
+      expect(messages[0]).not.toContain("secret.example.com");
+    });
+
+    it("should warn for the project copilot target, which writes the shared .mcp.json", () => {
+      expect(warningsFor({ toolTarget: "copilot", mcpServers })).toHaveLength(1);
+    });
+
+    it.each([
+      ["copilotcli", false],
+      ["copilotcli", true],
+      ["copilot", true],
+    ])("should stay quiet for %s (global: %s), which writes oidc", (toolTarget, global) => {
+      expect(warningsFor({ toolTarget, global, mcpServers })).toEqual([]);
+    });
+
+    it("should stay quiet for a server that is not generated", () => {
+      expect(
+        warningsFor({
+          toolTarget: "claudecode",
+          mcpServers: { off: { command: "node", oidc: true, enabled: false } },
+        }),
+      ).toEqual([]);
+    });
+
+    it("should keep the copilotcli-plugin warning for both spellings", () => {
+      const messages = warningsFor({
+        toolTarget: "copilotcli-plugin",
+        mcpServers: { ...mcpServers, off: { command: "node", oidc: true, disabled: true } },
+      });
+
+      expect(messages).toEqual([
+        `copilotcli-plugin MCP server "raw": dropping "oidc", which Copilot CLI's plugin mcp.json does not accept.`,
+        `copilotcli-plugin MCP server "namespaced": dropping "copilotcliOidc", which Copilot CLI's plugin mcp.json does not accept.`,
+      ]);
+    });
+  });
+
   describe("warnIfCopilotcliMcpShadowed", () => {
     const writeGenerated = async (servers: Record<string, unknown>) => {
       await writeFileContent(
@@ -1979,6 +2055,61 @@ describe("CopilotcliMcp", () => {
       expect(message).not.toContain("\n");
       expect(message).not.toContain("\u009b");
       expect(message).not.toContain("\u202e");
+    });
+
+    it("should report servers whose oidc is lost to a shadowing .mcp.json (issue #4289)", async () => {
+      const logger = newLogger();
+      await writeGenerated({
+        alpha: { type: "http", url: "https://secret.example.com/mcp", oidc: true },
+        beta: { type: "stdio", command: "uvx", oidc: false },
+        gamma: { type: "stdio", command: "node", oidc: true },
+        delta: { type: "stdio", command: "node" },
+      });
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        JSON.stringify({
+          mcpServers: {
+            alpha: { type: "http", url: "https://secret.example.com/mcp" },
+            beta: { command: "uvx" },
+            // A hand-written file that already asks for it is not reported.
+            gamma: { command: "node", oidc: true },
+            delta: { command: "node" },
+          },
+        }),
+      );
+
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = logger.warn.mock.calls[0]?.[0] as string;
+      expect(message).toContain("no OIDC token is injected");
+      expect(message).toContain('"alpha"');
+      expect(message).not.toContain('"beta"');
+      expect(message).not.toContain('"gamma"');
+      expect(message).not.toContain('"delta"');
+      expect(message).not.toContain("secret.example.com");
+    });
+
+    it("should report a lost oidc next to the servers .mcp.json lacks", async () => {
+      const logger = newLogger();
+      await writeGenerated({
+        alpha: { type: "stdio", command: "npx", oidc: true },
+        beta: { type: "stdio", command: "uvx" },
+      });
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        JSON.stringify({ alpha: { command: "npx" } }),
+      );
+
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toEqual([
+        expect.stringContaining("no OIDC token is injected"),
+        expect.stringContaining("will not load"),
+      ]);
+      expect(messages[0]).toContain('"alpha"');
+      expect(messages[1]).toContain('"beta"');
     });
 
     it("should stay quiet when .mcp.json lists every generated server", async () => {
