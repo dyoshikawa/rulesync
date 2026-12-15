@@ -337,6 +337,29 @@ function readFrontmatterFence(content: string): FrontmatterFence | undefined {
 }
 
 /**
+ * How the opening frontmatter fence of `content` reads, for a message about a
+ * block {@link parseFrontmatter} could not take, or `undefined` when the
+ * content opens with no fence. `language` is the language named after the
+ * fence (`""` for none) and `yaml` whether it is one rulesync parses; `closed`
+ * is whether a `\n---` closes the block, as {@link splitFrontmatter} looks
+ * for one (an unclosed fence makes the rest of the file the block).
+ */
+export function inspectFrontmatterFence(
+  content: string,
+): { language: string; yaml: boolean; closed: boolean } | undefined {
+  const fence = readFrontmatterFence(content);
+  if (fence === undefined) return undefined;
+  const text = content.startsWith("﻿") ? content.slice(1) : content;
+  return {
+    language: fence.language,
+    yaml: ALLOWED_FRONTMATTER_LANGUAGE_PATTERN.test(fence.language),
+    // The fence line holds no `\n`, so searching from just after `---` finds
+    // the same closing line the splitter finds after dropping the language.
+    closed: text.indexOf("\n---", 3) !== -1,
+  };
+}
+
+/**
  * Refuse a frontmatter fence that names any language other than YAML.
  *
  * Only YAML is ever written by rulesync or by the tools it targets. Generic

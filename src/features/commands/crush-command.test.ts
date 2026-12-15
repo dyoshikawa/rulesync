@@ -169,6 +169,61 @@ describe("CrushCommand", () => {
       );
     });
 
+    it("should name a non-YAML fence instead of calling the block invalid YAML", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const fileContent = `---json\n{ "description": "Fix" }\n---\n\n${body}`;
+      await writeFileContent(join(testDir, ".crush", "commands", "fix.md"), `${fileContent}\n`);
+
+      const command = await CrushCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "fix.md",
+      });
+
+      expect(command.getFileContent()).toBe(fileContent);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Crush commands: the frontmatter block of ".crush/commands/fix.md" is fenced as "---json", not as YAML, so it is imported as part of the command body. Crush reads no frontmatter and sends the whole file as the prompt.',
+      );
+    });
+
+    it("should say a block over the parser's limits is too large, not invalid YAML", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const fileContent = `---\n${"key: value\n".repeat(7000)}---\n\n${body}`;
+      await writeFileContent(join(testDir, ".crush", "commands", "big.md"), `${fileContent}\n`);
+
+      const command = await CrushCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "big.md",
+      });
+
+      expect(command.getFileContent()).toBe(fileContent);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Crush commands: the frontmatter block of ".crush/commands/big.md" is too large or too deeply nested to read, so it is imported as part of the command body. Crush reads no frontmatter and sends the whole file as the prompt.',
+      );
+    });
+
+    it.each([
+      ["a closing line that never comes", `---\ndescription: Fix\n\n${body}`],
+      ["a horizontal rule at the top", `---\n# Review\n\n${body}`],
+      ["an unclosed block that is not valid YAML", `---\ndescription: Fix: the bug\n\n${body}`],
+    ])("should keep the whole file when a leading --- is never closed (%s)", async (_, content) => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      await writeFileContent(join(testDir, ".crush", "commands", "open.md"), `${content}\n`);
+
+      const command = await CrushCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "open.md",
+      });
+
+      // The parser would take the whole file for the block and leave the body empty.
+      expect(command.getFileContent()).toBe(content);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Crush commands: ".crush/commands/open.md" opens with a `---` line that no `---` line closes, so it is imported whole as the command body. Crush reads no frontmatter and sends the whole file as the prompt.',
+      );
+    });
+
     // Windows does not allow control characters in file names.
     it.skipIf(process.platform === "win32")(
       "should strip control characters from the path in the warning",

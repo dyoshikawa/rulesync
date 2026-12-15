@@ -701,9 +701,14 @@ describe("Junie models mapping", () => {
     expect(baseUrlOf("https://g.example.com/v1beta?alt=sse", "@ai-sdk/google", "gemini")).toBe(
       "https://g.example.com/v1beta/models/gemini:generateContent?alt=sse",
     );
-    // A query value that ends with the endpoint path is not the path.
+    // An `api` whose query string already ends with the endpoint path is the
+    // complete endpoint URL Junie documents `baseUrl` to be (a forwarding
+    // proxy's), so it is written as is, as earlier versions wrote it.
     expect(baseUrlOf("https://proxy.example.com/v1?target=/chat/completions")).toBe(
-      "https://proxy.example.com/v1/chat/completions?target=/chat/completions",
+      "https://proxy.example.com/v1?target=/chat/completions",
+    );
+    expect(baseUrlOf("https://proxy.example.com/v1?target=/chat/completions/")).toBe(
+      "https://proxy.example.com/v1?target=/chat/completions",
     );
     // A fragment stays last as well.
     expect(baseUrlOf("https://h.example.com/v1#frag")).toBe(
@@ -824,6 +829,16 @@ describe("Junie models mapping", () => {
       `${endpoint}?=LITERAL`,
       // Harmless, but not known to be: refused like every query string was.
       `${endpoint}?design=x`,
+      // An `api-version` value not of a shape Azure OpenAI documents.
+      `${endpoint}?api-version=sk-LITERAL123`,
+      `${endpoint}?api-version=2024-10-21x`,
+      // User info without a query string, as written and as the parser reads it.
+      `https://${["user", "LITERAL"].join(":")}@h.example.com/v1/chat/completions`,
+      `https://${["LITERAL"].join(":")}\uFF20h.example.com/v1/chat/completions`,
+      `https:\\\\${["user", "LITERAL"].join(":")}@h.example.com/v1/chat/completions`,
+      // A percent-encoded `?` or `#` in the path.
+      "https://h.example.com/v1%3Fapi-key=LITERAL/chat/completions",
+      "https://h.example.com/v1%23LITERAL/chat/completions",
     ];
     for (const [index, baseUrl] of refused.entries()) {
       await writeFileContent(
@@ -834,6 +849,7 @@ describe("Junie models mapping", () => {
     const imported = {
       version: `${endpoint}?api-version=2024-10-21`,
       preview: `${endpoint}?api-version=2025-01-01-preview&api-key=\${AZ}`,
+      v1: `${endpoint}?api-version=v1`,
       env: `${endpoint}?api-key=\${AZ}`,
     };
     for (const [name, baseUrl] of Object.entries(imported)) {
@@ -850,6 +866,7 @@ describe("Junie models mapping", () => {
     expect(Object.keys(json.providers ?? {}).toSorted()).toEqual([
       "ok-env",
       "ok-preview",
+      "ok-v1",
       "ok-version",
     ]);
     expect(json.providers?.["ok-version"]?.api).toBe(
@@ -878,8 +895,35 @@ describe("Junie models mapping", () => {
     expect(written).toEqual({
       "ok-version.json": imported.version,
       "ok-preview.json": imported.preview,
+      "ok-v1.json": imported.v1,
       "ok-env.json": imported.env,
     });
+  });
+
+  it("checks the query string a model id with a `?` hides, and imports such an id otherwise", async () => {
+    const google = (baseUrl: string) => JSON.stringify({ id: "a?b", baseUrl, apiType: "Google" });
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "hidden.json"),
+      google("https://g.example.com/v1beta?key=LITERAL/models/a?b:generateContent"),
+    );
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "plain.json"),
+      google("https://g.example.com/v1beta/models/a?b:generateContent"),
+    );
+    const logger = createMockLogger();
+
+    const json = (await JunieModels.fromFile({ outputRoot: testDir, logger }))
+      .toRulesyncModels()
+      .getJson();
+
+    expect(Object.keys(json.providers ?? {})).toEqual(["plain"]);
+    expect(json.providers?.plain?.api).toBe("https://g.example.com/v1beta");
+    expect(JSON.stringify(json)).not.toContain("LIT");
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain('profile "hidden"');
+    expect(messages[0]).toContain("query string that Rulesync does not import");
+    expect(messages[0]).not.toContain("LIT");
   });
 
   describe("a baseUrl with the endpoint path after its query string", () => {
@@ -957,13 +1001,91 @@ describe("Junie models mapping", () => {
       expect(deleted.messages.every((m) => !m.includes("2024-10-21"))).toBe(true);
     });
 
-    it("writes the path before the query string when there is no existing file", async () => {
+    it("writes the path before the query string when there is no existing file, and says how a proxy gets its URL", async () => {
       const { profile, messages } = await generate(proxyApi);
 
       expect(profile.baseUrl).toBe(
         "https://proxy.example/chat/completions?url=https://api.openai.com/v1",
       );
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain("whose query string holds a URL, as a forwarding proxy's does");
+      expect(messages[0]).toContain("set the provider's `api` to the complete endpoint URL");
+      expect(messages[0]).toContain('"https://proxy.example/chat/completions?…"');
+      expect(messages[0]).not.toContain("api.openai.com");
+    });
+
+    it("writes a proxy's complete endpoint URL given as `api` as is, without a warning", async () => {
+      const fresh = await generate(proxyBaseUrl);
+      expect(fresh.profile.baseUrl).toBe(proxyBaseUrl);
+      expect(fresh.messages).toEqual([]);
+
+      // The same for a profile an earlier version wrote, headers included.
+      const original = {
+        id: "gpt-4o",
+        baseUrl: proxyBaseUrl,
+        apiType: "OpenAICompletion",
+        extraHeaders: { "x-proxy-key": "${PROXY_KEY}" },
+      };
+      await writeProfile(original);
+      const kept = await generate(proxyBaseUrl);
+      expect(kept.profile).toEqual(original);
+      expect(kept.messages).toEqual([]);
+    });
+
+    it("does not warn about a URL in the query string when the path already ends with the endpoint path", async () => {
+      const api = "https://gw.example/v1/chat/completions?target=https://api.openai.com/v1";
+      const { profile, messages } = await generate(api);
+      expect(profile.baseUrl).toBe(api);
       expect(messages).toEqual([]);
+    });
+
+    it("does not take a new-form URL whose query ends with the endpoint path for the earlier form", async () => {
+      const api = "https://h.example/v1?u=";
+      await writeProfile({
+        id: "gpt-4o",
+        baseUrl: "https://h.example/v1/chat/completions?u=/chat/completions",
+        apiType: "OpenAICompletion",
+        extraHeaders: { "x-key": "${KEY}" },
+      });
+
+      const { profile, messages } = await generate(api);
+
+      // Written in the new form; the headers stay, since the path is the same.
+      expect(profile).toEqual({
+        id: "gpt-4o",
+        baseUrl: "https://h.example/v1/chat/completions?u=",
+        apiType: "OpenAICompletion",
+        extraHeaders: { "x-key": "${KEY}" },
+      });
+      expect(messages.every((m) => !m.includes("keeps its `baseUrl`"))).toBe(true);
+
+      // The same file is the earlier form of an `api` whose path ends with
+      // the endpoint path, and is kept for it.
+      const earlier = await generate("https://h.example/v1/chat/completions?u=");
+      expect(earlier.profile.baseUrl).toBe(
+        "https://h.example/v1/chat/completions?u=/chat/completions",
+      );
+      expect(earlier.messages.some((m) => m.includes("keeps its `baseUrl`"))).toBe(true);
+    });
+
+    it("names a fragment, not a query string, when the endpoint path followed one", async () => {
+      const api = "https://h.example/v1#SECRET";
+      const original = {
+        id: "gpt-4o",
+        baseUrl: `${api}/chat/completions`,
+        apiType: "OpenAICompletion",
+        extraHeaders: { "x-key": "${KEY}" },
+      };
+      await writeProfile(original);
+
+      const { profile, messages } = await generate(api);
+
+      expect(profile).toEqual(original);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain("after the fragment of the provider's `api`");
+      expect(messages[0]).toContain("writes that path before the fragment");
+      expect(messages[0]).not.toContain("query string");
+      expect(messages[0]).not.toContain("SECRET");
     });
 
     it("does not import such a profile, and says how to manage it", async () => {
@@ -975,8 +1097,8 @@ describe("Junie models mapping", () => {
       expect(junie.toRulesyncModels().getJson().providers).toEqual({});
       const messages = logger.warn.mock.calls.map(([message]) => String(message));
       expect(messages).toHaveLength(1);
-      expect(messages[0]).toContain("whose query string or fragment, not its path, ends with");
-      expect(messages[0]).toContain("write the provider's `api` by hand in .rulesync/models.jsonc");
+      expect(messages[0]).toContain("whose query string, not its path, ends with");
+      expect(messages[0]).toContain("set the provider's `api` by hand to this complete URL");
       expect(messages[0]).not.toMatch(/proxy\.example|api\.openai\.com|url=/);
     });
   });
