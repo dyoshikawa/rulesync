@@ -394,15 +394,23 @@ export const findRuleManagedBlockEndInCode = (
  * quoted).
  * Worded for a `preview` (`--dry-run`/`--check`), where the file is not
  * written yet, or for a write that has already replaced the text.
+ *
+ * As for `describeUnclosedRuleManagedBlock`, `existingContent` must be the
+ * very string `spliceRuleManagedBlock` is given, so the warning and the write
+ * never read the fence differently; `numberedContent`, the file as it stands,
+ * only supplies the line number named, which is left out when the two do not
+ * match up.
  */
 export const describeRuleManagedBlockGuess = ({
   existingContent,
   generatedContent,
   preview,
+  numberedContent = existingContent,
 }: {
   existingContent: string;
   generatedContent: string;
   preview: boolean;
+  numberedContent?: string;
 }): string | undefined => {
   const target = spliceTarget({ existingContent, generatedContent });
   const scan = scanFence({ content: target, endInCode: false });
@@ -417,13 +425,19 @@ export const describeRuleManagedBlockGuess = ({
   if (quotedStart === undefined) {
     return undefined;
   }
-  const line = lineNumberAt({ existingContent, target, offset: quotedStart.lineBegin });
+  const line = markerLineNumberIn({
+    numberedContent,
+    content: existingContent,
+    marker: RULE_MANAGED_BLOCK_START,
+    line: lineNumberAt({ existingContent, target, offset: quotedStart.lineBegin }),
+  });
+  const lineLabel = line === undefined ? "" : ` (line ${line})`;
   return preview
-    ? `its \`${RULE_MANAGED_BLOCK_START}\` line (line ${line}) is inside a code block, so no ` +
+    ? `its \`${RULE_MANAGED_BLOCK_START}\` line${lineLabel} is inside a code block, so no ` +
         `generated block is found and the whole file is taken as rulesync's and rewritten, ` +
         `which replaces text written in it by hand. If a code block left open above that line ` +
         `hides it, close that block to keep the text.`
-    : `its \`${RULE_MANAGED_BLOCK_START}\` line (line ${line}) was inside a code block, so no ` +
+    : `its \`${RULE_MANAGED_BLOCK_START}\` line${lineLabel} was inside a code block, so no ` +
         `generated block was found and the whole file was taken as rulesync's and rewritten, ` +
         `which replaced text written in it by hand. If a code block left open above that line ` +
         `hid it, restore the file from version control and close that block.`;

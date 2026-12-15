@@ -9,14 +9,15 @@ import {
   MAX_FILE_SIZE,
   MAX_FILE_SIZE_MB,
 } from "../../constants/rulesync-paths.js";
+import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import {
   assertNoSymlinkBelowRoot,
   checkPathTraversal,
   getHomeDirectory,
   PathOutsideRootError,
-  removeFile,
   removeFileWithoutFollowingSymlinks,
+  tryRemoveFile,
   toPosixPath,
   writeFileContent,
 } from "../../utils/file.js";
@@ -1248,7 +1249,13 @@ async function removeStaleFile(params: {
       return;
     }
   } else {
-    await removeFile(absolute);
+    const error = await tryRemoveFile(absolute);
+    if (error !== undefined) {
+      logger.warn(
+        `Skipping removal of stale gh file ${quoteForLog(relativePath)}: ${stripControlCharacters(formatError(error))}`,
+      );
+      return;
+    }
   }
   logger.debug(`Removed stale gh file: ${relativePath}`);
 }

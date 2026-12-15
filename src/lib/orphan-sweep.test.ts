@@ -102,6 +102,26 @@ describe("createOrphanSweepPlan", () => {
       await expect(createOrphanSweepPlan().run()).resolves.toBe(false);
     });
 
+    it("should report a failed removal from any sweep, through a feature view or not", async () => {
+      const plan = createOrphanSweepPlan();
+      plan.defer({ sweep: async () => true, reportFailedRemoval: () => false });
+      plan.forFeature("skills").defer({ sweep: async () => true, reportFailedRemoval: () => true });
+      plan.defer({ sweep: async () => false });
+
+      // Asked only once the sweeps have run.
+      expect(plan.hasFailedRemoval()).toBe(false);
+      await plan.run();
+      expect(plan.hasFailedRemoval()).toBe(true);
+      expect(plan.forFeature("rules").hasFailedRemoval()).toBe(true);
+
+      const quiet = createOrphanSweepPlan();
+      quiet
+        .forFeature("rules")
+        .defer({ sweep: async () => true, reportFailedRemoval: () => false });
+      await quiet.run();
+      expect(quiet.hasFailedRemoval()).toBe(false);
+    });
+
     it("should attribute reported deletions to the feature they were deferred under", async () => {
       const plan = createOrphanSweepPlan();
 

@@ -553,6 +553,19 @@ Test content`;
       expect(parsed.frontmatter.description).toBe("[WIP]");
       expect(parsed.frontmatter.globs).toEqual(["src/**"]);
     });
+
+    it("should decide what is a flow list with the parser that reads the block", () => {
+      // js-yaml 5 reads `[!!str]` as a list and js-yaml 4, which reads the
+      // block, rejects it: left unquoted, it failed the whole file.
+      expect(
+        CursorRule.parseCursorFrontmatter("---\nglobs: [!!str]\n---\nBody\n").frontmatter.globs,
+      ).toBe("[!!str]");
+      // And the other way round: js-yaml 4 reads this as a list.
+      expect(
+        CursorRule.parseCursorFrontmatter("---\nglobs: [!!binary YQ==]\n---\nBody\n").frontmatter
+          .globs,
+      ).toEqual([new Uint8Array([97])]);
+    });
   });
 
   describe("fromFile", () => {

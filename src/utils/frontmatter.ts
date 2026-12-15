@@ -12,7 +12,6 @@ import { toPosixPath } from "./file.js";
 import { warnOnceWithFallback } from "./logger.js";
 import { isPrototypePollutionKey } from "./prototype-pollution.js";
 import { isPlainObject } from "./type-guards.js";
-import { loadYaml } from "./yaml.js";
 
 /**
  * Upper bound on the number of values a frontmatter document may expand to
@@ -571,13 +570,18 @@ function repairFrontmatterLine(line: string): RepairedLine {
  * The rule loaders ask this before `parseFrontmatter` measures the block, so a
  * value longer than {@link MAX_FRONTMATTER_RAW_CHARS} is not handed to YAML
  * here either; its block is refused by that guard whatever this answers.
+ *
+ * Read with js-yaml 4, the parser `parseFrontmatter` reads the block with: the
+ * two versions disagree on tags (v4 reads `[!!binary YQ==]` as a list and
+ * rejects `[!!str]`, v5 the other way round), and a value this calls a list is
+ * left for that parser to read.
  */
 export function isSingleLineFlowListValue(value: string): boolean {
   if (!value.startsWith("[") || value.length > MAX_FRONTMATTER_RAW_CHARS) {
     return false;
   }
   try {
-    return Array.isArray(loadYaml(value));
+    return Array.isArray(loadYamlV4(value));
   } catch {
     return false;
   }

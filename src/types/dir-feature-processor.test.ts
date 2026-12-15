@@ -11,7 +11,7 @@ import {
   readFileBufferOrNull,
   readFileContentOrNull,
   tryRemoveDirectory,
-  removeFile,
+  tryRemoveFile,
   restoreMissingExecutableBit,
   writeFileBuffer,
   writeFileContent,
@@ -28,7 +28,7 @@ vi.mock("../utils/file.js", async () => {
     readFileBufferOrNull: vi.fn().mockResolvedValue(null),
     removeDirectory: vi.fn(),
     tryRemoveDirectory: vi.fn(),
-    removeFile: vi.fn(),
+    tryRemoveFile: vi.fn(),
     ensureDir: vi.fn(),
     writeFileContent: vi.fn(),
     writeFileBuffer: vi.fn(),
@@ -132,7 +132,7 @@ function createMockDirWithFiles({
 /**
  * Real files on disk, for the one sweep that decides from a walk of the
  * directory rather than from a list a caller hands it: a mocked enumeration
- * there would only be testing the mock. `removeFile` stays mocked, so what the
+ * there would only be testing the mock. `tryRemoveFile` stays mocked, so what the
  * sweep decided is what is asserted -- and the tree survives to be asserted
  * against.
  */
@@ -709,8 +709,8 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(1);
-      expect(removeFile).toHaveBeenCalledTimes(1);
-      expect(removeFile).toHaveBeenCalledWith(join(dirPath, "references", "stale.md"));
+      expect(tryRemoveFile).toHaveBeenCalledTimes(1);
+      expect(tryRemoveFile).toHaveBeenCalledWith(join(dirPath, "references", "stale.md"));
       expect(logger.warn).not.toHaveBeenCalled();
     });
 
@@ -729,7 +729,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
     });
 
     it("should report rather than delete in a dry run", async () => {
@@ -746,7 +746,7 @@ describe("DirFeatureProcessor", () => {
       // Counted, because `generate --check` decides from the count whether the
       // tree is up to date, and a stale file means it is not.
       expect(count).toBe(1);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.info).toHaveBeenCalledWith(
         `[DRY RUN] Would delete file: ${JSON.stringify(join(dirPath, "stale.md"))}`,
       );
@@ -776,7 +776,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).not.toHaveBeenCalled();
     });
 
@@ -792,7 +792,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Refusing to sweep"));
     });
 
@@ -811,8 +811,32 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(1);
-      expect(removeFile).toHaveBeenCalledTimes(1);
-      expect(removeFile).toHaveBeenCalledWith(join(dirPath, "stale.md"));
+      expect(tryRemoveFile).toHaveBeenCalledTimes(1);
+      expect(tryRemoveFile).toHaveBeenCalledWith(join(dirPath, "stale.md"));
+    });
+
+    it("should warn instead of claiming a file it could not delete", async () => {
+      const logger = createMockLogger();
+      const processor = new TestDirProcessor({ logger, outputRoot: testDir });
+      const dirPath = join(testDir, "demo");
+      await writeFiles(dirPath, ["SKILL.md", "locked.md"]);
+      vi.mocked(tryRemoveFile).mockResolvedValueOnce(
+        Object.assign(new Error("EACCES: permission denied, unlink"), { code: "EACCES" }),
+      );
+
+      const count = await processor.removeOrphanFilesInAiDirs({
+        generatedDirs: [createMockDirWithFiles({ dirPath, mainFileBody: "body" })],
+        isClaimed: () => false,
+      });
+
+      // Neither counted, logged as deleted nor recorded, and still owed.
+      expect(count).toBe(0);
+      expect(processor.hasFailedRemoval()).toBe(true);
+      expect(processor.getRemovedPaths()).toEqual([]);
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("Deleted"));
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        `Could not delete file "${join(dirPath, "locked.md")}": Error: EACCES: permission denied, unlink`,
+      );
     });
 
     it("should leave a hidden directory's contents alone", async () => {
@@ -829,7 +853,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
     });
 
     it.skipIf(process.platform === "win32")(
@@ -852,7 +876,7 @@ describe("DirFeatureProcessor", () => {
         });
 
         expect(count).toBe(0);
-        expect(removeFile).not.toHaveBeenCalled();
+        expect(tryRemoveFile).not.toHaveBeenCalled();
       },
     );
 
@@ -877,7 +901,7 @@ describe("DirFeatureProcessor", () => {
         });
 
         expect(count).toBe(0);
-        expect(removeFile).not.toHaveBeenCalled();
+        expect(tryRemoveFile).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringMatching(/Refusing to sweep .*symbolic link/),
         );
@@ -903,7 +927,7 @@ describe("DirFeatureProcessor", () => {
         });
 
         expect(count).toBe(0);
-        expect(removeFile).not.toHaveBeenCalled();
+        expect(tryRemoveFile).not.toHaveBeenCalled();
       },
     );
 
@@ -927,7 +951,7 @@ describe("DirFeatureProcessor", () => {
           });
 
           expect(count).toBe(0);
-          expect(removeFile).not.toHaveBeenCalled();
+          expect(tryRemoveFile).not.toHaveBeenCalled();
           expect(logger.warn).toHaveBeenCalledWith(
             expect.stringMatching(/Refusing to sweep .*locked/),
           );
@@ -963,7 +987,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("differs from it only in case"),
       );
@@ -1001,7 +1025,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("differs from it only in case"),
       );
@@ -1022,7 +1046,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("it does not own that directory"),
       );
@@ -1043,7 +1067,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("it is not a directory inside"),
       );
@@ -1065,7 +1089,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
     });
   });
 
@@ -1085,7 +1109,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(1);
-      expect(removeFile).toHaveBeenCalledExactlyOnceWith(join(root, "stale.md"));
+      expect(tryRemoveFile).toHaveBeenCalledExactlyOnceWith(join(root, "stale.md"));
       expect(logger.info).toHaveBeenCalledWith(
         `Deleted file: ${JSON.stringify(join(root, "stale.md"))}`,
       );
@@ -1119,7 +1143,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
     });
 
     it("should sweep nothing in a root this run wrote no file into", async () => {
@@ -1135,7 +1159,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).not.toHaveBeenCalled();
       expect(logger.debug).toHaveBeenCalledWith(
         expect.stringContaining("this run wrote no file into that shared root"),
@@ -1159,7 +1183,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(1);
-      expect(removeFile).toHaveBeenCalledExactlyOnceWith(join(root, "stale.md"));
+      expect(tryRemoveFile).toHaveBeenCalledExactlyOnceWith(join(root, "stale.md"));
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("differs from it only in case"),
       );
@@ -1185,7 +1209,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("differs from it only in case"),
       );
@@ -1206,7 +1230,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(1);
-      expect(removeFile).toHaveBeenCalledExactlyOnceWith(join(root, "stale.md"));
+      expect(tryRemoveFile).toHaveBeenCalledExactlyOnceWith(join(root, "stale.md"));
     });
 
     it("should report a deletion without making it on a dry run", async () => {
@@ -1219,7 +1243,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(1);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.info).toHaveBeenCalledWith(
         `[DRY RUN] Would delete file: ${JSON.stringify(join(root, "stale.md"))}`,
       );
@@ -1250,7 +1274,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("names no file directly under the root it was found in"),
       );
@@ -1268,7 +1292,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining('is not inside "/path/to", the directory this run writes to'),
       );
@@ -1288,7 +1312,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("it is not directly inside"),
       );
@@ -1310,7 +1334,7 @@ describe("DirFeatureProcessor", () => {
       });
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("it is not directly inside"),
       );
@@ -1328,7 +1352,7 @@ describe("DirFeatureProcessor", () => {
           generatedDirs: [createMockFlatDir({ root, fileName: "a.md" })],
         }),
       ).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
     });
   });
 

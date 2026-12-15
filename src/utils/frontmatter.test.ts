@@ -1353,6 +1353,28 @@ describe("isSingleLineFlowListValue", () => {
     expect(isSingleLineFlowListValue("*.ts")).toBe(false);
   });
 
+  it("agrees with the parser that reads the frontmatter block on tagged values", () => {
+    // js-yaml 4 and 5 disagree on these; the answer has to be the one the
+    // frontmatter is read with, or a value called a list fails the whole parse.
+    for (const value of [
+      "[!!binary YQ==]",
+      "[!!set {a}]",
+      "[!!str]",
+      "[!!timestamp 2001-01-01]",
+      '["*.ts", "*.md"]',
+    ]) {
+      const parse = (): unknown =>
+        parseFrontmatter(`---\nglobs: ${value}\n---\n`).frontmatter.globs;
+      if (isSingleLineFlowListValue(value)) {
+        expect(Array.isArray(parse()), value).toBe(true);
+      } else {
+        expect(parse, value).toThrow();
+      }
+    }
+    expect(isSingleLineFlowListValue("[!!binary YQ==]")).toBe(true);
+    expect(isSingleLineFlowListValue("[!!str]")).toBe(false);
+  });
+
   it("does not hand YAML a value longer than the frontmatter block may be", () => {
     const items = Array.from({ length: MAX_FRONTMATTER_RAW_CHARS / 2 }, () => "a");
     const value = `[${items.join(",")}]`;

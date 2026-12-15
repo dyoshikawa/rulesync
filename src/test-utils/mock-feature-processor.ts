@@ -18,7 +18,7 @@ export function mockProcessorBase(): {
     emitsToolFilesForEmptySource: vi.fn().mockReturnValue(false),
     hasRulesyncSourceLoadFailure: vi.fn().mockReturnValue(false),
     getRemovedPaths: vi.fn().mockReturnValue([]),
-    // DirFeatureProcessor's "a directory could not be deleted"; harmless on others.
+    // A sweep that could not delete a path; false unless a test sets it.
     hasFailedRemoval: vi.fn().mockReturnValue(false),
     getSweepWrites: vi.fn().mockReturnValue({ paths: [], keyOperations: [] }),
     // RulesProcessor's generate-only warnings; harmless on other processors.

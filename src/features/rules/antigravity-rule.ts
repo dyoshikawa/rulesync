@@ -274,6 +274,7 @@ export function getAntigravityNestedFilePatterns(): ToolRuleNestedFilePatterns {
     // `rulesync gitignore` ignores `**/.agents/rules/`, so the gitignore filter
     // stops at `<dir>/.agents` instead of testing the rules directory itself.
     ownedDirPath: PROJECT_RULES_DIR,
+    ownedDirDirectChildrenOnly: true,
   };
 }
 

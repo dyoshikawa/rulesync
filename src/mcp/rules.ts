@@ -11,7 +11,7 @@ import {
   checkPathTraversal,
   ensureDir,
   listDirectoryEntryNames,
-  removeFile,
+  removeFileOrThrow,
   writeFileContent,
 } from "../utils/file.js";
 import { ConsoleLogger, withFallbackLoggerTarget } from "../utils/logger.js";
@@ -243,7 +243,7 @@ async function deleteRule({ relativePathFromCwd }: { relativePathFromCwd: string
   const fullPath = join(process.cwd(), RULESYNC_RULES_RELATIVE_DIR_PATH, filename);
 
   try {
-    await removeFile(fullPath);
+    await removeFileOrThrow(fullPath);
 
     return {
       relativePathFromCwd: join(RULESYNC_RULES_RELATIVE_DIR_PATH, filename),

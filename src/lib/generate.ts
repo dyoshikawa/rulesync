@@ -119,6 +119,14 @@ export type GenerateResult = {
    */
   sourceLoadFailedFeatures: GenerationStepId[];
   /**
+   * True when the `--delete` orphan sweep (or `--retire-targets`) could not
+   * delete a file or directory it decided on. Each one was warned about, and
+   * none is in `deletedPathsByFeature`; `hasDiff` is set, since the outputs
+   * are not up to date. Never set under `--dry-run` or `--check`, which delete
+   * nothing.
+   */
+  hasFailedRemoval: boolean;
+  /**
    * The paths the `--delete` orphan sweep removed — or, under `--dry-run` and
    * `--check`, would remove — per feature, relative to the output root like
    * the `*Paths` lists above and sorted, together with the files a write
@@ -222,10 +230,13 @@ async function processFeatureGeneration<T extends AiFile>(params: {
           }),
           toolFiles,
         );
-        return orphanCount > 0;
+        // A file that could not be deleted is not in the count, and is still
+        // a change this run owes.
+        return orphanCount > 0 || processor.hasFailedRemoval();
       },
       reportDeleted: () => processor.getRemovedPaths(),
       reportWritten: () => processor.getSweepWrites(),
+      reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
   }
 
@@ -403,6 +414,7 @@ async function processDirFeatureGeneration(params: {
         );
       },
       reportDeleted: () => processor.getRemovedPaths(),
+      reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
   }
 
@@ -441,10 +453,11 @@ async function processEmptyFeatureGeneration(params: {
         ).filter((f) => !skipFilePaths?.has(f.getRelativePathFromCwd()));
 
         const orphanCount = await processor.removeOrphanAiFiles(filesToDelete, []);
-        return orphanCount > 0;
+        return orphanCount > 0 || processor.hasFailedRemoval();
       },
       reportDeleted: () => processor.getRemovedPaths(),
       reportWritten: () => processor.getSweepWrites(),
+      reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
   }
 
@@ -1265,6 +1278,7 @@ async function generateInWriteLandingScope(params: {
     hasDiff,
     sourceLoadFailed: sourceLoadFailedFeatures.length > 0,
     sourceLoadFailedFeatures,
+    hasFailedRemoval: sweepPlan.hasFailedRemoval(),
     deletedPathsByFeature: Object.fromEntries(sweepPlan.getDeletedPathsByFeature()),
     keyOperationsByFeature: Object.fromEntries(sweepPlan.getKeyOperationsByFeature()),
     refusedPathsByFeature: Object.fromEntries(sweepPlan.getRefusedPathsByFeature()),

@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import type { RulesyncFileParams } from "../types/rulesync-file.js";
 import { formatError } from "../utils/error.js";
-import { ensureDir, removeFile, writeFileContent } from "../utils/file.js";
+import { ensureDir, removeFileOrThrow, writeFileContent } from "../utils/file.js";
 import { parseJsonc } from "../utils/jsonc.js";
 import {
   getRulesyncSourceCandidates,
@@ -164,7 +164,9 @@ export function createJsoncSourceFileTools({
       const paths = source.getSettablePaths();
 
       for (const candidate of getRulesyncSourceCandidates({ paths })) {
-        await removeFile(join(outputRoot, candidate.relativeDirPath, candidate.relativeFilePath));
+        await removeFileOrThrow(
+          join(outputRoot, candidate.relativeDirPath, candidate.relativeFilePath),
+        );
       }
 
       const relativePathFromCwd = join(

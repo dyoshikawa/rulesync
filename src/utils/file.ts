@@ -2072,8 +2072,13 @@ export async function tryRemoveDirectory(dirPath: string): Promise<Error | undef
     await rm(dirPath, { recursive: true, force: true });
     return undefined;
   } catch (error) {
-    return error instanceof Error ? error : new Error(String(error));
+    return toRemovalError(error);
   }
+}
+
+/** A failed `rm`'s rejection as the `Error` the `tryRemove*` helpers hand back. */
+function toRemovalError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 export async function removeDirectoryStrict(dirPath: string): Promise<void> {
@@ -2083,14 +2088,59 @@ export async function removeDirectoryStrict(dirPath: string): Promise<void> {
   await rm(dirPath, { recursive: true, force: true });
 }
 
+/**
+ * Best-effort removal of a file: a failure is swallowed. Use
+ * {@link tryRemoveFile} where the caller goes on to say that the file is gone.
+ */
 export async function removeFile(filepath: string): Promise<void> {
+  await tryRemoveFile(filepath);
+}
+
+/**
+ * {@link removeFile}, handing back the reason the file may still be there
+ * instead of swallowing it; `undefined` only when nothing is left at
+ * `filePath`. `rm` cannot unlink a file from a directory it may not write
+ * (`EACCES`), and a caller that reports what it deleted has to know. A
+ * directory at `filePath` is not removed, and is reported as well.
+ *
+ * As in {@link tryRemoveDirectory}, nothing is asked of the path first: `rm`
+ * treats a path that is already gone as done (`force` ignores `ENOENT`) and
+ * removes a link rather than what it points at, where an existence check that
+ * follows links would read a dangling link as absent and call that success.
+ * A path one of whose parents is a file (`ENOTDIR`) cannot hold a file either,
+ * so it counts as already gone too, and removal stays idempotent; not when the
+ * path ends in a separator, where `ENOTDIR` means a file is there.
+ */
+export async function tryRemoveFile(filePath: string): Promise<Error | undefined> {
   try {
-    if (await fileExists(filepath)) {
-      await rm(filepath);
+    await rm(filePath, { force: true });
+    return undefined;
+  } catch (error) {
+    // A trailing separator names the path as a directory, and `rm` answers
+    // ENOTDIR for an existing file spelled that way: that file is still there.
+    if (isNotDirectoryError(error) && !filePath.endsWith("/") && !filePath.endsWith(sep)) {
+      return undefined;
     }
-  } catch {
-    // Best-effort removal; silently ignore errors
+    return toRemovalError(error);
   }
+}
+
+/**
+ * {@link tryRemoveFile}, throwing the reason the file may still be there: for
+ * a caller that reports the removal as done once this returns.
+ */
+export async function removeFileOrThrow(filePath: string): Promise<void> {
+  const error = await tryRemoveFile(filePath);
+  if (error !== undefined) {
+    throw error;
+  }
+}
+
+function isNotDirectoryError(error: unknown): boolean {
+  return someErrorInChain(
+    error,
+    (candidate) => "code" in candidate && candidate.code === "ENOTDIR",
+  );
 }
 
 export async function removeFileStrict(filePath: string): Promise<void> {

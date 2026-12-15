@@ -25,8 +25,8 @@ import {
   restoreMissingExecutableBit,
   readFileContentOrNull,
   relativeWriteLanding,
-  removeFile,
   removeFileWithoutFollowingSymlinks,
+  tryRemoveFile,
   writeFileContent,
   writeLandingPath,
 } from "../utils/file.js";
@@ -407,12 +407,6 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     return "removed";
   }
 
-  async removeAiFiles(aiFiles: AiFile[]): Promise<void> {
-    for (const aiFile of aiFiles) {
-      await removeFile(aiFile.getFilePath());
-    }
-  }
-
   /**
    * Remove orphan files that exist in the tool directory but not in the generated files.
    * This only deletes files that are no longer in the rulesync source, not files that will be overwritten.
@@ -505,7 +499,16 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete: ${loggedPath}`);
       } else {
-        await removeFile(filePath);
+        // A file `rm` could not unlink (a directory this run may not write) is
+        // neither logged nor counted as deleted, and the run goes on.
+        const error = await tryRemoveFile(filePath);
+        if (error !== undefined) {
+          this.logger.warn(
+            `Could not delete file ${quoteForLog(filePath)}: ${stripControlCharacters(formatError(error))}`,
+          );
+          this.recordFailedRemoval();
+          continue;
+        }
         // Symmetric with the dry-run line above: a real `--delete` run reported
         // nothing at all, so a file swept from a directory rulesync shares with
         // another vendor disappeared without a trace.

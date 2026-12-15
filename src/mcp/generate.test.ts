@@ -554,7 +554,10 @@ description: "Test rule"
           expect(result.warnings).toEqual([
             expect.stringMatching(/^Could not delete directory ".*stale": .*EACCES/),
           ]);
-          expect(result.message).toContain("some changes could not be applied");
+          expect(result.message).toContain(
+            "Some files or directories could not be deleted, so the outputs are not up to date",
+          );
+          expect(result.result?.hasFailedRemoval).toBe(true);
           expect(result.message).not.toContain("already up to date");
           expect(result.message).not.toContain("deleted files");
           // `rm` empties what it can before it fails; the directory stays.
@@ -573,6 +576,41 @@ description: "Test rule"
           ]);
         } finally {
           await chmod(lockedDir, 0o755);
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "says beside the files generated that an orphan file could not be deleted",
+      async () => {
+        await writeFileContent(
+          join(testDir, ".rulesync", "rules", "overview.md"),
+          '---\nroot: true\ntargets: ["*"]\n---\n# Overview\n',
+        );
+        // An orphan the sweep decides on and cannot unlink from its directory.
+        const rulesDir = join(testDir, ".claude", "rules");
+        const orphanPath = join(rulesDir, "stale.md");
+        await writeFileContent(orphanPath, "# Stale\n");
+        await chmod(rulesDir, 0o555);
+        try {
+          const result = await executeGenerate({
+            targets: ["claudecode"],
+            features: ["rules"],
+            delete: true,
+          });
+
+          expect(result.success).toBe(true);
+          expect(result.warnings).toEqual([
+            expect.stringMatching(/^Could not delete file ".*stale\.md": .*EACCES/),
+          ]);
+          expect(result.message).toMatch(/^Generated 1 file\(s\) /);
+          expect(result.result?.hasFailedRemoval).toBe(true);
+          expect(result.message).toContain(
+            "Some files or directories could not be deleted, so the outputs are not up to date; 'warnings' says why.",
+          );
+          expect(await fileExists(orphanPath)).toBe(true);
+        } finally {
+          await chmod(rulesDir, 0o755);
         }
       },
     );

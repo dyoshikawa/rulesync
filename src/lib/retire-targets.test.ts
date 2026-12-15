@@ -330,9 +330,40 @@ describe("generate with retireTargets", () => {
         expect(result.skillsCount).toBe(0);
         expect(result.deletedPathsByFeature.skills ?? []).toEqual([]);
         expect(result.hasDiff).toBe(true);
+        expect(result.hasFailedRemoval).toBe(true);
       } finally {
         await chmod(lockedDir, 0o755);
       }
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports a diff when a retired rule file could not be deleted",
+    async () => {
+      const stale = await writeStaleCursorRule();
+      // Generated first, so the retiring run writes nothing and the failed
+      // removal is the only thing it has to report.
+      await generate({ config: createConfig({}), logger: createMockLogger() });
+      const rulesDir = join(testDir, ".cursor", "rules");
+      await chmod(rulesDir, 0o555);
+      const logger = createMockLogger();
+      try {
+        const result = await generate({
+          config: createConfig({ retireTargets: ["cursor"] }),
+          logger,
+        });
+
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(/^Could not delete file ".*old\.mdc": .*EACCES/),
+        );
+        expect(result.rulesCount).toBe(0);
+        expect(result.deletedPathsByFeature.rules ?? []).toEqual([]);
+        expect(result.hasDiff).toBe(true);
+        expect(result.hasFailedRemoval).toBe(true);
+      } finally {
+        await chmod(rulesDir, 0o755);
+      }
+      expect(await fileExists(stale)).toBe(true);
     },
   );
 
