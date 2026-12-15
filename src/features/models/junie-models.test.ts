@@ -678,6 +678,331 @@ describe("Junie models mapping", () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"/chat/completions"'));
   });
 
+  it("appends the endpoint path to the path of an `api` with a query string, keeping the query", () => {
+    const baseUrlOf = (api: string, npm = "@ai-sdk/openai-compatible", id = "gpt-4o"): unknown =>
+      toJunieProfiles({ providers: { azure: { api, npm, models: { m: { id } } } } })["azure--m"]
+        ?.baseUrl;
+    const deployment = "https://res.openai.azure.com/openai/deployments/gpt-4o";
+
+    expect(baseUrlOf(`${deployment}?api-version=2024-10-21`)).toBe(
+      `${deployment}/chat/completions?api-version=2024-10-21`,
+    );
+    // Trailing slashes before the query are not doubled.
+    expect(baseUrlOf(`${deployment}/?api-version=2024-10-21`)).toBe(
+      `${deployment}/chat/completions?api-version=2024-10-21`,
+    );
+    // A path that already ends with the endpoint path is not given it again.
+    expect(baseUrlOf(`${deployment}/chat/completions?api-version=2024-10-21`)).toBe(
+      `${deployment}/chat/completions?api-version=2024-10-21`,
+    );
+    expect(
+      baseUrlOf("https://res.openai.azure.com/openai/v1?api-version=preview", "@ai-sdk/openai"),
+    ).toBe("https://res.openai.azure.com/openai/v1/responses?api-version=preview");
+    expect(baseUrlOf("https://g.example.com/v1beta?alt=sse", "@ai-sdk/google", "gemini")).toBe(
+      "https://g.example.com/v1beta/models/gemini:generateContent?alt=sse",
+    );
+    // A query value that ends with the endpoint path is not the path.
+    expect(baseUrlOf("https://proxy.example.com/v1?target=/chat/completions")).toBe(
+      "https://proxy.example.com/v1/chat/completions?target=/chat/completions",
+    );
+    // A fragment stays last as well.
+    expect(baseUrlOf("https://h.example.com/v1#frag")).toBe(
+      "https://h.example.com/v1/chat/completions#frag",
+    );
+    // A model id with a `?` is matched against the whole URL, as before.
+    expect(baseUrlOf("https://g.example.com/v1beta", "@ai-sdk/google", "a?b")).toBe(
+      "https://g.example.com/v1beta/models/a?b:generateContent",
+    );
+  });
+
+  it("round-trips a hand-written Azure deployment profile with an api-version query", async () => {
+    const original = {
+      id: "gpt-4o",
+      baseUrl:
+        "https://res.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2024-10-21",
+      apiType: "OpenAICompletion",
+      extraHeaders: { "api-key": "${AZURE_OPENAI_API_KEY}" },
+    };
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "azure.json"),
+      JSON.stringify(original, null, 2),
+    );
+    const importLogger = createMockLogger();
+
+    const imported = (
+      await JunieModels.fromFile({ outputRoot: testDir, logger: importLogger })
+    ).toRulesyncModels();
+    expect(imported.getJson().providers).toEqual({
+      azure: {
+        api: "https://res.openai.azure.com/openai/deployments/gpt-4o?api-version=2024-10-21",
+        npm: "@ai-sdk/openai-compatible",
+        models: { azure: { id: "gpt-4o" } },
+      },
+    });
+    // Only `extraHeaders` is reported, and no warning shows the query string.
+    const importMessages = importLogger.warn.mock.calls.map(([message]) => String(message));
+    expect(importMessages).toHaveLength(1);
+    expect(importMessages[0]).toContain("`extraHeaders`");
+    expect(importMessages.every((m) => !m.includes("api-version"))).toBe(true);
+
+    const logger = createMockLogger();
+    const files = await JunieModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, imported.getJson()),
+      logger,
+    });
+    expect(files.map((file) => file.getRelativeFilePath())).toEqual(["azure.json"]);
+    // The file is unchanged, `extraHeaders` included: same endpoint, same query.
+    expect(JSON.parse(files[0]!.getFileContent())).toEqual(original);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps the credentials of a profile whose endpoint only gains or changes a query string", () => {
+    const logger = createMockLogger();
+    const deployment = "https://res.openai.azure.com/openai/deployments/gpt-4o/chat/completions";
+    const merged = mergeJunieProfile({
+      relativePath: join(PROFILES_DIR, "azure.json"),
+      existingContent: JSON.stringify({
+        id: "gpt-4o",
+        baseUrl: `${deployment}?api-version=2024-06-01`,
+        apiType: "OpenAICompletion",
+        extraHeaders: { "api-key": "${AZURE_OPENAI_API_KEY}" },
+      }),
+      generated: {
+        id: "gpt-4o",
+        baseUrl: `${deployment}?api-version=2024-10-21`,
+        apiType: "OpenAICompletion",
+      },
+      logger,
+    });
+
+    expect(merged).toEqual({
+      id: "gpt-4o",
+      baseUrl: `${deployment}?api-version=2024-10-21`,
+      apiType: "OpenAICompletion",
+      extraHeaders: { "api-key": "${AZURE_OPENAI_API_KEY}" },
+    });
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages.every((m) => !m.includes("api-version"))).toBe(true);
+    expect(messages.every((m) => !m.includes("does not carry"))).toBe(true);
+  });
+
+  it("does not import a profile whose endpoint path sits only in its query string", async () => {
+    await writeFileContent(
+      join(testDir, PROFILES_DIR, "proxy.json"),
+      JSON.stringify({
+        id: "m",
+        baseUrl: "https://proxy.example.com/v1?target=/chat/completions",
+        apiType: "OpenAICompletion",
+      }),
+    );
+    const logger = createMockLogger();
+    const junie = await JunieModels.fromFile({ outputRoot: testDir, logger });
+    expect(junie.toRulesyncModels().getJson().providers).toEqual({});
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"/chat/completions"'));
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages.every((m) => !m.includes("target="))).toBe(true);
+  });
+
+  it("imports a baseUrl query string only when every parameter is on the allow list, and never prints it", async () => {
+    const endpoint = "https://h.example.com/v1/chat/completions";
+    const refused = [
+      `${endpoint}?api-version=2024-10-21&api-key=LITERAL`,
+      `${endpoint}?code=LITERAL`,
+      `${endpoint}?x=1&pwd=LITERAL`,
+      `${endpoint}?LITERAL`,
+      `${endpoint}?a=1;api-key=LITERAL`,
+      `${endpoint}?api-version=1;api-key=LITERAL`,
+      `${endpoint}?next=https://x/?api-key=LITERAL`,
+      `${endpoint}#api-key=LITERAL`,
+      `${endpoint}?api-version=1#token=LITERAL`,
+      // Assembled so the secret scanner does not take the fixture for a real URL.
+      `https://${["user", "LITERAL"].join(":")}@h.example.com/v1/chat/completions?api-version=1`,
+      `${endpoint}?api-version=LITERAL VALUE`,
+      `${endpoint}?api-version=1&`,
+      `${endpoint}?`,
+      `${endpoint}?=LITERAL`,
+      // Harmless, but not known to be: refused like every query string was.
+      `${endpoint}?design=x`,
+    ];
+    for (const [index, baseUrl] of refused.entries()) {
+      await writeFileContent(
+        join(testDir, PROFILES_DIR, `refused-${index}.json`),
+        JSON.stringify({ id: "gpt-4o", baseUrl, apiType: "OpenAICompletion" }),
+      );
+    }
+    const imported = {
+      version: `${endpoint}?api-version=2024-10-21`,
+      preview: `${endpoint}?api-version=2025-01-01-preview&api-key=\${AZ}`,
+      env: `${endpoint}?api-key=\${AZ}`,
+    };
+    for (const [name, baseUrl] of Object.entries(imported)) {
+      await writeFileContent(
+        join(testDir, PROFILES_DIR, `ok-${name}.json`),
+        JSON.stringify({ id: "gpt-4o", baseUrl, apiType: "OpenAICompletion" }),
+      );
+    }
+    const logger = createMockLogger();
+
+    const junie = await JunieModels.fromFile({ outputRoot: testDir, logger });
+    const json = junie.toRulesyncModels().getJson();
+
+    expect(Object.keys(json.providers ?? {}).toSorted()).toEqual([
+      "ok-env",
+      "ok-preview",
+      "ok-version",
+    ]);
+    expect(json.providers?.["ok-version"]?.api).toBe(
+      "https://h.example.com/v1?api-version=2024-10-21",
+    );
+    expect(json.providers?.["ok-env"]?.api).toBe("https://h.example.com/v1?api-key=${AZ}");
+    expect(JSON.stringify(json)).not.toContain("LIT");
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toHaveLength(refused.length);
+    for (const index of refused.keys()) {
+      expect(messages.some((m) => m.includes(`profile "refused-${index}"`))).toBe(true);
+    }
+    for (const message of messages) {
+      expect(message).toContain("write the provider's `api` by hand in .rulesync/models.jsonc");
+      expect(message).not.toMatch(/LIT|pwd|code=|next|design|h\.example\.com|2024-10-21/);
+    }
+
+    // What is imported generates back byte for byte.
+    const files = await JunieModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, json),
+    });
+    const written = Object.fromEntries(
+      files.map((file) => [file.getRelativeFilePath(), JSON.parse(file.getFileContent()).baseUrl]),
+    );
+    expect(written).toEqual({
+      "ok-version.json": imported.version,
+      "ok-preview.json": imported.preview,
+      "ok-env.json": imported.env,
+    });
+  });
+
+  describe("a baseUrl with the endpoint path after its query string", () => {
+    const proxyApi = "https://proxy.example/?url=https://api.openai.com/v1";
+    const proxyBaseUrl = `${proxyApi}/chat/completions`;
+    const sourceOf = (api: string) =>
+      rulesyncModelsFixture(testDir, {
+        providers: {
+          p: { api, npm: "@ai-sdk/openai-compatible", models: { p: { id: "gpt-4o" } } },
+        },
+      });
+    const generate = async (api: string, logger = createMockLogger()) => {
+      const files = await JunieModels.getAuxiliaryFiles({
+        outputRoot: testDir,
+        rulesyncModels: sourceOf(api),
+        logger,
+      });
+      return {
+        profile: JSON.parse(files[0]!.getFileContent()) as Record<string, unknown>,
+        messages: logger.warn.mock.calls.map(([message]) => String(message)),
+      };
+    };
+    const writeProfile = (profile: Record<string, unknown>): Promise<void> =>
+      writeFileContent(join(testDir, PROFILES_DIR, "p.json"), JSON.stringify(profile, null, 2));
+
+    it("keeps a forwarding-proxy profile an earlier version imported, headers included", async () => {
+      const original = {
+        id: "gpt-4o",
+        baseUrl: proxyBaseUrl,
+        apiType: "OpenAICompletion",
+        extraHeaders: { "x-proxy-key": "${PROXY_KEY}" },
+      };
+      await writeProfile(original);
+
+      const { profile, messages } = await generate(proxyApi);
+
+      expect(profile).toEqual(original);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain("keeps its `baseUrl`");
+      expect(messages[0]).toContain("delete the `baseUrl` line and generate again");
+      expect(messages[0]).toContain('"https://proxy.example/?…"');
+      expect(messages[0]).not.toContain("api.openai.com");
+    });
+
+    it("keeps the Azure URL an earlier version wrote, and corrects it once the user asks", async () => {
+      const api = "https://res.openai.azure.com/openai/deployments/d?api-version=2024-10-21";
+      const corrected =
+        "https://res.openai.azure.com/openai/deployments/d/chat/completions?api-version=2024-10-21";
+      const earlier = {
+        id: "gpt-4o",
+        baseUrl: `${api}/chat/completions`,
+        apiType: "OpenAICompletion",
+        extraHeaders: { "api-key": "${AZURE_OPENAI_API_KEY}" },
+      };
+      await writeProfile(earlier);
+
+      const kept = await generate(api);
+      expect(kept.profile).toEqual(earlier);
+      expect(kept.messages).toHaveLength(1);
+      expect(kept.messages[0]).toContain("as an Azure OpenAI deployment does");
+      expect(kept.messages[0]).not.toContain("api-version");
+      expect(kept.messages[0]).not.toContain("2024-10-21");
+
+      // Moving the path by hand keeps the headers, without a warning.
+      await writeProfile({ ...earlier, baseUrl: corrected });
+      const moved = await generate(api);
+      expect(moved.profile).toEqual({ ...earlier, baseUrl: corrected });
+      expect(moved.messages).toEqual([]);
+
+      // Deleting the line gets the corrected URL too.
+      const { baseUrl: _baseUrl, ...withoutBaseUrl } = earlier;
+      await writeProfile(withoutBaseUrl);
+      const deleted = await generate(api);
+      expect(deleted.profile.baseUrl).toBe(corrected);
+      expect(deleted.messages.every((m) => !m.includes("2024-10-21"))).toBe(true);
+    });
+
+    it("writes the path before the query string when there is no existing file", async () => {
+      const { profile, messages } = await generate(proxyApi);
+
+      expect(profile.baseUrl).toBe(
+        "https://proxy.example/chat/completions?url=https://api.openai.com/v1",
+      );
+      expect(messages).toEqual([]);
+    });
+
+    it("does not import such a profile, and says how to manage it", async () => {
+      await writeProfile({ id: "gpt-4o", baseUrl: proxyBaseUrl, apiType: "OpenAICompletion" });
+      const logger = createMockLogger();
+
+      const junie = await JunieModels.fromFile({ outputRoot: testDir, logger });
+
+      expect(junie.toRulesyncModels().getJson().providers).toEqual({});
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain("whose query string or fragment, not its path, ends with");
+      expect(messages[0]).toContain("write the provider's `api` by hand in .rulesync/models.jsonc");
+      expect(messages[0]).not.toMatch(/proxy\.example|api\.openai\.com|url=/);
+    });
+  });
+
+  it("keeps a hand-written baseUrl with a trailing slash before its query string through a round trip", async () => {
+    const original = {
+      id: "gpt-4o",
+      baseUrl:
+        "https://res.openai.azure.com/openai/deployments/d/chat/completions/?api-version=2024-10-21",
+      apiType: "OpenAICompletion",
+      extraHeaders: { "api-key": "${AZURE_OPENAI_API_KEY}" },
+    };
+    await writeFileContent(join(testDir, PROFILES_DIR, "azure.json"), JSON.stringify(original));
+    const imported = (await JunieModels.fromFile({ outputRoot: testDir })).toRulesyncModels();
+    const logger = createMockLogger();
+
+    const files = await JunieModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      rulesyncModels: rulesyncModelsFixture(testDir, imported.getJson()),
+      logger,
+    });
+
+    expect(JSON.parse(files[0]!.getFileContent())).toEqual(original);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("keeps a hand-written profile's file name and default through import and generate", async () => {
     const original = {
       id: "qwen3-coder:latest",

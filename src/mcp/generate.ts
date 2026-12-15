@@ -392,6 +392,16 @@ function buildGenerateMessage(params: {
     return `Wrote no files ${scope}.${refusedNote}`;
   }
 
+  // The run reports a difference and neither wrote, deleted nor refused
+  // anything: a change it decided on could not be applied (an orphan directory
+  // it may not delete, say). Not a no-op, and not up to date.
+  if (hasDiff) {
+    return (
+      `Wrote no files ${scope}, but some changes could not be applied, so the outputs ` +
+      `are not up to date; 'warnings' says why.`
+    );
+  }
+
   return (
     `No files needed updating ${scope}. ` +
     `'generate' only writes files whose content changed, so a totalCount of 0 means the ` +

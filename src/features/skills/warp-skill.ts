@@ -16,7 +16,6 @@ import {
   ToolSkillFromDirParams,
   ToolSkillFromRulesyncSkillParams,
   ToolSkillSettablePaths,
-  warnOnEmptyLoadedDescription,
 } from "./tool-skill.js";
 
 /** Warp truncates a body-derived skill description to this many code points. */
@@ -259,13 +258,9 @@ export class WarpSkill extends ToolSkill {
   }
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<WarpSkill> {
-    // The shared empty-description warning says the skill is imported anyway,
-    // which is not true when it is skipped below, so it is emitted only once
-    // `fromDir` accepts the skill.
     const loaded = await this.loadSkillDirContent({
       ...params,
       getSettablePaths: WarpSkill.getSettablePaths,
-      warnOnEmptyDescription: false,
     });
     const skillFilePath = join(
       loaded.outputRoot,
@@ -322,7 +317,7 @@ export class WarpSkill extends ToolSkill {
       frontmatter = { ...parsedFrontmatter, description: derived };
     }
 
-    const skill = new WarpSkill({
+    return new WarpSkill({
       outputRoot: loaded.outputRoot,
       relativeDirPath: loaded.relativeDirPath,
       dirName: loaded.dirName,
@@ -332,11 +327,6 @@ export class WarpSkill extends ToolSkill {
       validate: true,
       global: loaded.global,
     });
-    // `fromDir` accepts the skill. Its source file still has an empty
-    // description that other clients reading the same tree skip, so report it
-    // like every other loader does.
-    warnOnEmptyLoadedDescription({ skillFilePath, description: loaded.frontmatter.description });
-    return skill;
   }
 
   static forDeletion(params: ToolSkillForDeletionParams): WarpSkill {

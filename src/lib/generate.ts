@@ -396,7 +396,11 @@ async function processDirFeatureGeneration(params: {
           isClaimed: (path) => sweepPlan.isGeneratedExactly({ path }),
         });
 
-        return orphanDirCount + orphanFileCount + orphanInDirCount > 0;
+        // A directory that could not be deleted is in none of the counts, and
+        // is still a change this run owes: the outputs are not up to date.
+        return (
+          orphanDirCount + orphanFileCount + orphanInDirCount > 0 || processor.hasFailedRemoval()
+        );
       },
       reportDeleted: () => processor.getRemovedPaths(),
     });

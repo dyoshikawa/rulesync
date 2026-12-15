@@ -3,7 +3,11 @@ import { join } from "node:path";
 import { CODEBUDDY_DIR, CODEBUDDY_MCP_FILE_NAME } from "../../constants/codebuddy-paths.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
-import { convertFromPassThroughMcpServers, parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
+import {
+  convertFromPassThroughMcpServers,
+  parseMcpJsonObjectOrThrow,
+  splitArrayCommandsInMcpServers,
+} from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -110,6 +114,7 @@ export class CodebuddyMcp extends ToolMcp {
     rulesyncMcp,
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<CodebuddyMcp> {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
@@ -123,8 +128,16 @@ export class CodebuddyMcp extends ToolMcp {
     });
 
     // Use getMcpServers() (not getJson()) so rulesync-only fields are
-    // stripped before writing the CodeBuddy config.
-    const codebuddyConfig = { ...json, mcpServers: rulesyncMcp.getMcpServers() };
+    // stripped before writing the CodeBuddy config. CodeBuddy documents
+    // `command` as a string with `args` beside it, so the canonical array form
+    // is split, exactly as the other `.mcp.json` writers do.
+    const mcpServers = splitArrayCommandsInMcpServers({
+      mcpServers: rulesyncMcp.getMcpServers(),
+      toolName: "CodeBuddy",
+      relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
+      logger,
+    });
+    const codebuddyConfig = { ...json, mcpServers };
 
     return new CodebuddyMcp({
       outputRoot,

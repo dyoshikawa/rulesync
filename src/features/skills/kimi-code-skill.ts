@@ -32,7 +32,7 @@ import {
   type ToolSkillFromFlatFileParams,
   type ToolSkillFromRulesyncSkillParams,
   type ToolSkillSettablePaths,
-  warnOnEmptyLoadedDescription,
+  reportEmptyLoadedDescription,
 } from "./tool-skill.js";
 
 const KimiCodeSkillFrontmatterSchema = z.looseObject({
@@ -262,6 +262,7 @@ export class KimiCodeSkill extends ToolSkill {
     relativeDirPath,
     relativeFilePath,
     global = false,
+    onEmptyDescription,
   }: ToolSkillFromFlatFileParams): Promise<KimiCodeSkill> {
     const filePath = join(outputRoot, relativeDirPath, relativeFilePath);
     const fileContent = await readFileContent(filePath);
@@ -281,9 +282,10 @@ export class KimiCodeSkill extends ToolSkill {
       description:
         result.data.description ?? firstBodyLine?.slice(0, 240) ?? "No description provided.",
     };
-    warnOnEmptyLoadedDescription({
+    reportEmptyLoadedDescription({
       skillFilePath: filePath,
       description: normalizedFrontmatter.description,
+      onEmptyDescription,
     });
 
     return new this({

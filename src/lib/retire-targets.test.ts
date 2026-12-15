@@ -1,4 +1,4 @@
-import { symlink } from "node:fs/promises";
+import { chmod, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -298,6 +298,43 @@ describe("generate with retireTargets", () => {
     expect(await fileExists(skillFile)).toBe(false);
     expect(await fileExists(join(testDir, ".cursor", "skills", "demo", "SKILL.md"))).toBe(true);
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports a diff when a retired skill directory could not be deleted",
+    async () => {
+      await writeFileContent(join(testDir, ".rulesync", "skills", "demo", "SKILL.md"), SKILL);
+      // Both targets are generated first, so the retiring run writes nothing
+      // and the failed removal is the only thing it has to report.
+      await generate({
+        config: createConfig({ targets: ["claudecode", "cursor"], features: ["skills"] }),
+        logger: createMockLogger(),
+      });
+      const retiredDir = join(testDir, ".claude", "skills", "demo");
+      const lockedDir = join(retiredDir, "locked");
+      await writeFileContent(join(lockedDir, "file.txt"), "content");
+      await chmod(lockedDir, 0o000);
+      const logger = createMockLogger();
+      try {
+        const result = await generate({
+          config: createConfig({
+            targets: ["cursor"],
+            features: ["skills"],
+            retireTargets: ["claudecode"],
+          }),
+          logger,
+        });
+
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringMatching(/^Could not delete directory ".*demo": .*EACCES/),
+        );
+        expect(result.skillsCount).toBe(0);
+        expect(result.deletedPathsByFeature.skills ?? []).toEqual([]);
+        expect(result.hasDiff).toBe(true);
+      } finally {
+        await chmod(lockedDir, 0o755);
+      }
+    },
+  );
 
   it("retires only the skills the sources generate with preserveUnownedSkills", async () => {
     await writeFileContent(join(testDir, ".rulesync", "skills", "demo", "SKILL.md"), SKILL);

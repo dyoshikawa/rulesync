@@ -124,6 +124,7 @@ import {
   ToolSkillFromFlatFileParams,
   ToolSkillFromRulesyncSkillParams,
   ToolSkillSettablePaths,
+  emptyLoadedDescriptionWarning,
   isLenientImportSkillRoot,
   toolSkillImportRoots,
   toolSkillSearchRoots,
@@ -1523,6 +1524,25 @@ export class SkillsProcessor extends DirFeatureProcessor {
       }
       return false;
     };
+    // The loaders only report an empty description (`onEmptyDescription`); the
+    // warning waits until the skill is claimed, because its text says the skill
+    // is imported. A skill the loader then refused (a schema or directory-name
+    // mismatch, a tool's own skip) never gets here, a shadowed duplicate is
+    // turned away just above, and a simulated skill is never converted back
+    // (see `convertToolDirsToRulesyncDirs`). Once per run and file, since
+    // several targets read one `.agents/skills` tree.
+    const warnOnImportedEmptyDescription = ({
+      skill,
+      emptyDescriptionFilePath,
+    }: {
+      skill: ToolSkill;
+      emptyDescriptionFilePath: string | undefined;
+    }): void => {
+      if (emptyDescriptionFilePath === undefined || skill instanceof SimulatedSkill) {
+        return;
+      }
+      warnOnceWithFallback(this.logger, emptyLoadedDescriptionWarning(emptyDescriptionFilePath));
+    };
     const toolSkills: ToolSkill[] = [];
     for (const root of roots) {
       const rootOutputRoot = typeof root === "string" ? this.outputRoot : root.outputRoot;
@@ -1570,6 +1590,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
             // name the file on disk, and `getImportIdentity()` is not always
             // the directory name (Kimi Code derives it from frontmatter).
             const sourcePath = join(relativeDirPath, dirName);
+            const emptyDescriptionFilePaths: string[] = [];
             try {
               return {
                 skill: await factory.class.fromDir({
@@ -1577,8 +1598,12 @@ export class SkillsProcessor extends DirFeatureProcessor {
                   relativeDirPath,
                   dirName,
                   global: this.global,
+                  onEmptyDescription: (skillFilePath) => {
+                    emptyDescriptionFilePaths.push(skillFilePath);
+                  },
                 }),
                 sourcePath,
+                emptyDescriptionFilePath: emptyDescriptionFilePaths.at(0),
               };
             } catch (error) {
               if (!isLenientRoot) {
@@ -1594,9 +1619,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
           }),
         )
       ).filter((loaded) => loaded !== null);
-      for (const { skill, sourcePath } of directorySkills) {
+      for (const { skill, sourcePath, emptyDescriptionFilePath } of directorySkills) {
         if (claimSkillName({ skill, relativeDirPath, sourcePath })) {
           toolSkills.push(skill);
+          warnOnImportedEmptyDescription({ skill, emptyDescriptionFilePath });
         }
       }
 
@@ -1619,6 +1645,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
         await Promise.all(
           flatFileNames.map(async (fileName) => {
             const sourcePath = join(relativeDirPath, fileName);
+            const emptyDescriptionFilePaths: string[] = [];
             try {
               return {
                 skill: await fromFlatFile({
@@ -1626,8 +1653,12 @@ export class SkillsProcessor extends DirFeatureProcessor {
                   relativeDirPath,
                   relativeFilePath: fileName,
                   global: this.global,
+                  onEmptyDescription: (skillFilePath) => {
+                    emptyDescriptionFilePaths.push(skillFilePath);
+                  },
                 }),
                 sourcePath,
+                emptyDescriptionFilePath: emptyDescriptionFilePaths.at(0),
               };
             } catch (error) {
               // Same tolerance as the directory-form loads above.
@@ -1644,9 +1675,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
           }),
         )
       ).filter((loaded) => loaded !== null);
-      for (const { skill, sourcePath } of flatSkills) {
+      for (const { skill, sourcePath, emptyDescriptionFilePath } of flatSkills) {
         if (claimSkillName({ skill, relativeDirPath, sourcePath })) {
           toolSkills.push(skill);
+          warnOnImportedEmptyDescription({ skill, emptyDescriptionFilePath });
         }
       }
     }

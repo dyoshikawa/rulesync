@@ -32,7 +32,7 @@ import { CommandcodeMcp } from "./commandcode-mcp.js";
 import { CommandcodePluginMcp } from "./commandcode-plugin-mcp.js";
 import { ContinueMcp } from "./continue-mcp.js";
 import { CopilotMcp } from "./copilot-mcp.js";
-import { CopilotcliMcp } from "./copilotcli-mcp.js";
+import { CopilotcliMcp, warnCopilotcliOidcNotWritten } from "./copilotcli-mcp.js";
 import { CopilotcliPluginMcp } from "./copilotcli-plugin-mcp.js";
 import { CortexcodeMcp } from "./cortexcode-mcp.js";
 import { CrushMcp } from "./crush-mcp.js";
@@ -1572,6 +1572,12 @@ export class McpProcessor extends FeatureProcessor {
       logger: this.logger,
     });
     const filteredRulesyncMcp = targetedRulesyncMcp.stripMcpServerFields(fieldsToStrip);
+    warnCopilotcliOidcNotWritten({
+      rulesyncMcp: targetedRulesyncMcp,
+      toolTarget: this.toolTarget,
+      global: this.global,
+      logger: this.logger,
+    });
 
     const toolMcp = await factory.class.fromRulesyncMcp({
       outputRoot: this.outputRoot,

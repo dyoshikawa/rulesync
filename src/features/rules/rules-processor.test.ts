@@ -1,7 +1,8 @@
 // cspell:ignore gitdir -- the pointer written by a worktree's .git file
 
+import { existsSync } from "node:fs";
 import { chmod, mkdir, symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -15,7 +16,18 @@ import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
-import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
+import {
+  ensureDir,
+  fileExists,
+  findFilesByGlobs,
+  readFileContent,
+  toPosixPath,
+  writeFileContent,
+} from "../../utils/file.js";
+import {
+  describeMalformedCodexReviewSection,
+  removeCodexReviewSection,
+} from "../shared/codex-review-section.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AugmentcodeLegacyRule } from "./augmentcode-legacy-rule.js";
@@ -30,6 +42,7 @@ import { OpenCodeRule } from "./opencode-rule.js";
 import { PiRule } from "./pi-rule.js";
 import { QoderRule } from "./qoder-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
+import { describeUnclosedRuleManagedBlock, spliceRuleManagedBlock } from "./rule-managed-block.js";
 import { RulesProcessor } from "./rules-processor.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import { TaktAssistantInitFiles } from "./takt-assistant-init-files.js";
@@ -2241,8 +2254,274 @@ Start with findings.`,
       expect(paths).not.toContain(join("clones", "app", "AGENTS.md"));
       expect(paths).not.toContain(join("clones", "worktree", "AGENTS.md"));
       expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
-        expect.stringContaining("clones/app"),
-        expect.stringContaining("clones/worktree"),
+        "Not scanning 2 directories for rules on import, because each holds its own .git: clones/app, clones/worktree.",
+      ]);
+    });
+
+    it("should name at most ten skipped repositories in the one line", async () => {
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      for (let index = 0; index < 13; index++) {
+        const name = `repo-${String(index).padStart(2, "0")}`;
+        await writeFileContent(join(testDir, "clones", name, ".git", "HEAD"), "ref: x\n");
+      }
+
+      logger.info.mockClear();
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+      await processor.loadToolFiles();
+
+      expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
+        "Not scanning 13 directories for rules on import, because each holds its own .git: " +
+          "clones/repo-00, clones/repo-01, clones/repo-02, clones/repo-03, clones/repo-04, " +
+          "clones/repo-05, clones/repo-06, clones/repo-07, clones/repo-08, clones/repo-09 and 3 more.",
+      ]);
+    });
+
+    describe.each(["antigravity-cli", "qoder", "trae"] as const)(
+      "repositories in hidden directories (%s)",
+      (toolTarget) => {
+        // These targets keep their rules in a hidden directory, so their scan
+        // walks hidden directories, and ignores a rules directory below any
+        // hidden directory but its own.
+        const rulesDirPath = {
+          "antigravity-cli": join(".agents", "rules"),
+          qoder: join(".qoder", "rules"),
+          trae: join(".trae", "rules"),
+        }[toolTarget];
+        const gitInfoLines = (): string[] =>
+          logger.info.mock.calls
+            .map(([message]) => message)
+            .filter((message) => message.includes("its own .git"));
+
+        it("should say nothing about checkouts a build tool keeps in a hidden directory", async () => {
+          await writeFileContent(join(testDir, ".git", "HEAD"), "ref: refs/heads/main\n");
+          await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+          for (let index = 0; index < 30; index++) {
+            await writeFileContent(
+              join(testDir, ".build", "checkouts", `swift-dependency-${index}`, ".git", "HEAD"),
+              "ref: x\n",
+            );
+          }
+          await writeFileContent(
+            join(testDir, ".claude", "worktrees", "feature-a", ".git"),
+            "gitdir: x\n",
+          );
+          await writeFileContent(
+            join(testDir, ".terraform", "modules", "vpc", ".git", "HEAD"),
+            "ref: x\n",
+          );
+          // Not importable either: its rules directory is below `.build`.
+          await writeFileContent(
+            join(testDir, ".build", "checkouts", "swift-dependency-0", rulesDirPath, "a.md"),
+            "# Dependency rule",
+          );
+
+          logger.info.mockClear();
+          const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+          const paths = (await processor.loadToolFiles()).map((file) =>
+            toPosixPath(join(file.getRelativeDirPath(), file.getRelativeFilePath())),
+          );
+
+          expect(paths.filter((path) => path.includes("swift-dependency"))).toEqual([]);
+          expect(gitInfoLines()).toEqual([]);
+        });
+
+        it("should still name a repository whose rules directory the scan would have read", async () => {
+          // The tool's own rules directory below an ordinary directory is the
+          // one hidden place a match can lie in.
+          await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+          await writeFileContent(join(testDir, "clones", "app", ".git", "HEAD"), "ref: x\n");
+          await writeFileContent(
+            join(testDir, "clones", "app", rulesDirPath, "a.md"),
+            "# Other repo",
+          );
+          const ownedRoot = join("packages", "api", dirname(rulesDirPath));
+          await writeFileContent(join(testDir, ownedRoot, ".git", "HEAD"), "ref: x\n");
+          await writeFileContent(
+            join(testDir, "packages", "api", rulesDirPath, "b.md"),
+            "# Rule in a rules directory that is a repository",
+          );
+
+          logger.info.mockClear();
+          const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+          const paths = (await processor.loadToolFiles()).map((file) =>
+            toPosixPath(join(file.getRelativeDirPath(), file.getRelativeFilePath())),
+          );
+
+          expect(paths.filter((path) => path.endsWith("a.md") || path.endsWith("b.md"))).toEqual(
+            [],
+          );
+          expect(gitInfoLines()).toEqual([
+            `Not scanning 2 directories for rules on import, because each holds its own .git: clones/app, ${toPosixPath(ownedRoot)}.`,
+          ]);
+        });
+      },
+    );
+
+    it("should name a single skipped repository on its own", async () => {
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      await writeFileContent(
+        join(testDir, "clones", "app", ".git", "HEAD"),
+        "ref: refs/heads/main\n",
+      );
+      await writeFileContent(join(testDir, "clones", "app", "AGENTS.md"), "# Other repo");
+
+      logger.info.mockClear();
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+      await processor.loadToolFiles();
+
+      expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
+        "Not scanning clones/app for rules on import, because it holds its own .git.",
+      ]);
+    });
+
+    it("should not read another repository to find out whether it holds rules", async () => {
+      // The directory is cut out of the walk, so it is reported even when it
+      // holds no rule file: nothing below it is read to find out.
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      await writeFileContent(
+        join(testDir, "clones", "empty", ".git", "HEAD"),
+        "ref: refs/heads/main\n",
+      );
+      await writeFileContent(join(testDir, "clones", "empty", "src", "index.ts"), "");
+      await writeFileContent(join(testDir, "packages", "api", "AGENTS.md"), "# API");
+
+      logger.info.mockClear();
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+      const paths = (await processor.loadToolFiles()).map((file) =>
+        join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+      );
+
+      expect(paths).toContain(join("packages", "api", "AGENTS.md"));
+      expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
+        "Not scanning clones/empty for rules on import, because it holds its own .git.",
+      ]);
+    });
+
+    describe.each([
+      { rootGit: "no .git", writeRootGit: async (_root: string) => {} },
+      {
+        rootGit: "a .git directory",
+        writeRootGit: async (root: string) => {
+          await writeFileContent(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
+        },
+      },
+      {
+        rootGit: "a .git file",
+        writeRootGit: async (root: string) => {
+          await writeFileContent(join(root, ".git"), "gitdir: ../main/.git/worktrees/wt\n");
+        },
+      },
+    ])("nested repositories with $rootGit at the project root", ({ writeRootGit }) => {
+      it("should import exactly the files the exclusion after the walk would keep", async () => {
+        // Cutting another repository out of the walk must not change what is
+        // imported, only how much is read. The reference below is the rule as
+        // it was applied before: walk everything, then drop each match that
+        // has a directory holding `.git` above it and below the project root.
+        const files = [
+          "AGENTS.md",
+          "packages/api/AGENTS.md",
+          "packages/api/src/AGENTS.md",
+          // A clone, and a package nested inside it.
+          "clones/app/AGENTS.md",
+          "clones/app/packages/web/AGENTS.md",
+          // A worktree or submodule: `.git` is a file.
+          "clones/worktree/AGENTS.md",
+          "clones/worktree/docs/AGENTS.md",
+          // A repository inside a repository.
+          "clones/app/vendored/lib/AGENTS.md",
+          // A repository deep below an ordinary package, and one beside it.
+          "packages/api/third/party/AGENTS.md",
+          "packages/api/third/sibling/AGENTS.md",
+          // A repository that holds no rule file at all.
+          "clones/empty/README.md",
+        ];
+        for (const file of files) {
+          await writeFileContent(join(testDir, file), `# ${file}`);
+        }
+        await writeRootGit(testDir);
+        for (const repository of [
+          "clones/app",
+          "clones/app/vendored/lib",
+          "packages/api/third/party",
+          "clones/empty",
+        ]) {
+          await writeFileContent(join(testDir, repository, ".git", "HEAD"), "ref: x\n");
+        }
+        await writeFileContent(join(testDir, "clones", "worktree", ".git"), "gitdir: x\n");
+
+        const patterns = AgentsMdRule.getNestedFilePatterns();
+        const everyMatch = await findFilesByGlobs(patterns.include, {
+          cwd: testDir,
+          type: "file",
+          followSymbolicLinks: false,
+          ignore: patterns.ignore,
+        });
+        const expected = everyMatch
+          .map((filePath) => toPosixPath(relative(testDir, filePath)))
+          .filter((filePath) => {
+            const segments = filePath.split("/").slice(0, -1);
+            return !segments.some((_, index) =>
+              existsSync(join(testDir, ...segments.slice(0, index + 1), ".git")),
+            );
+          });
+        // The reference itself is pinned, so a mistake in it cannot pass as
+        // agreement.
+        expect(expected).toEqual([
+          "packages/api/AGENTS.md",
+          "packages/api/src/AGENTS.md",
+          "packages/api/third/sibling/AGENTS.md",
+        ]);
+
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "agentsmd",
+        });
+        const nestedPaths = (await processor.loadToolFiles())
+          .map((file) => toPosixPath(join(file.getRelativeDirPath(), file.getRelativeFilePath())))
+          .filter((filePath) => filePath !== "AGENTS.md")
+          .toSorted();
+
+        expect(nestedPaths).toEqual(expected);
+      });
+    });
+
+    it("should still drop a match below another repository the walk never read", async () => {
+      // A pattern with a literal prefix starts reading below the project root,
+      // so the directory holding `.git` above that prefix is never offered to
+      // the walk; the check on each match is what excludes it.
+      const agentsmdFactory = RulesProcessor.getFactory("agentsmd")!;
+      class PrefixedNestedRule extends AgentsMdRule {
+        static override getNestedFilePatterns() {
+          return {
+            include: ["clones/app/packages/**/AGENTS.md", "packages/**/AGENTS.md"],
+            ignore: [],
+          };
+        }
+      }
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      await writeFileContent(join(testDir, "clones", "app", ".git", "HEAD"), "ref: x\n");
+      await writeFileContent(
+        join(testDir, "clones", "app", "packages", "web", "AGENTS.md"),
+        "# Other repo",
+      );
+      await writeFileContent(join(testDir, "packages", "api", "AGENTS.md"), "# API");
+
+      logger.info.mockClear();
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+        getFactory: () => ({ ...agentsmdFactory, class: PrefixedNestedRule }),
+      });
+      const paths = (await processor.loadToolFiles()).map((file) =>
+        toPosixPath(join(file.getRelativeDirPath(), file.getRelativeFilePath())),
+      );
+
+      expect(paths).toContain("packages/api/AGENTS.md");
+      expect(paths).not.toContain("clones/app/packages/web/AGENTS.md");
+      expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
+        "Not scanning clones/app for rules on import, because it holds its own .git.",
       ]);
     });
 
@@ -7836,20 +8115,21 @@ describe("RulesProcessor with preserveUnmanagedContent", () => {
     expect(await readFileContent(rootPath)).toBe(original);
   });
 
-  it("warns when it takes an end marker from inside a code block, and keeps the file on removal", async () => {
+  it("leaves a file whose end marker is only quoted in a code block as it is, on write and removal", async () => {
     const rootPath = join(testDir, "CLAUDE.md");
     // The end marker was deleted by hand; a later note quotes one in code.
     const original =
       "# Top\n<!-- Generated by Rulesync -->\n# Stale\n# My note\n```\n<!-- End of Rulesync -->\n```\n# Tail\n";
     await writeFileContent(rootPath, original);
-    const warnings = createMockLogger();
+    const refusal =
+      "Left CLAUDE.md as it is: it has a `<!-- Generated by Rulesync -->` line (line 2) but no `<!-- End of Rulesync -->` line after it outside code blocks (the one on line 6 is inside a code block)";
+
     const processor = new RulesProcessor({
-      logger: warnings,
+      logger: createMockLogger(),
       outputRoot: testDir,
       toolTarget: "claudecode",
       preserveUnmanagedContent: true,
     });
-
     const removed = await processor.removeOrphanAiFiles(
       await processor.loadToolFiles({ forDeletion: true }),
       [],
@@ -7857,32 +8137,49 @@ describe("RulesProcessor with preserveUnmanagedContent", () => {
     expect(removed).toBe(0);
     expect(await readFileContent(rootPath)).toBe(original);
 
-    // A preview says what it would do; the write says what it did.
-    const preview = new RulesProcessor({
-      logger: warnings,
-      outputRoot: testDir,
-      toolTarget: "claudecode",
-      preserveUnmanagedContent: true,
-      dryRun: true,
-    });
-    await preview.writeAiFiles(await preview.convertRulesyncFilesToToolFiles(rules()));
-    expect(warnings.warn).toHaveBeenCalledWith(
-      expect.stringContaining("CLAUDE.md: no `<!-- End of Rulesync -->` line outside code blocks"),
-    );
-    expect(warnings.warn).toHaveBeenCalledWith(
-      expect.stringContaining("so rulesync takes line 6, inside a code block"),
-    );
-    expect(await readFileContent(rootPath)).toBe(original);
+    // A preview refuses it like the write does, so `--check` fails.
+    // The warning is given once per run, so one logger collects it.
+    const warnings = createMockLogger();
+    for (const dryRun of [true, false, false]) {
+      const writer = new RulesProcessor({
+        logger: warnings,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+        preserveUnmanagedContent: true,
+        dryRun,
+      });
+      const result = await writer.writeAiFiles(
+        await writer.convertRulesyncFilesToToolFiles(rules()),
+      );
+      expect(result.refusedPaths).toEqual(["CLAUDE.md"]);
+      expect(result.paths).not.toContain("CLAUDE.md");
+      expect(await readFileContent(rootPath)).toBe(original);
+    }
+    expect(warnings.warn).toHaveBeenCalledTimes(1);
+    expect(warnings.warn).toHaveBeenCalledWith(expect.stringContaining(refusal));
 
-    await processor.writeAiFiles(await processor.convertRulesyncFilesToToolFiles(rules()));
-    expect(warnings.warn).toHaveBeenCalledWith(
-      expect.stringContaining(
-        "replaced the text between line 2 and line 6. If line 6 quoted the marker instead, restore that text from version control",
-      ),
+    // With the end marker put back, the file is written again and the text
+    // after the fence, quoted marker included, is kept.
+    const fixed =
+      "# Top\n<!-- Generated by Rulesync -->\n# Stale\n<!-- End of Rulesync -->\n# My note\n```\n<!-- End of Rulesync -->\n```\n# Tail\n";
+    await writeFileContent(rootPath, fixed);
+    const fixedResult = await processor.writeAiFiles(
+      await processor.convertRulesyncFilesToToolFiles(rules()),
     );
+    expect(fixedResult.refusedPaths).toBeUndefined();
     const written = await readFileContent(rootPath);
-    expect(written).toContain("# Top");
-    expect(written).toContain("# Tail");
+    expect(written.startsWith("# Top\n<!-- Generated by Rulesync -->\n")).toBe(true);
+    expect(written).not.toContain("# Stale");
+    expect(
+      written.endsWith(
+        "<!-- End of Rulesync -->\n# My note\n```\n<!-- End of Rulesync -->\n```\n# Tail\n",
+      ),
+    ).toBe(true);
+    const again = await processor.writeAiFiles(
+      await processor.convertRulesyncFilesToToolFiles(rules()),
+    );
+    expect(again.count).toBe(0);
+    expect(await readFileContent(rootPath)).toBe(written);
   });
 
   it("names the lines of the file as it stands when the Codex review section sits above the fence", async () => {
@@ -7907,20 +8204,26 @@ describe("RulesProcessor with preserveUnmanagedContent", () => {
         "",
       ].join("\n"),
     );
+    const original = await readFileContent(agentsMd);
     const warnings = createMockLogger();
     const processor = new RulesProcessor({
       logger: warnings,
       outputRoot: testDir,
       toolTarget: "agentsmd",
       preserveUnmanagedContent: true,
-      dryRun: true,
     });
 
-    await processor.writeAiFiles(await processor.convertRulesyncFilesToToolFiles(rules()));
-
-    expect(warnings.warn).toHaveBeenCalledWith(
-      expect.stringContaining("line (line 9), so rulesync takes line 13, inside a code block"),
+    const result = await processor.writeAiFiles(
+      await processor.convertRulesyncFilesToToolFiles(rules()),
     );
+
+    expect(result.refusedPaths).toEqual(["AGENTS.md"]);
+    expect(warnings.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "Left the rule content of AGENTS.md as it is: it has a `<!-- Generated by Rulesync -->` line (line 9) but no `<!-- End of Rulesync -->` line after it outside code blocks (the one on line 13 is inside a code block)",
+      ),
+    );
+    expect(await readFileContent(agentsMd)).toBe(original);
   });
 
   it("warns on import when it reads the fence up to an end marker inside a code block", async () => {
@@ -7944,6 +8247,128 @@ describe("RulesProcessor with preserveUnmanagedContent", () => {
         "CLAUDE.md: no `<!-- End of Rulesync -->` line outside code blocks follows its `<!-- Generated by Rulesync -->` line (line 2), so line 8, inside a code block, was taken as the end marker",
       ),
     );
+  });
+
+  describe("the refusal and the splice read the same content", () => {
+    const F = "```";
+    const checksSection = [
+      "<!-- Generated by Rulesync checks -->",
+      "## Code Review Rules",
+      "",
+      "<!-- rulesync:check:sql -->",
+      "x",
+      "<!-- End of Rulesync checks -->",
+    ];
+    const rootRule = (): AgentsMdRule => {
+      const rule = new AgentsMdRule({
+        outputRoot: testDir,
+        relativeDirPath: ".",
+        relativeFilePath: "AGENTS.md",
+        fileContent: "# Root\nbody\n",
+        root: true,
+      });
+      rule.enableUnmanagedContentPreservation();
+      return rule;
+    };
+    const withFrontmatter = "---\ntitle: x\n---\n# Root\nbody\n";
+
+    it("refuses a file whose fence reads as unclosed only once the Codex review section is taken out", () => {
+      // With the section gone, the `---` block opens the file and is taken as
+      // the frontmatter the generated one replaces, so the code fence inside
+      // it no longer hides the start marker and the end marker is in code.
+      const existingContent = [
+        ...checksSection,
+        "---",
+        F,
+        "---",
+        "<!-- Generated by Rulesync -->",
+        "old body",
+        F,
+        "<!-- End of Rulesync -->",
+        F,
+        "USER TEXT AFTER",
+        F,
+        "",
+      ].join("\n");
+      const rule = rootRule();
+      expect(rule.mayHoldCodexReviewSection()).toBe(true);
+
+      const refusal = rule.describeWriteRefusal({
+        existingContent,
+        generatedContent: withFrontmatter,
+      });
+      // Lines of the file as it stands, section included.
+      expect(refusal).toContain(
+        "line (line 10) but no `<!-- End of Rulesync -->` line after it outside code blocks (the one on line 13 is inside a code block)",
+      );
+    });
+
+    it("decides the refusal on the content the splice is given, whatever sits around the fence", () => {
+      const sections = [[], checksSection];
+      const tops = [[], ["---", F, "---"], ["---", "a: b", "---"], [F, "code", F], [F]];
+      const fences = [
+        ["<!-- Generated by Rulesync -->", "old body", "<!-- End of Rulesync -->"],
+        ["<!-- Generated by Rulesync -->", "old body", F, "<!-- End of Rulesync -->", F],
+        ["<!-- Generated by Rulesync -->", "old body", F, "<!-- End of Rulesync -->"],
+        ["<!-- Generated by Rulesync -->", "old body"],
+      ];
+      const tails = [["USER TEXT AFTER"], [F, "USER TEXT AFTER", F], []];
+      let refused = 0;
+      let written = 0;
+      for (const generatedContent of ["# Root\nbody\n", withFrontmatter]) {
+        for (const sectionAbove of sections) {
+          for (const sectionBelow of sections) {
+            if (sectionAbove.length > 0 && sectionBelow.length > 0) continue;
+            for (const top of tops) {
+              for (const fence of fences) {
+                for (const tail of tails) {
+                  const existingContent = [
+                    ...sectionAbove,
+                    ...top,
+                    ...fence,
+                    ...tail,
+                    ...sectionBelow,
+                    "",
+                  ].join("\n");
+                  // Layouts whose section markers are malformed are refused
+                  // for that reason, before the fence is looked at.
+                  if (describeMalformedCodexReviewSection(existingContent) !== undefined) continue;
+                  const spliced = removeCodexReviewSection(existingContent) ?? existingContent;
+                  const expected = describeUnclosedRuleManagedBlock({
+                    existingContent: spliced,
+                    generatedContent,
+                  });
+                  const rule = rootRule();
+                  const refusal = rule.describeWriteRefusal({ existingContent, generatedContent });
+                  expect(refusal !== undefined, existingContent).toBe(expected !== undefined);
+                  if (refusal === undefined) {
+                    written += 1;
+                    // What is written is the splice of that same content.
+                    const composed = rule.composeWrittenContent({
+                      existingContent,
+                      generatedContent,
+                    });
+                    expect(
+                      composed.startsWith(
+                        spliceRuleManagedBlock({
+                          existingContent: spliced,
+                          generatedContent,
+                        }).trimEnd(),
+                      ),
+                      existingContent,
+                    ).toBe(true);
+                  } else {
+                    refused += 1;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      expect(refused).toBeGreaterThan(0);
+      expect(written).toBeGreaterThan(0);
+    });
   });
 
   it("writes the whole file when the option is off", async () => {

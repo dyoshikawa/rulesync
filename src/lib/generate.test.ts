@@ -1427,6 +1427,34 @@ describe("generate", () => {
       expect(result.hasDiff).toBe(true);
     });
 
+    it("should report a diff when an orphan skill dir could not be deleted", async () => {
+      // Such a directory is in no count and in no removed path, so without the
+      // processor's own word for it the run would read as having nothing to do.
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      mockConfig.getDelete.mockReturnValue(true);
+
+      const mockSkillsProcessor = {
+        loadToolDirsToDelete: vi.fn().mockResolvedValue([]),
+        loadToolFlatFilesToDelete: vi.fn().mockResolvedValue([]),
+        removeOrphanFlatFiles: vi.fn().mockResolvedValue(0),
+        removeOrphanFilesInAiDirs: vi.fn().mockResolvedValue(0),
+        removeOrphanAiDirs: vi.fn().mockResolvedValue(0),
+        ...mockProcessorBase(),
+        hasFailedRemoval: vi.fn().mockReturnValue(true),
+        loadRulesyncDirs: vi.fn().mockResolvedValue([]),
+        convertRulesyncDirsToToolDirs: vi.fn().mockResolvedValue([]),
+        writeAiDirs: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+      };
+      vi.mocked(SkillsProcessor).mockImplementation(function () {
+        return mockSkillsProcessor as unknown as SkillsProcessor;
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.hasDiff).toBe(true);
+      expect(result.deletedPathsByFeature.skills ?? []).toEqual([]);
+    });
+
     it("should report a diff when only a file inside a kept skill dir was swept", async () => {
       // A stale companion file inside a directory this run still generates is
       // removed by neither sweep above, so the third one is the only thing that
