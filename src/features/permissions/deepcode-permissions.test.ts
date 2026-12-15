@@ -544,6 +544,37 @@ describe("convertFromDeepcodePermissions", () => {
     expect(convertToDeepcodePermissions({ permission: shared })).toEqual(generated);
   });
 
+  it("should recognize on import exactly the rules generate carries when write and edit disagree (issue #4289)", () => {
+    const warn = vi.fn();
+    const permission = {
+      write: { "*": "ask", "secrets/**": "ask", "docs/**": "allow", "tmp/**": "deny" },
+      edit: { "*": "deny", "secrets/**": "deny", "docs/**": "allow" },
+    } as const;
+    const generated = convertToDeepcodePermissions({ permission });
+    // The stricter of the two actions is carried, and an allow never is.
+    expect(generated.notebook_edit).toEqual({
+      "*": "deny",
+      "secrets/**": "deny",
+      "tmp/**": "deny",
+    });
+    expect(generated.apply_patch).toEqual({ "*": "deny" });
+
+    const { shared } = convertFromDeepcodePermissions({
+      permissions: generated,
+      logger: { warn } as never,
+    });
+
+    // Import names every carried pattern and nothing else, whichever of
+    // write / edit the carried action came from.
+    expect(shared.notebookedit).toEqual(generated.notebook_edit);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /notebook_edit rule\(s\) for "\*", "tmp\/\*\*", "secrets\/\*\*" match the write\/edit ask\/deny rules/,
+      ),
+    );
+    expect(convertToDeepcodePermissions({ permission: shared })).toEqual(generated);
+  });
+
   it("should not warn about notebook_edit rules that differ from the write/edit restrictions", () => {
     const warn = vi.fn();
     const { shared } = convertFromDeepcodePermissions({

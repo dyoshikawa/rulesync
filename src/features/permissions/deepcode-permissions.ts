@@ -319,13 +319,9 @@ const NOTEBOOK_EDIT_CATEGORY = "notebookedit";
 function notebookPatternsGenerateCarries(shared: Record<string, Rules>): string[] {
   const notebookRules = shared[NOTEBOOK_EDIT_CATEGORY];
   if (notebookRules === undefined) return [];
-  const carried: Rules = {};
-  for (const tool of FILE_EDIT_SOURCE_TOOLS) {
-    const rules = Object.fromEntries(
-      Object.entries(shared[tool] ?? {}).filter(([, action]) => action !== "allow"),
-    );
-    mergeStricter({ target: carried, rules });
-  }
+  const carried = fileEditRestrictions((tool) =>
+    Object.hasOwn(shared, tool) ? shared[tool] : undefined,
+  );
   return Object.entries(notebookRules)
     .filter(([pattern, action]) => Object.hasOwn(carried, pattern) && carried[pattern] === action)
     .map(([pattern]) => pattern);
@@ -360,7 +356,7 @@ function coverFileEditTools({
   byTool: Map<string, Rules>;
   logger?: Logger;
 }): void {
-  const restrictions = fileEditRestrictions(byTool);
+  const restrictions = Object.entries(fileEditRestrictions((tool) => byTool.get(tool)));
   if (restrictions.length === 0) return;
 
   warnOnAllowExclusionsNotCarried({ byTool, restrictions, logger });
@@ -395,11 +391,22 @@ function coverFileEditTools({
   }
 }
 
-/** Every `ask` / `deny` rule of `write` and `edit`, the ones carried to the other file tools. */
-function fileEditRestrictions(byTool: Map<string, Rules>): Array<[string, PermissionAction]> {
-  return FILE_EDIT_SOURCE_TOOLS.flatMap((tool) =>
-    Object.entries(byTool.get(tool) ?? {}).filter(([, action]) => action !== "allow"),
-  );
+/**
+ * Every `ask` / `deny` rule of `write` and `edit`, the ones carried to the
+ * other file tools, with the stricter action on a pattern both restrict.
+ * Generate carries exactly these, and import recognizes a carried
+ * `notebook_edit` rule by them, so both read the rules through this one
+ * function (`rulesOf` gives the rules of `write` and of `edit`).
+ */
+function fileEditRestrictions(rulesOf: (tool: string) => Rules | undefined): Rules {
+  const restrictions: Rules = {};
+  for (const tool of FILE_EDIT_SOURCE_TOOLS) {
+    for (const [pattern, action] of Object.entries(rulesOf(tool) ?? {})) {
+      if (action === "allow") continue;
+      mergeStricter({ target: restrictions, rules: { [pattern]: action } });
+    }
+  }
+  return restrictions;
 }
 
 /**
