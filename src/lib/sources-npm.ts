@@ -27,11 +27,11 @@ import {
   getNpmLockedSkillNames,
   getNpmLockedSource,
   type NpmLockedSource,
+  registryForLockfile,
   type NpmSourcesLock,
   setNpmLockedSource,
 } from "./npm-sources-lock.js";
 import { extractPackageTarball } from "./npm-tar.js";
-import { stripSourceCredentials } from "./source-credentials.js";
 import {
   assertMatchingFilesFound,
   assertMatchingSkillsFound,
@@ -298,7 +298,7 @@ function buildNpmLockEntry(params: {
     dist.integrity ?? (dist.shasum !== undefined ? shasumToSri(dist.shasum) : undefined);
   return {
     ...(sourceEntry.registry !== undefined && {
-      registry: stripSourceCredentials(sourceEntry.registry),
+      registry: registryForLockfile(sourceEntry.registry),
     }),
     ...(requestedVersion !== undefined && { requestedVersion }),
     resolvedVersion,

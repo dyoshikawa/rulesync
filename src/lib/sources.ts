@@ -29,6 +29,7 @@ import {
   getNpmLockedSource,
   type NpmLockedSource,
   type NpmSourcesLock,
+  normalizeNpmLockRegistries,
   normalizeNpmSourceKey,
   readNpmLockFile,
   writeNpmLockFile,
@@ -203,7 +204,12 @@ export async function resolveAndFetchSources(params: {
   // lockfile (`rulesync-npm.lock.json`) because they lock a package version +
   // tarball integrity instead of a git commit SHA.
   const storedLock = await readLockFile({ projectRoot, logger });
-  let npmLock: NpmSourcesLock = await readNpmLockFile({ projectRoot, logger });
+  const storedNpmLock = await readNpmLockFile({ projectRoot, logger });
+  // A lockfile written before the npm registry was recorded without its
+  // credentials, query string and fragment can hold them; drop them here, so
+  // that an install which reuses every entry still rewrites the lockfile.
+  let npmLock: NpmSourcesLock = normalizeNpmLockRegistries(storedNpmLock);
+  const npmLockRegistriesRewritten = npmLock !== storedNpmLock;
   // Several entries may declare the same repository (e.g. different `path`s);
   // each gets its own lock entry under the key resolved here.
   const lockKeys = resolveSourceLockKeys(sources);
@@ -231,10 +237,17 @@ export async function resolveAndFetchSources(params: {
     );
   }
 
+  if (frozen && npmLockRegistriesRewritten) {
+    logger.warn(
+      `${RULESYNC_NPM_SOURCES_LOCK_RELATIVE_FILE_PATH} has a query string, a fragment or credentials in a registry URL, and a frozen install does not rewrite it. Run 'rulesync install' without --frozen to remove them from the lockfile.`,
+    );
+  }
+
   // The empty string equals no serialized lockfile, so a lockfile whose keys
-  // were rewritten above is written even when nothing else changes.
+  // or registries were rewritten above is written even when nothing else
+  // changes.
   const originalLockJson = lockKeysRewritten ? "" : JSON.stringify(lock);
-  const originalNpmLockJson = JSON.stringify(npmLock);
+  const originalNpmLockJson = npmLockRegistriesRewritten ? "" : JSON.stringify(npmLock);
 
   // Resolve GitHub token. The client holds every answer for this run, so the
   // serial pass below reads what the concurrent prefetch already downloaded.
