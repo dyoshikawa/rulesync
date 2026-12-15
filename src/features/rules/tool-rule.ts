@@ -282,7 +282,7 @@ export abstract class ToolRule extends ToolFile {
   /**
    * A root rule file is left as it is when what rulesync owns in it could not
    * be told apart from the rest: under `preserveUnmanagedRuleContent`, its
-   * fence has a start marker and no end marker. The project-root `AGENTS.md`
+   * fence has a start marker and no end marker outside code blocks. The project-root `AGENTS.md`
    * is also left as it is when the Codex review section the checks feature
    * keeps there could not be told apart from the rules afterwards: its marker
    * lines do not form exactly one section, or the rules bring a marker line of
@@ -345,8 +345,9 @@ export abstract class ToolRule extends ToolFile {
     if (!this.preservesUnmanagedContent) {
       return undefined;
     }
+    // With the file's own line numbers, which the reason may name.
     return describeUnclosedRuleManagedBlock({
-      existingContent: this.existingRuleContent(existingContent),
+      existingContent: this.ruleContentWithLineNumbers(existingContent),
       generatedContent,
     });
   }
