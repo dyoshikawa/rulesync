@@ -60,6 +60,22 @@ describe("redactSourceForLog", () => {
     "name@1.2.3",
     "@scope/name@^1.0.0",
     "plugin@marketplace",
+    // An SSH login name on a host without a dot (an internal server, an alias).
+    "ssh://git@host/o/r",
+    "ssh://git@host:2222/o/r.git",
+    "ssh://git@intranet/o/r",
+    // An "@" in the ref or the path of a repository shorthand.
+    "owner/repo@pkg@1.0.0",
+    "owner/repo@v1:skills/@scope/x",
+    // An apm dependency with a ref.
+    "owner/repo#v1",
+    "owner/repo/sub/path#v1",
+    // A local path.
+    "/home/me@work/repo",
+    "./vendor/me@work/repo",
+    "../me@work/repo",
+    "~/me@work/repo",
+    "https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz",
   ])("shows %s as it was written", (source) => {
     expect(redactSourceForLog(source)).toBe(source);
   });
@@ -84,6 +100,13 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     [`ftp://${SECRET}@fake.invalid/o/r.git`],
     [`https://${SECRET}/x@github.com/o/r`],
     [`https://evil.example\\@${SECRET}@github.com/o/r`],
+    // A dotted token with an unencoded "/" looks like a host with a path.
+    [`https://nohost.invalid/${SECRET}@fake.invalid/o/r.git`],
+    [`https://oauth.v2/${SECRET}@github.com/o/r`],
+    [`https://first.last:12345/${SECRET}@127.0.0.1:9/o/r.git`],
+    [`https://${SECRET}.x/y@github.com/o/r`],
+    [`ssh://git@host/${SECRET}@fake.invalid/o/r`],
+    [`/${SECRET}:x@github.com/o/r`],
   ])("hides the credentials of %j", (source) => {
     expect(redactSourceForLog(source)).not.toContain(SECRET);
     expect(redactSourceInText({ text: `refused: ${source}`, source })).not.toContain(SECRET);
@@ -96,6 +119,13 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     expect(redactSourceForLog(`${SECRET}@github.com/o/r`)).toBe("***@github.com/o/r");
     expect(redactSourceForLog(`git+https://${SECRET}@fake.invalid/o/r.git`)).toBe(
       "git+https://***@fake.invalid/o/r.git",
+    );
+  });
+
+  it("hides an @ in the path that a slash follows, which may end user information", () => {
+    // The price of the rule: this ordinary URL loses what precedes the "@".
+    expect(redactSourceForLog("https://github.com/o/r/tree/feature@2/skills")).toBe(
+      "https://***@2/skills",
     );
   });
 
@@ -159,6 +189,15 @@ describe("redactSourceInText", () => {
     expect(redacted).toContain('password "***" rejected');
   });
 
+  it("leaves the user name alone when the URL has a password", () => {
+    const source = `https://token:${SECRET}@Host.example/o/r.git`;
+    const text = `fatal: could not read token for 'https://token:${SECRET}@host.example/o/r.git': invalid token ${SECRET}`;
+
+    expect(redactSourceInText({ text, source })).toBe(
+      "fatal: could not read token for 'https://***@host.example/o/r.git': invalid token ***",
+    );
+  });
+
   it("replaces a token given as the user name alone", () => {
     const source = `https://${SECRET}@example.com/team/repo.git`;
 
@@ -201,6 +240,29 @@ describe("redactSourceInError", () => {
       message: "Command failed: git clone -- https://***@example.com/team/repo.git /tmp/x",
       code: 128,
       stderr: "fatal: unable to access 'https://***@example.com/team/repo.git/'",
+    });
+  });
+
+  it("ends a cause chain that loops back on itself", () => {
+    const first = new Error(`first ${source}`);
+    const second = new Error(`second ${source}`, { cause: first });
+    first.cause = second;
+
+    const redacted = redactSourceInError({ error: first, source });
+
+    expect(getErrorChainText(redacted)).not.toContain(SECRET);
+    expect(getErrorChainText(redacted)).toContain("second https://***@example.com/team/repo.git");
+  });
+
+  it("redacts a cause that is not an Error", () => {
+    const withText = new Error("outer", { cause: `git said ${source}` });
+    const withObject = new Error("outer", { cause: { stderr: `fatal: ${source}`, code: 128 } });
+
+    expect(redactSourceInError({ error: withText, source })).toMatchObject({
+      cause: "git said https://***@example.com/team/repo.git",
+    });
+    expect(redactSourceInError({ error: withObject, source })).toMatchObject({
+      cause: { stderr: "fatal: https://***@example.com/team/repo.git", code: 128 },
     });
   });
 

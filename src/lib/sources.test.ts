@@ -5801,113 +5801,155 @@ describe("resolveAndFetchSources", () => {
       const ALICE = `https://alice:${SECRET}@example.com/team/skills`;
       const BOB = `https://bob:${SECRET}2@example.com/team/skills`;
       const CLEAN = "https://example.com/team/skills";
-      const SHA_A = "a".repeat(40);
-      const SHA_B = "b".repeat(40);
+      const declarations = {
+        alice: { source: ALICE, skill: "skill-a", sha: "a".repeat(40), ref: "v1", path: "a" },
+        bob: { source: BOB, skill: "skill-b", sha: "b".repeat(40), ref: "v2", path: "b" },
+        clean: { source: CLEAN, skill: "skill-c", sha: "c".repeat(40), ref: "v3", path: "c" },
+      };
+      type DeclarationName = keyof typeof declarations;
+      const variants = ["no ref or path", "a ref each", "a path each"] as const;
+      type Variant = (typeof variants)[number];
 
-      it.each([
-        {
-          name: "two URLs that differ only in credentials",
-          declared: [
-            { source: ALICE, skill: "skill-a" },
-            { source: BOB, skill: "skill-b" },
-          ],
-          stored: { [ALICE]: ["skill-a", "main", SHA_A], [BOB]: ["skill-b", "main", SHA_B] },
-          expected: { [CLEAN]: ["main", SHA_A], [`${CLEAN}#entry=2`]: ["main", SHA_B] },
-        },
-        {
-          name: "two URLs with credentials and different refs",
-          declared: [
-            { source: ALICE, ref: "v1", skill: "skill-a" },
-            { source: BOB, ref: "v2", skill: "skill-b" },
-          ],
-          stored: { [ALICE]: ["skill-a", "v1", SHA_A], [BOB]: ["skill-b", "v2", SHA_B] },
-          expected: { [`${CLEAN}#ref=v1`]: ["v1", SHA_A], [`${CLEAN}#ref=v2`]: ["v2", SHA_B] },
-        },
-        {
-          name: "a URL without credentials, then one with them",
-          declared: [
-            { source: CLEAN, skill: "skill-a" },
-            { source: BOB, ref: "v2", skill: "skill-b" },
-          ],
-          stored: { [CLEAN]: ["skill-a", "main", SHA_A], [BOB]: ["skill-b", "v2", SHA_B] },
-          expected: { [CLEAN]: ["main", SHA_A], [`${CLEAN}#ref=v2`]: ["v2", SHA_B] },
-        },
-        {
-          name: "a URL with credentials, then one without them",
-          declared: [
-            { source: BOB, ref: "v2", skill: "skill-b" },
-            { source: CLEAN, skill: "skill-a" },
-          ],
-          stored: { [BOB]: ["skill-b", "v2", SHA_B], [CLEAN]: ["skill-a", "main", SHA_A] },
-          expected: { [CLEAN]: ["main", SHA_A], [`${CLEAN}#ref=v2`]: ["v2", SHA_B] },
-        },
-      ] as const)(
-        "keeps every entry at its commit and ref: $name",
-        async ({ declared, stored, expected }) => {
-          const { readLockFile, writeLockFile } = await import("./sources-lock.js");
-          const { resolveDefaultRef, resolveRefToSha, fetchSkillFiles } =
-            await import("./git-client.js");
-          const curatedDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH);
-          existsInMemory();
-          const storedLock = {
-            lockfileVersion: 1,
-            sources: Object.fromEntries(
-              Object.entries(stored).map(([key, [skill, requestedRef, resolvedRef]]) => [
-                key,
+      function declare(name: DeclarationName, variant: Variant) {
+        const { source, skill, ref, path } = declarations[name];
+        return {
+          source,
+          transport: "git" as const,
+          ...(variant === "a ref each" && { ref }),
+          ...(variant === "a path each" && { path }),
+          skills: [skill],
+        };
+      }
+
+      /**
+       * The lockfile the version before this one wrote for the declarations:
+       * it kept the credentials in the key, so each of these URLs was a
+       * repository of its own, under its bare key.
+       */
+      function lockWrittenWithCredentials(names: readonly DeclarationName[], variant: Variant) {
+        const curatedDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH);
+        return {
+          lockfileVersion: 1,
+          sources: Object.fromEntries(
+            names.map((name) => {
+              const { source, skill, sha, ref, path } = declarations[name];
+              return [
+                source,
                 {
-                  requestedRef,
-                  resolvedRef,
+                  requestedRef: variant === "a ref each" ? ref : "main",
+                  resolvedRef: sha,
                   skills: {
                     [skill]: { integrity: seedCuratedSkill({ curatedDir, name: skill }) },
                   },
                   skillSelection: [skill],
-                  skillsPath: "skills",
+                  skillsPath: variant === "a path each" ? path : "skills",
                 },
-              ]),
-            ),
-          };
-          vi.mocked(readLockFile).mockResolvedValue(storedLock);
-          const sources = declared.map((entry) => ({
-            source: entry.source,
-            transport: "git" as const,
-            ...("ref" in entry && { ref: entry.ref }),
-            skills: [entry.skill],
-          }));
+              ];
+            }),
+          ),
+        };
+      }
 
-          // A frozen install finds every entry, and writes nothing.
-          const frozen = await resolveAndFetchSources({
-            logger,
-            sources,
-            projectRoot: testDir,
-            options: { frozen: true },
+      // Every order of every two and of all three declarations.
+      const orders: DeclarationName[][] = [
+        ["alice", "bob"],
+        ["bob", "alice"],
+        ["alice", "clean"],
+        ["clean", "alice"],
+        ["alice", "bob", "clean"],
+        ["alice", "clean", "bob"],
+        ["bob", "alice", "clean"],
+        ["bob", "clean", "alice"],
+        ["clean", "alice", "bob"],
+        ["clean", "bob", "alice"],
+      ];
+
+      it.each(
+        orders.flatMap((order) =>
+          variants.map((variant) => ({ order, variant, name: `${order.join(", ")} (${variant})` })),
+        ),
+      )("keeps every entry at its commit and ref: $name", async ({ order, variant }) => {
+        const { readLockFile, writeLockFile, getLockedSource, resolveSourceLockKeys } =
+          await import("./sources-lock.js");
+        const { resolveDefaultRef, resolveRefToSha, fetchSkillFiles } =
+          await import("./git-client.js");
+        existsInMemory();
+        vi.mocked(readLockFile).mockResolvedValue(lockWrittenWithCredentials(order, variant));
+        const sources = order.map((name) => declare(name, variant));
+
+        // A frozen install finds every entry, and writes nothing.
+        const frozen = await resolveAndFetchSources({
+          logger,
+          sources,
+          projectRoot: testDir,
+          options: { frozen: true },
+        });
+        expect(frozen).toMatchObject({ failedSourceCount: 0, fetchedSkillCount: 0 });
+        expect(writeLockFile).not.toHaveBeenCalled();
+
+        // A plain install rewrites the keys and nothing else.
+        const plain = await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
+        expect(plain).toMatchObject({ failedSourceCount: 0, fetchedSkillCount: 0 });
+        expect(writeLockFile).toHaveBeenCalledTimes(1);
+        const writtenLock = vi.mocked(writeLockFile).mock.calls[0]![0].lock;
+        expect(Object.keys(writtenLock.sources)).toHaveLength(order.length);
+        const lockKeys = resolveSourceLockKeys(sources);
+        for (const [index, name] of order.entries()) {
+          const { sha, ref, skill } = declarations[name];
+          expect(getLockedSource(writtenLock, lockKeys[index] ?? "")).toMatchObject({
+            requestedRef: variant === "a ref each" ? ref : "main",
+            resolvedRef: sha,
+            skillSelection: [skill],
           });
-          expect(frozen).toMatchObject({ failedSourceCount: 0, fetchedSkillCount: 0 });
-          expect(writeLockFile).not.toHaveBeenCalled();
+        }
+        expect(JSON.stringify(writtenLock)).not.toContain(SECRET);
 
-          // A plain install rewrites the keys and nothing else.
-          const plain = await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
-          expect(plain).toMatchObject({ failedSourceCount: 0, fetchedSkillCount: 0 });
-          expect(writeLockFile).toHaveBeenCalledTimes(1);
+        // The lockfile is settled: a second install writes nothing.
+        vi.mocked(readLockFile).mockResolvedValue(writtenLock);
+        await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
+        expect(writeLockFile).toHaveBeenCalledTimes(1);
+
+        // Nothing was resolved, fetched or removed at any point.
+        expect(resolveDefaultRef).not.toHaveBeenCalled();
+        expect(resolveRefToSha).not.toHaveBeenCalled();
+        expect(fetchSkillFiles).not.toHaveBeenCalled();
+        expect(removeDirectory).not.toHaveBeenCalled();
+        expect(getLoggedText(logger)).not.toContain(SECRET);
+      });
+
+      it.each([
+        { declared: ["bob"], removed: "alice", stored: ["alice", "bob"] },
+        { declared: ["alice", "clean"], removed: "bob", stored: ["alice", "bob", "clean"] },
+        { declared: ["alice"], removed: "clean", stored: ["alice", "clean"] },
+      ] as const)(
+        "removes the curated output of the removed declaration $removed, leaving $declared",
+        async ({ declared, removed, stored }) => {
+          const { readLockFile, writeLockFile } = await import("./sources-lock.js");
+          const { resolveDefaultRef, resolveRefToSha } = await import("./git-client.js");
+          existsInMemory();
+          vi.mocked(readLockFile).mockResolvedValue(
+            lockWrittenWithCredentials(stored, "a path each"),
+          );
+          const sources = declared.map((name) => declare(name, "a path each"));
+
+          const result = await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
+
+          expect(result).toMatchObject({ failedSourceCount: 0, fetchedSkillCount: 0 });
+          const curatedDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH);
+          expect(removeDirectory).toHaveBeenCalledTimes(1);
+          expect(removeDirectory).toHaveBeenCalledWith(
+            join(curatedDir, declarations[removed].skill),
+          );
           const writtenLock = vi.mocked(writeLockFile).mock.calls[0]![0].lock;
           expect(
-            Object.fromEntries(
-              Object.entries(writtenLock.sources).map(([key, entry]) => [
-                key,
-                [entry.requestedRef, entry.resolvedRef],
-              ]),
-            ),
-          ).toEqual(expected);
+            Object.values(writtenLock.sources)
+              .map((entry) => entry.resolvedRef)
+              .toSorted(),
+          ).toEqual(declared.map((name) => declarations[name].sha).toSorted());
           expect(JSON.stringify(writtenLock)).not.toContain(SECRET);
-
-          // The lockfile is settled: a second install writes nothing.
-          vi.mocked(readLockFile).mockResolvedValue(writtenLock);
-          await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
-          expect(writeLockFile).toHaveBeenCalledTimes(1);
-
-          // Nothing was resolved or fetched again at any point.
+          expect(JSON.stringify(writtenLock)).not.toContain("stale=");
           expect(resolveDefaultRef).not.toHaveBeenCalled();
           expect(resolveRefToSha).not.toHaveBeenCalled();
-          expect(fetchSkillFiles).not.toHaveBeenCalled();
           expect(getLoggedText(logger)).not.toContain(SECRET);
         },
       );

@@ -378,6 +378,17 @@ describe("parseSource", () => {
       expect(getErrorChainText(thrown)).not.toContain(SECRET);
     });
 
+    it.each([
+      [`https://oauth.v2/${SECRET}@github.com/owner/repo`],
+      [`https://to.ken/${SECRET}@github.com/owner/repo`],
+    ])("does not name the dotted start of a token as the unknown host: %s", (source) => {
+      const message = messageFor(source);
+
+      expect(message).toContain("Unknown Git provider for host: ***.");
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toMatch(/oauth\.v2|to\.ken/);
+    });
+
     it("names the host it does not know when the URL is otherwise plain", () => {
       expect(messageFor(`https://user:${SECRET}@bitbucket.org/owner/repo`)).toContain(
         "Unknown Git provider for host: bitbucket.org.",

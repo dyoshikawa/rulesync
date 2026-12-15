@@ -375,23 +375,29 @@ function resolveSourceLockKeysWith(params: {
 }
 
 /**
- * Move the lock entries that a version which kept source URLs whole stored
- * under a key with credentials to the keys used now (immutable — returns the
- * same object when no key carries credentials).
+ * Rewrite a lockfile that a version which kept source URLs whole wrote, so
+ * that no key holds credentials (immutable; returns the same object when no
+ * key carries credentials, which is how a lockfile already in today's form is
+ * told).
  *
  * The move is driven by the declared sources and matches keys exactly: for
  * each declaration, the key that version wrote is computed (the same
  * resolution without dropping the credentials), and the entry under exactly
- * that key goes to the declaration's key. Matching through the normalized key
- * instead would confuse declarations of one repository that differ only in
- * their credentials, which that version kept apart by their keys: the first
- * lookup would take whichever entry comes first, and pin a declaration to
- * another declaration's commit.
+ * that key goes to the declaration's key of today. Matching through the
+ * normalized key instead would confuse declarations of one repository that
+ * differ only in their credentials, which that version kept apart by their
+ * keys, and pin a declaration to another declaration's commit.
  *
- * No key with credentials is left afterwards. One that no declaration wrote is
- * stale: it moves to its clean key when that key is free, so that the usual
- * pruning still removes the artifacts it lists, and is dropped when a
- * declaration owns that key or another entry already has it.
+ * This holds for a declaration without credentials too: next to one with
+ * credentials it used to be the only declaration of its repository, under the
+ * bare key, and is one of several now, possibly under a qualified key. All
+ * moves are applied at once from the lockfile as it was read, since the key
+ * one declaration leaves can be the key another one moves to.
+ *
+ * An entry that no declaration wrote is stale. It is kept, so that the usual
+ * cleanup still removes the artifacts it lists before pruning it: under its
+ * clean key when no declaration owns that key and nothing else has it, and
+ * otherwise under a `stale=N` qualifier that no declaration resolves to.
  */
 export function migrateCredentialLockKeys(params: {
   lock: SourcesLock;
@@ -404,8 +410,25 @@ export function migrateCredentialLockKeys(params: {
     return lock;
   }
   const legacyKeys = resolveSourceLockKeysWith({ sources, keepCredentials: true });
+  // Stored key -> today's key, for every entry a declaration owns. An entry
+  // that stays where it is maps to itself, which keeps it from being taken
+  // for a stale one below.
   const moves = new Map<string, string>();
   const ownedKeys = new Set<string>();
+  // A key is matched as that version compared keys: normalized, credentials kept.
+  const normalizeLegacyKey = (key: string): string => {
+    const separatorIndex = key.indexOf(LOCK_KEY_QUALIFIER_SEPARATOR);
+    const repository = separatorIndex === -1 ? key : key.slice(0, separatorIndex);
+    const qualifier = separatorIndex === -1 ? "" : key.slice(separatorIndex);
+    return normalizeSourceKeyWith({ source: repository, keepCredentials: true }) + qualifier;
+  };
+  const storedKeyByLegacyKey = new Map<string, string>();
+  for (const key of storedKeys) {
+    const legacyKey = normalizeLegacyKey(key);
+    if (!storedKeyByLegacyKey.has(legacyKey)) {
+      storedKeyByLegacyKey.set(legacyKey, key);
+    }
+  }
   sources.forEach((sourceEntry, index) => {
     const lockKey = lockKeys[index];
     const legacyKey = legacyKeys[index];
@@ -418,38 +441,35 @@ export function migrateCredentialLockKeys(params: {
     }
     const targetKey = normalizeLockKey(lockKey);
     ownedKeys.add(targetKey);
-    if (
-      sourceHasCredentials(legacyKey) &&
-      Object.hasOwn(lock.sources, legacyKey) &&
-      !moves.has(legacyKey)
-    ) {
-      moves.set(legacyKey, targetKey);
+    const storedKey = storedKeyByLegacyKey.get(normalizeLegacyKey(legacyKey));
+    if (storedKey !== undefined && !moves.has(storedKey)) {
+      moves.set(storedKey, targetKey);
     }
   });
 
   const result = new Map<string, LockedSource>();
-  const movedTargets = new Set(moves.values());
-  for (const [key, entry] of Object.entries(lock.sources)) {
-    if (!sourceHasCredentials(key) && !movedTargets.has(normalizeLockKey(key))) {
-      result.set(key, entry);
-    }
-  }
   for (const [fromKey, targetKey] of moves) {
     const entry = lock.sources[fromKey];
-    if (entry !== undefined) {
+    if (entry !== undefined && !result.has(targetKey)) {
       result.set(targetKey, entry);
     }
   }
-  const takenKeys = new Set([...result.keys()].map(normalizeLockKey));
+  const takenKeys = new Set([...result.keys(), ...ownedKeys]);
   for (const [key, entry] of Object.entries(lock.sources)) {
-    if (!sourceHasCredentials(key) || moves.has(key)) {
+    if (moves.has(key)) {
       continue;
     }
-    const cleanKey = normalizeLockKey(key);
-    if (!ownedKeys.has(cleanKey) && !takenKeys.has(cleanKey)) {
-      result.set(cleanKey, entry);
-      takenKeys.add(cleanKey);
+    // A key without credentials is kept as written while it is free.
+    const cleanKey = sourceHasCredentials(key) ? normalizeLockKey(key) : key;
+    let freeKey = cleanKey;
+    for (let count = 1; takenKeys.has(normalizeLockKey(freeKey)); count++) {
+      const joiner = cleanKey.includes(LOCK_KEY_QUALIFIER_SEPARATOR)
+        ? "&"
+        : LOCK_KEY_QUALIFIER_SEPARATOR;
+      freeKey = `${cleanKey}${joiner}stale=${count}`;
     }
+    takenKeys.add(normalizeLockKey(freeKey));
+    result.set(freeKey, entry);
   }
   return { lockfileVersion: lock.lockfileVersion, sources: Object.fromEntries(result) };
 }

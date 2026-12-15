@@ -363,6 +363,7 @@ describe("sources-lock", () => {
       const CLEAN = "https://example.com/team/skills";
       const aliceEntry = { resolvedRef: "a".repeat(40), requestedRef: "v1", skills: {} };
       const bobEntry = { resolvedRef: "b".repeat(40), requestedRef: "v2", skills: {} };
+      const cleanEntry = { resolvedRef: "c".repeat(40), requestedRef: "main", skills: {} };
       const git = (source: string, ref?: string) => ({
         source,
         transport: "git" as const,
@@ -370,7 +371,7 @@ describe("sources-lock", () => {
       });
 
       function migrate(
-        sources: ReturnType<typeof git>[],
+        sources: Parameters<typeof resolveSourceLockKeys>[0],
         stored: Record<string, typeof aliceEntry>,
       ) {
         const lock = { lockfileVersion: LOCKFILE_VERSION, sources: stored };
@@ -428,9 +429,51 @@ describe("sources-lock", () => {
         ).toEqual({ [`${CLEAN}#ref=v1`]: aliceEntry, [`${CLEAN}#ref=v2`]: bobEntry });
       });
 
-      it("drops a stale entry whose clean key a declaration owns", () => {
+      it("keeps a stale entry under a key of its own when a declaration owns its clean key", () => {
         // The credentials were rotated: no declaration wrote the stored key.
-        expect(migrate([git(ALICE)], { [BOB]: bobEntry })).toEqual({});
+        // The entry stays, so that the artifacts it lists can be cleaned up.
+        expect(migrate([git(ALICE)], { [BOB]: bobEntry })).toEqual({
+          [`${CLEAN}#stale=1`]: bobEntry,
+        });
+        expect(
+          migrate(
+            [
+              { ...git(ALICE), path: "a" },
+              { ...git(CLEAN), path: "c" },
+            ],
+            { [ALICE]: aliceEntry, [BOB]: bobEntry, [CLEAN]: cleanEntry },
+          ),
+        ).toEqual({
+          [`${CLEAN}#path=a`]: aliceEntry,
+          [`${CLEAN}#path=c`]: cleanEntry,
+          [CLEAN]: bobEntry,
+        });
+      });
+
+      it("moves a declaration without credentials that follows one with them", () => {
+        // Both used to be the only declaration of their repository.
+        expect(
+          migrate([git(ALICE), git(BOB), git(CLEAN)], {
+            [ALICE]: aliceEntry,
+            [BOB]: bobEntry,
+            [CLEAN]: cleanEntry,
+          }),
+        ).toEqual({
+          [CLEAN]: aliceEntry,
+          [`${CLEAN}#entry=2`]: bobEntry,
+          [`${CLEAN}#entry=3`]: cleanEntry,
+        });
+        expect(
+          migrate([git(ALICE), git(CLEAN)], { [ALICE]: aliceEntry, [CLEAN]: cleanEntry }),
+        ).toEqual({ [CLEAN]: aliceEntry, [`${CLEAN}#entry=2`]: cleanEntry });
+      });
+
+      it("puts a displaced entry without credentials under a key of its own", () => {
+        // CLEAN is no longer declared, and the declaration left takes its key.
+        expect(migrate([git(ALICE)], { [ALICE]: aliceEntry, [CLEAN]: cleanEntry })).toEqual({
+          [CLEAN]: aliceEntry,
+          [`${CLEAN}#stale=1`]: cleanEntry,
+        });
       });
 
       it("moves a stale entry of an undeclared repository to its clean key", () => {

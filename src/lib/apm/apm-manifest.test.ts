@@ -254,5 +254,16 @@ dependencies:
       expect(message).toContain(expected);
       expect(message).not.toContain(SECRET);
     });
+
+    it.each([
+      ["owner/repo/sub/path#v1", '("owner/repo/sub/path#v1")'],
+      ["/home/me@work/repo", '("/home/me@work/repo")'],
+      ["./vendor/me@work/repo", '("./vendor/me@work/repo")'],
+    ])(
+      "names the dependency %s, which holds no credentials, as written",
+      (dependency, expected) => {
+        expect(messageFor(dependency)).toContain(expected);
+      },
+    );
   });
 });

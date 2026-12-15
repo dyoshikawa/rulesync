@@ -418,6 +418,9 @@ npx rulesync install
 GITHUB_TOKEN=$(gh auth token) npx rulesync install
 ```
 
+> [!TIP]
+> The `install` command also accepts a `--token` flag for explicit authentication: `rulesync install --token ghp_xxxx`.
+
 ### Credentials in a source URL
 
 Do not write credentials into a source URL (`https://user:token@host/team/skills.git`), and do not put a token into its query string either; use one of the mechanisms above instead. `rulesync add` refuses a URL with user information. `rulesync install` still accepts one that was written into `rulesync.jsonc` by hand, so that a configuration that works today keeps working, and handles it as follows:

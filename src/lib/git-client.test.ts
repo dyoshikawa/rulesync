@@ -893,6 +893,41 @@ describe("git-client", () => {
       expect(() => validateGitUrl(url)).not.toThrow();
     });
 
+    it("advises the scp form for an SSH URL with a path where the port belongs", () => {
+      expect(() => validateGitUrl("ssh://github.com:o/r.git")).toThrow(
+        'Git URL "ssh://github.com:o/r.git" has no valid host or port. What follows the ":" after the host must be a port number; for a path, use the scp form (git@host:owner/repo.git) or put a "/" after the host.',
+      );
+    });
+
+    it.each([
+      [`https://nohost.invalid/${SECRET}@fake.invalid/o/r.git`],
+      [`https://first.last:12345/${SECRET}@127.0.0.1:9/o/r.git`],
+      [`https://to.ken/${SECRET}@fake.invalid/o/r.git`],
+    ])("keeps a dotted token with an unencoded slash out of the errors for %s", async (url) => {
+      mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
+        if (args.includes("--version")) {
+          return { stdout: "git version 2.40.0", stderr: "" };
+        }
+        throw new Error(`Command failed: git ${args.join(" ")}`);
+      });
+
+      const message = await messageOf(resolveDefaultRef(url));
+
+      expect(message).toContain("Failed to resolve default ref for https://***@");
+    });
+
+    it.each([
+      ["ssh://git@host/o/r", "ssh://git@host/o/r"],
+      ["ssh://git@host:2222/o/r.git", "ssh://git@host:2222/o/r.git"],
+      ["ssh://git@intranet/o/r", "ssh://git@intranet/o/r"],
+    ])("names the SSH remote %s on a host without a dot as written", async (url, shown) => {
+      failEveryGitCommand();
+
+      await expect(resolveDefaultRef(url)).rejects.toThrow(
+        `Failed to resolve default ref for ${shown}`,
+      );
+    });
+
     it("hides the user name of a git:// URL, which has no use for one", () => {
       validateGitUrl(`git://${SECRET}@fake.invalid/o/r.git`, { logger });
 

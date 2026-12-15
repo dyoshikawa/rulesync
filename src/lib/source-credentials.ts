@@ -23,10 +23,15 @@ const HIDDEN_PART_PATTERN = /[@＠﹫?#]/;
  * credential even though they hold an `@`:
  *
  * - a repository shorthand, `[provider:]owner/repo[@ref][:path]`, where the
- *   `/` between owner and repository comes before the `@`;
+ *   `/` between owner and repository comes before the `@`; the ref and the
+ *   path may hold an `@` of their own (`owner/repo@pkg@1.0.0`,
+ *   `owner/repo@v1:skills/@scope/x`);
+ * - an apm dependency with a ref, `owner/repo[/sub/path]#ref`;
  * - an scp-like git remote, `user@host:path`, whose user is an SSH login;
  * - an npm package, `@scope/name[@version]` or `name@version` (an apm
- *   `plugin@marketplace` reads the same way).
+ *   `plugin@marketplace` reads the same way);
+ * - a local path, which starts with `/` (one, not two), `./`, `../` or `~`
+ *   and holds no `:`.
  *
  * Anything else is taken for a URL, however it is spelled: a rejected source
  * is printed by the error that rejects it, and a URL with a leading space, a
@@ -34,8 +39,10 @@ const HIDDEN_PART_PATTERN = /[@＠﹫?#]/;
  */
 const SHORTHAND_PATTERNS: readonly RegExp[] = [
   new RegExp(
-    `^(?:(?:${ALL_GIT_PROVIDERS.join("|")}):)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:@[^\\s:@＠﹫?#]*)?(?::[^\\s@＠﹫?#]*)?$`,
+    `^(?:(?:${ALL_GIT_PROVIDERS.join("|")}):)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:@[^\\s:＠﹫?#]*)?(?::[^\\s＠﹫?#]*)?$`,
   ),
+  /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+#[^\s:@＠﹫?#]+$/,
+  /^(?:\/(?!\/)|\.\.?\/|~)[^:?#＠﹫]*$/,
   /^[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+:[A-Za-z0-9_.+/~-]+$/,
   /^@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/[A-Za-z0-9~-][A-Za-z0-9._~-]*(?:@[A-Za-z0-9._~^<>=*+-]+)?$/,
   /^[A-Za-z0-9._~-]+@[A-Za-z0-9._~^<>=*+-]+$/,
@@ -54,6 +61,34 @@ function isShorthand(source: string): boolean {
  */
 const PLAIN_HOST_PATTERN =
   /^(?:|localhost|(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?$/;
+
+/**
+ * The host of an SSH URL that has a login name and no password, with an
+ * optional numeric port. It need not be dotted: an internal server or an
+ * alias of `~/.ssh/config` is commonly a single label.
+ */
+const SSH_HOST_PATTERN = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?$/;
+
+/**
+ * Whether every `@` in the path of a URL can be trusted not to end user
+ * information. An unencoded `/` in a token ends the authority early, and when
+ * the token is dotted what is left looks like a host
+ * (`https://to.ken/x@github.com/o/r`), so the authority alone does not settle
+ * it. An `@` is trusted when it directly follows a `/` (`/@scope/name`) or no
+ * `/` follows it (`/tree/release@1.0`); one that a `/` follows may be the end
+ * of user information, with the real host behind it.
+ */
+function hasOnlyTrustedPathAtSigns(path: string): boolean {
+  for (let index = 0; index < path.length; index++) {
+    if (!AT_SIGN_PATTERN.test(path.charAt(index))) {
+      continue;
+    }
+    if (path.charAt(index - 1) !== "/" && path.includes("/", index)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** The schemes whose user information is a login name rather than a secret. */
 function isSshScheme(scheme: string): boolean {
@@ -84,9 +119,11 @@ function cutAtQueryOrFragment(text: string): string {
  * with two exceptions that keep an ordinary source readable:
  *
  * - a URL whose authority is plainly a host (see `PLAIN_HOST_PATTERN`) keeps
- *   an `@` in its path (`https://github.com/o/r/tree/release@1.0`,
+ *   an `@` in its path where that cannot be the end of user information (see
+ *   `hasOnlyTrustedPathAtSigns`: `https://github.com/o/r/tree/release@1.0`,
  *   `https://npm.pkg.example.com/@scope/`), and loses only its query string
- *   and fragment;
+ *   and fragment. A `file:///` URL has an empty authority by its own
+ *   spelling, so its whole path is kept (`file:///home/me@work/repo`);
  * - an SSH URL keeps a user name without a password (`ssh://git@host/o/r`),
  *   which is how the remote is addressed (see `findCredentials`).
  */
@@ -105,14 +142,16 @@ export function redactSourceForLog(source: string): string {
     const host = at === -1 ? authority : authority.slice(at + 1);
     const hasOnlyLoginName =
       at !== -1 && isSshScheme(scheme) && !/[:@＠﹫]/.test(authority.slice(0, at));
-    if (
-      (at === -1 || hasOnlyLoginName) &&
-      !AT_SIGN_PATTERN.test(host) &&
-      PLAIN_HOST_PATTERN.test(host) &&
-      (host !== "" || /^file:/i.test(scheme))
-    ) {
+    const isLocalFile = host === "" && /^file:/i.test(scheme);
+    const isHost = hasOnlyLoginName
+      ? SSH_HOST_PATTERN.test(host)
+      : host !== "" && PLAIN_HOST_PATTERN.test(host);
+    if ((at === -1 || hasOnlyLoginName) && (isLocalFile || isHost)) {
       const shown = cutAtQueryOrFragment(text);
-      return shown === text ? source : shown;
+      const path = shown.slice(scheme.length + authority.length);
+      if (isLocalFile || hasOnlyTrustedPathAtSigns(path)) {
+        return shown === text ? source : shown;
+      }
     }
   }
   return redactUrlForLog(text);
@@ -148,29 +187,16 @@ const MIN_STANDALONE_SECRET_LENGTH = 4;
  * information, the password in it, and the percent-decoded form of each
  * (a tool can print either spelling). Empty for a shorthand, for an SSH login
  * name, and for a URL without user information.
+ *
+ * With a password, the user name alone is not one of them: it is an ordinary
+ * word (`git`, `token`, `oauth2`) that forwarded text may use for something
+ * else. User information of a single part is the secret itself (a token
+ * written as the user name), so it is replaced wherever it occurs, at the
+ * price of also hiding that word where it means something else.
  */
 function findSecrets(source: string): string[] {
-  if (isShorthand(source)) {
-    return [];
-  }
-  const text = source.trim();
-  const match = URL_AUTHORITY_PATTERN.exec(text);
-  const scheme = match?.[1] ?? /^\/\//.exec(text)?.[0] ?? "";
-  const afterScheme = text.slice(scheme.length);
-  const authority = /^[^/?#]*/.exec(afterScheme)?.[0] ?? "";
-  let userInfo: string;
-  if (AT_SIGN_PATTERN.test(authority)) {
-    userInfo = authority.slice(
-      0,
-      Math.max(...["@", "＠", "﹫"].map((s) => authority.lastIndexOf(s))),
-    );
-    if (isSshScheme(scheme) && !userInfo.includes(":")) {
-      return [];
-    }
-  } else if (match !== null && !PLAIN_HOST_PATTERN.test(authority) && afterScheme.includes("@")) {
-    // An unencoded `/`, `?` or `#` in the password ended the authority early.
-    userInfo = afterScheme.slice(0, afterScheme.lastIndexOf("@"));
-  } else {
+  const userInfo = findUserInfoText(source);
+  if (userInfo === undefined) {
     return [];
   }
   const candidates = [userInfo];
@@ -188,6 +214,39 @@ function findSecrets(source: string): string[] {
     }
   }
   return [...secrets].toSorted((a, b) => b.length - a.length);
+}
+
+/**
+ * The user information of `source` as it is written, however the source is
+ * spelled; `undefined` for a shorthand, for an SSH login name and for a URL
+ * without user information.
+ */
+function findUserInfoText(source: string): string | undefined {
+  if (isShorthand(source)) {
+    return undefined;
+  }
+  const text = source.trim();
+  const match = URL_AUTHORITY_PATTERN.exec(text);
+  const scheme = match?.[1] ?? /^\/\//.exec(text)?.[0] ?? "";
+  const afterScheme = text.slice(scheme.length);
+  const authority = /^[^/?#]*/.exec(afterScheme)?.[0] ?? "";
+  if (AT_SIGN_PATTERN.test(authority)) {
+    const userInfo = authority.slice(
+      0,
+      Math.max(...["@", "＠", "﹫"].map((s) => authority.lastIndexOf(s))),
+    );
+    return isSshScheme(scheme) && !userInfo.includes(":") ? undefined : userInfo;
+  }
+  if (match === null || authority === "" || !afterScheme.includes("@")) {
+    return undefined;
+  }
+  const path = afterScheme.slice(authority.length).split(/[?#]/)[0] ?? "";
+  if (PLAIN_HOST_PATTERN.test(authority) && hasOnlyTrustedPathAtSigns(path)) {
+    return undefined;
+  }
+  // An unencoded `/`, `?` or `#` in the user information ended the
+  // authority early, so the user information reaches into the path.
+  return afterScheme.slice(0, afterScheme.lastIndexOf("@"));
 }
 
 function safeDecode(text: string): string {
@@ -223,7 +282,8 @@ const CHILD_PROCESS_TEXT_PROPERTIES = ["cmd", "stdout", "stderr"] as const;
 /**
  * `error` in a form that is safe to keep as the `cause` of the error rulesync
  * throws: a copy whose message, stack and child-process output went through
- * `redactSourceInText`, and whose own `cause` was treated the same way. The
+ * `redactSourceInText`, and whose own `cause` was treated the same way (a
+ * string is redacted, another object is copied with its texts redacted). The
  * `cause` chain is not printed by rulesync itself, but it travels with the
  * error to whatever inspects it (`util.inspect`, a debugger, a programmatic
  * caller). Returns `error` itself when it holds nothing to hide.
@@ -233,16 +293,37 @@ export function redactSourceInError(params: { error: unknown; source: string }):
   if (findSecrets(source).length === 0 && redactSourceForLog(source) === source) {
     return error;
   }
+  return redactErrorChain({ error, source, seen: new Set() });
+}
+
+function redactErrorChain(params: { error: unknown; source: string; seen: Set<unknown> }): unknown {
+  const { error, source, seen } = params;
   const redact = (text: string): string => redactSourceInText({ text, source });
   if (typeof error === "string") {
     return redact(error);
   }
-  if (!(error instanceof Error)) {
+  if (typeof error !== "object" || error === null) {
     return error;
+  }
+  if (seen.has(error)) {
+    // A `cause` chain that loops back on itself ends here.
+    return undefined;
+  }
+  seen.add(error);
+  if (!(error instanceof Error)) {
+    // Something else that was thrown: a copy with its texts redacted.
+    return Object.fromEntries(
+      Object.entries(error).map(([key, value]) => [
+        key,
+        typeof value === "string" ? redact(value) : value,
+      ]),
+    );
   }
   const copy = new Error(redact(error.message), {
     cause:
-      error.cause === undefined ? undefined : redactSourceInError({ error: error.cause, source }),
+      error.cause === undefined
+        ? undefined
+        : redactErrorChain({ error: error.cause, source, seen }),
   });
   copy.name = error.name;
   if (error.stack !== undefined) {

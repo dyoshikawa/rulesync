@@ -51,8 +51,13 @@ export function validateGitUrl(url: string, options?: { logger?: Logger }): void
   }
   const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(url)?.[1];
   if (authority !== undefined && hasMalformedAuthority(authority)) {
+    // Without an "@" anywhere, what follows the ":" was meant as a path
+    // (`ssh://github.com:owner/repo.git`) rather than as part of a password.
+    const advice = /[@＠﹫]/.test(url)
+      ? 'If its user name or password holds "/", "?", "#" or "@", percent-encode them.'
+      : 'What follows the ":" after the host must be a port number; for a path, use the scp form (git@host:owner/repo.git) or put a "/" after the host.';
     throw new GitClientError(
-      `Git URL "${redactSourceForLog(url)}" has no valid host or port. If its user name or password holds "/", "?", "#" or "@", percent-encode them.`,
+      `Git URL "${redactSourceForLog(url)}" has no valid host or port. ${advice}`,
     );
   }
   if (INSECURE_URL_SCHEMES.test(url)) {

@@ -1231,6 +1231,33 @@ describe("installGh", () => {
       ]);
       expect(await readFileContent(getGhLockPath(testDir))).not.toContain(SECRET);
       expect(getLoggedText(logger)).not.toContain(SECRET);
+
+      // Reordering the declarations does not hand one's entries to the other.
+      const settledLock = await readFileContent(getGhLockPath(testDir));
+      const reordered = sources.toReversed();
+      mockClientInstance.resolveRefToSha.mockClear();
+      await expect(
+        installGh({ projectRoot: testDir, sources: reordered, options: { frozen: true }, logger }),
+      ).resolves.toMatchObject({ failedSourceCount: 0 });
+      await expect(
+        installGh({ projectRoot: testDir, sources: reordered, logger }),
+      ).resolves.toMatchObject({ failedSourceCount: 0 });
+      expect(
+        mockClientInstance.resolveRefToSha.mock.calls.filter(
+          (call: unknown[]) => !/^[0-9a-f]{40}$/.test(String(call[2])),
+        ),
+      ).toEqual([]);
+      const reorderedLock = await readGhLock(testDir);
+      expect(
+        reorderedLock?.installations
+          .toSorted((a, b) => a.skill.localeCompare(b.skill))
+          .map((i) => [i.source, i.skill, i.requested_ref, i.resolved_commit]),
+      ).toEqual([
+        [clean, "a", "v1", VALID_SHA],
+        [`${clean}#entry=2`, "b", "v2", SECOND_SHA],
+      ]);
+      expect(reorderedLock?.installations).toHaveLength(2);
+      expect(settledLock).toContain("#entry=2");
     });
 
     it("does not take a stale entry stored with other credentials for the declared source", async () => {

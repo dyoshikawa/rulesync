@@ -120,13 +120,17 @@ export async function installGh(params: {
   const declaredSources = sources.map((entry) =>
     resolveGhSource({ ...entry, source: stripSourceCredentials(entry.source) }),
   );
-  const lockSources = resolveGhLockSources({ sources, resolvedSources: declaredSources });
+  const storedLock = await readGhLock(projectRoot);
+  const lockSources = resolveGhLockSources({
+    sources,
+    resolvedSources: declaredSources,
+    lock: storedLock,
+  });
   const resolvedSources: ResolvedSource[] = declaredSources.map((rs, index) => ({
     ...rs,
     entry: { ...rs.entry, source: lockSources[index] ?? rs.entry.source },
   }));
 
-  const storedLock = await readGhLock(projectRoot);
   const existingLock = migrateGhLockCredentials({
     lock: storedLock,
     sources,
@@ -233,37 +237,103 @@ export async function installGh(params: {
  *
  * A version that stored the declared source whole told declarations of one
  * repository apart by their credentials. When several declarations with the
- * same agent and scope come down to the same source that way, the one
- * declared without credentials keeps it (else the first one does), and each
- * other gets `#entry=2`, `#entry=3`, ... appended, so that every declaration
- * still has lock entries of its own. Declarations that were spelled the same
- * share a source, as they always did.
+ * same agent and scope come down to the same source that way, one keeps it
+ * and each other gets `#entry=2`, `#entry=3`, ... appended, so that every
+ * declaration still has lock entries of its own. Declarations that were
+ * spelled the same share a source, as they always did.
+ *
+ * Which declaration gets which source does not follow from the order of the
+ * declarations alone, or reordering them would hand one declaration's entries
+ * to another: a declaration first takes the source whose entries in the
+ * lockfile were recorded for its `ref` (preferring the one with more of its
+ * `skills`). Only what is left is given out by position, the declaration
+ * without credentials first; so declarations that agree in every declared
+ * field are told apart by their order, which is harmless, as their entries
+ * are interchangeable.
  */
 function resolveGhLockSources(params: {
   sources: SourceEntry[];
   resolvedSources: ResolvedSource[];
+  lock: GhLock | null;
 }): string[] {
-  const { sources, resolvedSources } = params;
-  const groups = new Map<string, string[]>();
-  const groupKeys = resolvedSources.map((rs, index) => {
-    const declared = (sources[index]?.source ?? rs.entry.source).toLowerCase();
+  const { sources, resolvedSources, lock } = params;
+  const installations = lock?.installations ?? [];
+  // One group per stripped source, agent and scope; in it, one member per
+  // spelling of the declared source, represented by its first declaration.
+  type Member = { spelling: string; rs: ResolvedSource };
+  const groups = new Map<string, Member[]>();
+  const memberships = resolvedSources.map((rs, index) => {
+    const spelling = (sources[index]?.source ?? rs.entry.source).toLowerCase();
     const groupKey = [rs.entry.source.toLowerCase(), rs.agent, rs.scope].join("\0");
-    const spellings = groups.get(groupKey) ?? [];
-    if (!spellings.includes(declared)) {
+    const members = groups.get(groupKey) ?? [];
+    if (!members.some((member) => member.spelling === spelling)) {
       // The spelling without credentials is the stripped source itself.
-      if (declared === rs.entry.source.toLowerCase()) {
-        spellings.unshift(declared);
+      if (spelling === rs.entry.source.toLowerCase()) {
+        members.unshift({ spelling, rs });
       } else {
-        spellings.push(declared);
+        members.push({ spelling, rs });
       }
-      groups.set(groupKey, spellings);
+      groups.set(groupKey, members);
     }
-    return { groupKey, declared };
+    return { groupKey, spelling };
   });
+
+  const assigned = new Map<string, Map<string, string>>();
+  for (const [groupKey, members] of groups) {
+    const base = members[0]?.rs.entry.source ?? "";
+    const names = members.map((_, position) =>
+      position === 0 ? base : `${base}#entry=${position + 1}`,
+    );
+    const bySpelling = new Map<string, string>();
+    const taken = new Set<string>();
+    if (members.length > 1) {
+      for (const { spelling, rs } of members) {
+        const recorded = installations.filter((i) => i.agent === rs.agent && i.scope === rs.scope);
+        // Its entries are still stored under the source as it was declared:
+        // the credential migration moves them, wherever this one ends up.
+        if (
+          recorded.some(
+            (i) => i.source.toLowerCase() === spelling && spelling !== base.toLowerCase(),
+          )
+        ) {
+          continue;
+        }
+        const wanted = rs.entry.skills;
+        const score = (name: string): number => {
+          const own = recorded.filter(
+            (i) => i.source.toLowerCase() === name.toLowerCase() && i.requested_ref === rs.ref,
+          );
+          if (own.length === 0) {
+            return 0;
+          }
+          return 1 + own.filter((i) => wanted === undefined || wanted.includes(i.skill)).length;
+        };
+        const best = names
+          .filter((name) => !taken.has(name))
+          .map((name) => ({ name, score: score(name) }))
+          .filter((candidate) => candidate.score > 0)
+          .toSorted((a, b) => b.score - a.score)[0];
+        if (best !== undefined) {
+          bySpelling.set(spelling, best.name);
+          taken.add(best.name);
+        }
+      }
+    }
+    for (const { spelling } of members) {
+      if (bySpelling.has(spelling)) {
+        continue;
+      }
+      const name = names.find((candidate) => !taken.has(candidate)) ?? base;
+      bySpelling.set(spelling, name);
+      taken.add(name);
+    }
+    assigned.set(groupKey, bySpelling);
+  }
   return resolvedSources.map((rs, index) => {
-    const { groupKey, declared } = groupKeys[index] ?? { groupKey: "", declared: "" };
-    const position = (groups.get(groupKey) ?? []).indexOf(declared);
-    return position <= 0 ? rs.entry.source : `${rs.entry.source}#entry=${position + 1}`;
+    const membership = memberships[index];
+    return (
+      (membership && assigned.get(membership.groupKey)?.get(membership.spelling)) ?? rs.entry.source
+    );
   });
 }
 
