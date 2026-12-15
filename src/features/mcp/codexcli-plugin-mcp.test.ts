@@ -157,6 +157,12 @@ describe("CodexcliPluginMcp", () => {
     ["a password that starts with '?'", "https://user:?SECRET@example.com/mcp", "https://***…"],
     ["a loopback host after the '@'", "https://user:12?SECRET@localhost:8080/mcp", "https://***…"],
     ["a numeric user name", "https://1234:56?SECRET@example.com/mcp", "https://***…"],
+    // Parsed as host "user", port 12 and path "/SECRET@example.com/mcp": "\\" ends the authority too.
+    [
+      "a '\\' in the password",
+      "https://user:12\\SECRET@example.com/mcp",
+      "https://***@example.com/mcp",
+    ],
     ["a fullwidth '@'", "https://user:12?SECRET\uFF20example.com/mcp", "https://***…"],
     ["a small '@'", "https://user:12?SECRET\uFE6Bexample.com/mcp", "https://***…"],
     // Cannot be told from the mistyped form, so it is reported; `%40` silences it.
@@ -188,9 +194,24 @@ describe("CodexcliPluginMcp", () => {
         });
         expect(logger.warn).toHaveBeenCalledTimes(1);
         const message = String(logger.warn.mock.calls[0]?.[0]);
-        expect(message).toContain(`"remote": the url ${JSON.stringify(shown)} has an "@" after`);
-        expect(message).toContain("percent-encode");
-        expect(message).toContain('write the "@" as %40 to silence this warning');
+        const sign = url.includes("\uFF20")
+          ? { shown: '"\uFF20" (U+FF20)', encoded: "%EF%BC%A0" }
+          : url.includes("\uFE6B")
+            ? { shown: '"\uFE6B" (U+FE6B)', encoded: "%EF%B9%AB" }
+            : { shown: '"@"', encoded: "%40" };
+        expect(message).toContain(
+          `"remote": the url ${JSON.stringify(shown)} has an ${sign.shown} after a "/", "\\" or "?"`,
+        );
+        expect(message).toContain('percent-encode those characters in it ("/" as %2F, "\\" as %5C');
+        expect(message).toContain(
+          `write the ${sign.shown} as ${sign.encoded} to silence this warning`,
+        );
+        if (sign.encoded === "%40") {
+          expect(message).not.toContain("ASCII");
+        } else {
+          expect(message).toContain(`and write the ${sign.shown} as an ASCII "@"`);
+          expect(message).not.toContain("%40");
+        }
         expect(message).not.toContain("#");
         expect(message).not.toContain("SECRET");
         expect(message).not.toContain("12");
@@ -220,6 +241,14 @@ describe("CodexcliPluginMcp", () => {
     [
       "a dotless host, a port and '%40' in the query",
       "https://mcp:8443/sse?user=bob%40corp.example",
+    ],
+    [
+      "a dotless host, a port and an encoded fullwidth '@'",
+      "https://my-service:8443/users/%EF%BC%A0me",
+    ],
+    [
+      "a dotless host, a port and an encoded small '@'",
+      "https://my-service:8443/users/%EF%B9%ABme",
     ],
   ])("does not warn about an ordinary url with %s", async (_label, url) => {
     const { testDir, cleanup } = await setupTestDirectory();

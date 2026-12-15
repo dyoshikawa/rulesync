@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
@@ -50,18 +51,36 @@ describe("ClaudecodePluginMcp", () => {
     expect(servers.db.command).toBe(expected);
   });
 
-  it("keeps an array command an array, unlike the root .mcp.json, while anchoring string and array commands alike", async () => {
+  it("splits an array command into command and args, like the root .mcp.json, and anchors both forms alike", async () => {
     const { servers } = await generate({
       bare: { command: ["npx", "-y", "foo-mcp"], args: ["--verbose"] },
       bundled: { command: ["./servers/db-server", "--port", "8080"] },
+      script: { command: ["node", "./dist/server.js"], args: ["./data"] },
       string: { command: "./servers/db-server", args: ["--port", "8080"] },
     });
 
     expect(servers).toEqual({
-      bare: { command: ["npx", "-y", "foo-mcp"], args: ["--verbose"] },
-      bundled: { command: ["${CLAUDE_PLUGIN_ROOT}/servers/db-server", "--port", "8080"] },
+      bare: { command: "npx", args: ["-y", "foo-mcp", "--verbose"] },
+      bundled: { command: "${CLAUDE_PLUGIN_ROOT}/servers/db-server", args: ["--port", "8080"] },
+      script: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/dist/server.js", "./data"] },
       string: { command: "${CLAUDE_PLUGIN_ROOT}/servers/db-server", args: ["--port", "8080"] },
     });
+  });
+
+  it("writes an array command that cannot be split as authored, with a warning naming the plugin", async () => {
+    const logger = createMockLogger();
+    const mcp = await ClaudecodePluginMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: buildRulesyncMcp({ s: { command: ["", "./x.js"] } }),
+      validate: false,
+      logger,
+    });
+
+    expect(JSON.parse(mcp.getFileContent()).mcpServers.s.command).toEqual(["", "./x.js"]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Claude Code plugin MCP: server"),
+    );
   });
 
   it.each([
@@ -70,6 +89,8 @@ describe("ClaudecodePluginMcp", () => {
     "/usr/local/bin/server",
     "~/bin/server",
     "../shared/server",
+    "./../shared/server",
+    "servers/../../shared/server",
     "${CLAUDE_PLUGIN_ROOT}/server",
     "$HOME/bin/server",
   ])("leaves the command %s as written", async (command) => {
@@ -92,7 +113,7 @@ describe("ClaudecodePluginMcp", () => {
     ],
     [
       { command: ["node", "./dist/server.js"], args: ["./data"] },
-      { command: ["node", "${CLAUDE_PLUGIN_ROOT}/dist/server.js"], args: ["./data"] },
+      { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/dist/server.js", "./data"] },
     ],
   ])("anchors the script a runner executes in %j", async (server, expected) => {
     const { servers } = await generate({ s: server });
@@ -125,7 +146,7 @@ describe("ClaudecodePluginMcp", () => {
     ],
     [
       { command: ["node", "--inspect"], args: ["./x.js"] },
-      { command: ["node", "--inspect"], args: ["${CLAUDE_PLUGIN_ROOT}/x.js"] },
+      { command: "node", args: ["--inspect", "${CLAUDE_PLUGIN_ROOT}/x.js"] },
     ],
   ])("anchors the files a runner loads in %j", async (server, expected) => {
     const { servers } = await generate({ s: server });
@@ -141,6 +162,8 @@ describe("ClaudecodePluginMcp", () => {
     { command: "node", args: ["dist/server.js"] },
     { command: "node", args: ["${CLAUDE_PLUGIN_DATA}/server.js"] },
     { command: "node", args: ["../shared/server.js"] },
+    { command: "node", args: ["./../shared/server.js"] },
+    { command: "node", args: ["./dist/../../shared/server.js"] },
   ])("leaves the data arguments of %j as written", async (server) => {
     const { servers } = await generate({ s: server });
     expect(servers.s).toEqual(server);
@@ -199,6 +222,26 @@ describe("ClaudecodePluginMcp", () => {
     expect(mcp.toRulesyncMcp().getMcpServers()).toEqual({
       s: { command: "npx", args: ["some-server", "${CLAUDE_PLUGIN_ROOT}/schema.json"] },
     });
+  });
+
+  it("anchors a path whose .. segments stay inside the plugin", async () => {
+    const { servers } = await generate({
+      s: { command: "./servers/../bin/server", args: [] },
+      t: { command: "node", args: ["./dist/../lib/server.js"] },
+    });
+    expect(servers.s.command).toBe("${CLAUDE_PLUGIN_ROOT}/servers/../bin/server");
+    expect(servers.t.args).toEqual(["${CLAUDE_PLUGIN_ROOT}/dist/../lib/server.js"]);
+  });
+
+  it("keeps a plugin-root value with a .. segment as written on import", async () => {
+    const servers = {
+      out: { command: "${CLAUDE_PLUGIN_ROOT}/../shared/server" },
+      inside: { command: "${CLAUDE_PLUGIN_ROOT}/servers/../bin/server" },
+      script: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/../shared/server.js"] },
+    };
+    await writeFileContent(join(testDir, ".mcp.json"), JSON.stringify({ mcpServers: servers }));
+    const mcp = await ClaudecodePluginMcp.fromFile({ outputRoot: testDir });
+    expect(mcp.toRulesyncMcp().getMcpServers()).toEqual(servers);
   });
 
   it("round-trips a ./ command through generate and import", async () => {
