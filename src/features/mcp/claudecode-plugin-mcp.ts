@@ -1,5 +1,8 @@
 import { posix, win32 } from "node:path";
 
+import { quoteForLog } from "../../utils/control-characters.js";
+import type { Logger } from "../../utils/logger.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import {
   CODE_OPTIONS,
   PACKAGE_RUNNERS,
@@ -32,11 +35,23 @@ const PLUGIN_ROOT_PREFIX =
   /^(?:\$\{CLAUDE_PLUGIN_ROOT\}|"\$CLAUDE_PLUGIN_ROOT"|\$CLAUDE_PLUGIN_ROOT)\//;
 
 /**
+ * Whether a relative path stays inside the plugin once its `..` segments are
+ * resolved. `../x`, `./../x` and `servers/../../x` name a file outside the
+ * plugin, so generate leaves them as written rather than anchoring them to a
+ * placeholder they would climb out of.
+ */
+export function staysInsidePlugin(path: string): boolean {
+  const normalized = posix.normalize(path.replaceAll("\\", "/"));
+  return normalized !== ".." && !normalized.startsWith("../");
+}
+
+/**
  * Whether a server `command` names a file inside the plugin rather than an
  * executable found on `PATH`. The command is spawned without a shell, so a
  * name with a slash is a path, and one without (`npx`, `node`, `uvx`) is a
- * `PATH` lookup. An absolute path, a home path, one that leaves the plugin
- * (`../`), and one that already starts with a variable are left as written.
+ * `PATH` lookup. An absolute path, a home path, one whose `..` segments leave
+ * the plugin (`../x`, `./../x`, `servers/../../x`), and one that already
+ * starts with a variable are left as written.
  */
 export function isPluginRelativeCommand(command: string): boolean {
   return (
@@ -44,7 +59,7 @@ export function isPluginRelativeCommand(command: string): boolean {
     !command.startsWith("$") &&
     !command.startsWith("%") &&
     !command.startsWith("~") &&
-    !/^\.\.[\\/]/.test(command) &&
+    staysInsidePlugin(command) &&
     !posix.isAbsolute(command) &&
     !win32.isAbsolute(command)
   );
@@ -194,13 +209,14 @@ function rewriteServer({
  * to `placeholder`, the plugin-root placeholder the tool substitutes (Claude
  * Code's by default). `shouldAnchorCommand` narrows which commands are
  * rewritten, for a tool that reads `command` differently, and
- * `shouldAnchorPath` which `./` file arguments are.
+ * `shouldAnchorPath` which `./` file arguments are (by default those whose
+ * `..` segments stay inside the plugin).
  */
 export function anchorPluginServer({
   server,
   placeholder = PLUGIN_ROOT_PLACEHOLDER,
   shouldAnchorCommand = isPluginRelativeCommand,
-  shouldAnchorPath = () => true,
+  shouldAnchorPath = staysInsidePlugin,
 }: {
   server: Record<string, unknown>;
   placeholder?: string;
@@ -221,12 +237,15 @@ export function anchorPluginServer({
  * the spellings of the plugin root, up to and including the separator after
  * it (Claude Code's by default). `shouldRelativize` can keep a value as
  * written: it is asked with the `./` form the value would become and whether
- * the value is the server's `command`.
+ * the value is the server's `command`. By default a value whose `..` segments
+ * lead out of the plugin root keeps its spelling: relativized, it would become
+ * a `./../` path that other targets resolve outside the project. This is the
+ * reverse of generate, which anchors only paths that stay inside the plugin.
  */
 export function relativizePluginServer({
   server,
   prefix = PLUGIN_ROOT_PREFIX,
-  shouldRelativize = () => true,
+  shouldRelativize = ({ relativized }) => staysInsidePlugin(relativized),
 }: {
   server: Record<string, unknown>;
   prefix?: RegExp;
@@ -242,6 +261,83 @@ export function relativizePluginServer({
     isPath: (value) => isRelativized({ value, isCommand: false }),
     rewritePath: relativize,
   });
+}
+
+/**
+ * Whether a value is a relative path whose `..` segments lead out of the
+ * plugin (`../x`, `./../x`, `servers/../../x`): a path with a separator that
+ * is neither absolute nor a home path and does not start with a variable.
+ */
+function leavesPlugin(path: string): boolean {
+  return (
+    /[\\/]/.test(path) &&
+    !path.startsWith("$") &&
+    !path.startsWith("%") &&
+    !path.startsWith("~") &&
+    !posix.isAbsolute(path) &&
+    !win32.isAbsolute(path) &&
+    !staysInsidePlugin(path)
+  );
+}
+
+/**
+ * Whether an argument written in the shape generate anchors (`./…`, or `../…`
+ * for one level up) leads out of the plugin. A bare relative argument such as
+ * `dist/server.js` is never anchored, so it is not reported either.
+ */
+function isDotRelativeLeavingPlugin(value: string): boolean {
+  return /^\.\.?[\\/]/.test(value) && !staysInsidePlugin(value);
+}
+
+/**
+ * Warn, once per server, when a stdio server's `command` or a file its runner
+ * executes (the positions `anchorPluginServer` anchors) is a relative path that
+ * leads out of the plugin. Generate leaves such a path as written, so it is
+ * not anchored to `placeholder` and the tool resolves it against the
+ * consumer's working directory, not the plugin. Arguments are checked only in
+ * the `./` / `../` shape generate anchors, and a server that sets its own
+ * string `cwd` is skipped. `shouldCheckCommand` narrows
+ * which commands are checked, for a tool that does not start every `command`
+ * as one executable. Only the server name is printed: not the path, a url or
+ * an `env` value.
+ */
+export function warnPluginPathsLeavingRoot({
+  mcpServers,
+  toolName,
+  placeholder = PLUGIN_ROOT_PLACEHOLDER,
+  shouldCheckCommand = () => true,
+  logger,
+}: {
+  mcpServers: unknown;
+  toolName: string;
+  placeholder?: string;
+  shouldCheckCommand?: (command: string) => boolean;
+  logger?: Logger;
+}): void {
+  if (logger === undefined || !isPlainObject(mcpServers)) return;
+  for (const [name, server] of Object.entries(mcpServers)) {
+    // A server with its own `cwd` resolves relative paths against it, which
+    // may well be inside the plugin.
+    if (!isPlainObject(server) || typeof server.cwd === "string") continue;
+    const { command, args } = splitCommand(server);
+    if (command === undefined) continue;
+    const parts = [
+      ...(shouldCheckCommand(command) && leavesPlugin(command) ? ["its `command`"] : []),
+      ...(fileArgumentIndices({ command, args, isPath: isDotRelativeLeavingPlugin }).size > 0
+        ? ["a file its runner executes"]
+        : []),
+    ];
+    if (parts.length === 0) continue;
+    const verbs =
+      parts.length === 1
+        ? { subject: "is a path that leads", rest: "it is not anchored", resolves: "resolves" }
+        : { subject: "are paths that lead", rest: "they are not anchored", resolves: "resolve" };
+    logger.warn(
+      `${toolName} MCP server ${quoteForLog(name)}: ${parts.join(" and ")} ${verbs.subject} out of the plugin ` +
+        `through "..", so ${verbs.rest} to ${placeholder} and ${verbs.resolves} against the user's working directory, ` +
+        `not the plugin. Keep the file inside the plugin, or write an absolute path.`,
+    );
+  }
 }
 
 /** Apply a per-server transform to every server entry that is an object. */
@@ -268,6 +364,12 @@ export function mapPluginServers({
  * MCP servers bundled in a Claude Code plugin (`.mcp.json` at the plugin
  * root).
  *
+ * The plugin loader reads `command` as a string, like the root `.mcp.json`:
+ * `claude plugin validate` (Claude Code 2.1.347) reports an array `command` as
+ * `expected string, received array. The plugin loader drops this server at
+ * load.` So an array `command` is split into `command` and `args` the way
+ * `ClaudecodeMcp` splits it, before the paths below are anchored.
+ *
  * Claude Code loads a plugin's `.mcp.json` with the consumer's project as the
  * working directory, so a relative `command` such as `./servers/db-server`
  * would be looked up in the consumer's repository, where the bundled binary
@@ -277,24 +379,34 @@ export function mapPluginServers({
  * substitutes with the installed plugin's directory. Other `./` arguments are
  * data the server reads relative to the consumer's project
  * (`server-filesystem ./docs`), so they are left as written, the same rule
- * plugin hook commands follow. Bare executables (`npx`, `node`), absolute paths
- * and values that already start with a variable pass through. `env` values and
+ * plugin hook commands follow. Bare executables (`npx`, `node`), absolute paths,
+ * paths whose `..` segments lead out of the plugin (`../x`, `./../x`,
+ * `servers/../../x`) and values that already start with a variable pass
+ * through. `env` values and
  * the remote transports' `url` / `headers` are left as written, because
  * rulesync cannot tell a path from an opaque string there. Import turns the
  * plugin-root forms in `command` and `args` back into `./`, including the
  * shell-variable spellings a hand-written file may have copied from a hook
- * command (which Claude Code does not substitute in MCP config).
+ * command (which Claude Code does not substitute in MCP config). A value
+ * whose `..` segments lead out of the plugin root keeps its spelling, as in
+ * `augmentcode-plugin`.
  *
  * @see https://code.claude.com/docs/en/plugins-reference
+ * @see https://code.claude.com/docs/en/mcp#plugin-provided-mcp-servers
  */
 export class ClaudecodePluginMcp extends ClaudecodeMcp {
-  protected static override readonly splitsArrayCommand = false;
+  protected static override readonly toolDisplayName: string = "Claude Code plugin";
 
   static override async fromRulesyncMcp(
     params: ToolMcpFromRulesyncMcpParams,
   ): Promise<ClaudecodePluginMcp> {
     const base = await super.fromRulesyncMcp(params);
     const json = base.getJson();
+    warnPluginPathsLeavingRoot({
+      mcpServers: json.mcpServers,
+      toolName: "Claude Code plugin",
+      logger: params.logger,
+    });
     const mcpServers = mapPluginServers({
       mcpServers: json.mcpServers,
       transform: (server) => anchorPluginServer({ server }),

@@ -1,5 +1,3 @@
-import { posix } from "node:path";
-
 import { isMcpServers } from "../../types/mcp.js";
 import { isAugmentcodeSingleExecutable, toAugmentcodeMcpServers } from "./augmentcode-mcp.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
@@ -8,6 +6,8 @@ import {
   isPluginRelativeCommand,
   mapPluginServers,
   relativizePluginServer,
+  staysInsidePlugin,
+  warnPluginPathsLeavingRoot,
 } from "./claudecode-plugin-mcp.js";
 import type { RulesyncMcp } from "./rulesync-mcp.js";
 import type {
@@ -33,30 +33,12 @@ const PLUGIN_ROOT_PLACEHOLDER = "${AUGMENT_PLUGIN_ROOT}";
 const PLUGIN_ROOT_PREFIX = /^\$\{(?:AUGMENT|AUGGIE|CLAUDE)_PLUGIN_ROOT\}\//;
 
 /**
- * Whether a relative path stays inside the plugin once its `..` segments are
- * resolved. `./../x` and `servers/../../x` name a file outside the plugin, so
- * they are left as written like a leading `../`.
- */
-function staysInsidePlugin(path: string): boolean {
-  const normalized = posix.normalize(path.replaceAll("\\", "/"));
-  return normalized !== ".." && !normalized.startsWith("../");
-}
-
-/**
  * Whether generate anchors this `command`: a path inside the plugin that
  * Auggie 1.3.0+ starts as one executable. Import asks the same question of the
  * `./` form before relativizing, so the two stay each other's reverse.
  */
 function isAnchoredCommand(command: string): boolean {
-  return (
-    isPluginRelativeCommand(command) &&
-    isAugmentcodeSingleExecutable(command) &&
-    staysInsidePlugin(command)
-  );
-}
-
-function hasParentSegment(path: string): boolean {
-  return path.split(/[\\/]/).includes("..");
+  return isPluginRelativeCommand(command) && isAugmentcodeSingleExecutable(command);
 }
 
 /**
@@ -91,8 +73,8 @@ function hasParentSegment(path: string): boolean {
  * same positions, under the same conditions: a `command` whose `./` form
  * generate would not anchor again keeps its spelling (a command line such as
  * `${AUGMENT_PLUGIN_ROOT}/bin/server --verbose`, which Auggie 1.2.x runs
- * through a shell), and so does any value with a `..` segment after the
- * placeholder, which would otherwise become a path other targets resolve
+ * through a shell), and so does any value whose `..` segments lead out of
+ * the plugin root, which would otherwise become a path other targets resolve
  * outside the project.
  *
  * On Auggie 1.2.x, where a stdio server is started through `/bin/sh -c` or
@@ -118,6 +100,14 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
           toolName: "AugmentCode plugin",
         })
       : json.mcpServers;
+    warnPluginPathsLeavingRoot({
+      mcpServers,
+      toolName: "AugmentCode plugin",
+      placeholder: PLUGIN_ROOT_PLACEHOLDER,
+      // A command line is already warned about, and is not anchored either way.
+      shouldCheckCommand: isAugmentcodeSingleExecutable,
+      logger: params.logger,
+    });
     const anchored = mapPluginServers({
       mcpServers,
       transform: (server) =>
@@ -125,7 +115,6 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
           server,
           placeholder: PLUGIN_ROOT_PLACEHOLDER,
           shouldAnchorCommand: isAnchoredCommand,
-          shouldAnchorPath: staysInsidePlugin,
         }),
     });
     return new AugmentcodePluginMcp({
@@ -158,7 +147,7 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
           server,
           prefix: PLUGIN_ROOT_PREFIX,
           shouldRelativize: ({ relativized, isCommand }) =>
-            !hasParentSegment(relativized) && (!isCommand || isAnchoredCommand(relativized)),
+            staysInsidePlugin(relativized) && (!isCommand || isAnchoredCommand(relativized)),
         }),
     });
     return this.toRulesyncMcpDefault({

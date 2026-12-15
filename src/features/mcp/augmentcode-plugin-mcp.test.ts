@@ -46,6 +46,34 @@ describe("AugmentcodePluginMcp", () => {
     });
   });
 
+  it("should warn once per server whose command or script leaves the plugin", async () => {
+    const logger = createMockLogger();
+
+    await AugmentcodePluginMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: rulesyncMcpOf({
+        both: { command: "./../bin/node", args: ["../../s.js"] },
+        bareArg: { command: "node", args: ["a/../../s.js"] },
+        withCwd: { command: "../bin/server", cwd: "${AUGMENT_PLUGIN_ROOT}/servers" },
+        nested: { command: "servers/../../evil", env: { SECRET: "do-not-print" } },
+        inside: { command: "./servers/../bin/server" },
+        data: { command: "npx", args: ["-y", "server-filesystem", "../docs"] },
+      }),
+      logger,
+    });
+
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toEqual([
+      expect.stringContaining(
+        `AugmentCode plugin MCP server "both": its \`command\` and a file its runner executes are paths that lead out of the plugin`,
+      ),
+      expect.stringContaining(`AugmentCode plugin MCP server "nested": its \`command\``),
+    ]);
+    expect(messages[0]).toContain("not anchored to ${AUGMENT_PLUGIN_ROOT}");
+    expect(messages.join("\n")).not.toContain("do-not-print");
+    expect(messages.join("\n")).not.toContain("evil");
+  });
+
   it("should warn about a command line that Auggie 1.3.0+ cannot start", async () => {
     const logger = createMockLogger();
 
@@ -236,15 +264,27 @@ describe("AugmentcodePluginMcp", () => {
         ...source,
         inside: { command: "${AUGMENT_PLUGIN_ROOT}/servers/../bin/server" },
       });
-      // What generate left alone imports unchanged; the anchored path with a
-      // `..` segment keeps its placeholder, which generate then passes through.
+      // What generate left alone imports unchanged, and the anchored path whose
+      // `..` segments stay inside the plugin imports back as the source wrote it.
       const imported = importServers(JSON.parse(mcp.getFileContent()).mcpServers);
-      expect(imported).toEqual(servers);
+      expect(imported).toEqual(source);
       const { servers: regenerated } = await generate(imported);
       expect(regenerated).toEqual(servers);
     });
 
-    it("should not relativize a plugin-root path with a .. segment on import", async () => {
+    it("should relativize a plugin-root path whose .. segments stay inside the plugin", async () => {
+      const native = {
+        command: { command: "${AUGMENT_PLUGIN_ROOT}/servers/../bin/server" },
+        script: { command: "node", args: ["${AUGGIE_PLUGIN_ROOT}/dist/../lib/s.js"] },
+      };
+
+      expect(importServers(native)).toEqual({
+        command: { command: "./servers/../bin/server" },
+        script: { command: "node", args: ["./dist/../lib/s.js"] },
+      });
+    });
+
+    it("should not relativize a plugin-root path that leaves the plugin on import", async () => {
       const native = {
         command: { command: "${CLAUDE_PLUGIN_ROOT}/../../evil" },
         middle: { command: "${AUGMENT_PLUGIN_ROOT}/bin/../../evil" },
