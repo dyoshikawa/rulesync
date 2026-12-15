@@ -104,6 +104,24 @@ function endpointSuffix({ apiType, modelId }: { apiType: string; modelId: string
   }
 }
 
+/**
+ * A URL split where its query string or fragment starts, so an endpoint path
+ * is added to or removed from the path and never lands inside the query
+ * string (`?api-version=…` of an Azure OpenAI deployment, say). The URL is
+ * split as written, without parsing, so nothing in it is rewritten. A suffix
+ * that itself holds a `?` or `#` (from a model `id`) is matched against the
+ * whole URL instead, as it always was.
+ */
+function splitJunieUrl({ url, suffix }: { url: string; suffix: string }): {
+  path: string;
+  rest: string;
+} {
+  const index = /[?#]/.test(suffix) ? -1 : url.search(/[?#]/);
+  return index === -1
+    ? { path: url, rest: "" }
+    : { path: url.slice(0, index), rest: url.slice(index) };
+}
+
 function toJunieBaseUrl({
   apiType,
   api,
@@ -114,14 +132,16 @@ function toJunieBaseUrl({
   modelId: string;
 }): string {
   const suffix = endpointSuffix({ apiType, modelId });
-  const trimmed = api.replace(/\/+$/, "");
-  return trimmed.endsWith(suffix) ? trimmed : `${trimmed}${suffix}`;
+  const { path, rest } = splitJunieUrl({ url: api, suffix });
+  const trimmed = path.replace(/\/+$/, "");
+  return `${trimmed.endsWith(suffix) ? trimmed : `${trimmed}${suffix}`}${rest}`;
 }
 
 /**
- * The models.dev base URL of a Junie endpoint, or `undefined` when the
- * endpoint does not end with the path its API type adds: generate would append
- * that path to it again, so such a URL cannot round-trip.
+ * The models.dev base URL of a Junie endpoint, or `undefined` when the path of
+ * the endpoint does not end with the path its API type adds: generate would
+ * append that path to it again, so such a URL cannot round-trip. A query
+ * string (or fragment) after the path is kept as written.
  */
 function fromJunieBaseUrl({
   apiType,
@@ -133,9 +153,10 @@ function fromJunieBaseUrl({
   modelId: string;
 }): string | undefined {
   const suffix = endpointSuffix({ apiType, modelId });
-  const trimmed = baseUrl.replace(/\/+$/, "");
+  const { path, rest } = splitJunieUrl({ url: baseUrl, suffix });
+  const trimmed = path.replace(/\/+$/, "");
   if (!trimmed.endsWith(suffix) || trimmed.length === suffix.length) return undefined;
-  return trimmed.slice(0, -suffix.length);
+  return `${trimmed.slice(0, -suffix.length)}${rest}`;
 }
 
 // The profile ID is also the file name, so each part keeps to characters that
@@ -852,6 +873,26 @@ function fromJunieApiKey({
   return [name];
 }
 
+// A query parameter name that usually carries a credential (`api-key`, Google's
+// `key`, `access_token`, a signed URL's `sig`, ...).
+const CREDENTIAL_QUERY_PARAMETER_PATTERN = /key|token|secret|password|sig|credential|auth/i;
+
+/**
+ * Whether the query string of an imported base URL sets a parameter that
+ * looks like a credential to a literal value rather than a `${VAR}` reference.
+ * Like a literal `apiKey`, such a value never goes into
+ * `.rulesync/models.jsonc`.
+ */
+function hasLiteralCredentialQueryParameter(api: string): boolean {
+  const start = api.indexOf("?");
+  if (start === -1) return false;
+  const query = api.slice(start + 1).split("#", 1)[0] ?? "";
+  return [...new URLSearchParams(query)].some(
+    ([name, value]) =>
+      CREDENTIAL_QUERY_PARAMETER_PATTERN.test(name) && !ENV_REFERENCE_PATTERN.test(value),
+  );
+}
+
 /** The provider fields a profile implies, or `undefined` when it is skipped. */
 function fromJunieProfile({
   profileId,
@@ -877,7 +918,14 @@ function fromJunieProfile({
   const api = fromJunieBaseUrl({ apiType, baseUrl, modelId: id });
   if (api === undefined) {
     logger?.warn(
-      `Junie models: profile ${quoteForLog(profileId)} has a \`baseUrl\` that does not end with the ${quoteForLog(endpointSuffix({ apiType, modelId: id }))} path of its \`apiType\` ${quoteForLog(apiType)}, so it is not imported (generate would append that path to it again).`,
+      `Junie models: profile ${quoteForLog(profileId)} has a \`baseUrl\` that does not end with the ${quoteForLog(endpointSuffix({ apiType, modelId: id }))} path of its \`apiType\` ${quoteForLog(apiType)}, so it is not imported (generate would append that path to it again; a query string may follow the path).`,
+    );
+    return undefined;
+  }
+  if (hasLiteralCredentialQueryParameter(api)) {
+    // Neither the parameter nor its value is printed: a key can sit in either.
+    logger?.warn(
+      `Junie models: profile ${quoteForLog(profileId)} has a \`baseUrl\` whose query string sets a parameter that looks like a credential (its name contains "key", "token", "secret", "password", "sig", "credential" or "auth") to a literal value, so the profile is not imported: .rulesync/models.jsonc holds no literal keys. Junie can send a key as \`apiKey\` or in \`extraHeaders\`, which take a \`\${VAR}\` reference.`,
     );
     return undefined;
   }
