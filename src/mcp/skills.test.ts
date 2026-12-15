@@ -1,3 +1,4 @@
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -537,6 +538,28 @@ description: "To be deleted"
 
       expect(parsed.relativeDirPathFromCwd).toBe(".rulesync/skills/nonexistent");
     });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "should report a skill directory it could not delete instead of claiming success",
+      async () => {
+        const skillDir = join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "locked");
+        const lockedDir = join(skillDir, "references");
+        await writeFileContent(join(skillDir, SKILL_FILE_NAME), "---\nname: locked\n---\n");
+        await writeFileContent(join(lockedDir, "file.md"), "content");
+        await chmod(lockedDir, 0o000);
+        try {
+          await expect(
+            skillTools.deleteSkill.execute({
+              relativeDirPathFromCwd: ".rulesync/skills/locked",
+            }),
+          ).rejects.toThrow(
+            /^Failed to delete skill directory \.rulesync\/skills\/locked: .*EACCES/,
+          );
+        } finally {
+          await chmod(lockedDir, 0o755);
+        }
+      },
+    );
 
     it("should reject path traversal attempts", async () => {
       await expect(

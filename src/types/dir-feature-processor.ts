@@ -16,7 +16,7 @@ import {
   readFileBufferOrNull,
   readFileContentOrNull,
   tryRemoveDirectory,
-  removeFile,
+  tryRemoveFile,
   restoreMissingExecutableBit,
   toPosixPath,
   writeFileBuffer,
@@ -623,19 +623,6 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
   }
 
   /**
-   * True once a sweep of this processor could not delete a directory it
-   * decided on. That directory is not among {@link getRemovedPaths} and not in
-   * any count a sweep returns, so those alone would read as "nothing to do":
-   * the caller that reports the run asks here before saying the outputs are up
-   * to date.
-   */
-  hasFailedRemoval(): boolean {
-    return this.failedRemoval;
-  }
-
-  private failedRemoval = false;
-
-  /**
    * Delete the paths the sweeps decided on, or report what a real run would
    * have deleted. Shared by both halves so the dry-run wording, the quoting of
    * a name that came off disk, and the count they return stay one behavior
@@ -653,22 +640,23 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
       const loggedPath = quoteForLog(targetPath);
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete ${kind}: ${loggedPath}`);
-      } else if (kind === "directory") {
-        // `rm` cannot empty a directory this run may not read or write, and a
-        // directory that is still there is neither logged nor counted as
-        // deleted. Reported and left, like every other path a sweep cannot
-        // take: the files are written by now, and the run goes on.
-        const error = await tryRemoveDirectory(targetPath);
+      } else {
+        // `rm` cannot empty a directory, or unlink a file from one, this run
+        // may not read or write, and a path that is still there is neither
+        // logged nor counted as deleted. Reported and left, like every other
+        // path a sweep cannot take: the files are written by now, and the run
+        // goes on.
+        const error =
+          kind === "directory"
+            ? await tryRemoveDirectory(targetPath)
+            : await tryRemoveFile(targetPath);
         if (error !== undefined) {
           this.logger.warn(
-            `Could not delete directory ${loggedPath}: ${stripControlCharacters(formatError(error))}`,
+            `Could not delete ${kind} ${loggedPath}: ${stripControlCharacters(formatError(error))}`,
           );
-          this.failedRemoval = true;
+          this.recordFailedRemoval();
           continue;
         }
-        this.logger.info(`Deleted ${kind}: ${loggedPath}`);
-      } else {
-        await removeFile(targetPath);
         this.logger.info(`Deleted ${kind}: ${loggedPath}`);
       }
       count += 1;

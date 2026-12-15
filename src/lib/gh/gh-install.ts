@@ -15,8 +15,8 @@ import {
   checkPathTraversal,
   getHomeDirectory,
   PathOutsideRootError,
-  removeFile,
   removeFileWithoutFollowingSymlinks,
+  tryRemoveFile,
   toPosixPath,
   writeFileContent,
 } from "../../utils/file.js";
@@ -1248,7 +1248,11 @@ async function removeStaleFile(params: {
       return;
     }
   } else {
-    await removeFile(absolute);
+    const error = await tryRemoveFile(absolute);
+    if (error !== undefined) {
+      logger.warn(`Skipping removal of stale gh file "${relativePath}": ${formatError(error)}`);
+      return;
+    }
   }
   logger.debug(`Removed stale gh file: ${relativePath}`);
 }

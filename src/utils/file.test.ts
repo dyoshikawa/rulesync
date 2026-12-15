@@ -56,6 +56,7 @@ import {
   toKebabCaseFilename,
   toPosixPath,
   tryRemoveDirectory,
+  tryRemoveFile,
   validateOutputRoot,
   writeFileBuffer,
   writeFileContent,
@@ -2538,6 +2539,71 @@ describe("file utilities", () => {
         const filePath = join(testDir, "nonexistent.txt");
         await expect(removeFile(filePath)).resolves.toBeUndefined();
       });
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should stay best-effort for a file it cannot unlink",
+        async () => {
+          const dirPath = join(testDir, "readonly");
+          const filePath = join(dirPath, "file.txt");
+          await writeFileContent(filePath, "content");
+          await chmod(dirPath, 0o555);
+          try {
+            await expect(removeFile(filePath)).resolves.toBeUndefined();
+            expect(await fileExists(filePath)).toBe(true);
+          } finally {
+            await chmod(dirPath, 0o755);
+          }
+        },
+      );
+    });
+
+    describe("tryRemoveFile", () => {
+      it("should remove a file and report nothing", async () => {
+        const filePath = join(testDir, "toremove.txt");
+        await writeFileContent(filePath, "content");
+
+        expect(await tryRemoveFile(filePath)).toBeUndefined();
+        expect(await fileExists(filePath)).toBe(false);
+      });
+
+      it("should report nothing for a file that is already gone", async () => {
+        expect(await tryRemoveFile(join(testDir, "nonexistent.txt"))).toBeUndefined();
+      });
+
+      it("should hand back an error for a directory and leave it", async () => {
+        const dirPath = join(testDir, "a-directory");
+        await writeFileContent(join(dirPath, "file.txt"), "content");
+
+        expect(await tryRemoveFile(dirPath)).toBeInstanceOf(Error);
+        expect(await directoryExists(dirPath)).toBe(true);
+      });
+
+      it.skipIf(process.platform === "win32")(
+        "should remove a dangling link rather than read it as already gone",
+        async () => {
+          const linkPath = join(testDir, "dangling.md");
+          await symlink(join(testDir, "missing-target.md"), linkPath);
+
+          expect(await tryRemoveFile(linkPath)).toBeUndefined();
+          await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should hand back the error for a file in a directory it may not write",
+        async () => {
+          const dirPath = join(testDir, "readonly");
+          const filePath = join(dirPath, "file.txt");
+          await writeFileContent(filePath, "content");
+          await chmod(dirPath, 0o555);
+          try {
+            expect(await tryRemoveFile(filePath)).toMatchObject({ code: "EACCES" });
+            expect(await fileExists(filePath)).toBe(true);
+          } finally {
+            await chmod(dirPath, 0o755);
+          }
+        },
+      );
     });
 
     describe("removeDirectory", () => {

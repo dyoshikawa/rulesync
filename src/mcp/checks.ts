@@ -7,7 +7,7 @@ import {
   checkPathTraversal,
   ensureDir,
   listDirectoryEntryNames,
-  removeFile,
+  tryRemoveFile,
   writeFileContent,
 } from "../utils/file.js";
 import { ConsoleLogger } from "../utils/logger.js";
@@ -195,7 +195,8 @@ async function deleteCheck({ relativePathFromCwd }: { relativePathFromCwd: strin
   const fullPath = join(process.cwd(), RULESYNC_CHECKS_RELATIVE_DIR_PATH, filename);
 
   try {
-    await removeFile(fullPath);
+    const removeError = await tryRemoveFile(fullPath);
+    if (removeError !== undefined) throw removeError;
 
     return {
       relativePathFromCwd: join(RULESYNC_CHECKS_RELATIVE_DIR_PATH, filename),

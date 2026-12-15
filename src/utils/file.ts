@@ -2083,13 +2083,32 @@ export async function removeDirectoryStrict(dirPath: string): Promise<void> {
   await rm(dirPath, { recursive: true, force: true });
 }
 
+/**
+ * Best-effort removal of a file: a failure is swallowed. Use
+ * {@link tryRemoveFile} where the caller goes on to say that the file is gone.
+ */
 export async function removeFile(filepath: string): Promise<void> {
+  await tryRemoveFile(filepath);
+}
+
+/**
+ * {@link removeFile}, handing back the reason the file may still be there
+ * instead of swallowing it; `undefined` only when nothing is left at
+ * `filePath`. `rm` cannot unlink a file from a directory it may not write
+ * (`EACCES`), and a caller that reports what it deleted has to know. A
+ * directory at `filePath` is not removed, and is reported as well.
+ *
+ * As in {@link tryRemoveDirectory}, nothing is asked of the path first: `rm`
+ * treats a path that is already gone as done (`force` ignores `ENOENT`) and
+ * removes a link rather than what it points at, where an existence check that
+ * follows links would read a dangling link as absent and call that success.
+ */
+export async function tryRemoveFile(filePath: string): Promise<Error | undefined> {
   try {
-    if (await fileExists(filepath)) {
-      await rm(filepath);
-    }
-  } catch {
-    // Best-effort removal; silently ignore errors
+    await rm(filePath, { force: true });
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
   }
 }
 

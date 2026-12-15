@@ -338,9 +338,10 @@ function buildGenerateMessage(params: {
   deletedCount: number;
   refusedCount: number;
   hasDiff: boolean;
+  hasFailedRemoval: boolean;
   config: Config;
 }): string {
-  const { totalCount, deletedCount, refusedCount, hasDiff, config } = params;
+  const { totalCount, deletedCount, refusedCount, hasDiff, hasFailedRemoval, config } = params;
   const targets = config.getTargets().join(", ");
   const features = config.getFeatures().join(", ");
   const scope = `for targets [${targets}] and features [${features}]`;
@@ -352,6 +353,12 @@ function buildGenerateMessage(params: {
       ? ` ${refusedCount} file(s) are not up to date because their write was refused; ` +
         `'refused' lists them and 'warnings' says why.`
       : "";
+  // A path the orphan sweep could not delete: the counts alone would read as
+  // if the run had done everything it decided on. Never set by a preview.
+  const failedRemovalNote = hasFailedRemoval
+    ? ` Some files or directories could not be deleted, so the outputs are not up to date; ` +
+      `'warnings' says why.`
+    : "";
   const changes = totalCount > 0 || deletedCount > 0;
 
   if (config.getCheck()) {
@@ -381,15 +388,15 @@ function buildGenerateMessage(params: {
   }
 
   if (totalCount > 0) {
-    return `Generated ${totalCount} file(s) ${scope}.${refusedNote}`;
+    return `Generated ${totalCount} file(s) ${scope}.${refusedNote}${failedRemovalNote}`;
   }
 
   if (deletedCount > 0) {
-    return `Wrote no files but deleted files ${scope}; 'plan' lists them.${refusedNote}`;
+    return `Wrote no files but deleted files ${scope}; 'plan' lists them.${refusedNote}${failedRemovalNote}`;
   }
 
   if (refusedCount > 0) {
-    return `Wrote no files ${scope}.${refusedNote}`;
+    return `Wrote no files ${scope}.${refusedNote}${failedRemovalNote}`;
   }
 
   // The run reports a difference and neither wrote, deleted nor refused
@@ -431,6 +438,7 @@ function buildSuccessResponse(params: {
       deletedCount,
       refusedCount: countRefusedFiles(refused),
       hasDiff: generateResult.hasDiff,
+      hasFailedRemoval: generateResult.hasFailedRemoval,
       config,
     }),
     result: {

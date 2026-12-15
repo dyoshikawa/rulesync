@@ -721,6 +721,76 @@ describe("generateCommand", () => {
         expect(mockLogger.info).not.toHaveBeenCalledWith(PENDING_MESSAGE);
       });
 
+      describe("when the sweep could not delete a path", () => {
+        const FAILED_REMOVAL_NOTE =
+          "Some files or directories could not be deleted, so the outputs are not up to date (see the warnings above)";
+        const setUpFailedRemoval = ({
+          written,
+          removedPaths,
+        }: {
+          written: number;
+          removedPaths: { path: string; kind: string }[];
+        }): void => {
+          mockConfig.getFeatures.mockReturnValue(["rules"]);
+          mockConfig.getDelete.mockReturnValue(true);
+          vi.mocked(RulesProcessor).mockImplementation(function () {
+            return {
+              ...mockProcessorBase(),
+              hasFailedRemoval: vi.fn().mockReturnValue(true),
+              loadToolFiles: vi.fn().mockResolvedValue([]),
+              removeOrphanAiFiles: vi.fn().mockResolvedValue(removedPaths.length),
+              getRemovedPaths: vi.fn().mockReturnValue(removedPaths),
+              loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
+              convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([
+                {
+                  tool: "converted",
+                  getFilePath: () => "/path/to/converted",
+                  getClaimedDirPaths: () => [],
+                },
+              ]),
+              writeAiFiles: vi.fn().mockResolvedValue({
+                count: written,
+                paths: written > 0 ? ["converted"] : [],
+              }),
+            } as any;
+          });
+        };
+
+        it("says so in the closing line beside the files written", async () => {
+          setUpFailedRemoval({ written: 1, removedPaths: [] });
+
+          await generateCommand(mockLogger, {});
+
+          expect(mockLogger.success).toHaveBeenCalledWith(
+            `🎉 All done! Written 1 file(s) total (1 rules). ${FAILED_REMOVAL_NOTE}`,
+          );
+        });
+
+        it("says so in the closing line beside the files deleted", async () => {
+          setUpFailedRemoval({ written: 0, removedPaths: [{ path: "stale.md", kind: "file" }] });
+
+          await generateCommand(mockLogger, {});
+
+          expect(mockLogger.info).toHaveBeenCalledWith(
+            `✓ Deleted 1 file(s); nothing else needed writing. ${FAILED_REMOVAL_NOTE}`,
+          );
+        });
+
+        it("does not call the outputs up to date when another path was deleted", async () => {
+          setUpFailedRemoval({
+            written: 0,
+            removedPaths: [{ path: ".claude/skills/stale", kind: "directory" }],
+          });
+
+          await generateCommand(mockLogger, {});
+
+          expect(mockLogger.warn).toHaveBeenCalledWith(PENDING_MESSAGE);
+          expect(mockLogger.info).not.toHaveBeenCalledWith(
+            expect.stringContaining("All files are up to date"),
+          );
+        });
+      });
+
       it("keeps the summary out of the JSON warnings", async () => {
         setUpSweepWithDiff([]);
         mockLogger = { ...mockLogger, jsonMode: true };

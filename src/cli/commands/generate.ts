@@ -251,6 +251,9 @@ async function generateOnce(
   });
 }
 
+const FAILED_REMOVAL_SENTENCE =
+  "Some files or directories could not be deleted, so the outputs are not up to date";
+
 /**
  * The closing line of a `generate` run that is not `--check`: what was (or
  * would be) written or deleted, or that everything is up to date, and the
@@ -298,6 +301,13 @@ function logGenerateSummary({
     }
   };
 
+  // A path the orphan sweep could not delete was warned about on its own, but
+  // a closing line that only counts what was written or deleted would read as
+  // if the run had done everything it decided on. Never set by a preview.
+  const failedRemovalNote = result.hasFailedRemoval
+    ? `. ${FAILED_REMOVAL_SENTENCE} (see the warnings above)`
+    : "";
+
   if (totalGenerated > 0) {
     const parts = buildFeatureCountSummaryParts(result);
     if (isPreview) {
@@ -305,7 +315,9 @@ function logGenerateSummary({
         `${modePrefix} Would write ${totalGenerated} file(s) total (${parts.join(" + ")})`,
       );
     } else {
-      logger.success(`🎉 All done! Written ${totalGenerated} file(s) total (${parts.join(" + ")})`);
+      logger.success(
+        `🎉 All done! Written ${totalGenerated} file(s) total (${parts.join(" + ")})${failedRemovalNote}`,
+      );
     }
     logRefused();
     return;
@@ -320,20 +332,22 @@ function logGenerateSummary({
     logger.info(
       isPreview
         ? `${modePrefix} Would delete ${writeRemovedCount} file(s) and write none`
-        : `✓ Deleted ${writeRemovedCount} file(s); nothing else needed writing`,
+        : `✓ Deleted ${writeRemovedCount} file(s); nothing else needed writing${failedRemovalNote}`,
     );
     logRefused();
     return;
   }
-  if (refusedMessage !== undefined) {
+  if (refusedMessage !== undefined && !result.hasFailedRemoval) {
     logRefused();
     return;
   }
   // The run reports a difference and has nothing to show for it: a change it
   // decided on could not be applied (an orphan directory it may not delete,
   // say), which its own warning has already named. "Up to date" would be wrong,
-  // and a `--check` right after would say so.
-  if (!isPreview && result.hasDiff && plan.operations.length === 0) {
+  // and a `--check` right after would say so. A failed removal is such a change
+  // even when the sweep deleted other paths.
+  if (!isPreview && result.hasDiff && (plan.operations.length === 0 || result.hasFailedRemoval)) {
+    logRefused();
     const pendingMessage =
       "Some changes could not be applied, so the outputs are not up to date (see the warnings above)";
     if (logger.jsonMode) {

@@ -230,6 +230,7 @@ export function scheduleRetiredTargetSweeps({
             reportDeleted: () => processor.getRemovedPaths(),
             // A root rule file kept for its hand-written content is rewritten.
             reportWritten: () => processor.getSweepWrites(),
+            reportFailedRemoval: () => processor.hasFailedRemoval(),
           });
         } else {
           const processor = spec.create(params, config);
@@ -252,6 +253,7 @@ export function scheduleRetiredTargetSweeps({
                 ownershipProcessor,
               }),
             reportDeleted: () => processor.getRemovedPaths(),
+            reportFailedRemoval: () => processor.hasFailedRemoval(),
           });
         }
       }
@@ -282,7 +284,9 @@ async function sweepFiles({
     candidates.filter((_, index) => present[index]),
     [],
   );
-  return removed > 0;
+  // A file that could not be deleted is not in the count, and is still a
+  // change this run owes.
+  return removed > 0 || processor.hasFailedRemoval();
 }
 
 async function sweepDirs({

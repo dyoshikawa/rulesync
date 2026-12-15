@@ -577,6 +577,40 @@ description: "Test rule"
       },
     );
 
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "says beside the files generated that an orphan file could not be deleted",
+      async () => {
+        await writeFileContent(
+          join(testDir, ".rulesync", "rules", "overview.md"),
+          '---\nroot: true\ntargets: ["*"]\n---\n# Overview\n',
+        );
+        // An orphan the sweep decides on and cannot unlink from its directory.
+        const rulesDir = join(testDir, ".claude", "rules");
+        const orphanPath = join(rulesDir, "stale.md");
+        await writeFileContent(orphanPath, "# Stale\n");
+        await chmod(rulesDir, 0o555);
+        try {
+          const result = await executeGenerate({
+            targets: ["claudecode"],
+            features: ["rules"],
+            delete: true,
+          });
+
+          expect(result.success).toBe(true);
+          expect(result.warnings).toEqual([
+            expect.stringMatching(/^Could not delete file ".*stale\.md": .*EACCES/),
+          ]);
+          expect(result.message).toMatch(/^Generated 1 file\(s\) /);
+          expect(result.message).toContain(
+            "Some files or directories could not be deleted, so the outputs are not up to date; 'warnings' says why.",
+          );
+          expect(await fileExists(orphanPath)).toBe(true);
+        } finally {
+          await chmod(rulesDir, 0o755);
+        }
+      },
+    );
+
     describe("with a refused write", () => {
       // Malformed Codex review section markers: the rules write of the
       // project-root AGENTS.md is refused, and nothing else is pending.
