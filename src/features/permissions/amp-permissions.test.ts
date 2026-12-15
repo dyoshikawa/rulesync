@@ -814,6 +814,90 @@ describe("AmpPermissions", () => {
       }
     });
 
+    it("decides as before when a command word follows an option name, and reads the option's value too", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "git push*": "ask" } },
+      });
+      const rejected = {
+        action: "reject-and-continue",
+        message: "A rulesync permission rule blocks this shell_command call.",
+      };
+
+      // The earlier plugin read the word after `--output-file` as the command.
+      // GNU time takes it as the output file, but that reading is kept.
+      for (const command of [
+        "time --output-file rm -rf /",
+        "/usr/bin/time --output-file rm -rf /",
+        "sudo time --output-file rm -rf /",
+        "env time --output-file rm -rf /",
+        "time -p --output-file rm x",
+        "time --output-file < in rm x",
+        // The reading with the option's value is added to it.
+        "time --output-file x rm -rf /",
+        "time --output-f x rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(rejected);
+      }
+      for (const command of [
+        "time --output-file git push x",
+        "command time --output-file git push x",
+      ]) {
+        const declined = ctxWith(() => Promise.resolve(false));
+        await expect(handler(shellCall(command), declined), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "The user did not allow this shell_command call.",
+        });
+        expect(declined.ui.confirm).toHaveBeenCalledOnce();
+      }
+    });
+
+    it("rejects a denied command behind the forms found in the second review of #4300", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      });
+
+      for (const command of [
+        // A carriage return is part of a word for the shell.
+        "env -u A\rB rm -rf /",
+        "sudo -p a\rb rm -rf /",
+        "A=x\ry rm -rf /",
+        "true; env -u A\rB rm -rf /",
+        // A redirection attached to an option.
+        "sudo -u>x root rm -rf /",
+        "sudo -p>x a rm -rf /",
+        "sudo -u {fd}>x root rm -rf /",
+        // sudo reads options again after an assignment.
+        "sudo A=b -u root rm -rf /",
+        "sudo a.b=1 -u root rm -rf /",
+        "sudo A=b -- rm -rf /",
+        // env takes a word that starts with "=" as an assignment too.
+        "env =x rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+
+      // Everyday commands around those forms stay allowed.
+      for (const command of [
+        "sudo make install PREFIX=/usr",
+        'echo "a > b"',
+        "awk '$1 > 3 {print}' f",
+        "env FOO=bar ls",
+        "echo x > rm",
+        "echo a>rm",
+        "cat <in >out rm",
+        "ls 2>&1 | grep rm",
+        "sudo -u>x root echo rm -rf /",
+        "sudo A=b -u root echo rm -rf /",
+        "sudo =x echo rm -rf /",
+        "env -u A\rB echo rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+    });
+
     it("keeps every form it tested before reading abbreviations and quoted words", async () => {
       const commandCandidates = await loadCommandCandidates();
 
@@ -826,6 +910,9 @@ describe("AmpPermissions", () => {
       );
       expect(commandCandidates("sudo -p 'a b' rm -rf /")).toEqual(
         expect.arrayContaining(["b' rm -rf /", "b rm -rf /", "rm -rf /", "-p 'a b' rm -rf /"]),
+      );
+      expect(commandCandidates("time --output-file rm -rf /")).toEqual(
+        expect.arrayContaining(["rm -rf /", "--output-file rm -rf /"]),
       );
       // Nothing is added for a command with no long option, quote or backslash.
       expect(commandCandidates("sudo -u root rm -rf /")).toEqual([
@@ -953,6 +1040,8 @@ describe("AmpPermissions", () => {
         "$'\\' ".repeat(1999),
         "sudo -u >x ".repeat(909),
         "env a.b=1 ".repeat(999),
+        "sudo A=b -u>x ".repeat(714),
+        "a\rb ".repeat(2499),
       ]) {
         expect(command.trim().length).toBeLessThanOrEqual(10_000);
         commandCandidates(command);

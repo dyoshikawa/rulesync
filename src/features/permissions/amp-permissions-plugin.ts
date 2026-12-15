@@ -282,6 +282,10 @@ const MAX_VALUE_LENGTH = 10000;
 // backticks, which also covers &&, || and $(...).
 const SEPARATORS = /[;&|\n\r()\x60]/;
 
+// The same without the carriage return, which the shell reads as part of a
+// word: the split points of the reading wordForm is given.
+const SHELL_SEPARATORS = /[;&|\n()\x60]/;
+
 // The leading words the earlier plugin removed as plain words: shell keywords,
 // grouping, negation, wrapper names and variable assignments, so
 // "sudo -u root rm" gave "-u root rm". Those forms are still tested, so a rule
@@ -299,11 +303,11 @@ const PREFIX =
 const REDIRECT = /(?:[0-9]+|&)?(?:>>|>&|>\||<<<|<<|<&|<>|>|<)(?:\S+|\s+\S+)?\s+/y;
 
 // Wrappers that run the command after their options, each with the options
-// that take the next word as their value ("sudo -u root rm" runs "rm"). GNU
-// time's long name for "-o" is "--output-file" (time 1.9, src/time.c);
-// "--output", its abbreviation, stays listed as the earlier plugin had it.
+// that take the next word as their value ("sudo -u root rm" runs "rm"). This
+// is the table the earlier plugin read with, kept as it was so that reading
+// gives the same forms as before.
 const WRAPPER_VALUE_OPTIONS: Record<string, string[]> = {
-  time: ["-f", "-o", "--format", "--output", "--output-file"],
+  time: ["-f", "-o", "--format", "--output"],
   exec: ["-a"],
   command: [],
   builtin: [],
@@ -317,6 +321,15 @@ const WRAPPER_VALUE_OPTIONS: Record<string, string[]> = {
     "-a", "-C", "-f", "-L", "-P", "-U", "-u",
     "--argv0", "--chdir", "--env0-from", "--file", "--quoting-style", "--unset",
   ],
+};
+
+// Options that take a value which the earlier plugin did not list. They are
+// read only where a reading is added (with abbreviations, and in the words
+// wordForm gives): the earlier reading takes the word after them as the
+// command, and still does. GNU time's long name for "-o" is "--output-file"
+// (time 1.9, src/time.c); "--output" is its abbreviation.
+const WRAPPER_ADDED_VALUE_OPTIONS: Record<string, string[]> = {
+  time: ["--output-file"],
 };
 
 // Wrapper options whose value is the command line itself
@@ -367,8 +380,13 @@ const WORD_PREFIX =
   /(?:if|then|do|else|elif|while|until|\{|!|function\s+[^\s(){}]+|coproc(?:\s+[A-Za-z_][A-Za-z0-9_]*(?=\s+\{))?|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+/y;
 
 // A word env and sudo take as an assignment before the command: any word with
-// a "=" that is not an option, whatever its name ("a.b=1", "1=2").
-const WRAPPER_ASSIGNMENT = /[^\s=-][^\s=]*=\S*\s+/y;
+// a "=" that is not an option, whatever its name ("a.b=1", "1=2"; for env
+// also "=x", which sudo takes as the command).
+const WRAPPER_ASSIGNMENT = /(?!-)[^\s=]*=\S*\s+/y;
+
+// A "{name}" before a redirection, which names the variable that gets the
+// file descriptor ("{fd}>x").
+const DESCRIPTOR_NAME = /^\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 
 // A wrapper's name, also with a directory before it ("/usr/bin/env").
 const WRAPPER = /(?:[^\s<>]*\/)?(time|exec|command|builtin|nohup|sudo|env)\s+/y;
@@ -505,8 +523,9 @@ function skipWrapperOptions(
   abbreviations: boolean,
   words: boolean,
 ): { index: number; command: boolean } {
+  const added = abbreviations || words ? (WRAPPER_ADDED_VALUE_OPTIONS[wrapper] ?? []) : [];
   const options: WrapperOptions = {
-    value: WRAPPER_VALUE_OPTIONS[wrapper] ?? [],
+    value: (WRAPPER_VALUE_OPTIONS[wrapper] ?? []).concat(added),
     command: WRAPPER_COMMAND_OPTIONS[wrapper] ?? [],
     flag: abbreviations ? (WRAPPER_FLAG_OPTIONS[wrapper] ?? []) : null,
   };
@@ -552,8 +571,9 @@ function skipWrapperOptions(
 // each copied at most once, so the cost stays linear. abbreviations is passed
 // on to skipWrapperOptions. words is set when form is what wordForm gives.
 // Then no quoting is left to read, the words env and sudo take as assignments
-// are passed over whatever their name ("env a.b=1 rm"), and the value of
-// "env -S" is its one word, read with its blanks back in place.
+// are passed over whatever their name ("env a.b=1 rm"; sudo reads options
+// again after one, as in "sudo A=b -u root rm"), and the value of "env -S" is
+// its one word, read with its blanks back in place.
 function commandForms(
   form: string,
   braces: boolean,
@@ -564,13 +584,20 @@ function commandForms(
   let text = form;
   let index = 0;
   let split = false;
-  let assignments = false;
+  // The wrapper just read when it takes assignment words: "env", "sudo" or "".
+  let assignments = "";
   for (;;) {
     index = skipBlanks(text, index);
+    const assignment = assignments === "" ? null : matchAt(WRAPPER_ASSIGNMENT, text, index);
+    if (assignment !== null && (assignments === "env" || !assignment[0].startsWith("="))) {
+      index += assignment[0].length;
+      if (assignments === "sudo") {
+        index = skipWrapperOptions(text, index, assignments, abbreviations, words).index;
+      }
+      continue;
+    }
     const prefix =
-      matchAt(words ? WORD_PREFIX : PREFIX, text, index) ??
-      matchAt(REDIRECT, text, index) ??
-      (assignments ? matchAt(WRAPPER_ASSIGNMENT, text, index) : null);
+      matchAt(words ? WORD_PREFIX : PREFIX, text, index) ?? matchAt(REDIRECT, text, index);
     if (prefix !== null) {
       index += prefix[0].length;
       continue;
@@ -586,7 +613,7 @@ function commandForms(
       words,
     );
     index = skipped.index;
-    assignments = words && (name === "env" || name === "sudo");
+    assignments = words && (name === "env" || name === "sudo") ? name : "";
     if (!skipped.command || split) continue;
     if (words) {
       const value = matchAt(WORD, text, index);
@@ -669,9 +696,12 @@ function restoreWord(form: string): string {
 // after a backslash) becomes WORD_BLANK, and so does a word that is empty
 // (""). A wrapper option's value and an assignment then stay one word, so
 // "sudo -p 'a b' rm" reads as sudo, -p, one value and rm. Words are split
-// where the shell splits them, on a space, a tab and a newline (and a
-// carriage return): any other character a pattern reads as a blank, such as
-// a no-break space, is part of its word and becomes WORD_BLANK too. A quote
+// where the shell splits them, on a space, a tab and a newline: any other
+// character a pattern reads as a blank, such as a carriage return or a
+// no-break space, is part of its word and becomes WORD_BLANK too. An
+// unquoted "<" or ">" starts a word of its own unless a file descriptor
+// number is before it, so a redirection glued to a word reads as one
+// ("-u>x" as "-u >x"; the name of "{fd}>x" is dropped). A quote
 // that is never closed is dropped, and so is every later quote of its kind
 // (none of them can close either), which keeps the reading linear; after a
 // $'...' that is never closed there is no other one to read.
@@ -718,10 +748,14 @@ function wordForm(text: string): string {
         if (next !== "\n") word += protectWord(next);
         index += 2;
       }
-    } else if (char === " " || char === "\t" || char === "\n" || char === "\r") {
+    } else if (char === " " || char === "\t" || char === "\n") {
       endWord();
       index += 1;
     } else {
+      if ((char === "<" || char === ">") && word !== "" && !/^[0-9]+$|[<>&]$/.test(word)) {
+        if (DESCRIPTOR_NAME.test(word) && !quoted) word = "";
+        else endWord();
+      }
       // The $ of $'...' / $"..." is dropped with the quotes.
       if (char !== "$" || (next !== "'" && next !== '"')) {
         word += /\s/.test(char) ? WORD_BLANK : char;
@@ -759,6 +793,11 @@ function commandCandidates(command: string): string[] {
   for (const base of [...bases]) {
     bases.add(unquote(base).trim());
     wordBases.add(wordForm(base));
+  }
+  // A carriage return is part of a word for the shell, so the words are also
+  // read without splitting the line on it.
+  if (joined.includes("\r")) {
+    for (const segment of joined.split(SHELL_SEPARATORS)) wordBases.add(wordForm(segment));
   }
   for (const words of [false, true]) {
     for (const base of words ? wordBases : bases) {
