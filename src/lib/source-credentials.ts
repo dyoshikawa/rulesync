@@ -228,37 +228,150 @@ export function redactRequestUrlForLog(url: string): string {
 const MIN_STANDALONE_SECRET_LENGTH = 4;
 
 /**
+ * A piece of user information that an unencoded `/`, `?` or `#` split off is
+ * searched for on its own only from this length on. A token is long, while
+ * the shorter pieces are mostly the path words of a harmless URL whose `@` is
+ * taken for the end of user information (`skills` in
+ * `https://git-server/team/skills@v1`), which rulesync's own messages also use.
+ */
+const MIN_SECRET_PART_LENGTH = 8;
+
+/**
+ * How many such pieces are searched for at most. Each one costs a pass over
+ * the forwarded text, and a source can be split into thousands of them; the
+ * first and the last ones are kept, which is where a token ends up (taken for
+ * the host, or right in front of the `@`).
+ */
+const MAX_SECRET_PARTS = 32;
+
+/**
  * The strings of `source` that must not show up anywhere: its user
- * information, the password in it, and the percent-decoded form of each
- * (a tool can print either spelling). Empty for a shorthand, for an SSH login
- * name, and for a URL without user information.
+ * information, the password in it, its query string, and the percent-decoded
+ * form of each (a tool can print either spelling). Empty for a shorthand, for
+ * an SSH login name, and for a URL without user information or query string.
  *
  * With a password, the user name alone is not one of them: it is an ordinary
  * word (`git`, `token`, `oauth2`) that forwarded text may use for something
  * else. User information of a single part is the secret itself (a token
  * written as the user name), so it is replaced wherever it occurs, at the
  * price of also hiding that word where it means something else.
+ *
+ * When an unencoded `/`, `?` or `#` in the user information ended the
+ * authority early, a tool that reads the URL its own way prints the pieces
+ * apart, so two more kinds of string are searched for:
+ *
+ * - the user information without the separators it ends with, which `git`
+ *   takes for the host (`Could not resolve host: SECRET.invalid` for
+ *   `https://SECRET.invalid/@host.example/o/r`);
+ * - each piece of its secret part (the password, or the whole user
+ *   information) of at least `MIN_SECRET_PART_LENGTH` characters, up to
+ *   `MAX_SECRET_PARTS` of them: the `0123456789abcdef` of
+ *   `https://to.ken/0123456789abcdef@host.example/o/r`. A shorter piece stays
+ *   visible on its own (`to.ken` there). A longer one is hidden even where it
+ *   is harmless, which is accepted: for `https://git-server/team/skills@v1`,
+ *   whose `@` reads as the end of user information, forwarded text shows
+ *   `git-server` as `***` (and `team` and `skills` as they are).
+ *
+ * The query string is searched for whole, but only when one of its values is
+ * long enough to be a secret (see `hasSecretQueryValue`): a tool that prints
+ * the URL in its own spelling (a lower-cased host, a dropped default port)
+ * keeps the query string, where a token can sit (`?access_token=…`), as it
+ * was.
  */
 function findSecrets(source: string): string[] {
-  const userInfo = findUserInfoText(source);
-  if (userInfo === undefined) {
-    return [];
-  }
-  const candidates = [userInfo];
-  const colon = userInfo.indexOf(":");
-  if (colon !== -1) {
-    candidates.push(userInfo.slice(colon + 1));
-  }
   const secrets = new Set<string>();
-  for (const candidate of candidates) {
-    for (const spelling of [candidate, safeDecode(candidate)]) {
-      const standalone = !spelling.includes(":");
-      if (spelling !== "" && (!standalone || spelling.length >= MIN_STANDALONE_SECRET_LENGTH)) {
+  const add = (text: string, accepts: (spelling: string) => boolean): void => {
+    for (const spelling of [text, safeDecode(text)]) {
+      if (spelling !== "" && accepts(spelling)) {
         secrets.add(spelling);
       }
     }
+  };
+  // A spelling with a `:` (`user:token`) is no ordinary word.
+  const isUserInfoSecret = (spelling: string): boolean =>
+    spelling.includes(":") || spelling.length >= MIN_STANDALONE_SECRET_LENGTH;
+  const userInfo = findUserInfoText(source);
+  if (userInfo !== undefined) {
+    add(userInfo, isUserInfoSecret);
+    const colon = userInfo.indexOf(":");
+    const secretPart = colon === -1 ? userInfo : userInfo.slice(colon + 1);
+    if (colon !== -1) {
+      add(secretPart, isUserInfoSecret);
+    }
+    if (/[/?#]/.test(userInfo)) {
+      add(trimTrailingSeparators(userInfo), isUserInfoSecret);
+      for (const part of findSecretParts(secretPart)) {
+        add(part, (spelling) => spelling.length >= MIN_SECRET_PART_LENGTH);
+      }
+    }
+  }
+  for (const query of findQueryTexts(source)) {
+    add(query, hasSecretQueryValue);
   }
   return [...secrets].toSorted((a, b) => b.length - a.length);
+}
+
+/**
+ * The distinct pieces of `secretPart` between its `/`, `?` and `#` that are
+ * long enough to be searched for, at most `MAX_SECRET_PARTS` of them.
+ */
+function findSecretParts(secretPart: string): string[] {
+  const parts = [
+    ...new Set(secretPart.split(/[/?#]/).filter((part) => part.length >= MIN_SECRET_PART_LENGTH)),
+  ];
+  if (parts.length <= MAX_SECRET_PARTS) {
+    return parts;
+  }
+  const half = MAX_SECRET_PARTS / 2;
+  return [...parts.slice(0, half), ...parts.slice(-half)];
+}
+
+/**
+ * Whether a query string holds a value that can be a secret: a parameter
+ * value (or a parameter without `=`) of at least
+ * `MIN_STANDALONE_SECRET_LENGTH` characters. A query string of short values
+ * or of separators alone (`a=`, `=`, `x=1&y=2`) would match ordinary text.
+ */
+function hasSecretQueryValue(query: string): boolean {
+  return query.split(/[&;]/).some((parameter) => {
+    const equals = parameter.indexOf("=");
+    const value = equals === -1 ? parameter : parameter.slice(equals + 1);
+    return value.length >= MIN_STANDALONE_SECRET_LENGTH;
+  });
+}
+
+/**
+ * `text` without the `/`, `?` and `#` it ends with: a loop rather than a
+ * regular expression, which takes quadratic time on a long run of them.
+ */
+function trimTrailingSeparators(text: string): string {
+  let end = text.length;
+  while (end > 0 && "/?#".includes(text.charAt(end - 1))) {
+    end--;
+  }
+  return text.slice(0, end);
+}
+
+/**
+ * The query string of `source` (without its `?` and its fragment) as it is
+ * written, and as the URL parser spells it when that differs; empty for a
+ * shorthand and for a source without a query string.
+ */
+function findQueryTexts(source: string): string[] {
+  if (isShorthand(source)) {
+    return [];
+  }
+  const text = source.trim();
+  const question = text.indexOf("?");
+  if (question === -1) {
+    return [];
+  }
+  const queries = new Set([text.slice(question + 1).split("#")[0] ?? ""]);
+  if (URL.canParse(text)) {
+    queries.add(new URL(text).search.slice(1));
+  }
+  queries.delete("");
+  return [...queries];
 }
 
 /**
@@ -355,6 +468,20 @@ function isOpaqueContainer(value: unknown): boolean {
   );
 }
 
+/**
+ * The text a `String` object wraps, or `undefined` for any other object. Read
+ * with `String.prototype.valueOf`, which looks at the wrapped value itself, so
+ * neither a spoofed `Symbol.toStringTag` nor a throwing `toString` can fool or
+ * break it.
+ */
+function readStringObject(value: object): string | undefined {
+  try {
+    return String.prototype.valueOf.call(value);
+  } catch {
+    return undefined;
+  }
+}
+
 /** How deep a thrown value is followed: its `cause` chain and what it holds. */
 const MAX_ERROR_DEPTH = 8;
 
@@ -372,6 +499,11 @@ function redactErrorChain(params: {
   if (typeof error !== "object" || error === null) {
     return error;
   }
+  const stringValue = readStringObject(error);
+  if (stringValue !== undefined) {
+    // A `String` object would be copied as one property per character.
+    return redact(stringValue);
+  }
   if (seen.has(error) || depth > MAX_ERROR_DEPTH) {
     // A chain that loops back on itself, or goes too deep, ends here.
     return undefined;
@@ -386,11 +518,12 @@ function redactErrorChain(params: {
     return error.filter((value) => !isOpaqueContainer(value)).map(next);
   }
   if (!(error instanceof Error)) {
-    // Something else that was thrown: a copy with its texts redacted.
+    // Something else that was thrown: a copy with its texts, property names
+    // included, redacted.
     return Object.fromEntries(
       Object.entries(error)
         .filter(([, value]) => !isOpaqueContainer(value))
-        .map(([key, value]) => [key, next(value)]),
+        .map(([key, value]) => [redact(key), next(value)]),
     );
   }
   const copy = new Error(redact(error.message), {
@@ -458,6 +591,17 @@ export function sourceHasCredentials(source: string): boolean {
 export function stripSourceCredentials(source: string): string {
   const found = findCredentials(source);
   return found === undefined ? source : `${found.scheme}${found.rest}`;
+}
+
+/**
+ * `source` up to its first `?` or `#`: without its query string and fragment,
+ * for a stored URL whose query string and fragment name nothing (an npm
+ * registry, see `registryForLockfile`). Unlike `cutAtQueryOrFragment`, which
+ * shows a message where something was cut, nothing marks the cut.
+ */
+export function stripSourceQueryAndFragment(source: string): string {
+  const cut = source.search(/[?#]/);
+  return cut === -1 ? source : source.slice(0, cut);
 }
 
 /**

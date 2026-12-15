@@ -8,6 +8,7 @@ import {
   redactSourceInText,
   sourceHasCredentials,
   stripSourceCredentials,
+  stripSourceQueryAndFragment,
   warnAboutSourceCredentials,
 } from "./source-credentials.js";
 
@@ -187,6 +188,63 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     ).toBe("fatal: unable to access 'https://***@fake.invalid/o/r.git/'");
   });
 
+  it.each([
+    // The token on its own, which the path segment it ended up in holds.
+    [`https://to.ken/${SECRET}@host.example/o/r`, `remote: invalid token ${SECRET}`],
+    [`https://user:to.ken/${SECRET}@host.example/o/r`, `remote: invalid token ${SECRET}`],
+    // The dotted token without the "/" it ends with, read as the host.
+    [
+      `https://${SECRET}.invalid/@fake.invalid/o/r.git`,
+      `fatal: unable to access 'https://${SECRET}.invalid/': Could not resolve host: ${SECRET}.invalid`,
+    ],
+    [
+      `https://${SECRET}.invalid//@fake.invalid/o/r.git`,
+      `Could not resolve host: ${SECRET}.invalid`,
+    ],
+  ])("replaces the pieces of such a token in forwarded text: %s", (source, text) => {
+    expect(redactSourceInText({ text, source })).not.toContain(SECRET);
+  });
+
+  it("leaves short path words alone when an @ in the path reads as the end of user information", () => {
+    const source = "https://git-server/team/skills@v1";
+
+    expect(redactSourceInText({ text: "No skills found for team", source })).toBe(
+      "No skills found for team",
+    );
+  });
+
+  it("hides a long piece even where it is harmless, and leaves a short one visible", () => {
+    // Accepted: the dotless host of a harmless URL is as long as a token piece.
+    expect(
+      redactSourceInText({
+        text: "Could not resolve host: git-server",
+        source: "https://git-server/team/skills@v1",
+      }),
+    ).toBe("Could not resolve host: ***");
+    // A piece under 8 characters is not searched for on its own.
+    expect(
+      redactSourceInText({
+        text: `Could not resolve host: to.ken; invalid token ${SECRET}`,
+        source: `https://to.ken/${SECRET}@host.example/o/r`,
+      }),
+    ).toBe("Could not resolve host: to.ken; invalid token ***");
+  });
+
+  it("searches for a bounded number of pieces, the first and the last ones", () => {
+    const pieces = Array.from(
+      { length: 12_000 },
+      (_, index) => `piece-${String(index).padStart(5, "0")}`,
+    );
+    const source = `https://h.example/${pieces.join("/")}/${SECRET}@host.example/o/r`;
+    const text = `piece-00000 piece-06000 ${SECRET}`;
+
+    const redacted = redactSourceInText({ text, source });
+
+    expect(redacted).not.toContain(SECRET);
+    expect(redacted).not.toContain("piece-00000");
+    expect(redacted).toContain("piece-06000");
+  });
+
   it("decides whether a path ends in a host in time proportional to its length", () => {
     const source = `https://h.example/x@${"a.".repeat(400_000)}!`;
     const start = performance.now();
@@ -310,6 +368,40 @@ describe("redactSourceInText", () => {
     expect(redactSourceInText({ text, source: "git@example.com:team/repo" })).toBe(text);
   });
 
+  it("replaces a query string token however the URL around it is spelled", () => {
+    const source = `HTTPS://Host.Example:443/o/r.git?access_token=${SECRET}`;
+    const text = `fatal: unable to access 'https://host.example/o/r.git?access_token=${SECRET}/'`;
+
+    expect(redactSourceInText({ text, source })).toBe(
+      "fatal: unable to access 'https://host.example/o/r.git?***/'",
+    );
+  });
+
+  it.each([
+    ["https://host.example/o/r.git?=", "data=1 a=b == x"],
+    ["https://host.example/o/r.git?a=", "data=1 a=b == x"],
+    ["https://host.example/o/r.git?x=1&y=2", "x=1&y=2 and x=1"],
+    ["https://host.example/o/r.git?&&", "a&&b"],
+  ])("does not search for a query string of short values: %s", (source, text) => {
+    expect(redactSourceInText({ text, source })).toBe(text);
+  });
+
+  it("searches for a query string with one long value", () => {
+    const source = `https://host.example/o/r.git?x=1&token=${SECRET}`;
+
+    expect(redactSourceInText({ text: `query x=1&token=${SECRET}`, source })).toBe("query ***");
+  });
+
+  it("replaces a query string token in its percent-decoded and parsed spellings", () => {
+    const source = `https://host.example/o/r.git?token=${SECRET}%2Fx&a=b c`;
+    const text = [
+      `decoded https://host.example/o/r.git?token=${SECRET}/x&a=b c`,
+      `parsed https://host.example/o/r.git?token=${SECRET}%2Fx&a=b%20c`,
+    ].join("\n");
+
+    expect(redactSourceInText({ text, source })).not.toContain(SECRET);
+  });
+
   it("leaves the text alone when the source has nothing to hide", () => {
     const text = "Ref not found in org/repo";
 
@@ -392,6 +484,42 @@ describe("redactSourceInError", () => {
         code: 128,
       },
     });
+  });
+
+  it("redacts the property names of a cause that is not an Error", () => {
+    const failure = new Error("outer", {
+      cause: { [`attempt for ${source}`]: "failed", nested: { [source]: 1 } },
+    });
+
+    const redacted = redactSourceInError({ error: failure, source });
+
+    expect(JSON.stringify((redacted as Error).cause)).not.toContain(SECRET);
+    expect((redacted as Error).cause).toEqual({
+      "attempt for https://***@example.com/team/repo.git": "failed",
+      nested: { "https://***@example.com/team/repo.git": 1 },
+    });
+  });
+
+  it("redacts a String object as a string rather than one property per character", () => {
+    const failure = new Error("outer", { cause: new String(`git said ${source}`) });
+
+    expect(redactSourceInError({ error: failure, source })).toMatchObject({
+      cause: "git said https://***@example.com/team/repo.git",
+    });
+  });
+
+  it("treats an object that only claims to be a String as an object", () => {
+    const spoof = {
+      [Symbol.toStringTag]: "String",
+      toString(): string {
+        throw new Error("boom");
+      },
+      stderr: `fatal: ${source}`,
+    };
+
+    expect(
+      redactSourceInError({ error: new Error("outer", { cause: spoof }), source }),
+    ).toMatchObject({ cause: { stderr: "fatal: https://***@example.com/team/repo.git" } });
   });
 
   it("leaves raw bytes, maps and sets out of the copy of a cause", () => {
@@ -480,6 +608,18 @@ describe("sourceHasCredentials and stripSourceCredentials", () => {
   ])("finds no credentials in %s", (source) => {
     expect(sourceHasCredentials(source)).toBe(false);
     expect(stripSourceCredentials(source)).toBe(source);
+  });
+});
+
+describe("stripSourceQueryAndFragment", () => {
+  it.each([
+    ["https://registry.example.com/npm/", "https://registry.example.com/npm/"],
+    ["https://registry.example.com/npm/#frag", "https://registry.example.com/npm/"],
+    [`https://registry.example.com/npm/?token=${SECRET}`, "https://registry.example.com/npm/"],
+    [`https://registry.example.com/npm/?token=${SECRET}#frag`, "https://registry.example.com/npm/"],
+    [`https://registry.example.com/npm/#a?token=${SECRET}`, "https://registry.example.com/npm/"],
+  ])("cuts %s at its first ? or #", (source, expected) => {
+    expect(stripSourceQueryAndFragment(source)).toBe(expected);
   });
 });
 
