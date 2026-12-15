@@ -144,6 +144,81 @@ describe("CodexcliPluginMcp", () => {
     },
   );
 
+  it.each([
+    // Parsed as host "user", port 12 and query "SECRET@example.com/mcp".
+    ["a '?' in the password", "https://user:12?SECRET@example.com/mcp", "https://***…"],
+    // Parsed as host "user", port 12 and path "/SECRET@example.com/mcp".
+    [
+      "a '/' in the password",
+      "https://user:12/SECRET@example.com/mcp",
+      "https://***@example.com/mcp",
+    ],
+    // An empty port is valid, so a password that starts with the character parses too.
+    ["a password that starts with '?'", "https://user:?SECRET@example.com/mcp", "https://***…"],
+    ["a loopback host after the '@'", "https://user:12?SECRET@localhost:8080/mcp", "https://***…"],
+    ["a numeric user name", "https://1234:56?SECRET@example.com/mcp", "https://***…"],
+  ])(
+    "writes, with a warning that keeps the secret out, a url that looks like user information with %s",
+    async (_label, url, shown) => {
+      const { testDir, cleanup } = await setupTestDirectory();
+      try {
+        const logger = createMockLogger();
+        const mcp = await CodexcliPluginMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp: buildRulesyncMcp({ remote: { type: "http", url } }),
+          logger,
+        });
+
+        // Warning only: the url is still accepted and written as authored.
+        expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+          remote: { type: "streamable-http", url },
+        });
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        const message = String(logger.warn.mock.calls[0]?.[0]);
+        expect(message).toContain(`"remote": the url ${JSON.stringify(shown)} has an "@" after`);
+        expect(message).toContain("percent-encode");
+        expect(message).not.toContain("SECRET");
+        expect(message).not.toContain("12");
+        expect(message).not.toContain("user:");
+      } finally {
+        await cleanup();
+      }
+    },
+  );
+
+  it.each([
+    ["an '@' in the path", "https://example.com/users/@me"],
+    ["a scoped package in the path", "https://registry.example.com/@scope/pkg"],
+    ["an '@' in the query", "https://example.com/mcp?email=a@b.c"],
+    ["a port and an '@' in the path", "https://api.example.com:8443/users/@me"],
+    ["a port and an '@' in the query", "https://api.example.com:8443/mcp?email=a@b.c"],
+    ["a loopback port and an '@' in the path", "http://localhost:3000/users/@me"],
+    ["a loopback port and an '@' in the query", "http://localhost:3000/mcp?email=a@b.c"],
+    ["an IPv4 host with a port", "http://127.0.0.1:3000/mcp?email=a@b.c"],
+    ["an IPv6 host with a port", "http://[::1]:3000/mcp?email=a@b.c"],
+    ["a dotless host without a port", "https://intranet/users/@me"],
+    ["a dotless host with a port and no '@'", "https://intranet:8443/mcp"],
+    ["a dotless host with a port and nothing after the '@'", "https://intranet:8443/users/me@"],
+    ["no '@' at all", "https://example.com/mcp?key=value"],
+  ])("does not warn about an ordinary url with %s", async (_label, url) => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const logger = createMockLogger();
+      const mcp = await CodexcliPluginMcp.fromRulesyncMcp({
+        outputRoot: testDir,
+        rulesyncMcp: buildRulesyncMcp({ remote: { type: "http", url } }),
+        logger,
+      });
+
+      expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+        remote: { type: "streamable-http", url },
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("quotes the server name in the warning without its control characters", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {

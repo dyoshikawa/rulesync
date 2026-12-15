@@ -22,6 +22,8 @@ import type {
  * @see https://docs.augmentcode.com/cli/integrations
  */
 export class AugmentcodePluginMcp extends ClaudecodeMcp {
+  protected static override readonly splitsArrayCommand = false;
+
   static override async fromRulesyncMcp(
     params: ToolMcpFromRulesyncMcpParams,
   ): Promise<AugmentcodePluginMcp> {

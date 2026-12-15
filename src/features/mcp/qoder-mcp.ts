@@ -12,7 +12,11 @@ import {
   sharedConfigFileKey,
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
-import { convertFromPassThroughMcpServers, parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
+import {
+  convertFromPassThroughMcpServers,
+  parseMcpJsonObjectOrThrow,
+  splitArrayCommandsInMcpServers,
+} from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -132,6 +136,7 @@ export class QoderMcp extends ToolMcp {
     rulesyncMcp,
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<QoderMcp> {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
@@ -139,7 +144,14 @@ export class QoderMcp extends ToolMcp {
     // `--dry-run`/`--check`; the actual write happens later in `writeAiFiles`.
     const existingContent = (await readFileContentOrNull(filePath)) ?? EMPTY_MCP_CONFIG;
     // Use getMcpServers() (not getJson()) so rulesync-only fields are stripped.
-    const mcpServers = rulesyncMcp.getMcpServers();
+    // Qoder documents `command` as a string with `args` beside it, so the
+    // canonical array form is split, exactly as the other `.mcp.json` writers do.
+    const mcpServers = splitArrayCommandsInMcpServers({
+      mcpServers: rulesyncMcp.getMcpServers(),
+      toolName: "Qoder",
+      relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
+      logger,
+    });
 
     const fileContent = global
       ? applySharedConfigPatch({
