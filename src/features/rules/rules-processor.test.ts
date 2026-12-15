@@ -2358,6 +2358,31 @@ Start with findings.`,
             `Not scanning 2 directories for rules on import, because each holds its own .git: clones/app, ${toPosixPath(ownedRoot)}.`,
           ]);
         });
+
+        it("should name a repository inside a rules subdirectory only when the scan reads subdirectories", async () => {
+          // Antigravity reads only the direct children of a rules directory,
+          // so a repository in a subfolder of one holds nothing its scan
+          // could match; Qoder's and Trae's scans read the whole tree.
+          await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+          const repository = join("packages", "api", rulesDirPath, "vendor");
+          await writeFileContent(join(testDir, repository, ".git", "HEAD"), "ref: x\n");
+          await writeFileContent(join(testDir, repository, "c.md"), "# Vendored rule");
+
+          logger.info.mockClear();
+          const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+          const paths = (await processor.loadToolFiles()).map((file) =>
+            toPosixPath(join(file.getRelativeDirPath(), file.getRelativeFilePath())),
+          );
+
+          expect(paths.filter((path) => path.endsWith("c.md"))).toEqual([]);
+          expect(gitInfoLines()).toEqual(
+            toolTarget === "antigravity-cli"
+              ? []
+              : [
+                  `Not scanning ${toPosixPath(repository)} for rules on import, because it holds its own .git.`,
+                ],
+          );
+        });
       },
     );
 

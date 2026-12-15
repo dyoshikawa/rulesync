@@ -121,6 +121,12 @@ export type ToolRuleNestedFilePatterns = {
    * gitignore` ignores that directory itself.
    */
   ownedDirPath?: string;
+  /**
+   * Set when `include` matches only the direct children of `ownedDirPath`
+   * (Antigravity ignores files in subfolders of a rules directory), so no
+   * match can lie in a subdirectory of it.
+   */
+  ownedDirDirectChildrenOnly?: boolean;
 };
 
 /**

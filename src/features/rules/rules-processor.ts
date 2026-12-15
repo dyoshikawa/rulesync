@@ -419,14 +419,18 @@ const MAX_LISTED_SKIPPED_REPOSITORIES = 10;
  * there to make.
  *
  * The one hidden stretch a match can lie in is the tool's own rules directory
- * (`ownedDirPath`) below an ordinary directory, with nothing hidden under it.
+ * (`ownedDirPath`) below an ordinary directory, with nothing hidden under it,
+ * and, for a scan that reads only the direct children of that directory
+ * (`ownedDirDirectChildrenOnly`), nothing at all under it.
  */
 function nestedMatchPossibleBelow({
   relativeDirPath,
   ownedDirPath,
+  ownedDirDirectChildrenOnly = false,
 }: {
   relativeDirPath: string;
   ownedDirPath: string | undefined;
+  ownedDirDirectChildrenOnly?: boolean;
 }): boolean {
   const segments = toPosixPath(relativeDirPath).split("/");
   const hiddenIndex = segments.findIndex((segment) => segment.startsWith("."));
@@ -439,6 +443,9 @@ function nestedMatchPossibleBelow({
     return false;
   }
   const ownedSegments = toPosixPath(ownedDirPath).split("/");
+  if (ownedDirDirectChildrenOnly && segments.length - hiddenIndex > ownedSegments.length) {
+    return false;
+  }
   return segments
     .slice(hiddenIndex)
     .every((segment, index) =>
@@ -2557,6 +2564,7 @@ below, in addition to the built-in functions.`;
           nestedMatchPossibleBelow({
             relativeDirPath: relative(rootDir, dirPath),
             ownedDirPath: patterns.ownedDirPath,
+            ownedDirDirectChildrenOnly: patterns.ownedDirDirectChildrenOnly,
           })
         ) {
           skippedRepositories.add(dirPath);
