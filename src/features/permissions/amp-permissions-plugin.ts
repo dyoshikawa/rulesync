@@ -709,6 +709,16 @@ function wordForm(text: string): string {
   const words: string[] = [];
   let word = "";
   let quoted = false;
+  // Whether the word so far is digits only, and its last character: both are
+  // kept as the word grows, so that a run of "<" or ">" does not read the
+  // word again for each of them.
+  let digits = true;
+  let last = "";
+  const add = (part: string) => {
+    if (part === "") return;
+    word += part;
+    last = part[part.length - 1] ?? "";
+  };
   let singleCloses = true;
   let doubleCloses = true;
   let index = 0;
@@ -716,13 +726,17 @@ function wordForm(text: string): string {
     if (word !== "" || quoted) words.push(word === "" ? WORD_BLANK : word);
     word = "";
     quoted = false;
+    digits = true;
+    last = "";
   };
   while (index < text.length) {
     const char = text[index] ?? "";
     const next = text[index + 1] ?? "";
     const ansi = char === "$" && next === "'" ? matchAt(ANSI_QUOTED, text, index + 1) : null;
     if (ansi !== null) {
-      word += protectWord((ansi[1] ?? "").replace(/\\/g, ""));
+      const read = protectWord((ansi[1] ?? "").replace(/\\/g, ""));
+      digits = digits && /^[0-9]*$/.test(read);
+      add(read);
       quoted = true;
       index += 1 + ansi[0].length;
     } else if (char === "'" || char === '"') {
@@ -737,7 +751,8 @@ function wordForm(text: string): string {
       }
       const content = part[1] ?? "";
       const read = single ? content : content.replace(/\\\r?\n/g, "").replace(/\\/g, "");
-      word += protectWord(read);
+      digits = digits && /^[0-9]*$/.test(read);
+      add(protectWord(read));
       quoted = true;
       index += part[0].length;
     } else if (char === "\\") {
@@ -745,20 +760,29 @@ function wordForm(text: string): string {
       // part of the word.
       if (next === "\r" && text[index + 2] === "\n") index += 3;
       else {
-        if (next !== "\n") word += protectWord(next);
+        if (next !== "\n") {
+          digits = digits && /^[0-9]?$/.test(next);
+          add(protectWord(next));
+        }
         index += 2;
       }
     } else if (char === " " || char === "\t" || char === "\n") {
       endWord();
       index += 1;
     } else {
-      if ((char === "<" || char === ">") && word !== "" && !/^[0-9]+$|[<>&]$/.test(word)) {
-        if (DESCRIPTOR_NAME.test(word) && !quoted) word = "";
-        else endWord();
+      const glued = digits || last === "<" || last === ">" || last === "&";
+      if ((char === "<" || char === ">") && word !== "" && !glued) {
+        // Only a word that ends in "}" can be the name of a descriptor.
+        if (last === "}" && !quoted && DESCRIPTOR_NAME.test(word)) {
+          word = "";
+          digits = true;
+          last = "";
+        } else endWord();
       }
       // The $ of $'...' / $"..." is dropped with the quotes.
       if (char !== "$" || (next !== "'" && next !== '"')) {
-        word += /\s/.test(char) ? WORD_BLANK : char;
+        digits = digits && char >= "0" && char <= "9";
+        add(/\s/.test(char) ? WORD_BLANK : char);
       }
       index += 1;
     }

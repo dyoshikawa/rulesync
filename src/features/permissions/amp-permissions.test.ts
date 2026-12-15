@@ -1042,6 +1042,12 @@ describe("AmpPermissions", () => {
         "env a.b=1 ".repeat(999),
         "sudo A=b -u>x ".repeat(714),
         "a\rb ".repeat(2499),
+        // Runs of redirection characters, which must not read the word again each time.
+        ">".repeat(9990),
+        "<".repeat(9990),
+        "1".repeat(4995) + ">".repeat(4995),
+        ">&".repeat(4995),
+        "sudo -u" + ">".repeat(9983),
       ]) {
         expect(command.trim().length).toBeLessThanOrEqual(10_000);
         commandCandidates(command);
