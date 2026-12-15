@@ -224,6 +224,36 @@ describe("ClaudecodePluginMcp", () => {
     });
   });
 
+  it("warns once per server whose command or script leaves the plugin, without printing paths", async () => {
+    const logger = createMockLogger();
+    await ClaudecodePluginMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: buildRulesyncMcp({
+        command: { command: "./../shared/server", env: { TOKEN: "do-not-print" } },
+        script: { command: "node", args: ["-r", "a/../../hook.js", "./dist/server.js"] },
+        array: { command: ["uv", "run", "../server.py"] },
+        inside: { command: "./servers/../bin/server" },
+        data: { command: "npx", args: ["-y", "server-filesystem", "../docs"] },
+        absolute: { command: "/opt/server", args: ["../x"] },
+        remote: { type: "http", url: "https://user:pw@example.com/../mcp" },
+      }),
+      logger,
+    });
+
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toEqual([
+      expect.stringContaining(`Claude Code plugin MCP server "command": its \`command\` is a path`),
+      expect.stringContaining(`Claude Code plugin MCP server "script": a file its runner executes`),
+      expect.stringContaining(`Claude Code plugin MCP server "array": a file its runner executes`),
+    ]);
+    expect(messages[0]).toContain("not anchored to ${CLAUDE_PLUGIN_ROOT}");
+    expect(messages[0]).toContain("resolves against the user's working directory");
+    const all = messages.join("\n");
+    expect(all).not.toContain("do-not-print");
+    expect(all).not.toContain("shared");
+    expect(all).not.toContain("example.com");
+  });
+
   it("anchors a path whose .. segments stay inside the plugin", async () => {
     const { servers } = await generate({
       s: { command: "./servers/../bin/server", args: [] },
@@ -233,15 +263,26 @@ describe("ClaudecodePluginMcp", () => {
     expect(servers.t.args).toEqual(["${CLAUDE_PLUGIN_ROOT}/dist/../lib/server.js"]);
   });
 
-  it("keeps a plugin-root value with a .. segment as written on import", async () => {
+  it("keeps a plugin-root value that leaves the plugin as written on import", async () => {
     const servers = {
       out: { command: "${CLAUDE_PLUGIN_ROOT}/../shared/server" },
-      inside: { command: "${CLAUDE_PLUGIN_ROOT}/servers/../bin/server" },
+      nested: { command: "${CLAUDE_PLUGIN_ROOT}/bin/../../shared/server" },
       script: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/../shared/server.js"] },
     };
     await writeFileContent(join(testDir, ".mcp.json"), JSON.stringify({ mcpServers: servers }));
     const mcp = await ClaudecodePluginMcp.fromFile({ outputRoot: testDir });
     expect(mcp.toRulesyncMcp().getMcpServers()).toEqual(servers);
+  });
+
+  it("round-trips a path whose .. segments stay inside the plugin", async () => {
+    const source = {
+      s: { command: "./servers/../bin/server" },
+      t: { command: "node", args: ["./dist/../lib/server.js"] },
+    };
+    const { mcp } = await generate(source);
+    await writeFileContent(join(testDir, ".mcp.json"), mcp.getFileContent());
+    const imported = await ClaudecodePluginMcp.fromFile({ outputRoot: testDir });
+    expect(imported.toRulesyncMcp().getMcpServers()).toEqual(source);
   });
 
   it("round-trips a ./ command through generate and import", async () => {

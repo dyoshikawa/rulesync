@@ -495,9 +495,9 @@ export function warnCopilotcliOidcNotWritten({
     // The same text for every target, so a run prints it once per server.
     warnOnceWithFallback(
       logger,
-      `MCP server ${quoteForLog(name)}: '${oidc.native}' is written for the copilotcli target only ` +
+      `MCP server ${quoteForLog(name)}: ${quoteForLog(oidc.native)} is written for the copilotcli target only ` +
         `(and the global copilot target), because it makes GitHub Copilot CLI send an OIDC token to the server, ` +
-        `so the other targets drop it. Write it as '${oidc.canonical}' to say so and silence this warning.`,
+        `so the other targets drop it. Write it as ${quoteForLog(oidc.canonical)} to say so and silence this warning.`,
     );
   }
 }
@@ -509,10 +509,11 @@ export function warnCopilotcliOidcNotWritten({
  * Import namespaces Copilot CLI's `oidc` as `copilotcliOidc` (see
  * `nestOauthFromCopilotcli`), and the `copilotcli` generator also honours a
  * raw `oidc` left in the canonical source, for sources an earlier Rulesync
- * imported and entries copied out of a Copilot CLI config. Neither spelling
- * means anything to the other tools, so one found in their files was carried
- * by hand or by another program, with no sign that it was meant for Copilot
- * CLI; written to the canonical source as it was, it would make the next
+ * imported and entries copied out of a Copilot CLI config. Another tool's
+ * file is not Copilot CLI's config, and some are shared by several tools (the
+ * workspace `.mcp.json` is read by Claude Code and Copilot CLI alike), so
+ * Rulesync cannot tell that a key found there was meant for Copilot CLI;
+ * written to the canonical source as it was, it would make the next
  * `copilotcli` generate send an OIDC token to that server. Both spellings are
  * therefore dropped, with a warning unless they are `false`, and the author
  * writes `copilotcliOidc` into the canonical source where the token is meant.
@@ -553,7 +554,7 @@ export function dropOidcImportedFromOtherTools({
     logger?.warn(
       `Import from ${toolTarget}: dropping ${found.map((key) => quoteForLog(key)).join(", ")} from MCP server ` +
         `${quoteForLog(name)}. Rulesync reads it as GitHub Copilot CLI's OIDC token injection only from Copilot CLI's own config; ` +
-        `write '${oidc.canonical}': true in the rulesync MCP source if Copilot CLI should send this server an OIDC token.`,
+        `write ${quoteForLog(oidc.canonical)}: true in the rulesync MCP source if Copilot CLI should send this server an OIDC token.`,
     );
   }
   if (!changed) return rulesyncMcp;
