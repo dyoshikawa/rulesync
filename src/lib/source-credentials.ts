@@ -31,12 +31,7 @@ const HIDDEN_PART_PATTERN = /[@＠﹫?#]/;
  * - an npm package, `@scope/name[@version]` or `name@version` (an apm
  *   `plugin@marketplace` reads the same way);
  * - a local path, which starts with `/` (one, not two), `./`, `../` or `~`
- *   and holds no `:` and no control character;
- * - a Windows absolute path, `C:\…`, which holds no further `:` and no
- *   control character. A drive letter followed by `\` starts no authority
- *   for the URL parser (`c:` is a scheme without `//`), and `git` reads it
- *   as a local path on Windows and as an scp-like remote without a login
- *   name elsewhere, so nothing in it is sent as a credential.
+ *   and holds no `:` and no control character.
  *
  * Anything else is taken for a URL, however it is spelled: a rejected source
  * is printed by the error that rejects it, and a URL with a leading space, a
@@ -48,7 +43,6 @@ const SHORTHAND_PATTERNS: readonly RegExp[] = [
   ),
   /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+#[^\s:@＠﹫?#]+$/,
   /^(?:\/(?!\/)|\.\.?\/|~)[^:?#＠﹫\p{Cc}]*$/u,
-  /^[A-Za-z]:\\[^:?#＠﹫\p{Cc}]*$/u,
   /^[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+:[A-Za-z0-9_.+/~-]+$/,
   /^@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/[A-Za-z0-9~-][A-Za-z0-9._~-]*(?:@[A-Za-z0-9._~^<>=*+-]+)?$/,
   /^[A-Za-z0-9._~-]+@[A-Za-z0-9._~^<>=*+-]+$/,

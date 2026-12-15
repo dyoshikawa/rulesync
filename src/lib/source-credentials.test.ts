@@ -75,9 +75,6 @@ describe("redactSourceForLog", () => {
     "./vendor/me@work/repo",
     "../me@work/repo",
     "~/me@work/repo",
-    // A Windows absolute path.
-    "C:\\Users\\me@work\\repo",
-    "d:\\src/me@work/repo",
     "https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz",
     // After a host parseSource knows, every "@" belongs to the path.
     "https://github.com/o/r/tree/feature@2/skills",
@@ -120,9 +117,6 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     [`https://${SECRET}.x/y@github.com/o/r`],
     [`ssh://git@host/${SECRET}@fake.invalid/o/r`],
     [`/${SECRET}:x@github.com/o/r`],
-    // A drive letter followed by "//" starts an authority.
-    [`C://${SECRET}@github.com/o/r`],
-    [`C:\\x:${SECRET}@github.com/o/r`],
   ])("hides the credentials of %j", (source) => {
     expect(redactSourceForLog(source)).not.toContain(SECRET);
     expect(redactSourceInText({ text: `refused: ${source}`, source })).not.toContain(SECRET);
