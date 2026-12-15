@@ -389,6 +389,12 @@ describe("TraeRule", () => {
     ]);
   });
 
+  it("should decide what is a flow list with the parser that reads the block", async () => {
+    // js-yaml 5 reads `[!!str]` as a list and js-yaml 4, which reads the
+    // block, rejects it: left unquoted, it failed the whole import.
+    expect((await importFile("---\nglobs: [!!str]\n---\nBody\n")).globs).toEqual(["[!!str]"]);
+  });
+
   describe("global scope", () => {
     it("should place every global rule under ~/.trae/user_rules", () => {
       expect(TraeRule.getSettablePaths({ global: true })).toEqual({
