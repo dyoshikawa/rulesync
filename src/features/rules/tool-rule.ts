@@ -409,9 +409,9 @@ export abstract class ToolRule extends ToolFile {
 
   /**
    * Under `preserveUnmanagedRuleContent`, what the splice guesses about the
-   * fence (see `describeRuleManagedBlockGuess`), with line numbers of the file
-   * as it stands: the Codex review section the rules leave out of the splice
-   * is blanked out rather than taken out, so the lines after it keep theirs.
+   * fence (see `describeRuleManagedBlockGuess`). Decided on the very content
+   * the splice gets, as `describeWriteRefusal` is; only the line number named
+   * comes from the file as it stands.
    */
   override describeWriteWarning({
     existingContent,
@@ -426,9 +426,10 @@ export abstract class ToolRule extends ToolFile {
       return undefined;
     }
     return describeRuleManagedBlockGuess({
-      existingContent: this.ruleContentWithLineNumbers(existingContent),
+      existingContent: this.existingRuleContent(existingContent),
       generatedContent,
       preview,
+      numberedContent: this.ruleContentWithLineNumbers(existingContent),
     });
   }
 
