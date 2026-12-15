@@ -31,7 +31,12 @@ const HIDDEN_PART_PATTERN = /[@＠﹫?#]/;
  * - an npm package, `@scope/name[@version]` or `name@version` (an apm
  *   `plugin@marketplace` reads the same way);
  * - a local path, which starts with `/` (one, not two), `./`, `../` or `~`
- *   and holds no `:` and no control character.
+ *   and holds no `:` and no control character;
+ * - a Windows absolute path, `C:\…`, which holds no further `:` and no
+ *   control character. A drive letter followed by `\` starts no authority
+ *   for the URL parser (`c:` is a scheme without `//`), and `git` reads it
+ *   as a local path on Windows and as an scp-like remote without a login
+ *   name elsewhere, so nothing in it is sent as a credential.
  *
  * Anything else is taken for a URL, however it is spelled: a rejected source
  * is printed by the error that rejects it, and a URL with a leading space, a
@@ -43,6 +48,7 @@ const SHORTHAND_PATTERNS: readonly RegExp[] = [
   ),
   /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+#[^\s:@＠﹫?#]+$/,
   /^(?:\/(?!\/)|\.\.?\/|~)[^:?#＠﹫\p{Cc}]*$/u,
+  /^[A-Za-z]:\\[^:?#＠﹫\p{Cc}]*$/u,
   /^[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+:[A-Za-z0-9_.+/~-]+$/,
   /^@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/[A-Za-z0-9~-][A-Za-z0-9._~-]*(?:@[A-Za-z0-9._~^<>=*+-]+)?$/,
   /^[A-Za-z0-9._~-]+@[A-Za-z0-9._~^<>=*+-]+$/,
@@ -228,37 +234,105 @@ export function redactRequestUrlForLog(url: string): string {
 const MIN_STANDALONE_SECRET_LENGTH = 4;
 
 /**
+ * A part of user information that an unencoded `/`, `?` or `#` split off is
+ * searched for on its own only from this length on. A token is long, while
+ * the shorter parts are mostly the path words of a harmless URL whose `@` is
+ * taken for the end of user information (`skills` in
+ * `https://gitserver/team/skills@v1`), which rulesync's own messages also use.
+ */
+const MIN_SECRET_PART_LENGTH = 8;
+
+/**
  * The strings of `source` that must not show up anywhere: its user
- * information, the password in it, and the percent-decoded form of each
- * (a tool can print either spelling). Empty for a shorthand, for an SSH login
- * name, and for a URL without user information.
+ * information, the password in it, its query string, and the percent-decoded
+ * form of each (a tool can print either spelling). Empty for a shorthand, for
+ * an SSH login name, and for a URL without user information or query string.
  *
  * With a password, the user name alone is not one of them: it is an ordinary
  * word (`git`, `token`, `oauth2`) that forwarded text may use for something
  * else. User information of a single part is the secret itself (a token
  * written as the user name), so it is replaced wherever it occurs, at the
  * price of also hiding that word where it means something else.
+ *
+ * When an unencoded `/`, `?` or `#` in the user information ended the
+ * authority early, a tool that reads the URL its own way prints the pieces
+ * apart (`git`'s `Could not resolve host: to.ken` for
+ * `https://to.ken/TOKEN@host/o/r`), so the user information without the
+ * separators it ends with, and each long enough piece of its secret part, are
+ * searched for too.
+ *
+ * The query string is searched for whole: a tool that prints the URL in its
+ * own spelling (a lower-cased host, a dropped default port) keeps the query
+ * string, where a token can sit (`?access_token=…`), as it was.
  */
 function findSecrets(source: string): string[] {
   const userInfo = findUserInfoText(source);
-  if (userInfo === undefined) {
-    return [];
+  const candidates: Array<{ text: string; minLength: number }> = [];
+  if (userInfo !== undefined) {
+    candidates.push({ text: userInfo, minLength: MIN_STANDALONE_SECRET_LENGTH });
+    const colon = userInfo.indexOf(":");
+    const secretPart = colon === -1 ? userInfo : userInfo.slice(colon + 1);
+    if (colon !== -1) {
+      candidates.push({ text: secretPart, minLength: MIN_STANDALONE_SECRET_LENGTH });
+    }
+    if (/[/?#]/.test(userInfo)) {
+      candidates.push({
+        text: trimTrailingSeparators(userInfo),
+        minLength: MIN_STANDALONE_SECRET_LENGTH,
+      });
+      for (const part of secretPart.split(/[/?#]/)) {
+        candidates.push({ text: part, minLength: MIN_SECRET_PART_LENGTH });
+      }
+    }
   }
-  const candidates = [userInfo];
-  const colon = userInfo.indexOf(":");
-  if (colon !== -1) {
-    candidates.push(userInfo.slice(colon + 1));
+  for (const query of findQueryTexts(source)) {
+    candidates.push({ text: query, minLength: MIN_STANDALONE_SECRET_LENGTH });
   }
   const secrets = new Set<string>();
-  for (const candidate of candidates) {
-    for (const spelling of [candidate, safeDecode(candidate)]) {
-      const standalone = !spelling.includes(":");
-      if (spelling !== "" && (!standalone || spelling.length >= MIN_STANDALONE_SECRET_LENGTH)) {
+  for (const { text, minLength } of candidates) {
+    for (const spelling of [text, safeDecode(text)]) {
+      // A spelling with a `:` or a `=` (`user:token`, `key=value`) is no ordinary word.
+      const standalone = !/[:=]/.test(spelling);
+      if (spelling !== "" && (!standalone || spelling.length >= minLength)) {
         secrets.add(spelling);
       }
     }
   }
   return [...secrets].toSorted((a, b) => b.length - a.length);
+}
+
+/**
+ * `text` without the `/`, `?` and `#` it ends with: a loop rather than a
+ * regular expression, which takes quadratic time on a long run of them.
+ */
+function trimTrailingSeparators(text: string): string {
+  let end = text.length;
+  while (end > 0 && "/?#".includes(text.charAt(end - 1))) {
+    end--;
+  }
+  return text.slice(0, end);
+}
+
+/**
+ * The query string of `source` (without its `?` and its fragment) as it is
+ * written, and as the URL parser spells it when that differs; empty for a
+ * shorthand and for a source without a query string.
+ */
+function findQueryTexts(source: string): string[] {
+  if (isShorthand(source)) {
+    return [];
+  }
+  const text = source.trim();
+  const question = text.indexOf("?");
+  if (question === -1) {
+    return [];
+  }
+  const queries = new Set([text.slice(question + 1).split("#")[0] ?? ""]);
+  if (URL.canParse(text)) {
+    queries.add(new URL(text).search.slice(1));
+  }
+  queries.delete("");
+  return [...queries];
 }
 
 /**
@@ -369,6 +443,10 @@ function redactErrorChain(params: {
   if (typeof error === "string") {
     return redact(error);
   }
+  if (Object.prototype.toString.call(error) === "[object String]") {
+    // A `String` object would be copied as one property per character.
+    return redact(String(error));
+  }
   if (typeof error !== "object" || error === null) {
     return error;
   }
@@ -386,11 +464,12 @@ function redactErrorChain(params: {
     return error.filter((value) => !isOpaqueContainer(value)).map(next);
   }
   if (!(error instanceof Error)) {
-    // Something else that was thrown: a copy with its texts redacted.
+    // Something else that was thrown: a copy with its texts, property names
+    // included, redacted.
     return Object.fromEntries(
       Object.entries(error)
         .filter(([, value]) => !isOpaqueContainer(value))
-        .map(([key, value]) => [key, next(value)]),
+        .map(([key, value]) => [redact(key), next(value)]),
     );
   }
   const copy = new Error(redact(error.message), {

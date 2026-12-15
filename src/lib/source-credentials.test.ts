@@ -75,6 +75,9 @@ describe("redactSourceForLog", () => {
     "./vendor/me@work/repo",
     "../me@work/repo",
     "~/me@work/repo",
+    // A Windows absolute path.
+    "C:\\Users\\me@work\\repo",
+    "d:\\src/me@work/repo",
     "https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz",
     // After a host parseSource knows, every "@" belongs to the path.
     "https://github.com/o/r/tree/feature@2/skills",
@@ -117,6 +120,9 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     [`https://${SECRET}.x/y@github.com/o/r`],
     [`ssh://git@host/${SECRET}@fake.invalid/o/r`],
     [`/${SECRET}:x@github.com/o/r`],
+    // A drive letter followed by "//" starts an authority.
+    [`C://${SECRET}@github.com/o/r`],
+    [`C:\\x:${SECRET}@github.com/o/r`],
   ])("hides the credentials of %j", (source) => {
     expect(redactSourceForLog(source)).not.toContain(SECRET);
     expect(redactSourceInText({ text: `refused: ${source}`, source })).not.toContain(SECRET);
@@ -185,6 +191,31 @@ describe("redactSourceForLog with a source no transport accepts", () => {
         source,
       }),
     ).toBe("fatal: unable to access 'https://***@fake.invalid/o/r.git/'");
+  });
+
+  it.each([
+    // The token on its own, which the path segment it ended up in holds.
+    [`https://to.ken/${SECRET}@host.example/o/r`, `remote: invalid token ${SECRET}`],
+    [`https://user:to.ken/${SECRET}@host.example/o/r`, `remote: invalid token ${SECRET}`],
+    // The dotted token without the "/" it ends with, read as the host.
+    [
+      `https://${SECRET}.invalid/@fake.invalid/o/r.git`,
+      `fatal: unable to access 'https://${SECRET}.invalid/': Could not resolve host: ${SECRET}.invalid`,
+    ],
+    [
+      `https://${SECRET}.invalid//@fake.invalid/o/r.git`,
+      `Could not resolve host: ${SECRET}.invalid`,
+    ],
+  ])("replaces the pieces of such a token in forwarded text: %s", (source, text) => {
+    expect(redactSourceInText({ text, source })).not.toContain(SECRET);
+  });
+
+  it("leaves short path words alone when an @ in the path reads as the end of user information", () => {
+    const source = "https://gitserver/team/skills@v1";
+
+    expect(redactSourceInText({ text: "No skills found for team", source })).toBe(
+      "No skills found for team",
+    );
   });
 
   it("decides whether a path ends in a host in time proportional to its length", () => {
@@ -310,6 +341,25 @@ describe("redactSourceInText", () => {
     expect(redactSourceInText({ text, source: "git@example.com:team/repo" })).toBe(text);
   });
 
+  it("replaces a query string token however the URL around it is spelled", () => {
+    const source = `HTTPS://Host.Example:443/o/r.git?access_token=${SECRET}`;
+    const text = `fatal: unable to access 'https://host.example/o/r.git?access_token=${SECRET}/'`;
+
+    expect(redactSourceInText({ text, source })).toBe(
+      "fatal: unable to access 'https://host.example/o/r.git?***/'",
+    );
+  });
+
+  it("replaces a query string token in its percent-decoded and parsed spellings", () => {
+    const source = `https://host.example/o/r.git?token=${SECRET}%2Fx&a=b c`;
+    const text = [
+      `decoded https://host.example/o/r.git?token=${SECRET}/x&a=b c`,
+      `parsed https://host.example/o/r.git?token=${SECRET}%2Fx&a=b%20c`,
+    ].join("\n");
+
+    expect(redactSourceInText({ text, source })).not.toContain(SECRET);
+  });
+
   it("leaves the text alone when the source has nothing to hide", () => {
     const text = "Ref not found in org/repo";
 
@@ -391,6 +441,28 @@ describe("redactSourceInError", () => {
         },
         code: 128,
       },
+    });
+  });
+
+  it("redacts the property names of a cause that is not an Error", () => {
+    const failure = new Error("outer", {
+      cause: { [`attempt for ${source}`]: "failed", nested: { [source]: 1 } },
+    });
+
+    const redacted = redactSourceInError({ error: failure, source });
+
+    expect(JSON.stringify((redacted as Error).cause)).not.toContain(SECRET);
+    expect((redacted as Error).cause).toEqual({
+      "attempt for https://***@example.com/team/repo.git": "failed",
+      nested: { "https://***@example.com/team/repo.git": 1 },
+    });
+  });
+
+  it("redacts a String object as a string rather than one property per character", () => {
+    const failure = new Error("outer", { cause: new String(`git said ${source}`) });
+
+    expect(redactSourceInError({ error: failure, source })).toMatchObject({
+      cause: "git said https://***@example.com/team/repo.git",
     });
   });
 

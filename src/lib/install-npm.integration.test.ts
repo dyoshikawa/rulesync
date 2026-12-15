@@ -186,6 +186,55 @@ describe("installCommand with npm-transport sources (happy path)", () => {
     expect(await readFileContent(join(curatedDir, "my-skill", "SKILL.md"))).toBe("# Root Skill\n");
   });
 
+  it("records the registry in the npm lockfile without its query string and fragment", async () => {
+    const queryToken = "query-token-placeholder";
+    await writeFileContent(
+      join(testDir, "rulesync.jsonc"),
+      `{
+  "targets": ["claudecode"],
+  "features": ["skills"],
+  "sources": [
+    {
+      "source": "@acme/my-skill",
+      "transport": "npm",
+      "registry": "${REGISTRY_URL}/?access_token=${queryToken}#${queryToken}"
+    }
+  ]
+}
+`,
+    );
+
+    const tarball = buildTarball([
+      { name: "package/package.json", content: '{"name":"@acme/my-skill"}' },
+      { name: "package/SKILL.md", content: "# Root Skill\n" },
+    ]);
+    const tarballUrl = `${REGISTRY_URL}/@acme/my-skill/-/my-skill-2.0.0.tgz`;
+    const packument = {
+      "dist-tags": { latest: "2.0.0" },
+      versions: { "2.0.0": { dist: { tarball: tarballUrl, integrity: sriOf(tarball) } } },
+    };
+
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === `${REGISTRY_URL}/@acme%2Fmy-skill`) return jsonResponse(packument);
+      if (url === tarballUrl) return tarballResponse(tarball);
+      return new Response("not found", { status: 404 });
+    });
+
+    await installCommand(logger, {});
+
+    // The request URL is resolved against the registry URL, which drops its
+    // query string and fragment: the token was never sent.
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
+      `${REGISTRY_URL}/@acme%2Fmy-skill`,
+      tarballUrl,
+    ]);
+    const lockContent = await readFileContent(
+      join(testDir, RULESYNC_NPM_SOURCES_LOCK_RELATIVE_FILE_PATH),
+    );
+    expect(JSON.parse(lockContent).sources["@acme/my-skill"].registry).toBe(`${REGISTRY_URL}/`);
+    expect(lockContent).not.toContain(queryToken);
+  });
+
   it("skips re-fetching when the lockfile and curated skills are up to date", async () => {
     await writeFileContent(
       join(testDir, "rulesync.jsonc"),

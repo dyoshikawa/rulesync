@@ -253,6 +253,22 @@ function getNpmSkillLockState(params: {
   };
 }
 
+/**
+ * The `registry` of an npm source in the form the lockfile records it:
+ * without user information, query string and fragment. Unlike the git
+ * lockfiles, which keep the query string of a source URL because it is part of
+ * what the source names, the npm lockfile only records the registry for
+ * reference: nothing reads it back, and the query string and fragment of a
+ * registry URL are never sent, because each request URL is resolved against
+ * the registry URL as a relative path, which drops them. A token there would
+ * be written to a committed file for nothing.
+ */
+function registryForLockfile(registry: string): string {
+  const stripped = stripSourceCredentials(registry);
+  const cut = stripped.search(/[?#]/);
+  return cut === -1 ? stripped : stripped.slice(0, cut);
+}
+
 /** Build the npm lockfile entry for a fetched source. */
 function buildNpmLockEntry(params: {
   sourceEntry: SourceEntry;
@@ -298,7 +314,7 @@ function buildNpmLockEntry(params: {
     dist.integrity ?? (dist.shasum !== undefined ? shasumToSri(dist.shasum) : undefined);
   return {
     ...(sourceEntry.registry !== undefined && {
-      registry: stripSourceCredentials(sourceEntry.registry),
+      registry: registryForLockfile(sourceEntry.registry),
     }),
     ...(requestedVersion !== undefined && { requestedVersion }),
     resolvedVersion,

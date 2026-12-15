@@ -89,7 +89,9 @@ For the URL of a declarative source, Rulesync's own output is narrower: its
 messages hide the user information, query string and fragment of the URL, and
 the lockfiles it writes from this version on leave out the user information. A
 query string is kept in the lockfile as written, so a token belongs in neither
-part of the URL. A lockfile written by an earlier version keeps the credentials
+part of the URL. The npm transport's lockfile is the exception: it records the
+`registry` URL without its query string and fragment, which are never sent to
+the registry. A lockfile written by an earlier version keeps the credentials
 it holds until the next install that is not frozen rewrites it, and the git
 transport passes the URL to `git` as a command-line argument. Supplying
 a token on a command line may also expose it through your shell history or the
