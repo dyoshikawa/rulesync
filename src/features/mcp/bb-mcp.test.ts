@@ -113,7 +113,7 @@ describe("BbMcp", () => {
       streamable: { type: "streamable-http", url: "https://example.com/mcp" },
       bareUrl: { url: "https://example.com/mcp" },
       ws: { type: "ws", url: "wss://example.com/mcp" },
-      arrayCommand: { command: ["npx", "server"] },
+      emptyArrayCommand: { command: [] },
       numericEnv: { command: "node", env: { PORT: 3000 } },
       numericHeader: { type: "http", url: "https://example.com/mcp", headers: { X: 1 } },
     };
@@ -135,6 +135,22 @@ describe("BbMcp", () => {
       ...Object.keys(servers),
       ...Object.keys(skipped),
     ]);
+  });
+
+  it("should split an array command into command and args without a warning", async () => {
+    const { logger, warn } = makeLogger();
+    const mcp = await BbMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: makeRulesyncMcp({
+        arrayCommand: { command: ["npx", "-y", "server"], args: ["--port", "1"] },
+      }),
+      logger,
+    });
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+      arrayCommand: { command: "npx", args: ["-y", "server", "--port", "1"] },
+    });
   });
 
   it("should warn that bb ignores disabled: true", async () => {

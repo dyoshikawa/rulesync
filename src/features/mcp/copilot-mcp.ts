@@ -19,7 +19,7 @@ import {
   CopilotcliMcp,
 } from "./copilotcli-mcp.js";
 import { convertEnvVarRefsFromToolFormat } from "./mcp-env-var-format.js";
-import { parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
+import { parseMcpJsonObjectOrThrow, splitArrayCommandsInMcpServers } from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -368,11 +368,18 @@ export class CopilotMcp extends ToolMcp {
 
     // Canonical `${VAR}` / `${VAR:-default}` are the portable file's own
     // syntax, and getMcpServers() strips rulesync-only fields, so the servers
-    // pass through exactly as the other `.mcp.json` writers emit them.
+    // pass through exactly as the other `.mcp.json` writers emit them. Like
+    // them, the canonical array `command` is split into the string `command`
+    // and `args` the portable format documents.
     const fileContent = JSON.stringify(
       {
         ...parseCopilotMcpConfig({ fileContent: existingContent, relativePath }),
-        mcpServers: rulesyncMcp.getMcpServers(),
+        mcpServers: splitArrayCommandsInMcpServers({
+          mcpServers: rulesyncMcp.getMcpServers(),
+          toolName: "Copilot",
+          relativePath,
+          logger,
+        }),
       },
       null,
       2,

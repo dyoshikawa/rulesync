@@ -38,7 +38,7 @@ const PLUGIN_ROOT_PREFIX =
  * `PATH` lookup. An absolute path, a home path, one that leaves the plugin
  * (`../`), and one that already starts with a variable are left as written.
  */
-function isPluginRelativeCommand(command: string): boolean {
+export function isPluginRelativeCommand(command: string): boolean {
   return (
     /[\\/]/.test(command) &&
     !command.startsWith("$") &&
@@ -50,8 +50,8 @@ function isPluginRelativeCommand(command: string): boolean {
   );
 }
 
-function anchorToPluginRoot(path: string): string {
-  return `${PLUGIN_ROOT_PLACEHOLDER}/${path.replace(/^\.[\\/]/, "")}`;
+function anchorToPluginRoot({ path, placeholder }: { path: string; placeholder: string }): string {
+  return `${placeholder}/${path.replace(/^\.[\\/]/, "")}`;
 }
 
 /** The runner name of a command word: its basename without a `.exe` suffix. */
@@ -129,8 +129,8 @@ function isDotRelative(value: string): boolean {
 }
 
 /** Turn a plugin-root path back into its `./` form, or return it unchanged. */
-function relativizeFromPluginRoot(value: string): string {
-  return PLUGIN_ROOT_PREFIX.test(value) ? value.replace(PLUGIN_ROOT_PREFIX, "./") : value;
+function relativizeFromPluginRoot({ value, prefix }: { value: string; prefix: RegExp }): string {
+  return prefix.test(value) ? value.replace(prefix, "./") : value;
 }
 
 /** The command and arguments of a stdio server, with inline array arguments split out. */
@@ -189,29 +189,63 @@ function rewriteServer({
   return next;
 }
 
-/** Anchor a server's plugin-relative command and the files its runner executes. */
-function anchorServer(server: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Anchor a server's plugin-relative command and the files its runner executes
+ * to `placeholder`, the plugin-root placeholder the tool substitutes (Claude
+ * Code's by default). `shouldAnchorCommand` narrows which commands are
+ * rewritten, for a tool that reads `command` differently, and
+ * `shouldAnchorPath` which `./` file arguments are.
+ */
+export function anchorPluginServer({
+  server,
+  placeholder = PLUGIN_ROOT_PLACEHOLDER,
+  shouldAnchorCommand = isPluginRelativeCommand,
+  shouldAnchorPath = () => true,
+}: {
+  server: Record<string, unknown>;
+  placeholder?: string;
+  shouldAnchorCommand?: (command: string) => boolean;
+  shouldAnchorPath?: (path: string) => boolean;
+}): Record<string, unknown> {
   return rewriteServer({
     server,
     rewriteCommand: (command) =>
-      isPluginRelativeCommand(command) ? anchorToPluginRoot(command) : command,
-    isPath: isDotRelative,
-    rewritePath: anchorToPluginRoot,
+      shouldAnchorCommand(command) ? anchorToPluginRoot({ path: command, placeholder }) : command,
+    isPath: (value) => isDotRelative(value) && shouldAnchorPath(value),
+    rewritePath: (path) => anchorToPluginRoot({ path, placeholder }),
   });
 }
 
-/** Turn the plugin-root forms generate writes back into `./`. */
-function relativizeServer(server: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Turn the plugin-root forms generate writes back into `./`. `prefix` matches
+ * the spellings of the plugin root, up to and including the separator after
+ * it (Claude Code's by default). `shouldRelativize` can keep a value as
+ * written: it is asked with the `./` form the value would become and whether
+ * the value is the server's `command`.
+ */
+export function relativizePluginServer({
+  server,
+  prefix = PLUGIN_ROOT_PREFIX,
+  shouldRelativize = () => true,
+}: {
+  server: Record<string, unknown>;
+  prefix?: RegExp;
+  shouldRelativize?: (params: { relativized: string; isCommand: boolean }) => boolean;
+}): Record<string, unknown> {
+  const relativize = (value: string): string => relativizeFromPluginRoot({ value, prefix });
+  const isRelativized = ({ value, isCommand }: { value: string; isCommand: boolean }): boolean =>
+    prefix.test(value) && shouldRelativize({ relativized: relativize(value), isCommand });
   return rewriteServer({
     server,
-    rewriteCommand: relativizeFromPluginRoot,
-    isPath: (value) => PLUGIN_ROOT_PREFIX.test(value),
-    rewritePath: relativizeFromPluginRoot,
+    rewriteCommand: (value) =>
+      isRelativized({ value, isCommand: true }) ? relativize(value) : value,
+    isPath: (value) => isRelativized({ value, isCommand: false }),
+    rewritePath: relativize,
   });
 }
 
 /** Apply a per-server transform to every server entry that is an object. */
-function mapServers({
+export function mapPluginServers({
   mcpServers,
   transform,
 }: {
@@ -254,12 +288,17 @@ function mapServers({
  * @see https://code.claude.com/docs/en/plugins-reference
  */
 export class ClaudecodePluginMcp extends ClaudecodeMcp {
+  protected static override readonly splitsArrayCommand = false;
+
   static override async fromRulesyncMcp(
     params: ToolMcpFromRulesyncMcpParams,
   ): Promise<ClaudecodePluginMcp> {
     const base = await super.fromRulesyncMcp(params);
     const json = base.getJson();
-    const mcpServers = mapServers({ mcpServers: json.mcpServers, transform: anchorServer });
+    const mcpServers = mapPluginServers({
+      mcpServers: json.mcpServers,
+      transform: (server) => anchorPluginServer({ server }),
+    });
     return new ClaudecodePluginMcp({
       outputRoot: params.outputRoot ?? process.cwd(),
       relativeDirPath: base.getRelativeDirPath(),
@@ -283,9 +322,9 @@ export class ClaudecodePluginMcp extends ClaudecodeMcp {
   }
 
   override toRulesyncMcp(): RulesyncMcp {
-    const mcpServers = mapServers({
+    const mcpServers = mapPluginServers({
       mcpServers: this.getJson().mcpServers ?? {},
-      transform: relativizeServer,
+      transform: (server) => relativizePluginServer({ server }),
     });
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),

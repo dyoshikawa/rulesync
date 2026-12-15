@@ -10,6 +10,7 @@ export function mockProcessorBase(): {
   emitsToolFilesForEmptySource: ReturnType<typeof vi.fn>;
   hasRulesyncSourceLoadFailure: ReturnType<typeof vi.fn>;
   getRemovedPaths: ReturnType<typeof vi.fn>;
+  hasFailedRemoval: ReturnType<typeof vi.fn>;
   getSweepWrites: ReturnType<typeof vi.fn>;
   warnForGenerate: ReturnType<typeof vi.fn>;
 } {
@@ -17,6 +18,8 @@ export function mockProcessorBase(): {
     emitsToolFilesForEmptySource: vi.fn().mockReturnValue(false),
     hasRulesyncSourceLoadFailure: vi.fn().mockReturnValue(false),
     getRemovedPaths: vi.fn().mockReturnValue([]),
+    // DirFeatureProcessor's "a directory could not be deleted"; harmless on others.
+    hasFailedRemoval: vi.fn().mockReturnValue(false),
     getSweepWrites: vi.fn().mockReturnValue({ paths: [], keyOperations: [] }),
     // RulesProcessor's generate-only warnings; harmless on other processors.
     warnForGenerate: vi.fn().mockResolvedValue(undefined),

@@ -114,12 +114,15 @@ Example:
   // Rulesync replace the file. A start marker that only appears inside a code
   // block (one left open above it, for example) is not a fence either: the
   // file is replaced, with a warning naming the line. A code block the
-  // generated body leaves open is closed inside the fence. An end marker an
-  // earlier version left inside such a block is still found when the file is
-  // rewritten, with a warning naming the line taken, so the hand-written rest
-  // survives; check the warning if you quote the end marker in a code block
-  // below a deleted one. `rulesync import` warns about such a line too, since
-  // it reads only the text up to it. With the option on, `rulesync import` (and the source side of
+  // generated body leaves open is closed inside the fence. An end marker
+  // inside a code block is not taken as the fence's end when the file is
+  // written: it may be one an earlier version left under a code block of the
+  // generated body, or one you quoted below a deleted end marker, and then
+  // the text above it is yours. Such a file is left as it is too, with a
+  // warning naming both lines, and `generate --check` fails on it: close the
+  // code block above the end marker, or put the end marker back where the
+  // generated block ends. `rulesync import` still reads the text up to such a
+  // line, with a warning. With the option on, `rulesync import` (and the source side of
   // `rulesync convert`) reads only the fenced part of a file that has both
   // markers, so hand-written content is not copied into `.rulesync/rules/`;
   // with it off, the whole file is imported.

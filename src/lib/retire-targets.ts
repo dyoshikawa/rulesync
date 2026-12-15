@@ -323,7 +323,9 @@ async function sweepDirs({
     }),
     generatedDirs: [],
   });
-  return removedDirs + removedFlatFiles > 0;
+  // A directory that could not be deleted is in neither count, and is still a
+  // change this run owes.
+  return removedDirs + removedFlatFiles > 0 || processor.hasFailedRemoval();
 }
 
 /**

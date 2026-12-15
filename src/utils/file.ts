@@ -1512,6 +1512,56 @@ function createCycleSafeReaddirSync(): typeof readdirSync {
   return guarded as typeof readdirSync;
 }
 
+/**
+ * The `fs` override for one glob walk, or nothing when the walk reads the
+ * directories as they are. A new one per walk: the cycle check keeps the
+ * directories of the walk it belongs to.
+ */
+function walkFileSystem({
+  followSymbolicLinks,
+  skipDirectory,
+}: {
+  followSymbolicLinks: boolean;
+  skipDirectory: ((dirPath: string) => boolean) | undefined;
+}): { fs?: { readdirSync: typeof readdirSync; statSync: typeof statSync } } {
+  if (!followSymbolicLinks && skipDirectory === undefined) {
+    return {};
+  }
+  const cycleSafe = followSymbolicLinks ? createCycleSafeReaddirSync() : readdirSync;
+  return {
+    // `statSync` keeps globby's check that `cwd` is a directory, which it skips
+    // for a custom `fs` without one.
+    fs: {
+      readdirSync:
+        skipDirectory === undefined
+          ? cycleSafe
+          : createPruningReaddirSync({ skipDirectory, readdirSync: cycleSafe }),
+      statSync,
+    },
+  };
+}
+
+/**
+ * A `readdirSync` for one glob walk that reads as empty every directory
+ * `skipDirectory` turns down, so the walk neither reports anything below it nor
+ * descends into it. `readdirSync` is the reader the walk would otherwise use.
+ */
+function createPruningReaddirSync({
+  skipDirectory,
+  readdirSync: read,
+}: {
+  skipDirectory: (dirPath: string) => boolean;
+  readdirSync: typeof readdirSync;
+}): typeof readdirSync {
+  const guarded = (dirPath: string, options?: unknown): unknown => {
+    if (skipDirectory(resolve(dirPath))) {
+      return [];
+    }
+    return read(dirPath, options as Parameters<typeof readdirSync>[1]);
+  };
+  return guarded as typeof readdirSync;
+}
+
 export async function findFilesByGlobs(
   globs: string | string[],
   options: {
@@ -1563,6 +1613,20 @@ export async function findFilesByGlobs(
      * directory still reports a permission problem.
      */
     suppressErrors?: boolean;
+    /**
+     * Called with the absolute path of every directory the walk is about to
+     * read, the starting directory included; answering `true` reads it as
+     * empty, so nothing below it is reported and nothing below it is read.
+     * This is what `ignore` cannot say: a rule about what a directory holds
+     * ("it has its own `.git`") rather than about what it is called.
+     *
+     * Only a directory the walk reads is asked. A pattern with a literal
+     * prefix (`packages/**\/AGENTS.md`) starts reading at that prefix, so the
+     * directories above it are never offered, and a pattern with no glob in it
+     * is looked up directly without reading any directory. A caller whose rule
+     * must hold for every result has to check the results as well.
+     */
+    skipDirectory?: (dirPath: string) => boolean;
   } = {},
 ): Promise<string[]> {
   const {
@@ -1572,6 +1636,7 @@ export async function findFilesByGlobs(
     ignore,
     dot = false,
     suppressErrors = false,
+    skipDirectory,
   } = options;
   const globbyOptions =
     type === "file"
@@ -1609,11 +1674,7 @@ export async function findFilesByGlobs(
         absolute: true,
         cwd,
         followSymbolicLinks,
-        ...(followSymbolicLinks
-          ? // `statSync` keeps globby's check that `cwd` is a directory, which it skips
-            // for a custom `fs` without one.
-            { fs: { readdirSync: createCycleSafeReaddirSync(), statSync } }
-          : {}),
+        ...walkFileSystem({ followSymbolicLinks, skipDirectory }),
         dot,
         suppressErrors,
         ...(ignore ? { ignore: ignore.map((pattern) => pattern.replaceAll("\\", "/")) } : {}),
@@ -1974,19 +2035,44 @@ async function deduplicateRelativePathsByFileIdentity({
     .toSorted();
 }
 
+/**
+ * Best-effort removal of a directory and everything below it: a failure is
+ * swallowed, and so is the refusal of a path this never deletes. Use
+ * {@link tryRemoveDirectory} where the caller goes on to say that the
+ * directory is gone.
+ */
 export async function removeDirectory(dirPath: string): Promise<void> {
+  await tryRemoveDirectory(dirPath);
+}
+
+/**
+ * {@link removeDirectory}, handing back the reason the directory may still be
+ * there instead of swallowing it; `undefined` only when nothing is left at
+ * `dirPath`. `rm` with `recursive` and `force` cannot empty a directory it may
+ * not read or write (`EACCES` on a mode-000 directory, say), and a caller that
+ * reports what it deleted has to know.
+ *
+ * Nothing is asked of the path first: `rm` itself treats a path that is
+ * already gone as done (`force` ignores `ENOENT`), removes a link rather than
+ * what it points at, and reports a path it cannot reach. An existence check
+ * that follows links would read a dangling link, or an entry below a directory
+ * it may not search, as absent and call that success.
+ *
+ * A path this never deletes is refused with an error as well, since it is
+ * still there.
+ */
+export async function tryRemoveDirectory(dirPath: string): Promise<Error | undefined> {
   // Safety check: prevent deletion of dangerous paths
   const dangerousPaths = [".", "/", "~", "src", "node_modules"];
   if (dangerousPaths.includes(dirPath) || dirPath === "") {
-    return;
+    return new Error(`Refusing to remove the directory ${JSON.stringify(dirPath)}`);
   }
 
   try {
-    if (await fileExists(dirPath)) {
-      await rm(dirPath, { recursive: true, force: true });
-    }
-  } catch {
-    // Best-effort removal; silently ignore errors
+    await rm(dirPath, { recursive: true, force: true });
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
   }
 }
 
