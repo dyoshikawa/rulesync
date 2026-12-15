@@ -232,7 +232,7 @@ const MIN_STANDALONE_SECRET_LENGTH = 4;
  * searched for on its own only from this length on. A token is long, while
  * the shorter pieces are mostly the path words of a harmless URL whose `@` is
  * taken for the end of user information (`skills` in
- * `https://gitserver/team/skills@v1`), which rulesync's own messages also use.
+ * `https://git-server/team/skills@v1`), which rulesync's own messages also use.
  */
 const MIN_SECRET_PART_LENGTH = 8;
 
@@ -261,16 +261,16 @@ const MAX_SECRET_PARTS = 32;
  * apart, so two more kinds of string are searched for:
  *
  * - the user information without the separators it ends with, which `git`
- *   takes for the host (`Could not resolve host: SEKRET.invalid` for
- *   `https://SEKRET.invalid/@host.example/o/r`);
+ *   takes for the host (`Could not resolve host: SECRET.invalid` for
+ *   `https://SECRET.invalid/@host.example/o/r`);
  * - each piece of its secret part (the password, or the whole user
  *   information) of at least `MIN_SECRET_PART_LENGTH` characters, up to
  *   `MAX_SECRET_PARTS` of them: the `0123456789abcdef` of
  *   `https://to.ken/0123456789abcdef@host.example/o/r`. A shorter piece stays
  *   visible on its own (`to.ken` there). A longer one is hidden even where it
- *   is harmless, which is accepted: for `https://gitserver/team/skills@v1`,
+ *   is harmless, which is accepted: for `https://git-server/team/skills@v1`,
  *   whose `@` reads as the end of user information, forwarded text shows
- *   `gitserver` as `***` (and `team` and `skills` as they are).
+ *   `git-server` as `***` (and `team` and `skills` as they are).
  *
  * The query string is searched for whole, but only when one of its values is
  * long enough to be a secret (see `hasSecretQueryValue`): a tool that prints

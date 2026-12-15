@@ -206,7 +206,7 @@ describe("redactSourceForLog with a source no transport accepts", () => {
   });
 
   it("leaves short path words alone when an @ in the path reads as the end of user information", () => {
-    const source = "https://gitserver/team/skills@v1";
+    const source = "https://git-server/team/skills@v1";
 
     expect(redactSourceInText({ text: "No skills found for team", source })).toBe(
       "No skills found for team",
@@ -217,8 +217,8 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     // Accepted: the dotless host of a harmless URL is as long as a token piece.
     expect(
       redactSourceInText({
-        text: "Could not resolve host: gitserver",
-        source: "https://gitserver/team/skills@v1",
+        text: "Could not resolve host: git-server",
+        source: "https://git-server/team/skills@v1",
       }),
     ).toBe("Could not resolve host: ***");
     // A piece under 8 characters is not searched for on its own.
