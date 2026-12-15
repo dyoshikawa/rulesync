@@ -125,6 +125,32 @@ function splitJunieUrl({ url, suffix }: { url: string; suffix: string }): {
 }
 
 /**
+ * A pattern for an endpoint path at the end of a URL, written plainly or with
+ * its `/` and `:` percent-encoded as `%2F` and `%3A` (as a forwarding proxy's
+ * target in a query string is often written), escapes in either case.
+ */
+function endpointSuffixPattern(suffix: string): RegExp {
+  const source = [...suffix]
+    .map((character) => {
+      if (character === "/") return "(?:/|%2[Ff])";
+      if (character === ":") return "(?::|%3[Aa])";
+      return character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    })
+    .join("");
+  return new RegExp(`${source}$`, "u");
+}
+
+/**
+ * Whether a models.dev `api` as a whole, not only its path, already ends with
+ * the endpoint path of its API type (plain or percent-encoded): the complete
+ * endpoint URL Junie documents `baseUrl` to be, such as a forwarding proxy's
+ * `https://proxy/?url=https://api.openai.com/v1/chat/completions`.
+ */
+function isCompleteJunieEndpoint({ api, suffix }: { api: string; suffix: string }): boolean {
+  return endpointSuffixPattern(suffix).test(trimTrailingSlashes(api));
+}
+
+/**
  * The `baseUrl` of a models.dev `api`: the endpoint path of the API type is
  * added to the path, before a query string or fragment. An `api` that already
  * ends with that path, in its path or after its query string, is taken for
@@ -146,8 +172,29 @@ function toJunieBaseUrl({
   const { path, rest } = splitJunieUrl({ url: api, suffix });
   const trimmed = trimTrailingSlashes(path);
   if (trimmed.endsWith(suffix)) return `${trimmed}${rest}`;
-  if (trimTrailingSlashes(api).endsWith(suffix)) return trimTrailingSlashes(api);
+  if (isCompleteJunieEndpoint({ api, suffix })) return trimTrailingSlashes(api);
   return `${trimmed}${suffix}${rest}`;
+}
+
+/**
+ * The `baseUrl` Rulesync 49.0.0 wrote for a models.dev `api`: the endpoint
+ * path added to the path, before the query string, unless the path already
+ * ended with it. It differs from {@link toJunieBaseUrl} only for an `api` that
+ * is a complete endpoint URL after its query string.
+ */
+function toV49JunieBaseUrl({
+  apiType,
+  api,
+  modelId,
+}: {
+  apiType: string;
+  api: string;
+  modelId: string;
+}): string {
+  const suffix = endpointSuffix({ apiType, modelId });
+  const { path, rest } = splitJunieUrl({ url: api, suffix });
+  const trimmed = trimTrailingSlashes(path);
+  return `${trimmed.endsWith(suffix) ? trimmed : `${trimmed}${suffix}`}${rest}`;
 }
 
 /**
@@ -556,12 +603,64 @@ function isSameJunieEndpoint({
   if (isAmbiguousJunieEndpoint(existing.baseUrl) || isAmbiguousJunieEndpoint(generated.baseUrl)) {
     return false;
   }
+  if (hasJunieProxyTarget(existing.baseUrl) || hasJunieProxyTarget(generated.baseUrl)) {
+    return junieEndpointWithQuery(existing.baseUrl) === junieEndpointWithQuery(generated.baseUrl);
+  }
   const existingApi = junieProfileApi({ ...existing, baseUrl: existing.baseUrl });
   const generatedApi = junieProfileApi({ ...generated, baseUrl: generated.baseUrl });
   if (existingApi !== undefined && generatedApi !== undefined) {
     return normalizeJunieEndpoint(existingApi) === normalizeJunieEndpoint(generatedApi);
   }
   return normalizeJunieEndpoint(existing.baseUrl) === normalizeJunieEndpoint(generated.baseUrl);
+}
+
+/**
+ * Whether an existing `baseUrl` is exactly what Rulesync 49.0.0 wrote for the
+ * same `api` (see {@link toV49JunieBaseUrl}) where Rulesync now writes the
+ * `api` as is, because it is a complete endpoint URL. The file's credentials
+ * were set for this very `api`, so they are carried over to the URL now
+ * written; a profile whose `api` changed gets no such pass.
+ */
+function isV49JunieBaseUrl({
+  existing,
+  generated,
+  api,
+}: {
+  existing: Record<string, unknown>;
+  generated: JunieProfile;
+  api: string | undefined;
+}): boolean {
+  const { baseUrl } = existing;
+  if (api === undefined || generated.apiType === undefined || generated.id === undefined) {
+    return false;
+  }
+  if (typeof baseUrl !== "string") return false;
+  const v49 = toV49JunieBaseUrl({ apiType: generated.apiType, api, modelId: generated.id });
+  return v49 !== generated.baseUrl && trimJuniePathSlashes({ baseUrl, generated }) === v49;
+}
+
+// A URL inside a query string, plain or percent-encoded (`://`, `%3A%2F%2F`):
+// the shape of a forwarding proxy's target.
+const URL_IN_QUERY_PATTERN = /:\/\/|%3A%2F%2F/i;
+
+/**
+ * Whether the query string of a `baseUrl` holds a URL, as a forwarding proxy's
+ * does: the proxy sends the request there, so the query string is part of
+ * where requests go.
+ */
+function hasJunieProxyTarget(baseUrl: string): boolean {
+  const { rest } = splitJunieUrl({ url: baseUrl, suffix: "" });
+  return rest.startsWith("?") && URL_IN_QUERY_PATTERN.test(rest);
+}
+
+/**
+ * A `baseUrl` reduced to where a forwarding proxy sends its requests: the
+ * endpoint of its path (see {@link normalizeJunieEndpoint}) followed by its
+ * query string as written, without trailing slashes.
+ */
+function junieEndpointWithQuery(baseUrl: string): string {
+  const { path, rest } = splitJunieUrl({ url: baseUrl, suffix: "" });
+  return `${normalizeJunieEndpoint(path)}${trimTrailingSlashes(rest)}`;
 }
 
 /** The endpoint path a generated profile's `baseUrl` ends its path with. */
@@ -620,10 +719,6 @@ function isEarlierJunieBaseUrl({
   return earlier !== generated.baseUrl && trimTrailingSlashes(baseUrl) === earlier;
 }
 
-// A URL inside a query string, plain or percent-encoded (`://`, `%3A%2F%2F`):
-// the shape of a forwarding proxy's target.
-const URL_IN_QUERY_PATTERN = /:\/\/|%3A%2F%2F/i;
-
 /**
  * Warn when Rulesync writes the endpoint path before a query string that holds
  * a URL, as a forwarding proxy's does (`https://proxy/?url=https://…/v1`):
@@ -647,7 +742,7 @@ function warnOnJunieProxyApi({
   const { path, rest } = splitJunieUrl({ url: api, suffix });
   if (!rest.startsWith("?") || !URL_IN_QUERY_PATTERN.test(rest)) return;
   // An `api` that already ends with the endpoint path is written as is.
-  if (trimTrailingSlashes(path).endsWith(suffix) || trimTrailingSlashes(api).endsWith(suffix)) {
+  if (trimTrailingSlashes(path).endsWith(suffix) || isCompleteJunieEndpoint({ api, suffix })) {
     return;
   }
   // The URL helper shows a query string as `?…`, so no parameter is printed.
@@ -708,7 +803,10 @@ export function mergeJunieProfile({
   if (existing === undefined) return undefined;
   const idChanged = existing.id !== undefined && existing.id !== generated.id;
   const keepsEarlierBaseUrl = isEarlierJunieBaseUrl({ existing, generated, api });
-  const sameEndpoint = keepsEarlierBaseUrl || isSameJunieEndpoint({ existing, generated });
+  const sameEndpoint =
+    keepsEarlierBaseUrl ||
+    isV49JunieBaseUrl({ existing, generated, api }) ||
+    isSameJunieEndpoint({ existing, generated });
   if (providerNamedProfileId !== undefined && idChanged && !sameEndpoint) {
     const own = quoteForLog(providerNamedProfileId);
     logger?.warn(
@@ -1142,8 +1240,11 @@ function isImportableJunieUrlRest({ path, rest }: { path: string; rest: string }
     });
 }
 
-// The way out every refused `baseUrl` shares.
+// The way out every refused `baseUrl` shares, and the form a refused query
+// string gets, which adds that generate accepts any query string.
 const JUNIE_HAND_WRITTEN_API_HINT =
+  "To manage this profile with Rulesync, write the provider's `api` by hand in .rulesync/models.jsonc and keep keys in `apiKey` or `extraHeaders`.";
+const JUNIE_HAND_WRITTEN_QUERY_HINT =
   "To manage this profile with Rulesync, write the provider's `api` by hand in .rulesync/models.jsonc (generate accepts any query string there) and keep keys in `apiKey` or `extraHeaders`.";
 
 /**
@@ -1160,16 +1261,24 @@ function junieImportRefusal({
 }: {
   baseUrl: string;
   api: string;
-}): string | undefined {
+}): { reason: string; hint: string } | undefined {
   if (hasJunieUserInfo(baseUrl)) {
-    return "with user information, which may hold a key";
+    return {
+      reason: "with user information, which may hold a key",
+      hint: JUNIE_HAND_WRITTEN_API_HINT,
+    };
   }
   const split = splitJunieUrl({ url: api, suffix: "" });
   if (ENCODED_QUERY_OR_FRAGMENT_PATTERN.test(split.path)) {
-    return 'with a percent-encoded "?" or "#" ("%3F", "%23") in its path, which may stand for a query string or fragment that holds a key';
+    return {
+      reason:
+        'with a percent-encoded "?" or "#" ("%3F", "%23") in its path, which may stand for a query string or fragment that holds a key',
+      hint: JUNIE_HAND_WRITTEN_API_HINT,
+    };
   }
   if (!isImportableJunieUrlRest(split)) {
-    return `with a ${describeJunieUrlRest(split.rest)} that Rulesync does not import, since it may hold a key: only \`api-version\` parameters with a value of the shape Azure OpenAI documents (a \`YYYY-MM-DD\` date, optionally followed by \`-preview\`, or \`v1\` or \`preview\`) and parameters whose value is a \`\${VAR}\` reference are imported, and never beside a fragment, a ";" or an "@"`;
+    const reason = `with a ${describeJunieUrlRest(split.rest)} that Rulesync does not import, since it may hold a key: only \`api-version\` parameters with a value of the shape Azure OpenAI documents (a \`YYYY-MM-DD\` date, optionally followed by \`-preview\`, or \`v1\` or \`preview\`) and parameters whose value is a \`\${VAR}\` reference are imported, and never beside a fragment, a ";" or an "@"`;
+    return { reason, hint: JUNIE_HAND_WRITTEN_QUERY_HINT };
   }
   return undefined;
 }
@@ -1196,10 +1305,14 @@ function importJunieApi({
   const suffix = endpointSuffix({ apiType, modelId });
   const split = splitJunieUrl({ url: baseUrl, suffix });
   const api = fromJunieBaseUrl({ apiType, baseUrl, modelId });
-  if (api === undefined && split.rest !== "" && trimTrailingSlashes(baseUrl).endsWith(suffix)) {
+  if (api === undefined && split.rest !== "" && isCompleteJunieEndpoint({ api: baseUrl, suffix })) {
     const part = describeJunieUrlRest(split.rest);
+    const azureHint =
+      part === "query string"
+        ? " If the endpoint takes that path before the query string instead (as an Azure OpenAI deployment does; Rulesync up to 48.0.0 wrote such a URL with the path after it), move the path there by hand and import again."
+        : "";
     logger?.warn(
-      `Junie models: profile ${quoteForLog(profileId)} has a \`baseUrl\` whose ${part}, not its path, ends with the ${quoteForLog(suffix)} path of its \`apiType\` ${quoteForLog(apiType)}, as a forwarding proxy's does, so it is not imported: its ${part} may hold a key. To manage this profile with Rulesync, set the provider's \`api\` by hand to this complete URL (in a \`junie\` block of .rulesync/models.jsonc, so other tools keep the base URL), and keep keys in \`apiKey\` or \`extraHeaders\`: Rulesync writes an \`api\` that already ends with that path as is. Generate keeps an existing \`baseUrl\` of this form as written.`,
+      `Junie models: profile ${quoteForLog(profileId)} has a \`baseUrl\` whose ${part}, not its path, ends with the ${quoteForLog(suffix)} path of its \`apiType\` ${quoteForLog(apiType)}, so it is not imported: its ${part} may hold a key. If it is a forwarding proxy that takes the endpoint in its ${part}, set the provider's \`api\` by hand to this complete URL (in a \`junie\` block of .rulesync/models.jsonc, so other tools keep the base URL), and keep keys in \`apiKey\` or \`extraHeaders\`: Rulesync writes an \`api\` that already ends with that path as is.${azureHint} Generate keeps an existing \`baseUrl\` of this form as written.`,
     );
     return undefined;
   }
@@ -1212,7 +1325,7 @@ function importJunieApi({
   const refusal = junieImportRefusal({ baseUrl, api });
   if (refusal !== undefined) {
     logger?.warn(
-      `Junie models: profile ${quoteForLog(profileId)} has a \`baseUrl\` ${refusal}, so it is not imported. ${JUNIE_HAND_WRITTEN_API_HINT}`,
+      `Junie models: profile ${quoteForLog(profileId)} has a \`baseUrl\` ${refusal.reason}, so it is not imported. ${refusal.hint}`,
     );
     return undefined;
   }

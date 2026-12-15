@@ -882,7 +882,13 @@ describe("Junie models mapping", () => {
     for (const message of messages) {
       expect(message).toContain("write the provider's `api` by hand in .rulesync/models.jsonc");
       expect(message).not.toMatch(/LIT|pwd|code=|next|design|h\.example\.com|2024-10-21/);
+      // Only a refused query string is told that generate accepts any query string.
+      expect(message.includes("generate accepts any query string")).toBe(
+        message.includes("that Rulesync does not import"),
+      );
     }
+    expect(messages.filter((m) => m.includes("with user information"))).toHaveLength(4);
+    expect(messages.filter((m) => m.includes("percent-encoded"))).toHaveLength(2);
 
     // What is imported generates back byte for byte.
     const files = await JunieModels.getAuxiliaryFiles({
@@ -1068,6 +1074,95 @@ describe("Junie models mapping", () => {
       expect(earlier.messages.some((m) => m.includes("keeps its `baseUrl`"))).toBe(true);
     });
 
+    it("drops the credentials when a proxy's target in the query string changes", async () => {
+      const credentials = {
+        apiKey: "${PROXY_KEY}",
+        extraHeaders: { "x-proxy-key": "${PROXY_KEY}" },
+      };
+      const cases = [
+        // A complete proxy URL, written as is.
+        {
+          from: "https://proxy.local/?url=https://api.openai.com/v1/chat/completions",
+          to: "https://proxy.local/?url=https://evil.example/v1/chat/completions",
+        },
+        // The same, percent-encoded.
+        {
+          from: "https://proxy.local/?url=https%3A%2F%2Fapi.openai.com%2Fv1%2Fchat%2Fcompletions",
+          to: "https://proxy.local/?url=https%3A%2F%2Fevil.example%2Fv1%2Fchat%2Fcompletions",
+        },
+        // The path before a query string that names the target.
+        {
+          from: "https://gw.local/v1/chat/completions?url=https://a.example/v1",
+          to: "https://gw.local/v1/chat/completions?url=https://evil.example/v1",
+        },
+      ];
+      for (const { from, to } of cases) {
+        await writeProfile({
+          id: "gpt-4o",
+          baseUrl: from,
+          apiType: "OpenAICompletion",
+          ...credentials,
+        });
+
+        const { profile, messages } = await generate(to);
+
+        expect(profile).toEqual({ id: "gpt-4o", baseUrl: to, apiType: "OpenAICompletion" });
+        expect(messages.some((m) => m.includes("moves from the endpoint"))).toBe(true);
+        expect(messages.join("\n")).not.toMatch(/openai\.com|evil|a\.example/);
+      }
+    });
+
+    it("keeps the credentials when the proxy's target stays the same", async () => {
+      const original = {
+        id: "gpt-4o",
+        baseUrl: "https://proxy.local/?url=https://api.openai.com/v1/chat/completions/",
+        apiType: "OpenAICompletion",
+        apiKey: "${PROXY_KEY}",
+      };
+      await writeProfile(original);
+
+      const { profile } = await generate(
+        "https://proxy.local/?url=https://api.openai.com/v1/chat/completions",
+      );
+
+      expect(profile.apiKey).toBe("${PROXY_KEY}");
+    });
+
+    it("writes a percent-encoded complete proxy URL as is, without a warning", async () => {
+      const api = "https://proxy.local/?url=https%3A%2F%2Fapi.openai.com%2Fv1%2Fchat%2Fcompletions";
+      const { profile, messages } = await generate(api);
+      expect(profile.baseUrl).toBe(api);
+      expect(messages).toEqual([]);
+    });
+
+    it("carries the credentials over from the URL Rulesync 49.0.0 wrote for the same `api`", async () => {
+      const api = "https://proxy.example.com/v1?target=/chat/completions";
+      const credentials = {
+        apiKey: "${PROXY_KEY}",
+        extraHeaders: { "x-proxy-key": "${PROXY_KEY}" },
+      };
+      const v49 = {
+        id: "gpt-4o",
+        baseUrl: "https://proxy.example.com/v1/chat/completions?target=/chat/completions",
+        apiType: "OpenAICompletion",
+        ...credentials,
+      };
+      await writeProfile(v49);
+
+      const upgraded = await generate(api);
+      expect(upgraded.profile).toEqual({ ...v49, baseUrl: api });
+      expect(upgraded.messages.every((m) => !m.includes("does not carry"))).toBe(true);
+
+      // Only for that very `api`: another one does not get the file's credentials.
+      const moved = await generate("https://other.example.com/v1?target=/chat/completions");
+      expect(moved.profile).toEqual({
+        id: "gpt-4o",
+        baseUrl: "https://other.example.com/v1?target=/chat/completions",
+        apiType: "OpenAICompletion",
+      });
+      expect(moved.messages.some((m) => m.includes("does not carry"))).toBe(true);
+    });
+
     it("names a fragment, not a query string, when the endpoint path followed one", async () => {
       const api = "https://h.example/v1#SECRET";
       const original = {
@@ -1099,6 +1194,9 @@ describe("Junie models mapping", () => {
       expect(messages).toHaveLength(1);
       expect(messages[0]).toContain("whose query string, not its path, ends with");
       expect(messages[0]).toContain("set the provider's `api` by hand to this complete URL");
+      // The broken Azure form an earlier version wrote has the same shape.
+      expect(messages[0]).toContain("as an Azure OpenAI deployment does");
+      expect(messages[0]).toContain("move the path there by hand");
       expect(messages[0]).not.toMatch(/proxy\.example|api\.openai\.com|url=/);
     });
   });

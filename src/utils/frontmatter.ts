@@ -349,7 +349,7 @@ export function inspectFrontmatterFence(
 ): { language: string; yaml: boolean; closed: boolean } | undefined {
   const fence = readFrontmatterFence(content);
   if (fence === undefined) return undefined;
-  const text = content.startsWith("﻿") ? content.slice(1) : content;
+  const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
   return {
     language: fence.language,
     yaml: ALLOWED_FRONTMATTER_LANGUAGE_PATTERN.test(fence.language),
@@ -387,10 +387,12 @@ function assertYamlFrontmatterLanguage(content: string): void {
  * body empty. Without a fence, `block` is `""` and the body is the content
  * minus a leading byte order mark.
  */
-// Keep in step with readFrontmatterFence: both read the BOM, the `----` rule
-// and the fence language the same way. They stay separate because the
-// splitter must reproduce gray-matter's quirk of keeping a whitespace-only
-// language in the block, which the fence reading has no use for.
+// Keep in step with readFrontmatterFence and inspectFrontmatterFence: all
+// three read the BOM, the `----` rule and the fence language the same way, and
+// inspectFrontmatterFence looks for the same closing `\n---`. They stay
+// separate because the splitter must reproduce gray-matter's quirk of keeping
+// a whitespace-only language in the block, which the fence reading has no use
+// for.
 function splitFrontmatter(content: string): { block: string; body: string } {
   const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
   if (!text.startsWith("---") || text.charAt(3) === "-") {
