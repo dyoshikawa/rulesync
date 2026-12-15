@@ -215,7 +215,7 @@ describe("DirFeatureProcessor", () => {
       const logger = createMockLogger();
       const processor = new TestDirProcessor({ logger, outputRoot: "/path/to" });
       const failure = Object.assign(
-        new Error("EACCES: permission denied, scandir '/path/to/lo\ncked'"),
+        new Error("EACCES: permission denied, open '/path/to/locked/\nfile'"),
         { code: "EACCES" },
       );
       // Once: `clearAllMocks` between tests keeps an implementation in place.
@@ -236,7 +236,7 @@ describe("DirFeatureProcessor", () => {
       expect(processor.getRemovedPaths()).toEqual([{ path: "orphan", kind: "directory" }]);
       // One line, with the reason: the error text carries a path off disk.
       expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
-        `Could not delete directory "/path/to/locked": Error: EACCES: permission denied, scandir '/path/to/locked'`,
+        `Could not delete directory "/path/to/locked": Error: EACCES: permission denied, open '/path/to/locked/file'`,
       );
     });
 
