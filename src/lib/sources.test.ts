@@ -5777,6 +5777,7 @@ describe("resolveAndFetchSources", () => {
         [`https://to.invalid/${SECRET}@fake.invalid:8443`],
         [`https://to.invalid/${SECRET}@fake.invalid?ref=/a`],
         [`https://to.invalid/${SECRET}@fake.invalid#main`],
+        [`https://${SECRET}.invalid/@fake.invalid/o/r.git`],
       ])("is kept out of a failed git install of %s", async (source) => {
         const { resolveDefaultRef } = await import("./git-client.js");
         // What git reports, with the remote as it was given.
@@ -5797,22 +5798,28 @@ describe("resolveAndFetchSources", () => {
         expect(getLoggedText(logger)).not.toContain(SECRET);
       });
 
-      it("is kept out of a failed GitHub install", async () => {
-        const result = await resolveAndFetchSources({
-          logger,
-          sources: [{ source: `https://to.ken/${SECRET}@github.com` }],
-          projectRoot: testDir,
-        });
+      it.each([[`https://to.ken/${SECRET}@github.com`], [`https://${SECRET}.ken/@github.com/o/r`]])(
+        "is kept out of a failed GitHub install of %s",
+        async (source) => {
+          const result = await resolveAndFetchSources({
+            logger,
+            sources: [{ source }],
+            projectRoot: testDir,
+          });
 
-        expect(result.failedSourceCount).toBe(1);
-        expect(logger.error).toHaveBeenCalledWith(
-          expect.stringContaining('Failed to fetch source "https://***@github.com'),
-        );
-        expect(getLoggedText(logger)).not.toContain(SECRET);
-        expect(getLoggedText(logger)).not.toContain("to.ken");
-      });
+          expect(result.failedSourceCount).toBe(1);
+          expect(logger.error).toHaveBeenCalledWith(
+            expect.stringContaining('Failed to fetch source "https://***@github.com'),
+          );
+          expect(getLoggedText(logger)).not.toContain(SECRET);
+          expect(getLoggedText(logger)).not.toContain("to.ken");
+        },
+      );
 
-      it("is kept out of the refusal to send a token to an npm registry", async () => {
+      it.each([
+        [`https://to.invalid/${SECRET}@registry.invalid`],
+        [`https://${SECRET}.invalid/@registry.invalid/npm`],
+      ])("is kept out of the refusal to send a token to the npm registry %s", async (registry) => {
         const actual = await vi.importActual<typeof import("./npm-client.js")>("./npm-client.js");
         const { resolveNpmToken } = await import("./npm-client.js");
         vi.mocked(resolveNpmToken).mockImplementation(actual.resolveNpmToken);
@@ -5824,7 +5831,7 @@ describe("resolveAndFetchSources", () => {
             {
               source: "@acme/skills",
               transport: "npm",
-              registry: `https://to.invalid/${SECRET}@registry.invalid`,
+              registry,
               tokenEnv: "ACME_NPM_TOKEN",
             },
           ],

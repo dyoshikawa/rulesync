@@ -907,6 +907,8 @@ describe("git-client", () => {
       [`https://to.invalid/${SECRET}@fake.invalid`],
       [`https://to.invalid/${SECRET}@fake.invalid:8443`],
       [`https://to.invalid/${SECRET}@fake.invalid?ref=/a`],
+      // The token ends with the unencoded "/".
+      [`https://${SECRET}.invalid/@fake.invalid/o/r.git`],
     ])("keeps a dotted token with an unencoded slash out of the errors for %s", async (url) => {
       mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
         if (args.includes("--version")) {

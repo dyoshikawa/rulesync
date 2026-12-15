@@ -73,12 +73,13 @@ const SSH_HOST_PATTERN = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?$/;
 const KNOWN_HOST_PATTERN = /^(?:www\.)?(?:github|gitlab)\.com(?::\d+)?$/i;
 
 /**
- * What a host looks like at the end of a path: it ends with a dotted label
- * that starts with a letter (`fake.invalid`, unlike the `1.0` of a version),
- * is `localhost` or an IPv4 or bracketed address, or holds a `:` or a `\`.
+ * What a host looks like in a path: it ends with a dotted label that starts
+ * with a letter of any script (`fake.invalid`, unlike the `1.0` of a
+ * version), is `localhost` or an IPv4 or bracketed address, or holds a `:` or
+ * a `\`.
  */
-const HOST_LIKE_TAIL_PATTERN =
-  /[:\\]|\.[A-Za-z][A-Za-z0-9-]*\.?$|^localhost$|^\d{1,3}(?:\.\d{1,3}){3}$|^\[/i;
+const HOST_LIKE_PATTERN =
+  /[:\\]|\.\p{L}[\p{L}\p{N}-]*\.?$|^localhost$|^\d{1,3}(?:\.\d{1,3}){3}$|^\[/iu;
 
 /**
  * Whether the path of a URL (without its query string and fragment) can be
@@ -90,13 +91,14 @@ const HOST_LIKE_TAIL_PATTERN =
  *
  * - After a host `parseSource` knows, every `@` belongs to the path
  *   (`https://github.com/o/r/tree/feature@2/skills`).
- * - After any other host, a single `@` is trusted, and only when what follows
- *   it does not look like a host (see `HOST_LIKE_TAIL_PATTERN`) and holds no
- *   `/` (`/tree/release@1.0`), or when it starts a path segment that other
- *   segments follow (`/@scope/name`).
+ * - After any other host, a single `@` is trusted, and only when the rest of
+ *   its path segment does not look like a host (see `HOST_LIKE_PATTERN`), and
+ *   either the path ends with that segment (`/tree/release@1.0`) or the `@`
+ *   starts it (`/@scope/name`).
  *
  * Everything else is not trusted, which also hides some harmless paths on a
- * host that is not known (`/name@1.2.3-beta.rc`, a path with two `@`).
+ * host that is not known (`/name@1.2.3-beta.rc`, `/@my.scope/name`, a path
+ * with two `@`).
  */
 function isPathFreeOfUserInfo(params: { authority: string; path: string }): boolean {
   const { authority, path } = params;
@@ -112,10 +114,11 @@ function isPathFreeOfUserInfo(params: { authority: string; path: string }): bool
     return false;
   }
   const tail = path.slice(first + 1);
-  if (tail.includes("/")) {
-    return path.charAt(first - 1) === "/";
+  const slash = tail.indexOf("/");
+  if (slash !== -1 && path.charAt(first - 1) !== "/") {
+    return false;
   }
-  return !HOST_LIKE_TAIL_PATTERN.test(tail);
+  return !HOST_LIKE_PATTERN.test(slash === -1 ? tail : tail.slice(0, slash));
 }
 
 /** The schemes whose user information is a login name rather than a secret. */
@@ -338,6 +341,20 @@ export function redactSourceInError(params: { error: unknown; source: string }):
   return redactErrorChain({ error, source, seen: new Set() });
 }
 
+/**
+ * A value whose content the copy cannot redact as text: raw bytes (a `Buffer`,
+ * a typed array, an `ArrayBuffer`) and a `Map` or `Set`. It is left out of
+ * the copy rather than carried along unread.
+ */
+function isOpaqueContainer(value: unknown): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    value instanceof ArrayBuffer ||
+    value instanceof Map ||
+    value instanceof Set
+  );
+}
+
 /** How deep a thrown value is followed: its `cause` chain and what it holds. */
 const MAX_ERROR_DEPTH = 8;
 
@@ -362,12 +379,19 @@ function redactErrorChain(params: {
   seen.add(error);
   const next = (value: unknown): unknown =>
     redactErrorChain({ error: value, source, seen, depth: depth + 1 });
+  if (isOpaqueContainer(error)) {
+    return undefined;
+  }
   if (Array.isArray(error)) {
-    return error.map(next);
+    return error.filter((value) => !isOpaqueContainer(value)).map(next);
   }
   if (!(error instanceof Error)) {
     // Something else that was thrown: a copy with its texts redacted.
-    return Object.fromEntries(Object.entries(error).map(([key, value]) => [key, next(value)]));
+    return Object.fromEntries(
+      Object.entries(error)
+        .filter(([, value]) => !isOpaqueContainer(value))
+        .map(([key, value]) => [key, next(value)]),
+    );
   }
   const copy = new Error(redact(error.message), {
     cause: error.cause === undefined ? undefined : next(error.cause),

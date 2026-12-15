@@ -85,6 +85,7 @@ describe("redactSourceForLog", () => {
     "https://git.example.com/o/r/tree/release@1.0",
     "https://git.example.com/o/r/tree/release@v1.0.0-rc.1",
     "https://npm.pkg.example.com/@scope",
+    "https://npm.pkg.example.com/@scope/name",
   ])("shows %s as it was written", (source) => {
     expect(redactSourceForLog(source)).toBe(source);
   });
@@ -136,6 +137,8 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     ["https://git.example.com/o/r/tree/feature@2/skills", "https://***@2/skills"],
     ["https://git.example.com/o/name@1.2.3-beta.rc", "https://***@1.2.3-beta.rc"],
     ["https://git.example.com/@scope/pkg@1.0.0", "https://***@1.0.0"],
+    // A dotted scope reads like a host.
+    ["https://npm.pkg.example.com/@my.scope/name", "https://***@my.scope/name"],
   ])("hides part of the harmless URL %s, the price of the rule", (source, expected) => {
     expect(redactSourceForLog(source)).toBe(expected);
   });
@@ -155,11 +158,42 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     [`https://to.invalid/${SECRET}@[::1]`],
     [`https://to.invalid/${SECRET}@a@fake.invalid`],
     [`https://to.invalid/@${SECRET}@fake.invalid/o/r`],
+    // A dotted token that ends with an unencoded "/".
+    [`https://${SECRET}.invalid/@fake.invalid/o/r.git`],
+    [`https://${SECRET}.ken/@github.com/o/r`],
+    [`https://${SECRET}.invalid/@registry.invalid/npm`],
+    [`https://${SECRET}.invalid/@localhost/o/r`],
+    [`https://${SECRET}.invalid/@127.0.0.1/o/r`],
+    [`https://${SECRET}.invalid/@fake.invalid:8443/o/r`],
+    // A host in another script.
+    [`https://to.ken/${SECRET}@例え.テスト`],
+    [`https://to.ken/${SECRET}@例え.jp`],
+    [`https://to.ken/${SECRET}@xn--r8jz45g.xn--zckzah`],
   ])("hides a token that ends in the path, in front of the real host: %s", (source) => {
     expect(redactSourceForLog(source)).not.toContain(SECRET);
     // The safety net for forwarded text finds the token too.
     const forwarded = `fatal: unable to access '${source}/'`;
     expect(redactSourceInText({ text: forwarded, source })).not.toContain(SECRET);
+  });
+
+  it("replaces a dotted token that ends with a slash in forwarded text", () => {
+    const source = `https://${SECRET}.invalid/@fake.invalid/o/r.git`;
+
+    expect(
+      redactSourceInText({
+        text: `fatal: unable to access 'https://${SECRET}.invalid/@fake.invalid/o/r.git/'`,
+        source,
+      }),
+    ).toBe("fatal: unable to access 'https://***@fake.invalid/o/r.git/'");
+  });
+
+  it("decides whether a path ends in a host in time proportional to its length", () => {
+    const source = `https://h.example/x@${"a.".repeat(400_000)}!`;
+    const start = performance.now();
+
+    redactSourceForLog(source);
+
+    expect(performance.now() - start).toBeLessThan(1500);
   });
 
   it("replaces such a token in text that spells the URL differently", () => {
@@ -358,6 +392,30 @@ describe("redactSourceInError", () => {
         code: 128,
       },
     });
+  });
+
+  it("leaves raw bytes, maps and sets out of the copy of a cause", () => {
+    const failure = new Error("outer", {
+      cause: {
+        stderr: `fatal: ${source}`,
+        output: Buffer.from(`raw ${source}`),
+        bytes: new Uint8Array([1, 2, 3]),
+        buffer: new ArrayBuffer(4),
+        headers: new Map([["location", source]]),
+        seen: new Set([source]),
+        parts: [Buffer.from(source), "kept"],
+      },
+    });
+
+    const redacted = redactSourceInError({ error: failure, source });
+
+    expect((redacted as Error).cause).toEqual({
+      stderr: "fatal: https://***@example.com/team/repo.git",
+      parts: ["kept"],
+    });
+    expect(
+      redactSourceInError({ error: new Error("outer", { cause: Buffer.from(source) }), source }),
+    ).toMatchObject({ cause: undefined });
   });
 
   it("stops following a value that is nested too deep", () => {

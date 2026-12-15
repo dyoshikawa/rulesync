@@ -564,26 +564,32 @@ describe("credentials in a registry or tarball URL", () => {
     ).toThrow("to registry https://npm.pkg.example.com/@acme/: the registry is not trusted");
   });
 
-  it("keeps a token that ends in the path of a registry URL out of the messages", () => {
+  it.each([
     // A registry without a path is the usual shape, so nothing follows the real host.
-    const registryUrl = `https://to.invalid/${SECRET}@registry.invalid`;
-    vi.stubEnv("ACME_NPM_TOKEN", FAKE_TOKEN);
-    let thrown: unknown;
-    try {
-      resolveNpmToken({ tokenEnv: "ACME_NPM_TOKEN", registryUrl });
-    } catch (error) {
-      thrown = error;
-    }
+    [`https://to.invalid/${SECRET}@registry.invalid`, "https://***@registry.invalid"],
+    // A dotted token that ends with an unencoded "/".
+    [`https://${SECRET}.invalid/@registry.invalid/npm`, "https://***@registry.invalid/npm"],
+  ])(
+    "keeps a token that ends in the path of the registry URL %s out of the messages",
+    (registryUrl, shown) => {
+      vi.stubEnv("ACME_NPM_TOKEN", FAKE_TOKEN);
+      let thrown: unknown;
+      try {
+        resolveNpmToken({ tokenEnv: "ACME_NPM_TOKEN", registryUrl });
+      } catch (error) {
+        thrown = error;
+      }
 
-    expect(getErrorChainText(thrown)).toContain(
-      "to registry https://***@registry.invalid: the registry is not trusted",
-    );
-    expect(getErrorChainText(thrown)).not.toContain(SECRET);
+      expect(getErrorChainText(thrown)).toContain(
+        `to registry ${shown}: the registry is not trusted`,
+      );
+      expect(getErrorChainText(thrown)).not.toContain(SECRET);
 
-    vi.stubEnv("NPM_TOKEN", FAKE_TOKEN);
-    expect(resolveNpmToken({ registryUrl, logger })).toBeUndefined();
-    expect(getLoggedText(logger)).not.toContain(SECRET);
-  });
+      vi.stubEnv("NPM_TOKEN", FAKE_TOKEN);
+      expect(resolveNpmToken({ registryUrl, logger })).toBeUndefined();
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    },
+  );
 
   it("keeps them out of the untrusted-registry messages", () => {
     vi.stubEnv("ACME_NPM_TOKEN", FAKE_TOKEN);

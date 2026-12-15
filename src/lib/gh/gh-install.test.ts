@@ -1314,6 +1314,8 @@ describe("installGh", () => {
       [` https://user:${SECRET}@github.com/owner/repo`],
       [`https:/user:${SECRET}@github.com/owner/repo`],
       [`//user:${SECRET}@github.com/owner/repo`],
+      [`https://${SECRET}.ken/@github.com/owner/repo`],
+      [`https://to.ken/${SECRET}@github.com`],
     ])("keeps them out of the error for the malformed source %j", async (declared) => {
       const error = await installGh({
         projectRoot: testDir,
