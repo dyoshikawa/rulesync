@@ -1,4 +1,4 @@
-// cspell:ignore coproc redirections Senv chdi getopt doas -- the bash coproc keyword, shell redirections, "env -Senv" and "env --chdi" probes, getopt_long and doas
+// cspell:ignore coproc redirections Senv chdi getopt -- the bash coproc keyword, shell redirections, "env -Senv" and "env --chdi" probes, and getopt_long
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1040,8 +1040,9 @@ describe("AmpPermissions", () => {
       return lines;
     };
 
-    // The candidate arrays of the plugin on main at 999827030, before the
-    // shell reading of #4303, for every line of comparedLines. Regenerate it
+    // The candidate arrays of the earlier readings (main at 999827030 when
+    // created), before the shell reading of #4303, for every line of
+    // comparedLines. Regenerate it
     // only when those readings change on purpose, with the test below:
     //   RULESYNC_REGENERATE_AMP_FIXTURE=1 pnpm vitest run src/features/permissions/amp-permissions.test.ts -t "regenerates the main-candidates fixture"
     //   pnpm exec vp fmt src/features/permissions/amp-permissions-plugin.main-candidates.json

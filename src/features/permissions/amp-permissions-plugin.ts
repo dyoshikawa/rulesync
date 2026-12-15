@@ -1,4 +1,4 @@
-// cspell:ignore coproc redirections getopt uutils askpass doas -- the bash coproc keyword, shell redirections, getopt_long, uutils coreutils, sudo --askpass and doas (OpenDoas)
+// cspell:ignore coproc redirections getopt uutils askpass -- the bash coproc keyword, shell redirections, getopt_long, uutils coreutils and sudo --askpass
 import { join } from "node:path";
 
 import {
@@ -553,12 +553,13 @@ function readOption(option: string, options: WrapperOptions): OptionKind {
 //   SHELL_WRAPPER are unwrapped, with the operands of WRAPPER_OPERANDS, and
 //   after the "--" that ends env's options (and, when firstAssignment is
 //   set, after its first assignment, which ends them too), a word with a "="
-//   is an assignment even when it starts with "-".
+//   is an assignment even when it starts with "-". firstAssignment is read
+//   only in the shell reading.
 type Reading = {
   abbreviations: boolean;
   words: boolean;
   shell: boolean;
-  firstAssignment: boolean;
+  firstAssignment?: boolean;
 };
 
 // Where the command a wrapper runs starts in text, reading from index (just
@@ -860,6 +861,9 @@ function wordForm({ text, ampersand }: { text: string; ampersand: boolean }): st
   return words.join(" ");
 }
 
+// The word env, also by path ("/usr/bin/env"), among the words of a command.
+const ENV_WORD = /(?:^|[\s\/])env(?:\s|$)/;
+
 // What stands for a command substitution in the command around it: one word.
 const SUBSTITUTION = "_";
 
@@ -892,9 +896,15 @@ function shellSegments({
 }): string[] {
   const segments: string[] = [];
   // Each open "(" or backtick: whether it is a backtick, whether it was
-  // opened inside double quotes, and for a command substitution the command
-  // around it read so far (null for a "(" that groups commands).
-  const open: Array<{ backtick: boolean; double: boolean; outer: string | null }> = [];
+  // opened inside double quotes, whether it opens a command substitution
+  // (not a "(" that groups commands), and the command around it read so far
+  // when the substitution is read as one word of it (null otherwise).
+  const open: Array<{
+    backtick: boolean;
+    double: boolean;
+    substitution: boolean;
+    outer: string | null;
+  }> = [];
   let quote = "";
   // The command being read is prefix followed by command.slice(start, index).
   let prefix = "";
@@ -952,7 +962,7 @@ function shellSegments({
     ) {
       const length = char === "\x60" ? 1 : 2;
       const outer = substitutions ? prefix + command.slice(start, index) : null;
-      open.push({ backtick: char === "\x60", double: quote === '"', outer });
+      open.push({ backtick: char === "\x60", double: quote === '"', substitution: true, outer });
       quote = "";
       if (substitutions) {
         prefix = "";
@@ -961,12 +971,12 @@ function shellSegments({
       index += length - 1;
       boundary = true;
     } else if (char === "(") {
-      open.push({ backtick: false, double: false, outer: null });
+      open.push({ backtick: false, double: false, substitution: false, outer: null });
       cut(index, 1);
       boundary = true;
     } else if (char === ")") {
       const top = open[open.length - 1];
-      boundary = top === undefined || top.outer === null;
+      boundary = top === undefined || !top.substitution;
       if (top?.backtick === false) close(index);
       else cut(index, 1);
     } else if (char === "&") {
@@ -1010,7 +1020,7 @@ function shellForms(command: string): string[] {
     for (const abbreviations of LONG_OPTION.test(segment) ? [false, true] : [false]) {
       // Ending env's options at its first assignment is read next to the
       // reading that does not, so the words it passes over stay a form too.
-      for (const firstAssignment of words.includes("env") ? [true, false] : [true]) {
+      for (const firstAssignment of ENV_WORD.test(words) ? [true, false] : [true]) {
         const reading = { abbreviations, words: true, shell: true, firstAssignment };
         for (const form of commandForms(words, true, reading)) forms.push(form);
       }
@@ -1057,7 +1067,8 @@ function commandCandidates(command: string): string[] {
   for (const words of [false, true]) {
     for (const base of words ? wordBases : bases) {
       for (const abbreviations of LONG_OPTION.test(base) ? [false, true] : [false]) {
-        for (const form of commandForms(base, true, { abbreviations, words, shell: false, firstAssignment: false })) {
+        const reading = { abbreviations, words, shell: false };
+        for (const form of commandForms(base, true, reading)) {
           forms.add(form);
         }
       }
