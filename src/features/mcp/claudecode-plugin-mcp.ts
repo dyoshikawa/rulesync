@@ -288,6 +288,8 @@ export function mapPluginServers({
  * @see https://code.claude.com/docs/en/plugins-reference
  */
 export class ClaudecodePluginMcp extends ClaudecodeMcp {
+  protected static override readonly splitsArrayCommand = false;
+
   static override async fromRulesyncMcp(
     params: ToolMcpFromRulesyncMcpParams,
   ): Promise<ClaudecodePluginMcp> {

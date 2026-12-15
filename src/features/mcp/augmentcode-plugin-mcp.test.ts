@@ -103,6 +103,22 @@ describe("AugmentcodePluginMcp", () => {
       expect(logger.warn).not.toHaveBeenCalled();
     });
 
+    it("should split an array command the Auggie way only, and anchor string and array commands alike", async () => {
+      const { servers, logger } = await generate({
+        bare: { command: ["npx", "-y", "foo-mcp"], args: ["--verbose"] },
+        bundled: { command: ["./servers/db-server", "--port", "8080"] },
+        string: { command: "./servers/db-server", args: ["--port", "8080"] },
+      });
+
+      expect(servers).toEqual({
+        bare: { command: "npx", args: ["-y", "foo-mcp", "--verbose"] },
+        bundled: { command: "${AUGMENT_PLUGIN_ROOT}/servers/db-server", args: ["--port", "8080"] },
+        string: { command: "${AUGMENT_PLUGIN_ROOT}/servers/db-server", args: ["--port", "8080"] },
+      });
+      // The Claude-format writers' own split, and its warning, stay off here.
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("should leave executables on PATH, outside paths, variables and other fields as written", async () => {
       const mcpServers = {
         npx: { command: "npx", args: ["-y", "@upstash/context7-mcp"] },

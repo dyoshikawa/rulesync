@@ -5,7 +5,11 @@ import type { McpServers } from "../../types/mcp.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
-import { convertFromPassThroughMcpServers, parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
+import {
+  convertFromPassThroughMcpServers,
+  parseMcpJsonObjectOrThrow,
+  splitArrayCommandsInMcpServers,
+} from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -49,7 +53,9 @@ function isStringRecord(value: unknown): boolean {
  * string-valued `env`; a remote entry needs `type: "http"` or `"sse"`, a
  * non-empty `url` and string-valued `headers`. Anything else (another `type`
  * such as `streamable-http` or `ws`, a bare `url` with no `type`, an array
- * `command`) fails the union and bb drops the server.
+ * `command`) fails the union and bb drops the server. The canonical array
+ * `command` is split into `command` and `args` before this check, so only an
+ * array that cannot be split (empty, or holding a non-string) reaches it.
  * @see https://github.com/get-bb/bb/blob/main/packages/provider-bridge-acp/src/bridge/workspace-mcp-servers.ts
  */
 function describeBbSkipReason(config: Record<string, unknown>): string | undefined {
@@ -191,14 +197,19 @@ export class BbMcp extends ToolMcp {
     // Read without initializing so this stays side-effect-free under
     // `--dry-run`/`--check`; the actual write happens later in `writeAiFiles`.
     const existingContent = (await readFileContentOrNull(filePath)) ?? EMPTY_MCP_CONFIG;
+    const relativePath = join(paths.relativeDirPath, paths.relativeFilePath);
     // Use getMcpServers() (not getJson()) so rulesync-only fields are stripped.
-    const mcpServers = rulesyncMcp.getMcpServers();
-
-    warnAboutBbIncompatibleServers({
-      mcpServers,
-      relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
-      logger,
+    // bb's schema takes `command` as a non-empty string with `args` beside it,
+    // so the canonical array form is split, exactly as the other `.mcp.json`
+    // writers do. No logger here: an array that cannot be split stays an array,
+    // which the check below reports as a server bb skips.
+    const mcpServers = splitArrayCommandsInMcpServers({
+      mcpServers: rulesyncMcp.getMcpServers(),
+      toolName: "bb",
+      relativePath,
     });
+
+    warnAboutBbIncompatibleServers({ mcpServers, relativePath, logger });
 
     const fileContent = JSON.stringify(
       {
