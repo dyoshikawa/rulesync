@@ -45,6 +45,7 @@ import {
   isTrustedNpmRegistry,
   NPM_TRUSTED_REGISTRIES_ENV,
 } from "./npm-client.js";
+import { redactSourceForLog } from "./source-credentials.js";
 
 type DoctorSeverity = "error" | "warning" | "info";
 
@@ -505,7 +506,7 @@ function checkTokenEnvVars({
         severity: "error",
         code: "config/token-env-not-allowed",
         file,
-        message: `Source '${String(source.source ?? "<unnamed>")}' sets tokenEnv '${tokenEnv}', which is not an npm token variable.`,
+        message: `Source '${redactSourceForLog(String(source.source ?? "<unnamed>"))}' sets tokenEnv '${tokenEnv}', which is not an npm token variable.`,
         hint: ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
       });
       continue;
@@ -517,7 +518,7 @@ function checkTokenEnvVars({
         severity: "error",
         code: "config/token-registry-not-trusted",
         file,
-        message: `Source '${String(source.source ?? "<unnamed>")}' sends tokenEnv '${tokenEnv}' to registry ${registry}, which is not trusted, so install will refuse it.`,
+        message: `Source '${redactSourceForLog(String(source.source ?? "<unnamed>"))}' sends tokenEnv '${tokenEnv}' to registry ${redactSourceForLog(registry)}, which is not trusted, so install will refuse it.`,
         hint: `Add the registry's origin to the ${NPM_TRUSTED_REGISTRIES_ENV} environment variable (comma-separated).`,
       });
       continue;
@@ -527,7 +528,7 @@ function checkTokenEnvVars({
         severity: "warning",
         code: "config/token-env-not-set",
         file,
-        message: `Source '${String(source.source ?? "<unnamed>")}' references environment variable '${tokenEnv}', which is not set.`,
+        message: `Source '${redactSourceForLog(String(source.source ?? "<unnamed>"))}' references environment variable '${tokenEnv}', which is not set.`,
         hint: `Export ${tokenEnv} before running commands that fetch from this source.`,
       });
     }

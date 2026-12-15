@@ -169,6 +169,16 @@ describe("parseRepository", () => {
     expect(() => parseRepository("gitlab:owner/repo")).toThrow(/GitHub repositories only/);
   });
 
+  it("keeps the credentials of a source URL out of its errors", () => {
+    const secret = "s3cr3t-t0ken";
+    expect(() => parseRepository(`https://user:${secret}@gitlab.com/owner/repo`)).toThrow(
+      'but "https://***@gitlab.com/owner/repo" resolves to gitlab',
+    );
+    expect(() =>
+      parseRepository(`https://user:${secret}@github.com/owner/repo/tree/v1.0.0`),
+    ).toThrow('Invalid repository "https://***@github.com/owner/repo/tree/v1.0.0".');
+  });
+
   it("rejects ref and path suffixes instead of ignoring them", () => {
     expect(() => parseRepository("owner/repo@v1.0.0")).toThrow(/without a ref/);
     expect(() => parseRepository("owner/repo:docs")).toThrow(/without a ref/);

@@ -533,6 +533,7 @@ export async function addCommand(logger: Logger, options: AddCommandOptions): Pr
         token: options.token,
         updateSources: true,
         preserveUnlistedLockEntries: true,
+        declaredSources: sources,
         ...getRequiredResolutions(sourceEntry),
         reservedSkillNames,
         reservedRuleNames,

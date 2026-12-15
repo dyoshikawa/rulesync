@@ -19,6 +19,7 @@ import { formatError } from "../utils/error.js";
 import type { Logger } from "../utils/logger.js";
 import { GitHubClient, GitHubClientError } from "./github-client.js";
 import { listDirectoryRecursive, resolveExecutablePaths, withSemaphore } from "./github-utils.js";
+import { redactSourceForLog, redactSourceInText } from "./source-credentials.js";
 import { parseSource } from "./source-parser.js";
 import {
   assertMatchingFilesFound,
@@ -235,7 +236,7 @@ export async function prefetchGithubSources(params: {
         });
       } catch (error) {
         logger.debug(
-          `Prefetch of "${item.sourceEntry.source}" stopped early: ${formatError(error)}`,
+          `Prefetch of "${redactSourceForLog(item.sourceEntry.source)}" stopped early: ${redactSourceInText({ text: formatError(error), source: item.sourceEntry.source })}`,
         );
       } finally {
         // A source that claimed nothing (or failed before it could) must not
@@ -639,9 +640,11 @@ export async function fetchFilesViaGithub(params: {
     ref: sourceEntry.ref ?? parsedFromSource.ref,
   };
   if (parsed.provider === "gitlab") {
-    throw new Error(`GitLab sources are not yet supported: "${sourceEntry.source}".`);
+    throw new Error(
+      `GitLab sources are not yet supported: "${redactSourceForLog(sourceEntry.source)}".`,
+    );
   }
-  const sourceKey = sourceEntry.source;
+  const sourceKey = redactSourceForLog(sourceEntry.source);
   const locked = getLockedSource(lock, lockKey);
   const lockedNames = locked ? getLockedFileNames(locked, feature) : [];
   const { ref, resolvedSha, requestedRef } = await resolveGithubFetchRef({
@@ -1123,10 +1126,12 @@ export async function fetchSource(params: {
   };
 
   if (parsed.provider === "gitlab") {
-    throw new Error(`GitLab sources are not yet supported: "${sourceEntry.source}".`);
+    throw new Error(
+      `GitLab sources are not yet supported: "${redactSourceForLog(sourceEntry.source)}".`,
+    );
   }
 
-  const sourceKey = sourceEntry.source;
+  const sourceKey = redactSourceForLog(sourceEntry.source);
   const locked = getLockedSource(lock, lockKey);
   const lockedSkillNames = locked ? getLockedSkillNames(locked) : [];
 

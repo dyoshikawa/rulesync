@@ -1,6 +1,7 @@
 import type { ParsedSource } from "../types/fetch.js";
 import type { GitProvider } from "../types/git-provider.js";
 import { ALL_GIT_PROVIDERS } from "../types/git-provider.js";
+import { redactSourceForLog } from "./source-credentials.js";
 
 const GITHUB_HOSTS = new Set(["github.com", "www.github.com"]);
 const GITLAB_HOSTS = new Set(["gitlab.com", "www.gitlab.com"]);
@@ -46,8 +47,17 @@ export function parseSource(source: string): ParsedSource {
  * Parse URL format into components
  */
 function parseUrl(url: string): ParsedSource {
+  const shownUrl = redactSourceForLog(url);
+  if (!URL.canParse(url)) {
+    // `new URL` would throw an error that carries the whole input.
+    throw new Error(`Invalid URL: ${shownUrl}.`);
+  }
   const urlObj = new URL(url);
   const host = urlObj.hostname.toLowerCase();
+  // An unencoded "/" in a password or token makes the parser take what
+  // precedes it for the host (`https://token/x@github.com/...`), so the host
+  // is named only when the redacted URL shows it too.
+  const shownHost = shownUrl.toLowerCase().includes(host) ? host : "***";
 
   let provider: GitProvider;
   if (GITHUB_HOSTS.has(host)) {
@@ -56,7 +66,7 @@ function parseUrl(url: string): ParsedSource {
     provider = "gitlab";
   } else {
     throw new Error(
-      `Unknown Git provider for host: ${host}. Supported providers: ${ALL_GIT_PROVIDERS.join(", ")}`,
+      `Unknown Git provider for host: ${shownHost}. Supported providers: ${ALL_GIT_PROVIDERS.join(", ")}`,
     );
   }
 
@@ -64,7 +74,9 @@ function parseUrl(url: string): ParsedSource {
   const segments = urlObj.pathname.split("/").filter(Boolean);
 
   if (segments.length < 2) {
-    throw new Error(`Invalid ${provider} URL: ${url}. Expected format: https://${host}/owner/repo`);
+    throw new Error(
+      `Invalid ${provider} URL: ${redactSourceForLog(url)}. Expected format: https://${host}/owner/repo`,
+    );
   }
 
   const owner = segments[0];
@@ -78,7 +90,9 @@ function parseUrl(url: string): ParsedSource {
     const path = segments.length > 4 ? decode(segments.slice(4).join("/")) : undefined;
     // An encoded slash (e.g. `..%2Fx`) survives URL normalization and decodes to `../x`.
     if (path !== undefined && path.split(/[\\/]/).includes("..")) {
-      throw new Error(`Invalid ${provider} URL: ${url}. Path must not contain ".." segments.`);
+      throw new Error(
+        `Invalid ${provider} URL: ${redactSourceForLog(url)}. Path must not contain ".." segments.`,
+      );
     }
     return {
       provider,
@@ -114,7 +128,7 @@ function decodeUrlSegment({
   } catch (error) {
     if (error instanceof URIError) {
       throw new Error(
-        `Invalid ${provider} URL: ${url}. Malformed percent-encoding in ref or path.`,
+        `Invalid ${provider} URL: ${redactSourceForLog(url)}. Malformed percent-encoding in ref or path.`,
         { cause: error },
       );
     }
@@ -136,7 +150,9 @@ function parseShorthand(source: string): Omit<ParsedSource, "provider"> {
   if (colonIndex !== -1) {
     path = remaining.substring(colonIndex + 1);
     if (!path) {
-      throw new Error(`Invalid source: ${source}. Path cannot be empty after ":".`);
+      throw new Error(
+        `Invalid source: ${redactSourceForLog(source)}. Path cannot be empty after ":".`,
+      );
     }
     remaining = remaining.substring(0, colonIndex);
   }
@@ -146,7 +162,9 @@ function parseShorthand(source: string): Omit<ParsedSource, "provider"> {
   if (atIndex !== -1) {
     ref = remaining.substring(atIndex + 1);
     if (!ref) {
-      throw new Error(`Invalid source: ${source}. Ref cannot be empty after "@".`);
+      throw new Error(
+        `Invalid source: ${redactSourceForLog(source)}. Ref cannot be empty after "@".`,
+      );
     }
     remaining = remaining.substring(0, atIndex);
   }
@@ -155,7 +173,7 @@ function parseShorthand(source: string): Omit<ParsedSource, "provider"> {
   const slashIndex = remaining.indexOf("/");
   if (slashIndex === -1) {
     throw new Error(
-      `Invalid source: ${source}. Expected format: owner/repo, owner/repo@ref, or owner/repo:path`,
+      `Invalid source: ${redactSourceForLog(source)}. Expected format: owner/repo, owner/repo@ref, or owner/repo:path`,
     );
   }
 
@@ -163,7 +181,9 @@ function parseShorthand(source: string): Omit<ParsedSource, "provider"> {
   const repo = remaining.substring(slashIndex + 1);
 
   if (!owner || !repo) {
-    throw new Error(`Invalid source: ${source}. Both owner and repo are required.`);
+    throw new Error(
+      `Invalid source: ${redactSourceForLog(source)}. Both owner and repo are required.`,
+    );
   }
 
   return {
