@@ -903,6 +903,10 @@ describe("git-client", () => {
       [`https://nohost.invalid/${SECRET}@fake.invalid/o/r.git`],
       [`https://first.last:12345/${SECRET}@127.0.0.1:9/o/r.git`],
       [`https://to.ken/${SECRET}@fake.invalid/o/r.git`],
+      // Nothing follows the real host.
+      [`https://to.invalid/${SECRET}@fake.invalid`],
+      [`https://to.invalid/${SECRET}@fake.invalid:8443`],
+      [`https://to.invalid/${SECRET}@fake.invalid?ref=/a`],
     ])("keeps a dotted token with an unencoded slash out of the errors for %s", async (url) => {
       mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
         if (args.includes("--version")) {

@@ -432,6 +432,8 @@ Do not write credentials into a source URL (`https://user:token@host/team/skills
 
 What Rulesync does not change: the credentials stay readable in the configuration file itself, so a `rulesync.jsonc` that holds them should not be committed; and the git transport passes the URL to `git` as a command-line argument, where other processes of the machine can see it while `git` runs. In the `registry` field of an npm source, user information does not work at all, because the request is refused before it is sent; set `tokenEnv` instead.
 
+When the credentials in a declared URL change, the entry locked under the old ones is taken over as long as the repository, the location (`path` and the other path fields) and the `ref` still match, exactly as for a URL without credentials. In particular, a declaration whose `ref` is removed at the same time keeps the commit that was locked for the earlier ref until `rulesync install --update`.
+
 When a team mixes versions, the key of such a source in `rulesync.lock` goes back and forth: an earlier version does not find the entry stored without credentials, resolves the source again and stores it with them, and its `--frozen` install fails on a lockfile written by this version. Upgrade everyone together, or remove the credentials from the URL, which gives every version the same key.
 
 ## Curated vs Local Inputs

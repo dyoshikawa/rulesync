@@ -31,7 +31,7 @@ const HIDDEN_PART_PATTERN = /[@＠﹫?#]/;
  * - an npm package, `@scope/name[@version]` or `name@version` (an apm
  *   `plugin@marketplace` reads the same way);
  * - a local path, which starts with `/` (one, not two), `./`, `../` or `~`
- *   and holds no `:`.
+ *   and holds no `:` and no control character.
  *
  * Anything else is taken for a URL, however it is spelled: a rejected source
  * is printed by the error that rejects it, and a URL with a leading space, a
@@ -42,7 +42,7 @@ const SHORTHAND_PATTERNS: readonly RegExp[] = [
     `^(?:(?:${ALL_GIT_PROVIDERS.join("|")}):)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:@[^\\s:＠﹫?#]*)?(?::[^\\s＠﹫?#]*)?$`,
   ),
   /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+#[^\s:@＠﹫?#]+$/,
-  /^(?:\/(?!\/)|\.\.?\/|~)[^:?#＠﹫]*$/,
+  /^(?:\/(?!\/)|\.\.?\/|~)[^:?#＠﹫\p{Cc}]*$/u,
   /^[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+:[A-Za-z0-9_.+/~-]+$/,
   /^@[A-Za-z0-9~-][A-Za-z0-9._~-]*\/[A-Za-z0-9~-][A-Za-z0-9._~-]*(?:@[A-Za-z0-9._~^<>=*+-]+)?$/,
   /^[A-Za-z0-9._~-]+@[A-Za-z0-9._~^<>=*+-]+$/,
@@ -69,25 +69,53 @@ const PLAIN_HOST_PATTERN =
  */
 const SSH_HOST_PATTERN = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d+)?$/;
 
+/** The hosts `parseSource` knows, without user information, with an optional numeric port. */
+const KNOWN_HOST_PATTERN = /^(?:www\.)?(?:github|gitlab)\.com(?::\d+)?$/i;
+
 /**
- * Whether every `@` in the path of a URL can be trusted not to end user
- * information. An unencoded `/` in a token ends the authority early, and when
- * the token is dotted what is left looks like a host
- * (`https://to.ken/x@github.com/o/r`), so the authority alone does not settle
- * it. An `@` is trusted when it directly follows a `/` (`/@scope/name`) or no
- * `/` follows it (`/tree/release@1.0`); one that a `/` follows may be the end
- * of user information, with the real host behind it.
+ * What a host looks like at the end of a path: it ends with a dotted label
+ * that starts with a letter (`fake.invalid`, unlike the `1.0` of a version),
+ * is `localhost` or an IPv4 or bracketed address, or holds a `:` or a `\`.
  */
-function hasOnlyTrustedPathAtSigns(path: string): boolean {
-  for (let index = 0; index < path.length; index++) {
-    if (!AT_SIGN_PATTERN.test(path.charAt(index))) {
-      continue;
-    }
-    if (path.charAt(index - 1) !== "/" && path.includes("/", index)) {
-      return false;
-    }
+const HOST_LIKE_TAIL_PATTERN =
+  /[:\\]|\.[A-Za-z][A-Za-z0-9-]*\.?$|^localhost$|^\d{1,3}(?:\.\d{1,3}){3}$|^\[/i;
+
+/**
+ * Whether the path of a URL (without its query string and fragment) can be
+ * trusted to hold no user information, given the URL's authority. An
+ * unencoded `/` in a token ends the authority early, and when the token is
+ * dotted what is left looks like a host (`https://to.ken/x@real.host/o/r`),
+ * so an `@` in the path may be the end of user information, with the real
+ * host behind it.
+ *
+ * - After a host `parseSource` knows, every `@` belongs to the path
+ *   (`https://github.com/o/r/tree/feature@2/skills`).
+ * - After any other host, a single `@` is trusted, and only when what follows
+ *   it does not look like a host (see `HOST_LIKE_TAIL_PATTERN`) and holds no
+ *   `/` (`/tree/release@1.0`), or when it starts a path segment that other
+ *   segments follow (`/@scope/name`).
+ *
+ * Everything else is not trusted, which also hides some harmless paths on a
+ * host that is not known (`/name@1.2.3-beta.rc`, a path with two `@`).
+ */
+function isPathFreeOfUserInfo(params: { authority: string; path: string }): boolean {
+  const { authority, path } = params;
+  if (KNOWN_HOST_PATTERN.test(authority)) {
+    return true;
   }
-  return true;
+  const first = path.search(AT_SIGN_PATTERN);
+  if (first === -1) {
+    return true;
+  }
+  const last = Math.max(path.lastIndexOf("@"), path.lastIndexOf("＠"), path.lastIndexOf("﹫"));
+  if (first !== last || path.charAt(first) !== "@") {
+    return false;
+  }
+  const tail = path.slice(first + 1);
+  if (tail.includes("/")) {
+    return path.charAt(first - 1) === "/";
+  }
+  return !HOST_LIKE_TAIL_PATTERN.test(tail);
 }
 
 /** The schemes whose user information is a login name rather than a secret. */
@@ -120,7 +148,7 @@ function cutAtQueryOrFragment(text: string): string {
  *
  * - a URL whose authority is plainly a host (see `PLAIN_HOST_PATTERN`) keeps
  *   an `@` in its path where that cannot be the end of user information (see
- *   `hasOnlyTrustedPathAtSigns`: `https://github.com/o/r/tree/release@1.0`,
+ *   `isPathFreeOfUserInfo`: `https://github.com/o/r/tree/release@1.0`,
  *   `https://npm.pkg.example.com/@scope/`), and loses only its query string
  *   and fragment. A `file:///` URL has an empty authority by its own
  *   spelling, so its whole path is kept (`file:///home/me@work/repo`);
@@ -134,27 +162,41 @@ export function redactSourceForLog(source: string): string {
     return source;
   }
   const text = source.trim();
+  if (isUrlFreeOfUserInfo(text)) {
+    const shown = cutAtQueryOrFragment(text);
+    return shown === text ? source : shown;
+  }
+  return redactUrlForLog(text);
+}
+
+/**
+ * Whether `text` is a URL with a plain host and nothing that can be a
+ * credential in front of it or in its path: the two exceptions described at
+ * `redactSourceForLog`.
+ */
+function isUrlFreeOfUserInfo(text: string): boolean {
   const match = URL_AUTHORITY_PATTERN.exec(text);
   const scheme = match?.[1];
   const authority = match?.[2];
-  if (scheme !== undefined && authority !== undefined) {
-    const at = authority.indexOf("@");
-    const host = at === -1 ? authority : authority.slice(at + 1);
-    const hasOnlyLoginName =
-      at !== -1 && isSshScheme(scheme) && !/[:@＠﹫]/.test(authority.slice(0, at));
-    const isLocalFile = host === "" && /^file:/i.test(scheme);
-    const isHost = hasOnlyLoginName
-      ? SSH_HOST_PATTERN.test(host)
-      : host !== "" && PLAIN_HOST_PATTERN.test(host);
-    if ((at === -1 || hasOnlyLoginName) && (isLocalFile || isHost)) {
-      const shown = cutAtQueryOrFragment(text);
-      const path = shown.slice(scheme.length + authority.length);
-      if (isLocalFile || hasOnlyTrustedPathAtSigns(path)) {
-        return shown === text ? source : shown;
-      }
-    }
+  if (scheme === undefined || authority === undefined) {
+    return false;
   }
-  return redactUrlForLog(text);
+  if (authority === "") {
+    // A local file: its whole path is a path.
+    return /^file:/i.test(scheme);
+  }
+  const at = authority.indexOf("@");
+  const host = authority.slice(at + 1);
+  const hasOnlyLoginName =
+    at !== -1 && isSshScheme(scheme) && !/[:@＠﹫]/.test(authority.slice(0, at));
+  if (at !== -1 && !hasOnlyLoginName) {
+    return false;
+  }
+  if (!(hasOnlyLoginName ? SSH_HOST_PATTERN : PLAIN_HOST_PATTERN).test(host)) {
+    return false;
+  }
+  const path = text.slice(scheme.length + authority.length).split(/[?#]/)[0] ?? "";
+  return isPathFreeOfUserInfo({ authority, path });
 }
 
 /**
@@ -241,7 +283,7 @@ function findUserInfoText(source: string): string | undefined {
     return undefined;
   }
   const path = afterScheme.slice(authority.length).split(/[?#]/)[0] ?? "";
-  if (PLAIN_HOST_PATTERN.test(authority) && hasOnlyTrustedPathAtSigns(path)) {
+  if (PLAIN_HOST_PATTERN.test(authority) && isPathFreeOfUserInfo({ authority, path })) {
     return undefined;
   }
   // An unencoded `/`, `?` or `#` in the user information ended the
@@ -296,8 +338,16 @@ export function redactSourceInError(params: { error: unknown; source: string }):
   return redactErrorChain({ error, source, seen: new Set() });
 }
 
-function redactErrorChain(params: { error: unknown; source: string; seen: Set<unknown> }): unknown {
-  const { error, source, seen } = params;
+/** How deep a thrown value is followed: its `cause` chain and what it holds. */
+const MAX_ERROR_DEPTH = 8;
+
+function redactErrorChain(params: {
+  error: unknown;
+  source: string;
+  seen: Set<unknown>;
+  depth?: number;
+}): unknown {
+  const { error, source, seen, depth = 0 } = params;
   const redact = (text: string): string => redactSourceInText({ text, source });
   if (typeof error === "string") {
     return redact(error);
@@ -305,25 +355,22 @@ function redactErrorChain(params: { error: unknown; source: string; seen: Set<un
   if (typeof error !== "object" || error === null) {
     return error;
   }
-  if (seen.has(error)) {
-    // A `cause` chain that loops back on itself ends here.
+  if (seen.has(error) || depth > MAX_ERROR_DEPTH) {
+    // A chain that loops back on itself, or goes too deep, ends here.
     return undefined;
   }
   seen.add(error);
+  const next = (value: unknown): unknown =>
+    redactErrorChain({ error: value, source, seen, depth: depth + 1 });
+  if (Array.isArray(error)) {
+    return error.map(next);
+  }
   if (!(error instanceof Error)) {
     // Something else that was thrown: a copy with its texts redacted.
-    return Object.fromEntries(
-      Object.entries(error).map(([key, value]) => [
-        key,
-        typeof value === "string" ? redact(value) : value,
-      ]),
-    );
+    return Object.fromEntries(Object.entries(error).map(([key, value]) => [key, next(value)]));
   }
   const copy = new Error(redact(error.message), {
-    cause:
-      error.cause === undefined
-        ? undefined
-        : redactErrorChain({ error: error.cause, source, seen }),
+    cause: error.cause === undefined ? undefined : next(error.cause),
   });
   copy.name = error.name;
   if (error.stack !== undefined) {

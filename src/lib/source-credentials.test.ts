@@ -76,6 +76,15 @@ describe("redactSourceForLog", () => {
     "../me@work/repo",
     "~/me@work/repo",
     "https://registry.npmjs.org/@scope/name/-/name-1.0.0.tgz",
+    // After a host parseSource knows, every "@" belongs to the path.
+    "https://github.com/o/r/tree/feature@2/skills",
+    "https://github.com/o/r/tree/@scope/pkg@1.0.0/skills",
+    "https://www.gitlab.com/o/r/-/tree/feature@2/skills",
+    "https://GitHub.com:443/o/r/tree/a@b.example/skills",
+    // After another host, one "@" that nothing host-like follows.
+    "https://git.example.com/o/r/tree/release@1.0",
+    "https://git.example.com/o/r/tree/release@v1.0.0-rc.1",
+    "https://npm.pkg.example.com/@scope",
   ])("shows %s as it was written", (source) => {
     expect(redactSourceForLog(source)).toBe(source);
   });
@@ -122,11 +131,64 @@ describe("redactSourceForLog with a source no transport accepts", () => {
     );
   });
 
-  it("hides an @ in the path that a slash follows, which may end user information", () => {
-    // The price of the rule: this ordinary URL loses what precedes the "@".
-    expect(redactSourceForLog("https://github.com/o/r/tree/feature@2/skills")).toBe(
-      "https://***@2/skills",
-    );
+  it.each([
+    // After a host that is not known, only one "@" that nothing host-like follows is trusted.
+    ["https://git.example.com/o/r/tree/feature@2/skills", "https://***@2/skills"],
+    ["https://git.example.com/o/name@1.2.3-beta.rc", "https://***@1.2.3-beta.rc"],
+    ["https://git.example.com/@scope/pkg@1.0.0", "https://***@1.0.0"],
+  ])("hides part of the harmless URL %s, the price of the rule", (source, expected) => {
+    expect(redactSourceForLog(source)).toBe(expected);
+  });
+
+  it.each([
+    [`https://to.invalid/${SECRET}@fake.invalid`],
+    [`https://to.ken/${SECRET}@github.com`],
+    [`https://to.invalid/${SECRET}@registry.invalid`],
+    [`https://to.invalid/${SECRET}@fake.invalid?ref=/a`],
+    [`https://to.invalid/${SECRET}@fake.invalid:8443`],
+    [`https://to.invalid/${SECRET}@fake.invalid#main`],
+    [`https://to.invalid/${SECRET}＠fake.invalid`],
+    [`https://to.invalid/${SECRET}@fake.invalid\\o\\r`],
+    [`https://to.invalid/${SECRET}@fake.invalid.`],
+    [`https://to.invalid/${SECRET}@localhost`],
+    [`https://to.invalid/${SECRET}@127.0.0.1`],
+    [`https://to.invalid/${SECRET}@[::1]`],
+    [`https://to.invalid/${SECRET}@a@fake.invalid`],
+    [`https://to.invalid/@${SECRET}@fake.invalid/o/r`],
+  ])("hides a token that ends in the path, in front of the real host: %s", (source) => {
+    expect(redactSourceForLog(source)).not.toContain(SECRET);
+    // The safety net for forwarded text finds the token too.
+    const forwarded = `fatal: unable to access '${source}/'`;
+    expect(redactSourceInText({ text: forwarded, source })).not.toContain(SECRET);
+  });
+
+  it("replaces such a token in text that spells the URL differently", () => {
+    const source = `https://to.ken/${SECRET}@host.example`;
+
+    expect(
+      redactSourceInText({
+        text: `fatal: unable to access 'https://to.ken/${SECRET}@host.example/'`,
+        source,
+      }),
+    ).toBe("fatal: unable to access 'https://***@host.example/'");
+  });
+
+  it("takes time in proportion to the length of the path", () => {
+    const source = `https://h.example/${"a@".repeat(400_000)}`;
+    const start = performance.now();
+
+    expect(redactSourceForLog(source)).not.toContain("a@a@");
+    redactSourceInText({ text: "nothing to replace", source });
+
+    // A scan per "@" took seconds for this input; one pass takes milliseconds.
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+
+  it("does not print a local path with a control character as written", () => {
+    const shown = redactSourceForLog(`/x\n${SECRET}:line@y`);
+
+    expect(shown).not.toContain("\n");
+    expect(shown).not.toContain(SECRET);
   });
 
   it("hides only the query string and fragment of a URL without user information", () => {
@@ -264,6 +326,49 @@ describe("redactSourceInError", () => {
     expect(redactSourceInError({ error: withObject, source })).toMatchObject({
       cause: { stderr: "fatal: https://***@example.com/team/repo.git", code: 128 },
     });
+  });
+
+  it("redacts what a cause that is not an Error holds, however nested", () => {
+    const failure = new Error("outer", {
+      cause: {
+        attempts: [{ stderr: `fatal: ${source}` }, `retry of ${source}`],
+        last: { error: new Error(`inner ${source}`, { cause: `root ${source}` }) },
+        code: 128,
+      },
+    });
+
+    const redacted = redactSourceInError({ error: failure, source });
+
+    expect(
+      JSON.stringify(redacted, ["cause", "attempts", "stderr", "last", "error"]),
+    ).not.toContain(SECRET);
+    expect(getErrorChainText(redacted)).not.toContain(SECRET);
+    expect(redacted).toMatchObject({
+      cause: {
+        attempts: [
+          { stderr: "fatal: https://***@example.com/team/repo.git" },
+          "retry of https://***@example.com/team/repo.git",
+        ],
+        last: {
+          error: {
+            message: "inner https://***@example.com/team/repo.git",
+            cause: "root https://***@example.com/team/repo.git",
+          },
+        },
+        code: 128,
+      },
+    });
+  });
+
+  it("stops following a value that is nested too deep", () => {
+    let nested: unknown = `deep ${source}`;
+    for (let depth = 0; depth < 50; depth++) {
+      nested = { nested };
+    }
+
+    const redacted = redactSourceInError({ error: new Error("outer", { cause: nested }), source });
+
+    expect(JSON.stringify((redacted as Error).cause)).not.toContain(SECRET);
   });
 
   it("returns the error itself when the source has nothing to hide", () => {

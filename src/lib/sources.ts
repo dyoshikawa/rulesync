@@ -89,6 +89,13 @@ export type ResolveAndFetchSourcesOptions = {
   token?: string;
   /** Keep lock entries for sources omitted from this invocation. */
   preserveUnlistedLockEntries?: boolean;
+  /**
+   * Every source the configuration declares, when `sources` is only part of
+   * them (`rulesync add` installs the one it adds). Used only to rewrite a
+   * lockfile whose keys hold credentials, which has to know every declaration
+   * to tell an entry that is still declared from a stale one.
+   */
+  declaredSources?: SourceEntry[];
   /** Treat a source resolving to no installed or locked skills as a failure. */
   requireResolvedSkills?: boolean;
   /** Treat a source resolving to no installed or locked rules as a failure. */
@@ -203,7 +210,12 @@ export async function resolveAndFetchSources(params: {
   // A lockfile written before source URLs were stripped of their credentials
   // can hold them in its keys; move those entries to clean keys first, so that
   // no lookup below meets them.
-  let lock: SourcesLock = migrateCredentialLockKeys({ lock: storedLock, sources, lockKeys });
+  const declaredSources = options.declaredSources ?? sources;
+  let lock: SourcesLock = migrateCredentialLockKeys({
+    lock: storedLock,
+    sources: declaredSources,
+    lockKeys: declaredSources === sources ? lockKeys : resolveSourceLockKeys(declaredSources),
+  });
   const lockKeysRewritten = lock !== storedLock;
   lock = migrateSourceLockKeys({ lock, sources, lockKeys, logger });
 

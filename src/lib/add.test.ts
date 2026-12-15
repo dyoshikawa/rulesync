@@ -418,6 +418,11 @@ describe("addCommand", () => {
         token: undefined,
         updateSources: true,
         preserveUnlistedLockEntries: true,
+        // Every declaration of the configuration, for the lock key migration.
+        declaredSources: [
+          { source: "owner/existing" },
+          { source: "anthropics/skills", skills: ["skill-creator"] },
+        ],
         requireResolvedSkills: true,
         requireResolvedRules: false,
         requireResolvedCommands: false,

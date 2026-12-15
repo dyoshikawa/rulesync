@@ -381,6 +381,7 @@ describe("parseSource", () => {
     it.each([
       [`https://oauth.v2/${SECRET}@github.com/owner/repo`],
       [`https://to.ken/${SECRET}@github.com/owner/repo`],
+      [`https://to.ken/${SECRET}@github.com`],
     ])("does not name the dotted start of a token as the unknown host: %s", (source) => {
       const message = messageFor(source);
 

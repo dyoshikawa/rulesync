@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createMockLogger, getErrorChainText } from "../test-utils/mock-logger.js";
+import { createMockLogger, getErrorChainText, getLoggedText } from "../test-utils/mock-logger.js";
 import {
   ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
   buildPackumentUrl,
@@ -562,6 +562,27 @@ describe("credentials in a registry or tarball URL", () => {
         registryUrl: "https://npm.pkg.example.com/@acme/",
       }),
     ).toThrow("to registry https://npm.pkg.example.com/@acme/: the registry is not trusted");
+  });
+
+  it("keeps a token that ends in the path of a registry URL out of the messages", () => {
+    // A registry without a path is the usual shape, so nothing follows the real host.
+    const registryUrl = `https://to.invalid/${SECRET}@registry.invalid`;
+    vi.stubEnv("ACME_NPM_TOKEN", FAKE_TOKEN);
+    let thrown: unknown;
+    try {
+      resolveNpmToken({ tokenEnv: "ACME_NPM_TOKEN", registryUrl });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(getErrorChainText(thrown)).toContain(
+      "to registry https://***@registry.invalid: the registry is not trusted",
+    );
+    expect(getErrorChainText(thrown)).not.toContain(SECRET);
+
+    vi.stubEnv("NPM_TOKEN", FAKE_TOKEN);
+    expect(resolveNpmToken({ registryUrl, logger })).toBeUndefined();
+    expect(getLoggedText(logger)).not.toContain(SECRET);
   });
 
   it("keeps them out of the untrusted-registry messages", () => {

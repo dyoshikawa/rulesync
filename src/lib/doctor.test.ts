@@ -347,6 +347,13 @@ describe("collectConfigFileDiagnostics", () => {
           tokenEnv: "MY_NPM_TOKEN",
         },
         {
+          // A dotted token with an unencoded "/" reads as a host with a path.
+          source: "org/other",
+          transport: "npm",
+          registry: `https://to.invalid/${secret}@registry.invalid`,
+          tokenEnv: "MY_NPM_TOKEN",
+        },
+        {
           source: `https://ci-user:${secret}@example.com/team/skills.git`,
           transport: "git",
           tokenEnv: "GITHUB_TOKEN",
@@ -364,6 +371,7 @@ describe("collectConfigFileDiagnostics", () => {
         expect.stringContaining(
           "to registry https://***@registry.example.com, which is not trusted",
         ),
+        expect.stringContaining("to registry https://***@registry.invalid, which is not trusted"),
         expect.stringContaining("Source 'https://***@example.com/team/skills.git' sets tokenEnv"),
       ]),
     );
