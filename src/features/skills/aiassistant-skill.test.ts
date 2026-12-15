@@ -106,7 +106,7 @@ This is the body of the AI Assistant skill.`;
       });
     });
 
-    it("should warn about an empty description instead of dropping the skill", async () => {
+    it("should report an empty description to its caller instead of dropping the skill", async () => {
       // AI Assistant reads the same `.agents/skills/` tree the Agent Skills
       // target writes, so the diagnostic has to fire here too.
       const skillDir = join(testDir, ".agents", "skills", "empty-description-skill");
@@ -116,15 +116,20 @@ This is the body of the AI Assistant skill.`;
         ["---", "name: empty-description-skill", 'description: ""', "---", "", "Body."].join("\n"),
       );
       const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const onEmptyDescription = vi.fn();
 
       try {
         const skill = await AiassistantSkill.fromDir({
           outputRoot: testDir,
           dirName: "empty-description-skill",
+          onEmptyDescription,
         });
 
         expect(skill.getBody()).toBe("Body.");
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("description"));
+        // The loader reports the fact and stays quiet: only the processor knows
+        // whether the skill is imported in the end, so the warning is its to give.
+        expect(onEmptyDescription).toHaveBeenCalledExactlyOnceWith(join(skillDir, SKILL_FILE_NAME));
+        expect(warnSpy).not.toHaveBeenCalled();
       } finally {
         warnSpy.mockRestore();
       }

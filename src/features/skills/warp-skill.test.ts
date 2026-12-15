@@ -440,12 +440,12 @@ Shared skill body.`;
         ).rejects.toThrow(
           /Warp keeps such a skill with an empty description, .*rulesync skips it here rather than import an empty description\. Add a description to the frontmatter\./,
         );
-        // The shared loader's "imports it anyway" warning would contradict the skip.
+        // No loader says "imports it anyway" about a skill it then refuses.
         expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("imports it anyway"));
       },
     );
 
-    it("should keep the shared empty-description warning for a skill it imports", async () => {
+    it("should report the empty source description of a skill it imports", async () => {
       // Other clients reading the same file still skip it, so the report stays.
       const skillDir = join(testDir, ".warp", "skills", "empty-desc");
       await ensureDir(skillDir);
@@ -454,16 +454,19 @@ Shared skill body.`;
         '---\nname: empty-desc\ndescription: ""\n---\n\nDerived from body.',
       );
       const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const onEmptyDescription = vi.fn();
 
-      const skill = await WarpSkill.fromDir({ outputRoot: testDir, dirName: "empty-desc" });
+      const skill = await WarpSkill.fromDir({
+        outputRoot: testDir,
+        dirName: "empty-desc",
+        onEmptyDescription,
+      });
 
       expect(skill.getFrontmatter().description).toBe("Derived from body.");
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining(
-          "`description` is required and must not be empty; conformant clients skip a skill without one. Rulesync imports it anyway",
-        ),
-      );
+      // The loader reports the fact and stays quiet: only the processor knows
+      // whether the skill is imported in the end, so the warning is its to give.
+      expect(onEmptyDescription).toHaveBeenCalledExactlyOnceWith(join(skillDir, SKILL_FILE_NAME));
+      expect(warnSpy).not.toHaveBeenCalled();
     });
   });
 
