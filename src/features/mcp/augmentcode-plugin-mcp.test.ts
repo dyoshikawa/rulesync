@@ -52,7 +52,9 @@ describe("AugmentcodePluginMcp", () => {
     await AugmentcodePluginMcp.fromRulesyncMcp({
       outputRoot: testDir,
       rulesyncMcp: rulesyncMcpOf({
-        both: { command: "./../bin/node", args: ["a/../../s.js"] },
+        both: { command: "./../bin/node", args: ["../../s.js"] },
+        bareArg: { command: "node", args: ["a/../../s.js"] },
+        withCwd: { command: "../bin/server", cwd: "${AUGMENT_PLUGIN_ROOT}/servers" },
         nested: { command: "servers/../../evil", env: { SECRET: "do-not-print" } },
         inside: { command: "./servers/../bin/server" },
         data: { command: "npx", args: ["-y", "server-filesystem", "../docs"] },

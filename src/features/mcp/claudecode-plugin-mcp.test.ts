@@ -230,7 +230,9 @@ describe("ClaudecodePluginMcp", () => {
       outputRoot: testDir,
       rulesyncMcp: buildRulesyncMcp({
         command: { command: "./../shared/server", env: { TOKEN: "do-not-print" } },
-        script: { command: "node", args: ["-r", "a/../../hook.js", "./dist/server.js"] },
+        script: { command: "node", args: ["-r", "./../hook.js", "./dist/server.js"] },
+        bare: { command: "node", args: ["-r", "a/../../hook.js", "./dist/server.js"] },
+        withCwd: { command: "../bin/server", cwd: "${CLAUDE_PLUGIN_ROOT}/servers" },
         array: { command: ["uv", "run", "../server.py"] },
         inside: { command: "./servers/../bin/server" },
         data: { command: "npx", args: ["-y", "server-filesystem", "../docs"] },

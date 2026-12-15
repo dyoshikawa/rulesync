@@ -281,11 +281,22 @@ function leavesPlugin(path: string): boolean {
 }
 
 /**
+ * Whether an argument written in the shape generate anchors (`./…`, or `../…`
+ * for one level up) leads out of the plugin. A bare relative argument such as
+ * `dist/server.js` is never anchored, so it is not reported either.
+ */
+function isDotRelativeLeavingPlugin(value: string): boolean {
+  return /^\.\.?[\\/]/.test(value) && !staysInsidePlugin(value);
+}
+
+/**
  * Warn, once per server, when a stdio server's `command` or a file its runner
  * executes (the positions `anchorPluginServer` anchors) is a relative path that
  * leads out of the plugin. Generate leaves such a path as written, so it is
  * not anchored to `placeholder` and the tool resolves it against the
- * consumer's working directory, not the plugin. `shouldCheckCommand` narrows
+ * consumer's working directory, not the plugin. Arguments are checked only in
+ * the `./` / `../` shape generate anchors, and a server that sets its own
+ * string `cwd` is skipped. `shouldCheckCommand` narrows
  * which commands are checked, for a tool that does not start every `command`
  * as one executable. Only the server name is printed: not the path, a url or
  * an `env` value.
@@ -305,12 +316,14 @@ export function warnPluginPathsLeavingRoot({
 }): void {
   if (logger === undefined || !isPlainObject(mcpServers)) return;
   for (const [name, server] of Object.entries(mcpServers)) {
-    if (!isPlainObject(server)) continue;
+    // A server with its own `cwd` resolves relative paths against it, which
+    // may well be inside the plugin.
+    if (!isPlainObject(server) || typeof server.cwd === "string") continue;
     const { command, args } = splitCommand(server);
     if (command === undefined) continue;
     const parts = [
       ...(shouldCheckCommand(command) && leavesPlugin(command) ? ["its `command`"] : []),
-      ...(fileArgumentIndices({ command, args, isPath: leavesPlugin }).size > 0
+      ...(fileArgumentIndices({ command, args, isPath: isDotRelativeLeavingPlugin }).size > 0
         ? ["a file its runner executes"]
         : []),
     ];
