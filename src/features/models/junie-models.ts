@@ -585,12 +585,12 @@ function hasAmbiguousJunieHost({
  * are compared by the models.dev base URL their `baseUrl` comes from, so a
  * Google model's `id` in the path, or a trailing slash, does not make another
  * endpoint; a `baseUrl` that does not end with its API type's path is
- * compared whole. Their query strings must match too, apart from the
- * parameters the import allow list trusts (see {@link untrustedJunieQuery}):
- * any other parameter may say where requests go (a forwarding proxy's target,
- * in whatever spelling), so a change in it makes another endpoint, while
- * Azure's `api-version` and a `${VAR}` reference do not (and Azure's
- * `api-key` would otherwise never carry over).
+ * compared whole. Their query strings must match too, apart from an
+ * Azure-shaped `api-version` (see {@link untrustedJunieQuery}): any other
+ * parameter, a `${VAR}` reference included, may say where requests go (a
+ * forwarding proxy's target, in whatever spelling), so a change in it makes
+ * another endpoint, while a new `api-version` does not (and Azure's `api-key`
+ * header would otherwise never carry over).
  * An ambiguous `baseUrl` (see {@link isAmbiguousJunieEndpoint}) is the same
  * endpoint only as the very same string. Junie requires `baseUrl`, so a file
  * without a string one has no endpoint its credentials were used with.
@@ -643,16 +643,19 @@ function isV49JunieBaseUrl({
   return v49 !== generated.baseUrl && trimJuniePathSlashes({ baseUrl, generated }) === v49;
 }
 
-// A URL inside a query string, plain or percent-encoded (`://`, `%3A%2F%2F`):
-// the shape of a forwarding proxy's target.
+// A URL inside a query string, plain or percent-encoded (`://`, `%3A%2F%2F`),
+// the shape of a forwarding proxy's target. Used only to decide whether
+// {@link warnOnJunieProxyApi} warns; endpoint comparison compares the query
+// string itself (see {@link untrustedJunieQuery}).
 const URL_IN_QUERY_PATTERN = /:\/\/|%3A%2F%2F/i;
 
 /**
- * The query string of a `baseUrl` without the parameters the import allow
- * list trusts as settings rather than a destination: `api-version` with an
- * Azure-shaped value and a parameter whose value is a whole `${VAR}`
- * reference (see {@link isTrustedJunieQueryParameter}). What is left is kept
- * as written, in order and without trailing slashes; `""` when nothing is.
+ * The query string of a `baseUrl` without its `api-version` parameters of an
+ * Azure-shaped value (see {@link JUNIE_API_VERSION_VALUE_PATTERN}), the one
+ * setting known not to say where requests go. Every other parameter is kept
+ * as written, a `${VAR}` reference included: it names a variable, not a
+ * secret, and a changed or added one may point a proxy elsewhere. What is
+ * left keeps its order and loses trailing slashes; `""` when nothing is.
  */
 function untrustedJunieQuery(baseUrl: string): string {
   const { rest } = splitJunieUrl({ url: baseUrl, suffix: "" });
@@ -662,8 +665,18 @@ function untrustedJunieQuery(baseUrl: string): string {
     rest
       .slice(1)
       .split("&")
-      .filter((parameter) => !isTrustedJunieQueryParameter(parameter))
+      .filter((parameter) => !isAzureApiVersionParameter(parameter))
       .join("&"),
+  );
+}
+
+/** Whether one query parameter is `api-version` with an Azure-shaped value. */
+function isAzureApiVersionParameter(parameter: string): boolean {
+  const separator = parameter.indexOf("=");
+  return (
+    separator > 0 &&
+    JUNIE_NON_SECRET_QUERY_PARAMETERS.has(parameter.slice(0, separator)) &&
+    JUNIE_API_VERSION_VALUE_PATTERN.test(parameter.slice(separator + 1))
   );
 }
 

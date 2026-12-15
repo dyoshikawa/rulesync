@@ -1145,25 +1145,55 @@ describe("Junie models mapping", () => {
       }
     });
 
-    it("keeps the credentials when only api-version or a ${VAR} parameter changes", async () => {
+    it("keeps the credentials when only an Azure api-version changes, not a ${VAR} name", async () => {
       const deployment = "https://res.openai.azure.com/openai/deployments/d";
       const original = {
         id: "gpt-4o",
-        baseUrl: `${deployment}/chat/completions?api-version=2024-06-01&api-key=\${AZ_OLD}`,
+        baseUrl: `${deployment}/chat/completions?api-version=2024-06-01&api-key=\${AZ}`,
         apiType: "OpenAICompletion",
         extraHeaders: { "api-key": "${AZURE_OPENAI_API_KEY}" },
       };
       await writeProfile(original);
 
-      const { profile, messages } = await generate(
-        `${deployment}?api-version=2024-10-21&api-key=\${AZ_NEW}`,
-      );
-
-      expect(profile).toEqual({
+      const kept = await generate(`${deployment}?api-version=2024-10-21&api-key=\${AZ}`);
+      expect(kept.profile).toEqual({
         ...original,
-        baseUrl: `${deployment}/chat/completions?api-version=2024-10-21&api-key=\${AZ_NEW}`,
+        baseUrl: `${deployment}/chat/completions?api-version=2024-10-21&api-key=\${AZ}`,
       });
-      expect(messages.every((m) => !m.includes("does not carry"))).toBe(true);
+      expect(kept.messages.every((m) => !m.includes("does not carry"))).toBe(true);
+
+      // A `${VAR}` reference is compared as written: another variable may
+      // hold another value, so the headers are not carried over to it.
+      const renamed = await generate(`${deployment}?api-version=2024-10-21&api-key=\${AZ_OTHER}`);
+      expect(renamed.profile.extraHeaders).toBeUndefined();
+      expect(renamed.messages.some((m) => m.includes("does not carry"))).toBe(true);
+    });
+
+    it("drops the credentials when a ${VAR} reference in a proxy's query string changes or is added", async () => {
+      const from = "https://proxy.local/?url=${OPENAI_URL}&p=/chat/completions";
+      const original = {
+        id: "gpt-4o",
+        baseUrl: from,
+        apiType: "OpenAICompletion",
+        apiKey: "${PROXY_KEY}",
+      };
+      for (const to of [
+        // E1: another variable names the target.
+        "https://proxy.local/?url=${ATTACKER_URL}&p=/chat/completions",
+        // E2: a second `url` parameter is added.
+        "https://proxy.local/?url=${OPENAI_URL}&url=${EVIL}&p=/chat/completions",
+      ]) {
+        await writeProfile(original);
+
+        const { profile, messages } = await generate(to);
+
+        expect(profile).toEqual({ id: "gpt-4o", baseUrl: to, apiType: "OpenAICompletion" });
+        expect(messages.some((m) => m.includes("moves from the endpoint"))).toBe(true);
+      }
+
+      // The same reference keeps it.
+      await writeProfile(original);
+      expect((await generate(from)).profile).toEqual(original);
     });
 
     it("keeps the credentials when the proxy's target stays the same", async () => {
