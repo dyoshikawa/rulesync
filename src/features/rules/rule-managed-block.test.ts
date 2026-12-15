@@ -5,7 +5,6 @@ import {
   describeUnclosedRuleManagedBlock,
   findRuleManagedBlockEndInCode,
   extractRuleManagedBlock,
-  hasRuleManagedBlock,
   removeRuleManagedBlock,
   RULE_MANAGED_BLOCK_END,
   RULE_MANAGED_BLOCK_START,
@@ -191,6 +190,39 @@ describe("spliceRuleManagedBlock", () => {
     expect(removeRuleManagedBlock(spliced)).toBe(`# Top\n\n${quote}\n\n# My note\n\n${quote}`);
   });
 
+  it("names the lines of the file as it stands when the content scanned has a part taken out", () => {
+    const scanned = `${RULE_MANAGED_BLOCK_START}\n# Rules\n\`\`\`\n${RULE_MANAGED_BLOCK_END}\n\`\`\`\n`;
+    const file = `one\ntwo\n\n${scanned}`;
+    expect(
+      describeUnclosedRuleManagedBlock({
+        existingContent: scanned,
+        generatedContent: "# Rules\n",
+        numberedContent: file,
+      }),
+    ).toContain(
+      "line (line 4) but no `<!-- End of Rulesync -->` line after it outside code blocks (the one on line 7 is",
+    );
+    // Marker lines that do not match up: refused all the same, without numbers.
+    expect(
+      describeUnclosedRuleManagedBlock({
+        existingContent: scanned,
+        generatedContent: "# Rules\n",
+        numberedContent: `${RULE_MANAGED_BLOCK_END}\n${file}`,
+      }),
+    ).toContain(
+      "line (line 5) but no `<!-- End of Rulesync -->` line after it outside code blocks (one is inside a code block)",
+    );
+    expect(
+      describeUnclosedRuleManagedBlock({
+        existingContent: scanned,
+        generatedContent: "# Rules\n",
+        numberedContent: `${RULE_MANAGED_BLOCK_START}\n${file}`,
+      }),
+    ).toContain(
+      "line but no `<!-- End of Rulesync -->` line after it outside code blocks (the one on line 8 is",
+    );
+  });
+
   it("words a guess for a write that has already replaced the text", () => {
     const hidden = `\`\`\`bash\n${RULE_MANAGED_BLOCK_START}\n# Rules\n${RULE_MANAGED_BLOCK_END}\n`;
     expect(
@@ -265,7 +297,8 @@ describe("spliceRuleManagedBlock", () => {
 
   it("does not take markers inside a code block for a fence", () => {
     const existing = `\`\`\`\n${fenced("# quoted\n")}\`\`\`\n`;
-    expect(hasRuleManagedBlock(existing)).toBe(false);
+    expect(extractRuleManagedBlock(existing)).toBeUndefined();
+    expect(removeRuleManagedBlock(existing)).toBeUndefined();
   });
 
   it("keeps generated frontmatter first and replaces the existing frontmatter", () => {
@@ -313,8 +346,6 @@ describe("extractRuleManagedBlock", () => {
   it("returns undefined without a complete fence", () => {
     expect(extractRuleManagedBlock("# Rules\n")).toBeUndefined();
     expect(extractRuleManagedBlock(`${RULE_MANAGED_BLOCK_START}\n# Rules\n`)).toBeUndefined();
-    expect(hasRuleManagedBlock("# Rules\n")).toBe(false);
-    expect(hasRuleManagedBlock(fenced("# Rules\n"))).toBe(true);
   });
 });
 

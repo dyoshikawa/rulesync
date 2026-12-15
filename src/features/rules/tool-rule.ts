@@ -345,10 +345,13 @@ export abstract class ToolRule extends ToolFile {
     if (!this.preservesUnmanagedContent) {
       return undefined;
     }
-    // With the file's own line numbers, which the reason may name.
+    // Decided on the very content the splice gets (see composeWrittenContent),
+    // so the two cannot read the fence differently; only the line numbers the
+    // reason names come from the file as it stands.
     return describeUnclosedRuleManagedBlock({
-      existingContent: this.ruleContentWithLineNumbers(existingContent),
+      existingContent: this.existingRuleContent(existingContent),
       generatedContent,
+      numberedContent: this.ruleContentWithLineNumbers(existingContent),
     });
   }
 
