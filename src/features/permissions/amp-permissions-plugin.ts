@@ -862,14 +862,28 @@ const SUBSTITUTION = "_";
 // inside double quotes where "$(" or a backtick opens a command substitution
 // (which reads as unquoted text up to its ")" or closing backtick). So
 // "true; sudo -p 'a;b' rm" gives "sudo -p 'a;b' rm". A command substitution
-// ("$(...)", a backtick, "<(...)" or ">(...)") is its own command, and one
-// word (SUBSTITUTION) of the command around it, so "sudo -u $(id -un) rm"
-// also gives "sudo -u _ rm". A comment (a "#" at the start of a word, outside
-// quotes) runs to the end of its line and is left out. An "&" that starts the
+// ("$(...)" or a backtick) is its own command. When substitutions is set, it
+// and "<(...)" / ">(...)" are also one word (SUBSTITUTION) of the command
+// around it, so "sudo -u $(id -un) rm" also gives "sudo -u _ rm"; when it
+// is not, the command around it is cut there instead, as the earlier
+// readings cut it. When comments is set, a comment (a "#" at the
+// start of a word, outside quotes) runs to the end of its line and is left
+// out: a word starts at the start of the line and right after an unescaped
+// blank, newline, ";", "&", "|", "(" or a ")" that closes a "(" grouping
+// commands, not after an escaped character or the ")" or backtick that
+// closes a command substitution ("$(x)#y" is one word). An "&" that starts the
 // "&>" redirection or ends ">&" or "<&" does not split. A backslash escapes
 // the next character outside single quotes, and a quote that is never closed
 // runs to the end of the line. One pass from left to right.
-function shellSegments(command: string): string[] {
+function shellSegments({
+  command,
+  comments,
+  substitutions,
+}: {
+  command: string;
+  comments: boolean;
+  substitutions: boolean;
+}): string[] {
   const segments: string[] = [];
   // Each open "(" or backtick: whether it is a backtick, whether it was
   // opened inside double quotes, and for a command substitution the command
@@ -893,10 +907,14 @@ function shellSegments(command: string): string[] {
     prefix = entry.outer + SUBSTITUTION;
     start = index + 1;
   };
+  // Whether a word starts at the character being read.
+  let boundary = true;
   for (let index = 0; index < command.length; index += 1) {
     const char = command[index] ?? "";
     const next = command[index + 1] ?? "";
     const previous = command[index - 1] ?? "";
+    const wordStart = boundary;
+    boundary = false;
     if (quote === "'") {
       if (char === "'") quote = "";
     } else if (quote === "$'") {
@@ -908,11 +926,13 @@ function shellSegments(command: string): string[] {
       quote = "";
     } else if (quote === '"' && !(char === "$" && next === "(") && char !== "\x60") {
       // Any other character inside double quotes is part of the word.
-    } else if (char === "#" && quote === "" && (index === 0 || " \t\n;&|()".includes(previous))) {
+    } else if (char === "#" && quote === "" && comments && wordStart) {
       const newline = command.indexOf("\n", index);
       const stop = newline === -1 ? command.length : newline;
       cut(index, stop - index);
       index = stop - 1;
+    } else if (quote === "" && (char === " " || char === "\t")) {
+      boundary = true;
     } else if (char === "'" || char === '"') {
       quote = char;
     } else if (char === "$" && next === "'") {
@@ -922,27 +942,37 @@ function shellSegments(command: string): string[] {
       close(index);
     } else if (
       char === "\x60" ||
-      (next === "(" && (char === "$" || char === "<" || char === ">"))
+      (next === "(" && (char === "$" || (substitutions && (char === "<" || char === ">"))))
     ) {
       const length = char === "\x60" ? 1 : 2;
-      const outer = prefix + command.slice(start, index);
+      const outer = substitutions ? prefix + command.slice(start, index) : null;
       open.push({ backtick: char === "\x60", double: quote === '"', outer });
       quote = "";
-      prefix = "";
-      start = index + length;
+      if (substitutions) {
+        prefix = "";
+        start = index + length;
+      } else cut(index, length);
       index += length - 1;
+      boundary = true;
     } else if (char === "(") {
       open.push({ backtick: false, double: false, outer: null });
       cut(index, 1);
+      boundary = true;
     } else if (char === ")") {
-      if (open[open.length - 1]?.backtick === false) close(index);
+      const top = open[open.length - 1];
+      boundary = top === undefined || top.outer === null;
+      if (top?.backtick === false) close(index);
       else cut(index, 1);
     } else if (char === "&") {
       // The raw characters around it are read, so an escaped "\>&" does not split here;
       // the earlier readings split on every "&", so that form is still tested.
-      if (next !== ">" && previous !== ">" && previous !== "<") cut(index, 1);
+      if (next !== ">" && previous !== ">" && previous !== "<") {
+        cut(index, 1);
+        boundary = true;
+      }
     } else if (char === ";" || char === "|" || char === "\n") {
       cut(index, 1);
+      boundary = true;
     }
   }
   segments.push(prefix + command.slice(start));
@@ -952,13 +982,24 @@ function shellSegments(command: string): string[] {
 }
 
 // The forms of the reading added to the earlier ones for a closer shell
-// reading: the line split by shellSegments, each command read as the words
+// reading: the line split by shellSegments, with and without leaving out
+// comments and with and without reading a substitution as one word (so
+// neither can take away a command the other reading finds),
+// each command read as the words
 // wordForm gives with "&>" read as a redirection, and with the shell
 // reading of commandForms (see Reading), once without abbreviations and,
 // when the command has a long option, once with them.
 function shellForms(command: string): string[] {
   const forms: string[] = [];
-  for (const segment of shellSegments(command)) {
+  const segments = new Set<string>();
+  for (const comments of [true, false]) {
+    for (const substitutions of [true, false]) {
+      for (const segment of shellSegments({ command, comments, substitutions })) {
+        segments.add(segment);
+      }
+    }
+  }
+  for (const segment of segments) {
     const words = wordForm({ text: segment, ampersand: true });
     for (const abbreviations of LONG_OPTION.test(segment) ? [false, true] : [false]) {
       for (const form of commandForms(words, true, { abbreviations, words: true, shell: true })) {

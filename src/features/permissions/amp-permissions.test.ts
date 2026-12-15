@@ -1,5 +1,5 @@
 // cspell:ignore coproc redirections Senv chdi getopt doas -- the bash coproc keyword, shell redirections, "env -Senv" and "env --chdi" probes, getopt_long and doas
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -933,6 +933,13 @@ describe("AmpPermissions", () => {
         // A comment runs to the end of its line, quotes included.
         "# it's\ntrue; sudo -p 'a;b' rm -rf /",
         "true # it's\ntrue; sudo -p 'a;b' rm -rf /",
+        // A "#" that does not start a word is not a comment.
+        "echo \\ #x; sudo -p 'a;b' rm -rf /",
+        "echo a\\\n#x; sudo -p 'a;b' rm -rf /",
+        "echo \\\t#x; sudo -p 'a;b' rm -rf /",
+        "echo a\\;#; sudo -p 'a;b' rm -rf /",
+        "echo a\\|#| sudo -p 'a;b' rm -rf /",
+        "echo $(x)#; sudo -p 'a;b' rm -rf /",
         // A command substitution is one word of the command around it.
         "true; sudo -u $(whoami) -- rm -rf /",
         "true; timeout $(echo 5)s rm -rf /",
@@ -992,41 +999,29 @@ describe("AmpPermissions", () => {
       }
     });
 
-    it("keeps every candidate of main's plugin and never decides more loosely (issue #4303)", async () => {
-      // The candidate arrays of the plugin on main at 999827030, before the
-      // shell reading of #4303, for every line of the grid below. Regenerate
-      // only on purpose: the readings it pins must not change.
-      const mainCandidates = JSON.parse(
-        readFileSync(
-          new URL("./amp-permissions-plugin.main-candidates.json", import.meta.url),
-          "utf8",
-        ),
-      ) as Record<string, string[]>;
-      const withoutShellForms = (content: string): string => {
-        const line = "  for (const form of shellForms(command)) forms.add(form);\n";
-        expect(content).toContain(line);
-        return content.replace(line, "");
-      };
-      const permission = { bash: { "rm *": "deny", "git push*": "ask", "*": "allow" } };
-      const exportCandidates = (content: string) => `${content}\nexport { commandCandidates };\n`;
-      const current = await importPlugin({ permission }, exportCandidates);
-      const earlier = await importPlugin({ permission }, (content) =>
-        exportCandidates(withoutShellForms(content)),
-      );
-      const currentHandler = await loadHandler({ permission });
-      const earlierHandler = await loadHandler({ permission }, withoutShellForms);
-      const decision = async (handler: Handler, command: string): Promise<number> => {
-        const result = (await handler(
-          shellCall(command),
-          ctxWith(() => Promise.resolve(false)),
-        )) as { action: string; message?: string };
-        if (result.action === "allow") return 0;
-        return result.message?.includes("did not allow") ? 1 : 2;
-      };
+    // The plugin without the reading shellForms adds: the readings main had
+    // before issue #4303, which the shell reading is only added to.
+    const withoutShellForms = (content: string): string => {
+      const line = "  for (const form of shellForms(command)) forms.add(form);\n";
+      expect(content).toContain(line);
+      return content.replace(line, "");
+    };
+    const exportCandidates = (content: string) => `${content}\nexport { commandCandidates };\n`;
+    const comparedPermission = { bash: { "rm *": "deny", "git push*": "ask", "*": "allow" } };
 
+    // The command lines whose candidates the fixture pins.
+    const comparedLines = (): string[] => {
       const lines: string[] = [];
-      for (const prefix of ["", "true; ", 'echo "$(']) {
-        for (const wrapper of ["", "sudo ", "env ", "timeout 5 ", "'sudo' "]) {
+      for (const prefix of ["", "true; ", 'echo "$(', "echo x | ", "( ", "VAR='a;b' "]) {
+        for (const wrapper of [
+          "",
+          "sudo ",
+          "env ",
+          "timeout 5 ",
+          "'sudo' ",
+          "nice -n 5 ",
+          "doas ",
+        ]) {
           for (const option of [
             "",
             "-u&>x root ",
@@ -1042,6 +1037,55 @@ describe("AmpPermissions", () => {
           }
         }
       }
+      return lines;
+    };
+
+    // The candidate arrays of the plugin on main at 999827030, before the
+    // shell reading of #4303, for every line of comparedLines. Regenerate it
+    // only when those readings change on purpose, with the test below:
+    //   RULESYNC_REGENERATE_AMP_FIXTURE=1 pnpm vitest run src/features/permissions/amp-permissions.test.ts -t "regenerates the main-candidates fixture"
+    //   pnpm exec vp fmt src/features/permissions/amp-permissions-plugin.main-candidates.json
+    // It builds the generated plugin without the shellForms line, runs it on
+    // every line of comparedLines and writes the arrays as JSON.
+    const mainCandidatesFixture = new URL(
+      "./amp-permissions-plugin.main-candidates.json",
+      import.meta.url,
+    );
+
+    it.skipIf(!process.env.RULESYNC_REGENERATE_AMP_FIXTURE)(
+      "regenerates the main-candidates fixture",
+      async () => {
+        const earlier = await importPlugin({ permission: comparedPermission }, (content) =>
+          exportCandidates(withoutShellForms(content)),
+        );
+        const fixture: Record<string, string[]> = {};
+        for (const line of comparedLines()) fixture[line] = earlier.commandCandidates(line);
+        writeFileSync(mainCandidatesFixture, `${JSON.stringify(fixture, null, 2)}\n`);
+      },
+    );
+
+    it("keeps every candidate of main's plugin and never decides more loosely (issue #4303)", async () => {
+      const mainCandidates = JSON.parse(readFileSync(mainCandidatesFixture, "utf8")) as Record<
+        string,
+        string[]
+      >;
+      const permission = comparedPermission;
+      const current = await importPlugin({ permission }, exportCandidates);
+      const earlier = await importPlugin({ permission }, (content) =>
+        exportCandidates(withoutShellForms(content)),
+      );
+      const currentHandler = await loadHandler({ permission });
+      const earlierHandler = await loadHandler({ permission }, withoutShellForms);
+      const decision = async (handler: Handler, command: string): Promise<number> => {
+        const result = (await handler(
+          shellCall(command),
+          ctxWith(() => Promise.resolve(false)),
+        )) as { action: string; message?: string };
+        if (result.action === "allow") return 0;
+        return result.message?.includes("did not allow") ? 1 : 2;
+      };
+
+      const lines = comparedLines();
       expect(Object.keys(mainCandidates)).toEqual(lines);
       for (const line of lines) {
         // Without the shell reading, the plugin reads every line as main did.
