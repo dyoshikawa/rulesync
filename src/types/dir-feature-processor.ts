@@ -15,7 +15,7 @@ import {
   pathEscapesRoot,
   readFileBufferOrNull,
   readFileContentOrNull,
-  removeDirectory,
+  tryRemoveDirectory,
   removeFile,
   restoreMissingExecutableBit,
   toPosixPath,
@@ -635,21 +635,36 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
     paths: Set<string>;
     kind: "directory" | "file";
   }): Promise<number> {
+    let count = 0;
     for (const targetPath of paths) {
       const loggedPath = quoteForLog(targetPath);
       if (this.dryRun) {
         this.logger.info(`[DRY RUN] Would delete ${kind}: ${loggedPath}`);
+      } else if (kind === "directory") {
+        // `rm` cannot empty a directory this run may not read or write, and a
+        // directory that is still there is neither logged nor counted as
+        // deleted. Reported and left, like every other path a sweep cannot
+        // take: the files are written by now, and the run goes on.
+        const error = await tryRemoveDirectory(targetPath);
+        if (error !== undefined) {
+          this.logger.warn(
+            `Could not delete directory ${loggedPath}: ${stripControlCharacters(formatError(error))}`,
+          );
+          continue;
+        }
+        this.logger.info(`Deleted ${kind}: ${loggedPath}`);
       } else {
-        await (kind === "directory" ? removeDirectory(targetPath) : removeFile(targetPath));
+        await removeFile(targetPath);
         this.logger.info(`Deleted ${kind}: ${loggedPath}`);
       }
+      count += 1;
       this.removedPaths.push({
         path: toPosixPath(relative(resolve(this.outputRoot), resolve(targetPath))),
         kind,
       });
     }
 
-    return paths.size;
+    return count;
   }
 
   /**

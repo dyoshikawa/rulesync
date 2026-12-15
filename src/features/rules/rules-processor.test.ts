@@ -1,7 +1,8 @@
 // cspell:ignore gitdir -- the pointer written by a worktree's .git file
 
+import { existsSync } from "node:fs";
 import { chmod, mkdir, symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -15,7 +16,14 @@ import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { buildLanguageInstruction } from "../../types/language.js";
-import { ensureDir, fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
+import {
+  ensureDir,
+  fileExists,
+  findFilesByGlobs,
+  readFileContent,
+  toPosixPath,
+  writeFileContent,
+} from "../../utils/file.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { AgentsMdRule } from "./agentsmd-rule.js";
 import { AugmentcodeLegacyRule } from "./augmentcode-legacy-rule.js";
@@ -2241,8 +2249,175 @@ Start with findings.`,
       expect(paths).not.toContain(join("clones", "app", "AGENTS.md"));
       expect(paths).not.toContain(join("clones", "worktree", "AGENTS.md"));
       expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
-        expect.stringContaining("clones/app"),
-        expect.stringContaining("clones/worktree"),
+        "Skipping rules in 2 directories on import, each of which holds its own .git: clones/app, clones/worktree.",
+      ]);
+    });
+
+    it("should name a single skipped repository on its own", async () => {
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      await writeFileContent(
+        join(testDir, "clones", "app", ".git", "HEAD"),
+        "ref: refs/heads/main\n",
+      );
+      await writeFileContent(join(testDir, "clones", "app", "AGENTS.md"), "# Other repo");
+
+      logger.info.mockClear();
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+      await processor.loadToolFiles();
+
+      expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
+        "Skipping rules in clones/app on import: the directory holds its own .git.",
+      ]);
+    });
+
+    it("should not read another repository to find out whether it holds rules", async () => {
+      // The directory is cut out of the walk, so it is reported even when it
+      // holds no rule file: nothing below it is read to find out.
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      await writeFileContent(
+        join(testDir, "clones", "empty", ".git", "HEAD"),
+        "ref: refs/heads/main\n",
+      );
+      await writeFileContent(join(testDir, "clones", "empty", "src", "index.ts"), "");
+      await writeFileContent(join(testDir, "packages", "api", "AGENTS.md"), "# API");
+
+      logger.info.mockClear();
+      const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "agentsmd" });
+      const paths = (await processor.loadToolFiles()).map((file) =>
+        join(file.getRelativeDirPath(), file.getRelativeFilePath()),
+      );
+
+      expect(paths).toContain(join("packages", "api", "AGENTS.md"));
+      expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
+        "Skipping rules in clones/empty on import: the directory holds its own .git.",
+      ]);
+    });
+
+    describe.each([
+      { rootGit: "no .git", writeRootGit: async (_root: string) => {} },
+      {
+        rootGit: "a .git directory",
+        writeRootGit: async (root: string) => {
+          await writeFileContent(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
+        },
+      },
+      {
+        rootGit: "a .git file",
+        writeRootGit: async (root: string) => {
+          await writeFileContent(join(root, ".git"), "gitdir: ../main/.git/worktrees/wt\n");
+        },
+      },
+    ])("nested repositories with $rootGit at the project root", ({ writeRootGit }) => {
+      it("should import exactly the files the exclusion after the walk would keep", async () => {
+        // Cutting another repository out of the walk must not change what is
+        // imported, only how much is read. The reference below is the rule as
+        // it was applied before: walk everything, then drop each match that
+        // has a directory holding `.git` above it and below the project root.
+        const files = [
+          "AGENTS.md",
+          "packages/api/AGENTS.md",
+          "packages/api/src/AGENTS.md",
+          // A clone, and a package nested inside it.
+          "clones/app/AGENTS.md",
+          "clones/app/packages/web/AGENTS.md",
+          // A worktree or submodule: `.git` is a file.
+          "clones/worktree/AGENTS.md",
+          "clones/worktree/docs/AGENTS.md",
+          // A repository inside a repository.
+          "clones/app/vendored/lib/AGENTS.md",
+          // A repository deep below an ordinary package, and one beside it.
+          "packages/api/third/party/AGENTS.md",
+          "packages/api/third/sibling/AGENTS.md",
+          // A repository that holds no rule file at all.
+          "clones/empty/README.md",
+        ];
+        for (const file of files) {
+          await writeFileContent(join(testDir, file), `# ${file}`);
+        }
+        await writeRootGit(testDir);
+        for (const repository of [
+          "clones/app",
+          "clones/app/vendored/lib",
+          "packages/api/third/party",
+          "clones/empty",
+        ]) {
+          await writeFileContent(join(testDir, repository, ".git", "HEAD"), "ref: x\n");
+        }
+        await writeFileContent(join(testDir, "clones", "worktree", ".git"), "gitdir: x\n");
+
+        const patterns = AgentsMdRule.getNestedFilePatterns();
+        const everyMatch = await findFilesByGlobs(patterns.include, {
+          cwd: testDir,
+          type: "file",
+          followSymbolicLinks: false,
+          ignore: patterns.ignore,
+        });
+        const expected = everyMatch
+          .map((filePath) => toPosixPath(relative(testDir, filePath)))
+          .filter((filePath) => {
+            const segments = filePath.split("/").slice(0, -1);
+            return !segments.some((_, index) =>
+              existsSync(join(testDir, ...segments.slice(0, index + 1), ".git")),
+            );
+          });
+        // The reference itself is pinned, so a mistake in it cannot pass as
+        // agreement.
+        expect(expected).toEqual([
+          "packages/api/AGENTS.md",
+          "packages/api/src/AGENTS.md",
+          "packages/api/third/sibling/AGENTS.md",
+        ]);
+
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "agentsmd",
+        });
+        const nestedPaths = (await processor.loadToolFiles())
+          .map((file) => toPosixPath(join(file.getRelativeDirPath(), file.getRelativeFilePath())))
+          .filter((filePath) => filePath !== "AGENTS.md")
+          .toSorted();
+
+        expect(nestedPaths).toEqual(expected);
+      });
+    });
+
+    it("should still drop a match below another repository the walk never read", async () => {
+      // A pattern with a literal prefix starts reading below the project root,
+      // so the directory holding `.git` above that prefix is never offered to
+      // the walk; the check on each match is what excludes it.
+      const agentsmdFactory = RulesProcessor.getFactory("agentsmd")!;
+      class PrefixedNestedRule extends AgentsMdRule {
+        static override getNestedFilePatterns() {
+          return {
+            include: ["clones/app/packages/**/AGENTS.md", "packages/**/AGENTS.md"],
+            ignore: [],
+          };
+        }
+      }
+      await writeFileContent(join(testDir, "AGENTS.md"), "# Root");
+      await writeFileContent(join(testDir, "clones", "app", ".git", "HEAD"), "ref: x\n");
+      await writeFileContent(
+        join(testDir, "clones", "app", "packages", "web", "AGENTS.md"),
+        "# Other repo",
+      );
+      await writeFileContent(join(testDir, "packages", "api", "AGENTS.md"), "# API");
+
+      logger.info.mockClear();
+      const processor = new RulesProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+        getFactory: () => ({ ...agentsmdFactory, class: PrefixedNestedRule }),
+      });
+      const paths = (await processor.loadToolFiles()).map((file) =>
+        toPosixPath(join(file.getRelativeDirPath(), file.getRelativeFilePath())),
+      );
+
+      expect(paths).toContain("packages/api/AGENTS.md");
+      expect(paths).not.toContain("clones/app/packages/web/AGENTS.md");
+      expect(logger.info.mock.calls.map(([message]) => message)).toEqual([
+        "Skipping rules in clones/app on import: the directory holds its own .git.",
       ]);
     });
 

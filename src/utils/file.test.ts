@@ -1,5 +1,5 @@
 import { chmod, link, realpath, stat, symlink } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -55,6 +55,7 @@ import {
   SymlinkRefusedError,
   toKebabCaseFilename,
   toPosixPath,
+  tryRemoveDirectory,
   validateOutputRoot,
   writeFileBuffer,
   writeFileContent,
@@ -1918,6 +1919,161 @@ describe("file utilities", () => {
         },
       );
 
+      describe("skipDirectory", () => {
+        beforeEach(async () => {
+          await writeFileContent(join(testDir, "tree", "top.md"), "top");
+          await writeFileContent(join(testDir, "tree", "kept", "a.md"), "a");
+          await writeFileContent(join(testDir, "tree", "kept", "deep", "b.md"), "b");
+          await writeFileContent(join(testDir, "tree", "skipped", "c.md"), "c");
+          await writeFileContent(join(testDir, "tree", "skipped", "deep", "d.md"), "d");
+          await writeFileContent(join(testDir, "tree", "kept", "skipped", "e.md"), "e");
+        });
+
+        const relativeTo = (root: string, paths: string[]): string[] =>
+          paths.map((path) => toPosixPath(relative(root, path))).toSorted();
+
+        it.each([{ followSymbolicLinks: true }, { followSymbolicLinks: false }])(
+          "should report nothing below a directory it is told to skip (followSymbolicLinks: $followSymbolicLinks)",
+          async ({ followSymbolicLinks }) => {
+            const root = join(testDir, "tree");
+            const asked: string[] = [];
+
+            const results = await findFilesByGlobs("**/*.md", {
+              cwd: root,
+              type: "file",
+              followSymbolicLinks,
+              skipDirectory: (dirPath) => {
+                asked.push(dirPath);
+                return dirPath.endsWith("skipped");
+              },
+            });
+
+            expect(relativeTo(root, results)).toEqual(["kept/a.md", "kept/deep/b.md", "top.md"]);
+            // Absolute paths, the starting directory included, and nothing below
+            // a skipped directory: it was never read, so never offered.
+            expect(relativeTo(root, asked)).toEqual([
+              "",
+              "kept",
+              "kept/deep",
+              "kept/skipped",
+              "skipped",
+            ]);
+            expect(asked.every((dirPath) => dirPath === resolve(dirPath))).toBe(true);
+          },
+        );
+
+        it("should give the same results as dropping the matches below such a directory afterwards", async () => {
+          const root = join(testDir, "tree");
+          const isSkipped = (dirPath: string): boolean => dirPath.endsWith("skipped");
+
+          const pruned = await findFilesByGlobs("**/*.md", {
+            cwd: root,
+            type: "file",
+            skipDirectory: isSkipped,
+          });
+          const filtered = (await findFilesByGlobs("**/*.md", { cwd: root, type: "file" })).filter(
+            (filePath) => !relative(root, filePath).split(sep).slice(0, -1).includes("skipped"),
+          );
+
+          expect(pruned).toEqual(filtered);
+        });
+
+        it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+          "should not read a skipped directory at all",
+          async () => {
+            // Without `suppressErrors` an unreadable directory fails the walk, so
+            // a walk that completes never tried to read this one.
+            const root = join(testDir, "tree");
+            const locked = join(root, "skipped", "locked");
+            await ensureDir(locked);
+            await chmod(locked, 0o000);
+            try {
+              await expect(
+                findFilesByGlobs("**/*.md", { cwd: root, type: "file" }),
+              ).rejects.toMatchObject({ code: "EACCES" });
+
+              const results = await findFilesByGlobs("**/*.md", {
+                cwd: root,
+                type: "file",
+                skipDirectory: (dirPath) => dirPath === join(root, "skipped"),
+              });
+              expect(relativeTo(root, results)).toEqual([
+                "kept/a.md",
+                "kept/deep/b.md",
+                "kept/skipped/e.md",
+                "top.md",
+              ]);
+            } finally {
+              await chmod(locked, 0o755);
+            }
+          },
+        );
+
+        it("should not ask about a directory `ignore` already leaves out", async () => {
+          const root = join(testDir, "tree");
+          await writeFileContent(join(root, "node_modules", "pkg", "g.md"), "g");
+          const asked: string[] = [];
+
+          await findFilesByGlobs("**/*.md", {
+            cwd: root,
+            type: "file",
+            ignore: ["**/node_modules/**"],
+            skipDirectory: (dirPath) => {
+              asked.push(dirPath);
+              return false;
+            },
+          });
+
+          expect(relativeTo(root, asked)).toEqual([
+            "",
+            "kept",
+            "kept/deep",
+            "kept/skipped",
+            "skipped",
+            "skipped/deep",
+          ]);
+        });
+
+        it("should only ask about the directories a pattern with a literal prefix reads", async () => {
+          // The walk starts at `kept`, so `tree` itself is never offered: a rule
+          // that must hold for every result cannot rest on this hook alone.
+          const root = join(testDir, "tree");
+          const asked: string[] = [];
+
+          const results = await findFilesByGlobs("kept/**/*.md", {
+            cwd: root,
+            type: "file",
+            skipDirectory: (dirPath) => {
+              asked.push(dirPath);
+              return false;
+            },
+          });
+
+          expect(relativeTo(root, results)).toEqual([
+            "kept/a.md",
+            "kept/deep/b.md",
+            "kept/skipped/e.md",
+          ]);
+          expect(relativeTo(root, asked)).toEqual(["kept", "kept/deep", "kept/skipped"]);
+        });
+
+        it.skipIf(process.platform === "win32")(
+          "should keep the link cycle check when it skips directories",
+          async () => {
+            const root = join(testDir, "tree");
+            await symlink(root, join(root, "kept", "loop"));
+
+            const results = await findFilesByGlobs("**/*.md", {
+              cwd: root,
+              type: "file",
+              skipDirectory: (dirPath) => dirPath.endsWith("skipped"),
+            });
+
+            expect(relativeTo(root, results)).toEqual(["kept/a.md", "kept/deep/b.md", "top.md"]);
+          },
+        );
+      });
+
       describe("type filtering", () => {
         it("should find only files when type is 'file'", async () => {
           const results = await findFilesByGlobs(join(testDir, "**/*"), { type: "file" });
@@ -2409,6 +2565,59 @@ describe("file utilities", () => {
         const dirPath = join(testDir, "nonexistent");
         await expect(removeDirectory(dirPath)).resolves.toBeUndefined();
       });
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should stay best-effort for a directory it cannot empty",
+        async () => {
+          const dirPath = join(testDir, "locked");
+          await writeFileContent(join(dirPath, "file.txt"), "content");
+          await chmod(dirPath, 0o000);
+          try {
+            await expect(removeDirectory(dirPath)).resolves.toBeUndefined();
+            expect(await directoryExists(dirPath)).toBe(true);
+          } finally {
+            await chmod(dirPath, 0o755);
+          }
+        },
+      );
+    });
+
+    describe("tryRemoveDirectory", () => {
+      it("should remove a directory and its contents and report nothing", async () => {
+        const dirPath = join(testDir, "toremove");
+        await writeFileContent(join(dirPath, "nested", "file.txt"), "content");
+
+        expect(await tryRemoveDirectory(dirPath)).toBeUndefined();
+        expect(await directoryExists(dirPath)).toBe(false);
+      });
+
+      it("should report nothing for a directory that is already gone", async () => {
+        expect(await tryRemoveDirectory(join(testDir, "nonexistent"))).toBeUndefined();
+      });
+
+      it("should report nothing for the dangerous paths it refuses", async () => {
+        for (const path of [".", "/", "~", "src", "node_modules", ""]) {
+          expect(await tryRemoveDirectory(path)).toBeUndefined();
+        }
+      });
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should hand back the error for a mode-000 directory it cannot empty",
+        async () => {
+          const dirPath = join(testDir, "locked");
+          await writeFileContent(join(dirPath, "file.txt"), "content");
+          await chmod(dirPath, 0o000);
+          try {
+            const error = await tryRemoveDirectory(dirPath);
+
+            expect(error).toBeInstanceOf(Error);
+            expect(error).toMatchObject({ code: "EACCES" });
+            expect(await directoryExists(dirPath)).toBe(true);
+          } finally {
+            await chmod(dirPath, 0o755);
+          }
+        },
+      );
     });
   });
 

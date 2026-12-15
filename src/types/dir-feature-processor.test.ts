@@ -10,7 +10,7 @@ import {
   ensureDir,
   readFileBufferOrNull,
   readFileContentOrNull,
-  removeDirectory,
+  tryRemoveDirectory,
   removeFile,
   restoreMissingExecutableBit,
   writeFileBuffer,
@@ -27,6 +27,7 @@ vi.mock("../utils/file.js", async () => {
     readFileContentOrNull: vi.fn().mockResolvedValue(null),
     readFileBufferOrNull: vi.fn().mockResolvedValue(null),
     removeDirectory: vi.fn(),
+    tryRemoveDirectory: vi.fn(),
     removeFile: vi.fn(),
     ensureDir: vi.fn(),
     writeFileContent: vi.fn(),
@@ -197,9 +198,9 @@ describe("DirFeatureProcessor", () => {
       const count = await processor.removeOrphanAiDirs(existingDirs, generatedDirs);
 
       expect(count).toBe(2);
-      expect(removeDirectory).toHaveBeenCalledTimes(2);
-      expect(removeDirectory).toHaveBeenCalledWith("/path/to/orphan1");
-      expect(removeDirectory).toHaveBeenCalledWith("/path/to/orphan2");
+      expect(tryRemoveDirectory).toHaveBeenCalledTimes(2);
+      expect(tryRemoveDirectory).toHaveBeenCalledWith("/path/to/orphan1");
+      expect(tryRemoveDirectory).toHaveBeenCalledWith("/path/to/orphan2");
       // Symmetric with the dry-run case below: a real `--delete` run has to
       // report the directories it removed.
       expect(logger.info).toHaveBeenCalledWith('Deleted directory: "/path/to/orphan1"');
@@ -207,6 +208,51 @@ describe("DirFeatureProcessor", () => {
       expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("kept"));
       // The backstop must stay invisible on the ordinary path: a warning here
       // would mean every `--delete` run tells the user it refused something.
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should warn instead of claiming a directory it could not delete", async () => {
+      const logger = createMockLogger();
+      const processor = new TestDirProcessor({ logger, outputRoot: "/path/to" });
+      const failure = Object.assign(
+        new Error("EACCES: permission denied, scandir '/path/to/lo\ncked'"),
+        { code: "EACCES" },
+      );
+      // Once: `clearAllMocks` between tests keeps an implementation in place.
+      vi.mocked(tryRemoveDirectory).mockResolvedValueOnce(failure);
+
+      const count = await processor.removeOrphanAiDirs(
+        [
+          createMockDir({ dirPath: "/path/to/locked" }),
+          createMockDir({ dirPath: "/path/to/orphan" }),
+        ],
+        [],
+      );
+
+      // Only the directory that is really gone is counted, logged and recorded.
+      expect(count).toBe(1);
+      expect(logger.info).toHaveBeenCalledWith('Deleted directory: "/path/to/orphan"');
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("locked"));
+      expect(processor.getRemovedPaths()).toEqual([{ path: "orphan", kind: "directory" }]);
+      // One line, with the reason: the error text carries a path off disk.
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        `Could not delete directory "/path/to/locked": Error: EACCES: permission denied, scandir '/path/to/locked'`,
+      );
+    });
+
+    it("should stay quiet about a directory that was already gone", async () => {
+      // `tryRemoveDirectory` answers `undefined` for a missing directory
+      // (ENOENT), which is the state the sweep wanted.
+      const logger = createMockLogger();
+      const processor = new TestDirProcessor({ logger, outputRoot: "/path/to" });
+
+      const count = await processor.removeOrphanAiDirs(
+        [createMockDir({ dirPath: "/path/to/gone" })],
+        [],
+      );
+
+      expect(count).toBe(1);
+      expect(logger.info).toHaveBeenCalledWith('Deleted directory: "/path/to/gone"');
       expect(logger.warn).not.toHaveBeenCalled();
     });
 
@@ -225,7 +271,7 @@ describe("DirFeatureProcessor", () => {
       const count = await processor.removeOrphanAiDirs(existingDirs, generatedDirs);
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
     });
 
     it("should strip control characters from the deletion log", async () => {
@@ -257,7 +303,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         'Refusing to delete "/path/to/root": it is the root it was found in, not a directory ' +
           "inside that root",
@@ -274,7 +320,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         'Refusing to delete "/path/to/elsewhere": it is not inside "/path/to/root", the root it ' +
           "was found in",
@@ -294,7 +340,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(1);
-      expect(removeDirectory).toHaveBeenCalledWith("/path/to/root/..cache");
+      expect(tryRemoveDirectory).toHaveBeenCalledWith("/path/to/root/..cache");
     });
 
     it("should still remove a directory nested below the root it was found in", async () => {
@@ -310,7 +356,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(1);
-      expect(removeDirectory).toHaveBeenCalledWith("/path/to/root/nested/orphan");
+      expect(tryRemoveDirectory).toHaveBeenCalledWith("/path/to/root/nested/orphan");
     });
 
     it("should report a candidate that disowns a directory which is not the root", async () => {
@@ -333,7 +379,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         'Refusing to delete "/path/to/root/elsewhere": it does not own that directory, and it ' +
           'is not the shared root "/path/to/root" it was found in either',
@@ -359,7 +405,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining('it is not inside "/path/to/root"'),
       );
@@ -378,7 +424,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         'Refusing to delete "/elsewhere/root/orphan": the root "/elsewhere/root" it was found ' +
           'in is not inside "/path/to", the directory this run writes to',
@@ -400,7 +446,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         `Refusing to delete "${sharedRoot}": the root "${sharedRoot}" it was found in is not ` +
           'inside "/path/to", the directory this run writes to',
@@ -421,7 +467,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining('the root "/" it was found in is not inside "/path/to"'),
       );
@@ -444,7 +490,7 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(1);
-      expect(removeDirectory).toHaveBeenCalledExactlyOnceWith("/path/to/orphan");
+      expect(tryRemoveDirectory).toHaveBeenCalledExactlyOnceWith("/path/to/orphan");
     });
 
     it("should not remove any dirs when all existing dirs are in generated", async () => {
@@ -466,7 +512,7 @@ describe("DirFeatureProcessor", () => {
       const count = await processor.removeOrphanAiDirs(existingDirs, generatedDirs);
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
     });
 
     it("should remove all dirs when generated is empty", async () => {
@@ -485,9 +531,9 @@ describe("DirFeatureProcessor", () => {
       const count = await processor.removeOrphanAiDirs(existingDirs, generatedDirs);
 
       expect(count).toBe(2);
-      expect(removeDirectory).toHaveBeenCalledTimes(2);
-      expect(removeDirectory).toHaveBeenCalledWith("/path/to/dir1");
-      expect(removeDirectory).toHaveBeenCalledWith("/path/to/dir2");
+      expect(tryRemoveDirectory).toHaveBeenCalledTimes(2);
+      expect(tryRemoveDirectory).toHaveBeenCalledWith("/path/to/dir1");
+      expect(tryRemoveDirectory).toHaveBeenCalledWith("/path/to/dir2");
     });
 
     it("should return count without removing dirs in dry-run mode", async () => {
@@ -509,7 +555,7 @@ describe("DirFeatureProcessor", () => {
       const count = await processor.removeOrphanAiDirs(existingDirs, generatedDirs);
 
       expect(count).toBe(2);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.info).toHaveBeenCalledWith(
         '[DRY RUN] Would delete directory: "/path/to/orphan1"',
       );
@@ -555,7 +601,7 @@ describe("DirFeatureProcessor", () => {
       const count = await processor.removeOrphanAiDirs(existingDirs, []);
 
       expect(count).toBe(0);
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining(sharedRoot));
       expect(logger.debug).toHaveBeenCalledWith(
         `Skipping orphan sweep for "knowledge": "${sharedRoot}" is a shared root, not a ` +
@@ -585,8 +631,8 @@ describe("DirFeatureProcessor", () => {
       );
 
       expect(count).toBe(1);
-      expect(removeDirectory).toHaveBeenCalledTimes(1);
-      expect(removeDirectory).toHaveBeenCalledWith("/path/to/orphan");
+      expect(tryRemoveDirectory).toHaveBeenCalledTimes(1);
+      expect(tryRemoveDirectory).toHaveBeenCalledWith("/path/to/orphan");
     });
 
     it("should not remove a shared root even in dry-run mode", async () => {
@@ -625,7 +671,7 @@ describe("DirFeatureProcessor", () => {
 
       await processor.removeOrphanAiDirs(existingDirs, generatedDirs);
 
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
     });
   });
 
@@ -1041,7 +1087,7 @@ describe("DirFeatureProcessor", () => {
         `Deleted file: ${JSON.stringify(join(root, "stale.md"))}`,
       );
       // The root itself, and everything else in it, is left alone.
-      expect(removeDirectory).not.toHaveBeenCalled();
+      expect(tryRemoveDirectory).not.toHaveBeenCalled();
       expect(logger.warn).not.toHaveBeenCalled();
     });
 

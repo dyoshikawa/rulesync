@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 
 import { encode } from "@toon-format/toon";
@@ -388,6 +389,20 @@ async function findNestedGitRepository({
       : undefined;
   cache.set(directory, repository);
   return repository;
+}
+
+/**
+ * Whether a directory holds a `.git` entry, read the way
+ * {@link findNestedGitRepository} reads it (`stat`: a directory, a file, or a
+ * link to either; an entry that cannot be read does not count), but
+ * synchronously, for the glob walk's directory hook.
+ */
+function holdsGitEntrySync(directory: string): boolean {
+  try {
+    return statSync(join(directory, ".git"), { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 export class RulesProcessor extends FeatureProcessor {
@@ -2476,21 +2491,37 @@ below, in addition to the built-in functions.`;
     // pair of directory symlinks from exploding the traversal. A directory the
     // user cannot read, such as a Docker volume owned by root, is skipped:
     // it holds nothing to import, and failing on it would drop every rule.
+    //
+    // A `.git` boundary stops the walk: a workspace folder can hold other
+    // clones, worktrees or submodules, whose instruction files are not this
+    // project's subprojects. Such a directory is read as empty, so the trees
+    // below it — a whole checkout, with its dependencies and build output — are
+    // never walked. The project root is exempt because it normally holds the
+    // repository's own `.git`.
+    const rootDir = resolve(this.outputRoot);
+    const skippedRepositories = new Set<string>();
     const matchedPaths = await findFilesByGlobs(patterns.include, {
       cwd: this.outputRoot,
       type: "file",
       followSymbolicLinks: false,
       ignore: patterns.ignore,
       suppressErrors: true,
+      skipDirectory: (dirPath) => {
+        if (dirPath === rootDir || !holdsGitEntrySync(dirPath)) {
+          return false;
+        }
+        skippedRepositories.add(dirPath);
+        return true;
+      },
     });
 
-    // A `.git` boundary stops the walk: a workspace folder can hold other
-    // clones, worktrees or submodules, whose instruction files are not this
-    // project's subprojects. The nearest boundary is checked first and cached,
-    // since many matches share the same ancestor directories.
-    const rootDir = resolve(this.outputRoot);
+    // The walk only asks about the directories it reads, and a pattern with a
+    // literal prefix starts below the root, so every match is still checked
+    // against the directories above it. This is the rule itself; cutting the
+    // walk short above only saves reading what this would drop anyway. The
+    // nearest boundary is checked first and cached, since many matches share
+    // the same ancestor directories.
     const repositoryCache = new Map<string, string | undefined>();
-    const skippedRepositories = new Set<string>();
     const outsideOtherRepositories: string[] = [];
     for (const filePath of matchedPaths) {
       const repository = await findNestedGitRepository({
@@ -2500,12 +2531,25 @@ below, in addition to the built-in functions.`;
       });
       if (repository === undefined) {
         outsideOtherRepositories.push(filePath);
-      } else if (!skippedRepositories.has(repository)) {
+      } else {
         skippedRepositories.add(repository);
-        this.logger.info(
-          `Skipping rules in ${stripControlCharacters(toPosixPath(relative(rootDir, repository)))} on import: the directory holds its own .git.`,
-        );
       }
+    }
+    // One line however many there are: a directory is named here whether or not
+    // it holds a rule file, since it is never read to find out, and a tree of
+    // submodules would otherwise print a line each. Sorted, because the walk
+    // meets directories in the order the filesystem lists them.
+    const skippedRepositoryPaths = [...skippedRepositories]
+      .map((repository) => stripControlCharacters(toPosixPath(relative(rootDir, repository))))
+      .toSorted();
+    if (skippedRepositoryPaths.length === 1) {
+      this.logger.info(
+        `Skipping rules in ${skippedRepositoryPaths[0]} on import: the directory holds its own .git.`,
+      );
+    } else if (skippedRepositoryPaths.length > 1) {
+      this.logger.info(
+        `Skipping rules in ${skippedRepositoryPaths.length} directories on import, each of which holds its own .git: ${skippedRepositoryPaths.join(", ")}.`,
+      );
     }
 
     // The project's own statement of what is not its source. Without it a
