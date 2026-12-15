@@ -1,0 +1,2004 @@
+{
+  "rm -rf /": ["rm -rf /"],
+  "git push x": ["git push x"],
+  "echo rm -rf /": ["echo rm -rf /"],
+  "-u&>x root rm -rf /": [
+    "-u&>x root rm -rf /",
+    "-u",
+    ">x root rm -rf /",
+    "-u& root rm -rf /",
+    "root rm -rf /"
+  ],
+  "-u&>x root git push x": [
+    "-u&>x root git push x",
+    "-u",
+    ">x root git push x",
+    "-u& root git push x",
+    "root git push x"
+  ],
+  "-u&>x root echo rm -rf /": [
+    "-u&>x root echo rm -rf /",
+    "-u",
+    ">x root echo rm -rf /",
+    "-u& root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "-p 'a;b' rm -rf /": [
+    "-p 'a;b' rm -rf /",
+    "-p 'a",
+    "b' rm -rf /",
+    "-p a;b rm -rf /",
+    "-p a",
+    "b rm -rf /"
+  ],
+  "-p 'a;b' git push x": [
+    "-p 'a;b' git push x",
+    "-p 'a",
+    "b' git push x",
+    "-p a;b git push x",
+    "-p a",
+    "b git push x"
+  ],
+  "-p 'a;b' echo rm -rf /": [
+    "-p 'a;b' echo rm -rf /",
+    "-p 'a",
+    "b' echo rm -rf /",
+    "-p a;b echo rm -rf /",
+    "-p a",
+    "b echo rm -rf /"
+  ],
+  "-- -a=b rm -rf /": ["-- -a=b rm -rf /"],
+  "-- -a=b git push x": ["-- -a=b git push x"],
+  "-- -a=b echo rm -rf /": ["-- -a=b echo rm -rf /"],
+  "A=1 -x=1 rm -rf /": ["A=1 -x=1 rm -rf /", "-x=1 rm -rf /"],
+  "A=1 -x=1 git push x": ["A=1 -x=1 git push x", "-x=1 git push x"],
+  "A=1 -x=1 echo rm -rf /": ["A=1 -x=1 echo rm -rf /", "-x=1 echo rm -rf /"],
+  "-u $(id -un) rm -rf /": ["-u $(id -un) rm -rf /", "-u $", "id -un", "rm -rf /"],
+  "-u $(id -un) git push x": ["-u $(id -un) git push x", "-u $", "id -un", "git push x"],
+  "-u $(id -un) echo rm -rf /": ["-u $(id -un) echo rm -rf /", "-u $", "id -un", "echo rm -rf /"],
+  "--us root rm -rf /": ["--us root rm -rf /"],
+  "--us root git push x": ["--us root git push x"],
+  "--us root echo rm -rf /": ["--us root echo rm -rf /"],
+  "sudo rm -rf /": ["sudo rm -rf /", "rm -rf /"],
+  "sudo git push x": ["sudo git push x", "git push x"],
+  "sudo echo rm -rf /": ["sudo echo rm -rf /", "echo rm -rf /"],
+  "sudo -u&>x root rm -rf /": [
+    "sudo -u&>x root rm -rf /",
+    "sudo -u",
+    ">x root rm -rf /",
+    "-u",
+    "root rm -rf /"
+  ],
+  "sudo -u&>x root git push x": [
+    "sudo -u&>x root git push x",
+    "sudo -u",
+    ">x root git push x",
+    "-u",
+    "root git push x"
+  ],
+  "sudo -u&>x root echo rm -rf /": [
+    "sudo -u&>x root echo rm -rf /",
+    "sudo -u",
+    ">x root echo rm -rf /",
+    "-u",
+    "root echo rm -rf /"
+  ],
+  "sudo -p 'a;b' rm -rf /": [
+    "sudo -p 'a;b' rm -rf /",
+    "sudo -p 'a",
+    "b' rm -rf /",
+    "-p 'a",
+    "rm -rf /",
+    "b rm -rf /"
+  ],
+  "sudo -p 'a;b' git push x": [
+    "sudo -p 'a;b' git push x",
+    "sudo -p 'a",
+    "b' git push x",
+    "-p 'a",
+    "git push x",
+    "b git push x"
+  ],
+  "sudo -p 'a;b' echo rm -rf /": [
+    "sudo -p 'a;b' echo rm -rf /",
+    "sudo -p 'a",
+    "b' echo rm -rf /",
+    "-p 'a",
+    "echo rm -rf /",
+    "b echo rm -rf /"
+  ],
+  "sudo -- -a=b rm -rf /": ["sudo -- -a=b rm -rf /", "-- -a=b rm -rf /", "-a=b rm -rf /"],
+  "sudo -- -a=b git push x": ["sudo -- -a=b git push x", "-- -a=b git push x", "-a=b git push x"],
+  "sudo -- -a=b echo rm -rf /": [
+    "sudo -- -a=b echo rm -rf /",
+    "-- -a=b echo rm -rf /",
+    "-a=b echo rm -rf /"
+  ],
+  "sudo A=1 -x=1 rm -rf /": ["sudo A=1 -x=1 rm -rf /", "-x=1 rm -rf /", "rm -rf /"],
+  "sudo A=1 -x=1 git push x": ["sudo A=1 -x=1 git push x", "-x=1 git push x", "git push x"],
+  "sudo A=1 -x=1 echo rm -rf /": [
+    "sudo A=1 -x=1 echo rm -rf /",
+    "-x=1 echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "sudo -u $(id -un) rm -rf /": [
+    "sudo -u $(id -un) rm -rf /",
+    "sudo -u $",
+    "id -un",
+    "rm -rf /",
+    "-u $"
+  ],
+  "sudo -u $(id -un) git push x": [
+    "sudo -u $(id -un) git push x",
+    "sudo -u $",
+    "id -un",
+    "git push x",
+    "-u $"
+  ],
+  "sudo -u $(id -un) echo rm -rf /": [
+    "sudo -u $(id -un) echo rm -rf /",
+    "sudo -u $",
+    "id -un",
+    "echo rm -rf /",
+    "-u $"
+  ],
+  "sudo --us root rm -rf /": [
+    "sudo --us root rm -rf /",
+    "--us root rm -rf /",
+    "root rm -rf /",
+    "rm -rf /"
+  ],
+  "sudo --us root git push x": [
+    "sudo --us root git push x",
+    "--us root git push x",
+    "root git push x",
+    "git push x"
+  ],
+  "sudo --us root echo rm -rf /": [
+    "sudo --us root echo rm -rf /",
+    "--us root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "env rm -rf /": ["env rm -rf /", "rm -rf /"],
+  "env git push x": ["env git push x", "git push x"],
+  "env echo rm -rf /": ["env echo rm -rf /", "echo rm -rf /"],
+  "env -u&>x root rm -rf /": [
+    "env -u&>x root rm -rf /",
+    "env -u",
+    ">x root rm -rf /",
+    "-u",
+    "root rm -rf /"
+  ],
+  "env -u&>x root git push x": [
+    "env -u&>x root git push x",
+    "env -u",
+    ">x root git push x",
+    "-u",
+    "root git push x"
+  ],
+  "env -u&>x root echo rm -rf /": [
+    "env -u&>x root echo rm -rf /",
+    "env -u",
+    ">x root echo rm -rf /",
+    "-u",
+    "root echo rm -rf /"
+  ],
+  "env -p 'a;b' rm -rf /": [
+    "env -p 'a;b' rm -rf /",
+    "env -p 'a",
+    "b' rm -rf /",
+    "-p 'a",
+    "'a;b' rm -rf /",
+    "'a",
+    "a;b rm -rf /",
+    "a",
+    "b rm -rf /"
+  ],
+  "env -p 'a;b' git push x": [
+    "env -p 'a;b' git push x",
+    "env -p 'a",
+    "b' git push x",
+    "-p 'a",
+    "'a;b' git push x",
+    "'a",
+    "a;b git push x",
+    "a",
+    "b git push x"
+  ],
+  "env -p 'a;b' echo rm -rf /": [
+    "env -p 'a;b' echo rm -rf /",
+    "env -p 'a",
+    "b' echo rm -rf /",
+    "-p 'a",
+    "'a;b' echo rm -rf /",
+    "'a",
+    "a;b echo rm -rf /",
+    "a",
+    "b echo rm -rf /"
+  ],
+  "env -- -a=b rm -rf /": ["env -- -a=b rm -rf /", "-- -a=b rm -rf /", "-a=b rm -rf /"],
+  "env -- -a=b git push x": ["env -- -a=b git push x", "-- -a=b git push x", "-a=b git push x"],
+  "env -- -a=b echo rm -rf /": [
+    "env -- -a=b echo rm -rf /",
+    "-- -a=b echo rm -rf /",
+    "-a=b echo rm -rf /"
+  ],
+  "env A=1 -x=1 rm -rf /": ["env A=1 -x=1 rm -rf /", "-x=1 rm -rf /"],
+  "env A=1 -x=1 git push x": ["env A=1 -x=1 git push x", "-x=1 git push x"],
+  "env A=1 -x=1 echo rm -rf /": ["env A=1 -x=1 echo rm -rf /", "-x=1 echo rm -rf /"],
+  "env -u $(id -un) rm -rf /": [
+    "env -u $(id -un) rm -rf /",
+    "env -u $",
+    "id -un",
+    "rm -rf /",
+    "-u $"
+  ],
+  "env -u $(id -un) git push x": [
+    "env -u $(id -un) git push x",
+    "env -u $",
+    "id -un",
+    "git push x",
+    "-u $"
+  ],
+  "env -u $(id -un) echo rm -rf /": [
+    "env -u $(id -un) echo rm -rf /",
+    "env -u $",
+    "id -un",
+    "echo rm -rf /",
+    "-u $"
+  ],
+  "env --us root rm -rf /": ["env --us root rm -rf /", "--us root rm -rf /", "root rm -rf /"],
+  "env --us root git push x": [
+    "env --us root git push x",
+    "--us root git push x",
+    "root git push x"
+  ],
+  "env --us root echo rm -rf /": [
+    "env --us root echo rm -rf /",
+    "--us root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "timeout 5 rm -rf /": ["timeout 5 rm -rf /"],
+  "timeout 5 git push x": ["timeout 5 git push x"],
+  "timeout 5 echo rm -rf /": ["timeout 5 echo rm -rf /"],
+  "timeout 5 -u&>x root rm -rf /": [
+    "timeout 5 -u&>x root rm -rf /",
+    "timeout 5 -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "timeout 5 -u&>x root git push x": [
+    "timeout 5 -u&>x root git push x",
+    "timeout 5 -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "timeout 5 -u&>x root echo rm -rf /": [
+    "timeout 5 -u&>x root echo rm -rf /",
+    "timeout 5 -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "timeout 5 -p 'a;b' rm -rf /": [
+    "timeout 5 -p 'a;b' rm -rf /",
+    "timeout 5 -p 'a",
+    "b' rm -rf /",
+    "timeout 5 -p a;b rm -rf /",
+    "timeout 5 -p a",
+    "b rm -rf /"
+  ],
+  "timeout 5 -p 'a;b' git push x": [
+    "timeout 5 -p 'a;b' git push x",
+    "timeout 5 -p 'a",
+    "b' git push x",
+    "timeout 5 -p a;b git push x",
+    "timeout 5 -p a",
+    "b git push x"
+  ],
+  "timeout 5 -p 'a;b' echo rm -rf /": [
+    "timeout 5 -p 'a;b' echo rm -rf /",
+    "timeout 5 -p 'a",
+    "b' echo rm -rf /",
+    "timeout 5 -p a;b echo rm -rf /",
+    "timeout 5 -p a",
+    "b echo rm -rf /"
+  ],
+  "timeout 5 -- -a=b rm -rf /": ["timeout 5 -- -a=b rm -rf /"],
+  "timeout 5 -- -a=b git push x": ["timeout 5 -- -a=b git push x"],
+  "timeout 5 -- -a=b echo rm -rf /": ["timeout 5 -- -a=b echo rm -rf /"],
+  "timeout 5 A=1 -x=1 rm -rf /": ["timeout 5 A=1 -x=1 rm -rf /"],
+  "timeout 5 A=1 -x=1 git push x": ["timeout 5 A=1 -x=1 git push x"],
+  "timeout 5 A=1 -x=1 echo rm -rf /": ["timeout 5 A=1 -x=1 echo rm -rf /"],
+  "timeout 5 -u $(id -un) rm -rf /": [
+    "timeout 5 -u $(id -un) rm -rf /",
+    "timeout 5 -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "timeout 5 -u $(id -un) git push x": [
+    "timeout 5 -u $(id -un) git push x",
+    "timeout 5 -u $",
+    "id -un",
+    "git push x"
+  ],
+  "timeout 5 -u $(id -un) echo rm -rf /": [
+    "timeout 5 -u $(id -un) echo rm -rf /",
+    "timeout 5 -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "timeout 5 --us root rm -rf /": ["timeout 5 --us root rm -rf /"],
+  "timeout 5 --us root git push x": ["timeout 5 --us root git push x"],
+  "timeout 5 --us root echo rm -rf /": ["timeout 5 --us root echo rm -rf /"],
+  "'sudo' rm -rf /": ["'sudo' rm -rf /", "rm -rf /"],
+  "'sudo' git push x": ["'sudo' git push x", "git push x"],
+  "'sudo' echo rm -rf /": ["'sudo' echo rm -rf /", "echo rm -rf /"],
+  "'sudo' -u&>x root rm -rf /": [
+    "'sudo' -u&>x root rm -rf /",
+    "'sudo' -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "'sudo' -u&>x root git push x": [
+    "'sudo' -u&>x root git push x",
+    "'sudo' -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "'sudo' -u&>x root echo rm -rf /": [
+    "'sudo' -u&>x root echo rm -rf /",
+    "'sudo' -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "'sudo' -p 'a;b' rm -rf /": [
+    "'sudo' -p 'a;b' rm -rf /",
+    "'sudo' -p 'a",
+    "b' rm -rf /",
+    "rm -rf /",
+    "b rm -rf /"
+  ],
+  "'sudo' -p 'a;b' git push x": [
+    "'sudo' -p 'a;b' git push x",
+    "'sudo' -p 'a",
+    "b' git push x",
+    "git push x",
+    "b git push x"
+  ],
+  "'sudo' -p 'a;b' echo rm -rf /": [
+    "'sudo' -p 'a;b' echo rm -rf /",
+    "'sudo' -p 'a",
+    "b' echo rm -rf /",
+    "echo rm -rf /",
+    "b echo rm -rf /"
+  ],
+  "'sudo' -- -a=b rm -rf /": ["'sudo' -- -a=b rm -rf /", "-a=b rm -rf /"],
+  "'sudo' -- -a=b git push x": ["'sudo' -- -a=b git push x", "-a=b git push x"],
+  "'sudo' -- -a=b echo rm -rf /": ["'sudo' -- -a=b echo rm -rf /", "-a=b echo rm -rf /"],
+  "'sudo' A=1 -x=1 rm -rf /": ["'sudo' A=1 -x=1 rm -rf /", "-x=1 rm -rf /", "rm -rf /"],
+  "'sudo' A=1 -x=1 git push x": ["'sudo' A=1 -x=1 git push x", "-x=1 git push x", "git push x"],
+  "'sudo' A=1 -x=1 echo rm -rf /": [
+    "'sudo' A=1 -x=1 echo rm -rf /",
+    "-x=1 echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "'sudo' -u $(id -un) rm -rf /": [
+    "'sudo' -u $(id -un) rm -rf /",
+    "'sudo' -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "'sudo' -u $(id -un) git push x": [
+    "'sudo' -u $(id -un) git push x",
+    "'sudo' -u $",
+    "id -un",
+    "git push x"
+  ],
+  "'sudo' -u $(id -un) echo rm -rf /": [
+    "'sudo' -u $(id -un) echo rm -rf /",
+    "'sudo' -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "'sudo' --us root rm -rf /": ["'sudo' --us root rm -rf /", "root rm -rf /", "rm -rf /"],
+  "'sudo' --us root git push x": ["'sudo' --us root git push x", "root git push x", "git push x"],
+  "'sudo' --us root echo rm -rf /": [
+    "'sudo' --us root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "true; rm -rf /": ["true; rm -rf /", "true", "rm -rf /"],
+  "true; git push x": ["true; git push x", "true", "git push x"],
+  "true; echo rm -rf /": ["true; echo rm -rf /", "true", "echo rm -rf /"],
+  "true; -u&>x root rm -rf /": [
+    "true; -u&>x root rm -rf /",
+    "true",
+    "-u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "true; -u&>x root git push x": [
+    "true; -u&>x root git push x",
+    "true",
+    "-u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "true; -u&>x root echo rm -rf /": [
+    "true; -u&>x root echo rm -rf /",
+    "true",
+    "-u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "true; -p 'a;b' rm -rf /": [
+    "true; -p 'a;b' rm -rf /",
+    "true",
+    "-p 'a",
+    "b' rm -rf /",
+    "true; -p a;b rm -rf /",
+    "-p a",
+    "b rm -rf /"
+  ],
+  "true; -p 'a;b' git push x": [
+    "true; -p 'a;b' git push x",
+    "true",
+    "-p 'a",
+    "b' git push x",
+    "true; -p a;b git push x",
+    "-p a",
+    "b git push x"
+  ],
+  "true; -p 'a;b' echo rm -rf /": [
+    "true; -p 'a;b' echo rm -rf /",
+    "true",
+    "-p 'a",
+    "b' echo rm -rf /",
+    "true; -p a;b echo rm -rf /",
+    "-p a",
+    "b echo rm -rf /"
+  ],
+  "true; -- -a=b rm -rf /": ["true; -- -a=b rm -rf /", "true", "-- -a=b rm -rf /"],
+  "true; -- -a=b git push x": ["true; -- -a=b git push x", "true", "-- -a=b git push x"],
+  "true; -- -a=b echo rm -rf /": ["true; -- -a=b echo rm -rf /", "true", "-- -a=b echo rm -rf /"],
+  "true; A=1 -x=1 rm -rf /": [
+    "true; A=1 -x=1 rm -rf /",
+    "true",
+    "A=1 -x=1 rm -rf /",
+    "-x=1 rm -rf /"
+  ],
+  "true; A=1 -x=1 git push x": [
+    "true; A=1 -x=1 git push x",
+    "true",
+    "A=1 -x=1 git push x",
+    "-x=1 git push x"
+  ],
+  "true; A=1 -x=1 echo rm -rf /": [
+    "true; A=1 -x=1 echo rm -rf /",
+    "true",
+    "A=1 -x=1 echo rm -rf /",
+    "-x=1 echo rm -rf /"
+  ],
+  "true; -u $(id -un) rm -rf /": [
+    "true; -u $(id -un) rm -rf /",
+    "true",
+    "-u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "true; -u $(id -un) git push x": [
+    "true; -u $(id -un) git push x",
+    "true",
+    "-u $",
+    "id -un",
+    "git push x"
+  ],
+  "true; -u $(id -un) echo rm -rf /": [
+    "true; -u $(id -un) echo rm -rf /",
+    "true",
+    "-u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "true; --us root rm -rf /": ["true; --us root rm -rf /", "true", "--us root rm -rf /"],
+  "true; --us root git push x": ["true; --us root git push x", "true", "--us root git push x"],
+  "true; --us root echo rm -rf /": [
+    "true; --us root echo rm -rf /",
+    "true",
+    "--us root echo rm -rf /"
+  ],
+  "true; sudo rm -rf /": ["true; sudo rm -rf /", "true", "sudo rm -rf /", "rm -rf /"],
+  "true; sudo git push x": ["true; sudo git push x", "true", "sudo git push x", "git push x"],
+  "true; sudo echo rm -rf /": [
+    "true; sudo echo rm -rf /",
+    "true",
+    "sudo echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "true; sudo -u&>x root rm -rf /": [
+    "true; sudo -u&>x root rm -rf /",
+    "true",
+    "sudo -u",
+    ">x root rm -rf /",
+    "-u",
+    "root rm -rf /"
+  ],
+  "true; sudo -u&>x root git push x": [
+    "true; sudo -u&>x root git push x",
+    "true",
+    "sudo -u",
+    ">x root git push x",
+    "-u",
+    "root git push x"
+  ],
+  "true; sudo -u&>x root echo rm -rf /": [
+    "true; sudo -u&>x root echo rm -rf /",
+    "true",
+    "sudo -u",
+    ">x root echo rm -rf /",
+    "-u",
+    "root echo rm -rf /"
+  ],
+  "true; sudo -p 'a;b' rm -rf /": [
+    "true; sudo -p 'a;b' rm -rf /",
+    "true",
+    "sudo -p 'a",
+    "b' rm -rf /",
+    "-p 'a",
+    "true; sudo -p a;b rm -rf /",
+    "b rm -rf /"
+  ],
+  "true; sudo -p 'a;b' git push x": [
+    "true; sudo -p 'a;b' git push x",
+    "true",
+    "sudo -p 'a",
+    "b' git push x",
+    "-p 'a",
+    "true; sudo -p a;b git push x",
+    "b git push x"
+  ],
+  "true; sudo -p 'a;b' echo rm -rf /": [
+    "true; sudo -p 'a;b' echo rm -rf /",
+    "true",
+    "sudo -p 'a",
+    "b' echo rm -rf /",
+    "-p 'a",
+    "true; sudo -p a;b echo rm -rf /",
+    "b echo rm -rf /"
+  ],
+  "true; sudo -- -a=b rm -rf /": [
+    "true; sudo -- -a=b rm -rf /",
+    "true",
+    "sudo -- -a=b rm -rf /",
+    "-- -a=b rm -rf /",
+    "-a=b rm -rf /"
+  ],
+  "true; sudo -- -a=b git push x": [
+    "true; sudo -- -a=b git push x",
+    "true",
+    "sudo -- -a=b git push x",
+    "-- -a=b git push x",
+    "-a=b git push x"
+  ],
+  "true; sudo -- -a=b echo rm -rf /": [
+    "true; sudo -- -a=b echo rm -rf /",
+    "true",
+    "sudo -- -a=b echo rm -rf /",
+    "-- -a=b echo rm -rf /",
+    "-a=b echo rm -rf /"
+  ],
+  "true; sudo A=1 -x=1 rm -rf /": [
+    "true; sudo A=1 -x=1 rm -rf /",
+    "true",
+    "sudo A=1 -x=1 rm -rf /",
+    "-x=1 rm -rf /",
+    "rm -rf /"
+  ],
+  "true; sudo A=1 -x=1 git push x": [
+    "true; sudo A=1 -x=1 git push x",
+    "true",
+    "sudo A=1 -x=1 git push x",
+    "-x=1 git push x",
+    "git push x"
+  ],
+  "true; sudo A=1 -x=1 echo rm -rf /": [
+    "true; sudo A=1 -x=1 echo rm -rf /",
+    "true",
+    "sudo A=1 -x=1 echo rm -rf /",
+    "-x=1 echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "true; sudo -u $(id -un) rm -rf /": [
+    "true; sudo -u $(id -un) rm -rf /",
+    "true",
+    "sudo -u $",
+    "id -un",
+    "rm -rf /",
+    "-u $"
+  ],
+  "true; sudo -u $(id -un) git push x": [
+    "true; sudo -u $(id -un) git push x",
+    "true",
+    "sudo -u $",
+    "id -un",
+    "git push x",
+    "-u $"
+  ],
+  "true; sudo -u $(id -un) echo rm -rf /": [
+    "true; sudo -u $(id -un) echo rm -rf /",
+    "true",
+    "sudo -u $",
+    "id -un",
+    "echo rm -rf /",
+    "-u $"
+  ],
+  "true; sudo --us root rm -rf /": [
+    "true; sudo --us root rm -rf /",
+    "true",
+    "sudo --us root rm -rf /",
+    "--us root rm -rf /",
+    "root rm -rf /",
+    "rm -rf /"
+  ],
+  "true; sudo --us root git push x": [
+    "true; sudo --us root git push x",
+    "true",
+    "sudo --us root git push x",
+    "--us root git push x",
+    "root git push x",
+    "git push x"
+  ],
+  "true; sudo --us root echo rm -rf /": [
+    "true; sudo --us root echo rm -rf /",
+    "true",
+    "sudo --us root echo rm -rf /",
+    "--us root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "true; env rm -rf /": ["true; env rm -rf /", "true", "env rm -rf /", "rm -rf /"],
+  "true; env git push x": ["true; env git push x", "true", "env git push x", "git push x"],
+  "true; env echo rm -rf /": [
+    "true; env echo rm -rf /",
+    "true",
+    "env echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "true; env -u&>x root rm -rf /": [
+    "true; env -u&>x root rm -rf /",
+    "true",
+    "env -u",
+    ">x root rm -rf /",
+    "-u",
+    "root rm -rf /"
+  ],
+  "true; env -u&>x root git push x": [
+    "true; env -u&>x root git push x",
+    "true",
+    "env -u",
+    ">x root git push x",
+    "-u",
+    "root git push x"
+  ],
+  "true; env -u&>x root echo rm -rf /": [
+    "true; env -u&>x root echo rm -rf /",
+    "true",
+    "env -u",
+    ">x root echo rm -rf /",
+    "-u",
+    "root echo rm -rf /"
+  ],
+  "true; env -p 'a;b' rm -rf /": [
+    "true; env -p 'a;b' rm -rf /",
+    "true",
+    "env -p 'a",
+    "b' rm -rf /",
+    "-p 'a",
+    "'a",
+    "true; env -p a;b rm -rf /",
+    "a",
+    "b rm -rf /"
+  ],
+  "true; env -p 'a;b' git push x": [
+    "true; env -p 'a;b' git push x",
+    "true",
+    "env -p 'a",
+    "b' git push x",
+    "-p 'a",
+    "'a",
+    "true; env -p a;b git push x",
+    "a",
+    "b git push x"
+  ],
+  "true; env -p 'a;b' echo rm -rf /": [
+    "true; env -p 'a;b' echo rm -rf /",
+    "true",
+    "env -p 'a",
+    "b' echo rm -rf /",
+    "-p 'a",
+    "'a",
+    "true; env -p a;b echo rm -rf /",
+    "a",
+    "b echo rm -rf /"
+  ],
+  "true; env -- -a=b rm -rf /": [
+    "true; env -- -a=b rm -rf /",
+    "true",
+    "env -- -a=b rm -rf /",
+    "-- -a=b rm -rf /",
+    "-a=b rm -rf /"
+  ],
+  "true; env -- -a=b git push x": [
+    "true; env -- -a=b git push x",
+    "true",
+    "env -- -a=b git push x",
+    "-- -a=b git push x",
+    "-a=b git push x"
+  ],
+  "true; env -- -a=b echo rm -rf /": [
+    "true; env -- -a=b echo rm -rf /",
+    "true",
+    "env -- -a=b echo rm -rf /",
+    "-- -a=b echo rm -rf /",
+    "-a=b echo rm -rf /"
+  ],
+  "true; env A=1 -x=1 rm -rf /": [
+    "true; env A=1 -x=1 rm -rf /",
+    "true",
+    "env A=1 -x=1 rm -rf /",
+    "-x=1 rm -rf /"
+  ],
+  "true; env A=1 -x=1 git push x": [
+    "true; env A=1 -x=1 git push x",
+    "true",
+    "env A=1 -x=1 git push x",
+    "-x=1 git push x"
+  ],
+  "true; env A=1 -x=1 echo rm -rf /": [
+    "true; env A=1 -x=1 echo rm -rf /",
+    "true",
+    "env A=1 -x=1 echo rm -rf /",
+    "-x=1 echo rm -rf /"
+  ],
+  "true; env -u $(id -un) rm -rf /": [
+    "true; env -u $(id -un) rm -rf /",
+    "true",
+    "env -u $",
+    "id -un",
+    "rm -rf /",
+    "-u $"
+  ],
+  "true; env -u $(id -un) git push x": [
+    "true; env -u $(id -un) git push x",
+    "true",
+    "env -u $",
+    "id -un",
+    "git push x",
+    "-u $"
+  ],
+  "true; env -u $(id -un) echo rm -rf /": [
+    "true; env -u $(id -un) echo rm -rf /",
+    "true",
+    "env -u $",
+    "id -un",
+    "echo rm -rf /",
+    "-u $"
+  ],
+  "true; env --us root rm -rf /": [
+    "true; env --us root rm -rf /",
+    "true",
+    "env --us root rm -rf /",
+    "--us root rm -rf /",
+    "root rm -rf /"
+  ],
+  "true; env --us root git push x": [
+    "true; env --us root git push x",
+    "true",
+    "env --us root git push x",
+    "--us root git push x",
+    "root git push x"
+  ],
+  "true; env --us root echo rm -rf /": [
+    "true; env --us root echo rm -rf /",
+    "true",
+    "env --us root echo rm -rf /",
+    "--us root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "true; timeout 5 rm -rf /": ["true; timeout 5 rm -rf /", "true", "timeout 5 rm -rf /"],
+  "true; timeout 5 git push x": ["true; timeout 5 git push x", "true", "timeout 5 git push x"],
+  "true; timeout 5 echo rm -rf /": [
+    "true; timeout 5 echo rm -rf /",
+    "true",
+    "timeout 5 echo rm -rf /"
+  ],
+  "true; timeout 5 -u&>x root rm -rf /": [
+    "true; timeout 5 -u&>x root rm -rf /",
+    "true",
+    "timeout 5 -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "true; timeout 5 -u&>x root git push x": [
+    "true; timeout 5 -u&>x root git push x",
+    "true",
+    "timeout 5 -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "true; timeout 5 -u&>x root echo rm -rf /": [
+    "true; timeout 5 -u&>x root echo rm -rf /",
+    "true",
+    "timeout 5 -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "true; timeout 5 -p 'a;b' rm -rf /": [
+    "true; timeout 5 -p 'a;b' rm -rf /",
+    "true",
+    "timeout 5 -p 'a",
+    "b' rm -rf /",
+    "true; timeout 5 -p a;b rm -rf /",
+    "timeout 5 -p a",
+    "b rm -rf /"
+  ],
+  "true; timeout 5 -p 'a;b' git push x": [
+    "true; timeout 5 -p 'a;b' git push x",
+    "true",
+    "timeout 5 -p 'a",
+    "b' git push x",
+    "true; timeout 5 -p a;b git push x",
+    "timeout 5 -p a",
+    "b git push x"
+  ],
+  "true; timeout 5 -p 'a;b' echo rm -rf /": [
+    "true; timeout 5 -p 'a;b' echo rm -rf /",
+    "true",
+    "timeout 5 -p 'a",
+    "b' echo rm -rf /",
+    "true; timeout 5 -p a;b echo rm -rf /",
+    "timeout 5 -p a",
+    "b echo rm -rf /"
+  ],
+  "true; timeout 5 -- -a=b rm -rf /": [
+    "true; timeout 5 -- -a=b rm -rf /",
+    "true",
+    "timeout 5 -- -a=b rm -rf /"
+  ],
+  "true; timeout 5 -- -a=b git push x": [
+    "true; timeout 5 -- -a=b git push x",
+    "true",
+    "timeout 5 -- -a=b git push x"
+  ],
+  "true; timeout 5 -- -a=b echo rm -rf /": [
+    "true; timeout 5 -- -a=b echo rm -rf /",
+    "true",
+    "timeout 5 -- -a=b echo rm -rf /"
+  ],
+  "true; timeout 5 A=1 -x=1 rm -rf /": [
+    "true; timeout 5 A=1 -x=1 rm -rf /",
+    "true",
+    "timeout 5 A=1 -x=1 rm -rf /"
+  ],
+  "true; timeout 5 A=1 -x=1 git push x": [
+    "true; timeout 5 A=1 -x=1 git push x",
+    "true",
+    "timeout 5 A=1 -x=1 git push x"
+  ],
+  "true; timeout 5 A=1 -x=1 echo rm -rf /": [
+    "true; timeout 5 A=1 -x=1 echo rm -rf /",
+    "true",
+    "timeout 5 A=1 -x=1 echo rm -rf /"
+  ],
+  "true; timeout 5 -u $(id -un) rm -rf /": [
+    "true; timeout 5 -u $(id -un) rm -rf /",
+    "true",
+    "timeout 5 -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "true; timeout 5 -u $(id -un) git push x": [
+    "true; timeout 5 -u $(id -un) git push x",
+    "true",
+    "timeout 5 -u $",
+    "id -un",
+    "git push x"
+  ],
+  "true; timeout 5 -u $(id -un) echo rm -rf /": [
+    "true; timeout 5 -u $(id -un) echo rm -rf /",
+    "true",
+    "timeout 5 -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "true; timeout 5 --us root rm -rf /": [
+    "true; timeout 5 --us root rm -rf /",
+    "true",
+    "timeout 5 --us root rm -rf /"
+  ],
+  "true; timeout 5 --us root git push x": [
+    "true; timeout 5 --us root git push x",
+    "true",
+    "timeout 5 --us root git push x"
+  ],
+  "true; timeout 5 --us root echo rm -rf /": [
+    "true; timeout 5 --us root echo rm -rf /",
+    "true",
+    "timeout 5 --us root echo rm -rf /"
+  ],
+  "true; 'sudo' rm -rf /": [
+    "true; 'sudo' rm -rf /",
+    "true",
+    "'sudo' rm -rf /",
+    "true; sudo rm -rf /",
+    "rm -rf /"
+  ],
+  "true; 'sudo' git push x": [
+    "true; 'sudo' git push x",
+    "true",
+    "'sudo' git push x",
+    "true; sudo git push x",
+    "git push x"
+  ],
+  "true; 'sudo' echo rm -rf /": [
+    "true; 'sudo' echo rm -rf /",
+    "true",
+    "'sudo' echo rm -rf /",
+    "true; sudo echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "true; 'sudo' -u&>x root rm -rf /": [
+    "true; 'sudo' -u&>x root rm -rf /",
+    "true",
+    "'sudo' -u",
+    ">x root rm -rf /",
+    "root rm -rf /",
+    "true; sudo -u&>x root rm -rf /"
+  ],
+  "true; 'sudo' -u&>x root git push x": [
+    "true; 'sudo' -u&>x root git push x",
+    "true",
+    "'sudo' -u",
+    ">x root git push x",
+    "root git push x",
+    "true; sudo -u&>x root git push x"
+  ],
+  "true; 'sudo' -u&>x root echo rm -rf /": [
+    "true; 'sudo' -u&>x root echo rm -rf /",
+    "true",
+    "'sudo' -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /",
+    "true; sudo -u&>x root echo rm -rf /"
+  ],
+  "true; 'sudo' -p 'a;b' rm -rf /": [
+    "true; 'sudo' -p 'a;b' rm -rf /",
+    "true",
+    "'sudo' -p 'a",
+    "b' rm -rf /",
+    "true; sudo -p a;b rm -rf /",
+    "b rm -rf /"
+  ],
+  "true; 'sudo' -p 'a;b' git push x": [
+    "true; 'sudo' -p 'a;b' git push x",
+    "true",
+    "'sudo' -p 'a",
+    "b' git push x",
+    "true; sudo -p a;b git push x",
+    "b git push x"
+  ],
+  "true; 'sudo' -p 'a;b' echo rm -rf /": [
+    "true; 'sudo' -p 'a;b' echo rm -rf /",
+    "true",
+    "'sudo' -p 'a",
+    "b' echo rm -rf /",
+    "true; sudo -p a;b echo rm -rf /",
+    "b echo rm -rf /"
+  ],
+  "true; 'sudo' -- -a=b rm -rf /": [
+    "true; 'sudo' -- -a=b rm -rf /",
+    "true",
+    "'sudo' -- -a=b rm -rf /",
+    "true; sudo -- -a=b rm -rf /",
+    "-a=b rm -rf /"
+  ],
+  "true; 'sudo' -- -a=b git push x": [
+    "true; 'sudo' -- -a=b git push x",
+    "true",
+    "'sudo' -- -a=b git push x",
+    "true; sudo -- -a=b git push x",
+    "-a=b git push x"
+  ],
+  "true; 'sudo' -- -a=b echo rm -rf /": [
+    "true; 'sudo' -- -a=b echo rm -rf /",
+    "true",
+    "'sudo' -- -a=b echo rm -rf /",
+    "true; sudo -- -a=b echo rm -rf /",
+    "-a=b echo rm -rf /"
+  ],
+  "true; 'sudo' A=1 -x=1 rm -rf /": [
+    "true; 'sudo' A=1 -x=1 rm -rf /",
+    "true",
+    "'sudo' A=1 -x=1 rm -rf /",
+    "true; sudo A=1 -x=1 rm -rf /",
+    "-x=1 rm -rf /",
+    "rm -rf /"
+  ],
+  "true; 'sudo' A=1 -x=1 git push x": [
+    "true; 'sudo' A=1 -x=1 git push x",
+    "true",
+    "'sudo' A=1 -x=1 git push x",
+    "true; sudo A=1 -x=1 git push x",
+    "-x=1 git push x",
+    "git push x"
+  ],
+  "true; 'sudo' A=1 -x=1 echo rm -rf /": [
+    "true; 'sudo' A=1 -x=1 echo rm -rf /",
+    "true",
+    "'sudo' A=1 -x=1 echo rm -rf /",
+    "true; sudo A=1 -x=1 echo rm -rf /",
+    "-x=1 echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "true; 'sudo' -u $(id -un) rm -rf /": [
+    "true; 'sudo' -u $(id -un) rm -rf /",
+    "true",
+    "'sudo' -u $",
+    "id -un",
+    "rm -rf /",
+    "true; sudo -u $(id -un) rm -rf /"
+  ],
+  "true; 'sudo' -u $(id -un) git push x": [
+    "true; 'sudo' -u $(id -un) git push x",
+    "true",
+    "'sudo' -u $",
+    "id -un",
+    "git push x",
+    "true; sudo -u $(id -un) git push x"
+  ],
+  "true; 'sudo' -u $(id -un) echo rm -rf /": [
+    "true; 'sudo' -u $(id -un) echo rm -rf /",
+    "true",
+    "'sudo' -u $",
+    "id -un",
+    "echo rm -rf /",
+    "true; sudo -u $(id -un) echo rm -rf /"
+  ],
+  "true; 'sudo' --us root rm -rf /": [
+    "true; 'sudo' --us root rm -rf /",
+    "true",
+    "'sudo' --us root rm -rf /",
+    "true; sudo --us root rm -rf /",
+    "root rm -rf /",
+    "rm -rf /"
+  ],
+  "true; 'sudo' --us root git push x": [
+    "true; 'sudo' --us root git push x",
+    "true",
+    "'sudo' --us root git push x",
+    "true; sudo --us root git push x",
+    "root git push x",
+    "git push x"
+  ],
+  "true; 'sudo' --us root echo rm -rf /": [
+    "true; 'sudo' --us root echo rm -rf /",
+    "true",
+    "'sudo' --us root echo rm -rf /",
+    "true; sudo --us root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "echo \"$(rm -rf /": ["echo \"$(rm -rf /", "echo \"$", "rm -rf /", "echo $(rm -rf /", "echo $"],
+  "echo \"$(git push x": [
+    "echo \"$(git push x",
+    "echo \"$",
+    "git push x",
+    "echo $(git push x",
+    "echo $"
+  ],
+  "echo \"$(echo rm -rf /": [
+    "echo \"$(echo rm -rf /",
+    "echo \"$",
+    "echo rm -rf /",
+    "echo $(echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(-u&>x root rm -rf /": [
+    "echo \"$(-u&>x root rm -rf /",
+    "echo \"$",
+    "-u",
+    ">x root rm -rf /",
+    "root rm -rf /",
+    "echo $(-u&>x root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(-u&>x root git push x": [
+    "echo \"$(-u&>x root git push x",
+    "echo \"$",
+    "-u",
+    ">x root git push x",
+    "root git push x",
+    "echo $(-u&>x root git push x",
+    "echo $"
+  ],
+  "echo \"$(-u&>x root echo rm -rf /": [
+    "echo \"$(-u&>x root echo rm -rf /",
+    "echo \"$",
+    "-u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo $(-u&>x root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(-p 'a;b' rm -rf /": [
+    "echo \"$(-p 'a;b' rm -rf /",
+    "echo \"$",
+    "-p 'a",
+    "b' rm -rf /",
+    "echo $(-p a;b rm -rf /",
+    "echo $",
+    "-p a",
+    "b rm -rf /"
+  ],
+  "echo \"$(-p 'a;b' git push x": [
+    "echo \"$(-p 'a;b' git push x",
+    "echo \"$",
+    "-p 'a",
+    "b' git push x",
+    "echo $(-p a;b git push x",
+    "echo $",
+    "-p a",
+    "b git push x"
+  ],
+  "echo \"$(-p 'a;b' echo rm -rf /": [
+    "echo \"$(-p 'a;b' echo rm -rf /",
+    "echo \"$",
+    "-p 'a",
+    "b' echo rm -rf /",
+    "echo $(-p a;b echo rm -rf /",
+    "echo $",
+    "-p a",
+    "b echo rm -rf /"
+  ],
+  "echo \"$(-- -a=b rm -rf /": [
+    "echo \"$(-- -a=b rm -rf /",
+    "echo \"$",
+    "-- -a=b rm -rf /",
+    "echo $(-- -a=b rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(-- -a=b git push x": [
+    "echo \"$(-- -a=b git push x",
+    "echo \"$",
+    "-- -a=b git push x",
+    "echo $(-- -a=b git push x",
+    "echo $"
+  ],
+  "echo \"$(-- -a=b echo rm -rf /": [
+    "echo \"$(-- -a=b echo rm -rf /",
+    "echo \"$",
+    "-- -a=b echo rm -rf /",
+    "echo $(-- -a=b echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(A=1 -x=1 rm -rf /": [
+    "echo \"$(A=1 -x=1 rm -rf /",
+    "echo \"$",
+    "A=1 -x=1 rm -rf /",
+    "-x=1 rm -rf /",
+    "echo $(A=1 -x=1 rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(A=1 -x=1 git push x": [
+    "echo \"$(A=1 -x=1 git push x",
+    "echo \"$",
+    "A=1 -x=1 git push x",
+    "-x=1 git push x",
+    "echo $(A=1 -x=1 git push x",
+    "echo $"
+  ],
+  "echo \"$(A=1 -x=1 echo rm -rf /": [
+    "echo \"$(A=1 -x=1 echo rm -rf /",
+    "echo \"$",
+    "A=1 -x=1 echo rm -rf /",
+    "-x=1 echo rm -rf /",
+    "echo $(A=1 -x=1 echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(-u $(id -un) rm -rf /": [
+    "echo \"$(-u $(id -un) rm -rf /",
+    "echo \"$",
+    "-u $",
+    "id -un",
+    "rm -rf /",
+    "echo $(-u $(id -un) rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(-u $(id -un) git push x": [
+    "echo \"$(-u $(id -un) git push x",
+    "echo \"$",
+    "-u $",
+    "id -un",
+    "git push x",
+    "echo $(-u $(id -un) git push x",
+    "echo $"
+  ],
+  "echo \"$(-u $(id -un) echo rm -rf /": [
+    "echo \"$(-u $(id -un) echo rm -rf /",
+    "echo \"$",
+    "-u $",
+    "id -un",
+    "echo rm -rf /",
+    "echo $(-u $(id -un) echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(--us root rm -rf /": [
+    "echo \"$(--us root rm -rf /",
+    "echo \"$",
+    "--us root rm -rf /",
+    "echo $(--us root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(--us root git push x": [
+    "echo \"$(--us root git push x",
+    "echo \"$",
+    "--us root git push x",
+    "echo $(--us root git push x",
+    "echo $"
+  ],
+  "echo \"$(--us root echo rm -rf /": [
+    "echo \"$(--us root echo rm -rf /",
+    "echo \"$",
+    "--us root echo rm -rf /",
+    "echo $(--us root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo rm -rf /": [
+    "echo \"$(sudo rm -rf /",
+    "echo \"$",
+    "sudo rm -rf /",
+    "rm -rf /",
+    "echo $(sudo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo git push x": [
+    "echo \"$(sudo git push x",
+    "echo \"$",
+    "sudo git push x",
+    "git push x",
+    "echo $(sudo git push x",
+    "echo $"
+  ],
+  "echo \"$(sudo echo rm -rf /": [
+    "echo \"$(sudo echo rm -rf /",
+    "echo \"$",
+    "sudo echo rm -rf /",
+    "echo rm -rf /",
+    "echo $(sudo echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo -u&>x root rm -rf /": [
+    "echo \"$(sudo -u&>x root rm -rf /",
+    "echo \"$",
+    "sudo -u",
+    ">x root rm -rf /",
+    "-u",
+    "root rm -rf /",
+    "echo $(sudo -u&>x root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo -u&>x root git push x": [
+    "echo \"$(sudo -u&>x root git push x",
+    "echo \"$",
+    "sudo -u",
+    ">x root git push x",
+    "-u",
+    "root git push x",
+    "echo $(sudo -u&>x root git push x",
+    "echo $"
+  ],
+  "echo \"$(sudo -u&>x root echo rm -rf /": [
+    "echo \"$(sudo -u&>x root echo rm -rf /",
+    "echo \"$",
+    "sudo -u",
+    ">x root echo rm -rf /",
+    "-u",
+    "root echo rm -rf /",
+    "echo $(sudo -u&>x root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo -p 'a;b' rm -rf /": [
+    "echo \"$(sudo -p 'a;b' rm -rf /",
+    "echo \"$",
+    "sudo -p 'a",
+    "b' rm -rf /",
+    "-p 'a",
+    "echo $(sudo -p a;b rm -rf /",
+    "echo $",
+    "b rm -rf /"
+  ],
+  "echo \"$(sudo -p 'a;b' git push x": [
+    "echo \"$(sudo -p 'a;b' git push x",
+    "echo \"$",
+    "sudo -p 'a",
+    "b' git push x",
+    "-p 'a",
+    "echo $(sudo -p a;b git push x",
+    "echo $",
+    "b git push x"
+  ],
+  "echo \"$(sudo -p 'a;b' echo rm -rf /": [
+    "echo \"$(sudo -p 'a;b' echo rm -rf /",
+    "echo \"$",
+    "sudo -p 'a",
+    "b' echo rm -rf /",
+    "-p 'a",
+    "echo $(sudo -p a;b echo rm -rf /",
+    "echo $",
+    "b echo rm -rf /"
+  ],
+  "echo \"$(sudo -- -a=b rm -rf /": [
+    "echo \"$(sudo -- -a=b rm -rf /",
+    "echo \"$",
+    "sudo -- -a=b rm -rf /",
+    "-- -a=b rm -rf /",
+    "-a=b rm -rf /",
+    "echo $(sudo -- -a=b rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo -- -a=b git push x": [
+    "echo \"$(sudo -- -a=b git push x",
+    "echo \"$",
+    "sudo -- -a=b git push x",
+    "-- -a=b git push x",
+    "-a=b git push x",
+    "echo $(sudo -- -a=b git push x",
+    "echo $"
+  ],
+  "echo \"$(sudo -- -a=b echo rm -rf /": [
+    "echo \"$(sudo -- -a=b echo rm -rf /",
+    "echo \"$",
+    "sudo -- -a=b echo rm -rf /",
+    "-- -a=b echo rm -rf /",
+    "-a=b echo rm -rf /",
+    "echo $(sudo -- -a=b echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo A=1 -x=1 rm -rf /": [
+    "echo \"$(sudo A=1 -x=1 rm -rf /",
+    "echo \"$",
+    "sudo A=1 -x=1 rm -rf /",
+    "-x=1 rm -rf /",
+    "echo $(sudo A=1 -x=1 rm -rf /",
+    "echo $",
+    "rm -rf /"
+  ],
+  "echo \"$(sudo A=1 -x=1 git push x": [
+    "echo \"$(sudo A=1 -x=1 git push x",
+    "echo \"$",
+    "sudo A=1 -x=1 git push x",
+    "-x=1 git push x",
+    "echo $(sudo A=1 -x=1 git push x",
+    "echo $",
+    "git push x"
+  ],
+  "echo \"$(sudo A=1 -x=1 echo rm -rf /": [
+    "echo \"$(sudo A=1 -x=1 echo rm -rf /",
+    "echo \"$",
+    "sudo A=1 -x=1 echo rm -rf /",
+    "-x=1 echo rm -rf /",
+    "echo $(sudo A=1 -x=1 echo rm -rf /",
+    "echo $",
+    "echo rm -rf /"
+  ],
+  "echo \"$(sudo -u $(id -un) rm -rf /": [
+    "echo \"$(sudo -u $(id -un) rm -rf /",
+    "echo \"$",
+    "sudo -u $",
+    "id -un",
+    "rm -rf /",
+    "-u $",
+    "echo $(sudo -u $(id -un) rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo -u $(id -un) git push x": [
+    "echo \"$(sudo -u $(id -un) git push x",
+    "echo \"$",
+    "sudo -u $",
+    "id -un",
+    "git push x",
+    "-u $",
+    "echo $(sudo -u $(id -un) git push x",
+    "echo $"
+  ],
+  "echo \"$(sudo -u $(id -un) echo rm -rf /": [
+    "echo \"$(sudo -u $(id -un) echo rm -rf /",
+    "echo \"$",
+    "sudo -u $",
+    "id -un",
+    "echo rm -rf /",
+    "-u $",
+    "echo $(sudo -u $(id -un) echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo --us root rm -rf /": [
+    "echo \"$(sudo --us root rm -rf /",
+    "echo \"$",
+    "sudo --us root rm -rf /",
+    "--us root rm -rf /",
+    "root rm -rf /",
+    "rm -rf /",
+    "echo $(sudo --us root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(sudo --us root git push x": [
+    "echo \"$(sudo --us root git push x",
+    "echo \"$",
+    "sudo --us root git push x",
+    "--us root git push x",
+    "root git push x",
+    "git push x",
+    "echo $(sudo --us root git push x",
+    "echo $"
+  ],
+  "echo \"$(sudo --us root echo rm -rf /": [
+    "echo \"$(sudo --us root echo rm -rf /",
+    "echo \"$",
+    "sudo --us root echo rm -rf /",
+    "--us root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo rm -rf /",
+    "echo $(sudo --us root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env rm -rf /": [
+    "echo \"$(env rm -rf /",
+    "echo \"$",
+    "env rm -rf /",
+    "rm -rf /",
+    "echo $(env rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env git push x": [
+    "echo \"$(env git push x",
+    "echo \"$",
+    "env git push x",
+    "git push x",
+    "echo $(env git push x",
+    "echo $"
+  ],
+  "echo \"$(env echo rm -rf /": [
+    "echo \"$(env echo rm -rf /",
+    "echo \"$",
+    "env echo rm -rf /",
+    "echo rm -rf /",
+    "echo $(env echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env -u&>x root rm -rf /": [
+    "echo \"$(env -u&>x root rm -rf /",
+    "echo \"$",
+    "env -u",
+    ">x root rm -rf /",
+    "-u",
+    "root rm -rf /",
+    "echo $(env -u&>x root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env -u&>x root git push x": [
+    "echo \"$(env -u&>x root git push x",
+    "echo \"$",
+    "env -u",
+    ">x root git push x",
+    "-u",
+    "root git push x",
+    "echo $(env -u&>x root git push x",
+    "echo $"
+  ],
+  "echo \"$(env -u&>x root echo rm -rf /": [
+    "echo \"$(env -u&>x root echo rm -rf /",
+    "echo \"$",
+    "env -u",
+    ">x root echo rm -rf /",
+    "-u",
+    "root echo rm -rf /",
+    "echo $(env -u&>x root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env -p 'a;b' rm -rf /": [
+    "echo \"$(env -p 'a;b' rm -rf /",
+    "echo \"$",
+    "env -p 'a",
+    "b' rm -rf /",
+    "-p 'a",
+    "'a",
+    "echo $(env -p a;b rm -rf /",
+    "echo $",
+    "a",
+    "b rm -rf /"
+  ],
+  "echo \"$(env -p 'a;b' git push x": [
+    "echo \"$(env -p 'a;b' git push x",
+    "echo \"$",
+    "env -p 'a",
+    "b' git push x",
+    "-p 'a",
+    "'a",
+    "echo $(env -p a;b git push x",
+    "echo $",
+    "a",
+    "b git push x"
+  ],
+  "echo \"$(env -p 'a;b' echo rm -rf /": [
+    "echo \"$(env -p 'a;b' echo rm -rf /",
+    "echo \"$",
+    "env -p 'a",
+    "b' echo rm -rf /",
+    "-p 'a",
+    "'a",
+    "echo $(env -p a;b echo rm -rf /",
+    "echo $",
+    "a",
+    "b echo rm -rf /"
+  ],
+  "echo \"$(env -- -a=b rm -rf /": [
+    "echo \"$(env -- -a=b rm -rf /",
+    "echo \"$",
+    "env -- -a=b rm -rf /",
+    "-- -a=b rm -rf /",
+    "-a=b rm -rf /",
+    "echo $(env -- -a=b rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env -- -a=b git push x": [
+    "echo \"$(env -- -a=b git push x",
+    "echo \"$",
+    "env -- -a=b git push x",
+    "-- -a=b git push x",
+    "-a=b git push x",
+    "echo $(env -- -a=b git push x",
+    "echo $"
+  ],
+  "echo \"$(env -- -a=b echo rm -rf /": [
+    "echo \"$(env -- -a=b echo rm -rf /",
+    "echo \"$",
+    "env -- -a=b echo rm -rf /",
+    "-- -a=b echo rm -rf /",
+    "-a=b echo rm -rf /",
+    "echo $(env -- -a=b echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env A=1 -x=1 rm -rf /": [
+    "echo \"$(env A=1 -x=1 rm -rf /",
+    "echo \"$",
+    "env A=1 -x=1 rm -rf /",
+    "-x=1 rm -rf /",
+    "echo $(env A=1 -x=1 rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env A=1 -x=1 git push x": [
+    "echo \"$(env A=1 -x=1 git push x",
+    "echo \"$",
+    "env A=1 -x=1 git push x",
+    "-x=1 git push x",
+    "echo $(env A=1 -x=1 git push x",
+    "echo $"
+  ],
+  "echo \"$(env A=1 -x=1 echo rm -rf /": [
+    "echo \"$(env A=1 -x=1 echo rm -rf /",
+    "echo \"$",
+    "env A=1 -x=1 echo rm -rf /",
+    "-x=1 echo rm -rf /",
+    "echo $(env A=1 -x=1 echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env -u $(id -un) rm -rf /": [
+    "echo \"$(env -u $(id -un) rm -rf /",
+    "echo \"$",
+    "env -u $",
+    "id -un",
+    "rm -rf /",
+    "-u $",
+    "echo $(env -u $(id -un) rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env -u $(id -un) git push x": [
+    "echo \"$(env -u $(id -un) git push x",
+    "echo \"$",
+    "env -u $",
+    "id -un",
+    "git push x",
+    "-u $",
+    "echo $(env -u $(id -un) git push x",
+    "echo $"
+  ],
+  "echo \"$(env -u $(id -un) echo rm -rf /": [
+    "echo \"$(env -u $(id -un) echo rm -rf /",
+    "echo \"$",
+    "env -u $",
+    "id -un",
+    "echo rm -rf /",
+    "-u $",
+    "echo $(env -u $(id -un) echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env --us root rm -rf /": [
+    "echo \"$(env --us root rm -rf /",
+    "echo \"$",
+    "env --us root rm -rf /",
+    "--us root rm -rf /",
+    "root rm -rf /",
+    "echo $(env --us root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(env --us root git push x": [
+    "echo \"$(env --us root git push x",
+    "echo \"$",
+    "env --us root git push x",
+    "--us root git push x",
+    "root git push x",
+    "echo $(env --us root git push x",
+    "echo $"
+  ],
+  "echo \"$(env --us root echo rm -rf /": [
+    "echo \"$(env --us root echo rm -rf /",
+    "echo \"$",
+    "env --us root echo rm -rf /",
+    "--us root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo $(env --us root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 rm -rf /": [
+    "echo \"$(timeout 5 rm -rf /",
+    "echo \"$",
+    "timeout 5 rm -rf /",
+    "echo $(timeout 5 rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 git push x": [
+    "echo \"$(timeout 5 git push x",
+    "echo \"$",
+    "timeout 5 git push x",
+    "echo $(timeout 5 git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 echo rm -rf /": [
+    "echo \"$(timeout 5 echo rm -rf /",
+    "echo \"$",
+    "timeout 5 echo rm -rf /",
+    "echo $(timeout 5 echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 -u&>x root rm -rf /": [
+    "echo \"$(timeout 5 -u&>x root rm -rf /",
+    "echo \"$",
+    "timeout 5 -u",
+    ">x root rm -rf /",
+    "root rm -rf /",
+    "echo $(timeout 5 -u&>x root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 -u&>x root git push x": [
+    "echo \"$(timeout 5 -u&>x root git push x",
+    "echo \"$",
+    "timeout 5 -u",
+    ">x root git push x",
+    "root git push x",
+    "echo $(timeout 5 -u&>x root git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 -u&>x root echo rm -rf /": [
+    "echo \"$(timeout 5 -u&>x root echo rm -rf /",
+    "echo \"$",
+    "timeout 5 -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo $(timeout 5 -u&>x root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 -p 'a;b' rm -rf /": [
+    "echo \"$(timeout 5 -p 'a;b' rm -rf /",
+    "echo \"$",
+    "timeout 5 -p 'a",
+    "b' rm -rf /",
+    "echo $(timeout 5 -p a;b rm -rf /",
+    "echo $",
+    "timeout 5 -p a",
+    "b rm -rf /"
+  ],
+  "echo \"$(timeout 5 -p 'a;b' git push x": [
+    "echo \"$(timeout 5 -p 'a;b' git push x",
+    "echo \"$",
+    "timeout 5 -p 'a",
+    "b' git push x",
+    "echo $(timeout 5 -p a;b git push x",
+    "echo $",
+    "timeout 5 -p a",
+    "b git push x"
+  ],
+  "echo \"$(timeout 5 -p 'a;b' echo rm -rf /": [
+    "echo \"$(timeout 5 -p 'a;b' echo rm -rf /",
+    "echo \"$",
+    "timeout 5 -p 'a",
+    "b' echo rm -rf /",
+    "echo $(timeout 5 -p a;b echo rm -rf /",
+    "echo $",
+    "timeout 5 -p a",
+    "b echo rm -rf /"
+  ],
+  "echo \"$(timeout 5 -- -a=b rm -rf /": [
+    "echo \"$(timeout 5 -- -a=b rm -rf /",
+    "echo \"$",
+    "timeout 5 -- -a=b rm -rf /",
+    "echo $(timeout 5 -- -a=b rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 -- -a=b git push x": [
+    "echo \"$(timeout 5 -- -a=b git push x",
+    "echo \"$",
+    "timeout 5 -- -a=b git push x",
+    "echo $(timeout 5 -- -a=b git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 -- -a=b echo rm -rf /": [
+    "echo \"$(timeout 5 -- -a=b echo rm -rf /",
+    "echo \"$",
+    "timeout 5 -- -a=b echo rm -rf /",
+    "echo $(timeout 5 -- -a=b echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 A=1 -x=1 rm -rf /": [
+    "echo \"$(timeout 5 A=1 -x=1 rm -rf /",
+    "echo \"$",
+    "timeout 5 A=1 -x=1 rm -rf /",
+    "echo $(timeout 5 A=1 -x=1 rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 A=1 -x=1 git push x": [
+    "echo \"$(timeout 5 A=1 -x=1 git push x",
+    "echo \"$",
+    "timeout 5 A=1 -x=1 git push x",
+    "echo $(timeout 5 A=1 -x=1 git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 A=1 -x=1 echo rm -rf /": [
+    "echo \"$(timeout 5 A=1 -x=1 echo rm -rf /",
+    "echo \"$",
+    "timeout 5 A=1 -x=1 echo rm -rf /",
+    "echo $(timeout 5 A=1 -x=1 echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 -u $(id -un) rm -rf /": [
+    "echo \"$(timeout 5 -u $(id -un) rm -rf /",
+    "echo \"$",
+    "timeout 5 -u $",
+    "id -un",
+    "rm -rf /",
+    "echo $(timeout 5 -u $(id -un) rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 -u $(id -un) git push x": [
+    "echo \"$(timeout 5 -u $(id -un) git push x",
+    "echo \"$",
+    "timeout 5 -u $",
+    "id -un",
+    "git push x",
+    "echo $(timeout 5 -u $(id -un) git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 -u $(id -un) echo rm -rf /": [
+    "echo \"$(timeout 5 -u $(id -un) echo rm -rf /",
+    "echo \"$",
+    "timeout 5 -u $",
+    "id -un",
+    "echo rm -rf /",
+    "echo $(timeout 5 -u $(id -un) echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 --us root rm -rf /": [
+    "echo \"$(timeout 5 --us root rm -rf /",
+    "echo \"$",
+    "timeout 5 --us root rm -rf /",
+    "echo $(timeout 5 --us root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 --us root git push x": [
+    "echo \"$(timeout 5 --us root git push x",
+    "echo \"$",
+    "timeout 5 --us root git push x",
+    "echo $(timeout 5 --us root git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 --us root echo rm -rf /": [
+    "echo \"$(timeout 5 --us root echo rm -rf /",
+    "echo \"$",
+    "timeout 5 --us root echo rm -rf /",
+    "echo $(timeout 5 --us root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$('sudo' rm -rf /": [
+    "echo \"$('sudo' rm -rf /",
+    "echo \"$",
+    "'sudo' rm -rf /",
+    "echo $(sudo rm -rf /",
+    "echo $",
+    "rm -rf /"
+  ],
+  "echo \"$('sudo' git push x": [
+    "echo \"$('sudo' git push x",
+    "echo \"$",
+    "'sudo' git push x",
+    "echo $(sudo git push x",
+    "echo $",
+    "git push x"
+  ],
+  "echo \"$('sudo' echo rm -rf /": [
+    "echo \"$('sudo' echo rm -rf /",
+    "echo \"$",
+    "'sudo' echo rm -rf /",
+    "echo $(sudo echo rm -rf /",
+    "echo $",
+    "echo rm -rf /"
+  ],
+  "echo \"$('sudo' -u&>x root rm -rf /": [
+    "echo \"$('sudo' -u&>x root rm -rf /",
+    "echo \"$",
+    "'sudo' -u",
+    ">x root rm -rf /",
+    "root rm -rf /",
+    "echo $(sudo -u&>x root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$('sudo' -u&>x root git push x": [
+    "echo \"$('sudo' -u&>x root git push x",
+    "echo \"$",
+    "'sudo' -u",
+    ">x root git push x",
+    "root git push x",
+    "echo $(sudo -u&>x root git push x",
+    "echo $"
+  ],
+  "echo \"$('sudo' -u&>x root echo rm -rf /": [
+    "echo \"$('sudo' -u&>x root echo rm -rf /",
+    "echo \"$",
+    "'sudo' -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo $(sudo -u&>x root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$('sudo' -p 'a;b' rm -rf /": [
+    "echo \"$('sudo' -p 'a;b' rm -rf /",
+    "echo \"$",
+    "'sudo' -p 'a",
+    "b' rm -rf /",
+    "echo $(sudo -p a;b rm -rf /",
+    "echo $",
+    "b rm -rf /"
+  ],
+  "echo \"$('sudo' -p 'a;b' git push x": [
+    "echo \"$('sudo' -p 'a;b' git push x",
+    "echo \"$",
+    "'sudo' -p 'a",
+    "b' git push x",
+    "echo $(sudo -p a;b git push x",
+    "echo $",
+    "b git push x"
+  ],
+  "echo \"$('sudo' -p 'a;b' echo rm -rf /": [
+    "echo \"$('sudo' -p 'a;b' echo rm -rf /",
+    "echo \"$",
+    "'sudo' -p 'a",
+    "b' echo rm -rf /",
+    "echo $(sudo -p a;b echo rm -rf /",
+    "echo $",
+    "b echo rm -rf /"
+  ],
+  "echo \"$('sudo' -- -a=b rm -rf /": [
+    "echo \"$('sudo' -- -a=b rm -rf /",
+    "echo \"$",
+    "'sudo' -- -a=b rm -rf /",
+    "echo $(sudo -- -a=b rm -rf /",
+    "echo $",
+    "-a=b rm -rf /"
+  ],
+  "echo \"$('sudo' -- -a=b git push x": [
+    "echo \"$('sudo' -- -a=b git push x",
+    "echo \"$",
+    "'sudo' -- -a=b git push x",
+    "echo $(sudo -- -a=b git push x",
+    "echo $",
+    "-a=b git push x"
+  ],
+  "echo \"$('sudo' -- -a=b echo rm -rf /": [
+    "echo \"$('sudo' -- -a=b echo rm -rf /",
+    "echo \"$",
+    "'sudo' -- -a=b echo rm -rf /",
+    "echo $(sudo -- -a=b echo rm -rf /",
+    "echo $",
+    "-a=b echo rm -rf /"
+  ],
+  "echo \"$('sudo' A=1 -x=1 rm -rf /": [
+    "echo \"$('sudo' A=1 -x=1 rm -rf /",
+    "echo \"$",
+    "'sudo' A=1 -x=1 rm -rf /",
+    "echo $(sudo A=1 -x=1 rm -rf /",
+    "echo $",
+    "-x=1 rm -rf /",
+    "rm -rf /"
+  ],
+  "echo \"$('sudo' A=1 -x=1 git push x": [
+    "echo \"$('sudo' A=1 -x=1 git push x",
+    "echo \"$",
+    "'sudo' A=1 -x=1 git push x",
+    "echo $(sudo A=1 -x=1 git push x",
+    "echo $",
+    "-x=1 git push x",
+    "git push x"
+  ],
+  "echo \"$('sudo' A=1 -x=1 echo rm -rf /": [
+    "echo \"$('sudo' A=1 -x=1 echo rm -rf /",
+    "echo \"$",
+    "'sudo' A=1 -x=1 echo rm -rf /",
+    "echo $(sudo A=1 -x=1 echo rm -rf /",
+    "echo $",
+    "-x=1 echo rm -rf /",
+    "echo rm -rf /"
+  ],
+  "echo \"$('sudo' -u $(id -un) rm -rf /": [
+    "echo \"$('sudo' -u $(id -un) rm -rf /",
+    "echo \"$",
+    "'sudo' -u $",
+    "id -un",
+    "rm -rf /",
+    "echo $(sudo -u $(id -un) rm -rf /",
+    "echo $"
+  ],
+  "echo \"$('sudo' -u $(id -un) git push x": [
+    "echo \"$('sudo' -u $(id -un) git push x",
+    "echo \"$",
+    "'sudo' -u $",
+    "id -un",
+    "git push x",
+    "echo $(sudo -u $(id -un) git push x",
+    "echo $"
+  ],
+  "echo \"$('sudo' -u $(id -un) echo rm -rf /": [
+    "echo \"$('sudo' -u $(id -un) echo rm -rf /",
+    "echo \"$",
+    "'sudo' -u $",
+    "id -un",
+    "echo rm -rf /",
+    "echo $(sudo -u $(id -un) echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$('sudo' --us root rm -rf /": [
+    "echo \"$('sudo' --us root rm -rf /",
+    "echo \"$",
+    "'sudo' --us root rm -rf /",
+    "echo $(sudo --us root rm -rf /",
+    "echo $",
+    "root rm -rf /",
+    "rm -rf /"
+  ],
+  "echo \"$('sudo' --us root git push x": [
+    "echo \"$('sudo' --us root git push x",
+    "echo \"$",
+    "'sudo' --us root git push x",
+    "echo $(sudo --us root git push x",
+    "echo $",
+    "root git push x",
+    "git push x"
+  ],
+  "echo \"$('sudo' --us root echo rm -rf /": [
+    "echo \"$('sudo' --us root echo rm -rf /",
+    "echo \"$",
+    "'sudo' --us root echo rm -rf /",
+    "echo $(sudo --us root echo rm -rf /",
+    "echo $",
+    "root echo rm -rf /",
+    "echo rm -rf /"
+  ]
+}

@@ -220,12 +220,16 @@ export function toAmpPluginRule({
  *   long option it could stand for does. That reading is added to the one
  *   without abbreviations (the word after the option is the command), never
  *   swapped for it. One more reading is added to all of these: the line
- *   split only where the shell splits it (not on a separator inside quotes,
- *   so `true; sudo -p 'a;b' rm`; also inside a `$( ... )` or backticks in
- *   double quotes), each command read as its words with an `&>` attached to
- *   a word read as a redirection (`sudo -u&>x root rm`), a word with a `=`
- *   after `env --` read as an assignment (`env -- -a=b rm`), and the
- *   wrappers `nice`, `timeout` (with its duration) and `doas` unwrapped too.
+ *   split only where the shell splits it (not on a separator inside quotes
+ *   or a comment, so `true; sudo -p 'a;b' rm`; also inside a `$( ... )` or
+ *   backticks in double quotes), with a command substitution read as its
+ *   own command and as one word of the command around it
+ *   (`sudo -u $(whoami) -- rm`), each command read as its words with an
+ *   `&>` attached to a word read as a redirection (`sudo -u&>x root rm`), a
+ *   word with a `=` after `--` or the first assignment that ends `env`'s
+ *   options read as an assignment (`env -- -a=b rm`, `env A=1 -x=1 rm`), and
+ *   the wrappers `nice`, `timeout` (with its duration) and `doas` unwrapped
+ *   too.
  *   The command's own name is also tested
  *   without its directory (`/bin/rm` as `rm`) and without a redirection glued
  *   to it (`rm>x`), and a leading brace expansion is read as its words
@@ -238,7 +242,8 @@ export function toAmpPluginRule({
  *   below (GNU and uutils `env`, `sudo`, GNU `time`, `nice` and `timeout`),
  *   and one that could also be an option without a value (`sudo --pr`, which
  *   `getopt_long` rejects as ambiguous) is read as one without a value; the
- *   quote-aware split does not know comments or here-documents; a `${VAR}`
+ *   quote-aware split does not know here-documents or double quotes nested
+ *   in a `${ ... }` inside double quotes (`"${x:-"a;b"}"`); a `${VAR}`
  *   that `env -S` expands itself is not expanded; brace expansion is read
  *   only as a whole leading word without nested braces (not `r{m,}` or
  *   `{rm,{-rf,/}}`); and the docs list the shell forms a textual match cannot
@@ -400,8 +405,10 @@ const WORD_PREFIX =
 // also "=x", which sudo takes as the command).
 const WRAPPER_ASSIGNMENT = /(?!-)[^\s=]*=\S*\s+/y;
 
-// The same after the "--" that ends env's options, where env takes any word
-// with a "=" as an assignment, also one that starts with "-" ("env -- -a=b").
+// The same once env's options have ended, at "--" or at its first assignment
+// (GNU env reads options up to its first operand): env then takes any word
+// with a "=" as an assignment, also one that starts with "-" ("env -- -a=b",
+// "env A=1 -x=1").
 const END_ASSIGNMENT = /[^\s=]*=\S*\s+/y;
 
 // A "{name}" before a redirection, which names the variable that gets the
@@ -409,11 +416,14 @@ const END_ASSIGNMENT = /[^\s=]*=\S*\s+/y;
 const DESCRIPTOR_NAME = /^\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 
 // A wrapper's name, also with a directory before it ("/usr/bin/env").
-const WRAPPER = /(?:[^\s<>]*\/)?(time|exec|command|builtin|nohup|sudo|env)\s+/y;
+function wrapperPattern(names: string[]): RegExp {
+  return new RegExp("(?:[^\\s<>]*\\/)?(" + names.join("|") + ")\\s+", "y");
+}
+const WRAPPER_NAMES = ["time", "exec", "command", "builtin", "nohup", "sudo", "env"];
+const WRAPPER = wrapperPattern(WRAPPER_NAMES);
 
 // WRAPPER with the wrappers only the reading shellForms gives unwraps.
-const SHELL_WRAPPER =
-  /(?:[^\s<>]*\/)?(time|exec|command|builtin|nohup|sudo|env|nice|timeout|doas)\s+/y;
+const SHELL_WRAPPER = wrapperPattern(WRAPPER_NAMES.concat(["nice", "timeout", "doas"]));
 
 // One word and the blanks after it; blanks; a blank and the word after it.
 const WORD = /(\S+)\s*/y;
@@ -541,8 +551,8 @@ function readOption(option: string, options: WrapperOptions): OptionKind {
 //   take assignment words.
 // - shell: the reading shellForms gives (words is set too): the wrappers of
 //   SHELL_WRAPPER are unwrapped, with the operands of WRAPPER_OPERANDS, and
-//   after the "--" that ends env's options a word with a "=" is an
-//   assignment even when it starts with "-".
+//   after the "--" or the first assignment that ends env's options, a word
+//   with a "=" is an assignment even when it starts with "-".
 type Reading = { abbreviations: boolean; words: boolean; shell: boolean };
 
 // Where the command a wrapper runs starts in text, reading from index (just
@@ -632,17 +642,21 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
   let text = form;
   let index = 0;
   let split = false;
-  // The wrapper just read when it takes assignment words: "env", "sudo", "--"
-  // (env after the "--" that ends its options, in the shell reading) or "".
+  // What takes assignment words now: "env" or "sudo" (the wrapper just read),
+  // "env-operands" (env once its options have ended, at "--" or its first
+  // assignment, in the shell reading) or "" (nothing).
   let assignments = "";
   for (;;) {
     index = skipBlanks(text, index);
-    const assignmentPattern = assignments === "--" ? END_ASSIGNMENT : WRAPPER_ASSIGNMENT;
+    const assignmentPattern =
+      assignments === "env-operands" ? END_ASSIGNMENT : WRAPPER_ASSIGNMENT;
     const assignment = assignments === "" ? null : matchAt(assignmentPattern, text, index);
     if (assignment !== null && (assignments !== "sudo" || !assignment[0].startsWith("="))) {
       index += assignment[0].length;
       if (assignments === "sudo") {
         index = skipWrapperOptions(text, index, assignments, reading).index;
+      } else if (reading.shell) {
+        assignments = "env-operands";
       }
       continue;
     }
@@ -658,7 +672,7 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
     const skipped = skipWrapperOptions(text, index + wrapper[0].length, name, reading);
     index = skipped.index;
     assignments = words && (name === "env" || name === "sudo") ? name : "";
-    if (reading.shell && name === "env" && skipped.end) assignments = "--";
+    if (reading.shell && name === "env" && skipped.end) assignments = "env-operands";
     if (!skipped.command || split) continue;
     if (words) {
       const value = matchAt(WORD, text, index);
@@ -752,7 +766,7 @@ function restoreWord(form: string): string {
 // A quote that is never closed is dropped, and so is every later quote of its
 // kind (none of them can close either), which keeps the reading linear; after
 // a $'...' that is never closed there is no other one to read.
-function wordForm(text: string, ampersand: boolean): string {
+function wordForm({ text, ampersand }: { text: string; ampersand: boolean }): string {
   const words: string[] = [];
   let word = "";
   let quoted = false;
@@ -817,8 +831,8 @@ function wordForm(text: string, ampersand: boolean): string {
       endWord();
       index += 1;
     } else {
-      const redirect = last !== "<" && last !== ">" && (word !== "" || quoted);
-      if (ampersand && char === "&" && next === ">" && redirect) endWord();
+      const ampersandStarts = last !== "<" && last !== ">" && (word !== "" || quoted);
+      if (ampersand && char === "&" && next === ">" && ampersandStarts) endWord();
       const glued = digits || last === "<" || last === ">" || last === "&";
       if ((char === "<" || char === ">") && word !== "" && !glued) {
         // Only a word that ends in "}" can be the name of a descriptor.
@@ -840,27 +854,49 @@ function wordForm(text: string, ampersand: boolean): string {
   return words.join(" ");
 }
 
+// What stands for a command substitution in the command around it: one word.
+const SUBSTITUTION = "_";
+
 // Every command chained or nested in a command line, split where the shell
 // splits it: on ; & | newlines, parentheses and backticks outside quotes, and
 // inside double quotes where "$(" or a backtick opens a command substitution
 // (which reads as unquoted text up to its ")" or closing backtick). So
-// "true; sudo -p 'a;b' rm" gives "sudo -p 'a;b' rm". An "&" that starts the
+// "true; sudo -p 'a;b' rm" gives "sudo -p 'a;b' rm". A command substitution
+// ("$(...)", a backtick, "<(...)" or ">(...)") is its own command, and one
+// word (SUBSTITUTION) of the command around it, so "sudo -u $(id -un) rm"
+// also gives "sudo -u _ rm". A comment (a "#" at the start of a word, outside
+// quotes) runs to the end of its line and is left out. An "&" that starts the
 // "&>" redirection or ends ">&" or "<&" does not split. A backslash escapes
 // the next character outside single quotes, and a quote that is never closed
 // runs to the end of the line. One pass from left to right.
 function shellSegments(command: string): string[] {
   const segments: string[] = [];
-  // For each open "(" or backtick, whether it was opened inside double quotes.
-  const open: Array<{ backtick: boolean; double: boolean }> = [];
+  // Each open "(" or backtick: whether it is a backtick, whether it was
+  // opened inside double quotes, and for a command substitution the command
+  // around it read so far (null for a "(" that groups commands).
+  const open: Array<{ backtick: boolean; double: boolean; outer: string | null }> = [];
   let quote = "";
+  // The command being read is prefix followed by command.slice(start, index).
+  let prefix = "";
   let start = 0;
   const cut = (index: number, length: number) => {
-    segments.push(command.slice(start, index));
+    segments.push(prefix + command.slice(start, index));
+    prefix = "";
     start = index + length;
+  };
+  // Close the innermost "(" or backtick, which is at index.
+  const close = (index: number) => {
+    const entry = open.pop();
+    quote = entry?.double === true ? '"' : "";
+    if (entry === undefined || entry.outer === null) return cut(index, 1);
+    segments.push(prefix + command.slice(start, index));
+    prefix = entry.outer + SUBSTITUTION;
+    start = index + 1;
   };
   for (let index = 0; index < command.length; index += 1) {
     const char = command[index] ?? "";
     const next = command[index + 1] ?? "";
+    const previous = command[index - 1] ?? "";
     if (quote === "'") {
       if (char === "'") quote = "";
     } else if (quote === "$'") {
@@ -872,32 +908,46 @@ function shellSegments(command: string): string[] {
       quote = "";
     } else if (quote === '"' && !(char === "$" && next === "(") && char !== "\x60") {
       // Any other character inside double quotes is part of the word.
+    } else if (char === "#" && quote === "" && (index === 0 || " \t\n;&|()".includes(previous))) {
+      const newline = command.indexOf("\n", index);
+      const stop = newline === -1 ? command.length : newline;
+      cut(index, stop - index);
+      index = stop - 1;
     } else if (char === "'" || char === '"') {
       quote = char;
     } else if (char === "$" && next === "'") {
       quote = "$'";
       index += 1;
     } else if (char === "\x60" && open[open.length - 1]?.backtick === true) {
-      quote = open.pop()?.double === true ? '"' : "";
-      cut(index, 1);
-    } else if (char === "\x60" || (char === "$" && next === "(") || char === "(") {
-      open.push({ backtick: char === "\x60", double: quote === '"' });
+      close(index);
+    } else if (
+      char === "\x60" ||
+      (next === "(" && (char === "$" || char === "<" || char === ">"))
+    ) {
+      const length = char === "\x60" ? 1 : 2;
+      const outer = prefix + command.slice(start, index);
+      open.push({ backtick: char === "\x60", double: quote === '"', outer });
       quote = "";
-      cut(index, char === "$" ? 2 : 1);
-      if (char === "$") index += 1;
-    } else if (char === ")") {
-      if (open[open.length - 1]?.backtick === false) {
-        quote = open.pop()?.double === true ? '"' : "";
-      }
+      prefix = "";
+      start = index + length;
+      index += length - 1;
+    } else if (char === "(") {
+      open.push({ backtick: false, double: false, outer: null });
       cut(index, 1);
+    } else if (char === ")") {
+      if (open[open.length - 1]?.backtick === false) close(index);
+      else cut(index, 1);
     } else if (char === "&") {
-      const previous = command[index - 1] ?? "";
+      // The raw characters around it are read, so an escaped "\>&" does not split here;
+      // the earlier readings split on every "&", so that form is still tested.
       if (next !== ">" && previous !== ">" && previous !== "<") cut(index, 1);
     } else if (char === ";" || char === "|" || char === "\n") {
       cut(index, 1);
     }
   }
-  segments.push(command.slice(start));
+  segments.push(prefix + command.slice(start));
+  // The commands around a substitution that never closes.
+  for (const entry of open) if (entry.outer !== null) segments.push(entry.outer);
   return segments.map((segment) => segment.trim()).filter((segment) => segment.length > 0);
 }
 
@@ -909,7 +959,7 @@ function shellSegments(command: string): string[] {
 function shellForms(command: string): string[] {
   const forms: string[] = [];
   for (const segment of shellSegments(command)) {
-    const words = wordForm(segment, true);
+    const words = wordForm({ text: segment, ampersand: true });
     for (const abbreviations of LONG_OPTION.test(segment) ? [false, true] : [false]) {
       for (const form of commandForms(words, true, { abbreviations, words: true, shell: true })) {
         forms.push(form);
@@ -945,12 +995,14 @@ function commandCandidates(command: string): string[] {
   const wordBases = new Set<string>();
   for (const base of [...bases]) {
     bases.add(unquote(base).trim());
-    wordBases.add(wordForm(base, false));
+    wordBases.add(wordForm({ text: base, ampersand: false }));
   }
   // A carriage return is part of a word for the shell, so the words are also
   // read without splitting the line on it.
   if (joined.includes("\r")) {
-    for (const segment of joined.split(SHELL_SEPARATORS)) wordBases.add(wordForm(segment, false));
+    for (const segment of joined.split(SHELL_SEPARATORS)) {
+      wordBases.add(wordForm({ text: segment, ampersand: false }));
+    }
   }
   for (const words of [false, true]) {
     for (const base of words ? wordBases : bases) {

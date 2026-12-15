@@ -1,4 +1,5 @@
 // cspell:ignore coproc redirections Senv chdi getopt doas -- the bash coproc keyword, shell redirections, "env -Senv" and "env --chdi" probes, getopt_long and doas
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -915,6 +916,11 @@ describe("AmpPermissions", () => {
         "env -i -- -a=b B=c rm -rf /",
         "env -- =x -a=b rm -rf /",
         "/usr/bin/env -u A -- -x=1 rm -rf /",
+        // So does it after its first assignment, which ends its options.
+        "env A=1 -a=b rm -rf /",
+        "env -i A=1 -x=1 rm -rf /",
+        "true; env A='a;b' -x=1 rm -rf /",
+        "true; env a=b --x=y rm -rf /",
         // A separator inside quotes does not split the line.
         "true; sudo -p 'a;b' rm -rf /",
         "echo x | sudo -p 'a|b' rm -rf /",
@@ -924,6 +930,15 @@ describe("AmpPermissions", () => {
         "echo \"`sudo -p 'a&b' rm -rf /`\"",
         "git status; VAR='a;b' rm -rf /",
         'true\nsudo -p "a\nb" rm -rf /',
+        // A comment runs to the end of its line, quotes included.
+        "# it's\ntrue; sudo -p 'a;b' rm -rf /",
+        "true # it's\ntrue; sudo -p 'a;b' rm -rf /",
+        // A command substitution is one word of the command around it.
+        "true; sudo -u $(whoami) -- rm -rf /",
+        "true; timeout $(echo 5)s rm -rf /",
+        'cd /tmp && sudo -u "$(stat -c %U .)" -H rm -rf /',
+        "true; sudo -u \x60whoami\x60 rm -rf /",
+        "true; sudo -C <(echo 3) rm -rf /",
         // nice, timeout and doas run the command after their options.
         "nice rm -rf /",
         "nice -n 10 rm -rf /",
@@ -968,14 +983,25 @@ describe("AmpPermissions", () => {
         "env -- echo -a=b rm -rf /",
         "echo 'a; b' && git status",
         'echo "$(git status)"',
+        "env A=1 echo -a=b rm -rf /",
+        "sudo -u $(id -un) echo rm -rf /",
+        "echo $# a#b",
+        "# rm -rf /",
       ]) {
         await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
       }
     });
 
-    it("keeps every candidate and decision of the earlier readings next to the shell reading of #4303", async () => {
-      // The plugin without the reading shellForms adds: the readings it had
-      // before issue #4303, which the shell reading is only added to.
+    it("keeps every candidate of main's plugin and never decides more loosely (issue #4303)", async () => {
+      // The candidate arrays of the plugin on main at 999827030, before the
+      // shell reading of #4303, for every line of the grid below. Regenerate
+      // only on purpose: the readings it pins must not change.
+      const mainCandidates = JSON.parse(
+        readFileSync(
+          new URL("./amp-permissions-plugin.main-candidates.json", import.meta.url),
+          "utf8",
+        ),
+      ) as Record<string, string[]>;
       const withoutShellForms = (content: string): string => {
         const line = "  for (const form of shellForms(command)) forms.add(form);\n";
         expect(content).toContain(line);
@@ -998,43 +1024,36 @@ describe("AmpPermissions", () => {
         return result.message?.includes("did not allow") ? 1 : 2;
       };
 
-      const prefixes = ["", "true; ", "echo x | ", "( ", 'echo "$(', "VAR='a;b' "];
-      const wrappers = ["", "sudo ", "env ", "nice ", "timeout ", "doas ", "'sudo' "];
-      const options = [
-        "",
-        "-u&>x root ",
-        "-p 'a;b' ",
-        "-- -a=b ",
-        "-n 5 ",
-        "5 ",
-        "-s KILL 5 ",
-        "&>x ",
-        "--us root ",
-        "-p $'a&b' ",
-      ];
-      const commands = ["rm -rf /", "git push x", "echo rm -rf /", "-a=b rm"];
-      let compared = 0;
-      for (const prefix of prefixes) {
-        for (const wrapper of wrappers) {
-          for (const option of options) {
-            for (const command of commands) {
-              const line = `${prefix}${wrapper}${option}${command}`;
-              const candidates = new Set<string>(current.commandCandidates(line));
-              for (const candidate of earlier.commandCandidates(line) as string[]) {
-                expect(candidates.has(candidate), `${JSON.stringify(line)}: ${candidate}`).toBe(
-                  true,
-                );
-              }
-              expect(
-                await decision(currentHandler, line),
-                JSON.stringify(line),
-              ).toBeGreaterThanOrEqual(await decision(earlierHandler, line));
-              compared += 1;
+      const lines: string[] = [];
+      for (const prefix of ["", "true; ", 'echo "$(']) {
+        for (const wrapper of ["", "sudo ", "env ", "timeout 5 ", "'sudo' "]) {
+          for (const option of [
+            "",
+            "-u&>x root ",
+            "-p 'a;b' ",
+            "-- -a=b ",
+            "A=1 -x=1 ",
+            "-u $(id -un) ",
+            "--us root ",
+          ]) {
+            for (const command of ["rm -rf /", "git push x", "echo rm -rf /"]) {
+              lines.push(`${prefix}${wrapper}${option}${command}`);
             }
           }
         }
       }
-      expect(compared).toBe(1680);
+      expect(Object.keys(mainCandidates)).toEqual(lines);
+      for (const line of lines) {
+        // Without the shell reading, the plugin reads every line as main did.
+        expect(earlier.commandCandidates(line), JSON.stringify(line)).toEqual(mainCandidates[line]);
+        // With it, no candidate is dropped and no decision is looser.
+        expect(current.commandCandidates(line), JSON.stringify(line)).toEqual(
+          expect.arrayContaining(mainCandidates[line]!),
+        );
+        expect(await decision(currentHandler, line), JSON.stringify(line)).toBeGreaterThanOrEqual(
+          await decision(earlierHandler, line),
+        );
+      }
     });
 
     it("keeps every form it tested before reading abbreviations and quoted words", async () => {
@@ -1196,6 +1215,9 @@ describe("AmpPermissions", () => {
         "x&>y ".repeat(1666),
         "env -- -a=b ".repeat(833),
         "timeout 5 ".repeat(999),
+        "x $(y) ".repeat(1249),
+        "x <(y ".repeat(1666),
+        "#'\n".repeat(3333),
       ]) {
         expect(command.trim().length).toBeLessThanOrEqual(10_000);
         commandCandidates(command);
