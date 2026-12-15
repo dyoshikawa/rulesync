@@ -164,7 +164,14 @@ export type McpGenerateResult = {
    * failure, since `generate` is idempotent and only writes changed files.
    */
   message?: string;
-  result?: McpResultCounts;
+  result?: McpResultCounts & {
+    /**
+     * Whether the `delete` orphan sweep (or `retireTargets`) could not delete a
+     * file or directory it decided on; `warnings` names each one. Never set by
+     * a `check` or `dryRun` run, which deletes nothing.
+     */
+    hasFailedRemoval: boolean;
+  };
   config?: {
     targets: string[];
     features: string[];
@@ -399,9 +406,13 @@ function buildGenerateMessage(params: {
     return `Wrote no files ${scope}.${refusedNote}${failedRemovalNote}`;
   }
 
+  if (hasFailedRemoval) {
+    return `Wrote no files ${scope}.${failedRemovalNote}`;
+  }
+
   // The run reports a difference and neither wrote, deleted nor refused
-  // anything: a change it decided on could not be applied (an orphan directory
-  // it may not delete, say). Not a no-op, and not up to date.
+  // anything: a change it decided on could not be applied. Not a no-op, and
+  // not up to date.
   if (hasDiff) {
     return (
       `Wrote no files ${scope}, but some changes could not be applied, so the outputs ` +
@@ -446,6 +457,7 @@ function buildSuccessResponse(params: {
       activationCount: generateResult.activationCount,
       pluginManifestCount: generateResult.pluginManifestCount,
       totalCount,
+      hasFailedRemoval: generateResult.hasFailedRemoval,
     },
     config: {
       targets: config.getTargets(),

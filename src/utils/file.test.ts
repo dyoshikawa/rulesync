@@ -57,6 +57,7 @@ import {
   toPosixPath,
   tryRemoveDirectory,
   tryRemoveFile,
+  removeFileOrThrow,
   validateOutputRoot,
   writeFileBuffer,
   writeFileContent,
@@ -2570,6 +2571,16 @@ describe("file utilities", () => {
         expect(await tryRemoveFile(join(testDir, "nonexistent.txt"))).toBeUndefined();
       });
 
+      it("should report nothing for a path below a file, which cannot hold one", async () => {
+        // `rm` answers ENOTDIR here; the file asked about is not there all the same.
+        const parentFile = join(testDir, "a-file");
+        await writeFileContent(parentFile, "content");
+
+        expect(await tryRemoveFile(join(parentFile, "child.md"))).toBeUndefined();
+        await expect(removeFileOrThrow(join(parentFile, "child.md"))).resolves.toBeUndefined();
+        expect(await readFileContent(parentFile)).toBe("content");
+      });
+
       it("should hand back an error for a directory and leave it", async () => {
         const dirPath = join(testDir, "a-directory");
         await writeFileContent(join(dirPath, "file.txt"), "content");
@@ -2598,6 +2609,7 @@ describe("file utilities", () => {
           await chmod(dirPath, 0o555);
           try {
             expect(await tryRemoveFile(filePath)).toMatchObject({ code: "EACCES" });
+            await expect(removeFileOrThrow(filePath)).rejects.toMatchObject({ code: "EACCES" });
             expect(await fileExists(filePath)).toBe(true);
           } finally {
             await chmod(dirPath, 0o755);

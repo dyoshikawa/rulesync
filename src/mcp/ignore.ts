@@ -6,7 +6,7 @@ import {
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { formatError } from "../utils/error.js";
-import { ensureDir, readFileContent, tryRemoveFile, writeFileContent } from "../utils/file.js";
+import { ensureDir, readFileContent, removeFileOrThrow, writeFileContent } from "../utils/file.js";
 import { assertNoSymlinkInFeaturePath } from "./feature-symlinks.js";
 
 const maxIgnoreFileSizeBytes = 100 * 1024; // 100KB
@@ -95,12 +95,7 @@ async function deleteIgnoreFile(): Promise<{
   try {
     // Attempt to remove both files. A file that does not exist is not an
     // error; any other failure to remove one is propagated.
-    const removeErrors = await Promise.all([
-      tryRemoveFile(aiignorePath),
-      tryRemoveFile(legacyIgnorePath),
-    ]);
-    const removeError = removeErrors.find((error) => error !== undefined);
-    if (removeError !== undefined) throw removeError;
+    await Promise.all([removeFileOrThrow(aiignorePath), removeFileOrThrow(legacyIgnorePath)]);
 
     return {
       // Keep the historical return shape — point to the recommended file path

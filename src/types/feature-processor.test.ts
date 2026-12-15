@@ -8,7 +8,6 @@ import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   readFileContentOrNull,
-  removeFile,
   removeFileWithoutFollowingSymlinks,
   tryRemoveFile,
   writeFileContent,
@@ -34,7 +33,6 @@ vi.mock("../utils/file.js", async () => {
     ...actual,
     getHomeDirectory: vi.fn().mockReturnValue("/home/test-user"),
     readFileContentOrNull: vi.fn().mockResolvedValue(null),
-    removeFile: vi.fn(),
     removeFileWithoutFollowingSymlinks: vi.fn(),
     tryRemoveFile: vi.fn(),
     writeFileContent: vi.fn(),
@@ -1459,20 +1457,6 @@ describe("FeatureProcessor", () => {
 
       expect(result).toEqual({ count: 1, paths: [".agents/hooks.json"] });
       expect(writeFileContent).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe("removeAiFiles", () => {
-    it("should remove all files", async () => {
-      const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: testDir });
-
-      const files = [createMockFile("/path/to/file1.md"), createMockFile("/path/to/file2.md")];
-
-      await processor.removeAiFiles(files);
-
-      expect(removeFile).toHaveBeenCalledTimes(2);
-      expect(removeFile).toHaveBeenCalledWith("/path/to/file1.md");
-      expect(removeFile).toHaveBeenCalledWith("/path/to/file2.md");
     });
   });
 });

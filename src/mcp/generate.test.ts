@@ -554,7 +554,10 @@ description: "Test rule"
           expect(result.warnings).toEqual([
             expect.stringMatching(/^Could not delete directory ".*stale": .*EACCES/),
           ]);
-          expect(result.message).toContain("some changes could not be applied");
+          expect(result.message).toContain(
+            "Some files or directories could not be deleted, so the outputs are not up to date",
+          );
+          expect(result.result?.hasFailedRemoval).toBe(true);
           expect(result.message).not.toContain("already up to date");
           expect(result.message).not.toContain("deleted files");
           // `rm` empties what it can before it fails; the directory stays.
@@ -601,6 +604,7 @@ description: "Test rule"
             expect.stringMatching(/^Could not delete file ".*stale\.md": .*EACCES/),
           ]);
           expect(result.message).toMatch(/^Generated 1 file\(s\) /);
+          expect(result.result?.hasFailedRemoval).toBe(true);
           expect(result.message).toContain(
             "Some files or directories could not be deleted, so the outputs are not up to date; 'warnings' says why.",
           );

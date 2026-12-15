@@ -355,7 +355,6 @@ describe("generate", () => {
 
     const createMockProcessor = () => ({
       loadToolFiles: vi.fn().mockResolvedValue([]),
-      removeAiFiles: vi.fn().mockResolvedValue(undefined),
       removeOrphanAiFiles: vi.fn().mockResolvedValue(0),
       ...mockProcessorBase(),
       loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
@@ -847,7 +846,6 @@ describe("generate", () => {
 
       const mockProcessor = {
         loadToolFiles: vi.fn().mockResolvedValue([]),
-        removeAiFiles: vi.fn().mockResolvedValue(undefined),
         ...mockProcessorBase(),
         loadRulesyncFiles: vi.fn().mockResolvedValue([]),
         convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([]),
@@ -871,7 +869,6 @@ describe("generate", () => {
 
       const mockProcessor = {
         loadToolFiles: vi.fn().mockResolvedValue([]),
-        removeAiFiles: vi.fn().mockResolvedValue(undefined),
         ...mockProcessorBase(),
         emitsToolFilesForEmptySource: vi.fn().mockReturnValue(true),
         loadRulesyncFiles: vi.fn().mockResolvedValue([]),
@@ -896,7 +893,6 @@ describe("generate", () => {
 
       const mockProcessor = {
         loadToolFiles: vi.fn().mockResolvedValue([]),
-        removeAiFiles: vi.fn().mockResolvedValue(undefined),
         ...mockProcessorBase(),
         emitsToolFilesForEmptySource: vi.fn().mockReturnValue(true),
         hasRulesyncSourceLoadFailure: vi.fn().mockReturnValue(true),
@@ -1162,7 +1158,6 @@ describe("generate", () => {
           loadToolFiles: vi
             .fn()
             .mockImplementation(async () => [...disk].map((p) => createMockAiFile(p, "body"))),
-          removeAiFiles: vi.fn().mockResolvedValue(undefined),
           removeOrphanAiFiles: vi
             .fn()
             .mockImplementation(
@@ -1452,7 +1447,61 @@ describe("generate", () => {
       const result = await generate({ logger, config: mockConfig as never });
 
       expect(result.hasDiff).toBe(true);
+      expect(result.hasFailedRemoval).toBe(true);
       expect(result.deletedPathsByFeature.skills ?? []).toEqual([]);
+    });
+
+    it.each([
+      { source: "with a source", rulesyncFiles: [{ file: "test" }] },
+      { source: "without a source", rulesyncFiles: [] },
+    ])(
+      "should carry a file feature's failed removal to the result ($source)",
+      async ({ rulesyncFiles }) => {
+        // The file sweeps of a feature with sources and of one without both
+        // ask the processor, so a file it could not delete is not lost.
+        mockConfig.getFeatures.mockReturnValue(["rules"]);
+        mockConfig.getDelete.mockReturnValue(true);
+        const mockProcessor = {
+          loadToolFiles: vi.fn().mockResolvedValue([]),
+          removeOrphanAiFiles: vi.fn().mockResolvedValue(0),
+          ...mockProcessorBase(),
+          hasFailedRemoval: vi.fn().mockReturnValue(true),
+          loadRulesyncFiles: vi.fn().mockResolvedValue(rulesyncFiles),
+          convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([]),
+          writeAiFiles: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+        };
+        vi.mocked(RulesProcessor).mockImplementation(function () {
+          return mockProcessor as unknown as RulesProcessor;
+        });
+
+        const result = await generate({ logger, config: mockConfig as never });
+
+        expect(mockProcessor.removeOrphanAiFiles).toHaveBeenCalled();
+        expect(result.hasDiff).toBe(true);
+        expect(result.hasFailedRemoval).toBe(true);
+        expect(result.deletedPathsByFeature.rules ?? []).toEqual([]);
+      },
+    );
+
+    it("should not report a failed removal when every sweep removed what it decided on", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      mockConfig.getDelete.mockReturnValue(true);
+      const mockProcessor = {
+        loadToolFiles: vi.fn().mockResolvedValue([]),
+        removeOrphanAiFiles: vi.fn().mockResolvedValue(0),
+        ...mockProcessorBase(),
+        loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
+        convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([]),
+        writeAiFiles: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+      };
+      vi.mocked(RulesProcessor).mockImplementation(function () {
+        return mockProcessor as unknown as RulesProcessor;
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.hasFailedRemoval).toBe(false);
+      expect(result.hasDiff).toBe(false);
     });
 
     it("should report a diff when only a file inside a kept skill dir was swept", async () => {

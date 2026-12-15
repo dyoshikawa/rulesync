@@ -761,9 +761,11 @@ describe("generateCommand", () => {
 
           await generateCommand(mockLogger, {});
 
+          // The success line stays as it is, and the failure gets a line of its own.
           expect(mockLogger.success).toHaveBeenCalledWith(
-            `🎉 All done! Written 1 file(s) total (1 rules). ${FAILED_REMOVAL_NOTE}`,
+            "🎉 All done! Written 1 file(s) total (1 rules)",
           );
+          expect(mockLogger.warn).toHaveBeenCalledWith(FAILED_REMOVAL_NOTE);
         });
 
         it("says so in the closing line beside the files deleted", async () => {
@@ -772,8 +774,9 @@ describe("generateCommand", () => {
           await generateCommand(mockLogger, {});
 
           expect(mockLogger.info).toHaveBeenCalledWith(
-            `✓ Deleted 1 file(s); nothing else needed writing. ${FAILED_REMOVAL_NOTE}`,
+            "✓ Deleted 1 file(s); nothing else needed writing",
           );
+          expect(mockLogger.warn).toHaveBeenCalledWith(FAILED_REMOVAL_NOTE);
         });
 
         it("does not call the outputs up to date when another path was deleted", async () => {
@@ -784,10 +787,23 @@ describe("generateCommand", () => {
 
           await generateCommand(mockLogger, {});
 
-          expect(mockLogger.warn).toHaveBeenCalledWith(PENDING_MESSAGE);
+          // Named for what went wrong, not as a change that could not be applied.
+          expect(mockLogger.warn).toHaveBeenCalledWith(FAILED_REMOVAL_NOTE);
+          expect(mockLogger.warn).not.toHaveBeenCalledWith(PENDING_MESSAGE);
           expect(mockLogger.info).not.toHaveBeenCalledWith(
             expect.stringContaining("All files are up to date"),
           );
+        });
+
+        it("reports the flag in the JSON data and keeps the line out of its warnings", async () => {
+          setUpFailedRemoval({ written: 1, removedPaths: [] });
+          mockLogger = { ...mockLogger, jsonMode: true };
+
+          await generateCommand(mockLogger, {});
+
+          expect(mockLogger.captureData).toHaveBeenCalledWith("hasFailedRemoval", true);
+          expect(mockLogger.warn).not.toHaveBeenCalledWith(FAILED_REMOVAL_NOTE);
+          expect(mockLogger.info).toHaveBeenCalledWith(FAILED_REMOVAL_NOTE);
         });
       });
 

@@ -2072,8 +2072,13 @@ export async function tryRemoveDirectory(dirPath: string): Promise<Error | undef
     await rm(dirPath, { recursive: true, force: true });
     return undefined;
   } catch (error) {
-    return error instanceof Error ? error : new Error(String(error));
+    return toRemovalError(error);
   }
+}
+
+/** A failed `rm`'s rejection as the `Error` the `tryRemove*` helpers hand back. */
+function toRemovalError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 export async function removeDirectoryStrict(dirPath: string): Promise<void> {
@@ -2102,14 +2107,37 @@ export async function removeFile(filepath: string): Promise<void> {
  * treats a path that is already gone as done (`force` ignores `ENOENT`) and
  * removes a link rather than what it points at, where an existence check that
  * follows links would read a dangling link as absent and call that success.
+ * A path one of whose parents is a file (`ENOTDIR`) cannot hold a file either,
+ * so it counts as already gone too, and removal stays idempotent.
  */
 export async function tryRemoveFile(filePath: string): Promise<Error | undefined> {
   try {
     await rm(filePath, { force: true });
     return undefined;
   } catch (error) {
-    return error instanceof Error ? error : new Error(String(error));
+    if (isNotDirectoryError(error)) {
+      return undefined;
+    }
+    return toRemovalError(error);
   }
+}
+
+/**
+ * {@link tryRemoveFile}, throwing the reason the file may still be there: for
+ * a caller that reports the removal as done once this returns.
+ */
+export async function removeFileOrThrow(filePath: string): Promise<void> {
+  const error = await tryRemoveFile(filePath);
+  if (error !== undefined) {
+    throw error;
+  }
+}
+
+function isNotDirectoryError(error: unknown): boolean {
+  return someErrorInChain(
+    error,
+    (candidate) => "code" in candidate && candidate.code === "ENOTDIR",
+  );
 }
 
 export async function removeFileStrict(filePath: string): Promise<void> {

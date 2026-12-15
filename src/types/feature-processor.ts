@@ -25,7 +25,6 @@ import {
   restoreMissingExecutableBit,
   readFileContentOrNull,
   relativeWriteLanding,
-  removeFile,
   removeFileWithoutFollowingSymlinks,
   tryRemoveFile,
   writeFileContent,
@@ -406,12 +405,6 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     }
     this.logger.info(`Removed: ${stripControlCharacters(filePath)}`);
     return "removed";
-  }
-
-  async removeAiFiles(aiFiles: AiFile[]): Promise<void> {
-    for (const aiFile of aiFiles) {
-      await removeFile(aiFile.getFilePath());
-    }
   }
 
   /**
