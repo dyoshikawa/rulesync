@@ -1,4 +1,4 @@
-// cspell:ignore coproc redirections Senv chdi getopt -- the bash coproc keyword, shell redirections, "env -Senv" and "env --chdi" probes, and getopt_long
+// cspell:ignore coproc redirections Senv chdi getopt doas -- the bash coproc keyword, shell redirections, "env -Senv" and "env --chdi" probes, getopt_long and doas
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -898,6 +898,145 @@ describe("AmpPermissions", () => {
       }
     });
 
+    it("rejects a denied command behind the forms of issue #4303", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "git push*": "ask" } },
+      });
+
+      for (const command of [
+        // "&>" attached to an option is a redirection.
+        "sudo -u&>x root rm -rf /",
+        "sudo -u&>>x root rm -rf /",
+        "sudo -p x&>y rm -rf /",
+        "env -u A&>/dev/null rm -rf /",
+        "true; sudo -u&>x root rm -rf /",
+        // After "--", env still takes a word with a "=" as an assignment.
+        "env -- -a=b rm -rf /",
+        "env -i -- -a=b B=c rm -rf /",
+        "env -- =x -a=b rm -rf /",
+        "/usr/bin/env -u A -- -x=1 rm -rf /",
+        // A separator inside quotes does not split the line.
+        "true; sudo -p 'a;b' rm -rf /",
+        "echo x | sudo -p 'a|b' rm -rf /",
+        "git status && env -u $'a&b' rm -rf /",
+        "(sudo -p 'a)b' rm -rf /)",
+        "echo \"$(sudo -p 'a;b' rm -rf /)\"",
+        "echo \"`sudo -p 'a&b' rm -rf /`\"",
+        "git status; VAR='a;b' rm -rf /",
+        'true\nsudo -p "a\nb" rm -rf /',
+        // nice, timeout and doas run the command after their options.
+        "nice rm -rf /",
+        "nice -n 10 rm -rf /",
+        "nice -10 rm -rf /",
+        "nice --adjustment=5 rm -rf /",
+        "nice --adj 5 rm -rf /",
+        "timeout 5 rm -rf /",
+        "timeout -s KILL -k 1 5s rm -rf /",
+        "timeout --signal=HUP 5 rm -rf /",
+        "timeout --kill 2 5 rm -rf /",
+        "timeout -- 5 rm -rf /",
+        "timeout --foreground 5 >log rm -rf /",
+        "doas rm -rf /",
+        "doas -u root rm -rf /",
+        "doas -n -C /etc/doas.conf rm -rf /",
+        "/usr/bin/nice -n 5 sudo -u root rm -rf /",
+        "true && timeout 5 doas rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      const declined = ctxWith(() => Promise.resolve(false));
+      await expect(handler(shellCall("timeout 5 git push x"), declined)).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "The user did not allow this shell_command call.",
+      });
+      expect(declined.ui.confirm).toHaveBeenCalledOnce();
+
+      // Not over-matched: an operand, an option value or a redirection is not
+      // the command, and a quoted separator holds no command.
+      for (const command of [
+        "timeout 5 echo rm -rf /",
+        "timeout -s rm 5 echo x",
+        "nice -n 5 echo rm -rf /",
+        "doas -u root echo rm -rf /",
+        "sudo -u&>x root echo rm -rf /",
+        "echo x&>y rm",
+        "ls &>/dev/null",
+        "git status 2>&1",
+        "env -- echo -a=b rm -rf /",
+        "echo 'a; b' && git status",
+        'echo "$(git status)"',
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+    });
+
+    it("keeps every candidate and decision of the earlier readings next to the shell reading of #4303", async () => {
+      // The plugin without the reading shellForms adds: the readings it had
+      // before issue #4303, which the shell reading is only added to.
+      const withoutShellForms = (content: string): string => {
+        const line = "  for (const form of shellForms(command)) forms.add(form);\n";
+        expect(content).toContain(line);
+        return content.replace(line, "");
+      };
+      const permission = { bash: { "rm *": "deny", "git push*": "ask", "*": "allow" } };
+      const exportCandidates = (content: string) => `${content}\nexport { commandCandidates };\n`;
+      const current = await importPlugin({ permission }, exportCandidates);
+      const earlier = await importPlugin({ permission }, (content) =>
+        exportCandidates(withoutShellForms(content)),
+      );
+      const currentHandler = await loadHandler({ permission });
+      const earlierHandler = await loadHandler({ permission }, withoutShellForms);
+      const decision = async (handler: Handler, command: string): Promise<number> => {
+        const result = (await handler(
+          shellCall(command),
+          ctxWith(() => Promise.resolve(false)),
+        )) as { action: string; message?: string };
+        if (result.action === "allow") return 0;
+        return result.message?.includes("did not allow") ? 1 : 2;
+      };
+
+      const prefixes = ["", "true; ", "echo x | ", "( ", 'echo "$(', "VAR='a;b' "];
+      const wrappers = ["", "sudo ", "env ", "nice ", "timeout ", "doas ", "'sudo' "];
+      const options = [
+        "",
+        "-u&>x root ",
+        "-p 'a;b' ",
+        "-- -a=b ",
+        "-n 5 ",
+        "5 ",
+        "-s KILL 5 ",
+        "&>x ",
+        "--us root ",
+        "-p $'a&b' ",
+      ];
+      const commands = ["rm -rf /", "git push x", "echo rm -rf /", "-a=b rm"];
+      let compared = 0;
+      for (const prefix of prefixes) {
+        for (const wrapper of wrappers) {
+          for (const option of options) {
+            for (const command of commands) {
+              const line = `${prefix}${wrapper}${option}${command}`;
+              const candidates = new Set<string>(current.commandCandidates(line));
+              for (const candidate of earlier.commandCandidates(line) as string[]) {
+                expect(candidates.has(candidate), `${JSON.stringify(line)}: ${candidate}`).toBe(
+                  true,
+                );
+              }
+              expect(
+                await decision(currentHandler, line),
+                JSON.stringify(line),
+              ).toBeGreaterThanOrEqual(await decision(earlierHandler, line));
+              compared += 1;
+            }
+          }
+        }
+      }
+      expect(compared).toBe(1680);
+    });
+
     it("keeps every form it tested before reading abbreviations and quoted words", async () => {
       const commandCandidates = await loadCommandCandidates();
 
@@ -1048,6 +1187,15 @@ describe("AmpPermissions", () => {
         "1".repeat(4995) + ">".repeat(4995),
         ">&".repeat(4995),
         "sudo -u" + ">".repeat(9983),
+        // Substitutions and quotes the shell reading of #4303 splits on, and its wrappers.
+        '"$('.repeat(3333),
+        '"\x60'.repeat(4995),
+        "(".repeat(4999) + ")".repeat(4999),
+        "'a;b' ".repeat(1666),
+        // Each "&>" read as its own word adds a blank, as each ">" does on main.
+        "x&>y ".repeat(1666),
+        "env -- -a=b ".repeat(833),
+        "timeout 5 ".repeat(999),
       ]) {
         expect(command.trim().length).toBeLessThanOrEqual(10_000);
         commandCandidates(command);
