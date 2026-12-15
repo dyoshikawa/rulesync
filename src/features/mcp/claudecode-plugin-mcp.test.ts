@@ -50,6 +50,20 @@ describe("ClaudecodePluginMcp", () => {
     expect(servers.db.command).toBe(expected);
   });
 
+  it("keeps an array command an array, unlike the root .mcp.json, while anchoring string and array commands alike", async () => {
+    const { servers } = await generate({
+      bare: { command: ["npx", "-y", "foo-mcp"], args: ["--verbose"] },
+      bundled: { command: ["./servers/db-server", "--port", "8080"] },
+      string: { command: "./servers/db-server", args: ["--port", "8080"] },
+    });
+
+    expect(servers).toEqual({
+      bare: { command: ["npx", "-y", "foo-mcp"], args: ["--verbose"] },
+      bundled: { command: ["${CLAUDE_PLUGIN_ROOT}/servers/db-server", "--port", "8080"] },
+      string: { command: "${CLAUDE_PLUGIN_ROOT}/servers/db-server", args: ["--port", "8080"] },
+    });
+  });
+
   it.each([
     "npx",
     "node",

@@ -14,7 +14,7 @@ import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import { ClineMcp } from "./cline-mcp.js";
 import { CodexcliMcp } from "./codexcli-mcp.js";
 import { CopilotMcp } from "./copilot-mcp.js";
-import { CopilotcliMcp } from "./copilotcli-mcp.js";
+import { CopilotcliMcp, warnCopilotcliOidcNotWritten } from "./copilotcli-mcp.js";
 import { CursorMcp } from "./cursor-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
 import { HermesagentMcp } from "./hermesagent-mcp.js";
@@ -986,6 +986,27 @@ describe("McpProcessor", () => {
         "enabledTools",
         "disabledTools",
       ]);
+    });
+
+    it("should check the target for a dropped Copilot CLI oidc field", async () => {
+      const rulesyncMcp = new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({ mcpServers: {} }),
+      });
+      vi.mocked(ClaudecodeMcp.fromRulesyncMcp).mockResolvedValue({} as any);
+      const logger = createMockLogger();
+
+      const processor = new McpProcessor({ logger, outputRoot: testDir, toolTarget: "claudecode" });
+      await processor.convertRulesyncFilesToToolFiles([rulesyncMcp]);
+
+      expect(warnCopilotcliOidcNotWritten).toHaveBeenCalledWith({
+        rulesyncMcp,
+        toolTarget: "claudecode",
+        global: false,
+        logger,
+      });
     });
 
     it.each([
