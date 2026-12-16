@@ -52,6 +52,27 @@ describe("redactUrlForLog", () => {
     },
   );
 
+  it.each([
+    ["a percent-encoded '@' as the separator", "https://user:SECRET%40example.com/mcp"],
+    [
+      "a percent-encoded '@' in the password and as the separator",
+      "https://user:PART%40SECRET%40example.com/mcp",
+    ],
+  ])("should hide user information when the URL does not parse and has %s", (_label, url) => {
+    const redacted = redactUrlForLog(url);
+
+    expect(redacted).toBe("https://***@example.com/mcp");
+    expect(redacted).not.toContain("user");
+    expect(redacted).not.toContain("SECRET");
+    expect(redacted).not.toContain("PART");
+  });
+
+  it("should keep a percent-encoded '@' in the path of a URL that parses", () => {
+    expect(redactUrlForLog("https://example.com/users/%40me/mcp")).toBe(
+      "https://example.com/users/%40me/mcp",
+    );
+  });
+
   it("should keep the host of an IPv6 address after user information", () => {
     expect(redactUrlForLog("http://user:PASSWORD-SECRET@[::1]:3000/mcp?k=SECRET")).toBe(
       "http://***@[::1]:3000/mcp?…",

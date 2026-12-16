@@ -181,27 +181,39 @@ Test content`;
   });
 
   describe("fromRulesyncRule", () => {
-    it.each(["[a-z]", "[0-9]", "[ab]"])(
-      "should preserve a character-class-only glob %s through generation and import",
-      async (glob) => {
+    it.each(["[a-z]", "[0-9]", "[ab]", "[!!binary YQ==]", "[a-z] #x", "[abc"])(
+      "should leave ambiguous glob %s unquoted and warn about import",
+      (glob) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
         const generated = CursorRule.fromRulesyncRule({
-          outputRoot: testDir,
           rulesyncRule: new RulesyncRule({
-            outputRoot: testDir,
-            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
-            relativeFilePath: "character-class.md",
             frontmatter: { targets: ["cursor"], globs: [glob] },
             body: "Rule body",
+            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+            relativeFilePath: "character-class.md",
           }),
         });
-        await writeFileContent(generated.getFilePath(), generated.getFileContent());
-        const imported = await CursorRule.fromFile({
-          outputRoot: testDir,
-          relativeFilePath: generated.getRelativeFilePath(),
-        });
+        expect(generated.getFileContent()).toContain(`globs: ${glob}`);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("may not round-trip through import"),
+        );
+      },
+    );
 
-        expect(imported.toRulesyncRule().getFrontmatter().globs).toEqual([glob]);
-        expect(imported.getBody()).toBe("Rule body");
+    it.each([["[a-z]/**/*.ts"], ["[a-z]", "*.ts"]])(
+      "should preserve unambiguous globs without a warning: %j",
+      (...globs) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const generated = CursorRule.fromRulesyncRule({
+          rulesyncRule: new RulesyncRule({
+            frontmatter: { targets: ["cursor"], globs },
+            body: "Rule body",
+            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+            relativeFilePath: "unambiguous.md",
+          }),
+        });
+        expect(generated.getFileContent()).toContain(`globs: ${globs.join(",")}`);
+        expect(warnSpy).not.toHaveBeenCalled();
       },
     );
 
@@ -577,6 +589,19 @@ Test content`;
       expect(parsed.frontmatter.description).toBe("[WIP]");
       expect(parsed.frontmatter.globs).toEqual(["src/**"]);
     });
+
+    it("should decide what is a flow list with the parser that reads the block", () => {
+      // js-yaml 5 reads `[!!str]` as a list and js-yaml 4, which reads the
+      // block, rejects it: left unquoted, it failed the whole file.
+      expect(
+        CursorRule.parseCursorFrontmatter("---\nglobs: [!!str]\n---\nBody\n").frontmatter.globs,
+      ).toBe("[!!str]");
+      // And the other way round: js-yaml 4 reads this as a list.
+      expect(
+        CursorRule.parseCursorFrontmatter("---\nglobs: [!!binary YQ==]\n---\nBody\n").frontmatter
+          .globs,
+      ).toEqual([new Uint8Array([97])]);
+    });
   });
 
   describe("fromFile", () => {
@@ -829,7 +854,11 @@ This is the rule content
       });
 
       expect(rule.getFrontmatter().globs).toBe("[abc");
-      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("starts with"));
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("may not round-trip through import"),
+      );
     });
 
     it("should import a bracketed description as plain text", async () => {

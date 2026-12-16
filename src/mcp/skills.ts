@@ -11,7 +11,7 @@ import {
   directoryExists,
   ensureDir,
   listSubdirectoryNames,
-  removeDirectory,
+  tryRemoveDirectory,
   writeFileBuffer,
   writeFileContent,
 } from "../utils/file.js";
@@ -380,7 +380,10 @@ async function deleteSkill({
   try {
     // Check if skill directory exists before attempting to delete
     if (await directoryExists(skillDirPath)) {
-      await removeDirectory(skillDirPath);
+      // `removeDirectory` would swallow a failure and report the skill as
+      // deleted; the error is reported instead.
+      const removeError = await tryRemoveDirectory(skillDirPath);
+      if (removeError !== undefined) throw removeError;
     }
 
     return {

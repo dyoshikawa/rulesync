@@ -7,6 +7,7 @@ import {
   RULESYNC_MCP_SCHEMA_URL,
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, removeFile, writeFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -14,8 +15,11 @@ import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import {
   CopilotcliMcp,
   CopilotcliMcpSettings,
+  dropOidcImportedFromOtherTools,
+  warnCopilotcliOidcNotWritten,
   warnIfCopilotcliMcpShadowed,
 } from "./copilotcli-mcp.js";
+import { McpProcessor } from "./mcp-processor.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
 describe("CopilotcliMcp", () => {
@@ -1300,6 +1304,117 @@ describe("CopilotcliMcp", () => {
         });
       });
     });
+
+    describe("Copilot-only oidc field (issue #4289)", () => {
+      it("should write copilotcliOidc as oidc on remote and local servers", async () => {
+        const { servers, warn } = await generate({
+          remote: { type: "http", url: "https://example.com/mcp", copilotcliOidc: true },
+          local: {
+            command: "node",
+            args: ["server.js"],
+            env: { TOKEN: "${GITHUB_COPILOT_OIDC_MCP_TOKEN_MY_SVC}" },
+            copilotcliOidc: true,
+          },
+          off: { command: "uvx", copilotcliOidc: false },
+        });
+
+        expect(servers).toEqual({
+          remote: { type: "http", url: "https://example.com/mcp", oidc: true },
+          local: {
+            type: "stdio",
+            command: "node",
+            args: ["server.js"],
+            env: { TOKEN: "${GITHUB_COPILOT_OIDC_MCP_TOKEN_MY_SVC}" },
+            oidc: true,
+          },
+          off: { type: "stdio", command: "uvx", oidc: false },
+        });
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("should honour the raw oidc spelling and let the namespaced key win over it", async () => {
+        const { servers, warn } = await generate({
+          raw: { type: "http", url: "https://example.com/mcp", oidc: true },
+          both: { command: "node", copilotcliOidc: false, oidc: true },
+        });
+
+        expect(servers).toEqual({
+          raw: { type: "http", url: "https://example.com/mcp", oidc: true },
+          both: { type: "stdio", command: "node", oidc: false },
+        });
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("should drop a malformed raw oidc with a warning", async () => {
+        const { servers, warn } = await generate({
+          remote: { type: "http", url: "https://example.com/mcp", oidc: "true" },
+        });
+
+        expect(servers).toEqual({ remote: { type: "http", url: "https://example.com/mcp" } });
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining("dropping malformed 'oidc': expected true or false"),
+        );
+      });
+
+      it("should reject a source with a non-boolean copilotcliOidc", () => {
+        expect(
+          () =>
+            new RulesyncMcp({
+              relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+              relativeFilePath: "mcp.json",
+              fileContent: JSON.stringify({
+                mcpServers: { local: { command: "node", copilotcliOidc: "true" } },
+              }),
+              validate: true,
+            }),
+        ).toThrow();
+      });
+
+      it("should round-trip oidc through import and generate on remote and local servers", async () => {
+        const native = {
+          remote: { type: "http", url: "https://example.com/mcp", oidc: true },
+          local: { type: "stdio", command: "node", oidc: true },
+        };
+
+        const imported = importServers(native);
+
+        expect(imported).toEqual({
+          remote: { type: "http", url: "https://example.com/mcp", copilotcliOidc: true },
+          local: { command: "node", copilotcliOidc: true },
+        });
+        const { servers } = await generate(imported);
+        expect(servers).toEqual(native);
+      });
+
+      it("should keep a malformed oidc under its raw key on import", () => {
+        expect(importServers({ local: { type: "stdio", command: "node", oidc: "yes" } })).toEqual({
+          local: { command: "node", oidc: "yes" },
+        });
+      });
+
+      it("should keep both spellings out of other targets' MCP output", async () => {
+        const rulesyncMcp = new RulesyncMcp({
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "mcp.json",
+          fileContent: JSON.stringify({
+            mcpServers: {
+              namespaced: { type: "http", url: "https://example.com/mcp", copilotcliOidc: true },
+              raw: { command: "node", oidc: true },
+            },
+          }),
+        });
+
+        expect(rulesyncMcp.getMcpServers()).toEqual({
+          namespaced: { type: "http", url: "https://example.com/mcp" },
+          raw: { command: "node" },
+        });
+        const claudecodeMcp = await ClaudecodeMcp.fromRulesyncMcp({
+          outputRoot: testDir,
+          rulesyncMcp,
+        });
+        expect(JSON.stringify(claudecodeMcp.getJson())).not.toMatch(/oidc/i);
+      });
+    });
   });
 
   describe("validate", () => {
@@ -1824,6 +1939,266 @@ describe("CopilotcliMcp", () => {
       ]);
     });
   });
+  describe("warnCopilotcliOidcNotWritten (issue #4289)", () => {
+    const sourceOf = (mcpServers: Record<string, unknown>) =>
+      new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      });
+    const newLogger = () =>
+      ({ warn: vi.fn() }) as unknown as Logger & { warn: ReturnType<typeof vi.fn> };
+    const warningsFor = ({
+      toolTarget,
+      global = false,
+      mcpServers,
+      logger = newLogger(),
+    }: {
+      toolTarget: string;
+      global?: boolean;
+      mcpServers: Record<string, unknown>;
+      logger?: Logger & { warn: ReturnType<typeof vi.fn> };
+    }): string[] => {
+      warnCopilotcliOidcNotWritten({
+        rulesyncMcp: sourceOf(mcpServers),
+        toolTarget,
+        global,
+        logger,
+      });
+      return logger.warn.mock.calls.map(([message]) => String(message));
+    };
+    const mcpServers = {
+      raw: { type: "http", url: "https://secret.example.com/mcp", oidc: true },
+      namespaced: { command: "node", copilotcliOidc: true },
+      plain: { command: "uvx" },
+    };
+
+    it("should name each server whose raw oidc another target drops, without its url", () => {
+      const messages = warningsFor({ toolTarget: "claudecode", mcpServers });
+
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(
+        `MCP server "raw": "oidc" is written for the copilotcli target only`,
+      );
+      expect(messages[0]).toContain("copilotcliOidc");
+      expect(messages[0]).not.toContain("secret.example.com");
+    });
+
+    it("should name a server once per run, however many targets drop its oidc", () => {
+      const logger = newLogger();
+      for (const toolTarget of ["claudecode", "cursor", "copilot", "cline"]) {
+        warningsFor({ toolTarget, mcpServers, logger });
+      }
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["disabled", { command: "node", oidc: true, disabled: true }],
+      ["oidc: false", { command: "node", oidc: false }],
+    ])("should stay quiet for a %s server, whose drop changes nothing", (_label, server) => {
+      expect(warningsFor({ toolTarget: "claudecode", mcpServers: { s: server } })).toEqual([]);
+      expect(warningsFor({ toolTarget: "copilotcli-plugin", mcpServers: { s: server } })).toEqual(
+        [],
+      );
+    });
+
+    it("should warn for the project copilot target, which writes the shared .mcp.json", () => {
+      expect(warningsFor({ toolTarget: "copilot", mcpServers })).toHaveLength(1);
+    });
+
+    it.each([
+      ["copilotcli", false],
+      ["copilotcli", true],
+      ["copilot", true],
+    ])("should stay quiet for %s (global: %s), which writes oidc", (toolTarget, global) => {
+      expect(warningsFor({ toolTarget, global, mcpServers })).toEqual([]);
+    });
+
+    it("should stay quiet for a server that is not generated", () => {
+      expect(
+        warningsFor({
+          toolTarget: "claudecode",
+          mcpServers: { off: { command: "node", oidc: true, enabled: false } },
+        }),
+      ).toEqual([]);
+    });
+
+    it("should keep the copilotcli-plugin warning for both spellings", () => {
+      const messages = warningsFor({
+        toolTarget: "copilotcli-plugin",
+        mcpServers: { ...mcpServers, off: { command: "node", oidc: true, disabled: true } },
+      });
+
+      expect(messages).toEqual([
+        `copilotcli-plugin MCP server "raw": dropping "oidc", which Copilot CLI's plugin mcp.json does not accept.`,
+        `copilotcli-plugin MCP server "namespaced": dropping "copilotcliOidc", which Copilot CLI's plugin mcp.json does not accept.`,
+      ]);
+    });
+  });
+
+  describe("dropOidcImportedFromOtherTools (issue #4303)", () => {
+    const importedFrom = (mcpServers: Record<string, unknown>) =>
+      new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_MCP_FILE_NAME,
+        fileContent: JSON.stringify({ $schema: RULESYNC_MCP_SCHEMA_URL, mcpServers }),
+      });
+
+    it("should drop both spellings from another tool's servers and name each server, not its url", () => {
+      const logger = { warn: vi.fn() } as unknown as Logger & { warn: ReturnType<typeof vi.fn> };
+      const result = dropOidcImportedFromOtherTools({
+        rulesyncMcp: importedFrom({
+          raw: { type: "http", url: "https://secret.example.com/mcp", oidc: true },
+          namespaced: { command: "node", copilotcliOidc: true, args: ["x"] },
+          plain: { command: "uvx" },
+          off: { command: "uvx", oidc: false },
+        }),
+        toolTarget: "claudecode",
+        global: false,
+        logger,
+      });
+
+      expect(result.getJson()).toEqual({
+        $schema: RULESYNC_MCP_SCHEMA_URL,
+        mcpServers: {
+          raw: { type: "http", url: "https://secret.example.com/mcp" },
+          namespaced: { command: "node", args: ["x"] },
+          plain: { command: "uvx" },
+          off: { command: "uvx" },
+        },
+      });
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toHaveLength(2);
+      expect(messages[0]).toContain(
+        `Import from claudecode: dropping "oidc" from MCP server "raw"`,
+      );
+      expect(messages[1]).toContain(`dropping "copilotcliOidc" from MCP server "namespaced"`);
+      expect(messages.join("\n")).not.toContain("secret.example.com");
+    });
+
+    it.each([
+      ["copilotcli", false],
+      ["copilotcli", true],
+      ["copilot", true],
+    ])(
+      "should keep oidc imported from %s (global: %s), Copilot CLI's own config",
+      (toolTarget, global) => {
+        const rulesyncMcp = importedFrom({ s: { command: "node", copilotcliOidc: true } });
+        const logger = { warn: vi.fn() } as unknown as Logger & { warn: ReturnType<typeof vi.fn> };
+
+        expect(dropOidcImportedFromOtherTools({ rulesyncMcp, toolTarget, global, logger })).toBe(
+          rulesyncMcp,
+        );
+        expect(logger.warn).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ["copilot", false],
+      ["copilotcli-plugin", false],
+      ["claudecode", true],
+    ])(
+      "should drop oidc imported from %s (global: %s), which is not Copilot CLI's own config",
+      (toolTarget, global) => {
+        const logger = { warn: vi.fn() } as unknown as Logger & { warn: ReturnType<typeof vi.fn> };
+        const result = dropOidcImportedFromOtherTools({
+          rulesyncMcp: importedFrom({
+            raw: { command: "node", oidc: true },
+            namespaced: { command: "node", copilotcliOidc: true },
+          }),
+          toolTarget,
+          global,
+          logger,
+        });
+
+        expect(result.getJson().mcpServers).toEqual({
+          raw: { command: "node" },
+          namespaced: { command: "node" },
+        });
+        expect(logger.warn).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each([
+      ["copilot", ".mcp.json"],
+      ["copilotcli-plugin", "mcp.json"],
+    ] as const)(
+      "should not bring oidc from the %s file %s into the source on import",
+      async (toolTarget, file) => {
+        await writeFileContent(
+          join(testDir, file),
+          JSON.stringify({
+            mcpServers: {
+              raw: { type: "stdio", command: "node", oidc: true },
+              namespaced: { type: "stdio", command: "node", copilotcliOidc: true },
+            },
+          }),
+        );
+        const logger = createMockLogger();
+        const processor = new McpProcessor({ outputRoot: testDir, toolTarget, logger });
+
+        const [rulesyncMcp] = await processor.convertToolFilesToRulesyncFiles(
+          await processor.loadToolFiles(),
+        );
+
+        const servers = (rulesyncMcp as RulesyncMcp).getJson().mcpServers;
+        expect(Object.keys(servers).toSorted()).toEqual(["namespaced", "raw"]);
+        for (const server of Object.values(servers)) {
+          expect(server).not.toHaveProperty("oidc");
+          expect(server).not.toHaveProperty("copilotcliOidc");
+        }
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `Import from ${toolTarget}: dropping "oidc" from MCP server "raw"`,
+          ),
+        );
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(`dropping "copilotcliOidc" from MCP server "namespaced"`),
+        );
+        expect(logger.error).not.toHaveBeenCalled();
+      },
+    );
+
+    it("should not bring a raw oidc from .mcp.json into the source on import", async () => {
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        JSON.stringify({ mcpServers: { s: { command: "node", oidc: true } } }),
+      );
+      const logger = createMockLogger();
+      const processor = new McpProcessor({ outputRoot: testDir, toolTarget: "claudecode", logger });
+
+      const [rulesyncMcp] = await processor.convertToolFilesToRulesyncFiles(
+        await processor.loadToolFiles(),
+      );
+
+      expect((rulesyncMcp as RulesyncMcp).getJson().mcpServers).toEqual({
+        s: { command: "node" },
+      });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('dropping "oidc"'));
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it("should import Copilot CLI's own oidc as copilotcliOidc", async () => {
+      await writeFileContent(
+        join(testDir, ".github", "mcp.json"),
+        JSON.stringify({ mcpServers: { s: { type: "stdio", command: "node", oidc: true } } }),
+      );
+      const logger = createMockLogger();
+      const processor = new McpProcessor({ outputRoot: testDir, toolTarget: "copilotcli", logger });
+
+      const [rulesyncMcp] = await processor.convertToolFilesToRulesyncFiles(
+        await processor.loadToolFiles(),
+      );
+
+      expect((rulesyncMcp as RulesyncMcp).getJson().mcpServers).toEqual({
+        s: { command: "node", copilotcliOidc: true },
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+  });
+
   describe("warnIfCopilotcliMcpShadowed", () => {
     const writeGenerated = async (servers: Record<string, unknown>) => {
       await writeFileContent(
@@ -1868,6 +2243,65 @@ describe("CopilotcliMcp", () => {
       expect(message).not.toContain("\n");
       expect(message).not.toContain("\u009b");
       expect(message).not.toContain("\u202e");
+    });
+
+    it("should report servers whose oidc is lost to a shadowing .mcp.json (issue #4289)", async () => {
+      const logger = newLogger();
+      await writeGenerated({
+        alpha: { type: "http", url: "https://secret.example.com/mcp", oidc: true },
+        beta: { type: "stdio", command: "uvx", oidc: false },
+        gamma: { type: "stdio", command: "node", oidc: true },
+        delta: { type: "stdio", command: "node" },
+      });
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        JSON.stringify({
+          mcpServers: {
+            alpha: { type: "http", url: "https://secret.example.com/mcp" },
+            beta: { command: "uvx" },
+            // A hand-written file that already asks for it is not reported.
+            gamma: { command: "node", oidc: true },
+            delta: { command: "node" },
+          },
+        }),
+      );
+
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = logger.warn.mock.calls[0]?.[0] as string;
+      expect(message).toContain("no OIDC token is injected");
+      expect(message).toContain('"alpha"');
+      expect(message).not.toContain('"beta"');
+      expect(message).not.toContain('"gamma"');
+      expect(message).not.toContain('"delta"');
+      expect(message).not.toContain("secret.example.com");
+    });
+
+    it("should report a lost oidc next to the servers .mcp.json lacks, naming each server once", async () => {
+      const logger = newLogger();
+      await writeGenerated({
+        alpha: { type: "stdio", command: "npx", oidc: true },
+        beta: { type: "stdio", command: "uvx" },
+        gamma: { type: "stdio", command: "node", oidc: true },
+      });
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        JSON.stringify({ alpha: { command: "npx" } }),
+      );
+
+      await warnIfCopilotcliMcpShadowed({ outputRoot: testDir, logger });
+
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toEqual([
+        expect.stringContaining("no OIDC token is injected"),
+        expect.stringContaining("will not load"),
+      ]);
+      expect(messages[0]).toContain('"alpha"');
+      expect(messages[0]).not.toContain('"gamma"');
+      expect(messages[0]).toContain("remove .mcp.json and stop generating it");
+      expect(messages[1]).toContain('"beta", "gamma"');
+      expect(messages[1]).toContain("remove it and stop generating it");
     });
 
     it("should stay quiet when .mcp.json lists every generated server", async () => {

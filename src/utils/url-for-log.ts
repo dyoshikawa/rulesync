@@ -53,28 +53,56 @@ const MAX_QUOTED_URL_LENGTH = 200;
  * scheme, host and path; one that does not parse, or has no host, is cut at
  * its first `?` or `#`.
  *
+ * A URL with no `@` that does not parse to a host may still have a
+ * percent-encoded one as its separator (`https://user:SECRET%40host/mcp`): the
+ * parser reads `SECRET%40host` as a port and refuses it. Its last `%40` is then
+ * taken as the `@`, so the password is not printed whole.
+ *
  * The path is kept, since it is what tells one endpoint of a host from
  * another; a secret written into the path itself is not recognized.
  */
 export function redactUrlForLog(url: string): string {
   const text = stripControlCharacters(url);
-  const at = Math.max(...AT_SIGNS.map((sign) => text.lastIndexOf(sign)));
-  if (at !== -1) {
+  const separator = findUserInfoSeparator(text);
+  if (separator !== undefined) {
     const start = AUTHORITY_START_PATTERN.exec(text)?.[0] ?? "";
     const queryOrFragment = text.search(/[?#]/);
-    if (queryOrFragment !== -1 && queryOrFragment < at) {
+    if (queryOrFragment !== -1 && queryOrFragment < separator.index) {
       return `${start}***${CUT_MARKER}`;
     }
-    return `${start}***@${cutAtQueryOrFragment(text.slice(at + 1))}`;
+    return `${start}***@${cutAtQueryOrFragment(text.slice(separator.index + separator.length))}`;
   }
-  if (URL.canParse(text)) {
-    const parsed = new URL(text);
-    if (parsed.host !== "") {
-      const query = parsed.search === "" ? "" : QUERY_PLACEHOLDER;
-      return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`;
-    }
+  const parsed = parseWithHost(text);
+  if (parsed !== undefined) {
+    const query = parsed.search === "" ? "" : QUERY_PLACEHOLDER;
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`;
   }
   return cutAtQueryOrFragment(text);
+}
+
+/**
+ * Where the user information of `text` ends: its last `@` (see `AT_SIGNS`),
+ * or, when it has none and does not parse to a host, its last `%40`.
+ */
+function findUserInfoSeparator(text: string): { index: number; length: number } | undefined {
+  const at = Math.max(...AT_SIGNS.map((sign) => text.lastIndexOf(sign)));
+  if (at !== -1) {
+    return { index: at, length: 1 };
+  }
+  if (parseWithHost(text) !== undefined) {
+    return undefined;
+  }
+  const encodedAt = text.lastIndexOf("%40");
+  return encodedAt === -1 ? undefined : { index: encodedAt, length: "%40".length };
+}
+
+/** `text` parsed as a URL, when it parses and has a host. */
+function parseWithHost(text: string): URL | undefined {
+  if (!URL.canParse(text)) {
+    return undefined;
+  }
+  const parsed = new URL(text);
+  return parsed.host === "" ? undefined : parsed;
 }
 
 /**

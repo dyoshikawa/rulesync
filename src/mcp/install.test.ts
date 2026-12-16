@@ -180,6 +180,40 @@ describe("executeInstall", () => {
     expect(result.error).toContain('scope "user"');
   });
 
+  it("keeps the credentials of a source URL out of the errors it returns", async () => {
+    const secret = "s3cr3t-t0ken";
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        sources: [
+          { source: `https://x-access-token:${secret}@github.com/owner/repo`, scope: "user" },
+          { source: `https://github.com/owner/other?access_token=${secret}`, scope: "user" },
+        ],
+      }),
+    );
+
+    const userScoped = await executeInstall({ mode: "gh" });
+
+    expect(userScoped.success).toBe(false);
+    expect(userScoped.error).toContain(
+      "https://***@github.com/owner/repo, https://github.com/owner/other?…",
+    );
+    expect(JSON.stringify(userScoped)).not.toContain(secret);
+
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        sources: [{ source: `file://user:${secret}@host/srv/repo`, transport: "git" }],
+      }),
+    );
+
+    const fileSource = await executeInstall({});
+
+    expect(fileSource.success).toBe(false);
+    expect(fileSource.error).toContain("A file:// source must be a plain file:/// URL");
+    expect(JSON.stringify(fileSource)).not.toContain(secret);
+  });
+
   it("rejects a config path outside the project", async () => {
     const result = await executeInstall({ configPath: "../rulesync.jsonc" });
 

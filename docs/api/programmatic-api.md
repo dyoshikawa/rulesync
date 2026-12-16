@@ -75,7 +75,10 @@ relative to the output root and sorted). It also lists, with or without
 configuration file Rulesync took its last content out of, and a file whose
 presence alone changes the tool's behavior left with an empty payload. Those
 removals are not counted in the `*Count`/`*Paths` fields, which list writes.
-A feature that deleted nothing is absent. `refusedPathsByFeature` lists, per
+A feature that deleted nothing is absent. A file or directory the sweep could
+not delete (`EACCES`, say) is not listed there: it is warned about, and
+`hasFailedRemoval` is `true` (so is `hasDiff`, since the outputs are not up to
+date). `refusedPathsByFeature` lists, per
 feature and sorted, the files whose write was refused with a warning (the
 project-root `AGENTS.md` while its Codex review section markers are malformed,
 for example): they are left as they are although they are not what the run

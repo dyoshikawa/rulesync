@@ -8,8 +8,8 @@ import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   readFileContentOrNull,
-  removeFile,
   removeFileWithoutFollowingSymlinks,
+  tryRemoveFile,
   writeFileContent,
 } from "../utils/file.js";
 import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
@@ -33,8 +33,8 @@ vi.mock("../utils/file.js", async () => {
     ...actual,
     getHomeDirectory: vi.fn().mockReturnValue("/home/test-user"),
     readFileContentOrNull: vi.fn().mockResolvedValue(null),
-    removeFile: vi.fn(),
     removeFileWithoutFollowingSymlinks: vi.fn(),
+    tryRemoveFile: vi.fn(),
     writeFileContent: vi.fn(),
   };
 });
@@ -147,15 +147,41 @@ describe("FeatureProcessor", () => {
       const count = await processor.removeOrphanAiFiles(existingFiles, generatedFiles);
 
       expect(count).toBe(2);
-      expect(removeFile).toHaveBeenCalledTimes(2);
-      expect(removeFile).toHaveBeenCalledWith("/path/to/orphan1.md");
-      expect(removeFile).toHaveBeenCalledWith("/path/to/orphan2.md");
+      expect(tryRemoveFile).toHaveBeenCalledTimes(2);
+      expect(tryRemoveFile).toHaveBeenCalledWith("/path/to/orphan1.md");
+      expect(tryRemoveFile).toHaveBeenCalledWith("/path/to/orphan2.md");
       // A real `--delete` run has to say what it deleted: a file swept from a
       // directory rulesync shares with another vendor would otherwise disappear
       // without a trace.
       expect(logger.info).toHaveBeenCalledWith("Deleted: /path/to/orphan1.md");
       expect(logger.info).toHaveBeenCalledWith("Deleted: /path/to/orphan2.md");
       expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("kept.md"));
+    });
+
+    it("should warn instead of claiming a file it could not delete", async () => {
+      const logger = createMockLogger();
+      const processor = new TestProcessor({ logger, outputRoot: testDir });
+      vi.mocked(tryRemoveFile).mockResolvedValueOnce(
+        Object.assign(new Error("EACCES: permission denied, unlink '/path/to/locked.md'"), {
+          code: "EACCES",
+        }),
+      );
+
+      const count = await processor.removeOrphanAiFiles(
+        [createMockFile("/path/to/locked.md"), createMockFile("/path/to/orphan.md")],
+        [],
+      );
+
+      // Only the file that is really gone is counted, logged and recorded, and
+      // the processor says that one is still owed.
+      expect(count).toBe(1);
+      expect(processor.hasFailedRemoval()).toBe(true);
+      expect(processor.getRemovedPaths()).toEqual([{ path: "/path/to/orphan.md", kind: "file" }]);
+      expect(logger.info).toHaveBeenCalledWith("Deleted: /path/to/orphan.md");
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("locked.md"));
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        `Could not delete file "/path/to/locked.md": Error: EACCES: permission denied, unlink '/path/to/locked.md'`,
+      );
     });
 
     it("should report the same removed paths on a dry run as on a real run", async () => {
@@ -178,7 +204,7 @@ describe("FeatureProcessor", () => {
       const expected = [{ path: "/path/to/orphan.md", kind: "file" }];
       expect(dryRunProcessor.getRemovedPaths()).toEqual(expected);
       expect(realProcessor.getRemovedPaths()).toEqual(expected);
-      expect(removeFile).toHaveBeenCalledExactlyOnceWith("/path/to/orphan.md");
+      expect(tryRemoveFile).toHaveBeenCalledExactlyOnceWith("/path/to/orphan.md");
     });
 
     it("should strip control characters from the deletion log", async () => {
@@ -211,7 +237,7 @@ describe("FeatureProcessor", () => {
       const count = await processor.removeOrphanAiFiles(existingFiles, generatedFiles);
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
     });
 
     it("should not treat a case-only rename as an orphan", async () => {
@@ -226,7 +252,7 @@ describe("FeatureProcessor", () => {
       const count = await processor.removeOrphanAiFiles(existingFiles, generatedFiles);
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
     });
 
     it.for([false, true])(
@@ -254,7 +280,7 @@ describe("FeatureProcessor", () => {
         // Never deleted: on a case-insensitive filesystem it would be the file
         // just written.
         expect(count).toBe(0);
-        expect(removeFile).not.toHaveBeenCalled();
+        expect(tryRemoveFile).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
           `Kept ${JSON.stringify(stale)}: its name differs only in case or Unicode normalization from ${JSON.stringify(generated)}, which this run generates, so it is not deleted as an orphan. On this file system the two are separate files; remove the old one by hand if it is a stale copy.`,
         );
@@ -277,7 +303,7 @@ describe("FeatureProcessor", () => {
       );
 
       expect(count).toBe(0);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.warn).not.toHaveBeenCalled();
     });
 
@@ -294,9 +320,9 @@ describe("FeatureProcessor", () => {
       const count = await processor.removeOrphanAiFiles(existingFiles, generatedFiles);
 
       expect(count).toBe(2);
-      expect(removeFile).toHaveBeenCalledTimes(2);
-      expect(removeFile).toHaveBeenCalledWith("/path/to/file1.md");
-      expect(removeFile).toHaveBeenCalledWith("/path/to/file2.md");
+      expect(tryRemoveFile).toHaveBeenCalledTimes(2);
+      expect(tryRemoveFile).toHaveBeenCalledWith("/path/to/file1.md");
+      expect(tryRemoveFile).toHaveBeenCalledWith("/path/to/file2.md");
     });
 
     it("should return count without removing files in dry-run mode", async () => {
@@ -318,7 +344,7 @@ describe("FeatureProcessor", () => {
       const count = await processor.removeOrphanAiFiles(existingFiles, generatedFiles);
 
       expect(count).toBe(2);
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(logger.info).toHaveBeenCalledWith("[DRY RUN] Would delete: /path/to/orphan1.md");
       expect(logger.info).toHaveBeenCalledWith("[DRY RUN] Would delete: /path/to/orphan2.md");
       expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("kept.md"));
@@ -348,7 +374,7 @@ describe("FeatureProcessor", () => {
         );
 
         expect(count).toBe(1);
-        expect(removeFile).toHaveBeenCalledExactlyOnceWith(orphanPath);
+        expect(tryRemoveFile).toHaveBeenCalledExactlyOnceWith(orphanPath);
         expect(processor.getRemovedPaths()).toEqual([{ path: orphanPath, kind: "file" }]);
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to delete files in ${JSON.stringify(join(root, ".tool"))}: it resolves ` +
@@ -381,7 +407,7 @@ describe("FeatureProcessor", () => {
         // One line per directory, not per file, so a large linked directory
         // does not flood every `--check`.
         expect(count).toBe(0);
-        expect(removeFile).not.toHaveBeenCalled();
+        expect(tryRemoveFile).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledTimes(2);
         expect(logger.warn).toHaveBeenCalledWith(
           expect.stringContaining(`files in ${JSON.stringify(join(root, ".tool"))}:`),
@@ -437,7 +463,7 @@ describe("FeatureProcessor", () => {
         );
 
         expect(count).toBe(1);
-        expect(removeFile).toHaveBeenCalledExactlyOnceWith(linkPath);
+        expect(tryRemoveFile).toHaveBeenCalledExactlyOnceWith(linkPath);
         expect(logger.warn).not.toHaveBeenCalled();
       },
     );
@@ -462,7 +488,7 @@ describe("FeatureProcessor", () => {
         );
 
         expect(count).toBe(0);
-        expect(removeFile).not.toHaveBeenCalled();
+        expect(tryRemoveFile).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to delete files in ${JSON.stringify(linkedDir)}: it is reached ` +
             `through a symbolic link`,
@@ -487,7 +513,7 @@ describe("FeatureProcessor", () => {
         );
 
         expect(count).toBe(0);
-        expect(removeFile).not.toHaveBeenCalled();
+        expect(tryRemoveFile).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(
           `Refusing to delete files in ${JSON.stringify(linkedDir)}: it resolves into ` +
             `version-control metadata through a symbolic link`,
@@ -511,7 +537,7 @@ describe("FeatureProcessor", () => {
         );
 
         expect(count).toBe(1);
-        expect(removeFile).toHaveBeenCalledExactlyOnceWith(linkedPath);
+        expect(tryRemoveFile).toHaveBeenCalledExactlyOnceWith(linkedPath);
         expect(logger.warn).not.toHaveBeenCalled();
       },
     );
@@ -524,7 +550,7 @@ describe("FeatureProcessor", () => {
 
       await processor.removeOrphanAiFiles(existingFiles, generatedFiles);
 
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
     });
   });
 
@@ -547,7 +573,7 @@ describe("FeatureProcessor", () => {
         rootPath: "/",
         targetPath: "/path/to/hooks.json",
       });
-      expect(removeFile).not.toHaveBeenCalled();
+      expect(tryRemoveFile).not.toHaveBeenCalled();
       expect(writeFileContent).not.toHaveBeenCalled();
     });
 
@@ -613,6 +639,25 @@ describe("FeatureProcessor", () => {
         );
       },
     );
+
+    it("should say a refused file that does not exist yet was not written", async () => {
+      vi.mocked(readFileContentOrNull).mockResolvedValue(null);
+      const logger = createMockLogger();
+      const processor = new TestProcessor({ logger, outputRoot: testDir });
+
+      const result = await processor.writeAiFiles([
+        createMockFile("/path/to/AGENTS.md", {
+          fileContent: "new",
+          writeRefusal: "its markers do not pair up",
+        }),
+      ]);
+
+      expect(result.refusedPaths).toEqual(["/path/to/AGENTS.md"]);
+      expect(writeFileContent).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Did not write /path/to/AGENTS.md: its markers do not pair up",
+      );
+    });
 
     it("should name the output root of each refused file it warns about", async () => {
       vi.mocked(readFileContentOrNull).mockResolvedValue("old");
@@ -1431,20 +1476,6 @@ describe("FeatureProcessor", () => {
 
       expect(result).toEqual({ count: 1, paths: [".agents/hooks.json"] });
       expect(writeFileContent).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe("removeAiFiles", () => {
-    it("should remove all files", async () => {
-      const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: testDir });
-
-      const files = [createMockFile("/path/to/file1.md"), createMockFile("/path/to/file2.md")];
-
-      await processor.removeAiFiles(files);
-
-      expect(removeFile).toHaveBeenCalledTimes(2);
-      expect(removeFile).toHaveBeenCalledWith("/path/to/file1.md");
-      expect(removeFile).toHaveBeenCalledWith("/path/to/file2.md");
     });
   });
 });

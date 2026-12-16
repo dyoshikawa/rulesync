@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 
 import { encode } from "@toon-format/toon";
@@ -388,6 +389,68 @@ async function findNestedGitRepository({
       : undefined;
   cache.set(directory, repository);
   return repository;
+}
+
+/**
+ * Whether a directory holds a `.git` entry, read the way
+ * {@link findNestedGitRepository} reads it (`stat`: a directory, a file, or a
+ * link to either; an entry that cannot be read does not count), but
+ * synchronously, for the glob walk's directory hook.
+ */
+function holdsGitEntrySync(directory: string): boolean {
+  try {
+    return statSync(join(directory, ".git"), { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** How many skipped nested repositories one import log line names. */
+const MAX_LISTED_SKIPPED_REPOSITORIES = 10;
+
+/**
+ * Whether the nested scan could have matched a file below `relativeDirPath`,
+ * going by the hidden directories on the way to it. The walk enters hidden
+ * directories for the targets whose rules live in one (`<dir>/.trae/rules`),
+ * and every such target ignores a rules directory below any other hidden
+ * directory, so a repository under `.build/checkouts` or `.terraform/modules`
+ * holds nothing the scan would import. Saying that it was skipped would
+ * report, for every checkout a build tool keeps, a decision that was never
+ * there to make.
+ *
+ * The one hidden stretch a match can lie in is the tool's own rules directory
+ * (`ownedDirPath`) below an ordinary directory, with nothing hidden under it,
+ * and, for a scan that reads only the direct children of that directory
+ * (`ownedDirDirectChildrenOnly`), nothing at all under it.
+ */
+function nestedMatchPossibleBelow({
+  relativeDirPath,
+  ownedDirPath,
+  ownedDirDirectChildrenOnly = false,
+}: {
+  relativeDirPath: string;
+  ownedDirPath: string | undefined;
+  ownedDirDirectChildrenOnly?: boolean;
+}): boolean {
+  const segments = toPosixPath(relativeDirPath).split("/");
+  const hiddenIndex = segments.findIndex((segment) => segment.startsWith("."));
+  if (hiddenIndex === -1) {
+    return true;
+  }
+  // No rules directory to be inside of, or the project root's own, which is
+  // read as the tool's `nonRoot` directory rather than by this scan.
+  if (ownedDirPath === undefined || hiddenIndex === 0) {
+    return false;
+  }
+  const ownedSegments = toPosixPath(ownedDirPath).split("/");
+  if (ownedDirDirectChildrenOnly && segments.length - hiddenIndex > ownedSegments.length) {
+    return false;
+  }
+  return segments
+    .slice(hiddenIndex)
+    .every((segment, index) =>
+      index < ownedSegments.length ? segment === ownedSegments[index] : !segment.startsWith("."),
+    );
 }
 
 export class RulesProcessor extends FeatureProcessor {
@@ -2476,21 +2539,47 @@ below, in addition to the built-in functions.`;
     // pair of directory symlinks from exploding the traversal. A directory the
     // user cannot read, such as a Docker volume owned by root, is skipped:
     // it holds nothing to import, and failing on it would drop every rule.
+    //
+    // A `.git` boundary stops the walk: a workspace folder can hold other
+    // clones, worktrees or submodules, whose instruction files are not this
+    // project's subprojects. Such a directory is read as empty, so the trees
+    // below it — a whole checkout, with its dependencies and build output — are
+    // never walked. The project root is exempt because it normally holds the
+    // repository's own `.git`.
+    const rootDir = resolve(this.outputRoot);
+    const skippedRepositories = new Set<string>();
     const matchedPaths = await findFilesByGlobs(patterns.include, {
       cwd: this.outputRoot,
       type: "file",
       followSymbolicLinks: false,
       ignore: patterns.ignore,
       suppressErrors: true,
+      skipDirectory: (dirPath) => {
+        if (dirPath === rootDir || !holdsGitEntrySync(dirPath)) {
+          return false;
+        }
+        // Cut out of the walk either way; named in the log only where the
+        // scan could have found something.
+        if (
+          nestedMatchPossibleBelow({
+            relativeDirPath: relative(rootDir, dirPath),
+            ownedDirPath: patterns.ownedDirPath,
+            ownedDirDirectChildrenOnly: patterns.ownedDirDirectChildrenOnly,
+          })
+        ) {
+          skippedRepositories.add(dirPath);
+        }
+        return true;
+      },
     });
 
-    // A `.git` boundary stops the walk: a workspace folder can hold other
-    // clones, worktrees or submodules, whose instruction files are not this
-    // project's subprojects. The nearest boundary is checked first and cached,
-    // since many matches share the same ancestor directories.
-    const rootDir = resolve(this.outputRoot);
+    // The walk only asks about the directories it reads, and a pattern with a
+    // literal prefix starts below the root, so every match is still checked
+    // against the directories above it. This is the rule itself; cutting the
+    // walk short above only saves reading what this would drop anyway. The
+    // nearest boundary is checked first and cached, since many matches share
+    // the same ancestor directories.
     const repositoryCache = new Map<string, string | undefined>();
-    const skippedRepositories = new Set<string>();
     const outsideOtherRepositories: string[] = [];
     for (const filePath of matchedPaths) {
       const repository = await findNestedGitRepository({
@@ -2500,12 +2589,31 @@ below, in addition to the built-in functions.`;
       });
       if (repository === undefined) {
         outsideOtherRepositories.push(filePath);
-      } else if (!skippedRepositories.has(repository)) {
+      } else {
         skippedRepositories.add(repository);
-        this.logger.info(
-          `Skipping rules in ${stripControlCharacters(toPosixPath(relative(rootDir, repository)))} on import: the directory holds its own .git.`,
-        );
       }
+    }
+    // One line however many there are, and at most
+    // `MAX_LISTED_SKIPPED_REPOSITORIES` names in it: a tree of submodules would
+    // otherwise print a line each, or one line of any length. Sorted, because
+    // the walk meets directories in the order the filesystem lists them.
+    //
+    // A directory cut out of the walk is named whether or not it holds a rule
+    // file, since it is never read to find out, so the line says what was done
+    // (it was not scanned) rather than that rules were found and skipped.
+    const skippedRepositoryPaths = [...skippedRepositories]
+      .map((repository) => stripControlCharacters(toPosixPath(relative(rootDir, repository))))
+      .toSorted();
+    if (skippedRepositoryPaths.length === 1) {
+      this.logger.info(
+        `Not scanning ${skippedRepositoryPaths[0]} for rules on import, because it holds its own .git.`,
+      );
+    } else if (skippedRepositoryPaths.length > 1) {
+      const listedPaths = skippedRepositoryPaths.slice(0, MAX_LISTED_SKIPPED_REPOSITORIES);
+      const remainingCount = skippedRepositoryPaths.length - listedPaths.length;
+      this.logger.info(
+        `Not scanning ${skippedRepositoryPaths.length} directories for rules on import, because each holds its own .git: ${listedPaths.join(", ")}${remainingCount > 0 ? ` and ${remainingCount} more` : ""}.`,
+      );
     }
 
     // The project's own statement of what is not its source. Without it a

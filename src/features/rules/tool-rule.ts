@@ -121,6 +121,12 @@ export type ToolRuleNestedFilePatterns = {
    * gitignore` ignores that directory itself.
    */
   ownedDirPath?: string;
+  /**
+   * Set when `include` matches only the direct children of `ownedDirPath`
+   * (Antigravity ignores files in subfolders of a rules directory), so no
+   * match can lie in a subdirectory of it.
+   */
+  ownedDirDirectChildrenOnly?: boolean;
 };
 
 /**
@@ -282,7 +288,7 @@ export abstract class ToolRule extends ToolFile {
   /**
    * A root rule file is left as it is when what rulesync owns in it could not
    * be told apart from the rest: under `preserveUnmanagedRuleContent`, its
-   * fence has a start marker and no end marker. The project-root `AGENTS.md`
+   * fence has a start marker and no end marker outside code blocks. The project-root `AGENTS.md`
    * is also left as it is when the Codex review section the checks feature
    * keeps there could not be told apart from the rules afterwards: its marker
    * lines do not form exactly one section, or the rules bring a marker line of
@@ -345,9 +351,13 @@ export abstract class ToolRule extends ToolFile {
     if (!this.preservesUnmanagedContent) {
       return undefined;
     }
+    // Decided on the very content the splice gets (see composeWrittenContent),
+    // so the two cannot read the fence differently; only the line numbers the
+    // reason names come from the file as it stands.
     return describeUnclosedRuleManagedBlock({
       existingContent: this.existingRuleContent(existingContent),
       generatedContent,
+      numberedContent: this.ruleContentWithLineNumbers(existingContent),
     });
   }
 
@@ -405,9 +415,9 @@ export abstract class ToolRule extends ToolFile {
 
   /**
    * Under `preserveUnmanagedRuleContent`, what the splice guesses about the
-   * fence (see `describeRuleManagedBlockGuess`), with line numbers of the file
-   * as it stands: the Codex review section the rules leave out of the splice
-   * is blanked out rather than taken out, so the lines after it keep theirs.
+   * fence (see `describeRuleManagedBlockGuess`). Decided on the very content
+   * the splice gets, as `describeWriteRefusal` is; only the line number named
+   * comes from the file as it stands.
    */
   override describeWriteWarning({
     existingContent,
@@ -422,9 +432,10 @@ export abstract class ToolRule extends ToolFile {
       return undefined;
     }
     return describeRuleManagedBlockGuess({
-      existingContent: this.ruleContentWithLineNumbers(existingContent),
+      existingContent: this.existingRuleContent(existingContent),
       generatedContent,
       preview,
+      numberedContent: this.ruleContentWithLineNumbers(existingContent),
     });
   }
 

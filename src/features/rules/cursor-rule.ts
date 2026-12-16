@@ -15,6 +15,7 @@ import {
   exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
   isSingleLineFlowListValue,
+  isFlowListValue,
   parseFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
@@ -138,7 +139,7 @@ export class CursorRule extends ToolRule {
 
   /**
    * Custom stringify function for Cursor MDC files
-   * Glob patterns normally stay unquoted; quote values that would be read as YAML lists.
+   * Glob patterns stay unquoted for Cursor and Trae compatibility.
    * Also used by Trae, whose `.trae/rules/*.md` files carry the same frontmatter.
    */
   static stringifyCursorFrontmatter(body: string, frontmatter: CursorRuleFrontmatter): string {
@@ -197,9 +198,13 @@ export class CursorRule extends ToolRule {
       const globs = String(frontmatter.globs)
         .replace(/[\r\n\u0085\u2028\u2029]+/g, " ")
         .trim();
-      // A character class such as `[a-z]` is also a valid YAML list. Quote
-      // the scalar so importing the generated file does not drop its brackets.
-      lines.push(`globs: ${isSingleLineFlowListValue(globs) ? JSON.stringify(globs) : globs}`);
+      if (isFlowListValue(globs)) {
+        warnOnceWithFallback(
+          undefined,
+          `The globs value ${quoteForLog(truncateText({ text: globs, maxLength: 200, suffix: "..." }))} is left unquoted for Cursor and Trae compatibility but may not round-trip through import. Check the imported patterns before regenerating this rule.`,
+        );
+      }
+      lines.push(`globs: ${globs}`);
     }
 
     lines.push("---");

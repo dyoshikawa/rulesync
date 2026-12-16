@@ -88,6 +88,97 @@ function describeRejectedRemoteUrl(url: string): string | undefined {
 }
 
 /**
+ * The authority of an HTTP(S) URL as written: what stands between `//` and the
+ * first `/`, `\`, `?` or `#`, which is where the URL parser ends it.
+ */
+const RAW_HTTP_AUTHORITY_PATTERN = /^\s*https?:\/\/([^/\\?#]*)/i;
+
+/**
+ * The characters read as the end of user information: `@`, and the fullwidth
+ * (U+FF20) and small (U+FE6B) commercial at an input method or a pasted
+ * document can leave in a URL. The same three as `AT_SIGNS` in
+ * `src/utils/url-for-log.ts`, which redacts the URL the warning shows; a
+ * percent-encoded `%40` is not one of them.
+ */
+const AT_SIGNS = ["@", "\uFF20", "\uFE6B"] as const;
+
+/**
+ * Whether an accepted `url` looks like `user:password@host` whose password
+ * holds an unencoded `/` or `?`. The URL parser ends the authority at that
+ * character, so it reads the user name as the host and the digits before the
+ * character as the port (`https://user:12?x@host/mcp` is host `user`, port
+ * `12`, query `x@host/mcp`): the URL parses, carries no user information and
+ * names a host that was never meant.
+ *
+ * An `@` after the authority is ordinary (`/users/@me`, `/@scope/pkg`,
+ * `?email=a@b.c`), so all three of these must hold:
+ *
+ * - the authority is written as `name:port` (a user name and password need
+ *   the colon; without one nothing tells a user name from a host);
+ * - `name` has no dot and is not `localhost` or an IP literal, since a host
+ *   reached over HTTPS is almost always a dotted name while a user name
+ *   rarely is, which leaves `https://api.example.com:8443/users/@me` alone;
+ * - a host can be read right after the last `@` (see `AT_SIGNS`).
+ *
+ * The character that ends the authority can also be a `\`, which the URL
+ * parser reads as `/` in an HTTP(S) URL.
+ *
+ * A dotless host with a port and an `@` later (`https://intranet:8443/@me`)
+ * cannot be told from the mistyped form, so it warns too; the URL is written
+ * either way, and percent-encoding that at sign (`%40` for `@`) keeps it
+ * quiet. A `#` in the password never gets here: a URL with a fragment is
+ * refused before.
+ *
+ * Returns the at sign that was found (one of `AT_SIGNS`), so the warning can
+ * name it, or `undefined` when the URL does not look mistyped.
+ */
+function findMistypedUserInfoAtSign(url: string): string | undefined {
+  const authority = RAW_HTTP_AUTHORITY_PATTERN.exec(url)?.[1];
+  if (authority === undefined) return undefined;
+  const separator = authority.indexOf(":");
+  if (separator <= 0) return undefined;
+  const name = authority.slice(0, separator);
+  if (name.includes(".") || name.includes("[") || name.toLowerCase() === "localhost") {
+    return undefined;
+  }
+  const at = Math.max(...AT_SIGNS.map((sign) => url.lastIndexOf(sign)));
+  if (at === -1) return undefined;
+  const candidateHost = /^[^/\\?#]*/.exec(url.slice(at + 1))?.[0] ?? "";
+  if (candidateHost === "" || !URL.canParse(`https://${candidateHost}/`)) return undefined;
+  const candidate = new URL(`https://${candidateHost}/`);
+  return candidate.hostname !== "" && candidate.username === "" && candidate.password === ""
+    ? url.charAt(at)
+    : undefined;
+}
+
+/**
+ * The advice of the mistyped-user-information warning for the at sign that
+ * was found: how to write user information, and how to write the at sign so
+ * the warning stops when the host is the one meant. A fullwidth or small at
+ * sign is not the `@` that ends user information, so the first piece of
+ * advice also says to write an ASCII `@`, and the second gives that
+ * character's own percent-encoding rather than `%40`, which would turn it
+ * into a different character.
+ */
+function describeMistypedUserInfoAdvice({ atSign, tool }: { atSign: string; tool: string }): {
+  shownSign: string;
+  advice: string;
+} {
+  const isAscii = atSign === "@";
+  const codePoint = atSign.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0");
+  const shownSign = isAscii ? `"@"` : `"${atSign}" (U+${codePoint})`;
+  return {
+    shownSign,
+    advice:
+      `If user information was meant, percent-encode those characters in it ` +
+      `("/" as %2F, "\\" as %5C, "?" as %3F)` +
+      (isAscii ? "" : ` and write the ${shownSign} as an ASCII "@"`) +
+      `; note that ${tool} rejects a url that contains user information, so a credential belongs in \`headers\`. ` +
+      `If the host is the one meant, write the ${shownSign} as ${encodeURIComponent(atSign)} to silence this warning.`,
+  };
+}
+
+/**
  * Canonical keys the Agent Plugins server shapes have a slot for. Each shape
  * is closed, so any other key would make the client reject the server.
  */
@@ -368,6 +459,17 @@ function toRemoteServer({
           `${quoteUrlForLog(url)} because ${rejection}.`,
       );
       return undefined;
+    }
+    const atSign = findMistypedUserInfoAtSign(url);
+    if (atSign !== undefined) {
+      // Warning only: the URL is valid and is written as authored.
+      const { shownSign, advice } = describeMistypedUserInfoAdvice({ atSign, tool: dialect.tool });
+      logger?.warn(
+        `${dialect.target} MCP server ${quoteForLog(name)}: the url ${quoteUrlForLog(url)} has an ${shownSign} after ` +
+          `a "/", "\\" or "?", so what stands before that character is read as the host and port, ` +
+          `not as a user name and password, and the server would be reached at the wrong host. ` +
+          advice,
+      );
     }
     if (headers !== undefined) {
       headers = dropClientOwnedHeaders({ name, headers, dialect, logger });

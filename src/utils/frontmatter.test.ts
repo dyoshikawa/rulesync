@@ -6,6 +6,7 @@ import { z } from "zod/mini";
 import {
   exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
+  inspectFrontmatterFence,
   isFlowListValue,
   isSingleLineFlowListValue,
   MAX_FRONTMATTER_DEPTH,
@@ -1352,6 +1353,28 @@ describe("isSingleLineFlowListValue", () => {
     expect(isSingleLineFlowListValue("*.ts")).toBe(false);
   });
 
+  it("agrees with the parser that reads the frontmatter block on tagged values", () => {
+    // js-yaml 4 and 5 disagree on these; the answer has to be the one the
+    // frontmatter is read with, or a value called a list fails the whole parse.
+    for (const value of [
+      "[!!binary YQ==]",
+      "[!!set {a}]",
+      "[!!str]",
+      "[!!timestamp 2001-01-01]",
+      '["*.ts", "*.md"]',
+    ]) {
+      const parse = (): unknown =>
+        parseFrontmatter(`---\nglobs: ${value}\n---\n`).frontmatter.globs;
+      if (isSingleLineFlowListValue(value)) {
+        expect(Array.isArray(parse()), value).toBe(true);
+      } else {
+        expect(parse, value).toThrow();
+      }
+    }
+    expect(isSingleLineFlowListValue("[!!binary YQ==]")).toBe(true);
+    expect(isSingleLineFlowListValue("[!!str]")).toBe(false);
+  });
+
   it("does not hand YAML a value longer than the frontmatter block may be", () => {
     const items = Array.from({ length: MAX_FRONTMATTER_RAW_CHARS / 2 }, () => "a");
     const value = `[${items.join(",")}]`;
@@ -1417,5 +1440,39 @@ describe("validateFrontmatterSchema", () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe("inspectFrontmatterFence", () => {
+  it("reads the fence the way parseFrontmatter splits the block", () => {
+    expect(inspectFrontmatterFence("Body only")).toBeUndefined();
+    expect(inspectFrontmatterFence("----\nnot a fence\n----")).toBeUndefined();
+    expect(inspectFrontmatterFence("---\na: 1\n---\nBody")).toEqual({
+      language: "",
+      yaml: true,
+      closed: true,
+    });
+    expect(inspectFrontmatterFence("\uFEFF---yaml\r\na: 1\r\n---\r\nBody")).toEqual({
+      language: "yaml",
+      yaml: true,
+      closed: true,
+    });
+    expect(inspectFrontmatterFence("---json\n{}\n---\nBody")).toEqual({
+      language: "json",
+      yaml: false,
+      closed: true,
+    });
+    // An empty block closes on the fence line's own line break.
+    expect(inspectFrontmatterFence("---\n---\nBody")?.closed).toBe(true);
+    expect(inspectFrontmatterFence("---\na: 1\nBody")?.closed).toBe(false);
+    expect(inspectFrontmatterFence("---")?.closed).toBe(false);
+  });
+
+  it("agrees with parseFrontmatter on whether a block is closed", () => {
+    for (const content of ["---\na: 1\n---\nBody", "---\na: 1\nb: 2", "---yaml \na: 1\n--- x\nB"]) {
+      const closed = inspectFrontmatterFence(content)?.closed;
+      // An unclosed block takes the rest of the file and leaves the body empty.
+      expect(parseFrontmatter(content).body === "").toBe(!closed);
+    }
   });
 });

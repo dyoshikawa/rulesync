@@ -1,4 +1,4 @@
-import { rm, symlink } from "node:fs/promises";
+import { chmod, rm, symlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -11,7 +11,13 @@ import {
   RULESYNC_RULES_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
-import { ensureDir, fileExists, readFileContent, writeFileContent } from "../utils/file.js";
+import {
+  directoryExists,
+  ensureDir,
+  fileExists,
+  readFileContent,
+  writeFileContent,
+} from "../utils/file.js";
 import { executeGenerate, type McpGenerateResult } from "./generate.js";
 
 describe("MCP Generate Tools", () => {
@@ -525,6 +531,89 @@ description: "Test rule"
       expect(result.plan?.operations.length).toBeGreaterThan(0);
       expect(await fileExists(join(testDir, ".cursor", "rules", "overview.mdc"))).toBe(false);
     });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "does not call the outputs up to date when an orphan directory could not be deleted",
+      async () => {
+        await writeFileContent(
+          join(testDir, ".rulesync", "skills", "kept", "SKILL.md"),
+          '---\nname: kept\ndescription: Kept skill\ntargets: ["*"]\n---\nBody\n',
+        );
+        const options = { targets: ["claudecode"], features: ["skills"], delete: true };
+        await executeGenerate(options);
+        // An orphan the sweep decides on and `rm` cannot empty.
+        const orphanDir = join(testDir, ".claude", "skills", "stale");
+        const lockedDir = join(orphanDir, "locked");
+        await writeFileContent(join(orphanDir, "SKILL.md"), "---\nname: stale\n---\n");
+        await writeFileContent(join(lockedDir, "file.txt"), "content");
+        await chmod(lockedDir, 0o000);
+        try {
+          const result = await executeGenerate(options);
+
+          expect(result.success).toBe(true);
+          expect(result.warnings).toEqual([
+            expect.stringMatching(/^Could not delete directory ".*stale": .*EACCES/),
+          ]);
+          expect(result.message).toContain(
+            "Some files or directories could not be deleted, so the outputs are not up to date",
+          );
+          expect(result.result?.hasFailedRemoval).toBe(true);
+          expect(result.message).not.toContain("already up to date");
+          expect(result.message).not.toContain("deleted files");
+          // `rm` empties what it can before it fails; the directory stays.
+          expect(await directoryExists(lockedDir)).toBe(true);
+
+          // The check that follows agrees: the directory is still pending.
+          const check = await executeGenerate({ ...options, check: true });
+          expect(check.upToDate).toBe(false);
+          expect(check.plan?.operations).toEqual([
+            {
+              action: "delete",
+              kind: "directory",
+              feature: "skills",
+              path: ".claude/skills/stale",
+            },
+          ]);
+        } finally {
+          await chmod(lockedDir, 0o755);
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "says beside the files generated that an orphan file could not be deleted",
+      async () => {
+        await writeFileContent(
+          join(testDir, ".rulesync", "rules", "overview.md"),
+          '---\nroot: true\ntargets: ["*"]\n---\n# Overview\n',
+        );
+        // An orphan the sweep decides on and cannot unlink from its directory.
+        const rulesDir = join(testDir, ".claude", "rules");
+        const orphanPath = join(rulesDir, "stale.md");
+        await writeFileContent(orphanPath, "# Stale\n");
+        await chmod(rulesDir, 0o555);
+        try {
+          const result = await executeGenerate({
+            targets: ["claudecode"],
+            features: ["rules"],
+            delete: true,
+          });
+
+          expect(result.success).toBe(true);
+          expect(result.warnings).toEqual([
+            expect.stringMatching(/^Could not delete file ".*stale\.md": .*EACCES/),
+          ]);
+          expect(result.message).toMatch(/^Generated 1 file\(s\) /);
+          expect(result.result?.hasFailedRemoval).toBe(true);
+          expect(result.message).toContain(
+            "Some files or directories could not be deleted, so the outputs are not up to date; 'warnings' says why.",
+          );
+          expect(await fileExists(orphanPath)).toBe(true);
+        } finally {
+          await chmod(rulesDir, 0o755);
+        }
+      },
+    );
 
     describe("with a refused write", () => {
       // Malformed Codex review section markers: the rules write of the

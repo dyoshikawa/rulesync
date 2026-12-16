@@ -12,7 +12,6 @@ import { toPosixPath } from "./file.js";
 import { warnOnceWithFallback } from "./logger.js";
 import { isPrototypePollutionKey } from "./prototype-pollution.js";
 import { isPlainObject } from "./type-guards.js";
-import { loadYaml } from "./yaml.js";
 
 /**
  * Upper bound on the number of values a frontmatter document may expand to
@@ -337,6 +336,29 @@ function readFrontmatterFence(content: string): FrontmatterFence | undefined {
 }
 
 /**
+ * How the opening frontmatter fence of `content` reads, for a message about a
+ * block {@link parseFrontmatter} could not take, or `undefined` when the
+ * content opens with no fence. `language` is the language named after the
+ * fence (`""` for none) and `yaml` whether it is one rulesync parses; `closed`
+ * is whether a `\n---` closes the block, as {@link splitFrontmatter} looks
+ * for one (an unclosed fence makes the rest of the file the block).
+ */
+export function inspectFrontmatterFence(
+  content: string,
+): { language: string; yaml: boolean; closed: boolean } | undefined {
+  const fence = readFrontmatterFence(content);
+  if (fence === undefined) return undefined;
+  const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
+  return {
+    language: fence.language,
+    yaml: ALLOWED_FRONTMATTER_LANGUAGE_PATTERN.test(fence.language),
+    // The fence line holds no `\n`, so searching from just after `---` finds
+    // the same closing line the splitter finds after dropping the language.
+    closed: text.indexOf("\n---", 3) !== -1,
+  };
+}
+
+/**
  * Refuse a frontmatter fence that names any language other than YAML.
  *
  * Only YAML is ever written by rulesync or by the tools it targets. Generic
@@ -364,10 +386,12 @@ function assertYamlFrontmatterLanguage(content: string): void {
  * body empty. Without a fence, `block` is `""` and the body is the content
  * minus a leading byte order mark.
  */
-// Keep in step with readFrontmatterFence: both read the BOM, the `----` rule
-// and the fence language the same way. They stay separate because the
-// splitter must reproduce gray-matter's quirk of keeping a whitespace-only
-// language in the block, which the fence reading has no use for.
+// Keep in step with readFrontmatterFence and inspectFrontmatterFence: all
+// three read the BOM, the `----` rule and the fence language the same way, and
+// inspectFrontmatterFence looks for the same closing `\n---`. They stay
+// separate because the splitter must reproduce gray-matter's quirk of keeping
+// a whitespace-only language in the block, which the fence reading has no use
+// for.
 function splitFrontmatter(content: string): { block: string; body: string } {
   const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
   if (!text.startsWith("---") || text.charAt(3) === "-") {
@@ -546,13 +570,18 @@ function repairFrontmatterLine(line: string): RepairedLine {
  * The rule loaders ask this before `parseFrontmatter` measures the block, so a
  * value longer than {@link MAX_FRONTMATTER_RAW_CHARS} is not handed to YAML
  * here either; its block is refused by that guard whatever this answers.
+ *
+ * Read with js-yaml 4, the parser `parseFrontmatter` reads the block with: the
+ * two versions disagree on tags (v4 reads `[!!binary YQ==]` as a list and
+ * rejects `[!!str]`, v5 the other way round), and a value this calls a list is
+ * left for that parser to read.
  */
 export function isSingleLineFlowListValue(value: string): boolean {
   if (!value.startsWith("[") || value.length > MAX_FRONTMATTER_RAW_CHARS) {
     return false;
   }
   try {
-    return Array.isArray(loadYaml(value));
+    return Array.isArray(loadYamlV4(value));
   } catch {
     return false;
   }

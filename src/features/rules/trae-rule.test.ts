@@ -75,12 +75,14 @@ describe("TraeRule", () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
-  it.each(["[a-z]", "[0-9]", "[ab]"])(
-    "should preserve a character-class-only glob %s through generation and import",
-    async (glob) => {
-      expect(await importFile(generate({ globs: [glob] }).getFileContent())).toMatchObject({
-        globs: [glob],
-      });
+  it.each(["[a-z]", "[!!binary YQ==]", "[a-z] #x", "[abc"])(
+    "should leave ambiguous glob %s unquoted and warn about import",
+    (glob) => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      expect(generate({ globs: [glob] }).getFileContent()).toContain(`globs: ${glob}`);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("may not round-trip through import"),
+      );
     },
   );
 
@@ -396,6 +398,12 @@ describe("TraeRule", () => {
       "packages/api/.trae/rules/api.md",
       "packages/api/.trae/rules/sub/deep.md",
     ]);
+  });
+
+  it("should decide what is a flow list with the parser that reads the block", async () => {
+    // js-yaml 5 reads `[!!str]` as a list and js-yaml 4, which reads the
+    // block, rejects it: left unquoted, it failed the whole import.
+    expect((await importFile("---\nglobs: [!!str]\n---\nBody\n")).globs).toEqual(["[!!str]"]);
   });
 
   describe("global scope", () => {

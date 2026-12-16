@@ -11,7 +11,7 @@ import {
   directoryExists,
   ensureDir,
   findFilesByGlobs,
-  removeFile,
+  removeFileOrThrow,
   splitPathSegments,
   writeFileContent,
 } from "../utils/file.js";
@@ -246,7 +246,7 @@ async function deleteSubagent({ relativePathFromCwd }: { relativePathFromCwd: st
     // or `.rulesync/subagents` may itself be a symlink (e.g. into a dotfiles
     // repository), which the CLI follows as well.
     await assertNoSymlinkInFeaturePath({ featureDirPath: subagentsDir, targetPath: fullPath });
-    await removeFile(fullPath);
+    await removeFileOrThrow(fullPath);
 
     return {
       relativePathFromCwd: join(RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, relativeFilePath),

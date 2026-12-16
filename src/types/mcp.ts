@@ -219,6 +219,15 @@ export const McpServerSchema = z.looseObject({
       }),
     ),
   ),
+  // GitHub Copilot CLI-specific: `oidc`, which enables OIDC token injection.
+  // When `true`, Copilot CLI sends the token as a `Bearer` `Authorization`
+  // header to a remote server, or fills in the
+  // `GITHUB_COPILOT_OIDC_MCP_TOKEN` / `GITHUB_COPILOT_OIDC_MCP_TOKEN_<SUFFIX>`
+  // variables a local server's `env` block references. Written as `oidc` by
+  // `copilotcli-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()` together
+  // with the raw spelling, like `copilotcliOauthPublicClient`.
+  // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
+  copilotcliOidc: z.optional(z.boolean()),
   // Pool-specific: the per-server `allow` list of tool-name glob patterns Pool's
   // approval layer auto-approves (`deny` wins over it). Written as `allow` by
   // `pool-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()`, like

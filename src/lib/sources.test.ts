@@ -13,7 +13,7 @@ import {
   RULESYNC_RULES_RELATIVE_DIR_PATH,
   SOURCE_PREFETCH_CONCURRENCY_LIMIT,
 } from "../constants/rulesync-paths.js";
-import { createMockLogger } from "../test-utils/mock-logger.js";
+import { createMockLogger, getLoggedText } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   applyFileMode,
@@ -5589,6 +5589,554 @@ describe("resolveAndFetchSources", () => {
       expect(failures).toEqual([['Failed to fetch source "org/repo": Error: Forbidden']]);
       expect(logGitHubAuthHints).toHaveBeenCalledTimes(1);
       expect(logGitHubAuthHints).toHaveBeenCalledWith({ error, logger });
+    });
+  });
+  describe("credentials in a source URL", () => {
+    const SECRET = "s3cr3t-t0ken";
+    const SHA = "a".repeat(40);
+
+    it("fetches a git source with the URL as declared, and keeps the credentials out of the lockfile and the log", async () => {
+      const source = `https://ci-user:${SECRET}@example.com/team/skills.git`;
+      const { resolveDefaultRef, fetchSkillFiles } = await import("./git-client.js");
+      const { writeLockFile } = await import("./sources-lock.js");
+      vi.mocked(resolveDefaultRef).mockResolvedValue({ ref: "main", sha: SHA });
+      vi.mocked(fetchSkillFiles).mockResolvedValue([
+        { relativePath: "my-skill/SKILL.md", content: "# My Skill", size: 10 },
+      ]);
+
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: [{ source, transport: "git" }],
+        projectRoot: testDir,
+      });
+
+      expect(result.failedSourceCount).toBe(0);
+      expect(result.fetchedSkillCount).toBe(1);
+      expect(fetchSkillFiles).toHaveBeenCalledWith(expect.objectContaining({ url: source }));
+      const writtenLock = vi.mocked(writeLockFile).mock.calls[0]?.[0].lock;
+      expect(Object.keys(writtenLock?.sources ?? {})).toEqual(["https://example.com/team/skills"]);
+      expect(JSON.stringify(writtenLock)).not.toContain(SECRET);
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("from https://***@example.com/team/skills.git"),
+      );
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    });
+
+    it("does not print the credentials a failing git command echoes", async () => {
+      const source = `https://ci-user:${SECRET}@example.com/team/skills.git`;
+      const { resolveDefaultRef, fetchSkillFiles } = await import("./git-client.js");
+      vi.mocked(resolveDefaultRef).mockResolvedValue({ ref: "main", sha: SHA });
+      vi.mocked(fetchSkillFiles).mockRejectedValue(
+        new Error(
+          `Command failed: git clone -- ${source} /tmp/x\nfatal: unable to access '${source}/': The requested URL returned error: 403`,
+        ),
+      );
+
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: [{ source, transport: "git", rules: ["*"] }],
+        projectRoot: testDir,
+      });
+
+      expect(result.failedSourceCount).toBe(1);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to fetch source "https://***@example.com/team/skills.git"'),
+      );
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining("unable to access 'https://***@example.com/team/skills.git/'"),
+      );
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    });
+
+    it("locks a GitHub source under its repository, without the credentials", async () => {
+      const source = `https://x-access-token:${SECRET}@github.com/org/repo`;
+      const { writeLockFile } = await import("./sources-lock.js");
+      mockClientInstance.resolveRefToSha.mockResolvedValue(SHA);
+      mockClientInstance.listDirectory.mockImplementation(
+        async (_owner: string, _repo: string, path: string) => {
+          if (path === "skills") {
+            return [{ name: "my-skill", path: "skills/my-skill", type: "dir", size: 0 }];
+          }
+          if (path === "skills/my-skill") {
+            return [{ name: "SKILL.md", path: "skills/my-skill/SKILL.md", type: "file", size: 10 }];
+          }
+          return [];
+        },
+      );
+
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: [{ source }],
+        projectRoot: testDir,
+      });
+
+      expect(result.failedSourceCount).toBe(0);
+      expect(result.fetchedSkillCount).toBe(1);
+      const writtenLock = vi.mocked(writeLockFile).mock.calls[0]?.[0].lock;
+      expect(Object.keys(writtenLock?.sources ?? {})).toEqual(["org/repo"]);
+      expect(JSON.stringify(writtenLock)).not.toContain(SECRET);
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    });
+
+    it("does not print the credentials of a GitHub source that fails", async () => {
+      const source = `https://x-access-token:${SECRET}@github.com/org/repo`;
+
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: [{ source, skills: [] }],
+        projectRoot: testDir,
+      });
+
+      expect(result.failedSourceCount).toBe(1);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining("https://***@github.com/org/repo"),
+      );
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    });
+
+    it("moves a lock entry written with credentials to a clean key, even when nothing else changes", async () => {
+      const { readLockFile, writeLockFile } = await import("./sources-lock.js");
+      const lockedEntry = { requestedRef: "main", resolvedRef: SHA, skills: {} };
+      vi.mocked(readLockFile).mockResolvedValue({
+        lockfileVersion: 1,
+        sources: { [`https://ci-user:${SECRET}@example.com/team/skills`]: lockedEntry },
+      });
+
+      await resolveAndFetchSources({
+        logger,
+        sources: [],
+        projectRoot: testDir,
+        options: { preserveUnlistedLockEntries: true },
+      });
+
+      expect(writeLockFile).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(writeLockFile).mock.calls[0]?.[0].lock).toEqual({
+        lockfileVersion: 1,
+        sources: { "https://example.com/team/skills": lockedEntry },
+      });
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    });
+
+    describe("a source that is not a URL any transport accepts", () => {
+      /** Make the mocked git client validate URLs the way the real one does. */
+      async function useRealGitUrlValidation(): Promise<void> {
+        const actual = await vi.importActual<typeof import("./git-client.js")>("./git-client.js");
+        const mocked = await import("./git-client.js");
+        vi.mocked(mocked.resolveDefaultRef).mockImplementation(async (url) => {
+          actual.validateGitUrl(url);
+          return { ref: "main", sha: SHA };
+        });
+        vi.mocked(mocked.fetchSkillFiles).mockImplementation(async ({ url }) => {
+          actual.validateGitUrl(url);
+          return [{ relativePath: "my-skill/SKILL.md", content: "# My Skill", size: 10 }];
+        });
+      }
+
+      const malformed = [
+        ` https://user:${SECRET}@fake.invalid/o/r.git`,
+        `\thttps://user:${SECRET}@fake.invalid/o/r.git`,
+        `https:/user:${SECRET}@github.com/o/r`,
+        `//user:${SECRET}@github.com/o/r`,
+        `${SECRET}@github.com/o/r`,
+        `user:${SECRET}@github.com/o/r`,
+        `git+https://${SECRET}@fake.invalid/o/r.git`,
+        // An unencoded "/", "?" or "#" in the password, and a fullwidth "@".
+        `https://user:${SECRET}/x@github.com/o/r`,
+        `https://user:${SECRET}?x@github.com/o/r`,
+        `https://user:${SECRET}#x@github.com/o/r`,
+        `https://user:${SECRET}＠github.com/o/r`,
+      ];
+
+      it.each(
+        malformed.flatMap((source) => [["git", source] as const, ["github", source] as const]),
+      )(
+        "is refused by the %s transport without printing or locking its credentials: %j",
+        async (transport, source) => {
+          const { writeLockFile } = await import("./sources-lock.js");
+          await useRealGitUrlValidation();
+
+          const result = await resolveAndFetchSources({
+            logger,
+            sources: [{ source, transport }],
+            projectRoot: testDir,
+          });
+
+          expect(result.failedSourceCount).toBe(1);
+          expect(logger.error).toHaveBeenCalledWith(
+            expect.stringContaining("Failed to fetch source"),
+          );
+          expect(getLoggedText(logger)).not.toContain(SECRET);
+          expect(JSON.stringify(vi.mocked(writeLockFile).mock.calls)).not.toContain(SECRET);
+        },
+      );
+    });
+
+    describe("a dotted token with an unencoded slash, in front of a host nothing follows", () => {
+      it.each([
+        [`https://to.invalid/${SECRET}@fake.invalid`],
+        [`https://to.invalid/${SECRET}@fake.invalid:8443`],
+        [`https://to.invalid/${SECRET}@fake.invalid?ref=/a`],
+        [`https://to.invalid/${SECRET}@fake.invalid#main`],
+        [`https://${SECRET}.invalid/@fake.invalid/o/r.git`],
+      ])("is kept out of a failed git install of %s", async (source) => {
+        const { resolveDefaultRef } = await import("./git-client.js");
+        // What git reports, with the remote as it was given.
+        vi.mocked(resolveDefaultRef).mockRejectedValue(
+          new Error(`fatal: unable to access '${source}/'`),
+        );
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [{ source, transport: "git" }],
+          projectRoot: testDir,
+        });
+
+        expect(result.failedSourceCount).toBe(1);
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringContaining('Failed to fetch source "https://***@fake.invalid'),
+        );
+        expect(getLoggedText(logger)).not.toContain(SECRET);
+      });
+
+      it.each([[`https://to.ken/${SECRET}@github.com`], [`https://${SECRET}.ken/@github.com/o/r`]])(
+        "is kept out of a failed GitHub install of %s",
+        async (source) => {
+          const result = await resolveAndFetchSources({
+            logger,
+            sources: [{ source }],
+            projectRoot: testDir,
+          });
+
+          expect(result.failedSourceCount).toBe(1);
+          expect(logger.error).toHaveBeenCalledWith(
+            expect.stringContaining('Failed to fetch source "https://***@github.com'),
+          );
+          expect(getLoggedText(logger)).not.toContain(SECRET);
+          expect(getLoggedText(logger)).not.toContain("to.ken");
+        },
+      );
+
+      it.each([
+        [`https://to.invalid/${SECRET}@registry.invalid`],
+        [`https://${SECRET}.invalid/@registry.invalid/npm`],
+      ])("is kept out of the refusal to send a token to the npm registry %s", async (registry) => {
+        const actual = await vi.importActual<typeof import("./npm-client.js")>("./npm-client.js");
+        const { resolveNpmToken } = await import("./npm-client.js");
+        vi.mocked(resolveNpmToken).mockImplementation(actual.resolveNpmToken);
+        vi.stubEnv("ACME_NPM_TOKEN", "made-up-registry-token");
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [
+            {
+              source: "@acme/skills",
+              transport: "npm",
+              registry,
+              tokenEnv: "ACME_NPM_TOKEN",
+            },
+          ],
+          projectRoot: testDir,
+        });
+
+        expect(result.failedSourceCount).toBe(1);
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringContaining("to registry https://***@registry.invalid"),
+        );
+        expect(getLoggedText(logger)).not.toContain(SECRET);
+      });
+    });
+
+    it("rewrites the keys of every declaration when only one source is installed, as add does", async () => {
+      const alice = `https://alice:${SECRET}@example.com/team/skills`;
+      const bob = `https://bob:${SECRET}2@example.com/team/skills`;
+      const clean = "https://example.com/team/skills";
+      const { readLockFile, writeLockFile, getLockedSource, resolveSourceLockKeys } =
+        await import("./sources-lock.js");
+      const { resolveDefaultRef, resolveRefToSha, fetchSkillFiles } =
+        await import("./git-client.js");
+      const curatedDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH);
+      existsInMemory();
+      const locked = (skill: string, resolvedRef: string) => ({
+        requestedRef: "main",
+        resolvedRef,
+        skills: { [skill]: { integrity: seedCuratedSkill({ curatedDir, name: skill }) } },
+        skillSelection: [skill],
+        skillsPath: "skills",
+      });
+      vi.mocked(readLockFile).mockResolvedValue({
+        lockfileVersion: 1,
+        sources: {
+          [alice]: locked("skill-a", "a".repeat(40)),
+          [bob]: locked("skill-b", "b".repeat(40)),
+        },
+      });
+      vi.mocked(resolveDefaultRef).mockResolvedValue({ ref: "main", sha: SHA });
+      vi.mocked(fetchSkillFiles).mockResolvedValue([
+        { relativePath: "new-skill/SKILL.md", content: "# New Skill", size: 11 },
+      ]);
+      const added = {
+        source: "https://example.com/other/repo",
+        transport: "git" as const,
+        skills: ["new-skill"],
+      };
+      const declared = [
+        { source: alice, transport: "git" as const, skills: ["skill-a"] },
+        { source: bob, transport: "git" as const, skills: ["skill-b"] },
+        added,
+      ];
+
+      // What `rulesync add` runs: the added source alone, the rest kept.
+      await resolveAndFetchSources({
+        logger,
+        sources: [added],
+        projectRoot: testDir,
+        options: {
+          updateSources: true,
+          preserveUnlistedLockEntries: true,
+          declaredSources: declared,
+        },
+      });
+
+      expect(writeLockFile).toHaveBeenCalledTimes(1);
+      const writtenLock = vi.mocked(writeLockFile).mock.calls[0]![0].lock;
+      expect(Object.keys(writtenLock.sources).toSorted()).toEqual([
+        "https://example.com/other/repo",
+        clean,
+        `${clean}#entry=2`,
+      ]);
+      const lockKeys = resolveSourceLockKeys(declared);
+      expect(getLockedSource(writtenLock, lockKeys[0] ?? "")?.resolvedRef).toBe("a".repeat(40));
+      expect(getLockedSource(writtenLock, lockKeys[1] ?? "")?.resolvedRef).toBe("b".repeat(40));
+      expect(JSON.stringify(writtenLock)).not.toContain(SECRET);
+      expect(JSON.stringify(writtenLock)).not.toContain("stale=");
+
+      // The install that follows finds everything in place.
+      vi.mocked(readLockFile).mockResolvedValue(writtenLock);
+      vi.mocked(resolveDefaultRef).mockClear();
+      vi.mocked(fetchSkillFiles).mockClear();
+      writtenFiles.set(join(curatedDir, "new-skill", "SKILL.md"), "# New Skill");
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: declared,
+        projectRoot: testDir,
+      });
+
+      expect(result).toMatchObject({ failedSourceCount: 0, fetchedSkillCount: 0 });
+      expect(writeLockFile).toHaveBeenCalledTimes(1);
+      expect(resolveDefaultRef).not.toHaveBeenCalled();
+      expect(resolveRefToSha).not.toHaveBeenCalled();
+      expect(fetchSkillFiles).not.toHaveBeenCalled();
+    });
+
+    it("hides a token in the query string from the log, and keeps the query in the lock key", async () => {
+      const source = `https://fake.invalid/o/r.git?access_token=${SECRET}`;
+      const { resolveDefaultRef, fetchSkillFiles } = await import("./git-client.js");
+      const { writeLockFile } = await import("./sources-lock.js");
+      vi.mocked(resolveDefaultRef).mockResolvedValue({ ref: "main", sha: SHA });
+      vi.mocked(fetchSkillFiles).mockResolvedValue([
+        { relativePath: "my-skill/SKILL.md", content: "# My Skill", size: 10 },
+      ]);
+
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: [{ source, transport: "git" }],
+        projectRoot: testDir,
+      });
+
+      expect(result.failedSourceCount).toBe(0);
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining("from https://fake.invalid/o/r.git?…"),
+      );
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+      // The key names the source as declared, query string included: only user
+      // information is taken out of it.
+      const writtenLock = vi.mocked(writeLockFile).mock.calls[0]?.[0].lock;
+      expect(Object.keys(writtenLock?.sources ?? {})).toEqual([source]);
+    });
+
+    describe("several declarations of one repository in a lockfile written with credentials", () => {
+      const ALICE = `https://alice:${SECRET}@example.com/team/skills`;
+      const BOB = `https://bob:${SECRET}2@example.com/team/skills`;
+      const CLEAN = "https://example.com/team/skills";
+      const declarations = {
+        alice: { source: ALICE, skill: "skill-a", sha: "a".repeat(40), ref: "v1", path: "a" },
+        bob: { source: BOB, skill: "skill-b", sha: "b".repeat(40), ref: "v2", path: "b" },
+        clean: { source: CLEAN, skill: "skill-c", sha: "c".repeat(40), ref: "v3", path: "c" },
+      };
+      type DeclarationName = keyof typeof declarations;
+      const variants = ["no ref or path", "a ref each", "a path each"] as const;
+      type Variant = (typeof variants)[number];
+
+      function declare(name: DeclarationName, variant: Variant) {
+        const { source, skill, ref, path } = declarations[name];
+        return {
+          source,
+          transport: "git" as const,
+          ...(variant === "a ref each" && { ref }),
+          ...(variant === "a path each" && { path }),
+          skills: [skill],
+        };
+      }
+
+      /**
+       * The lockfile the version before this one wrote for the declarations:
+       * it kept the credentials in the key, so each of these URLs was a
+       * repository of its own, under its bare key.
+       */
+      function lockWrittenWithCredentials(names: readonly DeclarationName[], variant: Variant) {
+        const curatedDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH);
+        return {
+          lockfileVersion: 1,
+          sources: Object.fromEntries(
+            names.map((name) => {
+              const { source, skill, sha, ref, path } = declarations[name];
+              return [
+                source,
+                {
+                  requestedRef: variant === "a ref each" ? ref : "main",
+                  resolvedRef: sha,
+                  skills: {
+                    [skill]: { integrity: seedCuratedSkill({ curatedDir, name: skill }) },
+                  },
+                  skillSelection: [skill],
+                  skillsPath: variant === "a path each" ? path : "skills",
+                },
+              ];
+            }),
+          ),
+        };
+      }
+
+      // Every order of every two and of all three declarations.
+      const orders: DeclarationName[][] = [
+        ["alice", "bob"],
+        ["bob", "alice"],
+        ["alice", "clean"],
+        ["clean", "alice"],
+        ["alice", "bob", "clean"],
+        ["alice", "clean", "bob"],
+        ["bob", "alice", "clean"],
+        ["bob", "clean", "alice"],
+        ["clean", "alice", "bob"],
+        ["clean", "bob", "alice"],
+      ];
+
+      it.each(
+        orders.flatMap((order) =>
+          variants.map((variant) => ({ order, variant, name: `${order.join(", ")} (${variant})` })),
+        ),
+      )("keeps every entry at its commit and ref: $name", async ({ order, variant }) => {
+        const { readLockFile, writeLockFile, getLockedSource, resolveSourceLockKeys } =
+          await import("./sources-lock.js");
+        const { resolveDefaultRef, resolveRefToSha, fetchSkillFiles } =
+          await import("./git-client.js");
+        existsInMemory();
+        vi.mocked(readLockFile).mockResolvedValue(lockWrittenWithCredentials(order, variant));
+        const sources = order.map((name) => declare(name, variant));
+
+        // A frozen install finds every entry, and writes nothing.
+        const frozen = await resolveAndFetchSources({
+          logger,
+          sources,
+          projectRoot: testDir,
+          options: { frozen: true },
+        });
+        expect(frozen).toMatchObject({ failedSourceCount: 0, fetchedSkillCount: 0 });
+        expect(writeLockFile).not.toHaveBeenCalled();
+
+        // A plain install rewrites the keys and nothing else.
+        const plain = await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
+        expect(plain).toMatchObject({ failedSourceCount: 0, fetchedSkillCount: 0 });
+        expect(writeLockFile).toHaveBeenCalledTimes(1);
+        const writtenLock = vi.mocked(writeLockFile).mock.calls[0]![0].lock;
+        expect(Object.keys(writtenLock.sources)).toHaveLength(order.length);
+        const lockKeys = resolveSourceLockKeys(sources);
+        for (const [index, name] of order.entries()) {
+          const { sha, ref, skill } = declarations[name];
+          expect(getLockedSource(writtenLock, lockKeys[index] ?? "")).toMatchObject({
+            requestedRef: variant === "a ref each" ? ref : "main",
+            resolvedRef: sha,
+            skillSelection: [skill],
+          });
+        }
+        expect(JSON.stringify(writtenLock)).not.toContain(SECRET);
+
+        // The lockfile is settled: a second install writes nothing.
+        vi.mocked(readLockFile).mockResolvedValue(writtenLock);
+        await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
+        expect(writeLockFile).toHaveBeenCalledTimes(1);
+
+        // Nothing was resolved, fetched or removed at any point.
+        expect(resolveDefaultRef).not.toHaveBeenCalled();
+        expect(resolveRefToSha).not.toHaveBeenCalled();
+        expect(fetchSkillFiles).not.toHaveBeenCalled();
+        expect(removeDirectory).not.toHaveBeenCalled();
+        expect(getLoggedText(logger)).not.toContain(SECRET);
+      });
+
+      it.each([
+        { declared: ["bob"], removed: "alice", stored: ["alice", "bob"] },
+        { declared: ["alice", "clean"], removed: "bob", stored: ["alice", "bob", "clean"] },
+        { declared: ["alice"], removed: "clean", stored: ["alice", "clean"] },
+      ] as const)(
+        "removes the curated output of the removed declaration $removed, leaving $declared",
+        async ({ declared, removed, stored }) => {
+          const { readLockFile, writeLockFile } = await import("./sources-lock.js");
+          const { resolveDefaultRef, resolveRefToSha } = await import("./git-client.js");
+          existsInMemory();
+          vi.mocked(readLockFile).mockResolvedValue(
+            lockWrittenWithCredentials(stored, "a path each"),
+          );
+          const sources = declared.map((name) => declare(name, "a path each"));
+
+          const result = await resolveAndFetchSources({ logger, sources, projectRoot: testDir });
+
+          expect(result).toMatchObject({ failedSourceCount: 0, fetchedSkillCount: 0 });
+          const curatedDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH);
+          expect(removeDirectory).toHaveBeenCalledTimes(1);
+          expect(removeDirectory).toHaveBeenCalledWith(
+            join(curatedDir, declarations[removed].skill),
+          );
+          const writtenLock = vi.mocked(writeLockFile).mock.calls[0]![0].lock;
+          expect(
+            Object.values(writtenLock.sources)
+              .map((entry) => entry.resolvedRef)
+              .toSorted(),
+          ).toEqual(declared.map((name) => declarations[name].sha).toSorted());
+          expect(JSON.stringify(writtenLock)).not.toContain(SECRET);
+          expect(JSON.stringify(writtenLock)).not.toContain("stale=");
+          expect(resolveDefaultRef).not.toHaveBeenCalled();
+          expect(resolveRefToSha).not.toHaveBeenCalled();
+          expect(getLoggedText(logger)).not.toContain(SECRET);
+        },
+      );
+    });
+
+    it("warns that a frozen install leaves the credentials in the lockfile", async () => {
+      const { readLockFile, writeLockFile } = await import("./sources-lock.js");
+      vi.mocked(readLockFile).mockResolvedValue({
+        lockfileVersion: 1,
+        sources: {
+          [`https://ci-user:${SECRET}@example.com/team/skills`]: {
+            requestedRef: "main",
+            resolvedRef: SHA,
+            skills: {},
+          },
+        },
+      });
+
+      await resolveAndFetchSources({
+        logger,
+        sources: [],
+        projectRoot: testDir,
+        options: { frozen: true },
+      });
+
+      expect(writeLockFile).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("has credentials in a source key"),
+      );
+      expect(getLoggedText(logger)).not.toContain(SECRET);
     });
   });
 });

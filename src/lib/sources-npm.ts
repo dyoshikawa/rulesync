@@ -27,6 +27,7 @@ import {
   getNpmLockedSkillNames,
   getNpmLockedSource,
   type NpmLockedSource,
+  registryForLockfile,
   type NpmSourcesLock,
   setNpmLockedSource,
 } from "./npm-sources-lock.js";
@@ -296,7 +297,9 @@ function buildNpmLockEntry(params: {
   const integrity =
     dist.integrity ?? (dist.shasum !== undefined ? shasumToSri(dist.shasum) : undefined);
   return {
-    ...(sourceEntry.registry !== undefined && { registry: sourceEntry.registry }),
+    ...(sourceEntry.registry !== undefined && {
+      registry: registryForLockfile(sourceEntry.registry),
+    }),
     ...(requestedVersion !== undefined && { requestedVersion }),
     resolvedVersion,
     ...(integrity !== undefined && { integrity }),
