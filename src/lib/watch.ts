@@ -17,11 +17,10 @@ import { stripControlCharacters } from "../utils/control-characters.js";
  */
 export const DEFAULT_WATCH_DEBOUNCE_MS = 300;
 
+type WatchRun = (params: { triggers: string[] }) => Promise<unknown>;
+
 export type WatchSchedulerParams = {
-  /**
-   * Runs one regeneration for the paths that changed since the previous run.
-   */
-  run: (params: { triggers: string[] }) => Promise<void>;
+  run: WatchRun;
   /**
    * Called when `run` rejects. Watching continues afterwards, so this must not
    * rethrow.
@@ -42,7 +41,7 @@ export type WatchSchedulerParams = {
  *   causes a run per event.
  */
 export class WatchScheduler {
-  private readonly run: (params: { triggers: string[] }) => Promise<void>;
+  private readonly run: WatchRun;
   private readonly onError: (params: { error: unknown; triggers: string[] }) => void;
   private readonly debounceMs: number;
   private readonly pending = new Set<string>();
@@ -131,7 +130,11 @@ export type WatchTarget = {
 };
 
 export type WatchHandle = {
-  close: () => void;
+  /** Drop pending changes, stop watching and wait for any active run to finish. */
+  close: () => Promise<void>;
+};
+
+type WatchTargetHandle = WatchHandle & {
   /**
    * Resolves once every target that exists is being watched. Changes made
    * before then may go unreported. Never left pending: a target that
@@ -194,7 +197,7 @@ function watchTargetWithRearm({
   onChange: (params: { path: string }) => void;
   onError: (params: { error: unknown; directory: string }) => void;
   rearmIntervalMs: number;
-}): WatchHandle {
+}): WatchTargetHandle {
   let watcher: FSWatcher | undefined;
   let watchedIdentity: string | undefined;
   let rearmTimer: ReturnType<typeof setInterval> | undefined;
@@ -238,10 +241,15 @@ function watchTargetWithRearm({
   // one. Any watcher torn down before its initial scan completed would
   // otherwise leave `ready` hanging forever, so resolve it here: the target
   // being gone (or the handle closed) is as settled as the watch will get.
-  const detach = (): void => {
-    void watcher?.close();
+  const detach = async (): Promise<void> => {
+    const current = watcher;
     watcher = undefined;
     markReady();
+    try {
+      await current?.close();
+    } catch (error) {
+      onError({ error, directory: target.directory });
+    }
   };
 
   const scheduleRearm = (): void => {
@@ -289,7 +297,7 @@ function watchTargetWithRearm({
         return;
       }
     }
-    detach();
+    void detach();
     // Report the disappearance the same way an OS delete event would have —
     // liveness may have detected it purely by polling, with no event ever
     // delivered. The scheduler debounces, so an extra notification after an
@@ -340,7 +348,7 @@ function watchTargetWithRearm({
         clearInterval(rearmTimer);
         rearmTimer = undefined;
       }
-      detach();
+      return detach();
     },
     ready,
   };
@@ -362,13 +370,11 @@ export function watchTargets({
   onChange: (params: { path: string }) => void;
   onError: (params: { error: unknown; directory: string }) => void;
   rearmIntervalMs?: number;
-}): WatchHandle {
-  const handles: WatchHandle[] = [];
+}): WatchTargetHandle {
+  const handles: WatchTargetHandle[] = [];
 
-  const closeAll = (): void => {
-    for (const handle of handles) {
-      handle.close();
-    }
+  const closeAll = async (): Promise<void> => {
+    await Promise.all(handles.map((handle) => handle.close()));
   };
 
   try {
@@ -376,13 +382,46 @@ export function watchTargets({
       handles.push(watchTargetWithRearm({ target, onChange, onError, rearmIntervalMs }));
     }
   } catch (error) {
-    closeAll();
+    void closeAll();
     throw error;
   }
 
   return {
     close: closeAll,
     ready: Promise.all(handles.map((handle) => handle.ready)).then(() => undefined),
+  };
+}
+
+export type WatchCallbacks = {
+  /** Called once per batch of changed absolute paths. Runs never overlap. */
+  run: WatchRun;
+  /** Report a failed run or a filesystem error without throwing. */
+  onError: (
+    params: { error: unknown; triggers: string[] } | { error: unknown; directory: string },
+  ) => void;
+  /** Wait for this many milliseconds of quiet before running (default 300). */
+  debounceMs?: number;
+};
+
+/** Connect the CLI and programmatic API to the same scheduler and watcher lifecycle. */
+export async function watchSources({
+  targets,
+  run,
+  onError,
+  debounceMs,
+}: WatchCallbacks & { targets: readonly WatchTarget[] }): Promise<WatchHandle> {
+  const scheduler = new WatchScheduler({ run, onError, debounceMs });
+  const handle = watchTargets({
+    targets,
+    onChange: (change) => scheduler.notify(change),
+    onError,
+  });
+  await handle.ready;
+
+  return {
+    close: async () => {
+      await Promise.all([handle.close(), scheduler.close()]);
+    },
   };
 }
 

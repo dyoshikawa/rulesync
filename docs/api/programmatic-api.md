@@ -1,6 +1,6 @@
 # Programmatic API
 
-Rulesync can be used as a library in your Node.js/TypeScript projects. The `generate`, `importFromTool`, and `convertFromTool` functions are available as named exports.
+Rulesync can be used as a library in your Node.js/TypeScript projects. The `generate`, `watch`, `importFromTool`, and `convertFromTool` functions are available as named exports.
 
 ```typescript
 import { convertFromTool, generate, importFromTool } from "rulesync";
@@ -96,6 +96,34 @@ outright is listed whole (`[key]`), and a key it merges into with the user's
 entries (the `permissions` block of `.claude/settings.json`) at the deepest key
 the write touches (`["permissions", "deny"]`). The CLI's `--json` output turns these and the written paths
 into a versioned `plan`; see [CLI Commands](../reference/cli-commands.md).
+
+## `watch(options)`
+
+Run your own async operation when Rulesync sources change. For example, check for drift on each edit and report it without writing files.
+
+```typescript
+import { watch, generate } from "rulesync";
+
+const handle = await watch({
+  async run({ triggers }) {
+    const result = await generate({ check: true });
+    if (result.sourceLoadFailed) throw new Error("Could not read the sources");
+    if (result.hasDiff) console.log(`Outputs need updating after ${triggers.length} changes`);
+  },
+  onError({ error }) {
+    console.error(error instanceof Error ? error.message : error);
+  },
+});
+
+process.once("SIGINT", () => handle.close());
+```
+
+`watch(options: WatchOptions)` resolves to a `WatchHandle` once the initial scan finishes. The first change triggers the first run. For an initial pass like `generate --watch`, call your operation once before starting the watcher.
+
+- `configPath` and `inputRoots` work as in `generate()`. Rulesync watches the same source entries and configuration files as the CLI, follows symlinks and reattaches to recreated directories. Restart the watcher to change the set of paths. An invalid configuration or missing primary root rejects `watch()`.
+- `run({ triggers })` receives the distinct absolute paths in each batch. Rulesync waits for `debounceMs` milliseconds of quiet (default `300`). Changes during a run queue a single follow-up after the returned promise settles.
+- `onError` receives `{ error, triggers }` if `run` fails or `{ error, directory }` for a filesystem error. Handle the error without throwing so watching can continue.
+- `await handle.close()` stops watching, drops pending changes and waits for the active run to finish. Await it from outside `run`.
 
 ## `importFromTool(options)`
 

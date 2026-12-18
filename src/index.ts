@@ -6,6 +6,12 @@ import {
   type GenerateResult,
 } from "./lib/generate.js";
 import { importFromTool as coreImportFromTool, type ImportResult } from "./lib/import.js";
+import {
+  buildWatchTargets,
+  type WatchCallbacks,
+  type WatchHandle,
+  watchSources,
+} from "./lib/watch.js";
 import type { Feature } from "./types/features.js";
 import {
   type DeprecatedToolTargetAlias,
@@ -23,6 +29,7 @@ export { ALL_TOOL_TARGETS } from "./types/tool-targets.js";
 export type { GenerateResult } from "./lib/generate.js";
 export type { ImportResult } from "./lib/import.js";
 export type { ConvertResult } from "./lib/convert.js";
+export type { WatchHandle } from "./lib/watch.js";
 
 /**
  * A tool target, or a deprecated alias of one (`grokcli`, now `grokbuild`)
@@ -69,6 +76,8 @@ export type GenerateOptions = BaseOptions & {
   dryRun?: boolean;
   check?: boolean;
 };
+
+export type WatchOptions = Pick<GenerateOptions, "configPath" | "inputRoots"> & WatchCallbacks;
 
 export type ImportOptions = BaseOptions & {
   target: ToolTargetInput;
@@ -120,15 +129,33 @@ async function runGenerate(options: GenerateOptions): Promise<GenerateResult> {
   // root. This matches the CLI's behavior and the way features load content
   // relative to `config.getInputRoots()`. Empty source roots are allowed so
   // `generate --delete --check` can still detect orphaned outputs.
-  const inputRoots = config.getInputRoots();
-
-  const inputRootInspection = await inspectInputRoots(inputRoots);
-
-  if (inputRootInspection.message !== undefined) {
-    throw new Error(inputRootInspection.message);
-  }
-
+  await validateInputRoots(config.getInputRoots());
   return coreGenerate({ config, logger });
+}
+
+async function validateInputRoots(inputRoots: readonly string[]): Promise<void> {
+  const { message } = await inspectInputRoots(inputRoots);
+  if (message !== undefined) {
+    throw new Error(message);
+  }
+}
+
+/**
+ * Watch the same sources and config files as `generate --watch`. Resolves
+ * when ready. Only changes trigger `run`; the caller owns any initial run.
+ */
+export async function watch(options: WatchOptions): Promise<WatchHandle> {
+  return withRedactedParseErrors(async () => {
+    const { configPath, inputRoots, run, onError, debounceMs } = options;
+    const config = await ConfigResolver.resolve({ configPath, inputRoots, silent: true });
+    const roots = config.getInputRoots();
+    await validateInputRoots(roots);
+    const targets = buildWatchTargets({
+      inputRoots: roots,
+      configFilePath: config.getConfigFilePath(),
+    });
+    return watchSources({ targets, run, onError, debounceMs });
+  });
 }
 
 export async function importFromTool(options: ImportOptions): Promise<ImportResult> {
