@@ -42,6 +42,31 @@ describe("TraeRule", () => {
     return rule.toRulesyncRule().getFrontmatter();
   };
 
+  it("should identify each generated rule and stay silent when importing quoted globs", async () => {
+    const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    for (const name of ["first", "second"]) {
+      const rule = TraeRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: new RulesyncRule({
+          frontmatter: { targets: ["*"], globs: ["[a-z]"] },
+          body: "Body",
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: name + ".md",
+        }),
+      });
+      expect(rule.getFileContent().split("\n")).toContain("globs: [a-z]");
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(name + ".md"));
+    }
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    warnSpy.mockClear();
+    await writeFileContent(
+      join(testDir, ".trae", "rules", "quoted.md"),
+      '---\nglobs: "[a-z]"\n---\nBody',
+    );
+    await TraeRule.fromFile({ outputRoot: testDir, relativeFilePath: "quoted.md" });
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
   it("should place every rule under .trae/rules", () => {
     expect(TraeRule.getSettablePaths()).toEqual({
       nonRoot: { relativeDirPath: join(".trae", "rules") },

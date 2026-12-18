@@ -271,7 +271,7 @@ export class TraeRule extends ToolRule {
     const relativeDirPath = subprojectPath
       ? join(subprojectPath, TRAE_DIR, "rules")
       : this.getSettablePaths({ global }).nonRoot.relativeDirPath;
-    return new TraeRule({
+    const rule = new TraeRule({
       outputRoot,
       frontmatter,
       body: rulesyncRule.getBody(),
@@ -280,6 +280,8 @@ export class TraeRule extends ToolRule {
       validate,
       global,
     });
+    CursorRule.warnOnGeneratedGlobs({ globs: frontmatter.globs, filePath: rule.getFilePath() });
+    return rule;
   }
 
   /**
