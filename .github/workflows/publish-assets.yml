@@ -55,7 +55,7 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha || 'main' }}
 
       - name: Setup mise
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           experimental: true
 
@@ -109,7 +109,7 @@ jobs:
         uses: ./.github/actions/git-config
 
       - name: Setup mise
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           experimental: true
 
@@ -216,7 +216,7 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
 
       - name: Upload assets to release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           draft: true
