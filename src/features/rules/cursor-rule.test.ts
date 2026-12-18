@@ -181,6 +181,42 @@ Test content`;
   });
 
   describe("fromRulesyncRule", () => {
+    it.each(["[a-z]", "[0-9]", "[ab]", "[!!binary YQ==]", "[a-z] #x", "[abc"])(
+      "should leave ambiguous glob %s unquoted and warn about import",
+      (glob) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const generated = CursorRule.fromRulesyncRule({
+          rulesyncRule: new RulesyncRule({
+            frontmatter: { targets: ["cursor"], globs: [glob] },
+            body: "Rule body",
+            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+            relativeFilePath: "character-class.md",
+          }),
+        });
+        expect(generated.getFileContent()).toContain(`globs: ${glob}`);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("may not round-trip through import"),
+        );
+      },
+    );
+
+    it.each([["[a-z]/**/*.ts"], ["[a-z]", "*.ts"]])(
+      "should preserve unambiguous globs without a warning: %j",
+      (...globs) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const generated = CursorRule.fromRulesyncRule({
+          rulesyncRule: new RulesyncRule({
+            frontmatter: { targets: ["cursor"], globs },
+            body: "Rule body",
+            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+            relativeFilePath: "unambiguous.md",
+          }),
+        });
+        expect(generated.getFileContent()).toContain(`globs: ${globs.join(",")}`);
+        expect(warnSpy).not.toHaveBeenCalled();
+      },
+    );
+
     it("should convert RulesyncRule to CursorRule with basic frontmatter", () => {
       const rulesyncRule = new RulesyncRule({
         frontmatter: {
@@ -818,7 +854,11 @@ This is the rule content
       });
 
       expect(rule.getFrontmatter().globs).toBe("[abc");
-      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("starts with"));
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("may not round-trip through import"),
+      );
     });
 
     it("should import a bracketed description as plain text", async () => {

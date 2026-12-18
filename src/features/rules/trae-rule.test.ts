@@ -75,6 +75,17 @@ describe("TraeRule", () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  it.each(["[a-z]", "[!!binary YQ==]", "[a-z] #x", "[abc"])(
+    "should leave ambiguous glob %s unquoted and warn about import",
+    (glob) => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      expect(generate({ globs: [glob] }).getFileContent()).toContain(`globs: ${glob}`);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("may not round-trip through import"),
+      );
+    },
+  );
+
   it("should warn when a glob still contains a comma after expansion", () => {
     const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
     // Nine two-way groups expand to 512 patterns, past the cap, so the glob is kept verbatim.
