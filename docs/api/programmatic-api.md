@@ -102,13 +102,13 @@ into a versioned `plan`; see [CLI Commands](../reference/cli-commands.md).
 Run your own async operation when Rulesync sources change. For example, check for drift on each edit and report it without writing files.
 
 ```typescript
-import { watch, generate } from "rulesync";
+import { generate, watch } from "rulesync";
 
 const handle = await watch({
   async run({ triggers }) {
     const result = await generate({ check: true });
     if (result.sourceLoadFailed) throw new Error("Could not read the sources");
-    if (result.hasDiff) console.log(`Outputs need updating after ${triggers.length} changes`);
+    if (result.hasDiff) console.log(`Outputs need updating. Changed paths: ${triggers.length}`);
   },
   onError({ error }) {
     console.error(error instanceof Error ? error.message : error);
