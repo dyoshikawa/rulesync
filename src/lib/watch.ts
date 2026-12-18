@@ -199,6 +199,7 @@ function watchTargetWithRearm({
   rearmIntervalMs: number;
 }): WatchTargetHandle {
   let watcher: FSWatcher | undefined;
+  let closing = Promise.resolve();
   let watchedIdentity: string | undefined;
   let rearmTimer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
@@ -237,19 +238,26 @@ function watchTargetWithRearm({
     watchedIdentity = identity;
   };
 
+  const closeWatcher = async (current: FSWatcher): Promise<void> => {
+    try {
+      await current.close();
+    } catch (error) {
+      onError({ error, directory: target.directory });
+    }
+  };
+
   // chokidar's `close()` drops every listener, including a pending `ready`
   // one. Any watcher torn down before its initial scan completed would
   // otherwise leave `ready` hanging forever, so resolve it here: the target
   // being gone (or the handle closed) is as settled as the watch will get.
-  const detach = async (): Promise<void> => {
-    const current = watcher;
-    watcher = undefined;
+  const detach = (): Promise<void> => {
     markReady();
-    try {
-      await current?.close();
-    } catch (error) {
-      onError({ error, directory: target.directory });
+    if (watcher !== undefined) {
+      // Shutdown can race a previous detach while a directory is being replaced.
+      closing = Promise.all([closing, closeWatcher(watcher)]).then(() => undefined);
+      watcher = undefined;
     }
+    return closing;
   };
 
   const scheduleRearm = (): void => {

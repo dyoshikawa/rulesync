@@ -679,6 +679,35 @@ describe("watchTargets", () => {
     }
   });
 
+  it("waits for a previous detach when closing after a directory disappears", async () => {
+    const { testDir, cleanup } = await setupTestDirectory();
+    const gate = Promise.withResolvers<void>();
+    const close = vi.fn(() => gate.promise);
+    chokidarWatchMock.mockReturnValueOnce({ close, on: vi.fn(), once: vi.fn() });
+    const handle = watchTargets({
+      targets: [{ directory: testDir, recursive: true }],
+      onChange: vi.fn(),
+      onError: vi.fn(),
+      rearmIntervalMs: 25,
+    });
+    try {
+      await rm(testDir, { recursive: true });
+      await handle.ready;
+      expect(close).toHaveBeenCalledOnce();
+      const stopped = vi.fn();
+      const closing = handle.close().then(stopped);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(stopped).not.toHaveBeenCalled();
+      gate.resolve();
+      await closing;
+      expect(stopped).toHaveBeenCalledOnce();
+    } finally {
+      gate.resolve();
+      await handle.close();
+      await cleanup();
+    }
+  });
+
   it("resolves ready when the target disappears before the initial scan completes", async () => {
     const actual = await vi.importActual<typeof import("chokidar")>("chokidar");
     const { testDir, cleanup } = await setupTestDirectory();
