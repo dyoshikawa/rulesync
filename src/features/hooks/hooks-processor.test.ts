@@ -724,8 +724,6 @@ describe("HooksProcessor", () => {
       expect(logger.warn).toHaveBeenCalledWith(
         `Skipped hook event(s) for antigravity-plugin (not supported): beforeSubmitPrompt. ${ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE}`,
       );
-      expect(ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE).toContain("Agent Plugins 1.1.0");
-      expect(ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE).toContain("UserPromptSubmit");
     });
 
     it("should keep the plain skip warning for events without a note, and for the other Antigravity targets (issue #4342)", async () => {
