@@ -636,6 +636,8 @@ describe("CrushHooks", () => {
               { command: "./allow.sh", on_error: "allow" },
               { command: "./none.sh" },
               { command: "./typo.sh", on_error: "DENY" },
+              { command: "./empty.sh", on_error: "" },
+              { command: "./null.sh", on_error: null },
             ],
             TurnEnd: [{ command: "./after.sh", on_error: "deny" }],
           },
@@ -649,6 +651,9 @@ describe("CrushHooks", () => {
           { type: "command", command: "./allow.sh", failClosed: false },
           { type: "command", command: "./none.sh" },
           { type: "command", command: "./typo.sh" },
+          // Crush reads an empty value (and `null`) as the "allow" default.
+          { type: "command", command: "./empty.sh" },
+          { type: "command", command: "./null.sh" },
         ],
         stop: [{ type: "command", command: "./after.sh" }],
       });

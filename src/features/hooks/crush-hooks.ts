@@ -56,9 +56,12 @@ type CrushHookEntry = {
  * `PreToolUse` hook that times out, cannot run, or exits with a non-blocking
  * code without a JSON verdict then denies the tool call. `"allow"` is the
  * default, so `false` is omitted; Crush ignores the field on every other
- * event, so a `true` there is dropped with a warning. Crush rejects the whole
- * config on any other value, so on import only the two keywords are read.
- * Older Crush versions ignore the unknown key and keep failing open.
+ * event, so a `true` there is dropped with a warning. Crush also accepts an
+ * empty value (JSON `null` decodes to it) as the default and rejects the whole
+ * config on a value other than `deny`, `allow` or empty, so on import the two
+ * keywords are read, an empty value counts as unset, and anything else is
+ * dropped with a warning. Older Crush versions ignore the unknown key and keep
+ * failing open.
  * @see https://github.com/charmbracelet/crush/blob/v1.1.0/internal/hooks/config.go
  * @see https://github.com/charmbracelet/crush/blob/v1.1.0/internal/config/hooks.go
  * @see https://github.com/charmbracelet/crush/blob/v1.1.0/docs/integrations/hooks/02-execution.md
@@ -324,10 +327,14 @@ function crushEntryToCanonicalDef({
   if (typeof raw.timeout === "number") {
     def.timeout = raw.timeout;
   }
+  // Crush reads an empty `on_error` (or a JSON `null`, which decodes to "")
+  // as the "allow" default, so it is treated as unset rather than warned about.
+  const { on_error: onError, ...withoutOnError } = raw;
+  const keywordSource = onError === "" || onError === null ? withoutOnError : raw;
   Object.assign(
     def,
     importKeywordFields({
-      h: raw,
+      h: keywordSource,
       hookType: "command",
       eventName: canonicalEvent,
       fields: CRUSH_KEYWORD_FIELDS,
