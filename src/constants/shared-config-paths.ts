@@ -125,6 +125,10 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   // whose id does not start with `rulesync-` and the file stays committable.
   ".zero/hooks.json",
   ".config/zero/hooks.json",
+  // Warp Factories: `factory/factory.yaml` defines the whole factory (Warp
+  // reads it from the committed repository); rulesync writes only its
+  // `mcpServers` map.
+  "factory/factory.yaml",
   "reasonix.toml",
   ".vscode/settings.json",
   ".zed/settings.json",

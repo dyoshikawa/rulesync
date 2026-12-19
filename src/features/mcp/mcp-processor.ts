@@ -47,6 +47,7 @@ import { DevinMcp } from "./devin-mcp.js";
 import { DevinPluginMcp } from "./devin-plugin-mcp.js";
 import { DshMcp } from "./dsh-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
+import { FreehandMcp } from "./freehand-mcp.js";
 import { FxMcp } from "./fx-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
@@ -93,6 +94,7 @@ import { VibeMcp } from "./vibe-mcp.js";
 import { VibePluginMcp } from "./vibe-plugin-mcp.js";
 import { WarpMcp } from "./warp-mcp.js";
 import { WarpcliMcp } from "./warpcli-mcp.js";
+import { WarpfactoryMcp } from "./warpfactory-mcp.js";
 import { XumMcp } from "./xum-mcp.js";
 import { ZcodeMcp } from "./zcode-mcp.js";
 import { ZcodePluginMcp } from "./zcode-plugin-mcp.js";
@@ -608,6 +610,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // https://docs.factory.com/harness/mcp
         supportsEnabledTools: true,
         supportsDisabledTools: true,
+      },
+    },
+  ],
+  [
+    "freehand",
+    {
+      // Freehand reads MCP servers only from `mcp_servers` in the user settings
+      // file `~/.freehand/config.json` (or `$FREEHAND_HOME/config.json`): "A
+      // repository cannot add servers", so this target is global-only.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#mcp-servers
+      class: FreehandMcp,
+      meta: {
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
       },
     },
   ],
@@ -1193,6 +1211,25 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
       meta: {
         supportsProject: false,
         supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
+      },
+    },
+  ],
+  [
+    "warpfactory",
+    {
+      // Warp Factories grants MCP servers to every worker through the
+      // `mcpServers` map of the factory definition's `factory/factory.yaml`
+      // (`command` / `args` / `env`, `url` / `headers`, or a Warp-managed
+      // `warpId`). The file is the team's factory settings: only
+      // `mcpServers` is rulesync's, the file is never created or deleted, and
+      // there is no global scope.
+      // https://docs.warp.dev/factories/mcp/
+      class: WarpfactoryMcp,
+      meta: {
+        supportsProject: true,
+        supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: false,
       },

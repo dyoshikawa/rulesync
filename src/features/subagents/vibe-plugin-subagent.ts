@@ -20,6 +20,7 @@ import {
   type ToolSubagentFromRulesyncSubagentParams,
   type ToolSubagentSettablePaths,
 } from "./tool-subagent.js";
+import { warnOnVibeAgentThinking } from "./vibe-subagent.js";
 
 /**
  * The `vibe` section keys a plugin agent document accepts besides the ones
@@ -32,6 +33,8 @@ const VIBE_PLUGIN_AGENT_SECTION_FIELDS = [
   "display_name",
   "safety",
   "active_model",
+  // v3.2.5+: the level `active_model` runs at.
+  "thinking",
   "enabled_tools",
   "disabled_tools",
   "tools",
@@ -55,6 +58,7 @@ const VibePluginAgentTomlSchema = z.looseObject({
   description: z.string(),
   safety: z.optional(z.string()),
   active_model: z.optional(z.string()),
+  thinking: z.optional(z.unknown()),
   instructions: z.optional(z.string()),
   enabled_tools: z.optional(z.array(z.string())),
   disabled_tools: z.optional(z.array(z.string())),
@@ -137,6 +141,7 @@ function resolveVibePluginAgentDescription({
  * is loaded only when `plugin.json` declares the `ai.mistral.vibe` extension.
  *
  * @see https://github.com/mistralai/mistral-vibe/blob/v2.25.8/vibe/core/plugins/_native.py
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/plugins/_native.py (`thinking`)
  */
 export class VibePluginSubagent extends ToolSubagent {
   private readonly body: string;
@@ -219,6 +224,11 @@ export class VibePluginSubagent extends ToolSubagent {
     const relativeFilePath = rulesyncSubagent.getRelativeFilePath().replace(/\.md$/, ".toml");
 
     const section = pickVibePluginAgentSection({ rawSection, relativeFilePath, logger });
+    warnOnVibeAgentThinking({
+      section,
+      label: `vibe-plugin subagent ${relativeFilePath}`,
+      logger,
+    });
     const description = resolveVibePluginAgentDescription({
       authored:
         frontmatter.description ??

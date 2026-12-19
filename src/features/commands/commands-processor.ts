@@ -55,6 +55,7 @@ import { CrushCommand } from "./crush-command.js";
 import { CursorCommand } from "./cursor-command.js";
 import { DevinCommand } from "./devin-command.js";
 import { FactorydroidCommand } from "./factorydroid-command.js";
+import { FreehandCommand } from "./freehand-command.js";
 import { GajaecodeCommand } from "./gajaecode-command.js";
 import { GitlabduoCommand } from "./gitlabduo-command.js";
 import { GitlabduoPluginCommand } from "./gitlabduo-plugin-command.js";
@@ -605,6 +606,24 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // Factory Droid custom slash commands are native Markdown files under
         // .factory/commands/ (project) and ~/.factory/commands/ (personal/global).
         // https://docs.factory.com/harness/custom-slash-commands
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "freehand",
+    {
+      // `.freehand/commands/<name>.md` (project, trusted folders only) and
+      // `~/.freehand/commands/<name>.md` (global, or `$FREEHAND_HOME/commands/`).
+      // Freehand globs `*.md` directly in each directory, so subdirectories are
+      // flattened.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/usercommands.py
+      class: FreehandCommand,
+      meta: {
         extension: "md",
         supportsProject: true,
         supportsGlobal: true,
