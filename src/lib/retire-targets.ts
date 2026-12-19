@@ -16,7 +16,7 @@ import { SubagentsProcessor } from "../features/subagents/subagents-processor.js
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import type { AiDir } from "../types/ai-dir.js";
 import type { DirFeatureProcessor } from "../types/dir-feature-processor.js";
-import { caseFoldIdentity, type FeatureProcessor } from "../types/feature-processor.js";
+import type { FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { fileExists } from "../utils/file.js";
@@ -322,28 +322,28 @@ async function sweepDirs({
   // The list form removes every skill except the named ones, as `--delete`
   // does — but a named skill the sources generate is still removed: the list
   // is for third-party skills, and the retired tool's copy of a skill the
-  // sources own is Rulesync's output, exactly what `true` removes. That
-  // override needs the exact path: a listed `Lark-Shared` beside a generated
-  // `lark-shared` is a different directory on a case-sensitive file system,
-  // and the third-party one the list protects.
+  // sources own is Rulesync's output, exactly what `true` removes.
+  //
+  // Both decisions need the exact path: a third-party `Lark-Shared` beside a
+  // generated `lark-shared` is a different directory on a case-sensitive file
+  // system, and not Rulesync's to remove. A copy whose name on disk differs
+  // from the source's only in case (on a case-insensitive file system) or in
+  // Unicode normalization (NFD on disk, as HFS+ stores names, against an NFC
+  // source) is therefore kept too: the safe side for an option whose purpose
+  // is to keep other installers' skills.
   const owned = ownershipProcessor ? await loadSourceOwnedPaths(ownershipProcessor) : undefined;
-  const isDirOwned = (d: AiDir): boolean => owned?.isOwned(d.getDirPath()) ?? false;
-  const isDirOwnedExactly = (d: AiDir): boolean => owned?.isOwnedExactly(d.getDirPath()) ?? false;
+  const isDirOwned = (d: AiDir): boolean => owned?.(d.getDirPath()) ?? false;
   // A candidate that names no file is never deleted by this sweep anyway.
   const isFlatFileOwned = (d: AiDir): boolean => {
     const flatFilePath = d.getFlatFilePath();
-    return flatFilePath !== undefined && (owned?.isOwned(flatFilePath) ?? false);
-  };
-  const isFlatFileOwnedExactly = (d: AiDir): boolean => {
-    const flatFilePath = d.getFlatFilePath();
-    return flatFilePath !== undefined && (owned?.isOwnedExactly(flatFilePath) ?? false);
+    return flatFilePath !== undefined && (owned?.(flatFilePath) ?? false);
   };
   const dirs = await loadSkillSweepCandidates({
     processor,
     sweepPlan,
     kind: "directory",
     preserved: preservedSkills,
-    isSourceOwned: isDirOwnedExactly,
+    isSourceOwned: isDirOwned,
   });
   const removedDirs = await processor.removeOrphanAiDirs(
     preserveAll ? dirs.filter(isDirOwned) : dirs,
@@ -354,7 +354,7 @@ async function sweepDirs({
     sweepPlan,
     kind: "flatFile",
     preserved: preservedSkills,
-    isSourceOwned: isFlatFileOwnedExactly,
+    isSourceOwned: isFlatFileOwned,
   });
   const removedFlatFiles = await processor.removeOrphanFlatFiles({
     existingFlatFiles: preserveAll ? flatFiles.filter(isFlatFileOwned) : flatFiles,
@@ -367,14 +367,13 @@ async function sweepDirs({
 
 /**
  * The paths the current sources would write for the processor's target — each
- * directory, and the file a flattening tool writes in its place — as a
- * case-folded membership test, matching how the sweeps compare paths, and as an
- * exact one, for the decisions that must not reach a differently cased sibling.
+ * directory, and the file a flattening tool writes in its place — as an exact
+ * membership test, so it never reaches a sibling spelled differently, whether
+ * in case or in Unicode normalization.
  */
-async function loadSourceOwnedPaths(processor: DirFeatureProcessor): Promise<{
-  isOwned: (path: string) => boolean;
-  isOwnedExactly: (path: string) => boolean;
-}> {
+async function loadSourceOwnedPaths(
+  processor: DirFeatureProcessor,
+): Promise<(path: string) => boolean> {
   const sourceDirs = await processor.convertRulesyncDirsToToolDirs(
     await processor.loadRulesyncDirs(),
   );
@@ -386,9 +385,5 @@ async function loadSourceOwnedPaths(processor: DirFeatureProcessor): Promise<{
       );
     }),
   );
-  const folded = new Set([...exact].map((path) => caseFoldIdentity(path)));
-  return {
-    isOwned: (path) => folded.has(caseFoldIdentity(resolve(path))),
-    isOwnedExactly: (path) => exact.has(resolve(path)),
-  };
+  return (path) => exact.has(resolve(path));
 }

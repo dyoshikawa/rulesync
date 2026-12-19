@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createMockLogger, getErrorChainText } from "../test-utils/mock-logger.js";
 import {
+  findOccurrenceRuns,
   redactRequestUrlForLog,
   redactSourceForLog,
   redactSourceInError,
@@ -501,6 +502,13 @@ describe("redactSourceInText", () => {
     expect(performance.now() - start).toBeLessThan(1500);
   });
 
+  it("masks many periodic secrets over a long text as one union", () => {
+    const values = Array.from({ length: 32 }, (_, index) => `v${index}=${"a".repeat(8 + index)}`);
+    const source = `https://host.example/r?${values.join("&")}`;
+
+    expect(redactSourceInText({ text: `x${"a".repeat(100_000)}x`, source })).toBe("x***x");
+  });
+
   it("does not search for a short query parameter value on its own", () => {
     const source = `https://host.example/o/r.git?a=1&lang=english`;
 
@@ -792,5 +800,32 @@ describe("warnAboutSourceCredentials", () => {
     });
 
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("findOccurrenceRuns", () => {
+  it("merges occurrences that overlap or touch into one run", () => {
+    // One run, not one entry per occurrence: the cost of masking stays
+    // bounded when a periodic secret occurs at every index of a long text.
+    expect(findOccurrenceRuns({ text: "a".repeat(1_000_000), secret: "a".repeat(8) })).toEqual([
+      { start: 0, end: 1_000_000 },
+    ]);
+    // Touching: "ab" at 1 and 3.
+    expect(findOccurrenceRuns({ text: `x${"ab".repeat(2)}x`, secret: "ab" })).toEqual([
+      { start: 1, end: 5 },
+    ]);
+    // Overlapping: "aba" at 1 and 3.
+    expect(findOccurrenceRuns({ text: `x${"ab".repeat(2)}ax`, secret: "aba" })).toEqual([
+      { start: 1, end: 6 },
+    ]);
+  });
+
+  it("keeps occurrences apart from each other as separate runs", () => {
+    expect(findOccurrenceRuns({ text: "ab-ab ab", secret: "ab" })).toEqual([
+      { start: 0, end: 2 },
+      { start: 3, end: 5 },
+      { start: 6, end: 8 },
+    ]);
+    expect(findOccurrenceRuns({ text: "none here", secret: "ab" })).toEqual([]);
   });
 });

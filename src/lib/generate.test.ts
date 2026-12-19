@@ -1727,7 +1727,7 @@ describe("generate", () => {
       mockConfig.getDelete.mockReturnValue(true);
       // Besides a swept candidate, a name counts as found when it is on disk
       // but never swept — a linked or hidden skill, a command's skill — or is
-      // a flattening tool's `<name>.md` stem.
+      // a flattening tool's `<name>.md` stem, which the processor lists.
       mockConfig.getPreservedSkillNames.mockReturnValue([
         "lark-doc",
         "typo",
@@ -1763,6 +1763,7 @@ describe("generate", () => {
             ".hidden-skill",
             "CMD1",
             "flat-skill.md",
+            "flat-skill",
           ]),
         removeOrphanFlatFiles: vi.fn().mockResolvedValue(1),
         removeOrphanFilesInAiDirs: vi.fn().mockResolvedValue(0),

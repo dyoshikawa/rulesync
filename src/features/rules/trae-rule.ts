@@ -18,13 +18,15 @@ import {
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
+import { CursorRule } from "./cursor-rule.js";
 import {
-  CursorRule,
   foldCursorGlobs,
+  foldLineBreaks,
   quoteGlobsForLog,
   warnGlobsFailImport,
+  warnOnGlobsReadAsNull,
   warnOnGlobsReadAsYamlList,
-} from "./cursor-rule.js";
+} from "./cursor-style-globs.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import { extractRulesDirSubprojectPath } from "./rules-dir-subproject-path.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
@@ -170,10 +172,7 @@ export class TraeRule extends ToolRule {
             : undefined,
     });
     // Flattened to one line, like Cursor's description, so it stays a plain scalar.
-    const scene =
-      typeof frontmatter.scene === "string"
-        ? frontmatter.scene.replace(/[\r\n\u0085\u2028\u2029]+/g, " ").trim()
-        : "";
+    const scene = typeof frontmatter.scene === "string" ? foldLineBreaks(frontmatter.scene) : "";
     if (scene === "") {
       return content;
     }
@@ -279,6 +278,7 @@ export class TraeRule extends ToolRule {
     if (rawGlobs === undefined) return;
     const globs = foldCursorGlobs(rawGlobs);
     const shownPath = quoteForLog(displayPath({ filePath }));
+    warnOnGlobsReadAsNull({ toolName: "Trae", globs, filePath });
     if (
       !warnOnGlobsReadAsYamlList({ toolName: "Trae", globs, filePath }) &&
       isFlowListValue(globs)

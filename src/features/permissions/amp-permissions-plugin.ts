@@ -237,7 +237,9 @@ export function toAmpPluginRule({
  *   other wrappers of the command, so a long run of nested wrappers does not
  *   give a form per wrapper; when such a form is longer than the limit below,
  *   the wrapper's name followed by the command the reading ends with is
- *   tested instead (`setsid x`).
+ *   tested instead (`setsid x`), and the form from the first `stdbuf`,
+ *   `setsid` or `ionice` on is kept as well, as the reading before those
+ *   were unwrapped ended there (it then counts as too long to check).
  *   The command's own name is also tested
  *   without its directory (`/bin/rm` as `rm`) and without a redirection glued
  *   to it (`rm>x`), and a leading brace expansion is read as its words
@@ -264,7 +266,8 @@ export function toAmpPluginRule({
  *   command line that long is tested only as a whole; a shorter one gives a
  *   number of forms that grows with the commands nested in it (a run of
  *   nested wrappers adds at most a fixed number of forms, each no longer than
- *   the limit), worked out once per call and shared by every rule.
+ *   the limit but the one kept from the first `stdbuf`, `setsid` or `ionice`
+ *   on), worked out once per call and shared by every rule.
  * - A rule whose pattern failed to compile, or an error while matching, counts
  *   as a match for a `reject`/`ask` rule and as no match for an `allow` rule
  *   (fail-closed), and the refusal says the rule could not be checked. A
@@ -725,10 +728,15 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
       // line can hold more blanks than the line ("&>a" reads as " &>a"), and
       // a form that long would count as a match for every reject/ask rule.
       // Past the limit, the wrapper's name is joined to the form the reading
-      // ends with instead, so the wrapper is still seen.
+      // ends with instead, so the wrapper is still seen. The form before the
+      // first of LATER_SHELL_WRAPPERS is kept as well: the reading before
+      // they were unwrapped ended there and refused it as too long, and the
+      // name alone would lose the options a rule on that wrapper is about
+      // ("stdbuf -oL*" against "stdbuf cat").
       if (text.length - index <= MAX_VALUE_LENGTH) {
         unwrapped.push(text.slice(index), name + " " + text.slice(index + wrapper[0].length));
       } else {
+        if (firstLater) unwrapped.push(text.slice(index));
         longWrappers.add(name);
       }
     }

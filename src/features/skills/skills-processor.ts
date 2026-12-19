@@ -1948,11 +1948,27 @@ export class SkillsProcessor extends DirFeatureProcessor {
     return existingRoots;
   }
 
+  /**
+   * Also gives the stem of each `<name>.md` entry for a tool whose skills can
+   * be flat files (one that sweeps them, such as Takt, or reads them, such as
+   * Kimi Code): only there is such a file a skill. A stray `lark-doc.md` next
+   * to a directory-per-skill tool's skill directories is not one, and must
+   * not hide a typo in a preserved name.
+   */
   override async listSweepRootEntryNames(): Promise<string[]> {
+    const factory = this.getFactory(this.toolTarget);
+    const readsFlatFiles =
+      factory.class.fromFlatFile !== undefined || factory.class.canSweepFlatFileName !== undefined;
     const paths = await this.getToolSettablePaths();
     const names: string[] = [];
     for (const root of toolSkillSearchRoots(paths)) {
-      names.push(...(await listDirectoryEntryNames(join(this.outputRoot, root))));
+      const entryNames = await listDirectoryEntryNames(join(this.outputRoot, root));
+      names.push(...entryNames);
+      if (readsFlatFiles) {
+        names.push(
+          ...entryNames.filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)),
+        );
+      }
     }
     return names;
   }

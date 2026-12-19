@@ -14,14 +14,17 @@ import { displayPath, readFileContent } from "../../utils/file.js";
 import {
   exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
-  isFlowListItem,
   isSingleLineStringListValue,
   parseFrontmatter,
-  parseSingleLineFlowListValue,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
-import { truncateText } from "../../utils/truncate.js";
+import {
+  foldCursorGlobs,
+  quoteGlobsForLog,
+  warnOnGlobsReadAsNull,
+  warnOnGlobsReadAsYamlList,
+} from "./cursor-style-globs.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -90,110 +93,6 @@ function hasUnbalancedBrackets(pattern: string): boolean {
  * universal.
  */
 const UNIVERSAL_GLOBS = new Set(["**/*", "*"]);
-
-/**
- * The `globs` value as it is written on its unquoted frontmatter line.
- *
- * Unquoted means the value is interpolated straight into the document, so
- * newlines have to go: a glob carrying one would otherwise close the line and
- * let the rest of the string write further frontmatter keys -- or a second
- * `---`, replacing the rule body an agent is handed. Such a value reaches the
- * writer from a rule fetched or imported from somewhere else (a `.mdc` written
- * with a `globs: |-` block scalar parses to a string with newlines in it, and
- * the parse-time preprocessing only quotes single-line patterns). Folding to
- * spaces mirrors the description, and loses nothing Cursor could have used: its
- * frontmatter parser does not read block scalars either.
- *
- * NEL, LS and PS go with CR and LF: YAML 1.1 defines all five as line breaks,
- * and Cursor's parser is a simplified one whose treatment of them is not
- * something this side gets to know. Coerced to a string first rather than
- * folded only when it already is one -- the schema types this field as a
- * string, but `validate: false` lets a caller hand over an array, and a value
- * that skips the fold is a value that skips the fix.
- *
- * Shared by the writer and the generate-time warnings (Cursor's and Trae's),
- * so the value checked is always the value written.
- */
-export function foldCursorGlobs(globs: unknown): string {
-  return String(globs)
-    .replace(/[\r\n\u0085\u2028\u2029]+/g, " ")
-    .trim();
-}
-
-/** A `globs` value quoted and shortened for a log line. */
-export function quoteGlobsForLog(globs: string): string {
-  return quoteForLog(truncateText({ text: globs, maxLength: 200, suffix: "..." }));
-}
-
-/**
- * Warns that importing rules from `toolName` fails on the `globs` value
- * written to `filePath`, which that tool's importer hands to YAML: `reason`
- * says what YAML makes of it. A failed file stops the whole import for the
- * tool, so the warning says so.
- */
-export function warnGlobsFailImport({
-  toolName,
-  globs,
-  filePath,
-  reason,
-}: {
-  toolName: string;
-  globs: string;
-  filePath: string;
-  reason: string;
-}): void {
-  warnOnceWithFallback(
-    undefined,
-    `The globs value ${quoteGlobsForLog(globs)} in ${quoteForLog(displayPath({ filePath }))} is written unquoted for ${toolName}, but import reads it as ${reason}, so importing rules from ${toolName} will fail until the pattern is changed.`,
-  );
-}
-
-/**
- * Warns when a `globs` value written unquoted for Cursor or Trae is a one-line
- * YAML flow list that the importer leaves to YAML. A list of strings (null
- * items, which import drops, aside), such as the lone character class
- * `[a-z]`, is read back as that list (`a-z`) rather than as the glob that was
- * written. A list holding anything else, such as `[12]` or `[!!binary YQ==]`,
- * is not a list of patterns: Trae's importer hands it to YAML and the import
- * fails, while Cursor's (`keepsNonStringListAsText`) reads it as the raw glob
- * text, so it round-trips and is not warned about. The value stays unquoted
- * all the same, since neither tool is known to match a quoted glob. Named
- * after the output file and deduplicated per message, so each affected rule
- * gets one line. Returns whether the value was warned about.
- */
-export function warnOnGlobsReadAsYamlList({
-  toolName,
-  globs,
-  filePath,
-  keepsNonStringListAsText = false,
-}: {
-  toolName: string;
-  globs: string;
-  filePath: string;
-  keepsNonStringListAsText?: boolean;
-}): boolean {
-  const items = parseSingleLineFlowListValue(globs);
-  if (items === undefined) {
-    return false;
-  }
-  if (!items.every(isFlowListItem)) {
-    if (keepsNonStringListAsText) {
-      return false;
-    }
-    warnGlobsFailImport({
-      toolName,
-      globs,
-      filePath,
-      reason: "a YAML list with items that are not patterns",
-    });
-    return true;
-  }
-  warnOnceWithFallback(
-    undefined,
-    `The globs value ${quoteGlobsForLog(globs)} in ${quoteForLog(displayPath({ filePath }))} is written unquoted for ${toolName}, but import reads it back as a YAML list, so a character class such as "[a-z]" comes back as "a-z". Check the imported patterns before regenerating this rule.`,
-  );
-  return true;
-}
 
 export type CursorRuleParams = {
   frontmatter: CursorRuleFrontmatter;
@@ -317,9 +216,11 @@ export class CursorRule extends ToolRule {
     filePath: string;
   }): void {
     if (globs === undefined) return;
+    const foldedGlobs = foldCursorGlobs(globs.join(","));
+    warnOnGlobsReadAsNull({ toolName: "Cursor", globs: foldedGlobs, filePath });
     warnOnGlobsReadAsYamlList({
       toolName: "Cursor",
-      globs: foldCursorGlobs(globs.join(",")),
+      globs: foldedGlobs,
       filePath,
       keepsNonStringListAsText: true,
     });

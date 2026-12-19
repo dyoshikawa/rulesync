@@ -488,24 +488,23 @@ function createSourceRedactor(source: string): (text: string) => string {
  * character of any of them is left: replacing one secret after another would
  * leave the part of a secret that lies outside another one replaced before it
  * (`***-TOKEN` for `abcdefghSECRET` and `SECRET-TOKEN` in `abcdefghSECRET-TOKEN`).
+ *
+ * Each secret's occurrences are merged into runs as they are found, so the
+ * work stays proportional to the text and the secrets even when a periodic
+ * secret occurs at every index of a long text (`aaaa...`): what is kept per
+ * secret is at most one run per gap between its occurrences, never one entry
+ * per occurrence.
  */
 function maskSecrets(params: { text: string; secrets: string[] }): string {
   const { text, secrets } = params;
-  // The end of the longest occurrence that starts at each index.
-  const ends = new Map<number, number>();
-  for (const secret of secrets) {
-    for (const at of findOccurrences({ text, secret })) {
-      ends.set(at, Math.max(ends.get(at) ?? 0, at + secret.length));
-    }
-  }
-  if (ends.size === 0) {
+  const runs = secrets.flatMap((secret) => findOccurrenceRuns({ text, secret }));
+  if (runs.length === 0) {
     return text;
   }
   let result = "";
   // The end of the union being masked, -1 before the first one.
   let maskedEnd = -1;
-  for (const start of [...ends.keys()].toSorted((a, b) => a - b)) {
-    const end = ends.get(start) ?? start;
+  for (const { start, end } of runs.toSorted((a, b) => a.start - b.start)) {
     if (start > maskedEnd) {
       // Apart from the previous union (one that touches it joins it).
       result += `${text.slice(Math.max(maskedEnd, 0), start)}***`;
@@ -518,15 +517,28 @@ function maskSecrets(params: { text: string; secrets: string[] }): string {
 }
 
 /**
- * Where `secret` (not empty) occurs in `text`, overlapping occurrences
- * included, in time proportional to the two lengths: `indexOf` skips to an
- * occurrence, and the Knuth-Morris-Pratt automaton follows the run of
- * occurrences that overlap it (a search from each next index would take
- * quadratic time on `aaaa…`).
+ * The stretches of `text` that occurrences of `secret` (not empty) cover, in
+ * order: occurrences that overlap or touch each other, overlapping ones
+ * included, form one run. Found in time proportional to the two lengths:
+ * `indexOf` skips to an occurrence, and the Knuth-Morris-Pratt automaton
+ * follows the run of occurrences that overlap it (a search from each next
+ * index would take quadratic time on `aaaa...`).
  */
-function findOccurrences(params: { text: string; secret: string }): number[] {
+export function findOccurrenceRuns(params: {
+  text: string;
+  secret: string;
+}): { start: number; end: number }[] {
   const { text, secret } = params;
-  const starts: number[] = [];
+  const runs: { start: number; end: number }[] = [];
+  const addOccurrence = (start: number): void => {
+    const end = start + secret.length;
+    const last = runs.at(-1);
+    if (last !== undefined && start <= last.end) {
+      last.end = end;
+    } else {
+      runs.push({ start, end });
+    }
+  };
   let failure: number[] | undefined;
   let next = text.indexOf(secret);
   while (next !== -1) {
@@ -541,7 +553,7 @@ function findOccurrences(params: { text: string; secret: string }): number[] {
         matched++;
       }
       if (matched === secret.length) {
-        starts.push(index + 1 - matched);
+        addOccurrence(index + 1 - matched);
         matched = failure[matched - 1] ?? 0;
       } else if (matched === 0) {
         // No occurrence starts before `index + 1`.
@@ -550,7 +562,7 @@ function findOccurrences(params: { text: string; secret: string }): number[] {
     }
     next = index + 1 < text.length ? text.indexOf(secret, index + 1) : -1;
   }
-  return starts;
+  return runs;
 }
 
 /**
