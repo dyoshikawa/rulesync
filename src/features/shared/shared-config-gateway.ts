@@ -1506,6 +1506,19 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       },
     },
   },
+  // Warp Factories settings (`factory/factory.yaml`, schema v1alpha1): the
+  // team's factory definition root. rulesync owns only the `mcpServers` map
+  // (the writer carries Warp-managed `warpId` entries over itself); every other
+  // key (`schemaVersion`, `name`, `repositories`, `workerDefaults`, ...) is the
+  // team's, and an unparseable root is refused rather than replaced.
+  // https://docs.warp.dev/factories/factory-as-code/
+  "factory/factory.yaml": {
+    format: "yaml",
+    invalidRootPolicy: "error",
+    features: {
+      mcp: { kind: "replace-owned-keys", ownedKeys: ["mcpServers"] },
+    },
+  },
   // fx hooks: the project file (`.fx/hooks.json`) and the user file
   // (`~/.fx/hooks.json`) share one layout. The user file may also hold
   // per-workspace hooks (`workspaces`) and the `claude_settings` switch, so

@@ -78,6 +78,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Devin plugin              | devin-plugin       |  ✅   |        |  ✅ 🔧   |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
 | Warp                      | warp               | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  |       |     🌏      |        |           |
 | Warp Agent CLI            | warpcli            |       |        |    🌏    |        |          |           |        |       |     🌏      |        |           |
+| Warp Factories            | warpfactory        |       |        |    ✅    |        |          |    ✅     |   ✅   |       |             |        |           |
 | Xum                       | xum                | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  |       |             |        |           |
 | Replit                    | replit             |  ✅   |        |          |        |          |           | ✅ 🌏  |       |             |        |           |
 | Pi Coding Agent           | pi                 | ✅ 🌏 |        |  ✅ 🌏   |   🌏   |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
@@ -245,6 +246,19 @@ global MCP servers (`~/.openhands/mcp.json`). OpenHands reads the root rule from
 `agentsskills` targets alongside it for those; the `openhands` target does not
 write them again. See [File Formats](./file-formats.md) for the rule, subagent,
 hook and MCP details.
+
+## Warp Factories (`warpfactory`)
+
+The `warpfactory` target writes a [Warp Factories](https://docs.warp.dev/factories/factory-as-code/)
+definition (schema `v1alpha1`) into the factory root `factory/`: subagents as
+workers (`factory/workers/<name>/worker.md`), skills as factory-wide skills
+(`factory/skills/<name>/SKILL.md`), and MCP servers into the `mcpServers` map of
+an existing `factory/factory.yaml`. It is separate from the `warp` target, which
+covers the Warp terminal agent. A factory is a team resource read from the
+committed repository, so the target is project-only, its outputs are not
+gitignored, and `--delete` does not sweep `factory/workers/` or
+`factory/skills/`. It is excluded from `--targets "*"`: name it explicitly. See
+[File Formats](./file-formats.md) for the worker, skill and MCP details.
 
 ## Deprecation notes
 
