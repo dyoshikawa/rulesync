@@ -6,6 +6,7 @@ import {
   CANONICAL_TO_GROKBUILD_EVENT_NAMES,
   GROKBUILD_HOOK_EVENTS,
   GROKBUILD_TO_CANONICAL_EVENT_NAMES,
+  type HookType,
 } from "../../types/hooks.js";
 import type { Logger } from "../../utils/logger.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -45,6 +46,35 @@ import {
  */
 const GROKBUILD_NO_MATCHER_EVENTS: ReadonlySet<string> = new Set(["stop", "beforeSubmitPrompt"]);
 
+/**
+ * Canonical events Grok Build runs a `prompt` handler on. Grok Build 2.0.25's
+ * hooks guide: "A prompt hook runs on `PreToolUse`, `PostToolUse`,
+ * `PostToolUseFailure`, `UserPromptSubmit`, `Stop`, and `SubagentStop`; on any
+ * other event it is a load error."
+ */
+const GROKBUILD_PROMPT_HOOK_EVENTS: ReadonlySet<string> = new Set([
+  "preToolUse",
+  "postToolUse",
+  "postToolUseFailure",
+  "beforeSubmitPrompt",
+  "stop",
+  "subagentStop",
+]);
+
+/**
+ * Every other Grok event runs only `command` and `http` handlers, so a prompt
+ * hook authored there is skipped on generate with a warning.
+ */
+const GROKBUILD_EVENT_HOOK_TYPES: Readonly<Partial<Record<string, ReadonlySet<HookType>>>> =
+  Object.fromEntries(
+    GROKBUILD_HOOK_EVENTS.filter((event) => !GROKBUILD_PROMPT_HOOK_EVENTS.has(event)).map(
+      (event) => [event, new Set<HookType>(["command", "http"])],
+    ),
+  );
+
+/** Grok Build 2.0.25 caps a prompt hook's `prompt` at 16 KiB. */
+const GROKBUILD_MAX_PROMPT_BYTES = 16 * 1024;
+
 export const GROKBUILD_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedEvents: GROKBUILD_HOOK_EVENTS,
   canonicalToToolEventNames: CANONICAL_TO_GROKBUILD_EVENT_NAMES,
@@ -52,13 +82,17 @@ export const GROKBUILD_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   // Grok documents plain shell commands with no project-directory variable, so
   // commands are emitted verbatim.
   projectDirVar: "",
-  // Grok natively supports `command` and `http` hook types (not `prompt`).
-  // Grok's `HookHandlerType` is `command | http` (an http handler POSTs to
-  // `url`), and the shared converter round-trips both — Claude Code has
-  // declared `http` here for a while. Declaring exactly these two keeps the
-  // other canonical types from leaking through as entries Grok cannot read.
+  // Grok runs `command` (a script), `http` (POSTs the event to `url`) and,
+  // since Grok Build 2.0.25, `prompt` handlers (asks a model whether a
+  // condition holds). Declaring exactly these three keeps the other canonical
+  // types from leaking through as entries Grok cannot read. A prompt hook is a
+  // load error on events outside GROKBUILD_PROMPT_HOOK_EVENTS, so
+  // `eventHookTypes` narrows those events to the other two.
   // https://docs.x.ai/build/features/hooks
-  supportedHookTypes: new Set(["command", "http"]),
+  supportedHookTypes: new Set(["command", "http", "prompt"]),
+  eventHookTypes: GROKBUILD_EVENT_HOOK_TYPES,
+  // A prompt handler's optional `model` picks the model slug that answers it.
+  emitsPromptModel: true,
   // `env` supplies extra environment variables for the hook process. Upstream
   // it is `HookConfig.env: HashMap<String, String>` ("Extra env vars, merged
   // into HookSpec::extra_env") in `crates/codegen/xai-grok-hooks/src/config.rs`,
@@ -98,11 +132,57 @@ export const GROKBUILD_CONVERTER_CONFIG: ToolHooksConverterConfig = {
 };
 
 /**
+ * Check the prompt handlers about to be written, in place: drop an empty
+ * `model` (Grok reports a load error for it, while an absent one lets the
+ * session's model answer), warn about a `prompt` over Grok's 16 KiB cap, and
+ * warn once that prompt hooks need Grok Build 2.0.25 or later (older versions
+ * report each one as a hook load error and still run the other hooks).
+ */
+function checkPromptHandlers({
+  grokHooks,
+  logger,
+}: {
+  grokHooks: Record<string, unknown[]>;
+  logger?: Logger;
+}): void {
+  const promptEvents: string[] = [];
+  for (const [eventName, groups] of Object.entries(grokHooks)) {
+    for (const group of groups) {
+      if (!isRecord(group) || !Array.isArray(group.hooks)) continue;
+      for (const handler of group.hooks) {
+        if (!isRecord(handler) || handler.type !== "prompt") continue;
+        if (!promptEvents.includes(eventName)) promptEvents.push(eventName);
+        if (handler.model === "") {
+          delete handler.model;
+          logger?.warn(
+            `Dropping the empty "model" of a Grok Build "${eventName}" prompt hook: Grok reports an empty model as a hook load error, and without it the session's model answers.`,
+          );
+        }
+        if (
+          typeof handler.prompt === "string" &&
+          Buffer.byteLength(handler.prompt, "utf8") > GROKBUILD_MAX_PROMPT_BYTES
+        ) {
+          logger?.warn(
+            `A Grok Build "${eventName}" prompt hook's prompt is longer than Grok's 16 KiB limit, so Grok will not load it. Shorten the prompt.`,
+          );
+        }
+      }
+    }
+  }
+  if (promptEvents.length > 0) {
+    logger?.warn(
+      `Grok Build prompt hooks (${promptEvents.join(", ")}) need Grok Build 2.0.25 or later and a session whose client answers them: elsewhere Grok reports each one as a hook load error and runs the other hooks.`,
+    );
+  }
+}
+
+/**
  * Hooks generator for Grok Build (xAI).
  *
  * Grok Build adopts a Claude-Code-compatible lifecycle hooks model: each event
  * maps to an array of `{ matcher?, hooks: [{ type, command, timeout? }] }`
- * matcher groups under a top-level `hooks` key. rulesync writes all its hooks
+ * matcher groups (a `prompt` handler carries `prompt` and an optional `model`
+ * instead of `command`) under a top-level `hooks` key. rulesync writes all its hooks
  * into a single standalone `rulesync.json` file discovered from
  * `.grok/hooks/*.json` (project) and `~/.grok/hooks/*.json` (global). The file
  * is dedicated to hooks and owned wholesale by rulesync, so it may be deleted
@@ -138,6 +218,7 @@ export class GrokbuildHooks extends ToolHooks {
       converterConfig: GROKBUILD_CONVERTER_CONFIG,
       logger,
     });
+    checkPromptHandlers({ grokHooks, logger });
     // The standalone rulesync.json is dedicated to hooks, so any existing
     // content is fully replaced; the write happens later in `writeAiFiles`.
     const fileContent = JSON.stringify({ hooks: grokHooks }, null, 2);

@@ -358,9 +358,10 @@ describe("GrokbuildHooks handler types", () => {
     vi.restoreAllMocks();
   });
 
-  it("writes an http hook alongside a command one, and drops a type Grok has no handler for", async () => {
-    // Grok's HookHandlerType is `command | http`; the adapter used to declare
-    // only `command` on the stale premise that the converter could not do more.
+  it("writes http and prompt hooks alongside a command one, and drops a type Grok has no handler for", async () => {
+    // Grok runs `command`, `http` and (2.0.25+) `prompt` handlers; the adapter
+    // used to declare only `command` on the stale premise that the converter
+    // could not do more.
     const hooks = await GrokbuildHooks.fromRulesyncHooks({
       outputRoot: testDir,
       rulesyncHooks: new RulesyncHooks({
@@ -373,6 +374,7 @@ describe("GrokbuildHooks handler types", () => {
               { type: "command", command: "./notify.sh" },
               { type: "http", url: "https://example.com/hook", timeout: 5 },
               { type: "prompt", prompt: "Summarize" },
+              { type: "agent", prompt: "Review the diff" },
             ],
           },
         }),
@@ -383,6 +385,7 @@ describe("GrokbuildHooks handler types", () => {
     expect(written).toEqual([
       { type: "command", command: "./notify.sh" },
       { type: "http", url: "https://example.com/hook", timeout: 5 },
+      { type: "prompt", prompt: "Summarize" },
     ]);
   });
 });
@@ -819,5 +822,253 @@ describe("GrokbuildHooks failClosed (issue #2498)", () => {
         'Dropping "failClosed" from an imported "command" hook on "postToolUse"',
       ),
     );
+  });
+});
+
+describe("GrokbuildHooks prompt hooks", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const fromCanonical = (config: unknown, logger = createMockLogger()) =>
+    GrokbuildHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks: new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      }),
+      logger,
+    });
+
+  const fromToolFile = (config: unknown) =>
+    new GrokbuildHooks({
+      outputRoot: testDir,
+      relativeDirPath: join(".grok", "hooks"),
+      relativeFilePath: "rulesync.json",
+      fileContent: JSON.stringify(config),
+    });
+
+  it("emits prompt, model, timeout and failClosed on a prompt handler", async () => {
+    const logger = createMockLogger();
+    const hooks = await fromCanonical(
+      {
+        version: 1,
+        hooks: {
+          preToolUse: [
+            {
+              type: "prompt",
+              matcher: "Bash",
+              prompt: "Block any command that deletes files: $ARGUMENTS",
+              model: "grok-code-fast-1",
+              timeout: 30,
+              failClosed: true,
+            },
+          ],
+        },
+      },
+      logger,
+    );
+
+    const written = JSON.parse(hooks.getFileContent()).hooks;
+    expect(written.PreToolUse).toEqual([
+      {
+        matcher: "Bash",
+        hooks: [
+          {
+            type: "prompt",
+            prompt: "Block any command that deletes files: $ARGUMENTS",
+            model: "grok-code-fast-1",
+            timeout: 30,
+            failClosed: true,
+          },
+        ],
+      },
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("need Grok Build 2.0.25 or later"),
+    );
+  });
+
+  it("writes prompt hooks on all six events Grok runs them on", async () => {
+    const prompt = { type: "prompt", prompt: "Is this fine? $ARGUMENTS" };
+    const hooks = await fromCanonical({
+      version: 1,
+      hooks: {
+        preToolUse: [prompt],
+        postToolUse: [prompt],
+        postToolUseFailure: [prompt],
+        beforeSubmitPrompt: [prompt],
+        stop: [prompt],
+        subagentStop: [prompt],
+      },
+    });
+
+    const written = JSON.parse(hooks.getFileContent()).hooks;
+    expect(Object.keys(written).toSorted()).toEqual([
+      "PostToolUse",
+      "PostToolUseFailure",
+      "PreToolUse",
+      "Stop",
+      "SubagentStop",
+      "UserPromptSubmit",
+    ]);
+    for (const groups of Object.values(written)) {
+      expect(groups).toEqual([{ hooks: [{ type: "prompt", prompt: "Is this fine? $ARGUMENTS" }] }]);
+    }
+  });
+
+  it("skips a prompt hook with a warning on events where Grok reports it as a load error", async () => {
+    const logger = createMockLogger();
+    const hooks = await fromCanonical(
+      {
+        version: 1,
+        hooks: {
+          sessionStart: [
+            { type: "prompt", prompt: "Greet the user" },
+            { type: "command", command: "./start.sh" },
+          ],
+          notification: [{ type: "prompt", prompt: "Summarize" }],
+        },
+        grokbuild: {
+          hooks: {
+            PreCompact: [{ type: "prompt", prompt: "Keep the plan" }],
+          },
+        },
+      },
+      logger,
+    );
+
+    const written = JSON.parse(hooks.getFileContent()).hooks;
+    expect(written.SessionStart).toEqual([{ hooks: [{ type: "command", command: "./start.sh" }] }]);
+    expect(written.Notification).toBeUndefined();
+    expect(written.PreCompact).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Skipping a "sessionStart" prompt hook'),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Skipping a "notification" prompt hook'),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Skipping a "PreCompact" prompt hook'),
+    );
+    // Nothing prompt-typed was written, so there is no version warning.
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("2.0.25"));
+  });
+
+  it("drops an empty model with a warning, since Grok refuses to load it", async () => {
+    const logger = createMockLogger();
+    const hooks = await fromCanonical(
+      {
+        version: 1,
+        hooks: { stop: [{ type: "prompt", prompt: "Done?", model: "" }] },
+      },
+      logger,
+    );
+
+    const written = JSON.parse(hooks.getFileContent()).hooks;
+    expect(written.Stop).toEqual([{ hooks: [{ type: "prompt", prompt: "Done?" }] }]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Dropping the empty "model" of a Grok Build "Stop" prompt hook'),
+    );
+  });
+
+  it("warns about a prompt over Grok's 16 KiB limit but still writes it", async () => {
+    const logger = createMockLogger();
+    const prompt = "x".repeat(16 * 1024 + 1);
+    const hooks = await fromCanonical(
+      { version: 1, hooks: { stop: [{ type: "prompt", prompt }] } },
+      logger,
+    );
+
+    const written = JSON.parse(hooks.getFileContent()).hooks;
+    expect(written.Stop[0].hooks[0].prompt).toBe(prompt);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("16 KiB limit"));
+  });
+
+  it("does not warn about prompts at the 16 KiB limit", async () => {
+    const logger = createMockLogger();
+    await fromCanonical(
+      { version: 1, hooks: { stop: [{ type: "prompt", prompt: "x".repeat(16 * 1024) }] } },
+      logger,
+    );
+
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("16 KiB limit"));
+  });
+
+  it("does not warn about Grok versions when no prompt hook is written", async () => {
+    const logger = createMockLogger();
+    await fromCanonical(
+      { version: 1, hooks: { stop: [{ type: "command", command: "./stop.sh" }] } },
+      logger,
+    );
+
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("imports a prompt handler back with its model, timeout and failClosed", () => {
+    const logger = createMockLogger();
+    const imported = fromToolFile({
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "prompt",
+                prompt: "Block deletes: $ARGUMENTS",
+                model: "grok-code-fast-1",
+                timeout: 20,
+                failClosed: true,
+              },
+            ],
+          },
+        ],
+        Stop: [{ hooks: [{ type: "prompt", prompt: "Is the task done? $ARGUMENTS" }] }],
+      },
+    })
+      .toRulesyncHooks({ logger })
+      .getJson().hooks;
+
+    expect(imported.preToolUse).toEqual([
+      {
+        type: "prompt",
+        matcher: "Bash",
+        prompt: "Block deletes: $ARGUMENTS",
+        model: "grok-code-fast-1",
+        timeout: 20,
+        failClosed: true,
+      },
+    ]);
+    expect(imported.stop).toEqual([{ type: "prompt", prompt: "Is the task done? $ARGUMENTS" }]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("round-trips a prompt hook through generate and import", async () => {
+    const canonical = {
+      type: "prompt",
+      matcher: "Write|Edit",
+      prompt: "Did the edit keep the tests passing? $ARGUMENTS",
+      model: "grok-4",
+      timeout: 45,
+    };
+    const hooks = await fromCanonical({ version: 1, hooks: { postToolUse: [canonical] } });
+
+    const imported = fromToolFile(JSON.parse(hooks.getFileContent()))
+      .toRulesyncHooks()
+      .getJson().hooks;
+    expect(imported.postToolUse).toEqual([canonical]);
   });
 });
