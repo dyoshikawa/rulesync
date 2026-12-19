@@ -270,9 +270,7 @@ export class VibePermissions extends ToolPermissions {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? smolToml.stringify({});
-    if (global) {
-      await warnOnVibePermissionFragments({ outputRoot, direction: "import", logger });
-    }
+    await warnOnVibePermissionFragments({ outputRoot, global, direction: "import", logger });
 
     return new VibePermissions({
       outputRoot,
@@ -295,9 +293,7 @@ export class VibePermissions extends ToolPermissions {
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? "";
     const config = parseExistingVibeConfig({ fileContent: existingContent, filePath });
-    if (global) {
-      await warnOnVibePermissionFragments({ outputRoot, direction: "generate", logger });
-    }
+    await warnOnVibePermissionFragments({ outputRoot, global, direction: "generate", logger });
 
     // Vibe has no all-tools table: `*` restrictions reach `bash` and withhold
     // the allows they cover in the other categories. Vibe has no pattern-level
@@ -690,13 +686,19 @@ const VIBE_PERMISSION_CONFIG_KEYS = [
  */
 async function warnOnVibePermissionFragments({
   outputRoot,
+  global,
   direction,
   logger,
 }: {
   outputRoot: string;
+  /** Vibe reads fragments only beside the user config. */
+  global: boolean;
   direction: "import" | "generate";
   logger?: Logger;
 }): Promise<void> {
+  if (!global) {
+    return;
+  }
   const fragments = await readVibeConfigFragmentsForWarning({ outputRoot, logger });
   const described = describeVibeConfigFragmentsSettingKeys({
     fragments,
