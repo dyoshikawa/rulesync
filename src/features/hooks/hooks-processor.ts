@@ -1599,6 +1599,9 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // command, http and prompt hooks; the adapter skips a `function` hook
       // carrying one.
       supportsPerHookIf: true,
+      // Qwen Code v0.30.0+ keeps a hook with `"enabled": false` configured
+      // but does not run it.
+      supportsPerHookEnabled: true,
     },
   ],
   [
@@ -1634,6 +1637,8 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // `~/.grok/hooks/rulesync.json` (global). All 14 documented events map 1:1
       // onto existing canonical arms; a `matcher` is honored on the tool-name
       // events (PreToolUse/PostToolUse/PostToolUseFailure/PermissionDenied).
+      // Handlers are `command`, `http` and (Grok Build 2.0.25+) `prompt`, the
+      // last on six events only.
       // Reference: https://docs.x.ai/build/features/hooks
       class: GrokbuildHooks,
       meta: {

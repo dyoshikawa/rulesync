@@ -10,6 +10,12 @@ export const JUNIE_AGENTS_DIR_PATH = join(JUNIE_DIR, "agents");
 // `.junie/agents/`.
 // @see https://junie.jetbrains.com/docs/junie-cli-subagents.html
 export const JUNIE_ALT_AGENTS_DIR_PATH = ".agents";
+// Junie's fallback when a command's or subagent's frontmatter has no
+// `description`: the first non-heading paragraph of the body, truncated to
+// this many characters.
+// @see https://junie.jetbrains.com/docs/custom-slash-commands.html
+// @see https://junie.jetbrains.com/docs/junie-cli-subagents.html
+export const JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH = 1024;
 export const JUNIE_MCP_DIR_PATH = join(JUNIE_DIR, "mcp");
 export const JUNIE_MCP_FILE_NAME = "mcp.json";
 // Junie CLI's `config.json` (project `.junie/config.json`, user

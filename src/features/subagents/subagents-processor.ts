@@ -107,6 +107,7 @@ import {
 import { TraeSubagent } from "./trae-subagent.js";
 import { VibePluginSubagent } from "./vibe-plugin-subagent.js";
 import { VibeSubagent } from "./vibe-subagent.js";
+import { WarpfactorySubagent } from "./warpfactory-subagent.js";
 import { XumSubagent } from "./xum-subagent.js";
 import { ZcodePluginSubagent } from "./zcode-plugin-subagent.js";
 import { ZcodeSubagent } from "./zcode-subagent.js";
@@ -253,6 +254,17 @@ type ToolSubagentFactory = {
      * imported flat: only `.junie/agents/` is read one level deep.
      */
     importOnlyRootFilePattern?: string;
+    /**
+     * The tool reads its subagents from the committed repository (Warp
+     * Factories' `factory/workers/`), so the project directory is a committed
+     * output: the gitignore derivation skips it, and the `--delete` orphan
+     * sweep leaves it alone at project scope, because it routinely holds
+     * hand-written subagents that no `.rulesync/subagents/` source accounts
+     * for, and nothing on disk tells them apart from one rulesync generated
+     * earlier. Generation still overwrites the files it emits; a stale
+     * generated one has to be removed by hand.
+     */
+    committedOutput?: boolean;
     /**
      * The most subagents the tool loads before it refuses to start. When a run
      * targets more than this, the processor warns; every file is still written.
@@ -1205,6 +1217,30 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
     },
   ],
   [
+    "warpfactory",
+    {
+      // Warp Factories workers: `factory/workers/<name>/worker.md`, YAML
+      // frontmatter plus the worker's prompt. A factory definition is a team
+      // resource read from the committed repository, so there is no global
+      // scope, and the tree is a committed output: not gitignored, and not
+      // swept by `--delete`, since it routinely holds hand-written workers
+      // (the factory's one foreman among them).
+      // https://docs.warp.dev/factories/factory-as-code/
+      class: WarpfactorySubagent,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: false,
+        filePattern: "*/worker.md",
+        // The v1alpha1 schema also accepts `workers/<name>/agent.md`, so
+        // import reads both (`worker.md` wins in a directory holding both);
+        // generation always writes `worker.md`.
+        importFilePatterns: ["*/worker.md", "*/agent.md"],
+        committedOutput: true,
+      },
+    },
+  ],
+  [
     "openbitfun",
     {
       // OpenBitFun custom agents are Markdown + YAML frontmatter under
@@ -1790,6 +1826,22 @@ export class SubagentsProcessor extends FeatureProcessor {
   }
 
   /**
+   * Whether the `--delete` orphan sweep must leave the tool's directory alone:
+   * a `committedOutput` target is not swept at project scope, because nothing
+   * on disk tells a hand-written subagent there apart from one rulesync
+   * generated.
+   */
+  private skipsOrphanSweep({
+    factory,
+    forDeletion,
+  }: {
+    factory: ToolSubagentFactory;
+    forDeletion: boolean;
+  }): boolean {
+    return forDeletion && factory.meta.committedOutput === true && !this.global;
+  }
+
+  /**
    * Implementation of abstract method from Processor
    * Load tool-specific subagent configurations and parse them into ToolSubagent instances
    */
@@ -1799,6 +1851,9 @@ export class SubagentsProcessor extends FeatureProcessor {
     forDeletion?: boolean;
   } = {}): Promise<ToolFile[]> {
     const factory = this.getFactory(this.toolTarget);
+    if (this.skipsOrphanSweep({ factory, forDeletion })) {
+      return [];
+    }
     const paths = factory.class.getSettablePaths({ global: this.global });
 
     // Orphan deletion must only ever target the canonical generation directory,

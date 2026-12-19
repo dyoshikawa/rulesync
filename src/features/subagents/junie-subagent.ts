@@ -2,7 +2,11 @@ import { basename, join } from "node:path";
 
 import { z } from "zod/mini";
 
-import { JUNIE_AGENTS_DIR_PATH, JUNIE_ALT_AGENTS_DIR_PATH } from "../../constants/junie-paths.js";
+import {
+  JUNIE_AGENTS_DIR_PATH,
+  JUNIE_ALT_AGENTS_DIR_PATH,
+  JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
+} from "../../constants/junie-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
@@ -62,14 +66,6 @@ export const JunieSubagentFrontmatterSchema = z.looseObject({
 });
 
 export type JunieSubagentFrontmatter = z.infer<typeof JunieSubagentFrontmatterSchema>;
-
-/**
- * Junie's fallback when a subagent's frontmatter has no `description` is the
- * first non-heading paragraph of the body, truncated to this many characters.
- *
- * @see https://junie.jetbrains.com/docs/junie-cli-subagents.html
- */
-const JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH = 1024;
 
 /**
  * Junie's fallback subagent name: the file name without its `.agent.md` or

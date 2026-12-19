@@ -32,6 +32,9 @@ const TARGETS_WITHOUT_GITIGNORE_ENTRIES = new Set([
   "augmentcode-legacy",
   "claudecode-legacy",
   "warpcli",
+  // Warp reads the factory definition from the committed repository, so
+  // every warpfactory output is a committed output.
+  "warpfactory",
 ]);
 
 describe("GITIGNORE_ENTRY_REGISTRY", () => {
