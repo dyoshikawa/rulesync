@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { inspect } from "node:util";
 
 import { load as loadYaml } from "js-yaml";
@@ -5,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { ConfigResolver } from "./config/config-resolver.js";
 import type { Config } from "./config/config.js";
-import { convertFromTool, generate, importFromTool, watch } from "./index.js";
+import { convertFromTool, generate, importFromTool, watch, type WatchHandle } from "./index.js";
 import type { ConvertResult } from "./lib/convert.js";
 import { convertFromTool as coreConvertFromTool } from "./lib/convert.js";
 import type { GenerateResult } from "./lib/generate.js";
@@ -229,21 +230,36 @@ describe("watch", () => {
     vi.useRealTimers();
   });
 
+  /** Makes the next `watchTargets` call return a watcher closed by `close`. */
+  function mockWatcher(close: () => Promise<void> = vi.fn(async () => {})) {
+    vi.mocked(watchTargets).mockReturnValueOnce({ close, ready: Promise.resolve() });
+    return close;
+  }
+
+  /** The parameters `watch` passed to the latest `watchTargets` call. */
+  function lastWatcherParams() {
+    const params = vi.mocked(watchTargets).mock.lastCall?.[0];
+    expect.assert(params);
+    return params;
+  }
+
   it("reports a failed run with its paths and redacts the parser input", async () => {
     vi.useFakeTimers();
-    const close = vi.fn();
-    vi.mocked(watchTargets).mockReturnValueOnce({ close, ready: Promise.resolve() });
+    const close = mockWatcher();
     const run = vi.fn(async () => loadYaml("description: private-marker\n  bad: [\n"));
     const onError = vi.fn();
     const handle = await watch({ run, onError });
 
     const path = mockConfig.getConfigFilePath();
-    const watcher = vi.mocked(watchTargets).mock.lastCall?.[0];
-    expect.assert(watcher);
+    const watcher = lastWatcherParams();
     watcher.onChange({ path });
     await vi.runAllTimersAsync();
-    expect(run).toHaveBeenCalledWith({ triggers: [path] });
-    expect(onError).toHaveBeenCalledWith({ error: expect.any(Error), triggers: [path] });
+    expect(run).toHaveBeenCalledWith({ triggers: [path], signal: expect.any(AbortSignal) });
+    expect(onError).toHaveBeenCalledWith({
+      kind: "run",
+      error: expect.any(Error),
+      triggers: [path],
+    });
     expect(inspect(onError.mock.calls, { depth: 10 })).not.toContain("private-marker");
 
     watcher.onChange({ path });
@@ -251,6 +267,151 @@ describe("watch", () => {
     await vi.runAllTimersAsync();
     expect(close).toHaveBeenCalledOnce();
     expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("passes configPath, inputRoots and debounceMs through", async () => {
+    vi.useFakeTimers();
+    mockWatcher();
+    const run = vi.fn(async () => {});
+    const handle = await watch({
+      configPath: "/project/custom.jsonc",
+      inputRoots: ["/project/rules-source"],
+      debounceMs: 50,
+      run,
+      onError: vi.fn(),
+    });
+
+    expect(ConfigResolver.resolve).toHaveBeenCalledWith({
+      configPath: "/project/custom.jsonc",
+      inputRoots: ["/project/rules-source"],
+      silent: true,
+    });
+    expect(inspectInputRoots).toHaveBeenCalledWith([process.cwd()]);
+    const watcher = lastWatcherParams();
+    expect(watcher.targets.map((target) => target.directory)).toEqual([
+      process.cwd(),
+      dirname(mockConfig.getConfigFilePath()),
+    ]);
+
+    watcher.onChange({ path: "/project/a.md" });
+    await vi.advanceTimersByTimeAsync(49);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledOnce();
+
+    await handle.close();
+  });
+
+  it("rejects before watching when the primary input root is missing", async () => {
+    vi.mocked(inspectInputRoots).mockResolvedValue({
+      existing: [],
+      missing: [process.cwd()],
+      message: "Input root not found",
+    });
+
+    await expect(watch({ run: vi.fn(), onError: vi.fn() })).rejects.toThrow("Input root not found");
+    expect(watchTargets).not.toHaveBeenCalled();
+  });
+
+  it("reports a filesystem error with its directory", async () => {
+    mockWatcher();
+    const onError = vi.fn();
+    const handle = await watch({ run: vi.fn(), onError });
+
+    const error = new Error("EACCES");
+    lastWatcherParams().onError({ error, directory: "/project/.rulesync" });
+    expect(onError).toHaveBeenCalledWith({
+      kind: "filesystem",
+      error,
+      directory: "/project/.rulesync",
+    });
+
+    await handle.close();
+  });
+
+  it("keeps watching when onError throws", async () => {
+    vi.useFakeTimers();
+    mockWatcher();
+    const run = vi.fn(async () => {
+      if (run.mock.calls.length === 1) {
+        throw new Error("run failed");
+      }
+    });
+    const onError = vi.fn(() => {
+      throw new Error("onError failed");
+    });
+    const handle = await watch({ run, onError });
+
+    const watcher = lastWatcherParams();
+    watcher.onChange({ path: "/project/a.md" });
+    await vi.runAllTimersAsync();
+    expect(() =>
+      watcher.onError({ error: new Error("EACCES"), directory: "/project" }),
+    ).not.toThrow();
+    expect(onError).toHaveBeenCalledTimes(2);
+    const logger = vi.mocked(ConsoleLogger).mock.results.at(-1)?.value as { error: unknown };
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining("onError failed"));
+
+    watcher.onChange({ path: "/project/b.md" });
+    await vi.runAllTimersAsync();
+    expect(run).toHaveBeenCalledTimes(2);
+    await expect(handle.close()).resolves.toBeUndefined();
+  });
+
+  it("closes after the active run and the file watchers finish", async () => {
+    vi.useFakeTimers();
+    const { promise: watcherClosed, resolve: finishWatcherClose } = Promise.withResolvers<void>();
+    mockWatcher(() => watcherClosed);
+    const { promise: runReleased, resolve: releaseRun } = Promise.withResolvers<void>();
+    let signal: AbortSignal | undefined;
+    const handle = await watch({
+      run: async (params) => {
+        signal = params.signal;
+        await runReleased;
+      },
+      onError: vi.fn(),
+    });
+
+    lastWatcherParams().onChange({ path: "/project/a.md" });
+    await vi.runAllTimersAsync();
+    expect(signal?.aborted).toBe(false);
+
+    let closed = false;
+    const closing = handle.close().then(() => {
+      closed = true;
+    });
+    expect(signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closed).toBe(false);
+
+    releaseRun();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closed).toBe(false);
+
+    finishWatcherClose();
+    await closing;
+    expect(closed).toBe(true);
+  });
+
+  it("does not wait for the active run when closed from inside it", async () => {
+    vi.useFakeTimers();
+    mockWatcher();
+    let handle: WatchHandle | undefined;
+    let closedInside = false;
+    handle = await watch({
+      run: async () => {
+        await Promise.resolve();
+        await handle?.close();
+        closedInside = true;
+      },
+      onError: vi.fn(),
+    });
+
+    lastWatcherParams().onChange({ path: "/project/a.md" });
+    await vi.runAllTimersAsync();
+
+    expect(closedInside).toBe(true);
+    await expect(handle.close()).resolves.toBeUndefined();
   });
 });
 

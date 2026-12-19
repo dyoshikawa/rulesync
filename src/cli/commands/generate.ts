@@ -483,9 +483,7 @@ async function generateWatchCommand(logger: Logger, options: GenerateOptions): P
     const shutdown = (): void => {
       process.off("SIGINT", shutdown);
       process.off("SIGTERM", shutdown);
-      handle.close();
-      void scheduler
-        .close()
+      void Promise.all([handle.close(), scheduler.close()])
         .catch((error: unknown) => {
           logger.error(`Failed to stop the watcher cleanly: ${formatError(error)}`);
         })

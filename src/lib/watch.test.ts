@@ -248,6 +248,77 @@ describe("WatchScheduler", () => {
     expect(finished).toBe(true);
   });
 
+  it("keeps running later changes when onError throws", async () => {
+    vi.useFakeTimers();
+    const runs: string[][] = [];
+    const scheduler = new WatchScheduler({
+      run: async ({ triggers }) => {
+        runs.push(triggers);
+        if (runs.length === 1) {
+          throw new Error("invalid frontmatter");
+        }
+      },
+      onError: () => {
+        throw new Error("onError failed");
+      },
+      debounceMs: 50,
+    });
+
+    scheduler.notify({ path: "/a.md" });
+    await vi.advanceTimersByTimeAsync(50);
+    scheduler.notify({ path: "/b.md" });
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(runs).toEqual([["/a.md"], ["/b.md"]]);
+    await expect(scheduler.close()).resolves.toBeUndefined();
+  });
+
+  it("aborts the in-flight run's signal on close", async () => {
+    let signal: AbortSignal | undefined;
+    let releaseRun: (() => void) | undefined;
+    const scheduler = new WatchScheduler({
+      run: async (params) => {
+        signal = params.signal;
+        await new Promise<void>((resolve) => {
+          releaseRun = resolve;
+        });
+      },
+      onError: () => {},
+      debounceMs: 1,
+    });
+
+    scheduler.notify({ path: "/a.md" });
+    await waitFor(() => releaseRun !== undefined);
+    expect(signal?.aborted).toBe(false);
+
+    const closed = scheduler.close();
+    expect(signal?.aborted).toBe(true);
+    releaseRun?.();
+    await closed;
+  });
+
+  it("does not wait for the in-flight run when closed from inside it", async () => {
+    vi.useFakeTimers();
+    let closedInside = false;
+    const scheduler: WatchScheduler = new WatchScheduler({
+      run: async () => {
+        // Close after the run has yielded once, so the scheduler has recorded
+        // it as in flight.
+        await Promise.resolve();
+        await scheduler.close();
+        closedInside = true;
+      },
+      onError: () => {},
+      debounceMs: 50,
+    });
+
+    scheduler.notify({ path: "/a.md" });
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(closedInside).toBe(true);
+    await expect(scheduler.close()).resolves.toBeUndefined();
+  });
+
   it("defaults to a 300ms debounce window", () => {
     expect(DEFAULT_WATCH_DEBOUNCE_MS).toBe(300);
   });
@@ -458,7 +529,7 @@ describe("watchTargets", () => {
             until: () => changed.some((path) => path.includes("local.md")),
           });
         } finally {
-          handle.close();
+          await handle.close();
         }
       } finally {
         await cleanup();
@@ -489,7 +560,7 @@ describe("watchTargets", () => {
           await writeFile(join(rulesDir, "watched.md"), "# watched\n", "utf8");
           await waitFor(() => changed.some((path) => path.includes("watched.md")));
         } finally {
-          handle.close();
+          await handle.close();
         }
       } finally {
         await cleanup();
@@ -523,7 +594,7 @@ describe("watchTargets", () => {
           await writeFile(join(sharedRules, "linked.md"), "# linked\n", "utf8");
           await waitFor(() => changed.some((path) => path.includes("linked.md")));
         } finally {
-          handle.close();
+          await handle.close();
         }
       } finally {
         await cleanup();
@@ -574,7 +645,7 @@ describe("watchTargets", () => {
             until: () => changed.some((path) => path.includes("after-rearm.md")),
           });
         } finally {
-          handle.close();
+          await handle.close();
         }
       } finally {
         await cleanup();
@@ -628,7 +699,7 @@ describe("watchTargets", () => {
             until: () => changed.some((path) => path.endsWith(RULESYNC_CONFIG_RELATIVE_FILE_PATH)),
           });
         } finally {
-          handle.close();
+          await handle.close();
         }
       } finally {
         await cleanup();
@@ -649,7 +720,7 @@ describe("watchTargets", () => {
       chokidarWatchMock.mockImplementation(
         () =>
           ({
-            close: () => {},
+            close: async () => {},
             on: () => {},
             once: () => {},
           }) as unknown as ReturnType<typeof actual.watch>,
@@ -672,7 +743,7 @@ describe("watchTargets", () => {
         await waitFor(() => changed.includes(watchedDir));
       } finally {
         chokidarWatchMock.mockImplementation(actual.watch);
-        handle.close();
+        await handle.close();
       }
     } finally {
       await cleanup();
@@ -692,7 +763,7 @@ describe("watchTargets", () => {
       chokidarWatchMock.mockImplementation(
         () =>
           ({
-            close: () => {},
+            close: async () => {},
             on: () => {},
             once: () => {},
           }) as unknown as ReturnType<typeof actual.watch>,
@@ -715,7 +786,7 @@ describe("watchTargets", () => {
         ).resolves.toBe("ready");
       } finally {
         chokidarWatchMock.mockImplementation(actual.watch);
-        handle.close();
+        await handle.close();
       }
     } finally {
       await cleanup();
@@ -732,7 +803,7 @@ describe("watchTargets", () => {
       chokidarWatchMock.mockImplementation(
         () =>
           ({
-            close: () => {},
+            close: async () => {},
             on: () => {},
             once: () => {},
           }) as unknown as ReturnType<typeof actual.watch>,
@@ -744,7 +815,7 @@ describe("watchTargets", () => {
           onChange: () => {},
           onError: () => {},
         });
-        handle.close();
+        await handle.close();
         await expect(
           Promise.race([
             handle.ready.then(() => "ready"),
@@ -791,7 +862,7 @@ describe("watchTargets", () => {
         await waitFor(() => changed.includes(configDir));
       } finally {
         statSyncMock.mockImplementation(actual.statSync);
-        handle.close();
+        await handle.close();
       }
     } finally {
       await cleanup();
@@ -835,7 +906,7 @@ describe("watchTargets", () => {
         await waitFor(() => changed.includes(configDir));
       } finally {
         statSyncMock.mockImplementation(actual.statSync);
-        handle.close();
+        await handle.close();
       }
     } finally {
       await cleanup();
@@ -852,7 +923,7 @@ describe("watchTargets", () => {
       await mkdir(watchedDir, { recursive: true });
       await mkdir(failingDir, { recursive: true });
 
-      const close = vi.fn();
+      const close = vi.fn(async () => {});
       chokidarWatchMock
         .mockImplementationOnce(
           () =>
@@ -878,6 +949,46 @@ describe("watchTargets", () => {
       ).toThrow();
 
       expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      chokidarWatchMock.mockImplementation(actual.watch);
+      await cleanup();
+    }
+  });
+
+  it("waits for the file watchers to shut down on close", async () => {
+    const actual = await vi.importActual<typeof import("chokidar")>("chokidar");
+    const { testDir, cleanup } = await setupTestDirectory();
+    try {
+      const watchedDir = join(testDir, RULESYNC_RELATIVE_DIR_PATH);
+      await mkdir(watchedDir, { recursive: true });
+
+      const { promise: watcherClosed, resolve: finishWatcherClose } = Promise.withResolvers<void>();
+      chokidarWatchMock.mockImplementationOnce(
+        () =>
+          ({
+            close: () => watcherClosed,
+            on: () => {},
+            once: (_event: string, listener: () => void) => listener(),
+          }) as unknown as ReturnType<typeof actual.watch>,
+      );
+
+      const handle = watchTargets({
+        targets: [{ directory: watchedDir, recursive: true }],
+        onChange: () => {},
+        onError: () => {},
+      });
+      await handle.ready;
+
+      let closed = false;
+      const closing = handle.close().then(() => {
+        closed = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(closed).toBe(false);
+
+      finishWatcherClose();
+      await closing;
+      expect(closed).toBe(true);
     } finally {
       chokidarWatchMock.mockImplementation(actual.watch);
       await cleanup();
@@ -911,7 +1022,7 @@ describe("watchTargets", () => {
         );
         expect(changed.some((path) => path.endsWith("AGENTS.md"))).toBe(false);
       } finally {
-        handle.close();
+        await handle.close();
       }
     } finally {
       await cleanup();

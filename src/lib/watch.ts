@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
@@ -20,15 +21,24 @@ export const DEFAULT_WATCH_DEBOUNCE_MS = 300;
 export type WatchSchedulerParams = {
   /**
    * Runs one regeneration for the paths that changed since the previous run.
+   * `signal` is aborted when the scheduler is closed, so a long run can stop
+   * early instead of holding `close()` up.
    */
-  run: (params: { triggers: string[] }) => Promise<void>;
+  run: (params: { triggers: string[]; signal: AbortSignal }) => Promise<void>;
   /**
    * Called when `run` rejects. Watching continues afterwards, so this must not
-   * rethrow.
+   * rethrow; an error it throws anyway is dropped.
    */
   onError: (params: { error: unknown; triggers: string[] }) => void;
   debounceMs?: number;
 };
+
+/**
+ * The batch whose `run` the current async context belongs to, so `close()`
+ * can tell a call made from inside that run (which must not wait for the run
+ * to settle, or it would wait on itself forever) from a call made elsewhere.
+ */
+const currentBatch = new AsyncLocalStorage<object>();
 
 /**
  * Coalesces file-system change notifications into debounced, non-overlapping
@@ -42,12 +52,14 @@ export type WatchSchedulerParams = {
  *   causes a run per event.
  */
 export class WatchScheduler {
-  private readonly run: (params: { triggers: string[] }) => Promise<void>;
+  private readonly run: (params: { triggers: string[]; signal: AbortSignal }) => Promise<void>;
   private readonly onError: (params: { error: unknown; triggers: string[] }) => void;
   private readonly debounceMs: number;
   private readonly pending = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | undefined;
+  private runningBatch: object | undefined;
+  private abortController: AbortController | undefined;
   private closed = false;
 
   constructor({ run, onError, debounceMs = DEFAULT_WATCH_DEBOUNCE_MS }: WatchSchedulerParams) {
@@ -65,13 +77,20 @@ export class WatchScheduler {
   }
 
   /**
-   * Stops accepting notifications and waits for an in-flight run to settle.
-   * Pending (not yet started) changes are dropped.
+   * Stops accepting notifications, aborts the in-flight run's signal and waits
+   * for that run to settle. Pending (not yet started) changes are dropped.
+   *
+   * Called from inside the in-flight run itself, it returns without waiting:
+   * the run would otherwise wait on its own completion forever.
    */
   public async close(): Promise<void> {
     this.closed = true;
     this.clearTimer();
     this.pending.clear();
+    this.abortController?.abort();
+    if (this.runningBatch !== undefined && currentBatch.getStore() === this.runningBatch) {
+      return;
+    }
     await this.running;
   }
 
@@ -100,19 +119,50 @@ export class WatchScheduler {
     const triggers = [...this.pending];
     this.pending.clear();
 
-    const running = (async () => {
-      try {
-        await this.run({ triggers });
-      } catch (error) {
-        this.onError({ error, triggers });
-      }
-    })();
+    const batch = {};
+    const abortController = new AbortController();
+    const running = currentBatch.run(batch, () =>
+      this.runBatch({ triggers, signal: abortController.signal }),
+    );
     this.running = running;
-    await running;
-    this.running = undefined;
+    this.runningBatch = batch;
+    this.abortController = abortController;
+    try {
+      await running;
+    } finally {
+      // Reset even if the batch rejected, or every later change would be
+      // ignored as if a run were still in flight.
+      this.running = undefined;
+      this.runningBatch = undefined;
+      this.abortController = undefined;
+    }
 
     if (!this.closed && this.pending.size > 0) {
       this.schedule();
+    }
+  }
+
+  /**
+   * Runs one batch and reports its failure. Never rejects: the batch is
+   * started from a timer, where a rejection would be unhandled.
+   */
+  private async runBatch({
+    triggers,
+    signal,
+  }: {
+    triggers: string[];
+    signal: AbortSignal;
+  }): Promise<void> {
+    try {
+      await this.run({ triggers, signal });
+    } catch (error) {
+      try {
+        this.onError({ error, triggers });
+      } catch {
+        // `onError` must not throw (see `WatchSchedulerParams`). Dropping the
+        // error keeps the watcher alive; callers that accept an arbitrary
+        // `onError` wrap it to report what it threw.
+      }
     }
   }
 }
@@ -130,8 +180,12 @@ export type WatchTarget = {
   include?: (relativePath: string) => boolean;
 };
 
-export type WatchHandle = {
-  close: () => void;
+export type WatchTargetsHandle = {
+  /**
+   * Stops every watcher. Resolves once the underlying file watchers have shut
+   * down, including any detached earlier for a re-attach.
+   */
+  close: () => Promise<void>;
   /**
    * Resolves once every target that exists is being watched. Changes made
    * before then may go unreported. Never left pending: a target that
@@ -194,7 +248,7 @@ function watchTargetWithRearm({
   onChange: (params: { path: string }) => void;
   onError: (params: { error: unknown; directory: string }) => void;
   rearmIntervalMs: number;
-}): WatchHandle {
+}): WatchTargetsHandle {
   let watcher: FSWatcher | undefined;
   let watchedIdentity: string | undefined;
   let rearmTimer: ReturnType<typeof setInterval> | undefined;
@@ -238,11 +292,16 @@ function watchTargetWithRearm({
   // one. Any watcher torn down before its initial scan completed would
   // otherwise leave `ready` hanging forever, so resolve it here: the target
   // being gone (or the handle closed) is as settled as the watch will get.
-  const detach = (): void => {
-    void watcher?.close();
+  // Returns the watcher's shutdown, which `close()` awaits.
+  const detach = (): Promise<void> => {
+    const closing = watcher?.close() ?? Promise.resolve();
     watcher = undefined;
     markReady();
+    return closing;
   };
+  // Watchers detached while the handle is still open (the directory was
+  // replaced) shut down in the background; `close()` waits for them too.
+  const backgroundClosing = new Set<Promise<void>>();
 
   const scheduleRearm = (): void => {
     if (closed || rearmTimer !== undefined) {
@@ -289,7 +348,11 @@ function watchTargetWithRearm({
         return;
       }
     }
-    detach();
+    const closing = detach().catch((error: unknown) => {
+      onError({ error, directory: target.directory });
+    });
+    backgroundClosing.add(closing);
+    void closing.finally(() => backgroundClosing.delete(closing));
     // Report the disappearance the same way an OS delete event would have —
     // liveness may have detected it purely by polling, with no event ever
     // delivered. The scheduler debounces, so an extra notification after an
@@ -333,14 +396,14 @@ function watchTargetWithRearm({
   livenessTimer.unref?.();
 
   return {
-    close: () => {
+    close: async () => {
       closed = true;
       clearInterval(livenessTimer);
       if (rearmTimer !== undefined) {
         clearInterval(rearmTimer);
         rearmTimer = undefined;
       }
-      detach();
+      await Promise.all([detach(), ...backgroundClosing]);
     },
     ready,
   };
@@ -362,13 +425,11 @@ export function watchTargets({
   onChange: (params: { path: string }) => void;
   onError: (params: { error: unknown; directory: string }) => void;
   rearmIntervalMs?: number;
-}): WatchHandle {
-  const handles: WatchHandle[] = [];
+}): WatchTargetsHandle {
+  const handles: WatchTargetsHandle[] = [];
 
-  const closeAll = (): void => {
-    for (const handle of handles) {
-      handle.close();
-    }
+  const closeAll = async (): Promise<void> => {
+    await Promise.all(handles.map((handle) => handle.close()));
   };
 
   try {
@@ -376,7 +437,9 @@ export function watchTargets({
       handles.push(watchTargetWithRearm({ target, onChange, onError, rearmIntervalMs }));
     }
   } catch (error) {
-    closeAll();
+    // The attach failure is what the caller needs to see; a failure to shut
+    // down the watchers started so far would only hide it.
+    closeAll().catch(() => {});
     throw error;
   }
 

@@ -14,6 +14,7 @@ import {
   resolveToolTargetAliasesInList,
 } from "./types/tool-target-aliases.js";
 import type { ToolTarget } from "./types/tool-targets.js";
+import { formatError } from "./utils/error.js";
 import { ConsoleLogger } from "./utils/logger.js";
 import { redactParseErrors } from "./utils/parse-error.js";
 
@@ -71,19 +72,43 @@ export type GenerateOptions = BaseOptions & {
   check?: boolean;
 };
 
+/**
+ * What `watch`'s `onError` receives: `kind: "run"` when `run` rejected (with
+ * the paths that batch was for), `kind: "filesystem"` when watching a
+ * directory failed.
+ */
+export type WatchErrorEvent =
+  | { kind: "run"; error: unknown; triggers: string[] }
+  | { kind: "filesystem"; error: unknown; directory: string };
+
+/**
+ * Options for `watch`. The deprecated `inputRoot` is not accepted: pass
+ * `inputRoots: [join(inputRoot, ".rulesync")]` instead.
+ */
 export type WatchOptions = Pick<GenerateOptions, "configPath" | "inputRoots"> & {
-  /** Called once per batch of changed absolute paths. Runs never overlap. */
-  run: (params: { triggers: string[] }) => Promise<unknown>;
-  /** Report a failed run or a filesystem error without throwing. */
-  onError: (
-    params: { error: unknown; triggers: string[] } | { error: unknown; directory: string },
-  ) => void;
+  /**
+   * Called once per batch of changed absolute paths. Runs never overlap.
+   * `signal` is aborted when the handle is closed. The paths are passed as
+   * the filesystem reports them: strip control characters before printing
+   * them to a terminal.
+   */
+  run: (params: { triggers: string[]; signal: AbortSignal }) => Promise<unknown>;
+  /**
+   * Reports a failed run or a filesystem error; watching continues
+   * afterwards. It should not throw: an error it throws is logged to stderr
+   * and otherwise ignored.
+   */
+  onError: (event: WatchErrorEvent) => void;
   /** Wait for this many milliseconds of quiet before running (default 300). */
   debounceMs?: number;
 };
 
 export type WatchHandle = {
-  /** Stop watching, discard pending changes and wait for the active run to finish. */
+  /**
+   * Stops watching, discards pending changes, aborts the active run's
+   * `signal`, and resolves once the file watchers are shut down and the active
+   * run has finished. Called from inside `run`, it does not wait for that run.
+   */
   close: () => Promise<void>;
 };
 
@@ -148,7 +173,11 @@ async function validateInputRoots(inputRoots: readonly string[]): Promise<void> 
   }
 }
 
-/** Watch the same inputs as `generate --watch` and call `run` on changes. */
+/**
+ * Watch the same inputs as `generate --watch` and call `run` on changes. The
+ * watched paths are fixed when `watch` is called; call it again after
+ * changing `inputRoots` or the configuration file's location.
+ */
 export async function watch(options: WatchOptions): Promise<WatchHandle> {
   return withRedactedParseErrors(async () => {
     const { configPath, inputRoots, run, onError, debounceMs } = options;
@@ -159,24 +188,34 @@ export async function watch(options: WatchOptions): Promise<WatchHandle> {
       inputRoots: roots,
       configFilePath: config.getConfigFilePath(),
     });
+    // A throwing `onError` would otherwise escape from a timer or a chokidar
+    // event listener as an unhandled error and take the process down.
+    const report = (event: WatchErrorEvent): void => {
+      try {
+        onError(event);
+      } catch (error) {
+        new ConsoleLogger({ verbose: false, silent: true }).error(
+          `watch: onError threw: ${formatError(error)}`,
+        );
+      }
+    };
     const scheduler = new WatchScheduler({
       run: async (batch) => {
         await withRedactedParseErrors(() => run(batch));
       },
-      onError,
+      onError: ({ error, triggers }) => report({ kind: "run", error, triggers }),
       debounceMs,
     });
     const watcher = watchTargets({
       targets,
       onChange: (change) => scheduler.notify(change),
-      onError,
+      onError: ({ error, directory }) => report({ kind: "filesystem", error, directory }),
     });
     await watcher.ready;
 
     return {
-      close: () => {
-        watcher.close();
-        return scheduler.close();
+      close: async () => {
+        await Promise.all([watcher.close(), scheduler.close()]);
       },
     };
   });
