@@ -148,7 +148,27 @@ Example:
   // generate are removed from the retired tool. Trade-off: Rulesync keeps no
   // record of the skills it generated earlier, so a skill you remove from
   // `.rulesync/skills/` is indistinguishable from an unmanaged one and is left
-  // behind too; delete its generated directories by hand. There is no CLI flag.
+  // behind too; delete its generated directories by hand.
+  //
+  // To have that removed skill cleaned up as well, list the skills to keep
+  // instead of `true`, for example `["lark-doc", "lark-wiki"]`: the sweep then
+  // keeps only skills with those names and removes every other skill this run
+  // did not generate, including one whose `.rulesync/skills/` source you
+  // deleted. Entries are exact skill names (the directory name under a target's
+  // skills directory, or the `<name>.md` stem for Takt): paths, glob characters
+  // (`*`, `?`, `[`, `]`, `{`, `}`) and leading or trailing whitespace are
+  // rejected. Names are compared case-insensitively (simple lowercasing, which
+  // can differ from a file system's own case folding for a few scripts), and
+  // one name applies to every target, in project and global mode alike. With
+  // `delete` on, a listed name that matches no entry (of any kind, links and
+  // hidden names included) in any swept skills directory is reported as a
+  // warning, since it is most likely a typo. `--retire-targets` likewise
+  // removes every skill of the retired tool except the named ones, but a named
+  // skill the current sources generate (with exactly the same spelling, case
+  // included) is still removed there, since that copy is Rulesync's own
+  // output. An empty list `[]` keeps nothing: it behaves like
+  // `false` and lets the sweep remove every skill this run did not generate.
+  // There is no CLI flag.
   "preserveUnownedSkills": false,
 
   // Keep MCP servers another app wrote into the Codex CLI `config.toml`

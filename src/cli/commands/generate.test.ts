@@ -74,6 +74,7 @@ describe("generateCommand", () => {
       getDeriveSubprojectPathFromGlobs: vi.fn().mockReturnValue(false),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
       getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
+      getPreservedSkillNames: vi.fn().mockReturnValue([]),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getDryRun: vi.fn().mockReturnValue(false),
       getCheck: vi.fn().mockReturnValue(false),

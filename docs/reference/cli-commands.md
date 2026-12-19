@@ -237,7 +237,9 @@ The `generate` command reads source files from one or more rulesync source trees
 >   target so its outputs can be located.
 > - With `"preserveUnownedSkills": true`, retiring `skills` removes only the
 >   skill directories the current `.rulesync/skills/` sources generate for the
->   retired tool; any other skill there is kept.
+>   retired tool; any other skill there is kept. With a list of skill names
+>   instead, it removes every skill of the retired tool except the named ones
+>   that the current sources do not generate.
 
 > **Note on `--delete` and shared output directories:** Several targets write
 > into one directory on purpose — `.agents/agents/`, `.agents/skills/`, and the
@@ -287,7 +289,11 @@ The `generate` command reads source files from one or more rulesync source trees
 > every whole skill this run did not generate and still sweeps inside the skill
 > directories it generates (and `--check` still reports what that sweep would
 > remove). A skill removed from `.rulesync/skills/` is then left behind too,
-> since nothing records that Rulesync generated it; see
+> since nothing records that Rulesync generated it. To have such a skill
+> removed while still keeping specific third-party skills, set the option to a
+> list of the skill names to keep instead, such as
+> `"preserveUnownedSkills": ["lark-doc", "lark-wiki"]`: `--delete` then keeps
+> only those and removes every other skill this run did not generate; see
 > [Configuration](../guide/configuration.md).
 >
 > An output directory reached through a symbolic link that leads outside the

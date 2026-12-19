@@ -293,6 +293,7 @@ describe("generate", () => {
     getPreserveUnownedHooks: ReturnType<typeof vi.fn>;
     getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
     getPreserveUnownedSkills: ReturnType<typeof vi.fn>;
+    getPreservedSkillNames: ReturnType<typeof vi.fn>;
     getPreserveUnownedMcpServers: ReturnType<typeof vi.fn>;
     getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
     getSimulateSubagents: ReturnType<typeof vi.fn>;
@@ -326,6 +327,7 @@ describe("generate", () => {
       getPreserveUnownedHooks: vi.fn().mockReturnValue(false),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
       getPreserveUnownedSkills: vi.fn().mockReturnValue(false),
+      getPreservedSkillNames: vi.fn().mockReturnValue([]),
       getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getSimulateSubagents: vi.fn().mockReturnValue(false),
@@ -1591,6 +1593,97 @@ describe("generate", () => {
       // `--check` reports the stale file the in-directory sweep would remove.
       expect(result.hasDiff).toBe(true);
     });
+
+    it("should sweep every unowned skill except the named ones with a preserveUnownedSkills list", async () => {
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      mockConfig.getDelete.mockReturnValue(true);
+      // Besides a swept candidate, a name counts as found when it is on disk
+      // but never swept — a linked or hidden skill, a command's skill — or is
+      // a flattening tool's `<name>.md` stem.
+      mockConfig.getPreservedSkillNames.mockReturnValue([
+        "lark-doc",
+        "typo",
+        "linked-skill",
+        ".hidden-skill",
+        "CMD1",
+        "flat-skill",
+      ]);
+
+      const candidate = (dirName: string, flatFilePath?: string) => ({
+        getDirName: () => dirName,
+        getDirPath: () => `/path/to/.claude/skills/${dirName}`,
+        getFlatFilePath: () => flatFilePath,
+      });
+      const removedDir = candidate("removed");
+      const removedFlatFile = candidate("removed", "/path/to/.takt/facets/knowledge/removed.md");
+      const mockSkillsProcessor = {
+        loadToolDirsToDelete: vi
+          .fn()
+          .mockResolvedValue([candidate("lark-doc"), removedDir, candidate("LARK-DOC")]),
+        loadToolFlatFilesToDelete: vi
+          .fn()
+          .mockResolvedValue([
+            candidate("lark-doc", "/path/to/.takt/facets/knowledge/lark-doc.md"),
+            removedFlatFile,
+          ]),
+        listSweepRootEntryNames: vi
+          .fn()
+          .mockResolvedValue([
+            "lark-doc",
+            "removed",
+            "linked-skill",
+            ".hidden-skill",
+            "CMD1",
+            "flat-skill.md",
+          ]),
+        removeOrphanFlatFiles: vi.fn().mockResolvedValue(1),
+        removeOrphanFilesInAiDirs: vi.fn().mockResolvedValue(0),
+        removeOrphanAiDirs: vi.fn().mockResolvedValue(1),
+        ...mockProcessorBase(),
+        loadRulesyncDirs: vi.fn().mockResolvedValue([]),
+        convertRulesyncDirsToToolDirs: vi.fn().mockResolvedValue([]),
+        writeAiDirs: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+      };
+      vi.mocked(SkillsProcessor).mockImplementation(function () {
+        return mockSkillsProcessor as unknown as SkillsProcessor;
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(mockSkillsProcessor.removeOrphanAiDirs).toHaveBeenCalledWith([removedDir], []);
+      expect(mockSkillsProcessor.removeOrphanFlatFiles).toHaveBeenCalledWith({
+        existingFlatFiles: [removedFlatFile],
+        generatedDirs: [],
+      });
+      expect(result.hasDiff).toBe(true);
+      // A listed name no swept directory holds is reported once; a found one is not.
+      const preserveWarnings = vi
+        .mocked(logger.warn)
+        .mock.calls.map(([message]) => String(message))
+        .filter((message) => message.includes("preserveUnownedSkills"));
+      expect(preserveWarnings).toEqual([
+        '"preserveUnownedSkills" lists "typo", but no skill of that name was found in the ' +
+          "skills directories swept by this run; check the name for a typo.",
+      ]);
+    });
+
+    it("should not warn about preserved skill names without delete", async () => {
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      mockConfig.getDelete.mockReturnValue(false);
+      mockConfig.getPreservedSkillNames.mockReturnValue(["typo"]);
+      vi.mocked(SkillsProcessor).mockImplementation(function () {
+        return createMockSkillsProcessor() as unknown as SkillsProcessor;
+      });
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(
+        vi
+          .mocked(logger.warn)
+          .mock.calls.some(([message]) => String(message).includes("preserveUnownedSkills")),
+      ).toBe(false);
+    });
+
     it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       "should go on without a tree claim when a skill directory's links cannot be read",
       async () => {

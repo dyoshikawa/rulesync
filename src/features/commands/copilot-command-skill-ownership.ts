@@ -141,7 +141,7 @@ async function inspectGlobalCommandSkillDir({
     "source directory), after which the rulesync skill takes precedence over the command. " +
     "This blocks only command generation: a skills --delete run can still remove this directory " +
     "as an orphan. To keep it, import the skill before running --delete, or set " +
-    '"preserveUnownedSkills": true in rulesync.jsonc';
+    '"preserveUnownedSkills": true (or list the skill\'s name in it) in rulesync.jsonc';
   try {
     const dirStat = await lstatOrNull(skillDirPath);
     if (dirStat === null) {

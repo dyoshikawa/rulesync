@@ -10,9 +10,11 @@ import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { toolRuleFactories } from "../features/rules/tool-rule-factories.js";
+import { PreservedSkillNames } from "../features/skills/preserved-skill-names.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
+import type { AiDir } from "../types/ai-dir.js";
 import type { DirFeatureProcessor } from "../types/dir-feature-processor.js";
 import { caseFoldIdentity, type FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
@@ -20,6 +22,7 @@ import type { ToolTarget } from "../types/tool-targets.js";
 import { fileExists } from "../utils/file.js";
 import { ConsoleLogger, type Logger } from "../utils/logger.js";
 import type { OrphanSweepPlan } from "./orphan-sweep.js";
+import { loadSkillSweepCandidates } from "./skill-sweep-candidates.js";
 
 type ProcessorParams = {
   outputRoot: string;
@@ -239,18 +242,24 @@ export function scheduleRetiredTargetSweeps({
           // for the retired tool, which would repeat every conversion warning
           // (a skipped skill, say) for a tool the run is removing, so it runs
           // on a processor of its own with a silent logger.
-          const ownershipProcessor = config.getPreserveUnownedSkills()
-            ? spec.create(
-                { ...params, logger: new ConsoleLogger({ verbose: false, silent: true }) },
-                config,
-              )
-            : undefined;
+          const preservedSkills = new PreservedSkillNames({
+            names: config.getPreservedSkillNames(),
+          });
+          const ownershipProcessor =
+            config.getPreserveUnownedSkills() || preservedSkills.hasNames()
+              ? spec.create(
+                  { ...params, logger: new ConsoleLogger({ verbose: false, silent: true }) },
+                  config,
+                )
+              : undefined;
           featurePlan.defer({
             sweep: () =>
               sweepDirs({
                 processor,
                 sweepPlan,
                 ownershipProcessor,
+                preserveAll: config.getPreserveUnownedSkills(),
+                preservedSkills,
               }),
             reportDeleted: () => processor.getRemovedPaths(),
             reportFailedRemoval: () => processor.hasFailedRemoval(),
@@ -293,38 +302,62 @@ async function sweepDirs({
   processor,
   sweepPlan,
   ownershipProcessor,
+  preserveAll,
+  preservedSkills,
 }: {
   processor: DirFeatureProcessor;
   sweepPlan: OrphanSweepPlan;
-  /** Set only with `preserveUnownedSkills`; lists what the sources own. */
+  /** Set only with `preserveUnownedSkills`, in either form; lists what the sources own. */
   ownershipProcessor: DirFeatureProcessor | undefined;
+  /** `"preserveUnownedSkills": true`. */
+  preserveAll: boolean;
+  /** The list form of `preserveUnownedSkills`; holds no names for the boolean form. */
+  preservedSkills: PreservedSkillNames;
 }): Promise<boolean> {
-  // With `preserveUnownedSkills`, retirement removes only the skills the
-  // current sources would generate for the retired target: those are the only
-  // ones known to be Rulesync's. Anything else in its skills directory may
+  // With `"preserveUnownedSkills": true`, retirement removes only the skills
+  // the current sources would generate for the retired target: those are the
+  // only ones known to be Rulesync's. Anything else in its skills directory may
   // belong to another installer and is left in place.
-  const isOwned = ownershipProcessor ? await loadSourceOwnedPaths(ownershipProcessor) : undefined;
+  //
+  // The list form removes every skill except the named ones, as `--delete`
+  // does — but a named skill the sources generate is still removed: the list
+  // is for third-party skills, and the retired tool's copy of a skill the
+  // sources own is Rulesync's output, exactly what `true` removes. That
+  // override needs the exact path: a listed `Lark-Shared` beside a generated
+  // `lark-shared` is a different directory on a case-sensitive file system,
+  // and the third-party one the list protects.
+  const owned = ownershipProcessor ? await loadSourceOwnedPaths(ownershipProcessor) : undefined;
+  const isDirOwned = (d: AiDir): boolean => owned?.isOwned(d.getDirPath()) ?? false;
+  const isDirOwnedExactly = (d: AiDir): boolean => owned?.isOwnedExactly(d.getDirPath()) ?? false;
+  // A candidate that names no file is never deleted by this sweep anyway.
+  const isFlatFileOwned = (d: AiDir): boolean => {
+    const flatFilePath = d.getFlatFilePath();
+    return flatFilePath !== undefined && (owned?.isOwned(flatFilePath) ?? false);
+  };
+  const isFlatFileOwnedExactly = (d: AiDir): boolean => {
+    const flatFilePath = d.getFlatFilePath();
+    return flatFilePath !== undefined && (owned?.isOwnedExactly(flatFilePath) ?? false);
+  };
+  const dirs = await loadSkillSweepCandidates({
+    processor,
+    sweepPlan,
+    kind: "directory",
+    preserved: preservedSkills,
+    isSourceOwned: isDirOwnedExactly,
+  });
   const removedDirs = await processor.removeOrphanAiDirs(
-    (
-      await sweepPlan.rejectClaimed({
-        items: await processor.loadToolDirsToDelete(),
-        getPath: (d) => d.getDirPath(),
-      })
-    ).filter((d) => isOwned?.(d.getDirPath()) ?? true),
+    preserveAll ? dirs.filter(isDirOwned) : dirs,
     [],
   );
+  const flatFiles = await loadSkillSweepCandidates({
+    processor,
+    sweepPlan,
+    kind: "flatFile",
+    preserved: preservedSkills,
+    isSourceOwned: isFlatFileOwnedExactly,
+  });
   const removedFlatFiles = await processor.removeOrphanFlatFiles({
-    existingFlatFiles: (
-      await sweepPlan.rejectClaimed({
-        items: await processor.loadToolFlatFilesToDelete(),
-        getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
-      })
-    ).filter((d) => {
-      if (isOwned === undefined) return true;
-      // A candidate that names no file is never deleted by this sweep anyway.
-      const flatFilePath = d.getFlatFilePath();
-      return flatFilePath !== undefined && isOwned(flatFilePath);
-    }),
+    existingFlatFiles: preserveAll ? flatFiles.filter(isFlatFileOwned) : flatFiles,
     generatedDirs: [],
   });
   // A directory that could not be deleted is in neither count, and is still a
@@ -335,21 +368,27 @@ async function sweepDirs({
 /**
  * The paths the current sources would write for the processor's target — each
  * directory, and the file a flattening tool writes in its place — as a
- * case-folded membership test, matching how the sweeps compare paths.
+ * case-folded membership test, matching how the sweeps compare paths, and as an
+ * exact one, for the decisions that must not reach a differently cased sibling.
  */
-async function loadSourceOwnedPaths(
-  processor: DirFeatureProcessor,
-): Promise<(path: string) => boolean> {
+async function loadSourceOwnedPaths(processor: DirFeatureProcessor): Promise<{
+  isOwned: (path: string) => boolean;
+  isOwnedExactly: (path: string) => boolean;
+}> {
   const sourceDirs = await processor.convertRulesyncDirsToToolDirs(
     await processor.loadRulesyncDirs(),
   );
-  const owned = new Set(
+  const exact = new Set(
     sourceDirs.flatMap((d) => {
       const flatFilePath = d.getFlatFilePath();
       return [d.getDirPath(), ...(flatFilePath === undefined ? [] : [flatFilePath])].map((path) =>
-        caseFoldIdentity(resolve(path)),
+        resolve(path),
       );
     }),
   );
-  return (path) => owned.has(caseFoldIdentity(resolve(path)));
+  const folded = new Set([...exact].map((path) => caseFoldIdentity(path)));
+  return {
+    isOwned: (path) => folded.has(caseFoldIdentity(resolve(path))),
+    isOwnedExactly: (path) => exact.has(resolve(path)),
+  };
 }

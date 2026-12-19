@@ -391,6 +391,134 @@ describe("generate with retireTargets", () => {
     expect(await fileExists(unmanagedSkillFile)).toBe(true);
   });
 
+  it("retires every skill except the named ones with a preserveUnownedSkills list", async () => {
+    await writeFileContent(join(testDir, ".rulesync", "skills", "demo", "SKILL.md"), SKILL);
+    await generate({
+      config: createConfig({ targets: ["claudecode"], features: ["skills"] }),
+      logger: createMockLogger(),
+    });
+    const skillsDir = join(testDir, ".claude", "skills");
+    const skillFile = join(skillsDir, "demo", "SKILL.md");
+    const preservedSkillFile = join(skillsDir, "lark-doc", "SKILL.md");
+    const unnamedSkillFile = join(skillsDir, "manual", "SKILL.md");
+    await writeFileContent(preservedSkillFile, "mine");
+    await writeFileContent(unnamedSkillFile, "mine");
+
+    await generate({
+      config: createConfig({
+        targets: ["cursor"],
+        features: ["skills"],
+        retireTargets: ["claudecode"],
+        preserveUnownedSkills: ["lark-doc"],
+      }),
+      logger: createMockLogger(),
+    });
+
+    expect(await fileExists(skillFile)).toBe(false);
+    expect(await fileExists(unnamedSkillFile)).toBe(false);
+    expect(await readFileContent(preservedSkillFile)).toBe("mine");
+  });
+
+  it("still retires a listed skill the sources generate with a preserveUnownedSkills list", async () => {
+    // The list is for third-party skills: the retired tool's copy of a skill
+    // the sources own is Rulesync's output, which `true` removes as well.
+    await writeFileContent(join(testDir, ".rulesync", "skills", "demo", "SKILL.md"), SKILL);
+    await generate({
+      config: createConfig({ targets: ["claudecode"], features: ["skills"] }),
+      logger: createMockLogger(),
+    });
+    const skillsDir = join(testDir, ".claude", "skills");
+    const skillFile = join(skillsDir, "demo", "SKILL.md");
+    const preservedSkillFile = join(skillsDir, "lark-doc", "SKILL.md");
+    await writeFileContent(preservedSkillFile, "mine");
+
+    await generate({
+      config: createConfig({
+        targets: ["cursor"],
+        features: ["skills"],
+        retireTargets: ["claudecode"],
+        preserveUnownedSkills: ["demo", "lark-doc"],
+      }),
+      logger: createMockLogger(),
+    });
+
+    expect(await fileExists(skillFile)).toBe(false);
+    expect(await readFileContent(preservedSkillFile)).toBe("mine");
+  });
+
+  it.skipIf(process.platform === "win32" || process.platform === "darwin").each([
+    ["its own spelling", "Lark-Shared"],
+    ["the source skill's spelling", "lark-shared"],
+  ])(
+    "keeps a listed skill differing from a source skill only in case when listed in %s",
+    async (_label, listedName) => {
+      // Two directories on a case-sensitive file system: the generated
+      // `lark-shared` is Rulesync's and retired, the third-party `Lark-Shared`
+      // is the one the list protects.
+      await writeFileContent(
+        join(testDir, ".rulesync", "skills", "lark-shared", "SKILL.md"),
+        "---\nname: lark-shared\ndescription: Shared\n---\nBody\n",
+      );
+      await generate({
+        config: createConfig({ targets: ["claudecode"], features: ["skills"] }),
+        logger: createMockLogger(),
+      });
+      const skillsDir = join(testDir, ".claude", "skills");
+      const generatedSkillFile = join(skillsDir, "lark-shared", "SKILL.md");
+      const thirdPartySkillFile = join(skillsDir, "Lark-Shared", "SKILL.md");
+      expect(await fileExists(generatedSkillFile)).toBe(true);
+      await writeFileContent(thirdPartySkillFile, "mine");
+
+      await generate({
+        config: createConfig({
+          targets: ["cursor"],
+          features: ["skills"],
+          retireTargets: ["claudecode"],
+          preserveUnownedSkills: [listedName],
+        }),
+        logger: createMockLogger(),
+      });
+
+      expect(await fileExists(generatedSkillFile)).toBe(false);
+      expect(await readFileContent(thirdPartySkillFile)).toBe("mine");
+    },
+  );
+
+  it("offers every takt flat skill file but the named ones to the retirement sweep with a preserveUnownedSkills list", async () => {
+    await writeFileContent(join(testDir, ".rulesync", "skills", "demo", "SKILL.md"), SKILL);
+    await generate({
+      config: createConfig({ targets: ["takt"], features: ["skills"] }),
+      logger: createMockLogger(),
+    });
+    const knowledgeDir = join(testDir, ".takt", "facets", "knowledge");
+    const skillFile = join(knowledgeDir, "demo.md");
+    const preservedFile = join(knowledgeDir, "lark-doc.md");
+    const unnamedFile = join(knowledgeDir, "manual.md");
+    await writeFileContent(preservedFile, "mine");
+    await writeFileContent(unnamedFile, "mine");
+    const removeOrphanFlatFiles = vi.spyOn(SkillsProcessor.prototype, "removeOrphanFlatFiles");
+
+    try {
+      await generate({
+        config: createConfig({
+          targets: ["claudecode"],
+          features: ["skills"],
+          retireTargets: ["takt"],
+          preserveUnownedSkills: ["lark-doc"],
+        }),
+        logger: createMockLogger(),
+      });
+
+      const offered = removeOrphanFlatFiles.mock.calls.flatMap(([{ existingFlatFiles }]) =>
+        existingFlatFiles.map((d) => d.getFlatFilePath()),
+      );
+      expect(offered.toSorted()).toEqual([skillFile, unnamedFile].toSorted());
+      expect(await readFileContent(preservedFile)).toBe("mine");
+    } finally {
+      removeOrphanFlatFiles.mockRestore();
+    }
+  });
+
   it("offers only the source-owned takt flat skill files to the retirement sweep with preserveUnownedSkills", async () => {
     // Takt flattens every skill into one shared root, so the flat-file sweep is
     // the one that handles a takt skill. That sweep itself never deletes in a
