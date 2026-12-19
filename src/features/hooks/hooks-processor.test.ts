@@ -67,6 +67,7 @@ import {
   ZERO_MATCHER_EVENTS,
 } from "../../types/hooks.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE } from "./antigravity-plugin-hooks.js";
 import { ClaudecodeHooks } from "./claudecode-hooks.js";
 import { CodexcliConfigToml, CodexcliHooks } from "./codexcli-hooks.js";
 import { CursorHooks } from "./cursor-hooks.js";
@@ -686,6 +687,81 @@ describe("HooksProcessor", () => {
         expect.stringMatching(
           /^Skipped hook event\(s\) for bob: sessionEnd, notification, permissionRequest\. They need Bob Shell 2\.1\.0 or later.*"bob\.hooks" override with the native name\(s\) SessionEnd, Notification, PermissionRequest\.$/,
         ),
+      );
+    });
+
+    it("should name the Agent Plugins 1.1.0 portable hooks route when antigravity-plugin skips beforeSubmitPrompt (issue #4342)", async () => {
+      const config = {
+        version: 1,
+        hooks: {
+          sessionStart: [{ command: "start.sh" }],
+          beforeSubmitPrompt: [{ command: "prompt.sh" }],
+          preToolUse: [{ command: "guard.sh", matcher: "Bash" }],
+          stop: [{ command: "stop.sh" }],
+        },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "antigravity-plugin",
+      });
+      const toolFiles = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+      const parsed = JSON.parse(toolFiles[0]?.getFileContent() ?? "{}");
+      expect(Object.keys(parsed.rulesync).toSorted()).toEqual([
+        "PreToolUse",
+        "SessionStart",
+        "Stop",
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        `Skipped hook event(s) for antigravity-plugin (not supported): beforeSubmitPrompt. ${ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE}`,
+      );
+      expect(ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE).toContain("Agent Plugins 1.1.0");
+      expect(ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE).toContain("UserPromptSubmit");
+    });
+
+    it("should keep the plain skip warning for events without a note, and for the other Antigravity targets (issue #4342)", async () => {
+      const config = {
+        version: 1,
+        hooks: {
+          beforeSubmitPrompt: [{ command: "prompt.sh" }],
+          sessionEnd: [{ command: "end.sh" }],
+        },
+      };
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify(config),
+        validate: false,
+      });
+
+      const pluginProcessor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "antigravity-plugin",
+      });
+      await pluginProcessor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        `Skipped hook event(s) for antigravity-plugin (not supported): beforeSubmitPrompt, sessionEnd. ${ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE}`,
+      );
+
+      const ideProcessor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "antigravity-ide",
+      });
+      await ideProcessor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Skipped hook event(s) for antigravity-ide (not supported): beforeSubmitPrompt, sessionEnd",
       );
     });
 
@@ -1792,6 +1868,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         dropsUnknownOverrideEvents: true,
+        unsupportedEventNotes: { beforeSubmitPrompt: ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE },
       },
     ],
     [
