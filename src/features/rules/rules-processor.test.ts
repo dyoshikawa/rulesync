@@ -8918,9 +8918,16 @@ describe("RulesProcessor and the Codex review section in AGENTS.md", () => {
     );
   });
 
-  it.each([false, true])(
-    "says the rule content of an AGENTS.md holding only the section was not written (dryRun: %s)",
-    async (dryRun) => {
+  it.each([
+    { existing: "section", dryRun: false },
+    { existing: "section", dryRun: true },
+    // A file of blank lines holds no rule content either.
+    { existing: "blank lines", dryRun: false },
+    { existing: "blank lines", dryRun: true },
+  ])(
+    "says the rule content of an AGENTS.md holding only $existing was not written (dryRun: $dryRun)",
+    async ({ existing, dryRun }) => {
+      const content = existing === "section" ? section : "\n\n";
       const agentsMd = join(testDir, "AGENTS.md");
       const warnings = createMockLogger();
       const processor = new RulesProcessor({
@@ -8939,11 +8946,11 @@ describe("RulesProcessor and the Codex review section in AGENTS.md", () => {
 
       const result = await withPreviewWriteOverlay(async () => {
         // In a fresh project the checks feature, which runs before the rules,
-        // has just created AGENTS.md with its section alone.
+        // may have just created AGENTS.md with its section alone.
         if (dryRun) {
-          recordPreviewWrite({ filePath: agentsMd, content: section });
+          recordPreviewWrite({ filePath: agentsMd, content });
         } else {
-          await writeFileContent(agentsMd, section);
+          await writeFileContent(agentsMd, content);
         }
         return await processor.writeAiFiles(
           await processor.convertRulesyncFilesToToolFiles([stray]),
@@ -8958,7 +8965,7 @@ describe("RulesProcessor and the Codex review section in AGENTS.md", () => {
       if (dryRun) {
         expect(await fileExists(agentsMd)).toBe(false);
       } else {
-        expect(await readFileContent(agentsMd)).toBe(section);
+        expect(await readFileContent(agentsMd)).toBe(content);
       }
     },
   );

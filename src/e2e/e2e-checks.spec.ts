@@ -496,7 +496,7 @@ Look for injection vulnerabilities.
         env: { NODE_ENV: "e2e" },
       });
       expect(`${stdout}${stderr}`).toContain(notWritten);
-      expect(`${stdout}${stderr}`).not.toContain("as it is");
+      expect(`${stdout}${stderr}`).not.toContain("Left the rule content of AGENTS.md");
       const written = await readFileContent(agentsMd);
       expect(written).toContain("Flag SQL built by string concatenation.");
       expect(written).not.toContain("# Project rules");

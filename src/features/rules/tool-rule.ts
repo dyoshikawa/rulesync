@@ -379,7 +379,10 @@ export abstract class ToolRule extends ToolFile {
     if (!this.mayHoldCodexReviewSection()) {
       return super.hasRefusedWriteSubject(existingContent);
     }
-    return existingContent !== null && this.existingRuleContent(existingContent).trim() !== "";
+    return (
+      super.hasRefusedWriteSubject(existingContent) &&
+      this.existingRuleContent(existingContent ?? "").trim() !== ""
+    );
   }
 
   override composeWrittenContent({
