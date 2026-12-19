@@ -228,6 +228,18 @@ describe("buildPackumentUrl", () => {
     ).toBe("https://registry.npmjs.org/my-pkg");
   });
 
+  it.each([
+    ["https://r.example/npm?x=1", "https://r.example/npm/my-pkg"],
+    ["https://r.example/npm/?x=1", "https://r.example/npm/my-pkg"],
+    ["https://r.example/npm#top", "https://r.example/npm/my-pkg"],
+    ["https://r.example?x=1", "https://r.example/my-pkg"],
+  ])(
+    "keeps the registry path of %s, which has a query string or a fragment",
+    (registryUrl, url) => {
+      expect(buildPackumentUrl({ registryUrl, packageName: "my-pkg" })).toBe(url);
+    },
+  );
+
   it("rejects package names that would inject extra URL path segments", () => {
     for (const packageName of ["@acme/skills/extra", "../etc", "a/../b", "@acme/..", "a//b"]) {
       expect(() =>
@@ -696,6 +708,24 @@ describe("URLs of a scoped package in error messages", () => {
     await expect(
       fetchPackument({ registryUrl: "http://localhost:4873", packageName: "@acme/skills" }),
     ).rejects.toThrow("Network error while requesting http://localhost:4873/@acme%2Fskills");
+  });
+
+  it("names the registry path when the registry URL has a query string", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      fetchPackument({
+        registryUrl: "https://r.example/npm?token=SECRET",
+        packageName: "@acme/skills",
+      }),
+    ).rejects.toMatchObject({
+      message: "Network error while requesting https://r.example/npm/@acme%2Fskills",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://r.example/npm/@acme%2Fskills",
+      expect.anything(),
+    );
   });
 
   it("names the whole tarball URL when the download fails", async () => {

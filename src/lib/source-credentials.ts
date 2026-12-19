@@ -1,22 +1,25 @@
 import type { SourceEntry } from "../config/config.js";
 import { ALL_GIT_PROVIDERS } from "../types/git-provider.js";
 import type { Logger } from "../utils/logger.js";
-import { redactUrlForLog } from "../utils/url-for-log.js";
+import {
+  AT_SIGN_PATTERN,
+  cutAtQueryOrFragment,
+  findEncodedUserInfoEnd,
+  isLocalFileUrl,
+  lastIndexOfAtSign,
+  redactUrlForLog,
+  showParsedUrl,
+} from "../utils/url-for-log.js";
 
 /** The scheme and authority a URL starts with (`https://user:token@host`). */
 const URL_AUTHORITY_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*)/;
 
 /**
- * The characters `redactUrlForLog` reads as the end of user information: `@`,
- * and the fullwidth (U+FF20) and small (U+FE6B) commercial at.
+ * What marks a part `redactUrlForLog` can hide: the end of user information
+ * (an `@`, see `AT_SIGN_PATTERN`, or a percent-encoded one, see
+ * `findEncodedUserInfoEnd`), a query string or a fragment.
  */
-const AT_SIGN_PATTERN = /[@＠﹫]/;
-
-/**
- * The characters that mark something `redactUrlForLog` hides: the end of user
- * information, a query string or a fragment.
- */
-const HIDDEN_PART_PATTERN = /[@＠﹫?#]/;
+const HIDDEN_PART_PATTERN = /[@＠﹫?#]|%40/;
 
 /**
  * The shapes of a source that are certainly not a URL, and so cannot hold a
@@ -109,7 +112,7 @@ function isPathFreeOfUserInfo(params: { authority: string; path: string }): bool
   if (first === -1) {
     return true;
   }
-  const last = Math.max(path.lastIndexOf("@"), path.lastIndexOf("＠"), path.lastIndexOf("﹫"));
+  const last = lastIndexOfAtSign(path);
   if (first !== last || path.charAt(first) !== "@") {
     return false;
   }
@@ -127,25 +130,12 @@ function isSshScheme(scheme: string): boolean {
 }
 
 /**
- * `text` up to its first `?` or `#`, followed by `?…` when what was cut starts
- * with a non-empty query string (what `redactUrlForLog` does with them).
- */
-function cutAtQueryOrFragment(text: string): string {
-  const cut = text.search(/[?#]/);
-  if (cut === -1) {
-    return text;
-  }
-  const next = text[cut + 1];
-  const hasQuery = text[cut] === "?" && next !== undefined && next !== "#";
-  return `${text.slice(0, cut)}${hasQuery ? "?…" : ""}`;
-}
-
-/**
  * `source` in the form a log line or an error message shows it.
  *
  * A source is a URL (`https://host/owner/repo`, a git remote, an npm registry
  * URL) or a shorthand (see `SHORTHAND_PATTERNS`). A shorthand is shown as it
- * is. Everything else with an `@`, `?` or `#` is trimmed and goes through
+ * is. Everything else with an `@`, a `%40`, a `?` or a `#` (see
+ * `HIDDEN_PART_PATTERN`) is trimmed and goes through
  * `redactUrlForLog`, which hides user information, query string and fragment,
  * with two exceptions that keep an ordinary source readable:
  *
@@ -186,7 +176,7 @@ function isUrlFreeOfUserInfo(text: string): boolean {
   }
   if (authority === "") {
     // A local file: its whole path is a path.
-    return /^file:/i.test(scheme);
+    return isLocalFileUrl(text);
   }
   const at = authority.indexOf("@");
   const host = authority.slice(at + 1);
@@ -217,8 +207,7 @@ export function redactRequestUrlForLog(url: string): string {
   if (URL.canParse(url)) {
     const parsed = new URL(url);
     if (parsed.username === "" && parsed.password === "" && parsed.host !== "") {
-      const query = parsed.search === "" ? "" : "?…";
-      return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`;
+      return showParsedUrl(parsed);
     }
   }
   return redactSourceForLog(url);
@@ -237,10 +226,12 @@ const MIN_STANDALONE_SECRET_LENGTH = 4;
 const MIN_SECRET_PART_LENGTH = 8;
 
 /**
- * How many such pieces are searched for at most. Each one costs a pass over
- * the forwarded text, and a source can be split into thousands of them; the
- * first and the last ones are kept, which is where a token ends up (taken for
- * the host, or right in front of the `@`).
+ * How many such pieces (and how many query parameter values) are searched for
+ * at most. Each one costs a pass over the forwarded text, and a source can be
+ * split into thousands of them; the first and the last ones are kept, which is
+ * where a token ends up (taken for the host, or right in front of the `@`; the
+ * first or the last parameter). A token in a piece between them stays visible
+ * where forwarded text quotes that piece apart from the rest of the source.
  */
 const MAX_SECRET_PARTS = 32;
 
@@ -276,7 +267,10 @@ const MAX_SECRET_PARTS = 32;
  * long enough to be a secret (see `hasSecretQueryValue`): a tool that prints
  * the URL in its own spelling (a lower-cased host, a dropped default port)
  * keeps the query string, where a token can sit (`?access_token=…`), as it
- * was.
+ * was. Each parameter value of at least `MIN_SECRET_PART_LENGTH` characters is
+ * searched for on its own as well, up to `MAX_SECRET_PARTS` of them, for a
+ * tool that prints one parameter rather than the whole query string
+ * (`access_token=…` out of `?a=1&access_token=…`).
  */
 function findSecrets(source: string): string[] {
   const secrets = new Set<string>();
@@ -290,8 +284,8 @@ function findSecrets(source: string): string[] {
   // A spelling with a `:` (`user:token`) is no ordinary word.
   const isUserInfoSecret = (spelling: string): boolean =>
     spelling.includes(":") || spelling.length >= MIN_STANDALONE_SECRET_LENGTH;
-  const userInfo = findUserInfoText(source);
-  if (userInfo !== undefined) {
+  const isLongPart = (spelling: string): boolean => spelling.length >= MIN_SECRET_PART_LENGTH;
+  for (const userInfo of findUserInfoTexts(source)) {
     add(userInfo, isUserInfoSecret);
     const colon = userInfo.indexOf(":");
     const secretPart = colon === -1 ? userInfo : userInfo.slice(colon + 1);
@@ -300,30 +294,38 @@ function findSecrets(source: string): string[] {
     }
     if (/[/?#]/.test(userInfo)) {
       add(trimTrailingSeparators(userInfo), isUserInfoSecret);
-      for (const part of findSecretParts(secretPart)) {
-        add(part, (spelling) => spelling.length >= MIN_SECRET_PART_LENGTH);
+      for (const part of pickSearchedParts(secretPart.split(/[/?#]/))) {
+        add(part, isLongPart);
       }
     }
   }
   for (const query of findQueryTexts(source)) {
     add(query, hasSecretQueryValue);
+    for (const value of pickSearchedParts(query.split(/[&;]/).map(queryParameterValue))) {
+      add(value, isLongPart);
+    }
   }
   return [...secrets].toSorted((a, b) => b.length - a.length);
 }
 
 /**
- * The distinct pieces of `secretPart` between its `/`, `?` and `#` that are
- * long enough to be searched for, at most `MAX_SECRET_PARTS` of them.
+ * The distinct `parts` that are long enough to be searched for on their own
+ * (`MIN_SECRET_PART_LENGTH`), at most `MAX_SECRET_PARTS` of them: the first
+ * and the last ones.
  */
-function findSecretParts(secretPart: string): string[] {
-  const parts = [
-    ...new Set(secretPart.split(/[/?#]/).filter((part) => part.length >= MIN_SECRET_PART_LENGTH)),
-  ];
-  if (parts.length <= MAX_SECRET_PARTS) {
-    return parts;
+function pickSearchedParts(parts: string[]): string[] {
+  const searched = [...new Set(parts.filter((part) => part.length >= MIN_SECRET_PART_LENGTH))];
+  if (searched.length <= MAX_SECRET_PARTS) {
+    return searched;
   }
   const half = MAX_SECRET_PARTS / 2;
-  return [...parts.slice(0, half), ...parts.slice(-half)];
+  return [...searched.slice(0, half), ...searched.slice(-half)];
+}
+
+/** The value of a query parameter: what follows its first `=`, or all of it without one. */
+function queryParameterValue(parameter: string): string {
+  const equals = parameter.indexOf("=");
+  return equals === -1 ? parameter : parameter.slice(equals + 1);
 }
 
 /**
@@ -333,11 +335,9 @@ function findSecretParts(secretPart: string): string[] {
  * or of separators alone (`a=`, `=`, `x=1&y=2`) would match ordinary text.
  */
 function hasSecretQueryValue(query: string): boolean {
-  return query.split(/[&;]/).some((parameter) => {
-    const equals = parameter.indexOf("=");
-    const value = equals === -1 ? parameter : parameter.slice(equals + 1);
-    return value.length >= MIN_STANDALONE_SECRET_LENGTH;
-  });
+  return query
+    .split(/[&;]/)
+    .some((parameter) => queryParameterValue(parameter).length >= MIN_STANDALONE_SECRET_LENGTH);
 }
 
 /**
@@ -376,35 +376,62 @@ function findQueryTexts(source: string): string[] {
 
 /**
  * The user information of `source` as it is written, however the source is
- * spelled; `undefined` for a shorthand, for an SSH login name and for a URL
- * without user information.
+ * spelled; empty for a shorthand, for an SSH login name and for a URL without
+ * user information.
+ *
+ * It ends at the `@` that `findUserInfoAtSign` finds. When what follows that
+ * `@` (the whole source, when there is none) does not read as a URL with a
+ * host, a percent-encoded `@` after it can end the user information instead
+ * (see `findEncodedUserInfoEnd`): `user:SECRET` in
+ * `https://user:SECRET%40host/o/r`, and `me@corp.com:SECRET` in
+ * `https://me@corp.com:SECRET%40host/o/r`, which is where `redactUrlForLog`
+ * cuts such a URL too. Both readings are returned then, so that what precedes
+ * the `@` is searched for on its own as well.
  */
-function findUserInfoText(source: string): string | undefined {
+function findUserInfoTexts(source: string): string[] {
   if (isShorthand(source)) {
-    return undefined;
+    return [];
   }
   const text = source.trim();
   const match = URL_AUTHORITY_PATTERN.exec(text);
   const scheme = match?.[1] ?? /^\/\//.exec(text)?.[0] ?? "";
   const afterScheme = text.slice(scheme.length);
+  const at = findUserInfoAtSign({ hasScheme: match !== null, afterScheme });
+  // `text` is `scheme` followed by `afterScheme`, so an index in the URL read
+  // from the `@` on maps back to `afterScheme` by the length that drops.
+  const encodedAt = findEncodedUserInfoEnd(`${scheme}${afterScheme.slice(at + 1)}`);
+  const ends = [at, encodedAt === -1 ? -1 : at + 1 + encodedAt - scheme.length];
+  return ends
+    .filter((end) => end !== -1)
+    .map((end) => afterScheme.slice(0, end))
+    .filter(
+      // A login name alone (no password, and nothing that ended the authority
+      // early) is how an SSH remote is addressed.
+      (userInfo) => !(isSshScheme(scheme) && !/[:/?#]/.test(userInfo)),
+    );
+}
+
+/**
+ * The index in `afterScheme` (a source without its scheme) of the `@` that
+ * ends its user information, or -1: the last `@` of the authority, or, when an
+ * unencoded `/`, `?` or `#` in the user information ended the authority early,
+ * the last `@` of the rest (unless the authority is plainly a host and its
+ * path cannot hold user information, see `isPathFreeOfUserInfo`).
+ */
+function findUserInfoAtSign(params: { hasScheme: boolean; afterScheme: string }): number {
+  const { hasScheme, afterScheme } = params;
   const authority = /^[^/?#]*/.exec(afterScheme)?.[0] ?? "";
   if (AT_SIGN_PATTERN.test(authority)) {
-    const userInfo = authority.slice(
-      0,
-      Math.max(...["@", "＠", "﹫"].map((s) => authority.lastIndexOf(s))),
-    );
-    return isSshScheme(scheme) && !userInfo.includes(":") ? undefined : userInfo;
+    return lastIndexOfAtSign(authority);
   }
-  if (match === null || authority === "" || !afterScheme.includes("@")) {
-    return undefined;
+  if (!hasScheme || authority === "" || !afterScheme.includes("@")) {
+    return -1;
   }
   const path = afterScheme.slice(authority.length).split(/[?#]/)[0] ?? "";
   if (PLAIN_HOST_PATTERN.test(authority) && isPathFreeOfUserInfo({ authority, path })) {
-    return undefined;
+    return -1;
   }
-  // An unencoded `/`, `?` or `#` in the user information ended the
-  // authority early, so the user information reaches into the path.
-  return afterScheme.slice(0, afterScheme.lastIndexOf("@"));
+  return afterScheme.lastIndexOf("@");
 }
 
 function safeDecode(text: string): string {

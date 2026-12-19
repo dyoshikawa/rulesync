@@ -16,6 +16,26 @@ const AUTHORITY_START_PATTERN = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\//;
  */
 const AT_SIGNS = ["@", "＠", "﹫"] as const;
 
+/** Any of `AT_SIGNS`. */
+export const AT_SIGN_PATTERN = new RegExp(`[${AT_SIGNS.join("")}]`);
+
+/** The index of the last of `AT_SIGNS` in `text`, or -1 when it has none. */
+export function lastIndexOfAtSign(text: string): number {
+  return Math.max(...AT_SIGNS.map((sign) => text.lastIndexOf(sign)));
+}
+
+/** A percent-encoded `@`: the end of user information where `findEncodedUserInfoEnd` says. */
+const ENCODED_AT_SIGN = "%40";
+
+/**
+ * Whether `text` is a `file:` URL with an empty authority (`file:///path`).
+ * Such a URL has no room for user information by its own spelling, so an
+ * `@` or a `%40` in it belongs to the path (`file:///home/me@work/repo`).
+ */
+export function isLocalFileUrl(text: string): boolean {
+  return /^file:\/\/(?:[/?#]|$)/i.test(text);
+}
+
 /** What a non-empty query string is shown as. */
 const QUERY_PLACEHOLDER = "?…";
 
@@ -53,47 +73,65 @@ const MAX_QUOTED_URL_LENGTH = 200;
  * scheme, host and path; one that does not parse, or has no host, is cut at
  * its first `?` or `#`.
  *
- * A URL with no `@` that does not parse to a host may still have a
- * percent-encoded one as its separator (`https://user:SECRET%40host/mcp`): the
- * parser reads `SECRET%40host` as a port and refuses it. Its last `%40` is then
- * taken as the `@`, so the password is not printed whole.
+ * A URL may also have a percent-encoded `@` as its separator
+ * (`https://user:SECRET%40host/mcp`, or `https://me@corp.com:SECRET%40host/mcp`
+ * after a literal `@` in the user name): when what follows its last `@` (the
+ * whole URL, when it has none) does not parse to a host, its last `%40` after
+ * that `@` ends the user information instead (see `findEncodedUserInfoEnd`),
+ * so the password is not printed whole. As with `@`, a `%40` in the path of
+ * such a URL hides the path before it.
+ *
+ * A `file:` URL with an empty authority (`file:///home/me@work/repo`) has no
+ * user information to hide (see `isLocalFileUrl`): only its query string and
+ * fragment are cut.
  *
  * The path is kept, since it is what tells one endpoint of a host from
  * another; a secret written into the path itself is not recognized.
  */
 export function redactUrlForLog(url: string): string {
   const text = stripControlCharacters(url);
-  const separator = findUserInfoSeparator(text);
-  if (separator !== undefined) {
-    const start = AUTHORITY_START_PATTERN.exec(text)?.[0] ?? "";
-    const queryOrFragment = text.search(/[?#]/);
-    if (queryOrFragment !== -1 && queryOrFragment < separator.index) {
-      return `${start}***${CUT_MARKER}`;
-    }
-    return `${start}***@${cutAtQueryOrFragment(text.slice(separator.index + separator.length))}`;
+  if (isLocalFileUrl(text)) {
+    return cutAtQueryOrFragment(text);
   }
-  const parsed = parseWithHost(text);
-  if (parsed !== undefined) {
-    const query = parsed.search === "" ? "" : QUERY_PLACEHOLDER;
-    return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`;
+  const start = AUTHORITY_START_PATTERN.exec(text)?.[0] ?? "";
+  const at = lastIndexOfAtSign(text);
+  // The URL as it reads from its last `@` on, parsed once.
+  const rest = at === -1 ? text : `${start}${text.slice(at + 1)}`;
+  const parsed = parseWithHost(rest);
+  const encodedAt = encodedUserInfoEnd({ text: rest, parsed });
+  if (at === -1 && encodedAt === -1) {
+    return parsed === undefined ? cutAtQueryOrFragment(text) : showParsedUrl(parsed);
   }
-  return cutAtQueryOrFragment(text);
+  // Where the separator starts in `text` (`rest` drops what precedes the `@`
+  // after `start`), and where what follows it starts.
+  const separator = encodedAt === -1 ? at : encodedAt + (at === -1 ? 0 : at + 1 - start.length);
+  const afterSeparator = separator + (encodedAt === -1 ? 1 : ENCODED_AT_SIGN.length);
+  const queryOrFragment = text.search(/[?#]/);
+  if (queryOrFragment !== -1 && queryOrFragment < separator) {
+    return `${start}***${CUT_MARKER}`;
+  }
+  return `${start}***@${cutAtQueryOrFragment(text.slice(afterSeparator))}`;
 }
 
 /**
- * Where the user information of `text` ends: its last `@` (see `AT_SIGNS`),
- * or, when it has none and does not parse to a host, its last `%40`.
+ * Where the user information of the URL `text` ends when it is written with a
+ * percent-encoded `@` (`https://user:SECRET%40host/mcp`): the index of its last
+ * `%40`, when `text` neither parses to a host nor is a local file URL (see
+ * `isLocalFileUrl`); -1 otherwise. The parser reads `SECRET%40host` as a port
+ * there and refuses the URL, while a URL that does parse to a host has its
+ * user information, if any, before a literal `@`.
+ *
+ * Only `%40` itself is taken: a double-encoded `%2540` or an encoded fullwidth
+ * `@` is read as a separator by no client, so it is left as it is.
  */
-function findUserInfoSeparator(text: string): { index: number; length: number } | undefined {
-  const at = Math.max(...AT_SIGNS.map((sign) => text.lastIndexOf(sign)));
-  if (at !== -1) {
-    return { index: at, length: 1 };
-  }
-  if (parseWithHost(text) !== undefined) {
-    return undefined;
-  }
-  const encodedAt = text.lastIndexOf("%40");
-  return encodedAt === -1 ? undefined : { index: encodedAt, length: "%40".length };
+export function findEncodedUserInfoEnd(text: string): number {
+  return encodedUserInfoEnd({ text, parsed: parseWithHost(text) });
+}
+
+/** `findEncodedUserInfoEnd`, given `parseWithHost(text)`. */
+function encodedUserInfoEnd(params: { text: string; parsed: URL | undefined }): number {
+  const { text, parsed } = params;
+  return parsed === undefined && !isLocalFileUrl(text) ? text.lastIndexOf(ENCODED_AT_SIGN) : -1;
 }
 
 /** `text` parsed as a URL, when it parses and has a host. */
@@ -103,6 +141,16 @@ function parseWithHost(text: string): URL | undefined {
   }
   const parsed = new URL(text);
   return parsed.host === "" ? undefined : parsed;
+}
+
+/**
+ * A URL that parsed to a host, in the form a diagnostic shows it: its scheme,
+ * host and path, with `?…` for a non-empty query string. Its user information
+ * and fragment are left out.
+ */
+export function showParsedUrl(parsed: URL): string {
+  const query = parsed.search === "" ? "" : QUERY_PLACEHOLDER;
+  return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`;
 }
 
 /**
@@ -123,7 +171,7 @@ export function quoteUrlForLog(url: string): string {
  * `text` up to its first `?` or `#`, followed by `?…` when what was cut starts
  * with a non-empty query string.
  */
-function cutAtQueryOrFragment(text: string): string {
+export function cutAtQueryOrFragment(text: string): string {
   const cut = text.search(/[?#]/);
   if (cut === -1) {
     return text;

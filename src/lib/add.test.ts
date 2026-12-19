@@ -26,7 +26,7 @@ import {
 } from "../constants/rulesync-paths.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { RulesyncSubagent } from "../features/subagents/rulesync-subagent.js";
-import { createMockLogger, getLoggedText } from "../test-utils/mock-logger.js";
+import { createMockLogger, getErrorChainText, getLoggedText } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { ensureDir, fileExists, readFileContent, writeFileContent } from "../utils/file.js";
 import { addCommand } from "./add.js";
@@ -704,51 +704,56 @@ describe("addCommand", () => {
     ]);
   });
 
-  it("should redact credentials when the source is already declared", async () => {
-    const configPath = join(testDir, "rulesync.jsonc");
-    const originalContent = `{
-  "targets": ["claudecode"],
-  "features": ["skills"],
-  "sources": [{ "source": "https://github.com/owner/repo.git?access_token=SECRET" }]
+  it.each([
+    {
+      where: "in rulesync.jsonc",
+      localConfig: undefined,
+      message:
+        'Source "https://github.com/owner/repo.git?…" is already declared in rulesync.jsonc. Edit the existing entry to change its options.',
+    },
+    {
+      where: "in the effective configuration",
+      localConfig: "rulesync.local.jsonc",
+      message:
+        'Source "https://github.com/owner/repo.git?…" is already declared in the effective configuration. Edit the existing entry to change its options.',
+    },
+  ])(
+    "should redact credentials when the source is already declared $where",
+    async ({ localConfig, message }) => {
+      const source = "https://github.com/owner/repo.git?access_token=SECRET";
+      const configPath = join(testDir, "rulesync.jsonc");
+      const declaration = `{
+  "sources": [{ "source": "${source}" }]
 }
 `;
-    await writeFileContent(configPath, originalContent);
-
-    await expect(
-      addCommand(logger, { source: "https://github.com/owner/repo.git?access_token=SECRET" }),
-    ).rejects.toThrow(
-      'Source "https://github.com/owner/repo.git?…" is already declared in rulesync.jsonc. Edit the existing entry to change its options.',
-    );
-
-    expect(await readFileContent(configPath)).toBe(originalContent);
-    expect(resolveAndFetchSources).not.toHaveBeenCalled();
-  });
-
-  it("should redact credentials when the source is already declared in the effective configuration", async () => {
-    const configPath = join(testDir, "rulesync.jsonc");
-    await writeFileContent(
-      configPath,
-      `{
+      const originalContent =
+        localConfig === undefined
+          ? `{
+  "targets": ["claudecode"],
+  "features": ["skills"],
+  "sources": [{ "source": "${source}" }]
+}
+`
+          : `{
   "targets": ["claudecode"],
   "features": ["skills"]
 }
-`,
-    );
-    await writeFileContent(
-      join(testDir, "rulesync.local.jsonc"),
-      `{
-  "sources": [{ "source": "https://github.com/owner/repo.git?access_token=SECRET" }]
-}
-`,
-    );
+`;
+      await writeFileContent(configPath, originalContent);
+      if (localConfig !== undefined) {
+        await writeFileContent(join(testDir, localConfig), declaration);
+      }
 
-    await expect(
-      addCommand(logger, { source: "https://github.com/owner/repo.git?access_token=SECRET" }),
-    ).rejects.toThrow(
-      'Source "https://github.com/owner/repo.git?…" is already declared in the effective configuration. Edit the existing entry to change its options.',
-    );
-    expect(resolveAndFetchSources).not.toHaveBeenCalled();
-  });
+      const error = await addCommand(logger, { source }).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(message);
+      expect(getErrorChainText(error)).not.toContain("SECRET");
+      expect(getLoggedText(logger)).not.toContain("SECRET");
+      expect(await readFileContent(configPath)).toBe(originalContent);
+      expect(resolveAndFetchSources).not.toHaveBeenCalled();
+    },
+  );
 
   it("should reject a config symlink that resolves outside the project root", async () => {
     const projectRoot = join(testDir, "project");
