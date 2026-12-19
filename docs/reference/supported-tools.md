@@ -256,7 +256,7 @@ trusted list, because a folder's rules, skills, hooks and plugins load
 automatically ([cline/cline#15857](https://github.com/cline/cline/pull/15857)).
 The project-scope output Rulesync generates for the `cline` target (`AGENTS.md`,
 `.clinerules/*.md`, `.clinerules/workflows/`, `.clinerules/hooks/`,
-`.cline/skills/` and `.cline/agents/`) is therefore not used on a fresh clone
+`.cline/skills/`, `.cline/agents/` and `.clineignore`) is therefore not used on a fresh clone
 until each user trusts the folder:
 
 - Trust is per exact folder. Trusting a parent folder, such as the home
@@ -269,8 +269,8 @@ until each user trusts the folder:
 - A non-interactive CLI run (CI, scripts, piped input) in an untrusted folder
   exits with code 1. Set `CLINE_TRUST_WORKSPACE=1` in the job's environment to
   allow it ([CLI reference](https://docs.cline.bot/cli/cli-reference)); the
-  variable does not add the folder to the trusted list, and setting it in the
-  project's own `.env` file does not count.
+  variable does not add the folder to the trusted list, and the released CLI
+  does not read it from the project's `.env` file.
 
 Rulesync does not write the trusted list: it is a per-machine security decision
 keyed by an absolute path. Global output (`--global`) lives outside any project
