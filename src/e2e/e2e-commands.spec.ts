@@ -806,6 +806,23 @@ describe("E2E: commands (import)", () => {
     ).toBe(false);
   });
 
+  it("should derive the description of a frontmatter-less junie command", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".junie", "commands", "deploy.md"),
+      "# Deploy\n\nDeploy the app to staging and report the URL.\n",
+    );
+
+    await runImport({ target: "junie", features: "commands" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
+    );
+    expect(importedContent).toContain("description: Deploy the app to staging and report the URL.");
+    expect(importedContent).toContain("# Deploy");
+  });
+
   it("should import goose commands (recipe YAML)", async () => {
     const testDir = getTestDir();
 

@@ -183,6 +183,92 @@ describe("Goose models mapping", () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("updating"));
   });
 
+  it("writes dynamic_models: false for a provider with models, so Goose lists the declared ones", async () => {
+    const [file] = await GooseModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncModels: rulesyncModelsFixture(testDir, GOOSE_SOURCE),
+      logger: createMockLogger(),
+    });
+    expect(JSON.parse(file!.getFileContent())).toMatchObject({ dynamic_models: false });
+
+    // A provider without models is left to Goose's discovery.
+    const [open] = await GooseModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncModels: rulesyncModelsFixture(testDir, {
+        providers: { open: { api: "http://x/v1" } },
+      }),
+      logger: createMockLogger(),
+    });
+    expect(JSON.parse(open!.getFileContent())).not.toHaveProperty("dynamic_models");
+  });
+
+  it("takes dynamic_models from the goose block, and warns about one on a shared provider", async () => {
+    const logger = createMockLogger();
+    const files = await GooseModels.getAuxiliaryFiles({
+      outputRoot: testDir,
+      global: true,
+      rulesyncModels: rulesyncModelsFixture(testDir, {
+        providers: {
+          my_local: MODELS_SOURCE.providers.local,
+          shared: { ...MODELS_SOURCE.providers.local, dynamic_models: true },
+        },
+        goose: {
+          providers: { my_local: { ...MODELS_SOURCE.providers.local, dynamic_models: true } },
+        },
+      }),
+      logger,
+    });
+    const [mine, shared] = files.map((file) => JSON.parse(file.getFileContent()));
+    expect(mine.dynamic_models).toBe(true);
+    expect(shared.dynamic_models).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('provider "shared" sets `dynamic_models` outside the `goose` block'),
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the dynamic_models of an existing file unless the goose block sets one", () => {
+    const generated = toGooseProvider({ id: "p", provider: MODELS_SOURCE.providers.local })!;
+    const existingContent = JSON.stringify({ name: "p", dynamic_models: true });
+    expect(
+      mergeGooseProvider({ relativePath: "p.json", existingContent, generated }).dynamic_models,
+    ).toBe(true);
+    expect(
+      mergeGooseProvider({
+        relativePath: "p.json",
+        existingContent,
+        generated: { ...generated, dynamic_models: false },
+      }).dynamic_models,
+    ).toBe(false);
+    // Goose writes `null` for a provider it creates; that is no choice to keep.
+    expect(
+      mergeGooseProvider({
+        relativePath: "p.json",
+        existingContent: JSON.stringify({ name: "p", dynamic_models: null }),
+        generated,
+      }).dynamic_models,
+    ).toBe(false);
+  });
+
+  it("warns when dynamic_models: false meets an empty model list", () => {
+    const logger = createMockLogger();
+    mergeGooseProvider({
+      relativePath: "p.json",
+      existingContent: null,
+      generated: toGooseProvider({
+        id: "p",
+        provider: { api: "http://x/v1" },
+        dynamicModels: false,
+      })!,
+      logger,
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("sets `dynamic_models: false` but declares no models"),
+    );
+  });
+
   it("keeps an auth command instead of writing api_key_env next to it", () => {
     const logger = createMockLogger();
     const merged = mergeGooseProvider({
@@ -377,6 +463,49 @@ describe("Goose models mapping", () => {
     // without quoting the unparseable content.
     expect(logger.warn).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain("sk-secret");
+  });
+
+  it("imports a dynamic_models generate would not write into the goose block", async () => {
+    const model = { name: "m1", context_limit: 128000 };
+    const files = {
+      discover: { models: [model], dynamic_models: true },
+      fixed: { models: [model], dynamic_models: false },
+      unset: { models: [model], dynamic_models: null },
+      catalog: { dynamic_models: false },
+    };
+    for (const [name, fields] of Object.entries(files)) {
+      await writeFileContent(
+        join(testDir, PROVIDERS_DIR, `${name}.json`),
+        JSON.stringify({ name, engine: "openai", base_url: "http://x/v1", ...fields }),
+      );
+    }
+    const goose = await GooseModels.fromFile({ outputRoot: testDir, global: true });
+    const json = goose.toRulesyncModels().getJson();
+    expect(Object.keys(json.providers)).toEqual(["catalog", "discover", "fixed", "unset"]);
+    expect(json.providers.discover).not.toHaveProperty("dynamic_models");
+    expect(json.goose).toEqual({
+      providers: {
+        catalog: { ...json.providers.catalog, dynamic_models: false },
+        discover: { ...json.providers.discover, dynamic_models: true },
+      },
+    });
+
+    // Generating from the import writes the same booleans back; the unset
+    // provider, which has models, gets the default `false`.
+    const written = await GooseModels.getAuxiliaryFiles({
+      outputRoot: join(testDir, "fresh"),
+      global: true,
+      rulesyncModels: rulesyncModelsFixture(testDir, json),
+      logger: createMockLogger(),
+    });
+    expect(
+      Object.fromEntries(
+        written.map((file) => {
+          const content = JSON.parse(file.getFileContent());
+          return [content.name, content.dynamic_models];
+        }),
+      ),
+    ).toEqual({ catalog: false, discover: true, fixed: false, unset: false });
   });
 
   it("imports a provider under the name Goose registers, and warns when the file name differs", async () => {
