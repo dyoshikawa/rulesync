@@ -223,7 +223,43 @@ describe("FxPermissions", () => {
         ".env": "deny",
         "secrets/**": "deny",
         "/home/user/.ssh/**": "deny",
+        // fx matches a path inside the workspace relative to its root, so the
+        // relative suffixes cover fx started in the home directory or above.
+        "home/user/.ssh/**": "deny",
+        "user/.ssh/**": "deny",
+        ".ssh/**": "deny",
       });
+    });
+
+    it("should widen a character class in a restriction, which fx reads literally", () => {
+      const permission = convertToFxPermission({
+        permission: { bash: { "rm [ab].txt": "deny", "cat [ab].txt": "allow" } },
+        home: HOME,
+      });
+
+      expect(permission.bash).toEqual({
+        "cat [ab].txt": "allow",
+        "rm [ab].txt": "deny",
+        "rm ?.txt": "deny",
+      });
+    });
+
+    it("should widen a brace alternation in a restriction to *", () => {
+      const permission = convertToFxPermission({
+        permission: { read: { "{a,{b,c}}.env": "deny" } },
+        home: HOME,
+      });
+
+      expect(permission.read).toEqual({ "{a,{b,c}}.env": "deny", "*.env": "deny" });
+    });
+
+    it("should trim categories and patterns as fx does", () => {
+      const permission = convertToFxPermission({
+        permission: { " bash ": { " git * ": "allow", rm: "deny" }, bash: { rm: "ask" } },
+        home: HOME,
+      });
+
+      expect(permission).toEqual({ bash: { "git *": "allow", rm: "deny" } });
     });
 
     it("should keep every globstar spelling of a path restriction", () => {
@@ -288,6 +324,7 @@ describe("FxPermissions", () => {
       const permission = convertToFxPermission({
         permission: {
           "mcp__my.server__read_page": { "*": "allow" },
+          mcp__café__x: { "*": "deny" },
           mcp__files: { "*": "deny" },
           mcp__files__read_page: { "*": "allow" },
           mcp__git__push: { "origin *": "allow" },
@@ -298,12 +335,48 @@ describe("FxPermissions", () => {
 
       expect(permission).toEqual({
         mcp_my_server_read_page: { "*": "allow" },
+        // fx replaces each UTF-8 byte that is not [A-Za-z0-9_-].
+        mcp_caf___x: { "*": "deny" },
         "mcp_files_*": { "*": "deny" },
         // The whole-server deny also decides this tool, so it is restated.
         mcp_files_read_page: { "*": "deny" },
         // A narrower allow has no tool-name form, so it collapses to ask.
         mcp_git_push: { "*": "ask" },
       });
+    });
+
+    it("should not push one server's deny onto another server", () => {
+      const permission = convertToFxPermission({
+        permission: { mcp__a: { "*": "allow" }, mcp__b: { "*": "deny" } },
+        home: HOME,
+      });
+
+      expect(permission).toEqual({ "mcp_a_*": { "*": "allow" }, "mcp_b_*": { "*": "deny" } });
+    });
+
+    it("should write a whole-server key before the tool keys it covers", () => {
+      const permission = convertToFxPermission({
+        permission: { mcp__github__delete_repo: { "*": "deny" }, mcp__github: { "*": "allow" } },
+        home: HOME,
+      });
+
+      // The tool deny stays on its tool; the server allow is not narrowed.
+      expect(Object.entries(permission)).toEqual([
+        ["mcp_github_*", { "*": "allow" }],
+        ["mcp_github_delete_repo", { "*": "deny" }],
+      ]);
+    });
+
+    it("should not push a tool-name key's deny onto the broader permission key", () => {
+      const permission = convertToFxPermission({
+        permission: { write_file: { "*": "deny" }, edit: { "src/**": "allow" } },
+        home: HOME,
+      });
+
+      expect(Object.entries(permission)).toEqual([
+        ["edit", { "src/**": "allow" }],
+        ["write_file", { "*": "deny" }],
+      ]);
     });
 
     it("should skip categories fx has no key for", () => {
@@ -381,6 +454,28 @@ describe("FxPermissions", () => {
         ],
       },
       {
+        name: "a home-relative deny with fx started in the home directory",
+        canonical: { read: { "~/.ssh/**": "deny", "*": "allow" } },
+        checks: [
+          { key: "read", target: ".ssh/id_rsa", expected: "deny" },
+          { key: "read", target: "/home/user/.ssh/id_rsa", expected: "deny" },
+          { key: "read", target: "user/.ssh/id_rsa", expected: "deny" },
+        ],
+      },
+      {
+        name: "a whole-server MCP deny under a tool allow",
+        canonical: { mcp__github__get_issue: { "*": "allow" }, mcp__github: { "*": "deny" } },
+        checks: [
+          { key: "mcp_github_get_issue", target: "*", expected: "deny" },
+          { key: "mcp_github_push", target: "*", expected: "deny" },
+        ],
+      },
+      {
+        name: "an MCP tool deny under a whole-server allow",
+        canonical: { mcp__github__delete_repo: { "*": "deny" }, mcp__github: { "*": "allow" } },
+        checks: [{ key: "mcp_github_delete_repo", target: "*", expected: "deny" }],
+      },
+      {
         name: "a write deny folded into an edit allow",
         canonical: { edit: { "*": "allow" }, write: { "dist/**": "deny" } },
         checks: [{ key: "edit", target: "dist/app.js", expected: "deny" }],
@@ -448,10 +543,40 @@ describe("FxPermissions", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("bogus"));
     });
 
+    it("should read actions in any letter case, as fx does", () => {
+      expect(
+        convertFromFxPermission({
+          permission: { bash: { "rm *": "DENY", ls: "Allow" } },
+          home: HOME,
+        }).permission,
+      ).toEqual({ bash: { "rm *": "deny", ls: "allow" } });
+      expect(convertFromFxPermission({ permission: "Ask", home: HOME }).permission).toEqual({
+        "*": { "*": "ask" },
+      });
+    });
+
+    it("should warn that an imported all-tools allow is wider than in fx", () => {
+      const logger = createMockLogger();
+      convertFromFxPermission({ permission: "allow", home: HOME, logger });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("fx authorizes no web_fetch host with it"),
+      );
+    });
+
+    it("should keep a hand-written relative deny that only looks generated", () => {
+      const imported = convertFromFxPermission({
+        permission: { read: { ".ssh/**": "deny", "/home/user/.ssh/**": "deny" } },
+        home: HOME,
+      });
+
+      expect(imported.permission.read).toEqual({ ".ssh/**": "deny", "~/.ssh/**": "deny" });
+    });
+
     it("should round-trip what generation wrote", () => {
       const canonical: Record<string, Rules> = {
         bash: { "git *": "allow", "rm *": "deny" },
-        read: { "src/**": "allow", "**/.env": "deny", "~/.aws/**": "deny" },
+        read: { "src/**": "allow", "**/.env": "deny", "~/.aws/**": "deny", "[ab].key": "deny" },
         webfetch: { "domain:docs.rs": "allow", "evil.com": "deny" },
       };
 

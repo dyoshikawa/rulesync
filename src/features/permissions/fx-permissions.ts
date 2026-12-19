@@ -5,6 +5,7 @@ import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { isPermissionAction, type PermissionAction } from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
+import { globsIntersect } from "../../utils/glob.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
@@ -70,22 +71,6 @@ const FX_UNSUPPORTED_CATEGORIES: ReadonlySet<string> = new Set(["agent", "notebo
 /** fx keys whose rules match a workspace-relative or absolute path. */
 const FX_PATH_KEYS: ReadonlySet<string> = new Set(["read", "edit", "glob", "grep"]);
 
-/**
- * The tool names each fx permission key covers. fx matches a rule's key
- * against both the permission name and the tool name, so a hand-written
- * `write_file` key and the `edit` key can decide the same call.
- *
- * @see https://github.com/vercel-labs/fx/blob/v0.0.21/src/core/permissions/permissions.zig (`permissionNameForTool`)
- */
-const FX_KEY_TOOL_NAMES: Record<string, readonly string[]> = {
-  bash: ["run_command"],
-  read: ["read_file"],
-  edit: ["write_file", "edit_file"],
-  glob: ["glob_files"],
-  grep: ["grep_files"],
-  skill: ["install_skill"],
-};
-
 const WEB_FETCH_KEY = "web_fetch";
 const WEB_SEARCH_KEY = "web_search";
 const DOMAIN_PREFIX = "domain:";
@@ -124,9 +109,16 @@ function isIntegerLikeKey(key: string): boolean {
   return /^(?:0|[1-9][0-9]*)$/.test(key) && Number(key) < 2 ** 32 - 1;
 }
 
-/** A server or tool name as fx writes it in an MCP permission name. */
+/**
+ * A server or tool name as fx writes it in an MCP permission name: each UTF-8
+ * byte other than a letter, a digit, `-` or `_` becomes `_` (`café` →
+ * `caf__`). Wildcards are kept.
+ */
 function toFxMcpSegment(value: string): string {
-  return value.replace(/[^A-Za-z0-9_\-*?]/g, "_");
+  return Array.from(new TextEncoder().encode(value), (byte) => {
+    const char = String.fromCharCode(byte);
+    return /[A-Za-z0-9_\-*?]/.test(char) && byte < 0x80 ? char : "_";
+  }).join("");
 }
 
 /**
@@ -290,60 +282,182 @@ function toFxWebFetchRules({ rules, logger }: { rules: Rules; logger?: Logger })
 }
 
 /**
+ * The relative spellings of an absolute path restriction. fx matches a path
+ * inside the workspace relative to the workspace root, so when fx runs in an
+ * ancestor of the path (`~/.ssh/**` with fx started in the home directory) only
+ * a relative rule (`.ssh/**`) matches. Every suffix that still names something
+ * is added; a suffix of wildcards only (`**`) is not, since it would restrict
+ * every path of every workspace.
+ */
+function relativeSuffixes(pattern: string): string[] {
+  if (!pattern.startsWith("/")) return [];
+  const parts = pattern.slice(1).split("/");
+  return parts
+    .map((_, index) => parts.slice(index).join("/"))
+    .filter((suffix) => !/^[*?/]*$/.test(suffix));
+}
+
+/**
+ * fx reads `[` and `{` literally, so in a restriction a `[...]` class is
+ * widened to `?` (any one character) and a `{a,b}` alternation to `*`, which
+ * cover every input the canonical glob names.
+ */
+function widenCharacterClasses(pattern: string): string {
+  let widened = pattern.replace(/\[!?\^?\]?[^\]]*\]/g, "?");
+  // Inner alternations first, so a nested one (`{a,{b,c}}`) is widened whole.
+  while (/\{[^{}]*\}/.test(widened)) widened = widened.replace(/\{[^{}]*\}/g, "*");
+  return widened;
+}
+
+/**
+ * The spellings fx needs, besides `pattern` itself, for a deny or ask to cover
+ * what the canonical pattern covers. `implied` ones name inputs the canonical
+ * pattern names too; `widened` ones may name more (fail-closed): `**\/` segments dropped (fx's `*` crosses
+ * `/`, so `**\/.env` needs a `/` before `.env`), the relative suffixes of an
+ * absolute path, a trailing ` *` optional on commands (`rm *` and `rm`), and
+ * `[...]` classes widened to `?` and `{a,b}` alternations to `*`. The all-tools `*` key also gets the path
+ * spelling (`./` dropped, `~` expanded), since its patterns are matched
+ * against paths and commands alike.
+ */
+function restrictionSpellings({
+  key,
+  pattern,
+  home,
+}: {
+  key: string;
+  pattern: string;
+  home: string;
+}): { implied: string[]; widened: string[] } {
+  const isAllTools = key === ALL_TOOLS_PERMISSION_CATEGORY;
+  const isPathKey = FX_PATH_KEYS.has(key) || isAllTools;
+  const implied = new Set<string>([pattern]);
+  if (isAllTools) implied.add(toFxPathPattern(pattern, home));
+  if ((key === "bash" || isAllTools) && pattern.endsWith(" *") && pattern.trim() !== "*") {
+    implied.add(pattern.slice(0, -2));
+  }
+  if (isPathKey) {
+    for (const spelling of Array.from(implied)) {
+      for (const variant of globstarVariants(spelling)) implied.add(variant);
+    }
+  }
+  const widened = new Set<string>();
+  if (isPathKey) {
+    for (const spelling of implied) {
+      for (const suffix of relativeSuffixes(spelling)) {
+        widened.add(suffix);
+        for (const variant of globstarVariants(suffix)) widened.add(variant);
+      }
+    }
+  }
+  for (const spelling of [...implied, ...widened]) widened.add(widenCharacterClasses(spelling));
+  const keep = (spelling: string): boolean => spelling !== pattern && spelling.trim() !== "";
+  return {
+    implied: [...implied].filter(keep),
+    widened: [...widened].filter((spelling) => keep(spelling) && !implied.has(spelling)),
+  };
+}
+
+/**
  * One canonical category's rules in fx's spelling. Path keys drop a leading
- * `./` and expand `~`; a deny or ask also gets the spellings fx needs to cover
- * what the canonical pattern covers (`**\/` segments dropped, a trailing ` *`
- * optional on commands). The all-tools `*` key gets those as extra spellings
- * only, since its patterns are also matched against commands.
+ * `./` and expand `~`; a deny or ask also gets the spellings of
+ * `restrictionSpellings`. An allow is written as authored, which can only
+ * narrow it.
  */
 function toFxRules({ key, rules, home }: { key: string; rules: Rules; home: string }): Rules {
   const result: Rules = {};
-  const isPathKey = FX_PATH_KEYS.has(key);
-  const isAllTools = key === ALL_TOOLS_PERMISSION_CATEGORY;
   for (const [pattern, action] of Object.entries(rules)) {
-    const spellings = new Set<string>();
-    if (isPathKey) {
-      spellings.add(toFxPathPattern(pattern, home));
-    } else {
-      spellings.add(pattern);
-      if (isAllTools && action !== "allow") spellings.add(toFxPathPattern(pattern, home));
-    }
-    if (action !== "allow") {
-      if (isPathKey || isAllTools) {
-        for (const spelling of Array.from(spellings)) {
-          for (const variant of globstarVariants(spelling)) spellings.add(variant);
-        }
-      }
-      if ((key === "bash" || isAllTools) && pattern.endsWith(" *") && pattern.trim() !== "*") {
-        spellings.add(pattern.slice(0, -2));
-      }
-    }
-    for (const spelling of spellings) {
-      if (spelling.trim() !== "") addStricter(result, spelling, action);
-    }
+    const base = FX_PATH_KEYS.has(key) ? toFxPathPattern(pattern, home) : pattern;
+    addStricter(result, base, action);
+    if (action === "allow") continue;
+    const { implied, widened } = restrictionSpellings({ key, pattern: base, home });
+    for (const spelling of [...implied, ...widened]) addStricter(result, spelling, action);
   }
   return result;
 }
 
-/** The names a key can match a call by: itself and the tool names it covers. */
-function namesOfKey(key: string): string[] {
-  return [key, ...(lookupOwn({ record: FX_KEY_TOOL_NAMES, key }) ?? [])];
+/**
+ * The `[permission, tool]` names of fx's built-in calls that have a permission
+ * key of their own. fx matches a rule's key against both names, so a
+ * hand-written `write_file` key and the `edit` key can decide the same call.
+ *
+ * @see https://github.com/vercel-labs/fx/blob/v0.0.21/src/core/permissions/permissions.zig (`permissionNameForTool`)
+ */
+const FX_BUILTIN_CALLS: ReadonlyArray<readonly [string, string]> = [
+  ["bash", "run_command"],
+  ["read", "read_file"],
+  ["edit", "write_file"],
+  ["edit", "edit_file"],
+  ["glob", "glob_files"],
+  ["grep", "grep_files"],
+  ["skill", "skill"],
+  ["skill", "install_skill"],
+  ["web_fetch", "web_fetch"],
+  ["web_search", "web_search"],
+];
+
+/** The calls a key without wildcards decides. */
+function callsOfLiteralKey(key: string): ReadonlyArray<readonly [string, string]> {
+  const builtin = FX_BUILTIN_CALLS.filter(
+    ([permission, tool]) => permission === key || tool === key,
+  );
+  return builtin.length > 0 ? builtin : [[key, key]];
+}
+
+function keyDecidesCall(key: string, [permission, tool]: readonly [string, string]): boolean {
+  return fxWildcardMatch(key, permission) || fxWildcardMatch(key, tool);
 }
 
 /**
- * Whether two fx keys can both decide one call. The all-tools `*` key decides
- * every call; a wildcard key decides the calls whose names it matches; two
- * wildcard keys are assumed to overlap.
+ * Whether key `broad` decides every call key `narrow` decides: the all-tools
+ * `*` key covers every key; a key covers a key without wildcards when it
+ * decides all of that key's calls (`edit` covers `write_file`, `mcp_github_*`
+ * covers `mcp_github_delete_repo`); between two wildcard keys, a key with no
+ * `?` covers the other when it matches the other's text with every wildcard
+ * of that text inside one of its own `*`.
  */
-function keysMayOverlap(left: string, right: string): boolean {
+function keyCovers(broad: string, narrow: string): boolean {
+  if (broad === narrow || broad === ALL_TOOLS_PERMISSION_CATEGORY) return true;
+  if (narrow === ALL_TOOLS_PERMISSION_CATEGORY) return false;
+  if (!hasWildcard(narrow)) {
+    return callsOfLiteralKey(narrow).every((call) => keyDecidesCall(broad, call));
+  }
+  return hasWildcard(broad) && !broad.includes("?") && fxWildcardMatch(broad, narrow);
+}
+
+/** Whether two keys can both decide one call. */
+function keysOverlap(left: string, right: string): boolean {
   if (left === ALL_TOOLS_PERMISSION_CATEGORY || right === ALL_TOOLS_PERMISSION_CATEGORY) {
     return true;
   }
-  if (hasWildcard(left) && hasWildcard(right)) return true;
-  return (
-    namesOfKey(right).some((name) => fxWildcardMatch(left, name)) ||
-    namesOfKey(left).some((name) => fxWildcardMatch(right, name))
+  if (hasWildcard(left) && hasWildcard(right)) return globsIntersect(left, right);
+  if (hasWildcard(left)) return callsOfLiteralKey(right).some((call) => keyDecidesCall(left, call));
+  if (hasWildcard(right))
+    return callsOfLiteralKey(left).some((call) => keyDecidesCall(right, call));
+  return callsOfLiteralKey(left).some(([permission, tool]) =>
+    callsOfLiteralKey(right).some(([p, t]) => p === permission && t === tool),
   );
+}
+
+function strictlyCovers(broad: string, narrow: string): boolean {
+  return keyCovers(broad, narrow) && !keyCovers(narrow, broad);
+}
+
+/**
+ * The keys with every key written before the keys it strictly covers (the
+ * all-tools `*` key first), keeping the given order otherwise. fx applies the
+ * last matching rule, so a narrow key written after a broad one decides its
+ * own calls.
+ */
+function orderBroadBeforeNarrow(keys: readonly string[]): string[] {
+  const remaining = [...keys];
+  const ordered: string[] = [];
+  while (remaining.length > 0) {
+    const index = remaining.findIndex(
+      (key) => !remaining.some((other) => other !== key && strictlyCovers(other, key)),
+    );
+    ordered.push(...remaining.splice(index === -1 ? 0 : index, 1));
+  }
+  return ordered;
 }
 
 function createPatternsOverlap(): (restriction: string, other: string) => boolean {
@@ -362,49 +476,71 @@ function createPatternsOverlap(): (restriction: string, other: string) => boolea
 }
 
 /**
+ * Whether the deny/ask rules of `source` must be restated in `target`. A key
+ * written before a key it strictly covers is overridden there by the narrow
+ * key's own rules, so its restrictions are restated into the narrow key; the
+ * narrow key's rules are never pushed onto the broad key, which decides other
+ * calls too. Keys that only partly overlap (two wildcard keys) restate each
+ * other's restrictions, the fail-closed choice.
+ */
+function restatesInto({
+  source,
+  target,
+  position,
+}: {
+  source: string;
+  target: string;
+  position: ReadonlyMap<string, number>;
+}): boolean {
+  if (source === target || !keysOverlap(source, target)) return false;
+  return !(strictlyCovers(target, source) && position.get(target)! < position.get(source)!);
+}
+
+/**
  * fx flattens the `permission` object in key order and the last matching rule
  * wins, across keys too: the `*` key decides every call, and a later key's
  * allow would override an earlier key's deny on the same call. Canonically the
- * stricter rule wins whatever its key, so every deny or ask of a key that can
- * decide the same calls as another key is restated in that other key when it
- * overlaps one of its looser rules. Each key's rules are then ordered allow,
- * ask, deny, so the last matching rule fx reads is the strictest one.
+ * stricter rule wins whatever its key, so the keys are written broad before
+ * narrow and every deny or ask of a key is restated in each key that overrides
+ * it on a shared call (see `restatesInto`) when it overlaps one of that key's
+ * looser rules. Each key's rules are then ordered allow, ask, deny, so the last
+ * matching rule fx reads is the strictest one.
  */
 function restateOverlappingRestrictions(keys: Map<string, Rules>): {
   keys: Map<string, Rules>;
   restated: string[];
 } {
+  const order = orderBroadBeforeNarrow([...keys.keys()]);
+  const position = new Map(order.map((key, index) => [key, index]));
   const overlap = createPatternsOverlap();
   const restated: string[] = [];
   const result = new Map<string, Rules>();
-  for (const [key, rules] of keys) {
-    const next: Rules = { ...rules };
-    if (key !== ALL_TOOLS_PERMISSION_CATEGORY) {
-      const restrictions = [...keys]
-        .filter(([otherKey]) => otherKey !== key && keysMayOverlap(otherKey, key))
-        .flatMap(([otherKey, otherRules]) =>
-          Object.entries(otherRules)
-            .filter(([, action]) => action !== "allow")
-            .map(([pattern, action]) => ({ otherKey, pattern, action })),
+  for (const key of order) {
+    const next: Rules = { ...keys.get(key) };
+    const restrictions = order
+      .filter((source) => restatesInto({ source, target: key, position }))
+      .flatMap((source) =>
+        Object.entries(keys.get(source)!)
+          .filter(([, action]) => action !== "allow")
+          .map(([pattern, action]) => ({ source, pattern, action })),
+      );
+    // A restated catch-all ask is itself looser than a deny the other key
+    // holds (`{"*": {"*": "ask", ".env": "deny"}}`), so restating runs until
+    // nothing changes.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const { source, pattern, action } of restrictions) {
+        const overlapsLooserRule = Object.entries(next).some(
+          ([ownPattern, ownAction]) =>
+            isStricterAction({ action, existing: ownAction }) && overlap(pattern, ownPattern),
         );
-      // A restated catch-all ask is itself looser than a deny the other key
-      // holds (`{"*": {"*": "ask", ".env": "deny"}}`), so restating runs until
-      // nothing changes.
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const { otherKey, pattern, action } of restrictions) {
-          const overlapsLooserRule = Object.entries(next).some(
-            ([ownPattern, ownAction]) =>
-              isStricterAction({ action, existing: ownAction }) && overlap(pattern, ownPattern),
-          );
-          if (!overlapsLooserRule) continue;
-          const before = Object.hasOwn(next, pattern) ? next[pattern] : undefined;
-          addStricter(next, pattern, action);
-          if (next[pattern] !== before) {
-            changed = true;
-            restated.push(`${otherKey} ${pattern} (${action}) in ${key}`);
-          }
+        if (!overlapsLooserRule) continue;
+        const before = Object.hasOwn(next, pattern) ? next[pattern] : undefined;
+        addStricter(next, pattern, action);
+        if (next[pattern] !== before) {
+          changed = true;
+          restated.push(`${source} ${pattern} (${action}) in ${key}`);
         }
       }
     }
@@ -462,13 +598,15 @@ function toFxKeys({
   const keys = new Map<string, Rules>();
   const skipped: string[] = [];
   const collapsed: string[] = [];
-  const categories = Object.entries(permission).toSorted(
+  const categories = [...trimmedCategories(permission)].toSorted(
     ([left], [right]) =>
       Number(right === ALL_TOOLS_PERMISSION_CATEGORY) -
       Number(left === ALL_TOOLS_PERMISSION_CATEGORY),
   );
+  const wholeServerKeys: string[] = [];
   for (const [category, rules] of categories) {
     const entry = toFxEntry({ category, rules, home, logger, collapsed });
+    if (entry?.key.startsWith("mcp_") && entry.key.endsWith("_*")) wholeServerKeys.push(entry.key);
     if (entry === undefined) {
       skipped.push(category);
       continue;
@@ -489,7 +627,31 @@ function toFxKeys({
       `fx matches MCP and web_search rules by tool name only, so these categories were collapsed to one action (deny > ask > allow): ${collapsed.join(", ")}.`,
     );
   }
+  if (wholeServerKeys.length > 0) {
+    logger?.warn(
+      `fx names MCP tools mcp_<server>_<tool>, so the whole-server key(s) ${wholeServerKeys.join(", ")} also match the tools of any server whose name starts with the same name and "_" (mcp_a_* also matches server a_b).`,
+    );
+  }
   return keys;
+}
+
+/**
+ * The categories and patterns with surrounding whitespace removed, as fx
+ * trims them when it reads the file; rules that become the same keep the
+ * stricter action.
+ */
+function trimmedCategories(permission: Record<string, Rules>): Map<string, Rules> {
+  const result = new Map<string, Rules>();
+  for (const [rawCategory, rules] of Object.entries(permission)) {
+    const category = rawCategory.trim();
+    if (category === "") continue;
+    const trimmed: Rules = { ...result.get(category) };
+    for (const [pattern, action] of Object.entries(rules)) {
+      if (pattern.trim() !== "") addStricter(trimmed, pattern.trim(), action);
+    }
+    result.set(category, trimmed);
+  }
+  return result;
 }
 
 /**
@@ -553,6 +715,13 @@ export function convertToFxPermission({
   return orderFxKeys({ keys: restatedKeys, logger });
 }
 
+/** An action as fx reads it: `allow`, `ask` or `deny`, in any letter case. */
+function toFxAction(value: unknown): PermissionAction | undefined {
+  if (typeof value !== "string") return undefined;
+  const lowered = value.toLowerCase();
+  return isPermissionAction(lowered) ? lowered : undefined;
+}
+
 /** fx rules of one key, read from the settings file; invalid entries are reported. */
 function readFxRules({
   key,
@@ -564,7 +733,8 @@ function readFxRules({
   invalid: string[];
 }): Rules {
   if (typeof value === "string") {
-    if (isPermissionAction(value)) return { [CATCH_ALL_PATTERN]: value };
+    const action = toFxAction(value);
+    if (action !== undefined) return { [CATCH_ALL_PATTERN]: action };
     invalid.push(key);
     return {};
   }
@@ -576,32 +746,42 @@ function readFxRules({
   for (const [rawPattern, action] of Object.entries(value)) {
     const pattern = rawPattern.trim();
     if (pattern === "" || isPrototypePollutionKey(pattern)) continue;
-    if (!isPermissionAction(action)) {
+    const parsed = toFxAction(action);
+    if (parsed === undefined) {
       invalid.push(`${key} ${rawPattern}`);
       continue;
     }
-    addStricter(rules, pattern, action);
+    addStricter(rules, pattern, parsed);
   }
   return rules;
 }
 
-/** Drop the extra spellings `toFxRules` writes next to a pattern, so a round trip is stable. */
-function withoutGeneratedSpellings({ key, rules }: { key: string; rules: Rules }): Rules {
-  const isPathKey = FX_PATH_KEYS.has(key) || key === ALL_TOOLS_PERMISSION_CATEGORY;
-  const isCommandKey = key === "bash" || key === ALL_TOOLS_PERMISSION_CATEGORY;
+/**
+ * Drop the extra spellings generation writes next to a deny or ask, so a round
+ * trip is stable. A spelling the pattern implies canonically (`.env` beside
+ * `**\/.env`) is dropped whenever it is there with the same action. A widened
+ * one (a relative suffix, a `[...]` class as `?`) names more than the pattern,
+ * so it is dropped only when the whole set generation writes is there: a lone
+ * hand-written `.ssh/**` deny is kept rather than lost for the other tools.
+ */
+function withoutGeneratedSpellings({
+  key,
+  rules,
+  home,
+}: {
+  key: string;
+  rules: Rules;
+  home: string;
+}): Rules {
   const generated = new Set<string>();
+  const present = (spelling: string, action: PermissionAction): boolean =>
+    Object.hasOwn(rules, spelling) && rules[spelling] === action;
   for (const [pattern, action] of Object.entries(rules)) {
     if (action === "allow") continue;
-    const spellings: string[] = [];
-    if (isPathKey) spellings.push(...globstarVariants(pattern));
-    if (isCommandKey && pattern.endsWith(" *") && pattern.trim() !== "*") {
-      spellings.push(pattern.slice(0, -2));
-    }
-    if (key === ALL_TOOLS_PERMISSION_CATEGORY && pattern.startsWith("./") && pattern.length > 2) {
-      spellings.push(pattern.slice(2));
-    }
-    for (const spelling of spellings) {
-      if (spelling !== pattern && rules[spelling] === action) generated.add(spelling);
+    const { implied, widened } = restrictionSpellings({ key, pattern, home });
+    for (const spelling of implied) if (present(spelling, action)) generated.add(spelling);
+    if (widened.length > 0 && widened.every((spelling) => present(spelling, action))) {
+      for (const spelling of widened) generated.add(spelling);
     }
   }
   return Object.fromEntries(Object.entries(rules).filter(([pattern]) => !generated.has(pattern)));
@@ -664,14 +844,28 @@ function toCanonicalRules({
   dropped: string[];
 }): Rules {
   if (key === WEB_FETCH_KEY) return fromFxWebFetchRules({ rules, dropped });
-  if (!FX_PATH_KEYS.has(key) && key !== ALL_TOOLS_PERMISSION_CATEGORY) {
-    return withoutGeneratedSpellings({ key, rules });
-  }
+  const deduped = withoutGeneratedSpellings({ key, rules, home });
+  if (!FX_PATH_KEYS.has(key) && key !== ALL_TOOLS_PERMISSION_CATEGORY) return deduped;
   const unexpanded: Rules = {};
-  for (const [pattern, action] of Object.entries(rules)) {
+  for (const [pattern, action] of Object.entries(deduped)) {
     addStricter(unexpanded, fromFxPathPattern(pattern, home), action);
   }
-  return withoutGeneratedSpellings({ key, rules: unexpanded });
+  return unexpanded;
+}
+
+/**
+ * fx's all-tools allow authorizes no web_fetch host, so the canonical `*`
+ * allow it becomes may let other tools fetch where fx would not.
+ */
+function warnAboutAllToolsAllows({ rules, logger }: { rules?: Rules; logger?: Logger }): void {
+  const allows = Object.entries(rules ?? {})
+    .filter(([, action]) => action === "allow")
+    .map(([pattern]) => pattern);
+  if (allows.length > 0) {
+    logger?.warn(
+      `The fx all-tools "*" allow (${allows.join(", ")}) was imported as a canonical "*" allow, which other tools may apply more widely than fx: fx authorizes no web_fetch host with it. Narrow it in the Rulesync permissions file if needed.`,
+    );
+  }
 }
 
 /**
@@ -718,6 +912,7 @@ export function convertFromFxPermission({
       `fx authorizes a web_fetch allow only for an exact "domain:<host>", so these allow rules authorize nothing in fx and were not imported: ${dropped.join(", ")}.`,
     );
   }
+  warnAboutAllToolsAllows({ rules: shared[ALL_TOOLS_PERMISSION_CATEGORY], logger });
   return { permission: shared, fxPermission: fxOnly };
 }
 
