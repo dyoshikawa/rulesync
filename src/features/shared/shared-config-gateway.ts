@@ -711,8 +711,9 @@ const KIMI_CODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
     permissions: {
       kind: "replace-owned-keys",
       // `tools` is Kimi's global tool allow/deny switch, a second enforcement
-      // layer alongside `permission.rules`.
-      ownedKeys: ["permission", "default_permission_mode", "tools"],
+      // layer alongside `permission.rules`; `skills` holds the
+      // `[[skills.config]]` entries that turn a skill off by name or path.
+      ownedKeys: ["permission", "default_permission_mode", "tools", "skills"],
     },
   },
 };

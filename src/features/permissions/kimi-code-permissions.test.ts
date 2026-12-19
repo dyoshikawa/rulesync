@@ -306,6 +306,146 @@ describe("KimiCodePermissions [tools] section", () => {
   });
 });
 
+describe("KimiCodePermissions [skills] section", () => {
+  const skillsConfig = [
+    { name: "review-pr", enabled: false },
+    { path: "/home/me/.agents/skills/deploy/SKILL.md", enabled: false },
+  ];
+
+  it("should write the authored [[skills.config]] entries", () => {
+    const permissions = KimiCodePermissions.fromRulesyncPermissions({
+      outputRoot: ".",
+      rulesyncPermissions: rulesyncPermissions({
+        permission: {},
+        "kimi-code": { skills: { config: skillsConfig } },
+      }),
+    });
+    permissions.setFileContent("");
+
+    expect(permissions.getFileContent()).toContain("[[skills.config]]");
+    expect(smolToml.parse(permissions.getFileContent()).skills).toEqual({ config: skillsConfig });
+  });
+
+  it("should replace the existing entries but keep sibling keys rulesync does not author", () => {
+    // Shallow, like the Codex CLI `skills` override: the authored list wins
+    // as a whole, while a key rulesync does not author survives.
+    const config = generate({
+      json: { permission: {}, "kimi-code": { skills: { config: skillsConfig } } },
+      existingContent:
+        '[skills]\nsome_future_key = true\n\n[[skills.config]]\nname = "old"\nenabled = false\n',
+    });
+
+    expect(config.skills).toEqual({ some_future_key: true, config: skillsConfig });
+  });
+
+  it("should leave an existing section untouched when no skills override is authored", () => {
+    const config = generate({
+      json: { permission: {} },
+      existingContent: '[[skills.config]]\nname = "review-pr"\nenabled = false\n',
+    });
+
+    expect(config.skills).toEqual({ config: [{ name: "review-pr", enabled: false }] });
+  });
+
+  it.each([
+    { name: "no name or path", entry: { enabled: false } },
+    { name: "both name and path", entry: { name: "a", path: "/a/SKILL.md", enabled: false } },
+    { name: "an empty name", entry: { name: "", enabled: false } },
+    { name: "no enabled", entry: { name: "review-pr" } },
+  ])("should reject an entry with $name in the rulesync schema", ({ entry }) => {
+    const permissions = new RulesyncPermissions({
+      outputRoot: ".",
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "permissions.jsonc",
+      fileContent: JSON.stringify({
+        permission: {},
+        "kimi-code": { skills: { config: [entry] } },
+      }),
+      validate: false,
+    });
+
+    expect(permissions.validate().success).toBe(false);
+  });
+
+  it("should round-trip the section back into the kimi-code override on import", () => {
+    const permissions = new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent: [
+        "[[skills.config]]",
+        'name = "review-pr"',
+        "enabled = false",
+        "",
+        "[[skills.config]]",
+        'path = "/home/me/.agents/skills/deploy/SKILL.md"',
+        "enabled = false",
+        "",
+      ].join("\n"),
+      global: true,
+    });
+
+    const imported = JSON.parse(permissions.toRulesyncPermissions().getFileContent());
+
+    expect(imported["kimi-code"].skills).toEqual({ config: skillsConfig });
+    expect(generate({ json: imported }).skills).toEqual({ config: skillsConfig });
+  });
+
+  it("should drop an entry Kimi would reject on import with a warning", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    const permissions = new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent: [
+        "[[skills.config]]",
+        'name = "review-pr"',
+        "enabled = false",
+        "",
+        "[[skills.config]]",
+        'name = "no-enabled"',
+        "",
+      ].join("\n"),
+      global: true,
+    });
+
+    const imported = JSON.parse(permissions.toRulesyncPermissions().getFileContent());
+
+    expect(imported["kimi-code"].skills).toEqual({
+      config: [{ name: "review-pr", enabled: false }],
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('{"name":"no-enabled"}'));
+    warn.mockRestore();
+  });
+
+  it("should skip the override at project scope with a warning", () => {
+    const logger = createMockLogger();
+    const permissions = KimiCodePermissions.fromRulesyncPermissions({
+      outputRoot: ".",
+      rulesyncPermissions: rulesyncPermissions({
+        permission: { bash: { "git status": "allow" } },
+        "kimi-code": { skills: { config: skillsConfig } },
+      }),
+      logger,
+      global: false,
+    });
+    permissions.setFileContent("");
+
+    expect(smolToml.parse(permissions.getFileContent()).skills).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Kimi Code permissions: kimi-code.skills only take effect in the user config.toml, so they are skipped for .kimi-code/local.toml. Generate with --global to write them.",
+    );
+  });
+
+  it("should not import [skills] from the project local.toml", () => {
+    const permissions = new KimiCodePermissions({
+      outputRoot: ".",
+      fileContent: '[[skills.config]]\nname = "review-pr"\nenabled = false\n',
+      global: false,
+    });
+
+    expect(
+      JSON.parse(permissions.toRulesyncPermissions().getFileContent())["kimi-code"],
+    ).toBeUndefined();
+  });
+});
+
 describe("KimiCodePermissions tool names that match Object.prototype members", () => {
   it("skips a category named like a prototype member as unsupported", () => {
     const parsed = generate({

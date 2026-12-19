@@ -3295,6 +3295,7 @@ describe("E2E: permissions (global mode)", () => {
         },
         "kimi-code": {
           defaultPermissionMode: "manual",
+          skills: { config: [{ name: "review-pr", enabled: false }] },
         },
       }),
     );
@@ -3310,6 +3311,7 @@ describe("E2E: permissions (global mode)", () => {
       await readFileContent(join(homeDir, ".kimi-code", "config.toml")),
     );
     expect(generated.default_permission_mode).toBe("manual");
+    expect(generated.skills).toEqual({ config: [{ name: "review-pr", enabled: false }] });
     expect(generated.permission).toEqual({
       rules: [
         { decision: "deny", pattern: "Bash(rm *)", scope: "user" },

@@ -7,7 +7,11 @@ import {
 } from "../../constants/kimi-code-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import type { AiFileParams } from "../../types/ai-file.js";
-import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import {
+  KimiCodeSkillConfigEntrySchema,
+  type PermissionAction,
+  type PermissionsConfig,
+} from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContent } from "../../utils/file.js";
 import {
@@ -246,6 +250,69 @@ function buildKimiCodeToolsSection(tools: unknown): Record<string, unknown> | un
       key === "enabled" || key === "disabled" ? isStringArray(value) : true,
     ),
   );
+  return Object.keys(section).length > 0 ? section : undefined;
+}
+
+/**
+ * Merge the authored `[skills]` table over the one the existing `config.toml`
+ * already has, shallowly like the Codex CLI `skills` override: an authored
+ * `config` list replaces the existing `[[skills.config]]` entries, and a
+ * sibling key rulesync does not author is kept. Returns `undefined` when
+ * nothing is authored, which leaves the table as it stands.
+ */
+function mergeKimiCodeSkillsSection({
+  existingContent,
+  patch,
+}: {
+  existingContent: string;
+  patch: Record<string, unknown>;
+}): Record<string, unknown> | undefined {
+  if (!isRecord(patch.skills)) {
+    return undefined;
+  }
+  let existing: unknown;
+  try {
+    existing = parseSharedConfig({ format: "toml", fileContent: existingContent }).skills;
+  } catch {
+    existing = undefined;
+  }
+  return { ...toRecord(existing), ...patch.skills };
+}
+
+/**
+ * Build Kimi's `[skills]` table from the `kimi-code.skills` override, or read
+ * one back on import. A `[[skills.config]]` entry Kimi would reject (no
+ * `enabled` boolean, or not exactly one non-empty `name` or `path`) is dropped
+ * with a warning: Kimi refuses the whole table over it, and the override schema
+ * would refuse the imported `permissions.jsonc`. A `config` that is not a list
+ * is left out, so the merge keeps whatever the file has.
+ *
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#skills
+ */
+function buildKimiCodeSkillsSection({
+  skills,
+  logger,
+}: {
+  skills: unknown;
+  logger?: Logger;
+}): Record<string, unknown> | undefined {
+  if (!isRecord(skills)) {
+    return undefined;
+  }
+  const { config, ...siblings } = skills;
+  const section: Record<string, unknown> = { ...siblings };
+  if (Array.isArray(config)) {
+    section.config = config.filter((entry) => {
+      if (KimiCodeSkillConfigEntrySchema.safeParse(entry).success) {
+        return true;
+      }
+      warnWithFallback(
+        logger,
+        `Kimi Code permissions: skipping the [[skills.config]] entry ${JSON.stringify(entry)}: Kimi requires \`enabled\` (a boolean) and exactly one non-empty \`name\` or \`path\`.`,
+      );
+      return false;
+    });
+  }
   return Object.keys(section).length > 0 ? section : undefined;
 }
 
@@ -751,6 +818,8 @@ export class KimiCodePermissions extends ToolPermissions {
       existingContent: fileContent,
       patch,
     });
+    // And `skills` is a table whose siblings rulesync does not author must survive.
+    const mergedSkills = mergeKimiCodeSkillsSection({ existingContent: fileContent, patch });
     this.fileContent = applySharedConfigPatch({
       fileKey: getKimiCodeConfigSharedFileKey({ global: this.global }),
       feature: "permissions",
@@ -759,6 +828,7 @@ export class KimiCodePermissions extends ToolPermissions {
         ...patch,
         permission: mergedPermission,
         ...(mergedTools && { tools: mergedTools }),
+        ...(mergedSkills && { skills: mergedSkills }),
       },
       filePath: join(paths.relativeDirPath, paths.relativeFilePath),
     });
@@ -793,11 +863,13 @@ export class KimiCodePermissions extends ToolPermissions {
     const defaultPermissionMode = config["kimi-code"]?.defaultPermissionMode;
     const dangerousCommandGuard = config["kimi-code"]?.dangerousCommandGuard;
     const tools = buildKimiCodeToolsSection(config["kimi-code"]?.tools);
+    const skills = buildKimiCodeSkillsSection({ skills: config["kimi-code"]?.skills, logger });
     const document = {
       ...(defaultPermissionMode && {
         default_permission_mode: defaultPermissionMode,
       }),
       ...(tools && { tools }),
+      ...(skills && { skills }),
       permission: {
         ...(typeof dangerousCommandGuard === "boolean" && {
           dangerous_command_guard: dangerousCommandGuard,
@@ -810,11 +882,12 @@ export class KimiCodePermissions extends ToolPermissions {
     try {
       fileContent = stringifySharedConfig({ format: "toml", document });
     } catch (error) {
-      // The `kimi-code.tools` override is a passthrough block, so a value TOML
-      // cannot represent (a null inside a list, say) reaches the serializer.
-      // Name the file and the block, which the serializer's own message does not.
+      // The `kimi-code.tools` and `kimi-code.skills` overrides are passthrough
+      // blocks, so a value TOML cannot represent (a null inside a list, say)
+      // reaches the serializer. Name the file and the blocks, which the
+      // serializer's own message does not.
       throw new Error(
-        `Failed to serialize ${KIMI_CODE_CONFIG_SHARED_FILE_KEY}; check the \`kimi-code.tools\` override for values TOML cannot represent: ${formatError(error)}`,
+        `Failed to serialize ${KIMI_CODE_CONFIG_SHARED_FILE_KEY}; check the \`kimi-code.tools\` and \`kimi-code.skills\` overrides for values TOML cannot represent: ${formatError(error)}`,
         { cause: error },
       );
     }
@@ -829,7 +902,7 @@ export class KimiCodePermissions extends ToolPermissions {
   /**
    * Project scope writes only `[[permission.rules]]` to `.kimi-code/local.toml`:
    * Kimi reads nothing else from that file, so the user-config overrides
-   * (`defaultPermissionMode`, `dangerousCommandGuard`, `tools`) are skipped
+   * (`defaultPermissionMode`, `dangerousCommandGuard`, `tools`, `skills`) are skipped
    * with a warning. Canonical rules carry `scope = "project"`, the scope Kimi
    * gives a project rule that omits it.
    */
@@ -843,7 +916,9 @@ export class KimiCodePermissions extends ToolPermissions {
     logger?: Logger;
   }): KimiCodePermissions {
     const override = config["kimi-code"];
-    const globalOnlyKeys = (["defaultPermissionMode", "dangerousCommandGuard", "tools"] as const)
+    const globalOnlyKeys = (
+      ["defaultPermissionMode", "dangerousCommandGuard", "tools", "skills"] as const
+    )
       .filter((key) => override?.[key] !== undefined)
       .map((key) => `kimi-code.${key}`);
     if (globalOnlyKeys.length > 0) {
@@ -880,6 +955,7 @@ export class KimiCodePermissions extends ToolPermissions {
       ? permissionConfig.dangerous_command_guard
       : undefined;
     const tools = buildKimiCodeToolsSection(userConfig.tools);
+    const skills = buildKimiCodeSkillsSection({ skills: userConfig.skills });
     const toolOverride = {
       ...(defaultPermissionMode === "manual" ||
       defaultPermissionMode === "yolo" ||
@@ -889,6 +965,7 @@ export class KimiCodePermissions extends ToolPermissions {
       ...(typeof dangerousCommandGuard === "boolean" && { dangerousCommandGuard }),
       ...(nativeRules.length > 0 && { rules: nativeRules }),
       ...(tools && { tools }),
+      ...(skills && { skills }),
     };
     return RulesyncPermissions.fromImportedFileContent({
       outputRoot: getKimiCodeRulesyncOutputRoot({
