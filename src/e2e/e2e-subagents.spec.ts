@@ -155,6 +155,10 @@ const subagentsGenerateTargets = [
     outputPath: join(".devin", "agents", "planner", "AGENT.md"),
   },
   {
+    target: "warpfactory",
+    outputPath: join("factory", "workers", "planner", "worker.md"),
+  },
+  {
     target: "aiderdesk",
     outputPath: join(".aider-desk", "agents", "planner", "config.json"),
   },
@@ -791,6 +795,7 @@ describe("E2E: subagents (import)", () => {
     { target: "cline", sourcePath: join(".cline", "agents", "planner.yaml") },
     { target: "codebuddy", sourcePath: join(".codebuddy", "agents", "planner.md") },
     { target: "devin", sourcePath: join(".devin", "agents", "planner", "AGENT.md") },
+    { target: "warpfactory", sourcePath: join("factory", "workers", "planner", "worker.md") },
     { target: "zcode", sourcePath: join(".zcode", "agents", "planner.md") },
     { target: "zero", sourcePath: join(".zero", "specialists", "planner.md") },
     { target: "deepcode", sourcePath: join(".agents", "presets", "planner.md") },
@@ -1936,5 +1941,53 @@ describe("E2E: subagents (openhands)", () => {
         expect(await fileExists(join(homeDir, agentsDir, "planner.md"))).toBe(true);
       }
     });
+  });
+});
+
+describe("E2E: subagents (warpfactory)", () => {
+  const { getTestDir } = useTestDirectory();
+
+  it("should write a worker, keep hand-written workers with --delete, and import it back", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+      [
+        "---",
+        "name: reviewer",
+        "description: Reviews pull requests",
+        "warpfactory:",
+        "  workerRole: REVIEW",
+        "  model: auto",
+        "---",
+        "Review every pull request.",
+        "",
+      ].join("\n"),
+    );
+    // The factory's foreman is hand-written and has no rulesync source.
+    const foreman = join(testDir, "factory", "workers", "foreman", "worker.md");
+    await writeFileContent(foreman, "---\nworkerRole: FOREMAN\n---\nRoute the work.\n");
+
+    await runGenerate({ target: "warpfactory", features: "subagents", deleteFiles: true });
+
+    const worker = await readFileContent(
+      join(testDir, "factory", "workers", "reviewer", "worker.md"),
+    );
+    // The worker is named by its directory: no `name` key is written.
+    expect(loadYaml(worker.split("---")[1] ?? "")).toEqual({
+      description: "Reviews pull requests",
+      workerRole: "REVIEW",
+      model: "auto",
+    });
+    expect(worker).toContain("Review every pull request.");
+    expect(await readFileContent(foreman)).toContain("Route the work.");
+
+    await removeFile(join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"));
+    await runImport({ target: "warpfactory", features: "subagents" });
+
+    const imported = await readFileContent(
+      join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
+    );
+    expect(imported).toContain("name: reviewer");
+    expect(imported).toContain("workerRole: REVIEW");
   });
 });

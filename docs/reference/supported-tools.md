@@ -30,7 +30,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Cursor                    | cursor             |  ✅   |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
 | deepagents-cli            | deepagents         | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |     🌏      |        |           |
 | Factory Droid             | factorydroid       | ✅ 🌏 |        | ✅ 🌏 🔧 |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |   ✅   |           |
-| fx                        | fx                 |  🌏   |        |    🌏    |        |          |   ✅ 🌏   |   🌏   | ✅ 🌏 |             |        |           |
+| fx                        | fx                 |  🌏   |        |    🌏    |        |          |   ✅ 🌏   |   🌏   | ✅ 🌏 |     🌏      |        |           |
 | OpenCode                  | opencode           | ✅ 🌏 |        | ✅ 🌏 🔧 | ✅ 🌏  |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | OpenCode V1               | opencodev1         | ✅ 🌏 |        | ✅ 🌏 🔧 | ✅ 🌏  |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
 | OpenClaw                  | openclaw           | ✅ 🌏 |        |  🌏 🔧   |        |          |           | ✅ 🌏  |       |             |        |           |
@@ -78,6 +78,7 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Devin plugin              | devin-plugin       |  ✅   |        |  ✅ 🔧   |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
 | Warp                      | warp               | ✅ 🌏 |   ✅   |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  |       |     🌏      |        |           |
 | Warp Agent CLI            | warpcli            |       |        |    🌏    |        |          |           |        |       |     🌏      |        |           |
+| Warp Factories            | warpfactory        |       |        |    ✅    |        |          |    ✅     |   ✅   |       |             |        |           |
 | Xum                       | xum                | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  |       |             |        |           |
 | Replit                    | replit             |  ✅   |        |          |        |          |           | ✅ 🌏  |       |             |        |           |
 | Pi Coding Agent           | pi                 | ✅ 🌏 |        |  ✅ 🌏   |   🌏   |  ✅ 🌏   |           | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |
@@ -275,6 +276,19 @@ until each user trusts the folder:
 Rulesync does not write the trusted list: it is a per-machine security decision
 keyed by an absolute path. Global output (`--global`) lives outside any project
 folder and needs no per-folder trust decision.
+
+## Warp Factories (`warpfactory`)
+
+The `warpfactory` target writes a [Warp Factories](https://docs.warp.dev/factories/factory-as-code/)
+definition (schema `v1alpha1`) into the factory root `factory/`: subagents as
+workers (`factory/workers/<name>/worker.md`), skills as factory-wide skills
+(`factory/skills/<name>/SKILL.md`), and MCP servers into the `mcpServers` map of
+an existing `factory/factory.yaml`. It is separate from the `warp` target, which
+covers the Warp terminal agent. A factory is a team resource read from the
+committed repository, so the target is project-only, its outputs are not
+gitignored, and `--delete` does not sweep `factory/workers/` or
+`factory/skills/`. It is excluded from `--targets "*"`: name it explicitly. See
+[File Formats](./file-formats.md) for the worker, skill and MCP details.
 
 ## Deprecation notes
 

@@ -103,6 +103,7 @@ const permissionsGlobalTargets = [
   "warp",
   "warpcli",
   "deepagents",
+  "fx",
   "gitlabduo",
   "zcode",
   "zed",
@@ -4368,6 +4369,69 @@ describe("E2E: permissions (global mode)", () => {
         { action: "run_command", resource: "git status", effect: "allow" },
         { action: "run_command", resource: "npm run *", effect: "allow" },
       ],
+    });
+  });
+
+  it("should generate and import fx permissions in ~/.fx/settings.json with --global", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          permission: {
+            bash: { "git *": "allow", "rm *": "deny" },
+            read: { "**/.env": "deny" },
+            webfetch: { "domain:docs.rs": "allow" },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    // fx keeps every user preference and the per-workspace entries in the
+    // same file, so they must survive the merge.
+    await writeFileContent(
+      join(homeDir, ".fx", "settings.json"),
+      JSON.stringify({
+        permission_mode: "ask",
+        workspaces: { "/work/app": { permission: { bash: { "make *": "allow" } } } },
+      }),
+    );
+
+    await runGenerate({
+      target: "fx",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const settings = JSON.parse(await readFileContent(join(homeDir, ".fx", "settings.json")));
+    expect(settings.permission_mode).toBe("ask");
+    expect(settings.workspaces).toEqual({
+      "/work/app": { permission: { bash: { "make *": "allow" } } },
+    });
+    expect(settings.permission).toEqual({
+      bash: { "git *": "allow", "rm *": "deny", rm: "deny" },
+      read: { "**/.env": "deny", ".env": "deny" },
+      web_fetch: { "domain:docs.rs": "allow" },
+    });
+
+    await runImport({
+      target: "fx",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.permission).toEqual({
+      bash: { "git *": "allow", "rm *": "deny" },
+      read: { "**/.env": "deny" },
+      webfetch: { "domain:docs.rs": "allow" },
     });
   });
 

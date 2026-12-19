@@ -333,6 +333,7 @@ describe("e2e: models (global mode)", () => {
       base_url: "http://127.0.0.1:5678/v1",
       models: [{ name: "qwen3-coder", context_limit: 131072 }],
       requires_auth: true,
+      dynamic_models: false,
     });
     const config = await readFileContent(join(homeDir, ".config", "goose", "config.yaml"));
     expect(config).toContain("GOOSE_MODE: auto");

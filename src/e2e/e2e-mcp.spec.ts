@@ -112,7 +112,10 @@ describe("E2E: mcp", () => {
       // takt only writes a transport allowlist to .takt/config.yaml (no
       // "test-server" entry), so it is covered by its own dedicated test
       // "should generate Takt MCP transport allowlist into .takt/config.yaml".
-      untested: ["takt"],
+      // warpfactory never creates factory/factory.yaml (a valid one needs
+      // fields rulesync cannot know), so it has its own tests in
+      // "E2E: mcp (warpfactory)".
+      untested: ["takt", "warpfactory"],
     });
   });
 
@@ -2145,3 +2148,62 @@ function toTableArray(value: unknown): Record<string, unknown>[] {
   }
   return value.map(toTable);
 }
+
+describe("E2E: mcp (warpfactory)", () => {
+  const { getTestDir } = useTestDirectory();
+
+  const writeMcpSource = async (testDir: string) =>
+    writeFileContent(
+      join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { "test-server": { command: "echo", args: ["hello"] } } }),
+    );
+
+  it("should merge mcpServers into factory.yaml, keep the team's keys, and import it back", async () => {
+    const testDir = getTestDir();
+    await writeMcpSource(testDir);
+    const factoryYaml = join(testDir, "factory", "factory.yaml");
+    await writeFileContent(
+      factoryYaml,
+      [
+        "schemaVersion: v1alpha1",
+        "name: payments",
+        "repositories:",
+        "  - owner: acme",
+        "    name: payments-service",
+        "mcpServers:",
+        "  linear:",
+        "    warpId: linear",
+        "",
+      ].join("\n"),
+    );
+
+    await runGenerate({ target: "warpfactory", features: "mcp", deleteFiles: true });
+
+    const parsed = load(await readFileContent(factoryYaml)) as Record<string, unknown>;
+    expect(parsed).toEqual({
+      schemaVersion: "v1alpha1",
+      name: "payments",
+      repositories: [{ owner: "acme", name: "payments-service" }],
+      mcpServers: {
+        linear: { warpId: "linear" },
+        "test-server": { command: "echo", args: ["hello"] },
+      },
+    });
+
+    await removeFile(join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH));
+    await runImport({ target: "warpfactory", features: "mcp" });
+
+    const imported = await readFileContent(join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH));
+    expect(imported).toContain("test-server");
+    expect(imported).not.toContain("linear");
+  });
+
+  it("should not create factory.yaml when the factory definition does not exist", async () => {
+    const testDir = getTestDir();
+    await writeMcpSource(testDir);
+
+    await runGenerate({ target: "warpfactory", features: "mcp" });
+
+    expect(await fileExists(join(testDir, "factory", "factory.yaml"))).toBe(false);
+  });
+});

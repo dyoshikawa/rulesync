@@ -84,6 +84,59 @@ describe("VibePluginSubagent", () => {
     ]);
   });
 
+  it("writes thinking next to active_model (Vibe v3.2.5+) without a warning", () => {
+    const logger = createMockLogger();
+
+    const subagent = VibePluginSubagent.fromRulesyncSubagent({
+      outputRoot: ".",
+      relativeDirPath: "ai.mistral.vibe/agents",
+      rulesyncSubagent: buildRulesyncSubagent({
+        vibe: { active_model: "devstral", thinking: "high" },
+      }),
+      logger,
+    });
+
+    const toml = smolToml.parse(subagent.getFileContent());
+    expect(toml.active_model).toBe("devstral");
+    expect(toml.thinking).toBe("high");
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps thinking without active_model but warns that Vibe ignores it", () => {
+    const logger = createMockLogger();
+
+    const subagent = VibePluginSubagent.fromRulesyncSubagent({
+      outputRoot: ".",
+      relativeDirPath: "ai.mistral.vibe/agents",
+      rulesyncSubagent: buildRulesyncSubagent({ vibe: { thinking: "high" } }),
+      logger,
+    });
+
+    expect(smolToml.parse(subagent.getFileContent()).thinking).toBe("high");
+    const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        "vibe-plugin subagent reviewer.toml sets 'thinking' without 'active_model'",
+      ),
+    ]);
+  });
+
+  it("warns when thinking is not a thinking level", () => {
+    const logger = createMockLogger();
+
+    VibePluginSubagent.fromRulesyncSubagent({
+      outputRoot: ".",
+      relativeDirPath: "ai.mistral.vibe/agents",
+      rulesyncSubagent: buildRulesyncSubagent({
+        vibe: { active_model: "devstral", thinking: 3 },
+      }),
+      logger,
+    });
+
+    const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(warnings).toEqual([expect.stringContaining("not a thinking level")]);
+  });
+
   it("falls back to the name for a missing description and warns about invalid names", () => {
     const logger = createMockLogger();
 
