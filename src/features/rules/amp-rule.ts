@@ -72,9 +72,10 @@ export type AmpRuleSettablePathsGlobal = ToolRuleSettablePathsGlobal;
  *
  * Amp also reads Claude Code's modular rules from `.claude/rules/` at the
  * workspace root (`paths` works the same as `globs`). When the `claudecode`
- * target writes rules into the same output root, the rules processor leaves
- * each non-root rule claudecode writes there out of `.agents/memories/` and
- * the TOON list (`meta.readsClaudecodeRulesDir`), so Amp loads it once. Import
+ * target writes rules into the project root in the same run (and no other
+ * target sharing `AGENTS.md` / `.agents/memories/` does), the rules processor
+ * leaves each non-root rule claudecode writes there out of `.agents/memories/`
+ * and the TOON list (`meta.readsClaudecodeRulesDir`), so Amp loads it once. Import
  * reads only `AGENTS.md` and `.agents/memories/`; `.claude/rules/` is imported
  * through the `claudecode` target.
  * https://ampcode.com/docs/customize/agents-md

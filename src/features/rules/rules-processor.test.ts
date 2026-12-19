@@ -4171,6 +4171,23 @@ globs: ["packages/api/**/*"]
       );
     });
 
+    describe("sharesProjectRulePaths", () => {
+      it.each([
+        // AGENTS.md and .agents/memories/
+        { otherTarget: "agentsmd", expected: true },
+        // AGENTS.md (folds non-root rules into it)
+        { otherTarget: "codexcli", expected: true },
+        // mirrors its root rule to AGENTS.md
+        { otherTarget: "rovodev", expected: true },
+        { otherTarget: "claudecode", expected: false },
+        { otherTarget: "cursor", expected: false },
+      ] as const)("should be $expected for amp and $otherTarget", ({ otherTarget, expected }) => {
+        expect(RulesProcessor.sharesProjectRulePaths({ toolTarget: "amp", otherTarget })).toBe(
+          expected,
+        );
+      });
+    });
+
     describe("amp with claudecode writing .claude/rules/ into the same output root", () => {
       // Amp also reads `.claude/rules/` at the workspace root, so a rule the
       // claudecode target writes there must not be referenced a second time.
@@ -4256,6 +4273,27 @@ globs: ["packages/api/**/*"]
         expect(logger.info).not.toHaveBeenCalledWith(
           expect.stringContaining("also reads the claudecode target's .claude/rules/"),
         );
+      });
+
+      it("should keep a rule whose claudecode.paths gates claudecode's file differently", async () => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "amp",
+          claudecodeRulesCoTarget: {},
+        });
+
+        const result = await processor.convertRulesyncFilesToToolFiles([
+          buildRule("overview.md", { root: true, targets: ["*"] }, "# Root"),
+          buildRule("ts.md", {
+            root: false,
+            targets: ["*"],
+            globs: ["**/*.ts"],
+            claudecode: { paths: ["src/**/*.ts"] },
+          }),
+        ]);
+
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "ts.md"));
       });
 
       it("should not change a target whose tool does not read .claude/rules/", async () => {

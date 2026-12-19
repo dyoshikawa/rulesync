@@ -1133,7 +1133,52 @@ targets: ["amp"]
     expect(agentsMd).toContain("@.agents/memories/amp-only.md");
     expect(agentsMd).not.toContain("ts.md");
 
-    // A run narrowed to amp expects what the full run wrote.
+    await runGenerate({ target: "amp,claudecode", features: "rules", check: true });
+  });
+
+  // agentsmd writes the same AGENTS.md and .agents/memories/ files as amp, so
+  // amp keeps its own copies and references: dropping them would leave
+  // agentsmd's files unreferenced, or sweep them as amp's orphans.
+  it("should keep amp's copies when agentsmd also generates rules", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ targets: ["agentsmd", "amp", "claudecode"], features: ["rules"] }, null, 2),
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "ts.md"),
+      `---
+targets: ["*"]
+globs: ["**/*.ts"]
+---
+
+# TypeScript Instructions
+`,
+    );
+
+    await runGenerate({
+      target: "agentsmd,amp,claudecode",
+      features: "rules",
+      deleteFiles: true,
+    });
+
+    expect(await fileExists(join(testDir, ".claude", "rules", "ts.md"))).toBe(true);
+    expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(true);
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("@.agents/memories/ts.md");
+
+    await runGenerate({ target: "amp", features: "rules", deleteFiles: true });
+    expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(true);
     await runGenerate({ target: "amp", features: "rules", check: true });
   });
 

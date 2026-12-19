@@ -1,4 +1,4 @@
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { intersection } from "es-toolkit";
 
@@ -1518,9 +1518,20 @@ async function loadConfigFileSkills({
  * Whether the `claudecode` target writes rules into the output root of
  * `toolTarget`, for a target whose tool also reads `.claude/rules/` (Amp):
  * that target then leaves the non-root rules claudecode writes there out of
- * its own output. claudecode counts when it generates rules in this run, or
- * would in a run over the configuration file's targets, so a run narrowed
- * with `--targets` (and `generate --check`) expects what a full run writes.
+ * its own output. Every condition leans toward keeping that target's own
+ * copy, since a dropped copy loses the rule for it:
+ *
+ * - claudecode generates rules in this run, so the files are written now (a
+ *   claudecode target of the configuration file alone does not count:
+ *   `.claude/rules/` may not exist, e.g. in a fresh clone that ignores it).
+ * - The output root is the project root: Amp reads `.claude/rules/` at the
+ *   workspace root only.
+ * - No other target that writes the same root file or non-root directory
+ *   (`agentsmd` writes `AGENTS.md` and `.agents/memories/` too) generates
+ *   rules into that root, in this run or in a run over the configuration
+ *   file's targets: its files would otherwise lose their references, or be
+ *   swept as this target's orphans.
+ *
  * Project scope only.
  */
 function getClaudecodeRulesCoTarget({
@@ -1532,28 +1543,39 @@ function getClaudecodeRulesCoTarget({
   toolTarget: ToolTarget;
   outputRoot: string;
 }): ClaudecodeRulesCoTarget | undefined {
-  const global = config.getGlobal();
-  if (global || !RulesProcessor.getFactory(toolTarget)?.meta.readsClaudecodeRulesDir) {
+  if (config.getGlobal() || !RulesProcessor.getFactory(toolTarget)?.meta.readsClaudecodeRulesDir) {
     return undefined;
   }
+  const resolvedOutputRoot = resolve(outputRoot);
+  if (resolvedOutputRoot !== resolve(process.cwd())) {
+    return undefined;
+  }
+  const writesIntoOutputRoot = (target: ToolTarget): boolean =>
+    config.getOutputRoots(target).some((root) => resolve(root) === resolvedOutputRoot);
   const claudecode: ToolTarget = "claudecode";
-  const rulesInRun =
-    config.getTargets().includes(claudecode) && config.getFeatures(claudecode).includes("rules");
-  const rulesInConfigFile =
-    config.getConfigFileTargets().includes(claudecode) &&
-    config.getConfigFileFeatures(claudecode).includes("rules");
-  if (!rulesInRun && !rulesInConfigFile) {
+  if (
+    !config.getTargets().includes(claudecode) ||
+    !config.getFeatures(claudecode).includes("rules") ||
+    !writesIntoOutputRoot(claudecode)
+  ) {
     return undefined;
   }
-  // Project scope: no tool home override moves either target's output root.
-  if (!config.getOutputRoots(claudecode).includes(outputRoot)) {
-    return undefined;
+  const otherRuleTargets = new Set<ToolTarget>([
+    ...config.getTargets().filter((target) => config.getFeatures(target).includes("rules")),
+    ...config
+      .getConfigFileTargets()
+      .filter((target) => config.getConfigFileFeatures(target).includes("rules")),
+  ]);
+  for (const otherTarget of otherRuleTargets) {
+    if (otherTarget === toolTarget || otherTarget === claudecode) continue;
+    if (
+      writesIntoOutputRoot(otherTarget) &&
+      RulesProcessor.sharesProjectRulePaths({ toolTarget, otherTarget })
+    ) {
+      return undefined;
+    }
   }
-  return {
-    featureOptions: rulesInRun
-      ? getRulesFeatureOptions(config, claudecode)
-      : config.getConfigFileFeatureOptions(claudecode, "rules"),
-  };
+  return { featureOptions: getRulesFeatureOptions(config, claudecode) };
 }
 
 async function generateRulesCore(params: {

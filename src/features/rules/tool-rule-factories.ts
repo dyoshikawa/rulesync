@@ -305,7 +305,8 @@ export type ToolRuleFactory = {
     /**
      * The tool also reads Claude Code's modular rules from the project's
      * `.claude/rules/` (Amp). When the `claudecode` target writes rules into
-     * the same output root, each non-root rule it writes there is left out of
+     * the same output root (see `getClaudecodeRulesCoTarget` in generate.ts
+     * for when that counts), each non-root rule it writes there is left out of
      * this target's own non-root directory and root-file references, so the
      * tool does not load it twice. Project scope only.
      */

@@ -4,6 +4,7 @@ import { basename, dirname, join, posix, relative, resolve, sep } from "node:pat
 import { encode } from "@toon-format/toon";
 import { z } from "zod/mini";
 
+import { AGENTSMD_RULE_FILE_NAME } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   CURATED_RULES_FEATURE_SUBDIR,
@@ -199,6 +200,17 @@ const resolveRuleIncludeOption = (options?: FeatureOptions): string[] | undefine
     );
   }
   return parsed.data.include;
+};
+
+/**
+ * The normalized, de-duplicated rule names the `include` rules option
+ * selects, or `undefined` when it selects every rule (unset or `["*"]`).
+ */
+const resolveIncludedRuleNames = (options?: FeatureOptions): string[] | undefined => {
+  const include = resolveRuleIncludeOption(options);
+  if (include === undefined) return undefined;
+  const names = [...new Set(include.map(normalizeRuleFilterName))];
+  return isWildcardSelection(names) ? undefined : names;
 };
 
 /**
@@ -711,7 +723,9 @@ export class RulesProcessor extends FeatureProcessor {
    * directory, referenced from the root file, would load each rule twice.
    * Project scope only. A rule is left to claudecode only when claudecode
    * writes it there: it targets claudecode, opts into no other claudecode
-   * channel, and is selected by claudecode's `include` rules option. Rules in
+   * channel, gates it on the rule's own `globs` (no differing
+   * `claudecode.paths`), and is selected by claudecode's `include` rules
+   * option. Rules in
    * a subdirectory stay, since the tool is documented to read the directory
    * only, and a rule with `agentsmd.subprojectPath` stays in its subtree file.
    */
@@ -733,9 +747,8 @@ export class RulesProcessor extends FeatureProcessor {
     }
     let includedNames: Set<string> | undefined;
     try {
-      const include = resolveRuleIncludeOption(coTarget.featureOptions);
-      const names = include && [...new Set(include.map(normalizeRuleFilterName))];
-      includedNames = names && !isWildcardSelection(names) ? new Set(names) : undefined;
+      const names = resolveIncludedRuleNames(coTarget.featureOptions);
+      includedNames = names === undefined ? undefined : new Set(names);
     } catch {
       // claudecode's own run reports invalid options; keep every rule here.
       return convertedRules;
@@ -747,7 +760,7 @@ export class RulesProcessor extends FeatureProcessor {
         !toolRule.isRoot() &&
         toolRule.getRelativeDirPath() === nonRootDirPath &&
         dirname(toPosixPath(rulesyncRule.getRelativeFilePath())) === "." &&
-        ClaudecodeRule.writesModularRule(rulesyncRule) &&
+        ClaudecodeRule.writesModularRuleGatedByGlobs(rulesyncRule) &&
         (includedNames === undefined || includedNames.has(getRuleSelectionName(rulesyncRule)));
       if (leave) {
         leftRules.push(rulesyncRule);
@@ -1928,12 +1941,8 @@ below, in addition to the built-in functions.`;
     /** Whether to warn about named rules the `targets` frontmatter excludes. */
     warn?: boolean;
   }): RulesyncRule[] {
-    const include = resolveRuleIncludeOption(this.featureOptions);
-    if (include === undefined) {
-      return rules;
-    }
-    const names = [...new Set(include.map(normalizeRuleFilterName))];
-    if (isWildcardSelection(names)) {
+    const names = resolveIncludedRuleNames(this.featureOptions);
+    if (names === undefined) {
       return rules;
     }
 
@@ -2951,6 +2960,60 @@ below, in addition to the built-in functions.`;
       return rulesProcessorToolTargetsGlobal;
     }
     return rulesProcessorToolTargets;
+  }
+
+  /**
+   * Whether `otherTarget` writes `toolTarget`'s project root file or into its
+   * project non-root directory: `agentsmd` and `amp`, for example, both write
+   * `AGENTS.md` and `.agents/memories/`. A target's alternative roots and its
+   * root mirror (a project-root `AGENTS.md`) count as root files it writes.
+   */
+  static sharesProjectRulePaths({
+    toolTarget,
+    otherTarget,
+  }: {
+    toolTarget: ToolTarget;
+    otherTarget: ToolTarget;
+  }): boolean {
+    const factory = this.getFactory(toolTarget);
+    const otherFactory = this.getFactory(otherTarget);
+    if (factory === undefined || otherFactory === undefined) {
+      return false;
+    }
+    const toPath = ({
+      relativeDirPath,
+      relativeFilePath,
+    }: {
+      relativeDirPath: string;
+      relativeFilePath: string;
+    }): string => toPosixPath(join(relativeDirPath, relativeFilePath));
+    const paths = factory.class.getSettablePaths({ global: false });
+    const otherPaths = otherFactory.class.getSettablePaths({ global: false });
+
+    const otherRootFiles = new Set<string>();
+    if ("root" in otherPaths && otherPaths.root) {
+      otherRootFiles.add(toPath(otherPaths.root));
+    }
+    if ("alternativeRoots" in otherPaths && otherPaths.alternativeRoots) {
+      for (const alternativeRoot of otherPaths.alternativeRoots) {
+        otherRootFiles.add(toPath(alternativeRoot));
+      }
+    }
+    if (otherFactory.class.getRootMirror) {
+      otherRootFiles.add(AGENTSMD_RULE_FILE_NAME);
+    }
+    if ("root" in paths && paths.root && otherRootFiles.has(toPath(paths.root))) {
+      return true;
+    }
+
+    const nonRootDirPath = "nonRoot" in paths ? paths.nonRoot?.relativeDirPath : undefined;
+    const otherNonRootDirPath =
+      "nonRoot" in otherPaths ? otherPaths.nonRoot?.relativeDirPath : undefined;
+    return (
+      nonRootDirPath !== undefined &&
+      otherNonRootDirPath !== undefined &&
+      toPosixPath(join(nonRootDirPath)) === toPosixPath(join(otherNonRootDirPath))
+    );
   }
 
   /**

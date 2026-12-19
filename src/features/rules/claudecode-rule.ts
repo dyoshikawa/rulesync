@@ -429,18 +429,32 @@ export class ClaudecodeRule extends ToolRule {
 
   /**
    * Whether generate writes `rulesyncRule` as a modular rule file in the
-   * `.claude/rules/` directory: a non-root, non-`localRoot` rule that targets
-   * Claude Code and opts into no other channel. Other tools that read
-   * `.claude/rules/` themselves (Amp) use it to leave such a rule to this
-   * target instead of loading it twice.
+   * `.claude/rules/` directory, gated by the rule's own `globs`: a non-root,
+   * non-`localRoot` rule that targets Claude Code, opts into no other channel,
+   * and sets no `claudecode.paths` other than its `globs` (as a set; an empty
+   * `claudecode.paths` does not count). Other tools that read `.claude/rules/`
+   * themselves (Amp) use it to leave such a rule to this target instead of
+   * loading it twice, so a file gated differently from their own copy keeps
+   * that copy.
    */
-  static writesModularRule(rulesyncRule: RulesyncRule): boolean {
+  static writesModularRuleGatedByGlobs(rulesyncRule: RulesyncRule): boolean {
     const frontmatter = rulesyncRule.getFrontmatter();
+    if (
+      frontmatter.root ||
+      frontmatter.localRoot ||
+      !this.isTargetedByRulesyncRule(rulesyncRule) ||
+      this.findChannel(rulesyncRule) !== undefined
+    ) {
+      return false;
+    }
+    const claudecodePaths = frontmatter.claudecode?.paths;
+    if (claudecodePaths === undefined) {
+      return true;
+    }
+    const paths = new Set(claudecodePaths);
+    const globs = new Set(frontmatter.globs ?? []);
     return (
-      !frontmatter.root &&
-      !frontmatter.localRoot &&
-      this.isTargetedByRulesyncRule(rulesyncRule) &&
-      this.findChannel(rulesyncRule) === undefined
+      paths.size > 0 && paths.size === globs.size && [...paths].every((path) => globs.has(path))
     );
   }
 

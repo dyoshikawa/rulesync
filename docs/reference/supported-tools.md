@@ -102,11 +102,13 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 ## Amp and Claude Code rules
 
 Amp also reads Claude Code's modular rules from `.claude/rules/` at the
-workspace root. When the `claudecode` target writes rules into the same output
-root, the `amp` target leaves each non-root rule claudecode writes there out of
+workspace root. When the same `generate` run writes rules with `claudecode` into
+the project root, and no other target that writes `AGENTS.md` or
+`.agents/memories/` (such as `agentsmd`) generates rules there, the `amp` target
+leaves each non-root rule claudecode writes to `.claude/rules/` out of
 `.agents/memories/` and the root `AGENTS.md`, so Amp loads it once. See the
-[Amp notes under File Formats > `rulesync/rules/*.md`](./file-formats.md#rulesyncrulesmd) for which rules stay in
-Amp's own output.
+[Amp notes under File Formats > `rulesync/rules/*.md`](./file-formats.md#rulesyncrulesmd)
+for which rules stay in Amp's own output.
 
 ## Hermes Agent compatibility
 

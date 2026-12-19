@@ -477,10 +477,10 @@ describe("generate", () => {
         ).toBeUndefined();
       });
 
-      it("should count a claudecode target of the config file when --targets narrows the run to amp", async () => {
-        mockConfig.getTargets.mockReturnValue(["amp"]);
+      it("should pass claudecode's include option", async () => {
+        mockConfig.getTargets.mockReturnValue(["amp", "claudecode"]);
         mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
-        mockConfig.getConfigFileFeatureOptions.mockImplementation((target: string) =>
+        mockConfig.getFeatureOptions.mockImplementation((target: string) =>
           target === "claudecode" ? { include: ["git-safety"] } : undefined,
         );
 
@@ -489,6 +489,51 @@ describe("generate", () => {
         expect(ampCall()?.claudecodeRulesCoTarget).toEqual({
           featureOptions: { include: ["git-safety"] },
         });
+      });
+
+      it("should not count a claudecode target of the config file alone", async () => {
+        // `.claude/rules/` may not exist (a fresh clone that ignores it), so
+        // only a claudecode run that writes it now lets amp drop its copy.
+        mockConfig.getTargets.mockReturnValue(["amp"]);
+        mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
+
+        await generate({ logger, config: mockConfig as never });
+
+        expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
+      });
+
+      it.each([
+        { name: "in this run", targets: ["agentsmd", "amp", "claudecode"] },
+        { name: "in the config file only", targets: ["amp", "claudecode"] },
+      ])(
+        "should not set it when a target sharing amp's rule paths generates rules $name",
+        async ({ targets }) => {
+          vi.mocked(RulesProcessor.getToolTargets).mockReturnValue([
+            "agentsmd",
+            "amp",
+            "claudecode",
+          ]);
+          vi.mocked(RulesProcessor.sharesProjectRulePaths).mockImplementation(
+            ({ toolTarget, otherTarget }) => toolTarget === "amp" && otherTarget === "agentsmd",
+          );
+          mockConfig.getTargets.mockReturnValue(targets);
+          mockConfig.getConfigFileTargets.mockReturnValue(["agentsmd", "amp", "claudecode"]);
+
+          await generate({ logger, config: mockConfig as never });
+
+          expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
+          vi.mocked(RulesProcessor.sharesProjectRulePaths).mockReset();
+        },
+      );
+
+      it("should not set it when the output root is not the project root", async () => {
+        mockConfig.getTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getOutputRoots.mockReturnValue(["packages/app"]);
+
+        await generate({ logger, config: mockConfig as never });
+
+        expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
       });
 
       it("should not set it when claudecode generates no rules or writes elsewhere", async () => {
