@@ -9,6 +9,7 @@ import { openbitfunGlobalConfigDir } from "../constants/openbitfun-paths.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
+  RULESYNC_MCP_RELATIVE_FILE_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { zeroGlobalConfigDir } from "../constants/zero-paths.js";
@@ -80,6 +81,9 @@ const hooksKeyedEventNames: Record<string, { sessionStart: string; stop: string 
   // .fx/hooks.json in both scopes; dot-relative commands are anchored with
   // `$FX_PROJECT_DIR`, other commands are written verbatim.
   fx: { sessionStart: "SessionStart", stop: "Stop" },
+  // Freehand reads its four snake_case events from the `hooks` key of the user
+  // ~/.freehand/config.json (global only); commands are written verbatim.
+  freehand: { sessionStart: "on_session_start", stop: "post_turn" },
   // Command Code stores Claude-style PascalCase events under the `hooks` key
   // of .commandcode/settings.json in both scopes; commands are anchored with
   // $COMMANDCODE_PROJECT_DIR only when they start with `./`.
@@ -1498,6 +1502,7 @@ const hooksGlobalTargets = [
   { target: "cortexcode", outputPath: join(".snowflake", "cortex", "hooks.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },
+  { target: "freehand", outputPath: join(".freehand", "config.json") },
   { target: "fx", outputPath: join(".fx", "hooks.json") },
   { target: "commandcode", outputPath: join(".commandcode", "settings.json") },
   { target: "continue", outputPath: join(".continue", "settings.json") },
@@ -2177,6 +2182,85 @@ describe("E2E: hooks (global mode)", () => {
     expect(imported.jcode.hooks.post_tool_feedback).toEqual([
       { type: "command", command: "vale.sh" },
     ]);
+  });
+
+  it("should generate Freehand hooks and MCP servers into one config.json, keeping its other keys", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const configPath = join(homeDir, ".freehand", "config.json");
+
+    await writeFileContent(
+      configPath,
+      JSON.stringify({ model: "claude-opus-5-5", projects: { "/work": "trusted" } }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: {
+          preToolUse: [{ command: "guard.sh", matcher: "Bash", timeout: 10 }],
+          postToolUse: [{ command: "edit-log.sh", matcher: "Edit" }],
+          stop: [{ command: "notify.sh" }],
+        },
+      }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { files: { command: "npx", args: ["-y", "files"] } } }),
+    );
+
+    await runGenerate({
+      target: "freehand",
+      features: "hooks,mcp",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    expect(JSON.parse(await readFileContent(configPath))).toEqual({
+      model: "claude-opus-5-5",
+      projects: { "/work": "trusted" },
+      mcp_servers: { files: { command: "npx", args: ["-y", "files"] } },
+      // Freehand's only tool is bash, so the Edit hook has nowhere to run.
+      hooks: {
+        pre_bash: [{ command: "guard.sh", timeout_s: 10 }],
+        post_turn: [{ command: "notify.sh" }],
+      },
+    });
+
+    // `--delete` never removes the user's settings file.
+    await runGenerate({
+      target: "freehand",
+      features: "hooks,mcp",
+      global: true,
+      deleteFiles: true,
+      env: { HOME_DIR: homeDir },
+    });
+    expect(JSON.parse(await readFileContent(configPath)).model).toBe("claude-opus-5-5");
+  });
+
+  it("should import Freehand hooks from config.json", async () => {
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(homeDir, ".freehand", "config.json"),
+      JSON.stringify({
+        hooks: { on_session_start: "start.sh", pre_bash: [{ command: "guard.sh", timeout_s: 5 }] },
+      }),
+    );
+
+    await runImport({
+      target: "freehand",
+      features: "hooks",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.hooks).toEqual({
+      sessionStart: [{ type: "command", command: "start.sh" }],
+      preToolUse: [{ type: "command", command: "guard.sh", timeout: 5 }],
+    });
   });
 
   it("should generate vibe hooks in home directory", async () => {

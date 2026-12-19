@@ -79,6 +79,7 @@ import { DevinPluginSkill } from "./devin-plugin-skill.js";
 import { DevinSkill } from "./devin-skill.js";
 import { DshSkill } from "./dsh-skill.js";
 import { FactorydroidSkill } from "./factorydroid-skill.js";
+import { FreehandSkill } from "./freehand-skill.js";
 import { FxSkill } from "./fx-skill.js";
 import { GajaecodeSkill } from "./gajaecode-skill.js";
 import { GitlabduoPluginSkill } from "./gitlabduo-plugin-skill.js";
@@ -599,6 +600,17 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // https://docs.factory.com/harness/skills
       class: FactorydroidSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "freehand",
+    {
+      // `~/.freehand/skills/<name>/SKILL.md` (user, or `$FREEHAND_HOME/skills/`).
+      // In a trusted project Freehand also reads `.agents/skills/`, which the
+      // agentsskills target writes, so this target is global-only.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#skills
+      class: FreehandSkill,
+      meta: { supportsProject: false, supportsSimulated: false, supportsGlobal: true },
     },
   ],
   [
