@@ -208,6 +208,31 @@ describe("WarpfactorySubagent", () => {
     });
   });
 
+  it("should import worker.md and ignore agent.md with a warning when a directory has both", async () => {
+    await writeFileContent(
+      join(workersDir(), "planner", "worker.md"),
+      "---\ndescription: From worker.md.\n---\nPlan it.\n",
+    );
+    await writeFileContent(
+      join(workersDir(), "planner", "agent.md"),
+      "---\ndescription: From agent.md.\n---\nPlan it differently.\n",
+    );
+    const logger = createMockLogger();
+
+    const processor = new SubagentsProcessor({
+      outputRoot: testDir,
+      toolTarget: "warpfactory",
+      logger,
+    });
+    const toolFiles = await processor.loadToolFiles();
+
+    expect(toolFiles).toHaveLength(1);
+    expect(
+      (toolFiles[0] as WarpfactorySubagent).toRulesyncSubagent().getFrontmatter().description,
+    ).toBe("From worker.md.");
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("agent.md is ignored"));
+  });
+
   it("should leave hand-written workers alone in the --delete sweep", async () => {
     const foreman = join(workersDir(), "foreman", "worker.md");
     await writeFileContent(foreman, "---\nworkerRole: FOREMAN\n---\nRoute the work.\n");

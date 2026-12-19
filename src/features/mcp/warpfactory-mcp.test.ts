@@ -243,6 +243,33 @@ describe("WarpfactoryMcp", () => {
     }
   });
 
+  it("should accept an auth scheme word before a placeholder but not a literal beside one", async () => {
+    await writeFileContent(factoryYamlPath(), FACTORY_YAML);
+    const logger = createMockLogger();
+
+    await WarpfactoryMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: buildRulesyncMcp({
+        api: {
+          url: "https://mcp.example.com/mcp",
+          headers: {
+            Authorization: "Bearer {{API_TOKEN}}",
+            "Proxy-Authorization": "basic {{PROXY_CREDENTIALS}}",
+            "X-Token": "Token {{X_TOKEN}}",
+            "X-Mixed": "Bearer sk-plain {{SUFFIX}}",
+            "X-Scheme-Only": "Bearer",
+          },
+        },
+      }),
+      logger,
+    });
+
+    const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(warnings).toHaveLength(2);
+    expect(warnings.some((m) => m.includes('headers "X-Mixed"'))).toBe(true);
+    expect(warnings.some((m) => m.includes('headers "X-Scheme-Only"'))).toBe(true);
+  });
+
   it("should keep a warpId entry when the same-named source server is skipped", async () => {
     await writeFileContent(factoryYamlPath(), FACTORY_YAML);
 

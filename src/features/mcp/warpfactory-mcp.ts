@@ -54,8 +54,23 @@ function hasEntries(value: Record<string, string> | undefined): value is Record<
   return value !== undefined && Object.keys(value).length > 0;
 }
 
-/** A value made only of Warp managed-secret placeholders (`{{NAME}}`) and whitespace. */
-const PLACEHOLDER_ONLY_PATTERN = /^\s*(?:\{\{[^{}]+\}\}\s*)+$/;
+/** A Warp managed-secret placeholder, `{{NAME}}`. */
+const PLACEHOLDER_PATTERN = /\{\{[^{}]+\}\}/g;
+
+/** An HTTP authentication scheme word that commonly precedes a credential. */
+const AUTH_SCHEME_PATTERN = /^(?:bearer|basic|token)$/i;
+
+/**
+ * Whether a value carries nothing literal beyond placeholders: only
+ * `{{NAME}}` placeholders and whitespace, optionally after an authentication
+ * scheme word (`Bearer {{TOKEN}}`), or nothing at all.
+ */
+function isPlaceholderOnly(value: string): boolean {
+  if (value.trim() === "") return true;
+  const rest = value.replace(PLACEHOLDER_PATTERN, "").trim();
+  if (rest === value.trim()) return false;
+  return rest === "" || AUTH_SCHEME_PATTERN.test(rest);
+}
 
 /**
  * `factory.yaml` is committed and pushed, because Warp reads the definition
@@ -77,7 +92,7 @@ function warnAboutLiteralValues({
   logger?: Logger;
 }): void {
   for (const [key, value] of Object.entries(values)) {
-    if (PLACEHOLDER_ONLY_PATTERN.test(value) || value.trim() === "") continue;
+    if (isPlaceholderOnly(value)) continue;
     const reason = value.includes("${")
       ? "uses a ${...} reference, which Warp does not expand"
       : "is not a Warp managed-secret placeholder";

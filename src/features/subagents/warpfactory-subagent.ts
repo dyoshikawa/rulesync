@@ -4,18 +4,19 @@ import { z } from "zod/mini";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import {
+  WARPFACTORY_LEGACY_WORKER_FILE_NAME,
   WARPFACTORY_WORKER_FILE_NAME,
   WARPFACTORY_WORKERS_DIR_PATH,
 } from "../../constants/warpfactory-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent } from "../../utils/file.js";
+import { fileExists, readFileContent } from "../../utils/file.js";
 import {
   parseFrontmatter,
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
-import { warnWithFallback } from "../../utils/logger.js";
+import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { RulesyncSubagent, RulesyncSubagentFrontmatter } from "./rulesync-subagent.js";
 import {
   parseGeneratedSubagentFrontmatter,
@@ -189,6 +190,39 @@ export class WarpfactorySubagent extends ToolSubagent {
       relativeDirPath: this.relativeDirPath,
       relativeFilePath: this.relativeFilePath,
     });
+  }
+
+  /**
+   * Import reads `workers/<name>/agent.md` as well as `worker.md`, which the
+   * v1alpha1 schema also accepts. When a directory holds both, `worker.md` is
+   * the one generation writes, so it wins and `agent.md` is left out with a
+   * warning instead of importing the same worker twice.
+   */
+  static async isFileOwned({
+    outputRoot,
+    relativeDirPath,
+    relativeFilePath,
+    forDeletion,
+    logger,
+  }: {
+    outputRoot: string;
+    relativeDirPath: string;
+    relativeFilePath: string;
+    forDeletion?: boolean;
+    logger?: Logger;
+  }): Promise<boolean> {
+    if (basename(relativeFilePath) !== WARPFACTORY_LEGACY_WORKER_FILE_NAME) return true;
+    const workerDir = dirname(relativeFilePath);
+    const workerFile = join(outputRoot, relativeDirPath, workerDir, WARPFACTORY_WORKER_FILE_NAME);
+    if (!(await fileExists(workerFile))) return true;
+    if (!forDeletion) {
+      warnWithFallback(
+        logger,
+        `Warp Factories worker ${join(relativeDirPath, relativeFilePath)} is ignored: ` +
+          `${join(relativeDirPath, workerDir, WARPFACTORY_WORKER_FILE_NAME)} in the same directory is imported instead.`,
+      );
+    }
+    return false;
   }
 
   static isTargetedByRulesyncSubagent(rulesyncSubagent: RulesyncSubagent): boolean {
