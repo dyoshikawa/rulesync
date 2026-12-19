@@ -87,6 +87,7 @@ export const TOOL_DISPLAY: ReadonlyArray<ToolDisplayEntry> = [
   { key: "devin-plugin", label: "Devin plugin", group: "ai" },
   { key: "warp", label: "Warp", group: "ai" },
   { key: "warpcli", label: "Warp Agent CLI", group: "ai" },
+  { key: "warpfactory", label: "Warp Factories", group: "ai" },
   { key: "xum", label: "Xum", group: "ai" },
   { key: "replit", label: "Replit", group: "ai" },
   { key: "pi", label: "Pi Coding Agent", group: "ai" },
