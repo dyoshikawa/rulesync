@@ -244,8 +244,11 @@ target writes the v1 layout that the default release reads. Under v2, most of
 that output still loads through v2's v1 compatibility, as
 [What changed](https://kilo.ai/docs/v2/whats-changed) describes. That covers
 `AGENTS.md`, the v1 keys in `kilo.jsonc` (`permission`, `mcp`, `agent`,
-`command`, `instructions`) and `.kilo/{agents,commands,skills,rules}`. Three
-gaps remain:
+`command`) and `.kilo/{agents,commands,skills,rules}`. `instructions` is not a
+v1-compatibility key but a native v2 key, so v2 reads it as is. v2 also reads
+`.kilo/rules/*.md` directly, so a rule that Rulesync registers in
+`instructions` may load twice under v2. That has not been verified. Three gaps
+remain:
 
 - **Hooks do not run.** `.kilo/plugins/rulesync-hooks.js` (global:
   `~/.config/kilo/plugins/`) is a v1 plugin (`export default { id, server }`).
@@ -257,10 +260,14 @@ gaps remain:
   Rulesync writes them to `~/.kilo/skills/` and `~/.kilo/rules/*.md`. v2 scans
   skills in its global directory (`~/.config/kilo/`), `~/.claude/skills/` and
   `~/.agents/skills/`. It reads the v1 `rules/*.md` files only from `.kilo/` in
-  the active local directory. To share global skills with v2, also generate the
-  `agentsskills` target with `--global` (`~/.agents/skills/`). Rulesync does
-  not write global non-root rules anywhere v2 reads yet, so put what v2 must
-  see in the root rule (`~/.config/kilo/AGENTS.md`).
+  the active local directory. While you try v2, you can also generate the
+  `agentsskills` target with `--global` (`~/.agents/skills/`) so that v2 sees
+  your global skills. Add it only for that trial, because Kilo v1 may then list
+  each skill twice. Rulesync does not yet write global non-root rules anywhere
+  v2 reads. On a build that uses the documented v2 names, put what v2 must see
+  in the root rule (`~/.config/kilo/AGENTS.md`). This does not help with the
+  npm preview, which reads `~/.config/kilo2/AGENTS.md`, a file Rulesync does
+  not write.
 - **The npm preview uses its own names.** `0.0.0-v2-393` reads `kilo2.json(c)`,
   `.kilo2/` and `~/.config/kilo2/` instead of the `kilo` names in the v2 docs.
   With `KILO_USE_RELEASE_CONFIG=1` it reads `kilo.json(c)` and `.kilo/`, but its
