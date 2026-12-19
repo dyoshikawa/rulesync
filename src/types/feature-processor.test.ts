@@ -12,7 +12,7 @@ import {
   tryRemoveFile,
   writeFileContent,
 } from "../utils/file.js";
-import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
+import { recordPreviewWrite, withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
 import { AiFile } from "./ai-file.js";
 import {
   ClaimedIdentities,
@@ -76,6 +76,8 @@ function createMockFile(
     describeWriteRefusal: (_params: Parameters<AiFile["describeWriteRefusal"]>[0]) => writeRefusal,
     describeRefusedWriteSubject: (shownPath: string) =>
       AiFile.prototype.describeRefusedWriteSubject.call(file, shownPath),
+    hasRefusedWriteSubject: (existingContent: string | null) =>
+      AiFile.prototype.hasRefusedWriteSubject.call(file, existingContent),
     describeWriteWarning: (_params: Parameters<AiFile["describeWriteWarning"]>[0]) => undefined,
     keepsContentOnRemoval: () => false,
     shouldSkipCreationWhenPayloadEmpty: () =>
@@ -613,20 +615,35 @@ describe("FeatureProcessor", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("it is the user file"));
     });
 
-    it.each([false, true])(
-      "should leave a file whose write is refused as it is and report it (dryRun: %s)",
-      async (dryRun) => {
-        vi.mocked(readFileContentOrNull).mockResolvedValue("old");
+    // A file that does not exist yet is reported as not written, also under a
+    // preview, where an earlier write of the previewed run may have removed it.
+    const left = "Left /path/to/AGENTS.md as it is";
+    const notWritten = "Did not write /path/to/AGENTS.md";
+    it.each([
+      { onDisk: "old", removedByPreview: false, dryRun: false, warning: left },
+      { onDisk: "old", removedByPreview: false, dryRun: true, warning: left },
+      { onDisk: null, removedByPreview: false, dryRun: false, warning: notWritten },
+      { onDisk: null, removedByPreview: false, dryRun: true, warning: notWritten },
+      { onDisk: "old", removedByPreview: true, dryRun: true, warning: notWritten },
+    ])(
+      "should refuse a write and report it (on disk: $onDisk, removed by preview: $removedByPreview, dryRun: $dryRun)",
+      async ({ onDisk, removedByPreview, dryRun, warning }) => {
+        vi.mocked(readFileContentOrNull).mockResolvedValue(onDisk);
         const logger = createMockLogger();
         const processor = new TestProcessor({ logger, outputRoot: testDir, dryRun });
 
-        const result = await processor.writeAiFiles([
-          createMockFile("/path/to/AGENTS.md", {
-            fileContent: "new",
-            writeRefusal: "its markers do not pair up",
-          }),
-          createMockFile("/path/to/other.md", { fileContent: "new" }),
-        ]);
+        const result = await withPreviewWriteOverlay(async () => {
+          if (removedByPreview) {
+            recordPreviewWrite({ filePath: "/path/to/AGENTS.md", content: null });
+          }
+          return await processor.writeAiFiles([
+            createMockFile("/path/to/AGENTS.md", {
+              fileContent: "new",
+              writeRefusal: "its markers do not pair up",
+            }),
+            createMockFile("/path/to/other.md", { fileContent: "new" }),
+          ]);
+        });
 
         expect(result).toEqual({
           count: 1,
@@ -634,30 +651,9 @@ describe("FeatureProcessor", () => {
           refusedPaths: ["/path/to/AGENTS.md"],
         });
         expect(writeFileContent).not.toHaveBeenCalledWith("/path/to/AGENTS.md", expect.anything());
-        expect(logger.warn).toHaveBeenCalledWith(
-          "Left /path/to/AGENTS.md as it is: its markers do not pair up",
-        );
+        expect(logger.warn).toHaveBeenCalledWith(`${warning}: its markers do not pair up`);
       },
     );
-
-    it("should say a refused file that does not exist yet was not written", async () => {
-      vi.mocked(readFileContentOrNull).mockResolvedValue(null);
-      const logger = createMockLogger();
-      const processor = new TestProcessor({ logger, outputRoot: testDir });
-
-      const result = await processor.writeAiFiles([
-        createMockFile("/path/to/AGENTS.md", {
-          fileContent: "new",
-          writeRefusal: "its markers do not pair up",
-        }),
-      ]);
-
-      expect(result.refusedPaths).toEqual(["/path/to/AGENTS.md"]);
-      expect(writeFileContent).not.toHaveBeenCalled();
-      expect(logger.warn).toHaveBeenCalledWith(
-        "Did not write /path/to/AGENTS.md: its markers do not pair up",
-      );
-    });
 
     it("should name the output root of each refused file it warns about", async () => {
       vi.mocked(readFileContentOrNull).mockResolvedValue("old");
