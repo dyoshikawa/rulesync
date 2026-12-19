@@ -13,12 +13,12 @@ import { extractAntigravitySubprojectPath } from "./antigravity-rule.js";
 import { RulesyncRule, type RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 
 /** The warnings `operation` sends through the shared fallback logger. */
-async function collectWarnings(operation: () => void): Promise<string[]> {
+async function collectWarnings(operation: () => unknown): Promise<string[]> {
   const warnings = new WarningCollectingLogger({ verbose: false, silent: true });
   await withFallbackLoggerTarget({
     logger: warnings,
     operation: async () => {
-      operation();
+      await operation();
     },
   });
   return warnings.getWarnings();
@@ -316,6 +316,84 @@ describe.each([
     );
     expect(cli.getFilePath()).toBe(ide.getFilePath());
     expect(cli.getFileContent()).toBe(ide.getFileContent());
+  });
+
+  it("flattens a nested project rule into one kebab-case file in .agents/rules", () => {
+    const rule = RuleClass.fromRulesyncRule({
+      outputRoot: testDir,
+      rulesyncRule: buildRulesyncRule({
+        testDir,
+        relativeFilePath: join("frontend", "reactHooks.md"),
+        frontmatter: { globs: ["src/**/*.tsx"] },
+      }),
+    });
+    // Antigravity scans only the immediate `.md` children of `.agents/rules/`.
+    expect(rule.getFilePath()).toBe(join(testDir, ".agents", "rules", "frontend-react-hooks.md"));
+  });
+
+  it("writes the same file for a nested project rule from the IDE and the CLI", () => {
+    const rulesyncRule = buildRulesyncRule({
+      testDir,
+      relativeFilePath: join("frontend", "react.md"),
+      frontmatter: { globs: ["src/**/*.tsx"] },
+    });
+    const ide = AntigravityIdeRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+    const cli = AntigravityCliRule.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+    expect(cli.getFilePath()).toBe(join(testDir, ".agents", "rules", "frontend-react.md"));
+    expect(cli.getFilePath()).toBe(ide.getFilePath());
+    expect(cli.getFileContent()).toBe(ide.getFileContent());
+  });
+
+  it("imports a rule from a subfolder of .agents/rules with a warning and writes it flat", async () => {
+    await writeFileContent(
+      join(testDir, ".agents", "rules", "frontend", "react.md"),
+      "---\ntrigger: glob\nglobs: src/**/*.tsx\n---\nBody\n",
+    );
+    let rule: InstanceType<typeof RuleClass> | undefined;
+    const warnings = await collectWarnings(async () => {
+      rule = await RuleClass.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".agents", "rules"),
+        relativeFilePath: join("frontend", "react.md"),
+      });
+    });
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        ".agents/rules/frontend/react.md: Antigravity scans only the immediate .md files of .agents/rules/",
+      ),
+    ]);
+    expect(warnings[0]).toContain("generate writes to .agents/rules/frontend-react.md");
+    if (!rule) throw new Error("rule was not imported");
+    const rulesyncRule = rule.toRulesyncRule();
+    expect(rulesyncRule.getRelativeFilePath()).toBe(join("frontend", "react.md"));
+    expect(rulesyncRule.getFrontmatter().targets).toEqual(["*"]);
+    expect(rulesyncRule.getFrontmatter().agentsmd).toBeUndefined();
+    const regenerated = RuleClass.fromRulesyncRule({ outputRoot: testDir, rulesyncRule });
+    expect(regenerated.getFilePath()).toBe(join(testDir, ".agents", "rules", "frontend-react.md"));
+  });
+
+  it("does not warn when importing a top-level or legacy subproject rule", async () => {
+    await writeFileContent(
+      join(testDir, ".agents", "rules", "a.md"),
+      "---\ntrigger: always_on\n---\nBody\n",
+    );
+    await writeFileContent(
+      join(testDir, "packages", "api", ".agents", "rules", "api.md"),
+      "---\ntrigger: always_on\n---\nBody\n",
+    );
+    const warnings = await collectWarnings(async () => {
+      await RuleClass.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join(".agents", "rules"),
+        relativeFilePath: "a.md",
+      });
+      await RuleClass.fromFile({
+        outputRoot: testDir,
+        relativeDirPath: join("packages", "api", ".agents", "rules"),
+        relativeFilePath: "api.md",
+      });
+    });
+    expect(warnings).toEqual([]);
   });
 
   it("does not treat a project-root rule as nested", async () => {

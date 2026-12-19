@@ -8,7 +8,7 @@ import {
   ANTIGRAVITY_RULE_FILE_NAME,
 } from "../../constants/antigravity-cli-paths.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent } from "../../utils/file.js";
+import { readFileContent, toKebabCaseFilename } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
 import {
   ANTIGRAVITY_NESTED_RULE_TARGETS,
@@ -24,6 +24,7 @@ import {
   toGlobalRuleFileName,
   toSubprojectRelativeGlobs,
   toSubprojectRuleFileName,
+  warnAntigravityNestedProjectRule,
 } from "./antigravity-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
@@ -57,7 +58,10 @@ export type AntigravityCliRuleSettablePathsGlobal = ToolRuleSettablePathsGlobal;
  * writing identical files to the shared `.agents/rules/` tree).
  *
  * - Project scope: root `AGENTS.md` (the cross-tool standard, matching
- *   `antigravity-ide`); non-root `.agents/rules/*.md`.
+ *   `antigravity-ide`); non-root `.agents/rules/*.md`. Antigravity scans only
+ *   the immediate `.md` children of `.agents/rules/`, so a nested rulesync rule
+ *   (`frontend/react.md`) is flattened into one kebab-case file name
+ *   (`frontend-react.md`), the same name the IDE writes.
  * - Global scope: root plain `~/.gemini/GEMINI.md` (shared with the IDE);
  *   non-root `~/.gemini/config/rules/*.md`. The CLI truncates each rule file at
  *   24,000 bytes, so keeping non-root rules as separate files stops a large rule
@@ -133,6 +137,9 @@ export class AntigravityCliRule extends ToolRule {
       relativeFilePath,
       defaultDirPath: paths.nonRoot.relativeDirPath,
     });
+    if (!global) {
+      warnAntigravityNestedProjectRule(nonRoot);
+    }
     const relativePath = join(nonRoot.relativeDirPath, nonRoot.relativeFilePath);
     const fileContent = await readFileContent(join(outputRoot, relativePath));
     const rule = new AntigravityCliRule({
@@ -186,8 +193,12 @@ export class AntigravityCliRule extends ToolRule {
       // rule limited to that subproject, the same file the IDE writes for it.
       const subprojectPath = resolveAntigravitySubprojectPath({ rulesyncRule, global });
       if (subprojectPath === undefined) {
+        // Antigravity ignores files in subfolders of `.agents/rules/` unless
+        // `.agents/rules.json` registers them, so a nested rule is flattened
+        // under the IDE's name, and both targets write one file for one rule.
         return new AntigravityCliRule({
           ...params,
+          relativeFilePath: toKebabCaseFilename(params.relativeFilePath),
           fileContent: stringifyFrontmatter(rulesyncRule.getBody(), triggerFrontmatter),
           global,
         });

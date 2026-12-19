@@ -25,6 +25,7 @@ import {
   toGlobalRuleFileName,
   toSubprojectRelativeGlobs,
   toSubprojectRuleFileName,
+  warnAntigravityNestedProjectRule,
 } from "./antigravity-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
@@ -199,6 +200,9 @@ export class AntigravityIdeRule extends ToolRule {
           defaultDirPath: paths.nonRoot.relativeDirPath,
         })
       : { relativeDirPath: paths.nonRoot.relativeDirPath, relativeFilePath };
+    if (!global && this.supportsSubprojectRules()) {
+      warnAntigravityNestedProjectRule(nonRoot);
+    }
     const filePath = join(outputRoot, nonRoot.relativeDirPath, nonRoot.relativeFilePath);
     const fileContent = await readFileContent(filePath);
     const { frontmatter, body } = parseFrontmatter(fileContent, filePath);

@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import { ANTIGRAVITY_IDE_AGENTS_DIR } from "../../constants/antigravity-ide-paths.js";
 import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
-import { toKebabCaseFilename } from "../../utils/file.js";
+import { toKebabCaseFilename, toPosixPath } from "../../utils/file.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import { extractRulesDirSubprojectPath } from "./rules-dir-subproject-path.js";
@@ -80,8 +80,8 @@ function toPosixSubprojectPath(subprojectPath: string): string {
  * (`packages/api` + `frontend/codeStyle.md` →
  * `packages-api-frontend-code-style.md`), so rules of different subprojects
  * do not collide. The name is a fixed point of both targets' naming of
- * project-root rules (the IDE kebab-cases, the CLI keeps the name), so an
- * imported file is written back to the same place by either target.
+ * project-root rules (both kebab-case it), so an imported file is written back
+ * to the same place by either target.
  */
 export function toSubprojectRuleFileName({
   subprojectPath,
@@ -302,6 +302,33 @@ export function resolveAntigravityNonRootFile({
     relativeDirPath: toAntigravityNestedRulesDirPath(nested.subprojectPath),
     relativeFilePath: join(nested.innerDirPath, relativeFilePath),
   };
+}
+
+/**
+ * Warn about a project rule read from a subfolder of the project-root
+ * `.agents/rules/` (`.agents/rules/frontend/react.md`). Antigravity scans only
+ * the immediate `.md` children of that directory and ignores nested files
+ * unless `.agents/rules.json` registers them, and rulesync writes the rule back
+ * under a flattened name, so the original is a leftover once generated. Takes
+ * the location `resolveAntigravityNonRootFile` returned; legacy subproject
+ * rules directories are not reported here.
+ * @see https://antigravity.google/docs/rules
+ */
+export function warnAntigravityNestedProjectRule({
+  relativeDirPath,
+  relativeFilePath,
+}: {
+  relativeDirPath: string;
+  relativeFilePath: string;
+}): void {
+  const posixFilePath = toPosixPath(relativeFilePath);
+  if (toPosixPath(relativeDirPath) !== PROJECT_RULES_DIR || !posixFilePath.includes("/")) {
+    return;
+  }
+  warnOnceWithFallback(
+    undefined,
+    `${PROJECT_RULES_DIR}/${posixFilePath}: Antigravity scans only the immediate .md files of ${PROJECT_RULES_DIR}/ and ignores this file unless .agents/rules.json registers it. rulesync reads it as the rule "${posixFilePath}", which generate writes to ${PROJECT_RULES_DIR}/${toKebabCaseFilename(posixFilePath)}; once it is generated there, delete this file (generate --delete removes it) and any .agents/rules.json entry for it.`,
+  );
 }
 
 /** The targets a nested rule is imported with: the two that read the shared tree. */
