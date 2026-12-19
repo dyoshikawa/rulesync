@@ -490,7 +490,8 @@ describe("Goose models mapping", () => {
       },
     });
 
-    // Generating from the import writes the same values back.
+    // Generating from the import writes the same booleans back; the unset
+    // provider, which has models, gets the default `false`.
     const written = await GooseModels.getAuxiliaryFiles({
       outputRoot: join(testDir, "fresh"),
       global: true,
