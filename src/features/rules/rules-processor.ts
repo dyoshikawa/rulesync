@@ -2889,11 +2889,15 @@ below, in addition to the built-in functions.`;
         ? settablePaths.root?.relativeFilePath
         : undefined;
 
+    const scannedRelativeFilePaths = nonRootFilePaths.map((filePath) =>
+      relative(nonRootOutputRoot, filePath),
+    );
     const nonRootPathsForImport = nonRootFilePaths
       .filter((filePath) => {
         const warning = factory.class.getNonRootImportSkipWarning?.({
           relativeFilePath: relative(nonRootOutputRoot, filePath),
           nonRootRelativeDirPath: modularRootRelative,
+          scannedRelativeFilePaths,
         });
         if (warning !== undefined) {
           this.logger.warn(warning);

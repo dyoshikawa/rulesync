@@ -13,7 +13,7 @@ import type { Logger } from "../../utils/logger.js";
 import { GooseModels } from "./goose-models.js";
 import { HermesagentModels } from "./hermesagent-models.js";
 import { JunieModels } from "./junie-models.js";
-import { OpencodeModels } from "./opencode-models.js";
+import { OpencodeModels, warnIgnoredOpencodeDiscovery } from "./opencode-models.js";
 import { Opencodev1Models } from "./opencodev1-models.js";
 import { PiModels } from "./pi-models.js";
 import { QwencodeModels } from "./qwencode-models.js";
@@ -196,6 +196,14 @@ export class ModelsProcessor extends FeatureProcessor {
     if (!rulesyncModels) {
       throw new Error(`No ${RULESYNC_MODELS_RELATIVE_FILE_PATH} found.`);
     }
+
+    // `discovery` is OpenCode 2.x-only and read from the `opencode` block;
+    // a provider this target gets with one anywhere else is reported here.
+    warnIgnoredOpencodeDiscovery({
+      config: rulesyncModels.getJson(),
+      toolTarget: this.toolTarget,
+      logger: this.logger,
+    });
 
     const factory = this.getFactory();
     const toolModels = await factory.class.fromRulesyncModels({

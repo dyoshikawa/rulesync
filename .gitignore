@@ -376,6 +376,7 @@ rulesync.local.jsonc
 **/.crush/commands/
 **/.cursor/commands/
 **/.factory/commands/
+**/.freehand/commands/
 **/.goose/recipes/
 **/.grok/commands/
 **/.hermes/rulesync/commands/

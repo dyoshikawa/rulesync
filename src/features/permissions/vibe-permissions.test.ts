@@ -4334,3 +4334,88 @@ describe("VibePermissions", () => {
     });
   });
 });
+
+describe("VibePermissions user config fragments (~/.vibe/config.d, Vibe v3.2.4+)", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  const writeFragment = async (fileName: string, lines: string[]): Promise<void> => {
+    await ensureDir(join(testDir, ".vibe", "config.d"));
+    await writeFileContent(join(testDir, ".vibe", "config.d", fileName), lines.join("\n"));
+  };
+
+  const rulesyncPermissions = (): RulesyncPermissions =>
+    new RulesyncPermissions({
+      outputRoot: testDir,
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "permissions.json",
+      fileContent: JSON.stringify({ permission: { bash: { "*": "ask" } } }),
+    });
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory({ home: true }));
+    await writeFragment("10-perms.toml", [
+      'disabled_tools = ["web_search"]',
+      "",
+      "[tools.bash]",
+      'allowlist = ["ls"]',
+    ]);
+    await writeFragment("20-other.toml", ['theme = "dark"']);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  it("warns on global import that fragment permission keys are not imported", async () => {
+    await ensureDir(join(testDir, ".vibe"));
+    await writeFileContent(
+      join(testDir, ".vibe", "config.toml"),
+      ["[tools.read_file]", 'permission = "always"'].join("\n"),
+    );
+    const logger = createMockLogger();
+
+    const vibePermissions = await VibePermissions.fromFile({
+      outputRoot: testDir,
+      global: true,
+      logger,
+    });
+
+    expect(vibePermissions.toRulesyncPermissions().getJson().permission).toEqual({
+      read: { "*": "allow" },
+    });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const message = String(logger.warn.mock.calls[0]?.[0]);
+    expect(message).toContain('"10-perms.toml" (tools, disabled_tools)');
+    expect(message).not.toContain("20-other.toml");
+    expect(message).toContain("not imported");
+  });
+
+  it("warns on global generate that fragment permission keys still apply", async () => {
+    const logger = createMockLogger();
+
+    await VibePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissions(),
+      global: true,
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"10-perms.toml" (tools, disabled_tools). They still apply'),
+    );
+  });
+
+  it("ignores fragments in project mode", async () => {
+    const logger = createMockLogger();
+
+    await VibePermissions.fromFile({ outputRoot: testDir, logger });
+    await VibePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissions(),
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("config.d"));
+  });
+});

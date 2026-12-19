@@ -13,6 +13,7 @@ import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import {
   lowerOpencodeV2ModelSelection,
   readOpencodeDotDirConfigLayers,
@@ -27,12 +28,17 @@ import {
 import {
   forTargetModelConfig,
   type ModelsDefault,
+  type ModelsOverrideToolTarget,
+  type OpencodeDiscovery,
+  type OpencodeModelProvider,
   type RulesyncModel,
   type RulesyncModelProvider,
   type RulesyncModels,
+  type RulesyncModelsFile,
   MODELS_DEV_MODALITIES,
   MODELS_DEV_RELEASE_DATE_PATTERN,
   ModelsDefaultSchema,
+  OpencodeDiscoverySchema,
 } from "./rulesync-models.js";
 import {
   ToolModels,
@@ -433,6 +439,315 @@ export function toOpencodeV2Providers(
   return out;
 }
 
+/** The `discovery` keys OpenCode reads; anything else in the source is not written. */
+function pickOpencodeDiscovery(discovery: OpencodeDiscovery): OpencodeDiscovery {
+  return {
+    format: discovery.format,
+    ...(discovery.path !== undefined && { path: discovery.path }),
+  };
+}
+
+// The V2 provider and model keys Rulesync writes. Every other key of an
+// existing entry (`canonical`, `compatibility`, `headers`, `body`, `identity`,
+// `discovery`, a model's `variants`, `settings`, `disabled`, ...) is kept.
+// A mapped key is replaced as a whole, so a model's `capabilities` and `cost`
+// are not merged with the file's. `settings` is shared with keys Rulesync
+// does not write, so only its `baseURL` is owned, plus an `{env:VAR}`
+// `apiKey`, which import reads as `env`.
+const OPENCODE_V2_MAPPED_PROVIDER_KEYS = ["name", "env", "package", "models"] as const;
+const OPENCODE_V2_MAPPED_MODEL_KEYS = [
+  "modelID",
+  "name",
+  "family",
+  "releaseDate",
+  "capabilities",
+  "limit",
+  "cost",
+] as const;
+
+/** `generated` over `existing`: keys in `mappedKeys` come from `generated` only. */
+function mergeOwnedKeys({
+  existing,
+  generated,
+  mappedKeys,
+}: {
+  existing: unknown;
+  generated: Record<string, unknown>;
+  mappedKeys: readonly string[];
+}): Record<string, unknown> {
+  if (!isPlainObject(existing)) return { ...generated };
+  const merged: Record<string, unknown> = { ...existing, ...generated };
+  for (const key of mappedKeys) {
+    if (!Object.hasOwn(generated, key)) delete merged[key];
+  }
+  return merged;
+}
+
+/**
+ * Whether an existing `settings.apiKey` stays. A literal key is the user's and
+ * is kept. An `{env:VAR}` reference is what import reads as `env`, so it is
+ * owned: it stays only while the source's `env` still names that variable,
+ * since OpenCode would otherwise fall back to a variable the source dropped.
+ */
+function keepsOpencodeV2ApiKey({
+  apiKey,
+  env,
+}: {
+  apiKey: unknown;
+  env: string[] | undefined;
+}): boolean {
+  if (apiKey === undefined) return false;
+  if (typeof apiKey !== "string") return true;
+  const name = OPENCODE_ENV_REFERENCE_PATTERN.exec(apiKey.trim())?.[1];
+  return name === undefined || (env ?? []).includes(name);
+}
+
+/** `settings`: the file's own keys, with `baseURL` and an `{env:VAR}` `apiKey` owned. */
+function mergeOpencodeV2Settings({
+  previous,
+  provider,
+}: {
+  previous: unknown;
+  provider: OpencodeV2Provider;
+}): Record<string, unknown> {
+  const previousSettings =
+    isPlainObject(previous) && isPlainObject(previous.settings) ? previous.settings : {};
+  const { baseURL: _ownedBaseURL, apiKey, ...keptSettings } = previousSettings;
+  return {
+    ...keptSettings,
+    ...(keepsOpencodeV2ApiKey({ apiKey, env: provider.env }) && { apiKey }),
+    ...provider.settings,
+  };
+}
+
+/**
+ * Warns when a provider's endpoint changes while it keeps credentials or
+ * request keys from the file (`headers`, `identity`, `settings.apiKey`):
+ * OpenCode sends those to the new endpoint too.
+ */
+function warnOpencodeV2EndpointChange({
+  id,
+  previous,
+  merged,
+  filePath,
+  logger,
+}: {
+  id: string;
+  previous: unknown;
+  merged: Record<string, unknown>;
+  filePath: string;
+  logger?: Logger;
+}): void {
+  if (!logger || !isPlainObject(previous)) return;
+  const previousBaseURL = isPlainObject(previous.settings) ? previous.settings.baseURL : undefined;
+  const settings = isPlainObject(merged.settings) ? merged.settings : {};
+  if (previousBaseURL === settings.baseURL) return;
+  const kept = [
+    ...(Object.hasOwn(merged, "headers") ? ["`headers`"] : []),
+    ...(Object.hasOwn(merged, "identity") ? ["`identity`"] : []),
+    ...(Object.hasOwn(settings, "apiKey") ? ["`settings.apiKey`"] : []),
+  ];
+  if (kept.length === 0) return;
+  const target =
+    typeof settings.baseURL === "string" ? settings.baseURL : "its package's default endpoint";
+  logger.warn(
+    `OpenCode models: provider "${id}" in ${filePath} now points at ${target}, and keeps ${kept.join(", ")} from the file, which OpenCode will send there. Check them, or remove them from ${filePath}.`,
+  );
+}
+
+/**
+ * The `discovery` of a merged provider: the one in the `opencode` block wins
+ * and `null` there removes it; otherwise the file's own is kept, with a
+ * warning that says how to manage or remove it.
+ */
+function applyOpencodeV2Discovery({
+  id,
+  merged,
+  blockDiscovery,
+  filePath,
+  logger,
+}: {
+  id: string;
+  merged: Record<string, unknown>;
+  blockDiscovery: OpencodeDiscovery | null | undefined;
+  filePath: string;
+  logger?: Logger;
+}): void {
+  if (blockDiscovery === null) {
+    delete merged.discovery;
+    return;
+  }
+  if (blockDiscovery !== undefined) {
+    merged.discovery = pickOpencodeDiscovery(blockDiscovery);
+    return;
+  }
+  if (!Object.hasOwn(merged, "discovery")) return;
+  logger?.warn(
+    OpencodeDiscoverySchema.safeParse(merged.discovery).success
+      ? `OpenCode models: provider "${id}" keeps the \`discovery\` in ${filePath}, which .rulesync/models.jsonc does not declare; set it on \`opencode.providers.${id}\` to manage it there, or set \`"discovery": null\` there to remove it.`
+      : `OpenCode models: provider "${id}" keeps a \`discovery\` in ${filePath} that OpenCode rejects (\`format\` must be openai, openrouter or litellm, and \`path\` a path on the base URL's host); fix it, or set \`"discovery": null\` on \`opencode.providers.${id}\` in .rulesync/models.jsonc to remove it.`,
+  );
+}
+
+/**
+ * The generated V2 providers merged over the providers already in the file.
+ * A provider the source declares keeps every key Rulesync does not write, and
+ * each of its models still declared keeps its own unmapped keys, so a
+ * hand-written `headers`, `identity` or `discovery` survives regeneration.
+ * `discovery` is written from the provider in the `opencode` block of
+ * `.rulesync/models.jsonc` (see {@link applyOpencodeV2Discovery}). Providers
+ * the source does not declare are not kept (see
+ * {@link warnRemovedOpencodeProviders}).
+ */
+function mergeOpencodeV2Providers({
+  generated,
+  existing,
+  discoveries,
+  filePath,
+  logger,
+}: {
+  generated: Record<string, OpencodeV2Provider>;
+  existing: unknown;
+  discoveries: Record<string, OpencodeDiscovery | null>;
+  filePath: string;
+  logger?: Logger;
+}): Record<string, Record<string, unknown>> {
+  const existingProviders = isPlainObject(existing) ? existing : {};
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [id, provider] of Object.entries(generated)) {
+    if (isPrototypePollutionKey(id)) continue;
+    const previous = Object.hasOwn(existingProviders, id) ? existingProviders[id] : undefined;
+    const merged = mergeOwnedKeys({
+      existing: previous,
+      generated: provider,
+      mappedKeys: OPENCODE_V2_MAPPED_PROVIDER_KEYS,
+    });
+
+    const settings = mergeOpencodeV2Settings({ previous, provider });
+    if (Object.keys(settings).length > 0) merged.settings = settings;
+    else delete merged.settings;
+
+    if (provider.models !== undefined) {
+      const previousModels =
+        isPlainObject(previous) && isPlainObject(previous.models) ? previous.models : {};
+      const models: Record<string, unknown> = {};
+      for (const [modelKey, model] of Object.entries(provider.models)) {
+        models[modelKey] = mergeOwnedKeys({
+          existing: Object.hasOwn(previousModels, modelKey) ? previousModels[modelKey] : undefined,
+          generated: model,
+          mappedKeys: OPENCODE_V2_MAPPED_MODEL_KEYS,
+        });
+      }
+      merged.models = models;
+    }
+
+    applyOpencodeV2Discovery({
+      id,
+      merged,
+      blockDiscovery: Object.hasOwn(discoveries, id) ? discoveries[id] : undefined,
+      filePath,
+      logger,
+    });
+    warnOpencodeV2EndpointChange({ id, previous, merged, filePath, logger });
+    out[id] = merged;
+  }
+  return out;
+}
+
+/**
+ * Warns about the providers a write removes from the provider map it owns:
+ * Rulesync owns the whole map, so a provider written by hand (for example one
+ * that relies on `discovery` only) and not declared in the source is removed.
+ */
+function warnRemovedOpencodeProviders({
+  existing,
+  generated,
+  mapKey,
+  filePath,
+  logger,
+}: {
+  existing: unknown;
+  generated: Record<string, unknown>;
+  mapKey: "provider" | "providers";
+  filePath: string;
+  logger?: Logger;
+}): void {
+  if (!logger || !isPlainObject(existing)) return;
+  const removed = Object.keys(existing).filter((id) => !Object.hasOwn(generated, id));
+  if (removed.length === 0) return;
+  logger.warn(
+    `OpenCode models: removing provider(s) not in .rulesync/models.jsonc from \`${mapKey}\` in ${filePath}: ${removed.join(", ")}. Declare them in .rulesync/models.jsonc to keep them.`,
+  );
+}
+
+/**
+ * Warns when a write removes the other OpenCode generation's provider map,
+ * which each target retracts so that the two cannot mix.
+ */
+function warnRetractedOpencodeProviderMap({
+  existing,
+  mapKey,
+  toolTarget,
+  filePath,
+  logger,
+}: {
+  existing: unknown;
+  mapKey: "provider" | "providers";
+  toolTarget: string;
+  filePath: string;
+  logger?: Logger;
+}): void {
+  if (!logger || !isPlainObject(existing)) return;
+  const ids = Object.keys(existing);
+  if (ids.length === 0) return;
+  logger.warn(
+    `OpenCode models: removing \`${mapKey}\` from ${filePath} (${ids.join(", ")}), the provider map of the other OpenCode generation, which the \`${toolTarget}\` target does not write. Declare the providers to keep in .rulesync/models.jsonc.`,
+  );
+}
+
+/** The `discovery` (or `null`, to remove it) of each provider in the `opencode` block. */
+function opencodeBlockDiscoveries(
+  config: RulesyncModelsFile,
+): Record<string, OpencodeDiscovery | null> {
+  const out: Record<string, OpencodeDiscovery | null> = {};
+  for (const [id, provider] of Object.entries(config.opencode?.providers ?? {})) {
+    if (isPrototypePollutionKey(id) || provider.discovery === undefined) continue;
+    out[id] = provider.discovery;
+  }
+  return out;
+}
+
+/**
+ * Warns about a `discovery` that the given target does not write: only the
+ * `opencode` target (OpenCode 2.x) reads one, and only from the provider in
+ * the `opencode` block. A `discovery` on a shared provider is ignored by every
+ * target, and one in another tool's block by that tool.
+ */
+export function warnIgnoredOpencodeDiscovery({
+  config,
+  toolTarget,
+  logger,
+}: {
+  config: RulesyncModelsFile;
+  toolTarget: ModelsOverrideToolTarget;
+  logger?: Logger;
+}): void {
+  if (!logger) return;
+  const { providers } = forTargetModelConfig({ config, toolTarget });
+  const blockProviders: Record<string, OpencodeModelProvider> =
+    toolTarget === "opencode" ? (config.opencode?.providers ?? {}) : {};
+  for (const [id, provider] of Object.entries(providers)) {
+    // `null` only says "no discovery", which every target already does.
+    if (provider.discovery === undefined || provider.discovery === null) continue;
+    if (Object.hasOwn(blockProviders, id)) continue;
+    logger.warn(
+      toolTarget === "opencode"
+        ? `OpenCode models: provider "${id}" sets \`discovery\` outside the \`opencode\` block, where it is ignored; set it on \`opencode.providers.${id}\` in .rulesync/models.jsonc.`
+        : `Models: provider "${id}" sets \`discovery\`, which only the \`opencode\` target (OpenCode 2.x) reads from the \`opencode\` block of .rulesync/models.jsonc; the \`${toolTarget}\` target ignores it.`,
+    );
+  }
+}
+
 function fromOpencodeV1Model(modelKey: string, model: OpencodeV1Model): RulesyncModel {
   const limit = pickLimit(model.limit);
   const modalities = pickModalities({
@@ -537,6 +852,39 @@ function fromOpencodeV2Providers(
 }
 
 /**
+ * The `opencode` block providers that carry a V2 `discovery`: since it is
+ * OpenCode 2.x-only, it goes on a copy of the imported provider in the
+ * `opencode` block (which replaces the shared provider wholesale for that
+ * target), so the shared provider stays free of it. A `discovery` OpenCode
+ * would reject (an unknown `format` or a `path` on another host) is not
+ * imported, with a warning.
+ */
+function fromOpencodeV2Discoveries({
+  providers,
+  imported,
+  logger,
+}: {
+  providers: Record<string, OpencodeV2Provider>;
+  imported: Record<string, RulesyncModelProvider>;
+  logger?: Logger;
+}): Record<string, OpencodeModelProvider> {
+  const out: Record<string, OpencodeModelProvider> = {};
+  for (const [id, provider] of Object.entries(providers)) {
+    if (isPrototypePollutionKey(id) || !Object.hasOwn(imported, id)) continue;
+    if (!Object.hasOwn(provider, "discovery")) continue;
+    const parsed = OpencodeDiscoverySchema.safeParse(provider.discovery);
+    if (!parsed.success) {
+      logger?.warn(
+        `OpenCode models: not importing the \`discovery\` of provider "${id}": OpenCode rejects it (\`format\` must be openai, openrouter or litellm, and \`path\` a path on the base URL's host).`,
+      );
+      continue;
+    }
+    out[id] = { ...imported[id], discovery: pickOpencodeDiscovery(parsed.data) };
+  }
+  return out;
+}
+
+/**
  * Models generator for **OpenCode 2.x**. It writes the native V2 `providers`
  * map plus the top-level default `model` into `opencode.json(c)`.
  */
@@ -544,9 +892,11 @@ export class OpencodeModels extends ToolModels {
   protected static readonly layout: OpencodeLayout = OPENCODE_LAYOUT;
 
   private readonly json: OpencodeModelsConfig;
+  private readonly logger: Logger | undefined;
 
-  constructor(params: ConstructorParameters<typeof ToolModels>[0]) {
+  constructor(params: ConstructorParameters<typeof ToolModels>[0] & { logger?: Logger }) {
     super(params);
+    this.logger = params.logger;
     if (params.validate) {
       const result = this.validate();
       if (!result.success) throw result.error;
@@ -595,6 +945,7 @@ export class OpencodeModels extends ToolModels {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolModelsFromFileParams): Promise<OpencodeModels> {
     const basePaths = this.getSettablePaths({ global });
     const { fileContent, relativeFilePath } = await this.readExistingConfig({
@@ -608,6 +959,7 @@ export class OpencodeModels extends ToolModels {
       fileContent: fileContent ?? "{}",
       validate,
       global,
+      logger,
     });
   }
 
@@ -624,33 +976,62 @@ export class OpencodeModels extends ToolModels {
       global,
     });
 
+    const config = rulesyncModels.getJson();
     const { providers, default: defaultValue } = forTargetModelConfig({
-      config: rulesyncModels.getJson(),
+      config,
       toolTarget: this.layout.toolTarget === "opencodev1" ? "opencodev1" : "opencode",
+    });
+
+    // Keyed by the base settable paths: a resolved `.jsonc` twin shares the
+    // `.json` ownership declaration.
+    const fileKey = sharedConfigFileKey(basePaths);
+    const filePath = join(outputRoot, basePaths.relativeDirPath, relativeFilePath);
+    const existingRoot = parseSharedConfigFile({
+      fileKey,
+      fileContent: fileContent ?? "",
+      filePath,
     });
 
     // Each generation writes one provider map and retracts the other, so a
     // map left over from the other generation (or written by hand) cannot
     // shadow or mix with the generated entries: OpenCode 2.x reads both maps,
     // and OpenCode 1.x ignores the V2 one.
-    const patch =
-      this.layout.configVersion === "v2"
-        ? { providers: undefinedWhenEmpty(toOpencodeV2Providers(providers)), provider: undefined }
-        : { provider: undefinedWhenEmpty(toOpencodeV1Providers(providers)), providers: undefined };
+    const displayPath = join(basePaths.relativeDirPath, relativeFilePath);
+    const ownMapKey = this.layout.configVersion === "v2" ? "providers" : "provider";
+    const otherMapKey = ownMapKey === "providers" ? "provider" : "providers";
+    const generatedProviders =
+      ownMapKey === "providers"
+        ? mergeOpencodeV2Providers({
+            generated: toOpencodeV2Providers(providers),
+            existing: existingRoot.providers,
+            discoveries: opencodeBlockDiscoveries(config),
+            filePath: displayPath,
+            logger,
+          })
+        : toOpencodeV1Providers(providers);
+    warnRemovedOpencodeProviders({
+      existing: existingRoot[ownMapKey],
+      generated: generatedProviders,
+      mapKey: ownMapKey,
+      filePath: displayPath,
+      logger,
+    });
+    warnRetractedOpencodeProviderMap({
+      existing: existingRoot[otherMapKey],
+      mapKey: otherMapKey,
+      toolTarget: this.layout.toolTarget,
+      filePath: displayPath,
+      logger,
+    });
+    const patch = {
+      [ownMapKey]: undefinedWhenEmpty(generatedProviders),
+      [otherMapKey]: undefined,
+    };
     const model = toOpencodeDefault(defaultValue);
-    // Keyed by the base settable paths: a resolved `.jsonc` twin shares the
-    // `.json` ownership declaration.
-    const fileKey = sharedConfigFileKey(basePaths);
-    const filePath = join(outputRoot, basePaths.relativeDirPath, relativeFilePath);
 
     // A key this run actually retracts from the root config (it was there and
     // is now removed) is reported as a whole when an overlay sets it again,
     // since the overlay brings back exactly what the retraction removed.
-    const existingRoot = parseSharedConfigFile({
-      fileKey,
-      fileContent: fileContent ?? "",
-      filePath,
-    });
     const generated = Object.fromEntries(
       Object.entries({ ...patch, model }).map(([key, value]) => [
         key,
@@ -723,13 +1104,25 @@ export class OpencodeModels extends ToolModels {
    */
   toRulesyncModels(): RulesyncModels {
     const defaultValue = fromOpencodeDefault(this.json.model);
+    const providers = {
+      ...fromOpencodeV1Providers(this.json.provider ?? {}),
+      ...fromOpencodeV2Providers(this.json.providers ?? {}),
+    };
+    const blockProviders =
+      (this.constructor as typeof OpencodeModels).layout.configVersion === "v2"
+        ? fromOpencodeV2Discoveries({
+            providers: this.json.providers ?? {},
+            imported: providers,
+            logger: this.logger,
+          })
+        : {};
     return this.toRulesyncModelsDefault({
       json: {
-        providers: {
-          ...fromOpencodeV1Providers(this.json.provider ?? {}),
-          ...fromOpencodeV2Providers(this.json.providers ?? {}),
-        },
+        providers,
         ...(defaultValue !== undefined && { default: defaultValue }),
+        ...(Object.keys(blockProviders).length > 0 && {
+          opencode: { providers: blockProviders },
+        }),
       },
     });
   }

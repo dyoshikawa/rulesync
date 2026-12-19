@@ -299,6 +299,27 @@ export type ToolHooksConverterConfig = {
    */
   stripsProjectDirVarOnImportOnly?: boolean;
   /**
+   * Matcher-group booleans the tool reads (Qoder). Both default to `false`
+   * upstream, so only `true` is written.
+   *
+   * - `sequential`: the group's synchronous hooks run in order instead of in
+   *   parallel. Import copies it onto every definition of the group (the
+   *   canonical per-definition `sequential`); generate writes it on a group
+   *   when any of its definitions asks for it, as the Qwen Code and Tabnine
+   *   adapters do.
+   * - `async`: the group's hooks run in the background, and a `command`
+   *   hook's own `async` overrides the group's. Import resolves each hook's
+   *   effective value into the canonical per-hook `async`. Generate keeps
+   *   writing a command hook's `async` on the hook, and puts the non-command
+   *   hooks that ask for it (which have no per-hook `async`) into a group of
+   *   their own with `async: true`, so no other hook is moved to the
+   *   background with them.
+   */
+  matcherGroupFlags?: {
+    readonly sequential?: boolean;
+    readonly async?: boolean;
+  };
+  /**
    * Further project directory variables the tool documents as aliases of
    * `projectDirVar` (e.g. TRAE's `$CLAUDE_PROJECT_DIR`). They are stripped on
    * import like `projectDirVar` and never emitted.
@@ -441,6 +462,90 @@ function buildEffectiveHooks({
 }
 
 /**
+ * Whether a definition needs its matcher group's `async` (see
+ * {@link ToolHooksConverterConfig.matcherGroupFlags}): a non-command hook that
+ * asks for `async`, which only the group can express.
+ */
+function isGroupAsyncDefinition({
+  def,
+  converterConfig,
+}: {
+  def: HooksConfig["hooks"][string][number];
+  converterConfig: ToolHooksConverterConfig;
+}): boolean {
+  return (
+    converterConfig.matcherGroupFlags?.async === true &&
+    (def.type ?? "command") !== "command" &&
+    def.async === true
+  );
+}
+
+/**
+ * The matcher-group booleans to write on a group of the given (emitted)
+ * definitions; see {@link ToolHooksConverterConfig.matcherGroupFlags}.
+ */
+function emitMatcherGroupFlags({
+  defs,
+  converterConfig,
+}: {
+  defs: HooksConfig["hooks"][string];
+  converterConfig: ToolHooksConverterConfig;
+}): { sequential?: true; async?: true } {
+  const flags = converterConfig.matcherGroupFlags;
+  return {
+    ...(flags?.sequential === true &&
+      defs.some((def) => def.sequential === true) && { sequential: true }),
+    // Grouping keeps such definitions apart from the rest, so the whole group
+    // asked for it.
+    ...(defs.some((def) => isGroupAsyncDefinition({ def, converterConfig })) && { async: true }),
+  };
+}
+
+/**
+ * The canonical fields a definition takes from its tool matcher group's
+ * booleans; see {@link ToolHooksConverterConfig.matcherGroupFlags}. A value
+ * other than a boolean is dropped with a warning.
+ */
+function importMatcherGroupFlags({
+  rawEntry,
+  h,
+  hookType,
+  eventName,
+  converterConfig,
+  warn,
+}: {
+  rawEntry: ToolMatcherEntry;
+  h: Record<string, unknown>;
+  hookType: HookType;
+  eventName: string;
+  converterConfig: ToolHooksConverterConfig;
+  warn?: (message: string) => void;
+}): { sequential?: true; async?: true } {
+  const flags = converterConfig.matcherGroupFlags;
+  if (flags === undefined) {
+    return {};
+  }
+  const entry = rawEntry as unknown as Record<string, unknown>;
+  const read = (key: "sequential" | "async"): boolean => {
+    const value = entry[key];
+    if (value !== undefined && typeof value !== "boolean") {
+      warn?.(
+        `Dropping the unusable "${key}" (${quoteValueForWarning(value)}) of a "${eventName}" ` +
+          `matcher group while importing; it must be a boolean.`,
+      );
+    }
+    return value === true;
+  };
+  // A command hook's own `async` overrides the group's, so only a command hook
+  // without a boolean of its own inherits it.
+  const inheritsAsync = hookType !== "command" || typeof h.async !== "boolean";
+  return {
+    ...(flags.sequential === true && read("sequential") && { sequential: true }),
+    ...(flags.async === true && read("async") && inheritsAsync && { async: true }),
+  };
+}
+
+/**
  * Group a list of hook definitions by their `matcher` (empty string when
  * absent), preserving insertion order of both keys and grouped definitions.
  * Definitions that disagree on a `subdividesGroup` passthrough field are split
@@ -494,6 +599,7 @@ function groupDefinitionsByMatcher({
           ? stableJson(value)
           : "";
       }),
+      isGroupAsyncDefinition({ def, converterConfig }) ? "async" : "",
     ].join("\u0000");
     const group = byMatcher.get(key);
     if (group) group.defs.push(def);
@@ -1601,11 +1707,22 @@ function buildToolHooks({
       continue;
     }
     const command = applyCommandPrefix({ def, converterConfig });
+    // The group carries a non-command hook's `async`, so the per-hook field
+    // (and its "command hooks only" warning) does not apply.
+    const passthroughDef = isGroupAsyncDefinition({ def, converterConfig })
+      ? { ...def, async: undefined }
+      : def;
     hooks.push({
       // Spread every passthrough field first so the explicitly-handled core
       // fields below always win: a misconfigured `tool` name (e.g. mapping onto
       // "type"/"command") can never silently shadow them.
-      ...emitAllPassthroughFields({ def, hookType, eventName, converterConfig, warn }),
+      ...emitAllPassthroughFields({
+        def: passthroughDef,
+        hookType,
+        eventName,
+        converterConfig,
+        warn,
+      }),
       type: hookType,
       ...(command !== undefined && command !== null && { command }),
       ...(def.timeout !== undefined &&
@@ -1692,20 +1809,19 @@ export function canonicalToToolHooks({
         continue;
       }
       const includeMatcher = matcherKey && !isNoMatcherEvent;
-      const groupFields = emitGroupPassthroughFields({
-        // Only the definitions that survived the hook-type filter: a hook this
-        // tool cannot express must not decide a field for the ones it does.
-        defs: defs.filter(({ type }) => {
-          const hookType = type ?? "command";
-          return (
-            isSupportedHookType({ type: hookType, converterConfig }) &&
-            !isSkippedOnEvent({ hookType, eventName, converterConfig })
-          );
-        }),
-        eventName,
-        converterConfig,
-        logger,
+      // Only the definitions that survived the hook-type filter: a hook this
+      // tool cannot express must not decide a field for the ones it does.
+      const emittedDefs = defs.filter(({ type }) => {
+        const hookType = type ?? "command";
+        return (
+          isSupportedHookType({ type: hookType, converterConfig }) &&
+          !isSkippedOnEvent({ hookType, eventName, converterConfig })
+        );
       });
+      const groupFields = {
+        ...emitGroupPassthroughFields({ defs: emittedDefs, eventName, converterConfig, logger }),
+        ...emitMatcherGroupFlags({ defs: emittedDefs, converterConfig }),
+      };
       // Group fields first, so a tool-side name colliding with `matcher` or
       // `hooks` could never shadow them — the ordering each per-hook
       // passthrough field already uses.
@@ -2113,6 +2229,7 @@ function toolHookToCanonical({
     ...(converterConfig.passthroughFields?.includes("description") &&
       description !== undefined && { description }),
     ...importAllPassthroughFields({ h, hookType, eventName, converterConfig, warn }),
+    ...importMatcherGroupFlags({ rawEntry, h, hookType, eventName, converterConfig, warn }),
     ...importGroupPassthroughFields({ rawEntry, eventName, converterConfig }),
     ...(matcher !== undefined && matcher !== null && matcher !== "" && { matcher }),
   };

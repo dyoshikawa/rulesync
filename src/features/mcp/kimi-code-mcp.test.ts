@@ -133,6 +133,69 @@ describe("KimiCodeMcp global config defaults", () => {
       ).toThrow();
     });
 
+    it("should emit max_stdio_message_bytes when maxStdioMessageBytes is authored", async () => {
+      const files = await KimiCodeMcp.getAuxiliaryFiles({
+        outputRoot: testDir,
+        global: true,
+        rulesyncMcp: rulesyncMcp({
+          mcpServers: {},
+          "kimi-code": { maxStdioMessageBytes: 67108864 },
+        }),
+      });
+
+      expect(files).toHaveLength(1);
+      expect(files[0]!.getFileContent()).toContain("max_stdio_message_bytes = 67108864");
+      expect(files[0]!.getFileContent()).not.toContain("timeout_ms");
+    });
+
+    it.each([
+      { name: "a zero", value: 0 },
+      { name: "a fractional", value: 1.5 },
+      { name: "an out-of-range", value: 536870889 },
+      { name: "a string", value: "67108864" },
+    ])("should drop $name maxStdioMessageBytes with a warning", async ({ value }) => {
+      const logger = createMockLogger();
+      // Built directly so the guard is exercised even if schema validation is
+      // bypassed.
+      const mcp = rulesyncMcp({ mcpServers: {} });
+      (mcp.getJson() as Record<string, unknown>)["kimi-code"] = {
+        maxStdioMessageBytes: value,
+        toolTimeoutMs: 90000,
+      };
+
+      const files = await KimiCodeMcp.getAuxiliaryFiles({
+        outputRoot: testDir,
+        global: true,
+        rulesyncMcp: mcp,
+        logger,
+      });
+
+      expect(files).toHaveLength(1);
+      expect(files[0]!.getFileContent()).not.toContain("max_stdio_message_bytes");
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Kimi Code MCP: dropping kimi-code.maxStdioMessageBytes because it is not an integer number of bytes from 1 to 536870888.",
+      );
+    });
+
+    it.each([
+      { name: "a zero", value: 0 },
+      { name: "an out-of-range", value: 536870889 },
+    ])("should reject $name maxStdioMessageBytes in the rulesync schema", ({ value }) => {
+      expect(
+        () =>
+          new RulesyncMcp({
+            outputRoot: ".",
+            relativeDirPath: ".rulesync",
+            relativeFilePath: "mcp.json",
+            fileContent: JSON.stringify({
+              mcpServers: {},
+              "kimi-code": { maxStdioMessageBytes: value },
+            }),
+            validate: true,
+          }),
+      ).toThrow();
+    });
+
     it.each([
       { name: "a negative", value: -1 },
       { name: "a fractional", value: 1.5 },
@@ -188,6 +251,10 @@ describe("KimiCodeMcp global config defaults", () => {
       {
         name: "non-numeric reconnect delays",
         json: { mcpServers: {}, "kimi-code": { reconnectMaxDelayMs: "60000" } },
+      },
+      {
+        name: "a non-numeric maxStdioMessageBytes",
+        json: { mcpServers: {}, "kimi-code": { maxStdioMessageBytes: "67108864" } },
       },
     ])("should emit nothing for $name", async ({ json }) => {
       expect(
@@ -706,7 +773,7 @@ describe("KimiCodeMcp global config defaults", () => {
     it("should read the defaults back for the round trip", async () => {
       await writeFileContent(
         join(testDir, ...CONFIG_PATH),
-        "[mcp]\nstartup_timeout_ms = 45000\nstartup_wait_ms = 500\ntool_timeout_ms = 90000\ndefault_deferred = true\nreconnect_initial_delay_ms = 2000\nreconnect_max_delay_ms = 60000\n",
+        "[mcp]\nstartup_timeout_ms = 45000\nstartup_wait_ms = 500\ntool_timeout_ms = 90000\nmax_stdio_message_bytes = 67108864\ndefault_deferred = true\nreconnect_initial_delay_ms = 2000\nreconnect_max_delay_ms = 60000\n",
       );
       await writeFileContent(join(testDir, ".kimi-code", "mcp.json"), '{"mcpServers":{}}');
 
@@ -718,6 +785,7 @@ describe("KimiCodeMcp global config defaults", () => {
         startupTimeoutMs: 45000,
         startupWaitMs: 500,
         toolTimeoutMs: 90000,
+        maxStdioMessageBytes: 67108864,
         defaultDeferred: true,
         reconnectInitialDelayMs: 2000,
         reconnectMaxDelayMs: 60000,
@@ -767,6 +835,24 @@ describe("KimiCodeMcp global config defaults", () => {
       });
       expect(logger.warn).toHaveBeenCalledWith(
         "Kimi Code MCP: dropping [mcp] reconnect_initial_delay_ms because it is not a non-negative integer number of milliseconds.",
+      );
+    });
+
+    it("should drop an out-of-range max_stdio_message_bytes with a warning on import", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ...CONFIG_PATH),
+        "[mcp]\nstartup_wait_ms = 3000\nmax_stdio_message_bytes = 0\n",
+      );
+      await writeFileContent(join(testDir, ".kimi-code", "mcp.json"), '{"mcpServers":{}}');
+
+      const imported = (
+        await KimiCodeMcp.fromFile({ outputRoot: testDir, global: true, logger })
+      ).toRulesyncMcp();
+
+      expect(JSON.parse(imported.getFileContent())["kimi-code"]).toEqual({ startupWaitMs: 3000 });
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Kimi Code MCP: dropping [mcp] max_stdio_message_bytes because it is not an integer number of bytes from 1 to 536870888.",
       );
     });
 
