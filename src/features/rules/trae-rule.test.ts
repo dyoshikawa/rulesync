@@ -119,6 +119,16 @@ describe("TraeRule", () => {
       },
     );
 
+    it("should not say import fails for a list whose only non-string item is null", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const content = generate({ globs: ["[a-z, ~]"] }).getFileContent();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("import reads it back as a YAML list"),
+      );
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("will fail"));
+      expect(await importFile(content)).toMatchObject({ globs: ["a-z"] });
+    });
+
     it("should write a character class followed by more pattern without a warning", async () => {
       const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
       const content = generate({ globs: ["[a-z]/**/*.ts"] }).getFileContent();

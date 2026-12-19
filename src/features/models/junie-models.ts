@@ -1200,12 +1200,14 @@ const JUNIE_NON_SECRET_QUERY_PARAMETERS: ReadonlySet<string> = new Set(["api-ver
 
 // The values Azure OpenAI documents for `api-version`: a date (`2024-10-21`),
 // a dated preview (`2025-04-01-preview`), and the v1 API's `v1` and `preview`.
-// A value of any other shape (`sk-…`, say) may be a key put in the wrong
+// Some other Azure services capitalize the dated preview
+// (`2023-07-01-Preview`, as Azure AI Search did), which is accepted too. A
+// value of any other shape (`sk-…`, say) may be a key put in the wrong
 // parameter, so it is not imported.
 // @see https://learn.microsoft.com/en-us/azure/ai-foundry/openai/reference#rest-api-versioning
 // @see https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle
 // @see https://github.com/Azure/azure-rest-api-specs/blob/main/specification/ai/data-plane/OpenAI.v1/azure-v1-v1-generated.json (`AzureAIFoundryModelsApiVersion`)
-const JUNIE_API_VERSION_VALUE_PATTERN = /^(?:\d{4}-\d{2}-\d{2}(?:-preview)?|v1|preview)$/;
+const JUNIE_API_VERSION_VALUE_PATTERN = /^(?:\d{4}-\d{2}-\d{2}(?:-[Pp]review)?|v1|preview)$/;
 
 // `@`, and the fullwidth and small forms a URL can hold (see `url-for-log.ts`).
 const AT_SIGN_PATTERN = /[@\uFF20\uFE6B]/u;
@@ -1301,7 +1303,7 @@ function junieImportRefusal({
     };
   }
   if (!isImportableJunieUrlRest(split)) {
-    const reason = `with a ${describeJunieUrlRest(split.rest)} that Rulesync does not import, since it may hold a key: only \`api-version\` parameters with a value of the shape Azure OpenAI documents (a \`YYYY-MM-DD\` date, optionally followed by \`-preview\`, or \`v1\` or \`preview\`) and parameters whose value is a \`\${VAR}\` reference are imported, and never beside a fragment, a ";" or an "@"`;
+    const reason = `with a ${describeJunieUrlRest(split.rest)} that Rulesync does not import, since it may hold a key: only \`api-version\` parameters with a value of the shape Azure OpenAI documents (a \`YYYY-MM-DD\` date, optionally followed by \`-preview\` or \`-Preview\`, or \`v1\` or \`preview\`) and parameters whose value is a \`\${VAR}\` reference are imported, and never beside a fragment, a ";" or an "@"`;
     return { reason, hint: JUNIE_HAND_WRITTEN_QUERY_HINT };
   }
   return undefined;

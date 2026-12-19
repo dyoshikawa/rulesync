@@ -228,8 +228,16 @@ export function toAmpPluginRule({
  *   `&>` attached to a word read as a redirection (`sudo -u&>x root rm`), a
  *   word with a `=` after `--` or the first assignment that ends `env`'s
  *   options read as an assignment (`env -- -a=b rm`, `env A=1 -x=1 rm`), and
- *   the wrappers `nice`, `timeout` (with its duration) and `doas` unwrapped
- *   too.
+ *   the wrappers `nice`, `timeout` (with its duration), `doas`, `stdbuf`,
+ *   `setsid` and `ionice` unwrapped too; in that reading the command as it
+ *   stood before a wrapper was removed is a form as well, also with the
+ *   wrapper's directory removed, so a rule on a wrapper still sees it behind
+ *   another one (`nice /usr/bin/setsid -w x` gives `setsid -w x`): always
+ *   before the first `stdbuf`, `setsid` or `ionice`, and before at most eight
+ *   other wrappers of the command, so a long run of nested wrappers does not
+ *   give a form per wrapper; when such a form is longer than the limit below,
+ *   the wrapper's name followed by the command the reading ends with is
+ *   tested instead (`setsid x`).
  *   The command's own name is also tested
  *   without its directory (`/bin/rm` as `rm`) and without a redirection glued
  *   to it (`rm>x`), and a leading brace expansion is read as its words
@@ -239,7 +247,8 @@ export function toAmpPluginRule({
  *   adds candidates for `reject`/`ask` rules, which come before every
  *   `allow`; an `allow` rule is tested against the whole line only.
  * - Known gaps: an abbreviated long option is read only from the option lists
- *   below (GNU and uutils `env`, `sudo`, GNU `time`, `nice` and `timeout`),
+ *   below (GNU and uutils `env`, `sudo`, GNU `time`, `nice`, `timeout` and
+ *   `stdbuf`, and util-linux `setsid` and `ionice`),
  *   and one that could also be an option without a value (`sudo --pr`, which
  *   `getopt_long` rejects as ambiguous) is read as one without a value; the
  *   quote-aware split does not know here-documents or double quotes nested
@@ -253,8 +262,9 @@ export function toAmpPluginRule({
  *   and as no match for an `allow` rule. The refusal (or the ask dialog) then
  *   says that the value was too long to check instead of quoting the rule. A
  *   command line that long is tested only as a whole; a shorter one gives a
- *   bounded number of forms, each no longer than the line, worked out once
- *   per call and shared by every rule.
+ *   number of forms that grows with the commands nested in it (a run of
+ *   nested wrappers adds at most a fixed number of forms, each no longer than
+ *   the limit), worked out once per call and shared by every rule.
  * - A rule whose pattern failed to compile, or an error while matching, counts
  *   as a match for a `reject`/`ask` rule and as no match for an `allow` rule
  *   (fail-closed), and the refusal says the rule could not be checked. A
@@ -331,11 +341,14 @@ const WRAPPER_VALUE_OPTIONS: Record<string, string[]> = {
     "--argv0", "--chdir", "--env0-from", "--file", "--quoting-style", "--unset",
   ],
   // Read only through SHELL_WRAPPER, in the reading shellForms gives; the
-  // earlier readings never match these names (coreutils nice.c and timeout.c,
-  // OpenBSD doas.c and OpenDoas).
+  // earlier readings never match these names (coreutils nice.c, timeout.c and
+  // stdbuf.c, OpenBSD doas.c and OpenDoas, util-linux setsid.c and ionice.c).
   nice: ["-n", "--adjustment"],
   timeout: ["-k", "-s", "--kill-after", "--signal"],
   doas: ["-a", "-C", "-u"],
+  stdbuf: ["-e", "-i", "-o", "--error", "--input", "--output"],
+  setsid: [],
+  ionice: ["-c", "-n", "-P", "-p", "-u", "--class", "--classdata", "--pgid", "--pid", "--uid"],
 };
 
 // The words a wrapper takes after its options and before the command:
@@ -375,6 +388,9 @@ const WRAPPER_FLAG_OPTIONS: Record<string, string[]> = {
   ],
   nice: ["--help", "--version"],
   timeout: ["--foreground", "--help", "--preserve-status", "--verbose", "--version"],
+  stdbuf: ["--help", "--version"],
+  setsid: ["--ctty", "--fork", "--help", "--version", "--wait"],
+  ionice: ["--help", "--ignore", "--version"],
 };
 
 // A long option somewhere in a command, the only place an abbreviation can be.
@@ -423,7 +439,20 @@ const WRAPPER_NAMES = ["time", "exec", "command", "builtin", "nohup", "sudo", "e
 const WRAPPER = wrapperPattern(WRAPPER_NAMES);
 
 // WRAPPER with the wrappers only the reading shellForms gives unwraps.
-const SHELL_WRAPPER = wrapperPattern(WRAPPER_NAMES.concat(["nice", "timeout", "doas"]));
+const SHELL_WRAPPER = wrapperPattern(
+  WRAPPER_NAMES.concat(["nice", "timeout", "doas", "stdbuf", "setsid", "ionice"]),
+);
+
+// The wrappers the shell reading took for the command itself before it
+// unwrapped them, so the first of them in a command is always tested as
+// written, as that reading tested it ("setsid sleep 9" of "nice setsid sleep 9").
+const LATER_SHELL_WRAPPERS = new Set(["stdbuf", "setsid", "ionice"]);
+
+// How many more forms as they stood before a wrapper was removed one command
+// gives: enough for the wrappers a command is written with, while a long run
+// of nested wrappers ("timeout 5 timeout 5 ...") does not give a form per
+// wrapper, each nearly as long as the line.
+const MAX_UNWRAPPED_FORMS = 8;
 
 // One word and the blanks after it; blanks; a blank and the word after it.
 const WORD = /(\S+)\s*/y;
@@ -653,6 +682,17 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
   // "env-operands" (env once its options have ended, at "--" or its first
   // assignment, in the shell reading) or "" (nothing).
   let assignments = "";
+  // In the shell reading, the command as it stood before a wrapper was
+  // removed ("setsid sleep 9" of "nice -n 5 setsid sleep 9"), so a rule
+  // written against a wrapper still sees it when another wrapper comes first:
+  // as written, and with the wrapper's name read without its directory
+  // ("/usr/bin/setsid" as "setsid"). Given for the first wrapper of
+  // LATER_SHELL_WRAPPERS, and for up to MAX_UNWRAPPED_FORMS other wrappers.
+  const unwrapped: string[] = [];
+  let unwrappedCount = 0;
+  let laterWrapperSeen = false;
+  // The names of the wrappers whose form as written was past the length limit.
+  const longWrappers = new Set<string>();
   for (;;) {
     index = skipBlanks(text, index);
     const assignmentPattern =
@@ -677,6 +717,21 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
     if (wrapper === null) break;
     const name = wrapper[1] ?? "";
     const skipped = skipWrapperOptions(text, index + wrapper[0].length, name, reading);
+    const firstLater = !laterWrapperSeen && LATER_SHELL_WRAPPERS.has(name);
+    if (firstLater) laterWrapperSeen = true;
+    if (reading.shell && (firstLater || unwrappedCount < MAX_UNWRAPPED_FORMS)) {
+      if (!firstLater) unwrappedCount += 1;
+      // A form as written is kept only up to the length limit: the words of a
+      // line can hold more blanks than the line ("&>a" reads as " &>a"), and
+      // a form that long would count as a match for every reject/ask rule.
+      // Past the limit, the wrapper's name is joined to the form the reading
+      // ends with instead, so the wrapper is still seen.
+      if (text.length - index <= MAX_VALUE_LENGTH) {
+        unwrapped.push(text.slice(index), name + " " + text.slice(index + wrapper[0].length));
+      } else {
+        longWrappers.add(name);
+      }
+    }
     index = skipped.index;
     assignments = words && (name === "env" || name === "sudo") ? name : "";
     if (reading.shell && name === "env" && skipped.end) assignments = "env-operands";
@@ -693,7 +748,8 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
       split = true;
     }
   }
-  const forms = [text.slice(index)];
+  const forms = [text.slice(index), ...unwrapped];
+  for (const name of longWrappers) forms.push(name + " " + text.slice(index));
   const word = matchAt(COMMAND_WORD, text, index);
   if (word !== null && (word[1] !== undefined || word[3] !== undefined)) {
     let rest = index + word[0].length;
@@ -867,6 +923,11 @@ const ENV_WORD = /(?:^|[\s\/])env(?:\s|$)/;
 // What stands for a command substitution in the command around it: one word.
 const SUBSTITUTION = "_";
 
+// The quoting shellSegments is inside: none (""), single quotes ("'"), an
+// ANSI-C string ("$'", where a backslash escapes the next character), or
+// double quotes ('"', where only "$(" and a backtick are read).
+type Quote = "" | "'" | "$'" | '"';
+
 // Every command chained or nested in a command line, split where the shell
 // splits it: on ; & | newlines, parentheses and backticks outside quotes, and
 // inside double quotes where "$(" or a backtick opens a command substitution
@@ -891,7 +952,10 @@ function shellSegments({
   substitutions,
 }: {
   command: string;
+  // Whether a comment is left out of the command it ends.
   comments: boolean;
+  // Whether a command substitution is also one word of the command around it,
+  // rather than a place where that command is cut.
   substitutions: boolean;
 }): string[] {
   const segments: string[] = [];
@@ -905,7 +969,7 @@ function shellSegments({
     substitution: boolean;
     outer: string | null;
   }> = [];
-  let quote = "";
+  let quote: Quote = "";
   // The command being read is prefix followed by command.slice(start, index).
   let prefix = "";
   let start = 0;
@@ -950,7 +1014,7 @@ function shellSegments({
     } else if (quote === "" && (char === " " || char === "\t")) {
       boundary = true;
     } else if (char === "'" || char === '"') {
-      quote = char;
+      quote = char === "'" ? "'" : '"';
     } else if (char === "$" && next === "'") {
       quote = "$'";
       index += 1;

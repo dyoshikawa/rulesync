@@ -14,7 +14,8 @@ import { displayPath, readFileContent } from "../../utils/file.js";
 import {
   exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
-  isSingleLineFlowListValue,
+  isFlowListItem,
+  isSingleLineStringListValue,
   parseFrontmatter,
   parseSingleLineFlowListValue,
   validateFrontmatterSchema,
@@ -149,29 +150,36 @@ export function warnGlobsFailImport({
 
 /**
  * Warns when a `globs` value written unquoted for Cursor or Trae is a one-line
- * YAML flow list, which both importers leave to YAML. A list of strings, such
- * as the lone character class `[a-z]`, is read back as that list (`a-z`)
- * rather than as the glob that was written. A list holding anything else,
- * such as `[12]` or `[!!binary YQ==]`, is not a list of patterns, so the
- * import fails. The value stays unquoted all the same, since neither tool is
- * known to match a quoted glob. Named after the output file and deduplicated
- * per message, so each affected rule gets one line. Returns whether the value
- * is such a list.
+ * YAML flow list that the importer leaves to YAML. A list of strings (null
+ * items, which import drops, aside), such as the lone character class
+ * `[a-z]`, is read back as that list (`a-z`) rather than as the glob that was
+ * written. A list holding anything else, such as `[12]` or `[!!binary YQ==]`,
+ * is not a list of patterns: Trae's importer hands it to YAML and the import
+ * fails, while Cursor's (`keepsNonStringListAsText`) reads it as the raw glob
+ * text, so it round-trips and is not warned about. The value stays unquoted
+ * all the same, since neither tool is known to match a quoted glob. Named
+ * after the output file and deduplicated per message, so each affected rule
+ * gets one line. Returns whether the value was warned about.
  */
 export function warnOnGlobsReadAsYamlList({
   toolName,
   globs,
   filePath,
+  keepsNonStringListAsText = false,
 }: {
   toolName: string;
   globs: string;
   filePath: string;
+  keepsNonStringListAsText?: boolean;
 }): boolean {
   const items = parseSingleLineFlowListValue(globs);
   if (items === undefined) {
     return false;
   }
-  if (!items.every((item) => typeof item === "string")) {
+  if (!items.every(isFlowListItem)) {
+    if (keepsNonStringListAsText) {
+      return false;
+    }
     warnGlobsFailImport({
       toolName,
       globs,
@@ -292,8 +300,9 @@ export class CursorRule extends ToolRule {
 
   /**
    * Generate-time warnings about the `globs` written to `filePath`. A one-line
-   * YAML flow list such as `[a-z]` is read back as a list on import, or fails
-   * the import when an item is not a string (`[12]`). A glob
+   * YAML flow list of strings such as `[a-z]` is read back as a list on
+   * import; one with an item that is not a string (`[12]`) is read back as the
+   * glob text written, so it is not warned about. A glob
    * holding a comma outside a brace group, such as `[a,b]*.ts`, does not match
    * as written, since Cursor separates globs with commas, and import splits it
    * the same way. A value that only looks like an unfinished list, such as
@@ -312,6 +321,7 @@ export class CursorRule extends ToolRule {
       toolName: "Cursor",
       globs: foldCursorGlobs(globs.join(",")),
       filePath,
+      keepsNonStringListAsText: true,
     });
     const commaGlobs = globs.filter((glob) => splitBraceAwareList(glob).length > 1);
     if (commaGlobs.length > 0) {
@@ -363,16 +373,18 @@ export class CursorRule extends ToolRule {
         const [, key = "", rawValue = ""] = match;
         const value = rawValue.trimEnd();
         // A value already quoted, a block scalar, a null keyword, or (for
-        // `globs` only) a one-line YAML flow list is read by YAML as its author
-        // intended and stays untouched. Cursor shows a `description` such as
-        // `[WIP]` as plain text, and a character-class glob such as
-        // `[a-z]/**/[0-9]` is not a list YAML can read, so both are quoted
-        // below like any other raw value. A flow list that goes on over more
-        // lines is left to YAML by the continuation check that follows.
+        // `globs` only) a one-line YAML flow list of strings is read by YAML as
+        // its author intended and stays untouched. Cursor shows a
+        // `description` such as `[WIP]` as plain text, a character-class glob
+        // such as `[a-z]/**/[0-9]` is not a list YAML can read, and a list
+        // with an item that is not a string (`[1]`, `[!!binary YQ==]`) is no
+        // list of patterns, so all three are quoted below like any other raw
+        // value, which is the text Cursor reads. A flow list that goes on over
+        // more lines is left to YAML by the continuation check that follows.
         if (
           /^["'|>]/.test(value) ||
           CURSOR_VALUE_LEFT_TO_YAML_PATTERN.test(value) ||
-          (key === "globs" && isSingleLineFlowListValue(value))
+          (key === "globs" && isSingleLineStringListValue(value))
         ) {
           return line;
         }

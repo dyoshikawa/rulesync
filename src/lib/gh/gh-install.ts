@@ -1249,6 +1249,11 @@ async function removeStaleFile(params: {
       return;
     }
   } else {
+    // User scope follows links on purpose, as the deploy write does (see
+    // `symlinkFreeRoot`): linking `~/.claude` or a skills directory into a
+    // dotfiles checkout is the user's own setup, and refusing it here would
+    // leave every stale file there behind. `checkPathTraversal` above still
+    // keeps the path textually inside the home directory.
     const error = await tryRemoveFile(absolute);
     if (error !== undefined) {
       logger.warn(

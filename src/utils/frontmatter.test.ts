@@ -8,7 +8,9 @@ import {
   findFrontmatterBlockBounds,
   inspectFrontmatterFence,
   isFlowListValue,
+  isMarkdownFrontmatterBlock,
   isSingleLineFlowListValue,
+  isSingleLineStringListValue,
   MAX_FRONTMATTER_DEPTH,
   MAX_FRONTMATTER_RAW_CHARS,
   MAX_FRONTMATTER_STRING_CHARS,
@@ -1381,6 +1383,56 @@ describe("isSingleLineFlowListValue", () => {
 
     expect(value.length).toBeGreaterThan(MAX_FRONTMATTER_RAW_CHARS);
     expect(isSingleLineFlowListValue(value)).toBe(false);
+  });
+});
+
+describe("isSingleLineStringListValue", () => {
+  it("accepts a one-line flow list of strings only", () => {
+    expect(isSingleLineStringListValue('["*.ts", "*.md"]')).toBe(true);
+    expect(isSingleLineStringListValue("[src/**, docs/**]")).toBe(true);
+    expect(isSingleLineStringListValue("[]")).toBe(true);
+    // A null item is dropped by parseFrontmatter, so it does not spoil the list.
+    expect(isSingleLineStringListValue("[a, null]")).toBe(true);
+    expect(isSingleLineStringListValue("[a, ~]")).toBe(true);
+    expect(isSingleLineStringListValue("[null]")).toBe(true);
+  });
+
+  it("refuses a list with an item YAML does not read as a string", () => {
+    expect(isSingleLineStringListValue("[1]")).toBe(false);
+    expect(isSingleLineStringListValue('["*.ts", true]')).toBe(false);
+    expect(isSingleLineStringListValue("[!!binary YQ==]")).toBe(false);
+    expect(isSingleLineStringListValue("[[a]]")).toBe(false);
+  });
+
+  it("refuses what is not a flow list at all", () => {
+    expect(isSingleLineStringListValue("[a-z]*.ts")).toBe(false);
+    expect(isSingleLineStringListValue("*.ts")).toBe(false);
+  });
+});
+
+describe("isMarkdownFrontmatterBlock", () => {
+  it.each([
+    ["---\n# Review\n...\n---\nbody"],
+    ["---\n# description: x\n---\nbody"],
+    ["---\nRead the diff first.\n---\nbody"],
+    ["---\n- one\n- two\n---\nbody"],
+  ])("reads %j as Markdown", (content) => {
+    expect(isMarkdownFrontmatterBlock(content)).toBe(true);
+  });
+
+  it.each([
+    ["---\ndescription: x\n---\nbody"],
+    ["---\ndescription:\n---\nbody"],
+    ["---\ndescription: ~\n---\nbody"],
+    ["---\n{}\n---\nbody"],
+    ["---\nnull\n---\nbody"],
+    ["---\n~\n---\nbody"],
+    ["---\n__proto__: x\n---\nbody"],
+    ["---\n\n---\nbody"],
+    ["---\n---\nbody"],
+    ["body"],
+  ])("reads %j as frontmatter or no block", (content) => {
+    expect(isMarkdownFrontmatterBlock(content)).toBe(false);
   });
 });
 
