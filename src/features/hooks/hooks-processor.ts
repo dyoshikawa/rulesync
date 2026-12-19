@@ -1599,6 +1599,9 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // command, http and prompt hooks; the adapter skips a `function` hook
       // carrying one.
       supportsPerHookIf: true,
+      // Qwen Code v0.30.0+ keeps a hook with `"enabled": false` configured
+      // but does not run it.
+      supportsPerHookEnabled: true,
     },
   ],
   [

@@ -894,7 +894,7 @@ describe("HooksProcessor", () => {
       // The event list must be part of the same message, and must name only the
       // events that actually carry a disabled hook.
       expect(logger.warn).toHaveBeenCalledWith(
-        'Emitting "enabled: false" hook(s) as active for claudecode (only the kiro-cli / kiro-ide / cortexcode / zcode / zcode-plugin / zero hooks formats support the flag): preToolUse',
+        'Emitting "enabled: false" hook(s) as active for claudecode (only the kiro-cli / kiro-ide / cortexcode / qwencode / zcode / zcode-plugin / zero hooks formats support the flag): preToolUse',
       );
     });
 
@@ -2402,6 +2402,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "prompt", "http", "function"],
         supportsMatcher: true,
         supportsPerHookIf: true,
+        supportsPerHookEnabled: true,
       },
     ],
     [
