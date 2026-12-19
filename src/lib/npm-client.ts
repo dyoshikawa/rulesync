@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { Logger } from "../utils/logger.js";
+import { QUERY_PLACEHOLDER } from "../utils/url-for-log.js";
 import { findControlCharacter } from "../utils/validation.js";
 import {
   redactRequestUrlForLog,
@@ -242,7 +243,10 @@ export function buildPackumentUrl(params: { registryUrl: string; packageName: st
  */
 function packumentUrlForLog(params: { registryUrl: string; packageName: string }): string {
   const { registryUrl, packageName } = params;
-  const base = redactSourceForLog(withTrailingPathSlash(registryUrl)).replace(/\?…$/, "");
+  const shown = redactSourceForLog(withTrailingPathSlash(registryUrl));
+  const base = shown.endsWith(QUERY_PLACEHOLDER)
+    ? shown.slice(0, -QUERY_PLACEHOLDER.length)
+    : shown;
   return `${base}${packageName.replaceAll("/", "%2F")}`;
 }
 

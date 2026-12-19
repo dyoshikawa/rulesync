@@ -37,7 +37,7 @@ export function isLocalFileUrl(text: string): boolean {
 }
 
 /** What a non-empty query string is shown as. */
-const QUERY_PLACEHOLDER = "?…";
+export const QUERY_PLACEHOLDER = "?…";
 
 /** What stands in for everything after the scheme when none of it can be shown. */
 const CUT_MARKER = "…";
@@ -95,16 +95,12 @@ export function redactUrlForLog(url: string): string {
   }
   const start = AUTHORITY_START_PATTERN.exec(text)?.[0] ?? "";
   const at = lastIndexOfAtSign(text);
-  // The URL as it reads from its last `@` on, parsed once.
-  const rest = at === -1 ? text : `${start}${text.slice(at + 1)}`;
-  const parsed = parseWithHost(rest);
-  const encodedAt = encodedUserInfoEnd({ text: rest, parsed });
+  const { encodedAt, parsed } = readAfterAtSign({ text, start, at });
   if (at === -1 && encodedAt === -1) {
     return parsed === undefined ? cutAtQueryOrFragment(text) : showParsedUrl(parsed);
   }
-  // Where the separator starts in `text` (`rest` drops what precedes the `@`
-  // after `start`), and where what follows it starts.
-  const separator = encodedAt === -1 ? at : encodedAt + (at === -1 ? 0 : at + 1 - start.length);
+  // Where the separator starts in `text`, and where what follows it starts.
+  const separator = encodedAt === -1 ? at : encodedAt;
   const afterSeparator = separator + (encodedAt === -1 ? 1 : ENCODED_AT_SIGN.length);
   const queryOrFragment = text.search(/[?#]/);
   if (queryOrFragment !== -1 && queryOrFragment < separator) {
@@ -115,23 +111,48 @@ export function redactUrlForLog(url: string): string {
 
 /**
  * Where the user information of the URL `text` ends when it is written with a
- * percent-encoded `@` (`https://user:SECRET%40host/mcp`): the index of its last
- * `%40`, when `text` neither parses to a host nor is a local file URL (see
- * `isLocalFileUrl`); -1 otherwise. The parser reads `SECRET%40host` as a port
- * there and refuses the URL, while a URL that does parse to a host has its
- * user information, if any, before a literal `@`.
+ * percent-encoded `@` (`https://user:SECRET%40host/mcp`, or
+ * `https://me@corp.com:SECRET%40host/mcp` after a literal `@`): the index in
+ * `text` of the last `%40` after the `@` at index `at` (anywhere, when `at` is
+ * -1), or -1.
+ *
+ * `start` is how `text` starts: its scheme and `//`. The URL as it reads from
+ * that `@` on is `start` followed by what comes after the `@` (`text` itself
+ * when `at` is -1); its last `%40` is taken when it neither parses to a host
+ * nor is a local file URL (see `isLocalFileUrl`). The parser reads
+ * `SECRET%40host` as a port there and refuses the URL, while a URL that does
+ * parse to a host has its user information, if any, before a literal `@`.
  *
  * Only `%40` itself is taken: a double-encoded `%2540` or an encoded fullwidth
  * `@` is read as a separator by no client, so it is left as it is.
  */
-export function findEncodedUserInfoEnd(text: string): number {
-  return encodedUserInfoEnd({ text, parsed: parseWithHost(text) });
+export function findEncodedUserInfoEnd(params: {
+  text: string;
+  start: string;
+  at: number;
+}): number {
+  return readAfterAtSign(params).encodedAt;
 }
 
-/** `findEncodedUserInfoEnd`, given `parseWithHost(text)`. */
-function encodedUserInfoEnd(params: { text: string; parsed: URL | undefined }): number {
-  const { text, parsed } = params;
-  return parsed === undefined && !isLocalFileUrl(text) ? text.lastIndexOf(ENCODED_AT_SIGN) : -1;
+/**
+ * `findEncodedUserInfoEnd`, together with the URL as it reads from the `@` on
+ * parsed to a host (`undefined` when it does not parse or has no host), so
+ * that `redactUrlForLog` parses once.
+ */
+function readAfterAtSign(params: { text: string; start: string; at: number }): {
+  encodedAt: number;
+  parsed: URL | undefined;
+} {
+  const { text, start, at } = params;
+  const rest = at === -1 ? text : `${start}${text.slice(at + 1)}`;
+  const parsed = parseWithHost(rest);
+  const encodedAt =
+    parsed === undefined && !isLocalFileUrl(rest) ? rest.lastIndexOf(ENCODED_AT_SIGN) : -1;
+  if (encodedAt === -1) {
+    return { encodedAt, parsed };
+  }
+  // `rest` drops what lies between `start` and the end of the `@`.
+  return { encodedAt: at === -1 ? encodedAt : encodedAt + at + 1 - start.length, parsed };
 }
 
 /** `text` parsed as a URL, when it parses and has a host. */

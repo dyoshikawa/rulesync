@@ -455,6 +455,52 @@ describe("redactSourceInText", () => {
     );
   });
 
+  it("leaves a query parameter without '=' to the search for the whole query string", () => {
+    const source = "https://host.example/o/r.git?x=1&download";
+
+    expect(redactSourceInText({ text: "Failed to download from host", source })).toBe(
+      "Failed to download from host",
+    );
+    expect(redactSourceInText({ text: "query x=1&download", source })).toBe("query ***");
+  });
+
+  it.each([
+    [
+      "a query value that overlaps the password",
+      "https://u:SECRET-TOKEN@host.example/r?v=abcdefghSECRET",
+      "error: abcdefghSECRET-TOKEN",
+      "error: ***",
+    ],
+    [
+      "a query value that touches the password",
+      `https://u:${SECRET}@host.example/r?v=abcdefgh1234`,
+      `error: ${SECRET}abcdefgh1234 end`,
+      "error: *** end",
+    ],
+    [
+      "occurrences of one value that overlap each other",
+      `https://host.example/r?v=${"ab".repeat(4)}`,
+      `error: ${"ab".repeat(5)} end`,
+      "error: *** end",
+    ],
+    [
+      "occurrences apart from each other",
+      `https://u:${SECRET}@host.example/r?v=abcdefgh1234`,
+      `error: ${SECRET} and abcdefgh1234`,
+      "error: *** and ***",
+    ],
+  ])("leaves no character of a secret with %s", (_label, source, text, expected) => {
+    expect(redactSourceInText({ text, source })).toBe(expected);
+  });
+
+  it("finds overlapping occurrences in time proportional to the length of the text", () => {
+    const source = `https://host.example/r?v=${"a".repeat(10_000)}`;
+    const start = performance.now();
+
+    expect(redactSourceInText({ text: `x${"a".repeat(1_000_000)}x`, source })).toBe("x***x");
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+
   it("does not search for a short query parameter value on its own", () => {
     const source = `https://host.example/o/r.git?a=1&lang=english`;
 

@@ -707,50 +707,49 @@ describe("addCommand", () => {
   it.each([
     {
       where: "in rulesync.jsonc",
-      localConfig: undefined,
+      files: {
+        "rulesync.jsonc": `{
+  "targets": ["claudecode"],
+  "features": ["skills"],
+  "sources": [{ "source": "https://github.com/owner/repo.git?access_token=SECRET" }]
+}
+`,
+      },
       message:
         'Source "https://github.com/owner/repo.git?…" is already declared in rulesync.jsonc. Edit the existing entry to change its options.',
     },
     {
       where: "in the effective configuration",
-      localConfig: "rulesync.local.jsonc",
+      files: {
+        "rulesync.jsonc": `{
+  "targets": ["claudecode"],
+  "features": ["skills"]
+}
+`,
+        "rulesync.local.jsonc": `{
+  "sources": [{ "source": "https://github.com/owner/repo.git?access_token=SECRET" }]
+}
+`,
+      },
       message:
         'Source "https://github.com/owner/repo.git?…" is already declared in the effective configuration. Edit the existing entry to change its options.',
     },
   ])(
     "should redact credentials when the source is already declared $where",
-    async ({ localConfig, message }) => {
-      const source = "https://github.com/owner/repo.git?access_token=SECRET";
-      const configPath = join(testDir, "rulesync.jsonc");
-      const declaration = `{
-  "sources": [{ "source": "${source}" }]
-}
-`;
-      const originalContent =
-        localConfig === undefined
-          ? `{
-  "targets": ["claudecode"],
-  "features": ["skills"],
-  "sources": [{ "source": "${source}" }]
-}
-`
-          : `{
-  "targets": ["claudecode"],
-  "features": ["skills"]
-}
-`;
-      await writeFileContent(configPath, originalContent);
-      if (localConfig !== undefined) {
-        await writeFileContent(join(testDir, localConfig), declaration);
+    async ({ files, message }) => {
+      for (const [name, content] of Object.entries(files)) {
+        await writeFileContent(join(testDir, name), content);
       }
 
-      const error = await addCommand(logger, { source }).catch((caught: unknown) => caught);
+      const error = await addCommand(logger, {
+        source: "https://github.com/owner/repo.git?access_token=SECRET",
+      }).catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toBe(message);
       expect(getErrorChainText(error)).not.toContain("SECRET");
       expect(getLoggedText(logger)).not.toContain("SECRET");
-      expect(await readFileContent(configPath)).toBe(originalContent);
+      expect(await readFileContent(join(testDir, "rulesync.jsonc"))).toBe(files["rulesync.jsonc"]);
       expect(resolveAndFetchSources).not.toHaveBeenCalled();
     },
   );

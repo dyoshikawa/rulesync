@@ -267,10 +267,12 @@ const MAX_SECRET_PARTS = 32;
  * long enough to be a secret (see `hasSecretQueryValue`): a tool that prints
  * the URL in its own spelling (a lower-cased host, a dropped default port)
  * keeps the query string, where a token can sit (`?access_token=…`), as it
- * was. Each parameter value of at least `MIN_SECRET_PART_LENGTH` characters is
- * searched for on its own as well, up to `MAX_SECRET_PARTS` of them, for a
- * tool that prints one parameter rather than the whole query string
- * (`access_token=…` out of `?a=1&access_token=…`).
+ * was. Each value of a `name=value` parameter of at least
+ * `MIN_SECRET_PART_LENGTH` characters is searched for on its own as well, up
+ * to `MAX_SECRET_PARTS` of them, for a tool that prints one parameter rather
+ * than the whole query string (`access_token=…` out of `?a=1&access_token=…`).
+ * A parameter without `=` is left to the search for the whole query string:
+ * on its own it is mostly a word (`?download`) that forwarded text also uses.
  */
 function findSecrets(source: string): string[] {
   const secrets = new Set<string>();
@@ -301,7 +303,7 @@ function findSecrets(source: string): string[] {
   }
   for (const query of findQueryTexts(source)) {
     add(query, hasSecretQueryValue);
-    for (const value of pickSearchedParts(query.split(/[&;]/).map(queryParameterValue))) {
+    for (const value of pickSearchedParts(findAssignedQueryValues(query))) {
       add(value, isLongPart);
     }
   }
@@ -326,6 +328,14 @@ function pickSearchedParts(parts: string[]): string[] {
 function queryParameterValue(parameter: string): string {
   const equals = parameter.indexOf("=");
   return equals === -1 ? parameter : parameter.slice(equals + 1);
+}
+
+/** The values of the `name=value` parameters of a query string. */
+function findAssignedQueryValues(query: string): string[] {
+  return query
+    .split(/[&;]/)
+    .filter((parameter) => parameter.includes("="))
+    .map(queryParameterValue);
 }
 
 /**
@@ -397,11 +407,12 @@ function findUserInfoTexts(source: string): string[] {
   const scheme = match?.[1] ?? /^\/\//.exec(text)?.[0] ?? "";
   const afterScheme = text.slice(scheme.length);
   const at = findUserInfoAtSign({ hasScheme: match !== null, afterScheme });
-  // `text` is `scheme` followed by `afterScheme`, so an index in the URL read
-  // from the `@` on maps back to `afterScheme` by the length that drops.
-  const encodedAt = findEncodedUserInfoEnd(`${scheme}${afterScheme.slice(at + 1)}`);
-  const ends = [at, encodedAt === -1 ? -1 : at + 1 + encodedAt - scheme.length];
-  return ends
+  const encodedAt = findEncodedUserInfoEnd({
+    text,
+    start: scheme,
+    at: at === -1 ? -1 : scheme.length + at,
+  });
+  return [at, encodedAt === -1 ? -1 : encodedAt - scheme.length]
     .filter((end) => end !== -1)
     .map((end) => afterScheme.slice(0, end))
     .filter(
@@ -446,19 +457,119 @@ function safeDecode(text: string): string {
  * `text` without the credentials of `source`: every verbatim occurrence of
  * the source is replaced by its redacted form, and then the user information
  * itself (and the password alone, and their percent-decoded forms) by `***`
- * wherever it still occurs. For text rulesync did not write itself and
- * forwards to the user, such as the message of an error a library or a child
- * process raised: `git` echoes the remote in `fatal: unable to access '...'`,
- * possibly normalized, and a failed `execFile` lists its whole command line.
+ * wherever it still occurs (see `maskSecrets`). For text rulesync did not
+ * write itself and forwards to the user, such as the message of an error a
+ * library or a child process raised: `git` echoes the remote in
+ * `fatal: unable to access '...'`, possibly normalized, and a failed
+ * `execFile` lists its whole command line.
  */
 export function redactSourceInText(params: { text: string; source: string }): string {
-  const { text, source } = params;
+  return createSourceRedactor(params.source)(params.text);
+}
+
+/**
+ * `redactSourceInText` for one `source` and any number of texts, with the
+ * redacted form and the secrets of the source found once.
+ */
+function createSourceRedactor(source: string): (text: string) => string {
   const shown = redactSourceForLog(source);
-  let result = shown === source ? text : text.replaceAll(source, shown);
-  for (const secret of findSecrets(source)) {
-    result = result.replaceAll(secret, "***");
+  const secrets = findSecrets(source);
+  return (text) =>
+    maskSecrets({
+      text: shown === source ? text : text.replaceAll(source, shown),
+      secrets,
+    });
+}
+
+/**
+ * `text` with every occurrence of each of `secrets` replaced by `***`, the
+ * occurrences found in `text` as it is, overlapping ones included. Where
+ * occurrences overlap or touch, their union becomes a single `***`, so no
+ * character of any of them is left: replacing one secret after another would
+ * leave the rest of a longer secret that a shorter one overlaps
+ * (`***-TOKEN` for `abcdefghSECRET` and `SECRET-TOKEN` in `abcdefghSECRET-TOKEN`).
+ */
+function maskSecrets(params: { text: string; secrets: string[] }): string {
+  const { text, secrets } = params;
+  // The end of the longest occurrence that starts at each index.
+  const ends = new Map<number, number>();
+  for (const secret of secrets) {
+    for (const at of findOccurrences({ text, secret })) {
+      ends.set(at, Math.max(ends.get(at) ?? 0, at + secret.length));
+    }
   }
-  return result;
+  if (ends.size === 0) {
+    return text;
+  }
+  let result = "";
+  // The end of the union being masked, -1 before the first one.
+  let maskedEnd = -1;
+  for (const start of [...ends.keys()].toSorted((a, b) => a - b)) {
+    const end = ends.get(start) ?? start;
+    if (start > maskedEnd) {
+      // Apart from the previous union (one that touches it joins it).
+      result += `${text.slice(Math.max(maskedEnd, 0), start)}***`;
+      maskedEnd = end;
+    } else {
+      maskedEnd = Math.max(maskedEnd, end);
+    }
+  }
+  return result + text.slice(maskedEnd);
+}
+
+/**
+ * Where `secret` (not empty) occurs in `text`, overlapping occurrences
+ * included, in time proportional to the two lengths: `indexOf` skips to an
+ * occurrence, and the Knuth-Morris-Pratt automaton follows the run of
+ * occurrences that overlap it (a search from each next index would take
+ * quadratic time on `aaaa…`).
+ */
+function findOccurrences(params: { text: string; secret: string }): number[] {
+  const { text, secret } = params;
+  const starts: number[] = [];
+  let failure: number[] | undefined;
+  let next = text.indexOf(secret);
+  while (next !== -1) {
+    failure ??= buildFailureTable(secret);
+    let matched = 0;
+    let index = next;
+    for (; index < text.length; index++) {
+      while (matched > 0 && text[index] !== secret[matched]) {
+        matched = failure[matched - 1] ?? 0;
+      }
+      if (text[index] === secret[matched]) {
+        matched++;
+      }
+      if (matched === secret.length) {
+        starts.push(index + 1 - matched);
+        matched = failure[matched - 1] ?? 0;
+      } else if (matched === 0) {
+        // No occurrence starts before `index + 1`.
+        break;
+      }
+    }
+    next = index + 1 < text.length ? text.indexOf(secret, index + 1) : -1;
+  }
+  return starts;
+}
+
+/**
+ * For each prefix of `pattern`, the length of its longest proper prefix that
+ * is also a suffix of it (the failure function of Knuth-Morris-Pratt).
+ */
+function buildFailureTable(pattern: string): number[] {
+  const failure = Array.from({ length: pattern.length }, () => 0);
+  let length = 0;
+  for (let index = 1; index < pattern.length; index++) {
+    while (length > 0 && pattern[index] !== pattern[length]) {
+      length = failure[length - 1] ?? 0;
+    }
+    if (pattern[index] === pattern[length]) {
+      length++;
+    }
+    failure[index] = length;
+  }
+  return failure;
 }
 
 /** The own properties of a failed child process that can quote its command line. */
@@ -478,7 +589,7 @@ export function redactSourceInError(params: { error: unknown; source: string }):
   if (findSecrets(source).length === 0 && redactSourceForLog(source) === source) {
     return error;
   }
-  return redactErrorChain({ error, source, seen: new Set() });
+  return redactErrorChain({ error, redact: createSourceRedactor(source), seen: new Set() });
 }
 
 /**
@@ -514,12 +625,12 @@ const MAX_ERROR_DEPTH = 8;
 
 function redactErrorChain(params: {
   error: unknown;
-  source: string;
+  /** `redactSourceInText` for the source at hand. */
+  redact: (text: string) => string;
   seen: Set<unknown>;
   depth?: number;
 }): unknown {
-  const { error, source, seen, depth = 0 } = params;
-  const redact = (text: string): string => redactSourceInText({ text, source });
+  const { error, redact, seen, depth = 0 } = params;
   if (typeof error === "string") {
     return redact(error);
   }
@@ -537,7 +648,7 @@ function redactErrorChain(params: {
   }
   seen.add(error);
   const next = (value: unknown): unknown =>
-    redactErrorChain({ error: value, source, seen, depth: depth + 1 });
+    redactErrorChain({ error: value, redact, seen, depth: depth + 1 });
   if (isOpaqueContainer(error)) {
     return undefined;
   }
