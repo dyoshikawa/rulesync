@@ -141,6 +141,7 @@ describe("PermissionsProcessor", () => {
         "deepagents",
         "devin",
         "factorydroid",
+        "fx",
         "gitlabduo",
         "goose",
         "grokbuild",
