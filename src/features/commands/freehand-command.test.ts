@@ -97,7 +97,7 @@ describe("FreehandCommand", () => {
       ).toBeNull();
     }
 
-    const refused = ["-review.md", "review.v2.md", "revisión.md", `${"a".repeat(41)}.md`];
+    const refused = ["-review.md", "review.v2.md", "review pr.md", `${"a".repeat(41)}.md`];
     for (const relativeFilePath of refused) {
       expect(
         FreehandCommand.getWriteBlockReason({

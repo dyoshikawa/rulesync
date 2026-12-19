@@ -29,9 +29,9 @@ export const FreehandCommandFrontmatterSchema = z.looseObject({
 export type FreehandCommandFrontmatter = z.infer<typeof FreehandCommandFrontmatterSchema>;
 
 /**
- * The command names Freehand loads: the file stem, lowercased, must match
- * `NAME` in `usercommands.py`. A file with any other name is skipped without
- * a word, so its command would never appear.
+ * The command names Freehand loads: the file stem, lowercased, must match the
+ * `NAME` pattern of Freehand's command loader. A file with any other name is
+ * skipped without a word, so its command would never appear.
  * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/usercommands.py
  */
 const FREEHAND_COMMAND_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
