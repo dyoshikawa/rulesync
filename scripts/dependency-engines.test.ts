@@ -24,20 +24,31 @@ function readPackageJson(dir: string): PackageJson {
 const rootPackage = readPackageJson(rootDir);
 const ownRange = rootPackage.engines?.node ?? "";
 
-const dependencyRanges = Object.keys(rootPackage.dependencies ?? {}).map((name) => ({
-  name,
-  range: readPackageJson(join(rootDir, "node_modules", name)).engines?.node,
-}));
+const dependencyRanges = Object.keys(rootPackage.dependencies ?? {})
+  .map((name) => ({
+    name,
+    range: readPackageJson(join(rootDir, "node_modules", name)).engines?.node,
+  }))
+  .filter((dependency): dependency is { name: string; range: string } => {
+    return dependency.range !== undefined;
+  });
 
 describe("engines.node", () => {
   it("is a valid semver range", () => {
+    expect(rootPackage.engines?.node).toBeDefined();
     expect(validRange(ownRange)).not.toBeNull();
   });
 
-  it.each(dependencyRanges.filter((dependency) => dependency.range !== undefined))(
-    "is within the range $name supports ($range)",
-    ({ range }) => {
-      expect(subset(ownRange, range ?? "")).toBe(true);
+  it.each(dependencyRanges)("is within the range $name supports ($range)", ({ range }) => {
+    expect(subset(ownRange, range)).toBe(true);
+  });
+
+  // The installation docs state the range verbatim, so they go stale silently
+  // when `engines.node` changes without them.
+  it.each(["README.md", join("docs", "getting-started", "installation.md")])(
+    "is stated verbatim in %s",
+    (file) => {
+      expect(readFileSync(join(rootDir, file), "utf8")).toContain(ownRange);
     },
   );
 });
