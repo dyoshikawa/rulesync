@@ -83,6 +83,7 @@ const commandsGenerateTargets = [
   // Kimi Code registers every Skill as a slash command, too.
   { target: "kimi-code", outputPath: join(".kimi-code", "skills", "review-pr", "SKILL.md") },
   { target: "factorydroid", outputPath: join(".factory", "commands", "review-pr.md") },
+  { target: "freehand", outputPath: join(".freehand", "commands", "review-pr.md") },
   { target: "goose", outputPath: join(".goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".agents", "commands", "review-pr.md") },
   { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
@@ -146,6 +147,7 @@ const commandsGlobalTargets = [
   { target: "zed", outputPath: join(".agents", "skills", "review-pr", "SKILL.md") },
   { target: "copilot", outputPath: join(".copilot", "skills", "review-pr", "SKILL.md") },
   { target: "factorydroid", outputPath: join(".factory", "commands", "review-pr.md") },
+  { target: "freehand", outputPath: join(".freehand", "commands", "review-pr.md") },
   { target: "goose", outputPath: join(".config", "goose", "recipes", "review-pr.yaml") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "commands", "review-pr.md") },
   { target: "grokbuild", outputPath: join(".grok", "commands", "review-pr.md") },
@@ -313,6 +315,7 @@ Check the PR diff and provide feedback.
     { target: "junie", orphanPath: join(".junie", "commands", "orphan.md") },
     { target: "pi", orphanPath: join(".pi", "prompts", "orphan.md") },
     { target: "factorydroid", orphanPath: join(".factory", "commands", "orphan.md") },
+    { target: "freehand", orphanPath: join(".freehand", "commands", "orphan.md") },
     { target: "goose", orphanPath: join(".goose", "recipes", "orphan.yaml") },
     { target: "gitlabduo", orphanPath: join(".agents", "commands", "orphan.md") },
     { target: "grokbuild", orphanPath: join(".grok", "commands", "orphan.md") },
@@ -730,6 +733,7 @@ describe("E2E: commands (import)", () => {
     { target: "junie", sourcePath: join(".junie", "commands", "review-pr.md") },
     { target: "pi", sourcePath: join(".pi", "prompts", "review-pr.md") },
     { target: "factorydroid", sourcePath: join(".factory", "commands", "review-pr.md") },
+    { target: "freehand", sourcePath: join(".freehand", "commands", "review-pr.md") },
     { target: "gitlabduo", sourcePath: join(".agents", "commands", "review-pr.md") },
     { target: "grokbuild", sourcePath: join(".grok", "commands", "review-pr.md") },
     { target: "lettacode", sourcePath: join(".commands", "review-pr.md") },
@@ -804,6 +808,23 @@ describe("E2E: commands (import)", () => {
     expect(
       await fileExists(join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "universal-system.md")),
     ).toBe(false);
+  });
+
+  it("should derive the description of a frontmatter-less junie command", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, ".junie", "commands", "deploy.md"),
+      "# Deploy\n\nDeploy the app to staging and report the URL.\n",
+    );
+
+    await runImport({ target: "junie", features: "commands" });
+
+    const importedContent = await readFileContent(
+      join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "deploy.md"),
+    );
+    expect(importedContent).toContain("description: Deploy the app to staging and report the URL.");
+    expect(importedContent).toContain("# Deploy");
   });
 
   it("should import goose commands (recipe YAML)", async () => {

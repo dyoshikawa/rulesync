@@ -110,8 +110,9 @@ export const HookDefinitionSchema = z.looseObject({
   // Kiro IDE: whether the hook is active. Kiro writes `enabled` on every hook
   // entry and defaults it to `true`; without a canonical home, importing a
   // deliberately disabled hook and regenerating would silently switch it back
-  // on. The Kiro IDE emitter and ZCode's per-hook passthrough read and write
-  // it; other targets warn and emit the hook as active.
+  // on. The Kiro IDE emitter and the per-hook `enabled` fields of ZCode,
+  // Cortex Code, Zero and Qwen Code read and write it; other targets warn and
+  // emit the hook as active.
   // https://kiro.dev/docs/hooks/
   enabled: z.optional(z.boolean()),
   // Kiro: a confirmation prompt (`question` + `options[{ id, label, run }]`,
@@ -134,13 +135,18 @@ export const HookDefinitionSchema = z.looseObject({
   // the canonical, flat list of definitions.
   // https://docs.factory.com/harness/hooks
   commandRegex: z.optional(safeString),
-  // Qwen Code: when true, the hooks within this matcher group run sequentially
-  // instead of in parallel (the default). Stored per-definition so it can be
-  // round-tripped through the canonical, flat list of definitions.
+  // Qwen Code, Tabnine and Qoder: when true, the hooks within this matcher
+  // group run sequentially instead of in parallel (the default). Stored
+  // per-definition so it can be round-tripped through the canonical, flat list
+  // of definitions; a group is written sequential when any of its definitions
+  // asks for it.
   // https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md
+  // https://docs.qoder.com/cli/hooks-reference
   sequential: z.optional(z.boolean()),
   // Qwen Code per-hook fields (PR https://github.com/QwenLM/qwen-code/pull/2827).
-  // Command hooks: `async` runs the command in the background without blocking;
+  // Command hooks: `async` runs the command in the background without blocking
+  // (Qoder also has a matcher-group `async`, which carries it for its other
+  // hook types and which a command hook's own `async` overrides);
   // `env` supplies extra environment variables to the subprocess; `shell`
   // selects the interpreter (`"bash"` | `"powershell"`).
   async: z.optional(z.boolean()),
@@ -332,6 +338,7 @@ export const HOOK_EVENTS = [
   "preSkillShellCommand",
   "modelResolve",
   "sessionTitle",
+  "queryEnd",
 ] as const;
 
 /** All canonical hook event names. */
@@ -953,6 +960,53 @@ export const CODEBUDDY_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invert
   CANONICAL_TO_CODEBUDDY_EVENT_NAMES,
 );
 
+/**
+ * Map canonical events to Freehand's hook events. Freehand has one tool, bash,
+ * so `pre_bash` / `post_bash` stand for the tool events, and `post_turn` runs
+ * when a turn ends.
+ *
+ * Hooks live under `hooks` in the user settings file `~/.freehand/config.json`
+ * only: a repository cannot add one. Each entry is a command (a string, or
+ * `{ "command", "timeout_s" }`) that gets a JSON event object on stdin; a
+ * non-zero exit from a `pre_bash` hook blocks the command.
+ *
+ * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/hooks.py
+ * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/config.md
+ */
+export const CANONICAL_TO_FREEHAND_EVENT_NAMES: Record<string, string> = {
+  sessionStart: "on_session_start",
+  preToolUse: "pre_bash",
+  postToolUse: "post_bash",
+  // The shell-only events land on the same two bash events.
+  beforeShellExecution: "pre_bash",
+  afterShellExecution: "post_bash",
+  stop: "post_turn",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/** Canonical hook events the Freehand adapter emits. */
+export const FREEHAND_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_FREEHAND_EVENT_NAMES,
+);
+
+/**
+ * Freehand events whose canonical counterpart carries a tool `matcher`. A
+ * matcher there is kept only when it selects the shell tool, the only one
+ * Freehand has.
+ */
+export const FREEHAND_MATCHER_HOOK_EVENTS: readonly HookEvent[] = ["preToolUse", "postToolUse"];
+
+/**
+ * Map Freehand's hook events back to canonical camelCase. Spelled out rather
+ * than inverted: two canonical events share each bash event, and import reads
+ * them back as the tool events (with a `Bash` matcher, see the adapter).
+ */
+export const FREEHAND_TO_CANONICAL_EVENT_NAMES: Record<string, string> = {
+  on_session_start: "sessionStart",
+  pre_bash: "preToolUse",
+  post_bash: "postToolUse",
+  post_turn: "stop",
+};
+
 export const CANONICAL_TO_FX_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
   sessionEnd: "SessionEnd",
@@ -1077,6 +1131,14 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   // Qoder's `PreModelSwitch` is notification-only and cannot block the switch.
   preModelSwitch: "PreModelSwitch",
   postModelSwitch: "PostModelSwitch",
+  // Fires once when a main-conversation request reaches its final outcome
+  // (not for `/btw` side questions or subagent turns); the matcher is the
+  // `reason` (`end_turn`, `abort`, `max_turns`, `error`,
+  // `repeated_tool_call_denied`). Notification-only. All `QueryEnd` hooks
+  // share one wait of 5 seconds by default, which `timeout` raises to at most
+  // 15 seconds. Shipped in `@qoder-ai/qodercli` 1.1.110+.
+  // https://docs.qoder.com/cli/hooks-reference
+  queryEnd: "QueryEnd",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
@@ -1086,9 +1148,10 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
  * `<project>/.qoder/settings.json` and `<project>/.qoder/settings.local.json`
  * in the Claude-Code-shaped layout: PascalCase event names, a `matcher` per
  * group, and `command` / `http` / `prompt` / `agent` handlers with a `timeout`
- * in seconds. These are the 29 documented events; Claude Code's
- * `MessageDisplay`, `UserPromptExpansion`, `PostToolBatch` and `DirectoryAdded`
- * have no Qoder counterpart.
+ * in seconds. These are the 29 documented events, plus `Setup`, which the
+ * hooks reference no longer lists but the shipped CLI (1.2.x) still defines;
+ * Claude Code's `MessageDisplay`, `UserPromptExpansion`, `PostToolBatch` and
+ * `DirectoryAdded` have no Qoder counterpart.
  *
  * @see https://docs.qoder.com/en/cli/hooks-reference
  * @see https://docs.qoder.com/en/cli/hooks
@@ -1418,6 +1481,7 @@ export const HooksConfigSchema = z.looseObject({
   gajaecode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   amp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   factorydroid: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
+  freehand: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   fx: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   codexcli: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   openbitfun: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
@@ -1465,6 +1529,12 @@ export const HooksConfigSchema = z.looseObject({
       hooks: z.optional(hooksRecordSchema),
       // Qwen Code top-level switch that disables every hook when true.
       disableAllHooks: z.optional(z.boolean()),
+      // Qwen Code's persistent per-hook disable list (`hooks.disabled` in
+      // settings.json, v0.30.0+): hook names or stable hook keys
+      // (`v1:<Event>:<matcher-or-*>:<hash>`). When absent, generate keeps the
+      // list already in the file.
+      // https://github.com/QwenLM/qwen-code/blob/v0.30.6/docs/users/features/hooks.md#disabling-individual-hooks
+      hooksDisabled: z.optional(z.array(safeString)),
     }),
   ),
 });
