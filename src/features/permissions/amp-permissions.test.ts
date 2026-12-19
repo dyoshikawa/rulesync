@@ -1041,6 +1041,9 @@ describe("AmpPermissions", () => {
         "nice /usr/bin/setsid sleep 9",
         "timeout 5 /usr/bin/ionice -c3 make",
         "doas /usr/bin/setsid -w sleep 9",
+        // Behind more wrappers than the forms given for other wrappers.
+        `${"timeout 5 ".repeat(20)}/usr/bin/setsid sleep 9`,
+        `${"nice ".repeat(20)}doas /usr/bin/ionice -c3 make`,
         // Padding that makes the form as written longer than the limit once
         // each "&>" is read as its own word, while the line stays under it.
         `timeout 5 setsid -w${" &>a".repeat(2400)} sleep 9`,

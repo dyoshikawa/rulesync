@@ -230,11 +230,14 @@ export function toAmpPluginRule({
  *   options read as an assignment (`env -- -a=b rm`, `env A=1 -x=1 rm`), and
  *   the wrappers `nice`, `timeout` (with its duration), `doas`, `stdbuf`,
  *   `setsid` and `ionice` unwrapped too; in that reading the command as it
- *   stood before each wrapper was removed is a form as well, also with the
+ *   stood before a wrapper was removed is a form as well, also with the
  *   wrapper's directory removed, so a rule on a wrapper still sees it behind
- *   another one (`nice /usr/bin/setsid -w x` gives `setsid -w x`); when that
- *   form is longer than the limit below, the wrapper's name followed by the
- *   command the reading ends with is tested instead (`setsid x`).
+ *   another one (`nice /usr/bin/setsid -w x` gives `setsid -w x`): always
+ *   before the first `stdbuf`, `setsid` or `ionice`, and before at most eight
+ *   other wrappers of the command, so a long run of nested wrappers does not
+ *   give a form per wrapper; when such a form is longer than the limit below,
+ *   the wrapper's name followed by the command the reading ends with is
+ *   tested instead (`setsid x`).
  *   The command's own name is also tested
  *   without its directory (`/bin/rm` as `rm`) and without a redirection glued
  *   to it (`rm>x`), and a leading brace expansion is read as its words
@@ -259,10 +262,9 @@ export function toAmpPluginRule({
  *   and as no match for an `allow` rule. The refusal (or the ask dialog) then
  *   says that the value was too long to check instead of quoting the rule. A
  *   command line that long is tested only as a whole; a shorter one gives a
- *   number of forms that grows with the commands and wrappers nested in it
- *   (with nested wrappers, their total length grows quadratically, bounded
- *   by the 10,000-character limit on the line), worked out once per call and
- *   shared by every rule.
+ *   number of forms that grows with the commands nested in it (a run of
+ *   nested wrappers adds at most a fixed number of forms, each no longer than
+ *   the limit), worked out once per call and shared by every rule.
  * - A rule whose pattern failed to compile, or an error while matching, counts
  *   as a match for a `reject`/`ask` rule and as no match for an `allow` rule
  *   (fail-closed), and the refusal says the rule could not be checked. A
@@ -440,6 +442,17 @@ const WRAPPER = wrapperPattern(WRAPPER_NAMES);
 const SHELL_WRAPPER = wrapperPattern(
   WRAPPER_NAMES.concat(["nice", "timeout", "doas", "stdbuf", "setsid", "ionice"]),
 );
+
+// The wrappers the shell reading took for the command itself before it
+// unwrapped them, so the first of them in a command is always tested as
+// written, as that reading tested it ("setsid sleep 9" of "nice setsid sleep 9").
+const LATER_SHELL_WRAPPERS = new Set(["stdbuf", "setsid", "ionice"]);
+
+// How many more forms as they stood before a wrapper was removed one command
+// gives: enough for the wrappers a command is written with, while a long run
+// of nested wrappers ("timeout 5 timeout 5 ...") does not give a form per
+// wrapper, each nearly as long as the line.
+const MAX_UNWRAPPED_FORMS = 8;
 
 // One word and the blanks after it; blanks; a blank and the word after it.
 const WORD = /(\S+)\s*/y;
@@ -669,12 +682,15 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
   // "env-operands" (env once its options have ended, at "--" or its first
   // assignment, in the shell reading) or "" (nothing).
   let assignments = "";
-  // In the shell reading, the command as it stood before each wrapper was
+  // In the shell reading, the command as it stood before a wrapper was
   // removed ("setsid sleep 9" of "nice -n 5 setsid sleep 9"), so a rule
   // written against a wrapper still sees it when another wrapper comes first:
   // as written, and with the wrapper's name read without its directory
-  // ("/usr/bin/setsid" as "setsid").
+  // ("/usr/bin/setsid" as "setsid"). Given for the first wrapper of
+  // LATER_SHELL_WRAPPERS, and for up to MAX_UNWRAPPED_FORMS other wrappers.
   const unwrapped: string[] = [];
+  let unwrappedCount = 0;
+  let laterWrapperSeen = false;
   // The names of the wrappers whose form as written was past the length limit.
   const longWrappers = new Set<string>();
   for (;;) {
@@ -701,7 +717,10 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
     if (wrapper === null) break;
     const name = wrapper[1] ?? "";
     const skipped = skipWrapperOptions(text, index + wrapper[0].length, name, reading);
-    if (reading.shell) {
+    const firstLater = !laterWrapperSeen && LATER_SHELL_WRAPPERS.has(name);
+    if (firstLater) laterWrapperSeen = true;
+    if (reading.shell && (firstLater || unwrappedCount < MAX_UNWRAPPED_FORMS)) {
+      if (!firstLater) unwrappedCount += 1;
       // A form as written is kept only up to the length limit: the words of a
       // line can hold more blanks than the line ("&>a" reads as " &>a"), and
       // a form that long would count as a match for every reject/ask rule.
