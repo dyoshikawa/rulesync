@@ -954,6 +954,53 @@ export const CODEBUDDY_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invert
   CANONICAL_TO_CODEBUDDY_EVENT_NAMES,
 );
 
+/**
+ * Map canonical events to Freehand's hook events. Freehand has one tool, bash,
+ * so `pre_bash` / `post_bash` stand for the tool events, and `post_turn` runs
+ * when a turn ends.
+ *
+ * Hooks live under `hooks` in the user settings file `~/.freehand/config.json`
+ * only: a repository cannot add one. Each entry is a command (a string, or
+ * `{ "command", "timeout_s" }`) that gets a JSON event object on stdin; a
+ * non-zero exit from a `pre_bash` hook blocks the command.
+ *
+ * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/hooks.py
+ * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/config.md
+ */
+export const CANONICAL_TO_FREEHAND_EVENT_NAMES: Record<string, string> = {
+  sessionStart: "on_session_start",
+  preToolUse: "pre_bash",
+  postToolUse: "post_bash",
+  // The shell-only events land on the same two bash events.
+  beforeShellExecution: "pre_bash",
+  afterShellExecution: "post_bash",
+  stop: "post_turn",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/** Canonical hook events the Freehand adapter emits. */
+export const FREEHAND_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_FREEHAND_EVENT_NAMES,
+);
+
+/**
+ * Freehand events whose canonical counterpart carries a tool `matcher`. A
+ * matcher there is kept only when it selects the shell tool, the only one
+ * Freehand has.
+ */
+export const FREEHAND_MATCHER_HOOK_EVENTS: readonly HookEvent[] = ["preToolUse", "postToolUse"];
+
+/**
+ * Map Freehand's hook events back to canonical camelCase. Spelled out rather
+ * than inverted: two canonical events share each bash event, and import reads
+ * them back as the tool events (with a `Bash` matcher, see the adapter).
+ */
+export const FREEHAND_TO_CANONICAL_EVENT_NAMES: Record<string, string> = {
+  on_session_start: "sessionStart",
+  pre_bash: "preToolUse",
+  post_bash: "postToolUse",
+  post_turn: "stop",
+};
+
 export const CANONICAL_TO_FX_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
   sessionEnd: "SessionEnd",
@@ -1419,6 +1466,7 @@ export const HooksConfigSchema = z.looseObject({
   gajaecode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   amp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   factorydroid: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
+  freehand: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   fx: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   codexcli: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   openbitfun: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),

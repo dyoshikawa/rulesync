@@ -47,6 +47,7 @@ import { DevinMcp } from "./devin-mcp.js";
 import { DevinPluginMcp } from "./devin-plugin-mcp.js";
 import { DshMcp } from "./dsh-mcp.js";
 import { FactorydroidMcp } from "./factorydroid-mcp.js";
+import { FreehandMcp } from "./freehand-mcp.js";
 import { FxMcp } from "./fx-mcp.js";
 import { GajaecodeMcp } from "./gajaecode-mcp.js";
 import { GitlabduoMcp } from "./gitlabduo-mcp.js";
@@ -609,6 +610,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         // https://docs.factory.com/harness/mcp
         supportsEnabledTools: true,
         supportsDisabledTools: true,
+      },
+    },
+  ],
+  [
+    "freehand",
+    {
+      // Freehand reads MCP servers only from `mcp_servers` in the user settings
+      // file `~/.freehand/config.json` (or `$FREEHAND_HOME/config.json`): "A
+      // repository cannot add servers", so this target is global-only.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#mcp-servers
+      class: FreehandMcp,
+      meta: {
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
       },
     },
   ],

@@ -3870,6 +3870,7 @@ Content that would fail parsing`;
         "cursor",
         "deepagents",
         "factorydroid",
+        "freehand",
         "fx",
         "goose",
         "hermesagent",

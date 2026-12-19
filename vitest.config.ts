@@ -10,13 +10,14 @@ export default defineConfig({
     // Neutralize the tool home overrides before any test module loads. They
     // change the paths `getSettablePaths` returns (and therefore the shared-file
     // keys derived at module load), so a developer who exports them — which the
-    // Hermes, Kimi, deepagents, oh-my-pi, Kiro CLI and Claude Code users this code targets are the most likely
+    // Hermes, Kimi, deepagents, Freehand, oh-my-pi, Kiro CLI and Claude Code users this code targets are the most likely
     // to do — would otherwise see unrelated specs fail on `pnpm cicheck`. Specs
     // that exercise the overrides set them explicitly at runtime.
     env: {
       HERMES_HOME: "",
       KIMI_CODE_HOME: "",
       DEEPAGENTS_HOME: "",
+      FREEHAND_HOME: "",
       KIRO_HOME: "",
       CLAUDE_CONFIG_DIR: "",
       // oh-my-pi's agent-directory overrides. An empty `OMP_PROFILE` also makes

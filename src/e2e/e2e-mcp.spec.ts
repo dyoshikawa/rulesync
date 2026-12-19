@@ -1421,6 +1421,7 @@ const mcpGlobalTargets = [
   { target: "codebuff", outputPath: join(".agents", "mcp.json") },
   { target: "codewhale", outputPath: join(".codewhale", "mcp.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", ".mcp.json") },
+  { target: "freehand", outputPath: join(".freehand", "config.json") },
   { target: "fx", outputPath: join(".fx", "mcp.json") },
   { target: "commandcode", outputPath: join(".commandcode", "mcp.json") },
   { target: "qoder", outputPath: join(".qoder", "settings.json") },

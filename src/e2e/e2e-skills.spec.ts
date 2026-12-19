@@ -1561,6 +1561,10 @@ const skillsGlobalTargets = [
     outputPath: join(".codebuddy", "skills", "test-skill", "SKILL.md"),
   },
   {
+    target: "freehand",
+    outputPath: join(".freehand", "skills", "test-skill", "SKILL.md"),
+  },
+  {
     target: "fx",
     outputPath: join(".fx", "skills", "test-skill", "SKILL.md"),
   },

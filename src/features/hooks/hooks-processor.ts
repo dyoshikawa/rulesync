@@ -12,6 +12,8 @@ import {
   BOB_NATIVE_HOOK_EVENTS,
   BOB_OPT_IN_HOOK_EVENTS,
   CODEBUDDY_MATCHER_HOOK_EVENTS,
+  FREEHAND_HOOK_EVENTS,
+  FREEHAND_MATCHER_HOOK_EVENTS,
   FX_MATCHER_HOOK_EVENTS,
   CODEWHALE_HOOK_EVENTS,
   CODEWHALE_MATCHER_HOOK_EVENTS,
@@ -93,6 +95,7 @@ import { DeepcodeHooks } from "./deepcode-hooks.js";
 import { DEVIN_CONVERTER_CONFIG, DevinHooks } from "./devin-hooks.js";
 import { DevinPluginHooks } from "./devin-plugin-hooks.js";
 import { FACTORYDROID_CONVERTER_CONFIG, FactorydroidHooks } from "./factorydroid-hooks.js";
+import { FreehandHooks } from "./freehand-hooks.js";
 import { FxHooks } from "./fx-hooks.js";
 import { GajaecodeHooks } from "./gajaecode-hooks.js";
 import { GITLABDUO_CONVERTER_CONFIG, GitlabduoHooks } from "./gitlabduo-hooks.js";
@@ -1038,6 +1041,25 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       },
       ...converterCapabilities(FACTORYDROID_CONVERTER_CONFIG),
       supportsMatcher: true,
+    },
+  ],
+  [
+    "freehand",
+    {
+      class: FreehandHooks,
+      // Freehand reads hooks only from `hooks` in the user settings file
+      // `~/.freehand/config.json` (or `$FREEHAND_HOME/config.json`); a
+      // repository cannot add one. Its four events are `on_session_start`,
+      // `pre_bash`, `post_bash` and `post_turn`, each a list of shell commands.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/hooks.py
+      meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
+      supportedEvents: FREEHAND_HOOK_EVENTS,
+      supportedHookTypes: ["command"],
+      // bash is Freehand's only tool: a tool matcher that selects the shell is
+      // dropped, any other skips the hook (the adapter warns).
+      supportsMatcher: true,
+      matcherEvents: FREEHAND_MATCHER_HOOK_EVENTS,
+      dropsUnknownOverrideEvents: true,
     },
   ],
   [

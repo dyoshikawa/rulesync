@@ -694,6 +694,19 @@ const HERMES_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
+ * Freehand's user `config.json`. `FREEHAND_HOME` names the home itself, so the
+ * file has two spellings that share one declaration.
+ */
+const FREEHAND_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
+  format: "json",
+  invalidRootPolicy: "error",
+  features: {
+    mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp_servers"] },
+    hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+  },
+};
+
+/**
  * Kimi Code's user config: hooks owns the flat `hooks` array; mcp owns the
  * `[mcp]` defaults; permissions owns the ordered rule list, the optional coarse
  * default mode, the `[tools]` allow/deny lists and the `[skills]` table.
@@ -1509,6 +1522,17 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       },
     },
   },
+  // Freehand's user settings (`~/.freehand/config.json`, or `config.json` at
+  // the root of `FREEHAND_HOME`): the model, provider, interface settings and
+  // folder trust live beside the two keys rulesync writes, and Freehand's own
+  // slash commands and `freehand mcp add` write the file too, so it is edited
+  // in place and an unparseable root is refused rather than replaced (Freehand
+  // itself refuses to start on one). mcp owns `mcp_servers`, hooks owns
+  // `hooks`. There is no project counterpart: a repository cannot change
+  // Freehand's settings.
+  // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/config.md
+  ".freehand/config.json": FREEHAND_CONFIG_DECLARATION,
+  "config.json": FREEHAND_CONFIG_DECLARATION,
   // Warp Factories settings (`factory/factory.yaml`, schema v1alpha1): the
   // team's factory definition root. rulesync owns only the `mcpServers` map
   // (the writer carries Warp-managed `warpId` entries over itself); every other
