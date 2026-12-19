@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import { z } from "zod/mini";
@@ -15,7 +16,7 @@ import type { Logger } from "../../utils/logger.js";
 import { compact } from "../../utils/object.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
-import { isStringArray } from "../../utils/type-guards.js";
+import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
@@ -49,6 +50,14 @@ function isQwencodeLegacyMillisecondTimeout(timeout: number | undefined): timeou
     timeout >= QWENCODE_LEGACY_MILLISECOND_TIMEOUT_THRESHOLD
   );
 }
+
+/**
+ * The key of Qwen Code's persistent per-hook disable list inside the `hooks`
+ * object of settings.json (v0.30.0, PR #19955). It sits beside the event
+ * arrays and holds hook names or stable hook keys.
+ * https://github.com/QwenLM/qwen-code/blob/v0.30.6/docs/users/features/hooks.md#disabling-individual-hooks
+ */
+const QWENCODE_DISABLED_LIST_KEY = "disabled";
 
 /**
  * Read a `timeout` the way Qwen Code does. Settings files are not type-checked
@@ -196,6 +205,10 @@ function canonicalDefToQwencodeHook({
       // Per-hook permission-rule filter (Qwen Code v0.29.9). Hooks of another
       // type carrying one are skipped before this point.
       if: QWENCODE_IF_HOOK_TYPES.has(type) && hasIfCondition(def.if) ? def.if : undefined,
+      // Per-hook switch (Qwen Code v0.30.0, PR #19955): `false` keeps the hook
+      // configured but not run. Qwen Code's registry reads it on every hook
+      // type, so it is written as authored.
+      enabled: def.enabled,
     }),
     ...emitKeywordFields({
       def,
@@ -375,6 +388,10 @@ const QwencodeHookEntrySchema = z.looseObject({
   // handled per hook instead of failing the whole matcher group.
   onFailure: z.optional(z.unknown()),
   if: z.optional(z.unknown()),
+  // Per-hook switch (Qwen Code v0.30.0). Read as `unknown` because Qwen Code
+  // ignores a value that is not a boolean (and runs the hook) instead of
+  // skipping the hook.
+  enabled: z.optional(z.unknown()),
 });
 
 /**
@@ -500,6 +517,28 @@ function warnOnIgnoredQwencodeIf({
 }
 
 /**
+ * Read a hook's `enabled` switch. Qwen Code ignores a value that is not a
+ * boolean and runs the hook, so such a value is dropped with a warning.
+ */
+function readQwencodeEnabled({
+  value,
+  hookType,
+  eventName,
+  logger,
+}: {
+  value: unknown;
+  hookType: string;
+  eventName: string;
+  logger?: Logger;
+}): boolean | undefined {
+  if (value === undefined || typeof value === "boolean") return value;
+  logger?.warn(
+    `Dropped the "enabled" value (${quoteValueForWarning(value)}) of a Qwen Code "${hookType}" hook on ${quoteForLog(eventName)}: it is not a boolean, so Qwen Code ignores it and runs the hook.`,
+  );
+  return undefined;
+}
+
+/**
  * Convert a single parsed Qwen Code matcher group into canonical hook definitions.
  * Returns `undefined` for a hook that must be skipped.
  */
@@ -544,6 +583,7 @@ function qwencodeHookEntryToCanonical({
     logger,
   });
   const timeout = readQwencodeTimeout(h.timeout);
+  const enabled = readQwencodeEnabled({ value: h.enabled, hookType, eventName, logger });
   return {
     type: hookType,
     ...compact({
@@ -568,6 +608,7 @@ function qwencodeHookEntryToCanonical({
       prompt: isPrompt ? h.prompt : undefined,
       model: isPrompt ? h.model : undefined,
       if: ifResult.condition,
+      enabled,
       sequential: sequential ? true : undefined,
       matcher,
     }),
@@ -616,6 +657,9 @@ function qwencodeHooksToCanonical({
   }
   const canonical: HooksConfig["hooks"] = {};
   for (const [qwencodeEventName, matcherEntries] of Object.entries(qwencodeHooks)) {
+    // The persistent disable list sits beside the events; it is read by
+    // `readQwencodeDisabledList`.
+    if (qwencodeEventName === QWENCODE_DISABLED_LIST_KEY) continue;
     const eventName =
       lookupOwn({ record: QWENCODE_TO_CANONICAL_EVENT_NAMES, key: qwencodeEventName }) ??
       qwencodeEventName;
@@ -631,6 +675,205 @@ function qwencodeHooksToCanonical({
     }
   }
   return canonical;
+}
+
+/**
+ * The fields that decide what a hook runs, as Qwen Code hashes them into its
+ * stable hook key; cosmetic fields, `if` and `onFailure` are left out.
+ * @see https://github.com/QwenLM/qwen-code/blob/v0.30.6/packages/core/src/hooks/hook-key.ts
+ */
+function qwencodeHookIdentityJson(hook: Record<string, unknown>): string {
+  switch (hook.type) {
+    case "command":
+      return JSON.stringify(
+        Array.isArray(hook.args)
+          ? { type: "command", command: hook.command, args: hook.args }
+          : { type: "command", command: hook.command },
+      );
+    case "http":
+      return JSON.stringify({ type: "http", url: hook.url });
+    case "prompt":
+      return JSON.stringify({ type: "prompt", prompt: hook.prompt });
+    case "function":
+      return JSON.stringify({ type: "function", id: hook.id ?? hook.name ?? "unknown" });
+    default:
+      return JSON.stringify({ type: hook.type });
+  }
+}
+
+/**
+ * The stable key Qwen Code gives a settings hook and accepts in
+ * `hooks.disabled`: `v1:<Event>:<matcher or *>:<16 hex chars>`, the hex being
+ * the start of the SHA-256 of {@link qwencodeHookIdentityJson}.
+ */
+function computeQwencodeHookKey({
+  hook,
+  eventName,
+  matcher,
+}: {
+  hook: Record<string, unknown>;
+  eventName: string;
+  matcher: string | undefined;
+}): string {
+  const digest = createHash("sha256")
+    .update(qwencodeHookIdentityJson(hook))
+    .digest("hex")
+    .slice(0, 16);
+  return `v1:${eventName}:${matcher === undefined || matcher === "" ? "*" : matcher}:${digest}`;
+}
+
+/**
+ * Every `hooks.disabled` entry that would switch off one of the given hooks:
+ * each hook's non-empty `name` and its stable key. With `onlyEnabled`, hooks
+ * already switched off by `"enabled": false` are left out.
+ */
+function collectQwencodeHookIdentifiers({
+  hooks,
+  onlyEnabled,
+}: {
+  hooks: Record<string, unknown>;
+  onlyEnabled: boolean;
+}): Set<string> {
+  const identifiers = new Set<string>();
+  for (const [eventName, groups] of Object.entries(hooks)) {
+    if (eventName === QWENCODE_DISABLED_LIST_KEY || !Array.isArray(groups)) continue;
+    for (const group of groups) {
+      if (!isPlainObject(group) || !Array.isArray(group.hooks)) continue;
+      const matcher = typeof group.matcher === "string" ? group.matcher : undefined;
+      for (const hook of group.hooks) {
+        if (!isPlainObject(hook) || (onlyEnabled && hook.enabled === false)) continue;
+        if (typeof hook.name === "string" && hook.name !== "") identifiers.add(hook.name);
+        identifiers.add(computeQwencodeHookKey({ hook, eventName, matcher }));
+      }
+    }
+  }
+  return identifiers;
+}
+
+/**
+ * Take the `hooks.disabled` list out of the existing settings.json, so the
+ * hook merge sees only event arrays. `existing` is `undefined` when the file
+ * has no such key (or cannot be parsed); otherwise it holds the value as
+ * found, malformed or not.
+ */
+function splitExistingQwencodeDisabledList(existingContent: string): {
+  existing: { readonly value: unknown } | undefined;
+  contentWithoutList: string;
+} {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(existingContent);
+  } catch {
+    return { existing: undefined, contentWithoutList: existingContent };
+  }
+  if (
+    !isPlainObject(parsed) ||
+    !isPlainObject(parsed.hooks) ||
+    !Object.hasOwn(parsed.hooks, QWENCODE_DISABLED_LIST_KEY)
+  ) {
+    return { existing: undefined, contentWithoutList: existingContent };
+  }
+  const { [QWENCODE_DISABLED_LIST_KEY]: value, ...events } = parsed.hooks;
+  return {
+    existing: { value },
+    contentWithoutList: JSON.stringify({ ...parsed, hooks: events }),
+  };
+}
+
+function formatEntryList(entries: readonly string[]): string {
+  return entries.map((entry) => quoteForLog(entry)).join(", ");
+}
+
+/**
+ * Decide the `hooks.disabled` list to write:
+ * - `qwencode.hooksDisabled` in the source wins, as authored. In project scope
+ *   an entry that matches no hook in the written file is reported, since
+ *   Qwen Code applies a project list only to that project's own hooks.
+ * - Otherwise the list already in the file is kept as found, the way
+ *   `disableAllHooks` is, so a hook switched off with `qwen hooks disable`
+ *   stays off. When the kept list switches off a hook the source writes as
+ *   enabled, that is reported rather than left silent.
+ */
+function resolveQwencodeDisabledList({
+  authored,
+  existing,
+  generatedHooks,
+  writtenHooks,
+  global,
+  logger,
+}: {
+  authored: readonly string[] | undefined;
+  existing: { readonly value: unknown } | undefined;
+  generatedHooks: Record<string, unknown>;
+  writtenHooks: Record<string, unknown>;
+  global: boolean;
+  logger?: Logger;
+}): { readonly value: unknown } | undefined {
+  if (authored !== undefined) {
+    if (!global) {
+      const identifiers = collectQwencodeHookIdentifiers({
+        hooks: writtenHooks,
+        onlyEnabled: false,
+      });
+      const unmatched = authored.filter((entry) => !identifiers.has(entry));
+      if (unmatched.length > 0) {
+        logger?.warn(
+          `"qwencode.hooksDisabled" lists ${unmatched.length} ${unmatched.length === 1 ? "entry" : "entries"} matching no hook name or hook key in the project settings.json: ${formatEntryList(unmatched)}. Qwen Code applies a project's "hooks.disabled" only to that project's own hooks, so it cannot switch off a user or system hook; list such a hook in the user settings (generate with --global) instead.`,
+        );
+      }
+    }
+    return { value: [...authored] };
+  }
+  if (existing === undefined) return undefined;
+  if (Array.isArray(existing.value)) {
+    const identifiers = collectQwencodeHookIdentifiers({
+      hooks: generatedHooks,
+      onlyEnabled: true,
+    });
+    const matched = existing.value.filter(
+      (entry): entry is string => typeof entry === "string" && identifiers.has(entry),
+    );
+    if (matched.length > 0) {
+      logger?.warn(
+        `Kept the "hooks.disabled" list already in settings.json because "qwencode.hooksDisabled" is not set; it switches off hook(s) the Rulesync source keeps enabled: ${formatEntryList(matched)}. Remove those entries (for example with "qwen hooks enable") or set "qwencode.hooksDisabled" to manage the list from Rulesync.`,
+      );
+    }
+  }
+  return existing;
+}
+
+/**
+ * Read `hooks.disabled` from Qwen Code settings.json for the `qwencode`
+ * override block. Qwen Code ignores entries that are not non-empty strings,
+ * so they are left out. A list holding an entry the canonical `safeString`
+ * cannot represent (a newline, carriage return or NUL) is not imported at
+ * all: generate then keeps the file's own list instead of dropping the entry
+ * and switching its hook back on.
+ */
+function readQwencodeDisabledList({
+  value,
+  logger,
+}: {
+  value: unknown;
+  logger?: Logger;
+}): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    logger?.warn(
+      `Did not import "hooks.disabled" (${quoteValueForWarning(value)}) from Qwen Code settings.json: it is not a list, so Qwen Code ignores it.`,
+    );
+    return undefined;
+  }
+  const entries = value.filter(
+    (entry): entry is string => typeof entry === "string" && entry !== "",
+  );
+  if (!isSafeStringArray(entries)) {
+    logger?.warn(
+      `Did not import "hooks.disabled" from Qwen Code settings.json: an entry contains a newline, carriage return or NUL, which Rulesync cannot represent. Generate keeps the list already in settings.json while "qwencode.hooksDisabled" is not set.`,
+    );
+    return undefined;
+  }
+  return entries;
 }
 
 export class QwencodeHooks extends ToolHooks {
@@ -653,6 +896,8 @@ export class QwencodeHooks extends ToolHooks {
     const paths = QwencodeHooks.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? JSON.stringify({}, null, 2);
+    const { existing: existingDisabledList, contentWithoutList } =
+      splitExistingQwencodeDisabledList(existingContent);
     const config = rulesyncHooks.getJson();
     const previouslyOwned = preserveUnowned
       ? await readPreviouslyOwnedHooks({ outputRoot, relativeDirPath: paths.relativeDirPath })
@@ -662,15 +907,32 @@ export class QwencodeHooks extends ToolHooks {
     // agrees, so the flag is never dropped or copied onto another group. (Qwen
     // Code still runs a whole plan sequentially when any matching group sets
     // it.)
+    const generatedHooks = canonicalToQwencodeHooks(config, logger);
     const merged = mergeGeneratedHookLists({
-      existingContent,
-      generatedHooks: canonicalToQwencodeHooks(config, logger),
+      // The disable list is not an event array; it is resolved below.
+      existingContent: contentWithoutList,
+      generatedHooks,
       shape: "matcher-groups",
       preserveUnowned,
       previouslyOwned,
       logger,
     });
-    const patch: Record<string, unknown> = { hooks: merged.hooks };
+    const disabledList = resolveQwencodeDisabledList({
+      authored: config.qwencode?.hooksDisabled,
+      existing: existingDisabledList,
+      generatedHooks,
+      writtenHooks: merged.hooks,
+      global,
+      logger,
+    });
+    // `generate` rewrites the whole `hooks` object, so the disable list is
+    // written back into it explicitly (first, as Qwen Code's docs place it).
+    const patch: Record<string, unknown> = {
+      hooks:
+        disabledList === undefined
+          ? merged.hooks
+          : { [QWENCODE_DISABLED_LIST_KEY]: disabledList.value, ...merged.hooks },
+    };
     // Round-trip Qwen Code's top-level switch that disables every hook.
     const disableAllHooks = config.qwencode?.disableAllHooks;
     if (typeof disableAllHooks === "boolean") {
@@ -703,14 +965,24 @@ export class QwencodeHooks extends ToolHooks {
       parse: (fileContent) => JSON.parse(fileContent),
     });
     const hooks = qwencodeHooksToCanonical({ qwencodeHooks: settings.hooks, logger });
-    // Preserve the top-level `disableAllHooks` switch under the qwencode namespace.
+    const hooksDisabled = readQwencodeDisabledList({
+      value: isPlainObject(settings.hooks)
+        ? lookupOwn({ record: settings.hooks, key: QWENCODE_DISABLED_LIST_KEY })
+        : undefined,
+      logger,
+    });
+    // Preserve the top-level `disableAllHooks` switch and the `hooks.disabled`
+    // list under the qwencode namespace.
+    const extraOverride = compact({
+      disableAllHooks:
+        typeof settings.disableAllHooks === "boolean" ? settings.disableAllHooks : undefined,
+      hooksDisabled,
+    });
     const canonical: HooksConfig = buildImportedHooksConfig({
       logger,
       hooks,
       overrideKey: "qwencode",
-      ...(typeof settings.disableAllHooks === "boolean" && {
-        extraOverride: { disableAllHooks: settings.disableAllHooks },
-      }),
+      ...(Object.keys(extraOverride).length > 0 && { extraOverride }),
     });
     return this.toRulesyncHooksDefault({
       fileContent: JSON.stringify(canonical, null, 2),

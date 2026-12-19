@@ -1633,6 +1633,281 @@ describe("QwencodeHooks", () => {
     });
   });
 
+  describe("per-hook enabled and hooks.disabled", () => {
+    const settingsPath = () => join(testDir, ".qwen", "settings.json");
+    // The unnamed command hook of Qwen Code's "Disabling individual hooks"
+    // docs example, with the stable key the docs give for it.
+    const auditedShell = {
+      type: "command",
+      matcher: "Bash",
+      command: "bash /Users/someone/scripts/audited-shell.sh",
+    };
+    const auditedShellKey = "v1:PreToolUse:Bash:0ae4d415c175df71";
+
+    async function writeSettings(settings: Record<string, unknown>) {
+      await ensureDir(join(testDir, ".qwen"));
+      await writeFileContent(settingsPath(), JSON.stringify(settings, null, 2));
+    }
+
+    async function generate({
+      source,
+      global = false,
+      preserveUnowned = false,
+    }: {
+      source: Record<string, unknown>;
+      global?: boolean;
+      preserveUnowned?: boolean;
+    }) {
+      const logger = createMockLogger();
+      const qwencodeHooks = await QwencodeHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: new RulesyncHooks(
+          createMockAiFileParams({ fileContent: JSON.stringify({ version: 1, ...source }) }),
+        ),
+        validate: true,
+        global,
+        preserveUnowned,
+        logger,
+      });
+      return { parsed: JSON.parse(qwencodeHooks.getFileContent()), logger };
+    }
+
+    function importSettings(settings: Record<string, unknown>) {
+      const logger = createMockLogger();
+      const qwencodeHooks = new QwencodeHooks(
+        createMockAiFileParams({ fileContent: JSON.stringify(settings) }),
+      );
+      return { config: qwencodeHooks.toRulesyncHooks({ logger }).getJson(), logger };
+    }
+
+    it("should write enabled on command, http and prompt hooks and read it back", async () => {
+      const hooks = {
+        preToolUse: [
+          { type: "command", matcher: "Bash", command: "node guard.js", enabled: false },
+          { type: "http", matcher: "Bash", url: "https://example.com/hook", enabled: true },
+        ],
+        stop: [{ type: "prompt", prompt: "Check $ARGUMENTS", enabled: false }],
+      };
+
+      const { parsed, logger } = await generate({ source: { hooks } });
+
+      expect(parsed.hooks.PreToolUse[0].hooks).toEqual([
+        { type: "command", command: "node guard.js", enabled: false },
+        { type: "http", url: "https://example.com/hook", enabled: true },
+      ]);
+      expect(parsed.hooks.Stop[0].hooks).toEqual([
+        { type: "prompt", prompt: "Check $ARGUMENTS", enabled: false },
+      ]);
+      expect(logger.warn).not.toHaveBeenCalled();
+
+      const { config } = importSettings(parsed);
+      expect(config.hooks).toEqual(hooks);
+    });
+
+    it("should drop a non-boolean enabled on import with a warning, as Qwen Code runs that hook", () => {
+      const { config, logger } = importSettings({
+        hooks: {
+          PreToolUse: [{ hooks: [{ type: "command", command: "node guard.js", enabled: "no" }] }],
+        },
+      });
+
+      expect(config.hooks.preToolUse).toEqual([{ type: "command", command: "node guard.js" }]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"enabled" value ("no")'));
+    });
+
+    it("should write qwencode.hooksDisabled as hooks.disabled, replacing the existing list", async () => {
+      await writeSettings({ hooks: { disabled: ["old-entry"] }, model: { name: "kept" } });
+
+      const { parsed, logger } = await generate({
+        source: {
+          hooks: { preToolUse: [{ ...auditedShell }, { command: "node audit.js", name: "audit" }] },
+          qwencode: { hooksDisabled: ["audit", auditedShellKey] },
+        },
+      });
+
+      expect(Object.keys(parsed.hooks)[0]).toBe("disabled");
+      expect(parsed.hooks.disabled).toEqual(["audit", auditedShellKey]);
+      expect(parsed.model).toEqual({ name: "kept" });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should write an authored empty list, clearing the existing one", async () => {
+      await writeSettings({ hooks: { disabled: ["old-entry"] } });
+
+      const { parsed } = await generate({
+        source: { hooks: {}, qwencode: { hooksDisabled: [] } },
+      });
+
+      expect(parsed.hooks).toEqual({ disabled: [] });
+    });
+
+    it("should warn when a project hooksDisabled entry matches no hook in the project file", async () => {
+      const { parsed, logger } = await generate({
+        source: {
+          hooks: { preToolUse: [{ ...auditedShell }] },
+          qwencode: { hooksDisabled: [auditedShellKey, "user-only-hook"] },
+        },
+      });
+
+      expect(parsed.hooks.disabled).toEqual([auditedShellKey, "user-only-hook"]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'matching no hook name or hook key in the project settings.json: "user-only-hook".',
+        ),
+      );
+    });
+
+    it("should not warn about unmatched hooksDisabled entries in user scope", async () => {
+      const { parsed, logger } = await generate({
+        source: { hooks: {}, qwencode: { hooksDisabled: ["project-hook"] } },
+        global: true,
+      });
+
+      expect(parsed.hooks.disabled).toEqual(["project-hook"]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should keep the existing hooks.disabled list and warn when it switches off a generated hook", async () => {
+      await writeSettings({
+        hooks: {
+          disabled: [auditedShellKey, "third-party"],
+          PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo old" }] }],
+        },
+      });
+
+      const { parsed, logger } = await generate({
+        source: { hooks: { preToolUse: [{ ...auditedShell }] } },
+      });
+
+      expect(parsed.hooks).toEqual({
+        disabled: [auditedShellKey, "third-party"],
+        PreToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [{ type: "command", command: "bash /Users/someone/scripts/audited-shell.sh" }],
+          },
+        ],
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `switches off hook(s) the Rulesync source keeps enabled: "${auditedShellKey}".`,
+        ),
+      );
+    });
+
+    it("should keep the existing list without a warning when it names no enabled generated hook", async () => {
+      await writeSettings({ hooks: { disabled: ["audit", "third-party"] } });
+
+      const { parsed, logger } = await generate({
+        source: {
+          hooks: {
+            preToolUse: [
+              { command: "node audit.js", name: "audit", enabled: false },
+              { command: "node other.js", name: "other" },
+            ],
+          },
+        },
+      });
+
+      expect(parsed.hooks.disabled).toEqual(["audit", "third-party"]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should keep a malformed existing hooks.disabled value as found", async () => {
+      await writeSettings({ hooks: { disabled: "audit" } });
+
+      const { parsed, logger } = await generate({
+        source: { hooks: { stop: [{ command: "echo stop" }] } },
+      });
+
+      expect(parsed.hooks.disabled).toBe("audit");
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should keep the existing list beside preserved third-party hooks", async () => {
+      const foreignGroup = {
+        matcher: "Bash",
+        hooks: [{ type: "command", command: "echo foreign" }],
+      };
+      await writeSettings({ hooks: { disabled: ["third-party"], PreToolUse: [foreignGroup] } });
+
+      const { parsed, logger } = await generate({
+        source: { hooks: { preToolUse: [{ command: "echo generated", matcher: "Bash" }] } },
+        preserveUnowned: true,
+      });
+
+      expect(parsed.hooks).toEqual({
+        disabled: ["third-party"],
+        PreToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [
+              { type: "command", command: "echo foreign" },
+              { type: "command", command: "echo generated" },
+            ],
+          },
+        ],
+      });
+      // Only the usual notice about the preserved hook: the list entries are
+      // not mistaken for malformed matcher groups.
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Preserving unowned hook"));
+    });
+
+    it("should count preserved third-party hooks as project hooks for an authored list", async () => {
+      await writeSettings({
+        hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "x", name: "foreign" }] }] },
+      });
+
+      const { logger } = await generate({
+        source: { hooks: {}, qwencode: { hooksDisabled: ["foreign"] } },
+        preserveUnowned: true,
+      });
+
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining("qwencode.hooksDisabled"),
+      );
+    });
+
+    it("should import hooks.disabled into qwencode.hooksDisabled, not as an event", () => {
+      const { config, logger } = importSettings({
+        disableAllHooks: false,
+        hooks: {
+          disabled: ["audited-shell", auditedShellKey, "", 42],
+          PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo a" }] }],
+        },
+      });
+
+      expect(config.qwencode).toEqual({
+        disableAllHooks: false,
+        hooksDisabled: ["audited-shell", auditedShellKey],
+      });
+      expect(Object.keys(config.hooks)).toEqual(["preToolUse"]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should not import a hooks.disabled that is not a list", () => {
+      const { config, logger } = importSettings({ hooks: { disabled: "audited-shell" } });
+
+      expect(config.qwencode).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("it is not a list"));
+    });
+
+    it("should not import a hooks.disabled list holding an entry Rulesync cannot represent", () => {
+      const { config, logger } = importSettings({
+        hooks: { disabled: ["ok", "bad\nentry"] },
+      });
+
+      expect(config.qwencode).toBeUndefined();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Generate keeps the list already in settings.json"),
+      );
+    });
+  });
+
   describe("fromFile", () => {
     it("should load from .qwen/settings.json when it exists", async () => {
       await ensureDir(join(testDir, ".qwen"));
