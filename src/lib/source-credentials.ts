@@ -486,7 +486,7 @@ function createSourceRedactor(source: string): (text: string) => string {
  * occurrences found in `text` as it is, overlapping ones included. Where
  * occurrences overlap or touch, their union becomes a single `***`, so no
  * character of any of them is left: replacing one secret after another would
- * leave the rest of a longer secret that a shorter one overlaps
+ * leave the part of a secret that lies outside another one replaced before it
  * (`***-TOKEN` for `abcdefghSECRET` and `SECRET-TOKEN` in `abcdefghSECRET-TOKEN`).
  */
 function maskSecrets(params: { text: string; secrets: string[] }): string {
