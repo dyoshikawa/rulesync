@@ -18,14 +18,15 @@ import { stripControlCharacters } from "../utils/control-characters.js";
 export const DEFAULT_WATCH_DEBOUNCE_MS = 300;
 
 export type WatchSchedulerParams = {
-  /** Called once per batch of changed absolute paths. Runs never overlap. */
-  run: (params: { triggers: string[] }) => Promise<unknown>;
+  /**
+   * Runs one regeneration for the paths that changed since the previous run.
+   */
+  run: (params: { triggers: string[] }) => Promise<void>;
   /**
    * Called when `run` rejects. Watching continues afterwards, so this must not
    * rethrow.
    */
   onError: (params: { error: unknown; triggers: string[] }) => void;
-  /** Wait for this many milliseconds of quiet before running (default 300). */
   debounceMs?: number;
 };
 
@@ -41,7 +42,7 @@ export type WatchSchedulerParams = {
  *   causes a run per event.
  */
 export class WatchScheduler {
-  private readonly run: WatchSchedulerParams["run"];
+  private readonly run: (params: { triggers: string[] }) => Promise<void>;
   private readonly onError: (params: { error: unknown; triggers: string[] }) => void;
   private readonly debounceMs: number;
   private readonly pending = new Set<string>();
@@ -130,11 +131,7 @@ export type WatchTarget = {
 };
 
 export type WatchHandle = {
-  /** Drop pending changes, stop watching and wait for any active run to finish. */
-  close: () => Promise<void>;
-};
-
-type WatchTargetHandle = WatchHandle & {
+  close: () => void;
   /**
    * Resolves once every target that exists is being watched. Changes made
    * before then may go unreported. Never left pending: a target that
@@ -197,9 +194,8 @@ function watchTargetWithRearm({
   onChange: (params: { path: string }) => void;
   onError: (params: { error: unknown; directory: string }) => void;
   rearmIntervalMs: number;
-}): WatchTargetHandle {
+}): WatchHandle {
   let watcher: FSWatcher | undefined;
-  let closing = Promise.resolve();
   let watchedIdentity: string | undefined;
   let rearmTimer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
@@ -243,15 +239,9 @@ function watchTargetWithRearm({
   // otherwise leave `ready` hanging forever, so resolve it here: the target
   // being gone (or the handle closed) is as settled as the watch will get.
   const detach = (): void => {
+    void watcher?.close();
+    watcher = undefined;
     markReady();
-    if (watcher !== undefined) {
-      // Shutdown can race a previous detach while a directory is being replaced.
-      const detached = Promise.resolve(watcher.close()).catch((error: unknown) =>
-        onError({ error, directory: target.directory }),
-      );
-      closing = Promise.all([closing, detached]).then(() => undefined);
-      watcher = undefined;
-    }
   };
 
   const scheduleRearm = (): void => {
@@ -351,7 +341,6 @@ function watchTargetWithRearm({
         rearmTimer = undefined;
       }
       detach();
-      return closing;
     },
     ready,
   };
@@ -373,11 +362,13 @@ export function watchTargets({
   onChange: (params: { path: string }) => void;
   onError: (params: { error: unknown; directory: string }) => void;
   rearmIntervalMs?: number;
-}): WatchTargetHandle {
-  const handles: WatchTargetHandle[] = [];
+}): WatchHandle {
+  const handles: WatchHandle[] = [];
 
-  const closeAll = async (): Promise<void> => {
-    await Promise.all(handles.map((handle) => handle.close()));
+  const closeAll = (): void => {
+    for (const handle of handles) {
+      handle.close();
+    }
   };
 
   try {
@@ -385,40 +376,13 @@ export function watchTargets({
       handles.push(watchTargetWithRearm({ target, onChange, onError, rearmIntervalMs }));
     }
   } catch (error) {
-    void closeAll();
+    closeAll();
     throw error;
   }
 
   return {
     close: closeAll,
     ready: Promise.all(handles.map((handle) => handle.ready)).then(() => undefined),
-  };
-}
-
-export type WatchCallbacks = Pick<WatchSchedulerParams, "run" | "debounceMs"> & {
-  /** Report a failed run or a filesystem error without throwing. */
-  onError: (
-    params: { error: unknown; triggers: string[] } | { error: unknown; directory: string },
-  ) => void;
-};
-
-/** Connect the CLI and programmatic API to the same scheduler and watcher lifecycle. */
-export async function watchSources({
-  targets,
-  ...callbacks
-}: WatchCallbacks & { targets: readonly WatchTarget[] }): Promise<WatchHandle> {
-  const scheduler = new WatchScheduler(callbacks);
-  const handle = watchTargets({
-    targets,
-    onChange: (change) => scheduler.notify(change),
-    onError: callbacks.onError,
-  });
-  await handle.ready;
-
-  return {
-    close: async () => {
-      await Promise.all([handle.close(), scheduler.close()]);
-    },
   };
 }
 

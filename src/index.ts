@@ -6,12 +6,7 @@ import {
   type GenerateResult,
 } from "./lib/generate.js";
 import { importFromTool as coreImportFromTool, type ImportResult } from "./lib/import.js";
-import {
-  buildWatchTargets,
-  type WatchCallbacks,
-  type WatchHandle,
-  watchSources,
-} from "./lib/watch.js";
+import { buildWatchTargets, WatchScheduler, watchTargets } from "./lib/watch.js";
 import type { Feature } from "./types/features.js";
 import {
   type DeprecatedToolTargetAlias,
@@ -29,7 +24,6 @@ export { ALL_TOOL_TARGETS } from "./types/tool-targets.js";
 export type { GenerateResult } from "./lib/generate.js";
 export type { ImportResult } from "./lib/import.js";
 export type { ConvertResult } from "./lib/convert.js";
-export type { WatchHandle } from "./lib/watch.js";
 
 /**
  * A tool target, or a deprecated alias of one (`grokcli`, now `grokbuild`)
@@ -77,7 +71,21 @@ export type GenerateOptions = BaseOptions & {
   check?: boolean;
 };
 
-export type WatchOptions = Pick<GenerateOptions, "configPath" | "inputRoots"> & WatchCallbacks;
+export type WatchOptions = Pick<GenerateOptions, "configPath" | "inputRoots"> & {
+  /** Called once per batch of changed absolute paths. Runs never overlap. */
+  run: (params: { triggers: string[] }) => Promise<unknown>;
+  /** Report a failed run or a filesystem error without throwing. */
+  onError: (
+    params: { error: unknown; triggers: string[] } | { error: unknown; directory: string },
+  ) => void;
+  /** Wait for this many milliseconds of quiet before running (default 300). */
+  debounceMs?: number;
+};
+
+export type WatchHandle = {
+  /** Stop watching, discard pending changes and wait for the active run to finish. */
+  close: () => Promise<void>;
+};
 
 export type ImportOptions = BaseOptions & {
   target: ToolTargetInput;
@@ -140,13 +148,10 @@ async function validateInputRoots(inputRoots: readonly string[]): Promise<void> 
   }
 }
 
-/**
- * Watch the same sources and config files as `generate --watch`. Resolves
- * when ready. Only changes trigger `run`; the caller owns any initial run.
- */
+/** Watch the same inputs as `generate --watch` and call `run` on changes. */
 export async function watch(options: WatchOptions): Promise<WatchHandle> {
   return withRedactedParseErrors(async () => {
-    const { configPath, inputRoots, ...callbacks } = options;
+    const { configPath, inputRoots, run, onError, debounceMs } = options;
     const config = await ConfigResolver.resolve({ configPath, inputRoots, silent: true });
     const roots = config.getInputRoots();
     await validateInputRoots(roots);
@@ -154,7 +159,26 @@ export async function watch(options: WatchOptions): Promise<WatchHandle> {
       inputRoots: roots,
       configFilePath: config.getConfigFilePath(),
     });
-    return watchSources({ ...callbacks, targets });
+    const scheduler = new WatchScheduler({
+      run: async (batch) => {
+        await run(batch);
+      },
+      onError,
+      debounceMs,
+    });
+    const watcher = watchTargets({
+      targets,
+      onChange: (change) => scheduler.notify(change),
+      onError,
+    });
+    await watcher.ready;
+
+    return {
+      close: () => {
+        watcher.close();
+        return scheduler.close();
+      },
+    };
   });
 }
 

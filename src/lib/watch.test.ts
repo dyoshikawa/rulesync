@@ -689,11 +689,10 @@ describe("watchTargets", () => {
       // A watcher whose initial scan never finishes: chokidar's `close()`
       // discards its pending `ready` listener, so once the liveness sweep
       // detaches it, nothing but the handle itself can settle `ready`.
-      const detached = Promise.withResolvers<void>();
       chokidarWatchMock.mockImplementation(
         () =>
           ({
-            close: () => detached.promise,
+            close: () => {},
             on: () => {},
             once: () => {},
           }) as unknown as ReturnType<typeof actual.watch>,
@@ -714,18 +713,9 @@ describe("watchTargets", () => {
             new Promise((resolve) => setTimeout(() => resolve("stalled"), 5000)),
           ]),
         ).resolves.toBe("ready");
-
-        // Closing must also wait for the watcher already detached by the sweep.
-        const stopped = vi.fn();
-        const closing = handle.close().then(stopped);
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(stopped).not.toHaveBeenCalled();
-        detached.resolve();
-        await closing;
       } finally {
         chokidarWatchMock.mockImplementation(actual.watch);
-        detached.resolve();
-        await handle.close();
+        handle.close();
       }
     } finally {
       await cleanup();

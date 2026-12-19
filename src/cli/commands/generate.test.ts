@@ -7,7 +7,7 @@ import { IgnoreProcessor } from "../../features/ignore/ignore-processor.js";
 import { McpProcessor } from "../../features/mcp/mcp-processor.js";
 import { RulesProcessor } from "../../features/rules/rules-processor.js";
 import { SubagentsProcessor } from "../../features/subagents/subagents-processor.js";
-import { watchSources } from "../../lib/watch.js";
+import { watchTargets } from "../../lib/watch.js";
 import { mockProcessorBase } from "../../test-utils/mock-feature-processor.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { CLIError, ErrorCodes } from "../../types/json-output.js";
@@ -27,7 +27,7 @@ vi.mock("../../lib/watch.js", async () => {
   const actual = await vi.importActual<typeof import("../../lib/watch.js")>("../../lib/watch.js");
   return {
     ...actual,
-    watchSources: vi.fn(),
+    watchTargets: vi.fn().mockReturnValue({ close: vi.fn(), ready: Promise.resolve() }),
   };
 });
 vi.mock("es-toolkit", () => ({
@@ -1807,14 +1807,14 @@ describe("generateCommand", () => {
 
       // The watcher blocks until it is interrupted, so stop it as soon as it
       // is up — reaching that point at all is what this test is asserting.
-      vi.mocked(watchSources).mockImplementationOnce(async () => {
+      vi.mocked(watchTargets).mockImplementation(() => {
         setTimeout(() => process.emit("SIGINT"), 0);
-        return { close: async () => {} };
+        return { close: vi.fn(), ready: Promise.resolve() } as any;
       });
 
       await expect(generateCommand(mockLogger, { watch: true })).resolves.toBeUndefined();
 
-      expect(watchSources).toHaveBeenCalled();
+      expect(vi.mocked(watchTargets)).toHaveBeenCalled();
       expect(mockLogger.info).toHaveBeenCalledWith("Still watching for changes...");
     });
 

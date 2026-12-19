@@ -18,7 +18,8 @@ import {
   buildConfigFilePaths,
   buildWatchTargets,
   formatTriggerPaths,
-  watchSources,
+  WatchScheduler,
+  watchTargets,
 } from "../../lib/watch.js";
 import { CLIError, ErrorCodes } from "../../types/json-output.js";
 import { formatError } from "../../utils/error.js";
@@ -444,8 +445,7 @@ async function generateWatchCommand(logger: Logger, options: GenerateOptions): P
 
   const targets = buildWatchTargets({ inputRoots, configFilePath });
 
-  const handle = await watchSources({
-    targets,
+  const scheduler = new WatchScheduler({
     run: async ({ triggers }) => {
       logger.info(`\nChange detected: ${formatTriggerPaths({ triggers, inputRoots })}`);
 
@@ -457,15 +457,22 @@ async function generateWatchCommand(logger: Logger, options: GenerateOptions): P
 
       await generateOnce(logger, options);
     },
-    onError: (failure) => {
-      if ("directory" in failure) {
-        logger.error(`Watch error on ${failure.directory}: ${formatError(failure.error)}`);
-        return;
-      }
-      logger.error(`Generation failed: ${formatError(failure.error)}`);
+    onError: ({ error }) => {
+      logger.error(`Generation failed: ${formatError(error)}`);
       logger.info("Still watching for changes...");
     },
   });
+
+  const handle = watchTargets({
+    targets,
+    onChange: ({ path }) => {
+      scheduler.notify({ path });
+    },
+    onError: ({ error, directory }) => {
+      logger.error(`Watch error on ${directory}: ${formatError(error)}`);
+    },
+  });
+  await handle.ready;
 
   logger.info(
     `\nWatching for changes in:\n${targets.map((target) => `    ${target.directory}`).join("\n")}`,
@@ -476,7 +483,8 @@ async function generateWatchCommand(logger: Logger, options: GenerateOptions): P
     const shutdown = (): void => {
       process.off("SIGINT", shutdown);
       process.off("SIGTERM", shutdown);
-      void handle
+      handle.close();
+      void scheduler
         .close()
         .catch((error: unknown) => {
           logger.error(`Failed to stop the watcher cleanly: ${formatError(error)}`);

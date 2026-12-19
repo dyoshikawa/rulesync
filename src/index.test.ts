@@ -12,14 +12,17 @@ import type { GenerateResult } from "./lib/generate.js";
 import { generate as coreGenerate, inspectInputRoots } from "./lib/generate.js";
 import type { ImportResult } from "./lib/import.js";
 import { importFromTool as coreImportFromTool } from "./lib/import.js";
-import { buildWatchTargets, watchSources } from "./lib/watch.js";
+import { watchTargets } from "./lib/watch.js";
 import { ConsoleLogger } from "./utils/logger.js";
 
 vi.mock("./config/config-resolver.js");
 vi.mock("./lib/generate.js");
 vi.mock("./lib/import.js");
 vi.mock("./lib/convert.js");
-vi.mock("./lib/watch.js");
+vi.mock("./lib/watch.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./lib/watch.js")>()),
+  watchTargets: vi.fn(),
+}));
 vi.mock("./utils/logger.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./utils/logger.js")>();
   const MockConsoleLogger = vi.fn().mockImplementation(function () {
@@ -222,19 +225,29 @@ describe("generate", () => {
 });
 
 describe("watch", () => {
-  it("passes resolved sources and caller callbacks to the watcher", async () => {
-    const targets = [{ directory: process.cwd(), recursive: true }];
-    const handle = { close: vi.fn() };
-    const options = { run: () => generate(), onError: vi.fn(), debounceMs: 50 };
-    vi.mocked(buildWatchTargets).mockReturnValue(targets);
-    vi.mocked(watchSources).mockResolvedValue(handle);
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-    await expect(watch(options)).resolves.toBe(handle);
-    expect(buildWatchTargets).toHaveBeenCalledWith({
-      inputRoots: mockConfig.getInputRoots(),
-      configFilePath: mockConfig.getConfigFilePath(),
-    });
-    expect(watchSources).toHaveBeenCalledWith({ targets, ...options });
+  it("passes changed paths to run and stops watching on close", async () => {
+    vi.useFakeTimers();
+    const close = vi.fn();
+    vi.mocked(watchTargets).mockReturnValueOnce({ close, ready: Promise.resolve() });
+    const run = vi.fn(() => generate());
+    const handle = await watch({ run, onError: vi.fn() });
+
+    const path = mockConfig.getConfigFilePath();
+    const watcher = vi.mocked(watchTargets).mock.lastCall?.[0];
+    expect.assert(watcher);
+    watcher.onChange({ path });
+    await vi.runAllTimersAsync();
+    expect(run).toHaveBeenCalledWith({ triggers: [path] });
+
+    watcher.onChange({ path });
+    await handle.close();
+    await vi.runAllTimersAsync();
+    expect(close).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
   });
 });
 
