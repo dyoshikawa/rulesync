@@ -135,13 +135,18 @@ export const HookDefinitionSchema = z.looseObject({
   // the canonical, flat list of definitions.
   // https://docs.factory.com/harness/hooks
   commandRegex: z.optional(safeString),
-  // Qwen Code: when true, the hooks within this matcher group run sequentially
-  // instead of in parallel (the default). Stored per-definition so it can be
-  // round-tripped through the canonical, flat list of definitions.
+  // Qwen Code, Tabnine and Qoder: when true, the hooks within this matcher
+  // group run sequentially instead of in parallel (the default). Stored
+  // per-definition so it can be round-tripped through the canonical, flat list
+  // of definitions; a group is written sequential when any of its definitions
+  // asks for it.
   // https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md
+  // https://docs.qoder.com/cli/hooks-reference
   sequential: z.optional(z.boolean()),
   // Qwen Code per-hook fields (PR https://github.com/QwenLM/qwen-code/pull/2827).
-  // Command hooks: `async` runs the command in the background without blocking;
+  // Command hooks: `async` runs the command in the background without blocking
+  // (Qoder also has a matcher-group `async`, which carries it for its other
+  // hook types and which a command hook's own `async` overrides);
   // `env` supplies extra environment variables to the subprocess; `shell`
   // selects the interpreter (`"bash"` | `"powershell"`).
   async: z.optional(z.boolean()),
@@ -333,6 +338,7 @@ export const HOOK_EVENTS = [
   "preSkillShellCommand",
   "modelResolve",
   "sessionTitle",
+  "queryEnd",
 ] as const;
 
 /** All canonical hook event names. */
@@ -1125,6 +1131,14 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   // Qoder's `PreModelSwitch` is notification-only and cannot block the switch.
   preModelSwitch: "PreModelSwitch",
   postModelSwitch: "PostModelSwitch",
+  // Fires once when a main-conversation request reaches its final outcome
+  // (not for `/btw` side questions or subagent turns); the matcher is the
+  // `reason` (`end_turn`, `abort`, `max_turns`, `error`,
+  // `repeated_tool_call_denied`). Notification-only. All `QueryEnd` hooks
+  // share one wait of 5 seconds by default, which `timeout` raises to at most
+  // 15 seconds. Shipped in `@qoder-ai/qodercli` 1.1.110+.
+  // https://docs.qoder.com/cli/hooks-reference
+  queryEnd: "QueryEnd",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
@@ -1134,9 +1148,10 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
  * `<project>/.qoder/settings.json` and `<project>/.qoder/settings.local.json`
  * in the Claude-Code-shaped layout: PascalCase event names, a `matcher` per
  * group, and `command` / `http` / `prompt` / `agent` handlers with a `timeout`
- * in seconds. These are the 29 documented events; Claude Code's
- * `MessageDisplay`, `UserPromptExpansion`, `PostToolBatch` and `DirectoryAdded`
- * have no Qoder counterpart.
+ * in seconds. These are the 29 documented events, plus `Setup`, which the
+ * hooks reference no longer lists but the shipped CLI (1.2.x) still defines;
+ * Claude Code's `MessageDisplay`, `UserPromptExpansion`, `PostToolBatch` and
+ * `DirectoryAdded` have no Qoder counterpart.
  *
  * @see https://docs.qoder.com/en/cli/hooks-reference
  * @see https://docs.qoder.com/en/cli/hooks

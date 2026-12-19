@@ -57,6 +57,7 @@ import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -203,6 +204,18 @@ type ToolHooksFactory = {
    */
   overrideOnlyEvents?: readonly string[];
   /**
+   * The tool's native event names mapped to their canonical events, for an
+   * adapter built on the shared hooks converter (see
+   * {@link converterCapabilities}). Such an adapter writes every override-block
+   * key verbatim with its `matcher`, so the "Skipped matcher hook(s)" check
+   * reads a native name listed here as its canonical event (an ignored matcher
+   * on `UserPromptSubmit` is still reported), and leaves out any other key
+   * outside `supportedEvents` and `overrideOnlyEvents`: its matcher rules are
+   * the tool's, not the target's. An adapter that also sets
+   * `dropsUnknownOverrideEvents` emits no such key.
+   */
+  toolToCanonicalEventNames?: Readonly<Record<string, string>>;
+  /**
    * Rewrites the keys of the tool-specific override block the way the adapter
    * reads them (for example a native name of a mapped event read as its
    * canonical event), so the processor's warnings see the events the adapter
@@ -323,14 +336,28 @@ function unsupportedMatcherEventNames({
   if (factory.supportsMatcher && !factory.matcherEvents) return [];
 
   const matcherEvents = factory.matcherEvents ? new Set(factory.matcherEvents) : undefined;
+  const declaredEvents: ReadonlySet<string> = new Set([
+    ...factory.supportedEvents,
+    ...(factory.overrideOnlyEvents ?? []),
+  ]);
   const eventsWithMatcher = new Set<string>();
-  for (const [event, definitions] of Object.entries(effectiveHooks)) {
+  for (const [key, definitions] of Object.entries(effectiveHooks)) {
+    const nativeNames = factory.toolToCanonicalEventNames;
+    // A native name of a known event is checked as that event. Any other
+    // undeclared key the adapter writes verbatim keeps its matcher, and
+    // whether the tool honours it there is the tool's call.
+    const event = declaredEvents.has(key)
+      ? key
+      : nativeNames === undefined
+        ? key
+        : lookupOwn({ record: nativeNames, key });
+    if (event === undefined) continue;
     const supportsEventMatcher =
       factory.supportsMatcher && matcherEvents?.has(event as HookEvent) === true;
     if (supportsEventMatcher) continue;
 
     for (const definition of definitions as Array<{ matcher?: unknown }>) {
-      if (definition.matcher) eventsWithMatcher.add(event);
+      if (definition.matcher) eventsWithMatcher.add(key);
     }
   }
   return [...eventsWithMatcher];
@@ -497,6 +524,7 @@ function converterCapabilities(
   | "supportsPerHookIf"
   | "supportsPerHookWhen"
   | "supportsCommandRegex"
+  | "toolToCanonicalEventNames"
 > {
   if (!config.supportedHookTypes) {
     throw new Error("Hooks converter config must declare its supportedHookTypes");
@@ -520,6 +548,9 @@ function converterCapabilities(
     ...(passesThroughIf ? { supportsPerHookIf: true } : {}),
     ...(passesThroughWhen ? { supportsPerHookWhen: true } : {}),
     ...(passesThroughCommandRegex ? { supportsCommandRegex: true } : {}),
+    // `canonicalToToolHooks` writes every override key under its own name,
+    // with its matcher.
+    toolToCanonicalEventNames: config.toolToCanonicalEventNames,
   };
 }
 
@@ -566,6 +597,8 @@ function qoderHooksFactory(hooksClass: typeof QoderHooks): ToolHooksFactory {
       // The matcher is the destination model of an explicit model switch.
       "preModelSwitch",
       "postModelSwitch",
+      // The matcher is the request's final `reason` (`end_turn`, `abort`, …).
+      "queryEnd",
     ],
   };
 }
