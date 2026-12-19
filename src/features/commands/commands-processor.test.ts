@@ -1437,6 +1437,7 @@ describe("CommandsProcessor", () => {
       expect(new Set(targets)).toEqual(
         new Set([
           "aiderdesk",
+          "freehand",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1501,6 +1502,7 @@ describe("CommandsProcessor", () => {
         new Set([
           "agentsmd",
           "aiderdesk",
+          "freehand",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1566,6 +1568,7 @@ describe("CommandsProcessor", () => {
       expect(new Set(targets)).toEqual(
         new Set([
           "aiderdesk",
+          "freehand",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",

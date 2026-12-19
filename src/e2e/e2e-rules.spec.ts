@@ -2771,6 +2771,7 @@ This is a test project for E2E testing.
 const rulesGlobalTargets = [
   { target: "claudecode", outputPath: join(".claude", "CLAUDE.md") },
   { target: "codebuddy", outputPath: join(".codebuddy", "CODEBUDDY.md") },
+  { target: "freehand", outputPath: join(".freehand", "AGENTS.md") },
   { target: "fx", outputPath: join(".fx", "AGENTS.md") },
   { target: "codebuff", outputPath: ".AGENTS.md" },
   { target: "copilot", outputPath: join(".copilot", "copilot-instructions.md") },

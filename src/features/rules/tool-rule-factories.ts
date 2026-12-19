@@ -51,6 +51,7 @@ import { DevinPluginRule } from "./devin-plugin-rule.js";
 import { DevinRule } from "./devin-rule.js";
 import { DshRule } from "./dsh-rule.js";
 import { FactorydroidRule } from "./factorydroid-rule.js";
+import { FreehandRule } from "./freehand-rule.js";
 import { FxRule } from "./fx-rule.js";
 import { GajaecodeRule } from "./gajaecode-rule.js";
 import { GitlabduoRule } from "./gitlabduo-rule.js";
@@ -817,6 +818,25 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         supportsGlobal: true,
         ruleDiscoveryMode: "toon",
         collisionPolicy: "compose",
+      },
+    },
+  ],
+  [
+    "freehand",
+    {
+      class: FreehandRule,
+      meta: {
+        // Freehand reads the shared project `AGENTS.md` files (root down to the
+        // current directory), which the `agentsmd` target already writes, so
+        // this target is global-only: it writes the user file
+        // `~/.freehand/AGENTS.md` (or `$FREEHAND_HOME/AGENTS.md`). There is no
+        // user rules directory, so non-root rules fold into that file.
+        // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#what-the-model-is-given
+        extension: "md",
+        supportsProject: false,
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
       },
     },
   ],

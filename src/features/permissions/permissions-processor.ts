@@ -33,6 +33,7 @@ import { DeepagentsPermissions } from "./deepagents-permissions.js";
 import { DeepcodePermissions } from "./deepcode-permissions.js";
 import { DevinPermissions } from "./devin-permissions.js";
 import { FactorydroidPermissions } from "./factorydroid-permissions.js";
+import { FxPermissions } from "./fx-permissions.js";
 import { GitlabduoPermissions } from "./gitlabduo-permissions.js";
 import { GoosePermissions } from "./goose-permissions.js";
 import { GrokbuildPermissions } from "./grokbuild-permissions.js";
@@ -342,6 +343,20 @@ export const toolPermissionsFactories = new Map<
         // `.factory/settings.json` (project) and `~/.factory/settings.json`
         // (global).
         supportsProject: true,
+        supportsGlobal: true,
+      },
+    },
+  ],
+  [
+    "fx",
+    {
+      class: FxPermissions,
+      meta: {
+        // fx reads permission rules only from the user settings file
+        // `~/.fx/settings.json` (globally or per workspace there); a project
+        // `.fx.json` cannot define them.
+        // https://fx.sh/docs/configure-fx/permissions
+        supportsProject: false,
         supportsGlobal: true,
       },
     },
