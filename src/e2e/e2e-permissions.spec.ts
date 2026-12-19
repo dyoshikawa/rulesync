@@ -1840,6 +1840,7 @@ web_search_request = true
           permission: {
             bash: { "*": "ask", "git *": "allow", "git push*": "deny" },
             webfetch: { "*": "ask" },
+            edit: { "secrets/**": "deny" },
           },
         },
         null,
@@ -1850,11 +1851,18 @@ web_search_request = true
     await runGenerate({ target: "deepcode", features: "permissions" });
 
     const parsed = JSON.parse(await readFileContent(join(testDir, "deepcode_config.json")));
+    // The bash catch-all also restricts code mode, and the path-specific edit
+    // deny also restricts the other file tools (DeepCode 2.5.0 matches
+    // apply_patch against the files a patch names).
     expect(parsed.security).toEqual({
       accessPreset: "ask",
       permissions: {
         bash: { "*": "ask", "git *": "allow", "git push*": "deny" },
         web_fetch: { "*": "ask" },
+        edit: { "secrets/**": "deny" },
+        notebook_edit: { "secrets/**": "deny" },
+        apply_patch: { "secrets/**": "deny" },
+        code: { "*": "ask" },
       },
     });
     expect(parsed.mcpServers).toEqual({ local: { type: "stdio", command: "srv" } });
@@ -1866,6 +1874,11 @@ web_search_request = true
     );
     expect(imported.permission.bash).toEqual({ "*": "ask", "git *": "allow", "git push*": "deny" });
     expect(imported.permission.webfetch).toEqual({ "*": "ask" });
+    expect(imported.permission.edit).toEqual({ "secrets/**": "deny" });
+    expect(imported.deepcode.permission).toEqual({
+      apply_patch: { "secrets/**": "deny" },
+      code: { "*": "ask" },
+    });
   });
 
   it("should generate maki permissions into .maki/permissions.toml and import them back", async () => {
