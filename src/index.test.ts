@@ -5,19 +5,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { ConfigResolver } from "./config/config-resolver.js";
 import type { Config } from "./config/config.js";
-import { convertFromTool, generate, importFromTool } from "./index.js";
+import { convertFromTool, generate, importFromTool, watch } from "./index.js";
 import type { ConvertResult } from "./lib/convert.js";
 import { convertFromTool as coreConvertFromTool } from "./lib/convert.js";
 import type { GenerateResult } from "./lib/generate.js";
 import { generate as coreGenerate, inspectInputRoots } from "./lib/generate.js";
 import type { ImportResult } from "./lib/import.js";
 import { importFromTool as coreImportFromTool } from "./lib/import.js";
+import { buildWatchTargets, watchSources } from "./lib/watch.js";
 import { ConsoleLogger } from "./utils/logger.js";
 
 vi.mock("./config/config-resolver.js");
 vi.mock("./lib/generate.js");
 vi.mock("./lib/import.js");
 vi.mock("./lib/convert.js");
+vi.mock("./lib/watch.js");
 vi.mock("./utils/logger.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./utils/logger.js")>();
   const MockConsoleLogger = vi.fn().mockImplementation(function () {
@@ -37,6 +39,7 @@ vi.mock("./utils/logger.js", async (importOriginal) => {
 });
 
 const mockConfig = {
+  getConfigFilePath: () => "/project/rulesync.jsonc",
   getOutputRoots: () => ["/project"],
   getInputRoots: () => [process.cwd()],
 } as unknown as Config;
@@ -215,6 +218,23 @@ describe("generate", () => {
 
     await expect(generate()).resolves.toEqual(mockGenerateResult);
     expect(coreGenerate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("watch", () => {
+  it("passes resolved sources and caller callbacks to the watcher", async () => {
+    const targets = [{ directory: process.cwd(), recursive: true }];
+    const handle = { close: vi.fn() };
+    const options = { run: () => generate(), onError: vi.fn(), debounceMs: 50 };
+    vi.mocked(buildWatchTargets).mockReturnValue(targets);
+    vi.mocked(watchSources).mockResolvedValue(handle);
+
+    await expect(watch(options)).resolves.toBe(handle);
+    expect(buildWatchTargets).toHaveBeenCalledWith({
+      inputRoots: mockConfig.getInputRoots(),
+      configFilePath: mockConfig.getConfigFilePath(),
+    });
+    expect(watchSources).toHaveBeenCalledWith({ targets, ...options });
   });
 });
 
