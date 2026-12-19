@@ -52,6 +52,7 @@ describe("RulesyncModels", () => {
       { format: "openai" },
       { format: "openrouter", path: "/api/v1/models" },
       { format: "litellm", path: "/v1/model/info" },
+      null,
     ]) {
       expect(RulesyncModelsFileSchema.safeParse(withDiscovery(discovery)).success).toBe(true);
     }

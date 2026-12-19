@@ -110,7 +110,8 @@ export type ModelsOverrideToolTarget = (typeof MODELS_OVERRIDE_TOOL_TARGETS)[num
 // reads the provider's models from its gateway's model list (v2.6.0+). It is
 // OpenCode 2.x-only, so it is read from this block and not from the shared
 // providers. `path` is a URL path on the base URL's host, as OpenCode checks
-// it (no other host, no `\` and no whitespace).
+// it (no other host, no `\` and no whitespace). `null` removes a `discovery`
+// already in the tool config, which generate otherwise keeps.
 // @see https://opencode.ai/docs/providers/#gateway-model-discovery
 const OPENCODE_DISCOVERY_FORMATS = ["openai", "openrouter", "litellm"] as const;
 
@@ -120,7 +121,7 @@ export const OpencodeDiscoverySchema = z.looseObject({
 });
 
 const OpencodeModelProviderSchema = z.extend(RulesyncModelProviderSchema, {
-  discovery: z.optional(OpencodeDiscoverySchema),
+  discovery: z.optional(z.nullable(OpencodeDiscoverySchema)),
 });
 
 const OpencodeModelsToolOverrideSchema = z.looseObject({

@@ -650,6 +650,165 @@ describe("OpenCode V2 mapping", () => {
       expect(json.opencode).toBeUndefined();
     });
 
+    it("removes the file's `discovery` when the opencode block sets it to null", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({ providers: { gw: { discovery: { format: "openai" } } } }),
+      );
+      const logger = createMockLogger();
+      const toolModels = await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: { gw: GATEWAY },
+          opencode: { providers: { gw: { ...GATEWAY, discovery: null } } },
+        }),
+        logger,
+      });
+      expect(JSON.parse(toolModels.getFileContent()).providers.gw.discovery).toBeUndefined();
+      expect(warningsOf(logger).some((message) => message.includes("discovery"))).toBe(false);
+    });
+
+    it("warns when a `discovery` is kept only from the file, and when OpenCode rejects it", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          providers: {
+            gw: { discovery: { format: "openai" } },
+            bad: { discovery: { format: "ollama" } },
+          },
+        }),
+      );
+      const logger = createMockLogger();
+      const toolModels = await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: { gw: GATEWAY, bad: GATEWAY },
+        }),
+        logger,
+      });
+      const written = JSON.parse(toolModels.getFileContent());
+      expect(written.providers.gw.discovery).toEqual({ format: "openai" });
+      expect(written.providers.bad.discovery).toEqual({ format: "ollama" });
+      const warnings = warningsOf(logger);
+      expect(
+        warnings.some(
+          (message) =>
+            message.includes('provider "gw" keeps the `discovery`') &&
+            message.includes('`"discovery": null`'),
+        ),
+      ).toBe(true);
+      expect(
+        warnings.some(
+          (message) => message.includes('provider "bad"') && message.includes("OpenCode rejects"),
+        ),
+      ).toBe(true);
+    });
+
+    it("owns an `{env:VAR}` settings.apiKey but keeps a literal one", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          providers: {
+            stale: { settings: { baseURL: GATEWAY.api, apiKey: "{env:OLD_KEY}" } },
+            same: { settings: { baseURL: GATEWAY.api, apiKey: "{env:GW_KEY}" } },
+            literal: { settings: { baseURL: GATEWAY.api, apiKey: "sk-literal" } },
+          },
+        }),
+      );
+      const toolModels = await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: { stale: GATEWAY, same: GATEWAY, literal: GATEWAY },
+        }),
+        logger: createMockLogger(),
+      });
+      const written = JSON.parse(toolModels.getFileContent());
+      expect(written.providers.stale.settings).toEqual({ baseURL: GATEWAY.api });
+      expect(written.providers.same.settings.apiKey).toBe("{env:GW_KEY}");
+      expect(written.providers.literal.settings.apiKey).toBe("sk-literal");
+    });
+
+    it("warns when a provider that keeps credentials from the file changes endpoint", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          providers: {
+            moved: {
+              headers: { Authorization: "Bearer x" },
+              settings: { baseURL: "https://old/v1" },
+            },
+            stays: { identity: "acme", settings: { baseURL: GATEWAY.api } },
+            bare: { settings: { baseURL: "https://old/v1" } },
+          },
+        }),
+      );
+      const logger = createMockLogger();
+      await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: { moved: GATEWAY, stays: GATEWAY, bare: GATEWAY },
+        }),
+        logger,
+      });
+      const endpointWarnings = warningsOf(logger).filter((message) =>
+        message.includes("now points at"),
+      );
+      expect(endpointWarnings).toHaveLength(1);
+      expect(endpointWarnings[0]).toContain('provider "moved"');
+      expect(endpointWarnings[0]).toContain("https://gw.example/v1");
+      expect(endpointWarnings[0]).toContain("`headers`");
+    });
+
+    it("warns before removing the other OpenCode generation's provider map", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({ provider: { legacy: {} }, providers: { v2only: {} } }),
+      );
+      const v2Logger = createMockLogger();
+      await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir),
+        logger: v2Logger,
+      });
+      expect(
+        warningsOf(v2Logger).some(
+          (message) => message.includes("removing `provider`") && message.includes("(legacy)"),
+        ),
+      ).toBe(true);
+
+      const v1Logger = createMockLogger();
+      await Opencodev1Models.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir),
+        logger: v1Logger,
+      });
+      expect(
+        warningsOf(v1Logger).some(
+          (message) =>
+            message.includes("removing `providers`") &&
+            message.includes("(v2only)") &&
+            message.includes("`opencodev1` target"),
+        ),
+      ).toBe(true);
+    });
+
+    it("warns when an imported `discovery` is one OpenCode rejects", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({ providers: { bad: { discovery: { format: "openai", path: "models" } } } }),
+      );
+      const logger = createMockLogger();
+      const json = (await OpencodeModels.fromFile({ outputRoot: testDir, logger }))
+        .toRulesyncModels()
+        .getJson();
+      expect(json.opencode).toBeUndefined();
+      expect(
+        warningsOf(logger).some((message) =>
+          message.includes('not importing the `discovery` of provider "bad"'),
+        ),
+      ).toBe(true);
+    });
+
     it("warns about a `discovery` the target ignores", () => {
       const config = {
         providers: {
