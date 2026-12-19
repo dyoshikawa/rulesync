@@ -1532,6 +1532,20 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
     },
   },
+  // fx user settings (`~/.fx/settings.json`): fx keeps every user preference
+  // there (`permission_mode`, `providers`, `tool_placement`, ...) and the
+  // per-workspace entries under `workspaces`, so the file is edited in place,
+  // the global `permission` object is the only key rulesync owns (never
+  // `workspaces[*].permission`), and an unparseable root is refused rather
+  // than replaced.
+  // https://github.com/vercel-labs/fx/blob/v0.0.21/src/core/config/config_runtime.zig
+  ".fx/settings.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
+    },
+  },
   // Command Code settings: the project file (`.commandcode/settings.json`) and
   // the user file (`~/.commandcode/settings.json`) share one layout and carry
   // unrelated Command Code settings (`model`, `env`, ...), so both are edited

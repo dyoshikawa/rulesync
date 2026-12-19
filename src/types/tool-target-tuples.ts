@@ -502,6 +502,7 @@ export const permissionsProcessorToolTargetTuple = [
   "deepagents",
   "devin",
   "factorydroid",
+  "fx",
   "gitlabduo",
   "goose",
   "grokbuild",
