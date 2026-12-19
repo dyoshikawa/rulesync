@@ -259,14 +259,14 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     const writeRefusal = aiFile.describeWriteRefusal({ existingContent, generatedContent });
     if (writeRefusal !== undefined) {
       // Warned once per run: every target that writes a shared file refuses
-      // it for the same reason. A file that does not exist yet was not left
-      // as it is but not written at all.
+      // it for the same reason. A subject that does not exist yet is reported
+      // as not written: there is nothing to leave as it is.
       const subject = stripControlCharacters(aiFile.describeRefusedWriteSubject(shownPath));
       warnOnceWithFallback(
         this.logger,
-        existingContent === null
-          ? `Did not write ${subject}: ${writeRefusal}`
-          : `Left ${subject} as it is: ${writeRefusal}`,
+        aiFile.hasRefusedWriteSubject(existingContent)
+          ? `Left ${subject} as it is: ${writeRefusal}`
+          : `Did not write ${subject}: ${writeRefusal}`,
       );
       refusedPaths.push(shownPath);
       return undefined;

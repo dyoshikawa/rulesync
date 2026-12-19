@@ -370,6 +370,18 @@ export abstract class ToolRule extends ToolFile {
     return this.mayHoldCodexReviewSection() ? `the rule content of ${shownPath}` : shownPath;
   }
 
+  /**
+   * In the project-root `AGENTS.md`, the rules' part of the file: a file that
+   * holds only the Codex review section — which the checks feature, run before
+   * the rules, may have just created — holds no rule content to leave as it is.
+   */
+  override hasRefusedWriteSubject(existingContent: string | null): boolean {
+    if (!this.mayHoldCodexReviewSection()) {
+      return super.hasRefusedWriteSubject(existingContent);
+    }
+    return existingContent !== null && this.existingRuleContent(existingContent).trim() !== "";
+  }
+
   override composeWrittenContent({
     existingContent,
     generatedContent,
