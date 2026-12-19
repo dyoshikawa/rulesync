@@ -43,6 +43,39 @@ describe("RulesyncModels", () => {
     ).toBe(true);
   });
 
+  it("checks `discovery` in the opencode block as OpenCode does", () => {
+    const withDiscovery = (discovery: unknown) => ({
+      providers: {},
+      opencode: { providers: { gw: { api: "https://gw.example/v1", discovery } } },
+    });
+    for (const discovery of [
+      { format: "openai" },
+      { format: "openrouter", path: "/api/v1/models" },
+      { format: "litellm", path: "/v1/model/info" },
+      null,
+    ]) {
+      expect(RulesyncModelsFileSchema.safeParse(withDiscovery(discovery)).success).toBe(true);
+    }
+    for (const discovery of [
+      {},
+      { format: "ollama" },
+      { format: "openai", path: "models" },
+      { format: "openai", path: "//other.example/models" },
+      { format: "openai", path: "/a b" },
+      { format: "openai", path: "/a\\b" },
+      "openai",
+    ]) {
+      expect(RulesyncModelsFileSchema.safeParse(withDiscovery(discovery)).success).toBe(false);
+    }
+    // Only the opencode block checks it; elsewhere it is an unknown key that
+    // generate warns about.
+    expect(
+      RulesyncModelsFileSchema.safeParse({
+        providers: { gw: { discovery: { format: "ollama" } } },
+      }).success,
+    ).toBe(true);
+  });
+
   it("rejects values OpenCode would reject", () => {
     const withModel = (model: Record<string, unknown>) => ({
       providers: { p: { models: { m: { id: "m", ...model } } } },

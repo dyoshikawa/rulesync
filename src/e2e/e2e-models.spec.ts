@@ -212,6 +212,47 @@ describe("e2e: models", () => {
     expect(imported.default).toEqual({ provider: "local", model: "qwen3-coder" });
   });
 
+  it("writes opencode provider discovery and keeps hand-written provider keys", async () => {
+    const testDir = getTestDir();
+    const gateway = {
+      api: "https://gw.example/v1",
+      env: ["GW_KEY"],
+      npm: "@opencode/ai/providers/openai-compatible",
+    };
+    await writeFileContent(
+      join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        providers: { gw: gateway },
+        opencode: { providers: { gw: { ...gateway, discovery: { format: "openai" } } } },
+      }),
+    );
+    await writeFileContent(
+      join(testDir, "opencode.jsonc"),
+      JSON.stringify({ providers: { gw: { headers: { "X-Tenant": "eng" } } } }),
+    );
+
+    await runGenerate({ target: "opencode", features: "models" });
+
+    const written: OpencodeConfigJson = JSON.parse(
+      await readFileContent(join(testDir, "opencode.jsonc")),
+    );
+    expect(written.providers?.gw).toEqual({
+      headers: { "X-Tenant": "eng" },
+      env: ["GW_KEY"],
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: "https://gw.example/v1" },
+      discovery: { format: "openai" },
+    });
+
+    await runImport({ target: "opencode", features: "models" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_MODELS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.providers.gw.discovery).toBeUndefined();
+    expect(imported.opencode.providers.gw.discovery).toEqual({ format: "openai" });
+  });
+
   it("covers every models target in the generate matrix", () => {
     assertGenerateMatrixCoversTargets({
       processor: ModelsProcessor,
