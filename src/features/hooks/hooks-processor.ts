@@ -1109,7 +1109,7 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // Hermes validates hooks against a fixed `VALID_HOOKS` event set and only
       // runs shell commands (shlex.split, shell=False) — `prompt`/`http` hooks
       // and unmapped canonical events have no native equivalent.
-      // https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/hooks.md
+      // https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
       supportedEvents: HERMESAGENT_HOOK_EVENTS,
       supportedHookTypes: ["command"],
       // `matcher` is only valid on pre_tool_call/on_tool_start/post_tool_call; the adapter

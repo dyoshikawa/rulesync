@@ -55,8 +55,8 @@ type HermesHookEntry = {
  * `matcher` (upstream's `_TOOL_EVENTS` in `agent/shell_hooks.py`; v1.0.0 added
  * `on_tool_start`). Every other event is a lifecycle event, on which Hermes
  * warns about and ignores a `matcher`.
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/agent/shell_hooks.py
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/hooks.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/agent/shell_hooks.py
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
  */
 const HERMESAGENT_MATCHER_EVENTS: ReadonlySet<string> = new Set([
   "pre_tool_call",
@@ -68,7 +68,7 @@ const HERMESAGENT_MATCHER_EVENTS: ReadonlySet<string> = new Set([
  * The only Hermes event that can block, and therefore the only one whose
  * entries accept `fail_closed`. Upstream warns and ignores the key on every
  * other event ("only blocking-capable events can fail closed").
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/hooks.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
  */
 const HERMESAGENT_FAIL_CLOSED_EVENT = "pre_tool_call";
 const HERMESAGENT_CANONICAL_EVENTS: ReadonlySet<string> = new Set(HERMESAGENT_HOOK_EVENTS);
@@ -253,7 +253,7 @@ function canonicalToHermesHooks({
       );
     } else if (!HERMESAGENT_NATIVE_EVENTS.has(nativeEvent)) {
       logger?.warn(
-        `Hermes hook event "${nativeEvent}" is not documented by Hermes Agent v1.0.2; preserving it for forward compatibility.`,
+        `Hermes hook event "${nativeEvent}" is not documented by Hermes Agent v1.0.7; preserving it for forward compatibility.`,
       );
     }
     setHermesHookEntries({ result, event: nativeEvent, definitions, logger });
@@ -396,7 +396,7 @@ function mergeHermesHooksBlock({
  * `VALID_HOOKS` keys and merges the resulting `hooks:` block into the existing
  * config instead of overwriting it, since that file also holds other Hermes
  * settings (model, `mcp_servers`, `command_allowlist`, ...).
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/hooks.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
  */
 export class HermesagentHooks extends ToolHooks {
   static getSettablePaths({ global = false }: { global?: boolean } = {}) {

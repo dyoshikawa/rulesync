@@ -1211,7 +1211,7 @@ export const CONTINUE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertR
  * observers, `gateway_platform_event` and `transform_api_error_classification`.
  * Shell hooks are gated on the same set.
  *
- * Verified against the tag `v1.0.2`: `VALID_HOOKS` holds 51 entries, grown
+ * Verified against the tag `v1.0.7`: `VALID_HOOKS` holds 52 entries, grown
  * from 23 at `v2026.8.3` (v0.20.0) and 37 at `v2026.8.16` (v0.20.2) — v0.21
  * added `agent_loop_stopped` and `on_room_member_activity`, v0.21.5 added
  * `pre_auxiliary_call` and `post_auxiliary_call`, v0.21.6 added
@@ -1219,11 +1219,12 @@ export const CONTINUE_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertR
  * `on_human_input_resolved`, v0.22.3 added `on_session_delete` and
  * `post_compaction`, v0.23.1 added `on_session_open` and
  * `post_curator_run`, v0.23.4 added `on_session_prompt` and
- * `on_session_prompt_settled`, and v1.0.0 added `on_tool_start` (v0.23.5
- * through v1.0.2 added nothing else). This list holds 50 of them — see
- * {@link HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS} for the exclusion.
+ * `on_session_prompt_settled`, v1.0.0 added `on_tool_start`, and v1.0.5
+ * added `pre_background_review` (v0.23.5 through v1.0.7 added nothing else).
+ * This list holds 50 of them — see
+ * {@link HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS} for the two exclusions.
  *
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/hermes_cli/plugins.py
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/hermes_cli/plugins.py
  */
 export const HERMESAGENT_NATIVE_HOOK_EVENTS = [
   "pre_tool_call",
@@ -1287,12 +1288,16 @@ export const HERMESAGENT_NATIVE_HOOK_EVENTS = [
  *
  * rulesync only ever writes shell hooks, so these are excluded from
  * {@link HERMESAGENT_NATIVE_HOOK_EVENTS} and warned about with their own message.
+ * v1.0.5 added `pre_background_review` to both sets at once: the docs mark it
+ * "Python plugins only", since only a plugin callback can return its
+ * `{"action": "skip_skills"}` directive.
  *
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/hermes_cli/plugins.py — `SHELL_UNSUPPORTED_HOOKS`
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/agent/shell_hooks.py — `_parse_hooks_block`
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/hermes_cli/plugins.py — `SHELL_UNSUPPORTED_HOOKS`
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/agent/shell_hooks.py — `_parse_hooks_block`
  */
 export const HERMESAGENT_SHELL_UNSUPPORTED_HOOK_EVENTS = [
   "transform_api_error_classification",
+  "pre_background_review",
 ] as const;
 
 /**
@@ -1313,11 +1318,11 @@ export const CANONICAL_TO_HERMESAGENT_EVENT_NAMES: Record<string, string> = {
 /**
  * Hook events supported by Hermes Agent's native Shell Hooks system.
  *
- * Hermes validates hook events against a fixed `VALID_HOOKS` set — 51 entries as
- * of v1.0.2 (tag `v1.0.2`); see {@link HERMESAGENT_NATIVE_HOOK_EVENTS} for the
+ * Hermes validates hook events against a fixed `VALID_HOOKS` set — 52 entries as
+ * of v1.0.7 (tag `v1.0.7`); see {@link HERMESAGENT_NATIVE_HOOK_EVENTS} for the
  * full list. Only the events with a clean 1:1 canonical equivalent are mapped
  * here. All other native events round-trip through `hermesagent.hooks`.
- * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/hooks.md
+ * @see https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
  */
 export const HERMESAGENT_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
   CANONICAL_TO_HERMESAGENT_EVENT_NAMES,
