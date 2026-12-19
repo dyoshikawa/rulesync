@@ -464,7 +464,11 @@ describe("VibeMcp user config fragments (~/.vibe/config.d, Vibe v3.2.4+)", () =>
     expect(Object.keys(servers)).toEqual(["fragment", "shared"]);
     expect(servers.fragment?.command).toBe("late");
     expect(servers.shared?.command).toBe("from-config");
-    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining("'fragment' (20-late.toml)"));
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const message = String(logger.warn.mock.calls[0]?.[0]);
+    expect(message).toContain('"fragment" ("20-late.toml")');
+    // config.toml's own `shared` is the one imported, so it is not reported.
+    expect(message).not.toContain('"shared"');
   });
 
   it("does not read fragments in project mode", async () => {
@@ -479,8 +483,23 @@ describe("VibeMcp user config fragments (~/.vibe/config.d, Vibe v3.2.4+)", () =>
     await writeFragment("10-bad.toml", ["[[mcp_servers]"]);
 
     await expect(VibeMcp.fromFile({ outputRoot: testDir, global: true })).rejects.toThrow(
-      /Invalid Vibe config fragment .*10-bad\.toml/,
+      /Invalid Vibe config fragment .*10-bad\.toml.*line 1, column/,
     );
+  });
+
+  it("does not quote a malformed fragment's lines, which may hold a secret", async () => {
+    await writeFragment("10-bad.toml", [
+      "[[mcp_servers]]",
+      'name = "remote"',
+      'headers = { Authorization = "Bearer secret-token" ',
+    ]);
+
+    const error = await VibeMcp.fromFile({ outputRoot: testDir, global: true }).catch(
+      (caught: unknown) => caught,
+    );
+
+    expect(String(error)).toContain("10-bad.toml");
+    expect(String(error)).not.toContain("secret-token");
   });
 
   it("warns on generate about fragment servers rulesync does not declare", async () => {
@@ -506,10 +525,13 @@ describe("VibeMcp user config fragments (~/.vibe/config.d, Vibe v3.2.4+)", () =>
     expect(smolToml.parse(vibeMcp.getFileContent()).mcp_servers).toEqual([
       { name: "managed", transport: "stdio", command: "new" },
     ]);
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    const message = String(logger.warn.mock.calls[0]?.[0]);
-    expect(message).toContain("'leftover' (10-a.toml)");
-    expect(message).not.toContain("'managed'");
+    const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(warnings).toEqual([
+      expect.stringContaining('"leftover" ("10-a.toml") in ~/.vibe/config.d/ are not declared'),
+      expect.stringContaining('"managed" ("10-a.toml") in ~/.vibe/config.d/ are also declared'),
+    ]);
+    expect(warnings[0]).not.toContain('"managed"');
+    expect(warnings[1]).not.toContain('"leftover"');
   });
 
   it("warns instead of failing generate when a fragment cannot be read", async () => {

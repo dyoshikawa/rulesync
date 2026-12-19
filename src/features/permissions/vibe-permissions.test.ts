@@ -4386,7 +4386,7 @@ describe("VibePermissions user config fragments (~/.vibe/config.d, Vibe v3.2.4+)
     });
     expect(logger.warn).toHaveBeenCalledTimes(1);
     const message = String(logger.warn.mock.calls[0]?.[0]);
-    expect(message).toContain("10-perms.toml (tools, disabled_tools)");
+    expect(message).toContain('"10-perms.toml" (tools, disabled_tools)');
     expect(message).not.toContain("20-other.toml");
     expect(message).toContain("not imported");
   });
@@ -4402,7 +4402,7 @@ describe("VibePermissions user config fragments (~/.vibe/config.d, Vibe v3.2.4+)
     });
 
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining("10-perms.toml (tools, disabled_tools). They still apply"),
+      expect.stringContaining('"10-perms.toml" (tools, disabled_tools). They still apply'),
     );
   });
 

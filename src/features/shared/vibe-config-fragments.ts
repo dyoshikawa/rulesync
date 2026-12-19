@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import * as smolToml from "smol-toml";
 
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { directoryExists, listFileNames, readFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -43,17 +44,31 @@ export async function readVibeConfigFragments({
   const fragments: VibeConfigFragment[] = [];
   for (const fileName of fileNames) {
     const filePath = join(dirPath, fileName);
+    const content = await readFileContent(filePath);
     let config: Record<string, unknown>;
     try {
-      config = smolToml.parse(await readFileContent(filePath));
+      config = smolToml.parse(content);
     } catch (error) {
-      throw new Error(`Invalid Vibe config fragment ${filePath}: ${formatError(error)}`, {
-        cause: error,
-      });
+      // oxlint-disable-next-line preserve-caught-error -- the parser's error quotes the fragment's lines, which can hold a secret.
+      throw new Error(
+        `Invalid Vibe config fragment ${quoteForLog(filePath)}: ${describeTomlError(error)}`,
+      );
     }
     fragments.push({ fileName, config });
   }
   return fragments;
+}
+
+/**
+ * Where a fragment fails to parse, without the parser's message: smol-toml
+ * quotes the offending lines in it, and a fragment line can hold a secret
+ * such as an MCP server's `Authorization` header.
+ */
+function describeTomlError(error: unknown): string {
+  if (error instanceof smolToml.TomlError) {
+    return `not valid TOML (line ${error.line}, column ${error.column})`;
+  }
+  return "not valid TOML";
 }
 
 /**
@@ -81,7 +96,7 @@ export async function readVibeConfigFragmentsForWarning({
 
 /**
  * The fragments that set any of `keys`, each with the keys it sets, written as
- * `a.toml (tools, disabled_tools)` for a warning. Empty when none does.
+ * `"a.toml" (tools, disabled_tools)` for a warning. Empty when none does.
  */
 export function describeVibeConfigFragmentsSettingKeys({
   fragments,
@@ -92,6 +107,6 @@ export function describeVibeConfigFragmentsSettingKeys({
 }): string[] {
   return fragments.flatMap(({ fileName, config }) => {
     const set = keys.filter((key) => Object.hasOwn(config, key));
-    return set.length > 0 ? [`${fileName} (${set.join(", ")})`] : [];
+    return set.length > 0 ? [`${quoteForLog(fileName)} (${set.join(", ")})`] : [];
   });
 }

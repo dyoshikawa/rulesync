@@ -62,6 +62,6 @@ describe("vibe-config-fragments", () => {
         ],
         keys: ["tools", "disabled_tools"],
       }),
-    ).toEqual(["a.toml (tools, disabled_tools)"]);
+    ).toEqual(['"a.toml" (tools, disabled_tools)']);
   });
 });
