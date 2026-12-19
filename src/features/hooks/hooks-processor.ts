@@ -68,7 +68,10 @@ import {
   AntigravityCliHooks,
   AntigravityIdeHooks,
 } from "./antigravity-hooks.js";
-import { AntigravityPluginHooks } from "./antigravity-plugin-hooks.js";
+import {
+  ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE,
+  AntigravityPluginHooks,
+} from "./antigravity-plugin-hooks.js";
 import { AUGMENTCODE_CONVERTER_CONFIG, AugmentcodeHooks } from "./augmentcode-hooks.js";
 import {
   AUGMENTCODE_PLUGIN_CONVERTER_CONFIG,
@@ -232,6 +235,13 @@ type ToolHooksFactory = {
     events: Readonly<Partial<Record<HookEvent, string>>>;
     note: string;
   };
+  /**
+   * Notes appended to the generic "not supported" warning when one of these
+   * canonical events is skipped, naming the upstream route the target could
+   * take but Rulesync does not write (for example another file format). Each
+   * distinct note is appended once.
+   */
+  unsupportedEventNotes?: Readonly<Partial<Record<HookEvent, string>>>;
   /**
    * Whether the target's hooks format carries a per-hook on-disk enable flag,
    * so `enabled: false` is written rather than dropped with a warning.
@@ -663,6 +673,9 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // The adapter only emits its own native events; unknown override-block
       // keys are dropped, so report them.
       dropsUnknownOverrideEvents: true,
+      unsupportedEventNotes: {
+        beforeSubmitPrompt: ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE,
+      },
     },
   ],
   [
@@ -1964,8 +1977,19 @@ export class HooksProcessor extends FeatureProcessor {
       // An opt-in event authored in the override under its canonical name.
       const misnamed = skippedEvents.filter(isOptIn).filter((e) => overrideKeys.has(e));
       if (skipped.length > 0) {
+        const eventNotes = factory.unsupportedEventNotes ?? {};
+        const notes = [
+          ...new Set(
+            skipped.flatMap((e) => {
+              const note = Object.hasOwn(eventNotes, e)
+                ? eventNotes[e as keyof typeof eventNotes]
+                : undefined;
+              return note === undefined ? [] : [note];
+            }),
+          ),
+        ];
         this.logger.warn(
-          `Skipped hook event(s) for ${this.toolTarget} (not supported): ${skipped.join(", ")}`,
+          `Skipped hook event(s) for ${this.toolTarget} (not supported): ${skipped.join(", ")}${notes.length > 0 ? `. ${notes.join(" ")}` : ""}`,
         );
       }
       if (optIn.length > 0) {
