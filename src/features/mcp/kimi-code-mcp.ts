@@ -407,6 +407,16 @@ type KimiCodeMcpDefaults = {
   startupWaitMs?: number;
   toolTimeoutMs?: number;
   /**
+   * `[mcp] max_stdio_message_bytes` (Kimi Code 2.10.1): the largest single
+   * newline-delimited message a stdio MCP server may send (default 32 MiB). A
+   * larger message, or an unterminated stream past the cap, closes the
+   * connection and stops the server; at startup the server is marked `failed`
+   * without a retry. Applies to new connections.
+   * @see https://github.com/MoonshotAI/kimi-code/pull/5854
+   * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
+   */
+  maxStdioMessageBytes?: number;
+  /**
    * `[mcp] default_deferred` (Kimi Code 2.3.0): load every server's tools on
    * demand unless the server sets `deferred: false` in `mcp.json`. Kimi Code
    * 2.9.0 changed its default from `false` to `true`, so on-demand loading is
@@ -483,6 +493,47 @@ async function readKimiCodeConfig({
 const KIMI_CODE_MAX_STARTUP_WAIT_MS = 2147483647;
 
 /**
+ * Upper bound of `[mcp] max_stdio_message_bytes`: Node's
+ * `buffer.constants.MAX_STRING_LENGTH` on 64-bit platforms, which Kimi uses as
+ * the cap because one message is decoded into a single string.
+ * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
+ */
+const KIMI_CODE_MAX_STDIO_MESSAGE_BYTES = 536870888;
+
+/**
+ * Kimi validates `[mcp] max_stdio_message_bytes` as an integer from 1 to
+ * {@link KIMI_CODE_MAX_STDIO_MESSAGE_BYTES}, so anything else is dropped with
+ * a warning rather than written into, or lifted out of, the shared global
+ * `config.toml`.
+ */
+function toKimiCodeMaxStdioMessageBytes({
+  value,
+  key,
+  logger,
+}: {
+  value: unknown;
+  key: string;
+  logger?: Logger;
+}): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= KIMI_CODE_MAX_STDIO_MESSAGE_BYTES
+  ) {
+    return value;
+  }
+  warnWithFallback(
+    logger,
+    `Kimi Code MCP: dropping ${key} because it is not an integer number of bytes from 1 to ${KIMI_CODE_MAX_STDIO_MESSAGE_BYTES}.`,
+  );
+  return undefined;
+}
+
+/**
  * Kimi's reconnect delays and startup wait are millisecond counts, so only a
  * non-negative safe integer (up to `max` when given) is passed through.
  * Anything else (a negative, a fraction, a string) is dropped with a warning
@@ -547,6 +598,11 @@ async function readKimiCodeMcpDefaults({
     max: KIMI_CODE_MAX_STARTUP_WAIT_MS,
     logger,
   });
+  const maxStdioMessageBytes = toKimiCodeMaxStdioMessageBytes({
+    value: config.mcp.max_stdio_message_bytes,
+    key: "[mcp] max_stdio_message_bytes",
+    logger,
+  });
   const reconnectInitialDelayMs = toKimiCodeMilliseconds({
     value: config.mcp.reconnect_initial_delay_ms,
     key: "[mcp] reconnect_initial_delay_ms",
@@ -565,6 +621,7 @@ async function readKimiCodeMcpDefaults({
     ...(typeof config.mcp.tool_timeout_ms === "number" && {
       toolTimeoutMs: config.mcp.tool_timeout_ms,
     }),
+    ...(maxStdioMessageBytes !== undefined && { maxStdioMessageBytes }),
     ...(typeof config.mcp.default_deferred === "boolean" && {
       defaultDeferred: config.mcp.default_deferred,
     }),
@@ -576,7 +633,7 @@ async function readKimiCodeMcpDefaults({
 /**
  * Kimi's `[mcp]` section in the shared user config sets the default connect and
  * per-tool-call timeouts, how long session startup waits for MCP discovery,
- * whether tools load on demand, and the automatic
+ * the stdio message size cap, whether tools load on demand, and the automatic
  * reconnect backoff for *every* MCP server, including ones rulesync did not write. Per-server values in
  * `mcp.json` still take precedence; this only moves the default.
  *
@@ -631,6 +688,9 @@ export class KimiCodeMcpConfigToml extends ToolFile {
           }),
           ...(defaults.toolTimeoutMs !== undefined && {
             tool_timeout_ms: defaults.toolTimeoutMs,
+          }),
+          ...(defaults.maxStdioMessageBytes !== undefined && {
+            max_stdio_message_bytes: defaults.maxStdioMessageBytes,
           }),
           ...(defaults.defaultDeferred !== undefined && {
             default_deferred: defaults.defaultDeferred,
@@ -791,6 +851,11 @@ export class KimiCodeMcp extends ToolMcp {
       logger,
     });
     const toolTimeoutMs = typeof block.toolTimeoutMs === "number" ? block.toolTimeoutMs : undefined;
+    const maxStdioMessageBytes = toKimiCodeMaxStdioMessageBytes({
+      value: block.maxStdioMessageBytes,
+      key: "kimi-code.maxStdioMessageBytes",
+      logger,
+    });
     const defaultDeferred =
       typeof block.defaultDeferred === "boolean" ? block.defaultDeferred : undefined;
     const reconnectInitialDelayMs = toKimiCodeMilliseconds({
@@ -807,6 +872,7 @@ export class KimiCodeMcp extends ToolMcp {
       startupTimeoutMs === undefined &&
       startupWaitMs === undefined &&
       toolTimeoutMs === undefined &&
+      maxStdioMessageBytes === undefined &&
       defaultDeferred === undefined &&
       reconnectInitialDelayMs === undefined &&
       reconnectMaxDelayMs === undefined
@@ -833,6 +899,7 @@ export class KimiCodeMcp extends ToolMcp {
           startupTimeoutMs,
           startupWaitMs,
           toolTimeoutMs,
+          maxStdioMessageBytes,
           defaultDeferred,
           reconnectInitialDelayMs,
           reconnectMaxDelayMs,

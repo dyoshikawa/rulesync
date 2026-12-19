@@ -1389,6 +1389,37 @@ describe("RulesProcessor", () => {
     });
 
     it.each(["antigravity-cli", "antigravity-ide"] as const)(
+      "should not import a stale nested %s project rule whose flattened file exists",
+      async (toolTarget) => {
+        const rulesDir = join(testDir, ".agents", "rules");
+        await writeFileContent(
+          join(rulesDir, "frontend-react.md"),
+          "---\ntrigger: always_on\n---\n\n# Current",
+        );
+        await writeFileContent(
+          join(rulesDir, "frontend", "react.md"),
+          "---\ntrigger: always_on\n---\n\n# Stale",
+        );
+        await writeFileContent(
+          join(rulesDir, "backend", "api.md"),
+          "---\ntrigger: always_on\n---\n\n# Nested only",
+        );
+        const warnSpy = vi.spyOn(logger, "warn");
+
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+        const paths = (await processor.loadToolFiles()).map((file) => file.getRelativeFilePath());
+
+        // The nested file whose flattened name exists is a leftover and is not
+        // imported; one without a flattened twin still is.
+        expect(paths.toSorted()).toEqual([join("backend", "api.md"), "frontend-react.md"]);
+        expect(warnSpy).toHaveBeenCalledWith(
+          "Not importing .agents/rules/frontend/react.md: .agents/rules/frontend-react.md exists, which is where rulesync writes this rule and which Antigravity loads, so it is imported instead. Antigravity ignores .agents/rules/frontend/react.md unless .agents/rules.json registers it: merge any content only it has into .agents/rules/frontend-react.md and delete it.",
+        );
+        warnSpy.mockRestore();
+      },
+    );
+
+    it.each(["antigravity-cli", "antigravity-ide"] as const)(
       "should skip unreadable and nested files in the shared %s global rules directory",
       async (toolTarget) => {
         const rulesDir = join(testDir, ".gemini", "config", "rules");
@@ -3586,6 +3617,7 @@ Content that would fail parsing`;
         "crush",
         "deepagents",
         "factorydroid",
+        "freehand",
         "fx",
         "jcode",
         "goose",
@@ -3634,7 +3666,7 @@ Content that would fail parsing`;
       const regularTargets = RulesProcessor.getToolTargets();
 
       // All global targets but the global-only ones should be in regular targets
-      const globalOnlyTargets = ["codebuff", "fx"];
+      const globalOnlyTargets = ["codebuff", "freehand", "fx"];
       for (const target of globalTargets) {
         if (globalOnlyTargets.includes(target)) {
           expect(regularTargets).not.toContain(target);
@@ -3667,6 +3699,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("crush");
       expect(globalTargets).toContain("deepagents");
       expect(globalTargets).toContain("factorydroid");
+      expect(globalTargets).toContain("freehand");
       expect(globalTargets).toContain("fx");
       expect(globalTargets).toContain("junie");
       expect(globalTargets).toContain("kilo");
@@ -3703,7 +3736,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("maki");
       expect(globalTargets).toContain("trae");
       expect(globalTargets).toContain("aiderdesk");
-      expect(globalTargets.length).toBe(60);
+      expect(globalTargets.length).toBe(61);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
@@ -7135,6 +7168,7 @@ targets: ["factorydroid"]
         "commandcode",
         "crush",
         "deepagents",
+        "freehand",
         "fx",
         "jcode",
         "goose",

@@ -280,6 +280,33 @@ This is a test rule for E2E testing.
     expect(imported).toContain("Use strict mode.");
   });
 
+  // Antigravity scans only the immediate `.md` children of `.agents/rules/`, so
+  // a nested rulesync rule is flattened, and the file earlier versions of the
+  // CLI target wrote to a subfolder is swept by `--delete`.
+  // https://antigravity.google/docs/rules
+  it.each(["antigravity-cli", "antigravity-ide"])(
+    "should flatten nested %s project rules and sweep the old nested file",
+    async (target) => {
+      const testDir = getTestDir();
+      const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+      await writeFileContent(
+        join(rulesDir, "frontend", "react.md"),
+        "---\ntargets: ['*']\nglobs: ['src/**/*.tsx']\n---\n\n# React Rule\n",
+      );
+      const legacyNestedPath = join(testDir, ".agents", "rules", "frontend", "react.md");
+      await writeFileContent(legacyNestedPath, "---\ntrigger: always_on\n---\n# Old\n");
+
+      await runGenerate({ target, features: "rules", deleteFiles: true });
+
+      const flattened = await readFileContent(
+        join(testDir, ".agents", "rules", "frontend-react.md"),
+      );
+      expect(flattened).toContain("trigger: glob");
+      expect(flattened).toContain("React Rule");
+      expect(await fileExists(legacyNestedPath)).toBe(false);
+    },
+  );
+
   // AiderDesk reads the root rule from the agentsmd target's AGENTS.md and
   // every top-level `.aider-desk/rules/*.md` as plain Markdown.
   it("should write AiderDesk non-root rules only and import them back", async () => {
@@ -2744,6 +2771,7 @@ This is a test project for E2E testing.
 const rulesGlobalTargets = [
   { target: "claudecode", outputPath: join(".claude", "CLAUDE.md") },
   { target: "codebuddy", outputPath: join(".codebuddy", "CODEBUDDY.md") },
+  { target: "freehand", outputPath: join(".freehand", "AGENTS.md") },
   { target: "fx", outputPath: join(".fx", "AGENTS.md") },
   { target: "codebuff", outputPath: ".AGENTS.md" },
   { target: "copilot", outputPath: join(".copilot", "copilot-instructions.md") },

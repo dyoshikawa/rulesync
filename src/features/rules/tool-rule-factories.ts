@@ -51,6 +51,7 @@ import { DevinPluginRule } from "./devin-plugin-rule.js";
 import { DevinRule } from "./devin-rule.js";
 import { DshRule } from "./dsh-rule.js";
 import { FactorydroidRule } from "./factorydroid-rule.js";
+import { FreehandRule } from "./freehand-rule.js";
 import { FxRule } from "./fx-rule.js";
 import { GajaecodeRule } from "./gajaecode-rule.js";
 import { GitlabduoRule } from "./gitlabduo-rule.js";
@@ -275,13 +276,17 @@ export type ToolRuleFactory = {
     }): Promise<string[]>;
     /**
      * The warning for a discovered non-root file that import skips because the
-     * tool reserves its path, or `undefined` to import it. `relativeFilePath`
-     * is relative to the non-root directory. See
-     * {@link RovodevRule.getNonRootImportSkipWarning}.
+     * tool reserves its path or another discovered file supersedes it, or
+     * `undefined` to import it. `relativeFilePath` and
+     * `scannedRelativeFilePaths` (every file found in the same scan) are
+     * relative to the non-root directory. See
+     * {@link RovodevRule.getNonRootImportSkipWarning} and
+     * {@link AntigravityCliRule.getNonRootImportSkipWarning}.
      */
     getNonRootImportSkipWarning?(params: {
       relativeFilePath: string;
       nonRootRelativeDirPath: string;
+      scannedRelativeFilePaths: string[];
     }): string | undefined;
   };
   meta: {
@@ -450,9 +455,11 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // files under `.agents/rules/` (project) and `~/.gemini/config/rules/`
         // (global) — so the root context file (project `AGENTS.md`, global
         // `~/.gemini/GEMINI.md`) carries no reference block, matching
-        // `antigravity-ide`, which writes the same project files. A
-        // directory-scoped rule (`agentsmd.subprojectPath`) goes to
-        // `<dir>/.agents/rules/` (imported back via `getNestedFilePatterns`).
+        // `antigravity-ide`, which writes the same project files under the
+        // same flattened names (Antigravity scans `.agents/rules/` flat). A
+        // directory-scoped rule (`agentsmd.subprojectPath`) goes to the
+        // project-root `.agents/rules/`, limited to that subproject; legacy
+        // `<dir>/.agents/rules/` files are imported via `getNestedFilePatterns`.
         extension: "md",
         supportsGlobal: true,
         ruleDiscoveryMode: "auto",
@@ -468,8 +475,9 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // The Antigravity IDE auto-discovers rule files under `.agents/rules/`
         // (project) and `~/.gemini/config/rules/` (global, shared with
         // `antigravity-cli`), so no reference section is needed in the root rule.
-        // A directory-scoped rule (`agentsmd.subprojectPath`) goes to
-        // `<dir>/.agents/rules/` (imported back via `getNestedFilePatterns`).
+        // A directory-scoped rule (`agentsmd.subprojectPath`) goes to the
+        // project-root `.agents/rules/`, limited to that subproject; legacy
+        // `<dir>/.agents/rules/` files are imported via `getNestedFilePatterns`.
         extension: "md",
         supportsGlobal: true,
         ruleDiscoveryMode: "auto",
@@ -810,6 +818,25 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         supportsGlobal: true,
         ruleDiscoveryMode: "toon",
         collisionPolicy: "compose",
+      },
+    },
+  ],
+  [
+    "freehand",
+    {
+      class: FreehandRule,
+      meta: {
+        // Freehand reads the shared project `AGENTS.md` files (root down to the
+        // current directory), which the `agentsmd` target already writes, so
+        // this target is global-only: it writes the user file
+        // `~/.freehand/AGENTS.md` (or `$FREEHAND_HOME/AGENTS.md`). There is no
+        // user rules directory, so non-root rules fold into that file.
+        // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#what-the-model-is-given
+        extension: "md",
+        supportsProject: false,
+        supportsGlobal: true,
+        ruleDiscoveryMode: "auto",
+        collisionPolicy: "fold",
       },
     },
   ],
