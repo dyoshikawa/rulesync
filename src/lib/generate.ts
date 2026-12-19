@@ -359,10 +359,18 @@ async function processDirFeatureGeneration(params: {
     const preserveUnownedSkills = config.getPreserveUnownedSkills();
     sweepPlan.defer({
       sweep: async () => {
-        // The names this run generated count as found even when a preview
-        // (`--dry-run`, `--check`) has not written them to disk.
+        // Every name on disk under the swept skills directories counts as
+        // found, swept or not — a linked skill, a hidden one, a command's skill
+        // — and so does every name this run generated, even when a preview
+        // (`--dry-run`, `--check`) has not written it. A flattening tool's
+        // `<name>.md` counts under its stem too.
         if (preservedSkills.hasNames()) {
-          preservedSkills.observe(toolDirs.map((d) => d.getDirName()));
+          const entryNames = await processor.listSweepRootEntryNames();
+          preservedSkills.observe([
+            ...toolDirs.map((d) => d.getDirName()),
+            ...entryNames,
+            ...entryNames.filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)),
+          ]);
         }
         const orphanDirCount = preserveUnownedSkills
           ? 0

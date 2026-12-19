@@ -1597,7 +1597,17 @@ describe("generate", () => {
     it("should sweep every unowned skill except the named ones with a preserveUnownedSkills list", async () => {
       mockConfig.getFeatures.mockReturnValue(["skills"]);
       mockConfig.getDelete.mockReturnValue(true);
-      mockConfig.getPreservedSkillNames.mockReturnValue(["lark-doc", "typo"]);
+      // Besides a swept candidate, a name counts as found when it is on disk
+      // but never swept — a linked or hidden skill, a command's skill — or is
+      // a flattening tool's `<name>.md` stem.
+      mockConfig.getPreservedSkillNames.mockReturnValue([
+        "lark-doc",
+        "typo",
+        "linked-skill",
+        ".hidden-skill",
+        "CMD1",
+        "flat-skill",
+      ]);
 
       const candidate = (dirName: string, flatFilePath?: string) => ({
         getDirName: () => dirName,
@@ -1615,6 +1625,16 @@ describe("generate", () => {
           .mockResolvedValue([
             candidate("lark-doc", "/path/to/.takt/facets/knowledge/lark-doc.md"),
             removedFlatFile,
+          ]),
+        listSweepRootEntryNames: vi
+          .fn()
+          .mockResolvedValue([
+            "lark-doc",
+            "removed",
+            "linked-skill",
+            ".hidden-skill",
+            "CMD1",
+            "flat-skill.md",
           ]),
         removeOrphanFlatFiles: vi.fn().mockResolvedValue(1),
         removeOrphanFilesInAiDirs: vi.fn().mockResolvedValue(0),

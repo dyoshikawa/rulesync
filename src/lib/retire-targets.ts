@@ -322,20 +322,28 @@ async function sweepDirs({
   // The list form removes every skill except the named ones, as `--delete`
   // does — but a named skill the sources generate is still removed: the list
   // is for third-party skills, and the retired tool's copy of a skill the
-  // sources own is Rulesync's output, exactly what `true` removes.
-  const isOwned = ownershipProcessor ? await loadSourceOwnedPaths(ownershipProcessor) : undefined;
-  const isDirOwned = (d: AiDir): boolean => isOwned?.(d.getDirPath()) ?? false;
+  // sources own is Rulesync's output, exactly what `true` removes. That
+  // override needs the exact path: a listed `Lark-Shared` beside a generated
+  // `lark-shared` is a different directory on a case-sensitive file system,
+  // and the third-party one the list protects.
+  const owned = ownershipProcessor ? await loadSourceOwnedPaths(ownershipProcessor) : undefined;
+  const isDirOwned = (d: AiDir): boolean => owned?.isOwned(d.getDirPath()) ?? false;
+  const isDirOwnedExactly = (d: AiDir): boolean => owned?.isOwnedExactly(d.getDirPath()) ?? false;
   // A candidate that names no file is never deleted by this sweep anyway.
   const isFlatFileOwned = (d: AiDir): boolean => {
     const flatFilePath = d.getFlatFilePath();
-    return flatFilePath !== undefined && (isOwned?.(flatFilePath) ?? false);
+    return flatFilePath !== undefined && (owned?.isOwned(flatFilePath) ?? false);
+  };
+  const isFlatFileOwnedExactly = (d: AiDir): boolean => {
+    const flatFilePath = d.getFlatFilePath();
+    return flatFilePath !== undefined && (owned?.isOwnedExactly(flatFilePath) ?? false);
   };
   const dirs = await loadSkillSweepCandidates({
     processor,
     sweepPlan,
     kind: "directory",
     preserved: preservedSkills,
-    isSourceOwned: isDirOwned,
+    isSourceOwned: isDirOwnedExactly,
   });
   const removedDirs = await processor.removeOrphanAiDirs(
     preserveAll ? dirs.filter(isDirOwned) : dirs,
@@ -346,7 +354,7 @@ async function sweepDirs({
     sweepPlan,
     kind: "flatFile",
     preserved: preservedSkills,
-    isSourceOwned: isFlatFileOwned,
+    isSourceOwned: isFlatFileOwnedExactly,
   });
   const removedFlatFiles = await processor.removeOrphanFlatFiles({
     existingFlatFiles: preserveAll ? flatFiles.filter(isFlatFileOwned) : flatFiles,
@@ -360,21 +368,27 @@ async function sweepDirs({
 /**
  * The paths the current sources would write for the processor's target — each
  * directory, and the file a flattening tool writes in its place — as a
- * case-folded membership test, matching how the sweeps compare paths.
+ * case-folded membership test, matching how the sweeps compare paths, and as an
+ * exact one, for the decisions that must not reach a differently cased sibling.
  */
-async function loadSourceOwnedPaths(
-  processor: DirFeatureProcessor,
-): Promise<(path: string) => boolean> {
+async function loadSourceOwnedPaths(processor: DirFeatureProcessor): Promise<{
+  isOwned: (path: string) => boolean;
+  isOwnedExactly: (path: string) => boolean;
+}> {
   const sourceDirs = await processor.convertRulesyncDirsToToolDirs(
     await processor.loadRulesyncDirs(),
   );
-  const owned = new Set(
+  const exact = new Set(
     sourceDirs.flatMap((d) => {
       const flatFilePath = d.getFlatFilePath();
       return [d.getDirPath(), ...(flatFilePath === undefined ? [] : [flatFilePath])].map((path) =>
-        caseFoldIdentity(resolve(path)),
+        resolve(path),
       );
     }),
   );
-  return (path) => owned.has(caseFoldIdentity(resolve(path)));
+  const folded = new Set([...exact].map((path) => caseFoldIdentity(path)));
+  return {
+    isOwned: (path) => folded.has(caseFoldIdentity(resolve(path))),
+    isOwnedExactly: (path) => exact.has(resolve(path)),
+  };
 }

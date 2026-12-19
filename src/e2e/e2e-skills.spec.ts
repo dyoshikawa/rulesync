@@ -1109,7 +1109,15 @@ This is the fallback skill body content.`;
     const taktKnowledgeDir = join(testDir, ".takt", "facets", "knowledge");
     await writeFileContent(
       join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
-      JSON.stringify({ preserveUnownedSkills: ["lark-doc", "lark-wiki", "lark-typo"] }),
+      JSON.stringify({
+        preserveUnownedSkills: [
+          "lark-doc",
+          "lark-wiki",
+          "lark-typo",
+          "lark-linked",
+          ".hidden-skill",
+        ],
+      }),
     );
     for (const name of ["kept", "removed"]) {
       await writeFileContent(
@@ -1127,6 +1135,15 @@ This is the fallback skill body content.`;
     }
     expect(await fileExists(join(taktKnowledgeDir, "removed.md"))).toBe(true);
     await writeFileContent(join(taktKnowledgeDir, "lark-doc.md"), "third party");
+    // On disk but never swept: an installer's linked skill and a hidden one.
+    // Neither is a typo, so neither is reported.
+    await writeFileContent(join(testDir, "vendor", "lark-linked", "SKILL.md"), "third party");
+    await symlink(
+      join(testDir, "vendor", "lark-linked"),
+      join(testDir, ".claude", "skills", "lark-linked"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    await writeFileContent(join(testDir, ".cursor", "skills", ".hidden-skill", "SKILL.md"), "x");
     await writeFileContent(join(taktKnowledgeDir, "unnamed.md"), "third party");
 
     await removeDirectory(join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "removed"));
@@ -1174,6 +1191,11 @@ This is the fallback skill body content.`;
     expect(stderr).toContain('"preserveUnownedSkills" lists "lark-typo"');
     expect(stderr).not.toContain('lists "lark-doc"');
     expect(stderr).not.toContain('lists "lark-wiki"');
+    expect(stderr).not.toContain('lists "lark-linked"');
+    expect(stderr).not.toContain('lists ".hidden-skill"');
+    expect(
+      await readFileContent(join(testDir, ".claude", "skills", "lark-linked", "SKILL.md")),
+    ).toBe("third party");
   });
 
   it("should not delete the takt facet root when the run generates no takt skill", async () => {

@@ -12,7 +12,10 @@ import type { OrphanSweepPlan } from "./orphan-sweep.js";
  * `isSourceOwned` exempts a listed skill from that last filter when the
  * current sources generate it: retirement uses it, since the list is meant for
  * third-party skills, and a skill the sources own is Rulesync's to remove from
- * a retired tool whatever the list says.
+ * a retired tool whatever the list says. It must compare paths exactly, not
+ * case-folded: a listed third-party skill whose name differs from a source
+ * skill's only in case is a different directory on a case-sensitive file
+ * system, and the one the list protects.
  */
 export async function loadSkillSweepCandidates({
   processor,
@@ -31,9 +34,6 @@ export async function loadSkillSweepCandidates({
     kind === "directory"
       ? await processor.loadToolDirsToDelete()
       : await processor.loadToolFlatFilesToDelete();
-  if (preserved.hasNames()) {
-    preserved.observe(listed.map((d) => d.getDirName()));
-  }
   const unclaimed = await sweepPlan.rejectClaimed({
     items: listed,
     // The directory stands in for a flat candidate that names no file, so the

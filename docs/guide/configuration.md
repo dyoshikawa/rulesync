@@ -159,12 +159,14 @@ Example:
   // (`*`, `?`, `[`, `]`, `{`, `}`) and leading or trailing whitespace are
   // rejected. Names are compared case-insensitively (simple lowercasing, which
   // can differ from a file system's own case folding for a few scripts), and
-  // one name applies to every target, in project and global mode alike. A
-  // listed name that matches no skill in any swept skills directory is reported
-  // as a warning, since it is most likely a typo. `--retire-targets` likewise
+  // one name applies to every target, in project and global mode alike. With
+  // `delete` on, a listed name that matches no entry (of any kind, links and
+  // hidden names included) in any swept skills directory is reported as a
+  // warning, since it is most likely a typo. `--retire-targets` likewise
   // removes every skill of the retired tool except the named ones, but a named
-  // skill the current sources generate is still removed there, since that copy
-  // is Rulesync's own output. An empty list `[]` keeps nothing: it behaves like
+  // skill the current sources generate (with exactly the same spelling, case
+  // included) is still removed there, since that copy is Rulesync's own
+  // output. An empty list `[]` keeps nothing: it behaves like
   // `false` and lets the sweep remove every skill this run did not generate.
   // There is no CLI flag.
   "preserveUnownedSkills": false,

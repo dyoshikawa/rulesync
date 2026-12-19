@@ -33,6 +33,7 @@ import {
   assertWritablePathInsideRoot,
   directoryExists,
   directoryExistsStrict,
+  listDirectoryEntryNames,
   listFileNames,
   listSubdirectoryNames,
 } from "../../utils/file.js";
@@ -1898,6 +1899,15 @@ export class SkillsProcessor extends DirFeatureProcessor {
       existingRoots.push({ root, skillsDirPath });
     }
     return existingRoots;
+  }
+
+  override async listSweepRootEntryNames(): Promise<string[]> {
+    const paths = await this.getToolSettablePaths();
+    const names: string[] = [];
+    for (const root of toolSkillSearchRoots(paths)) {
+      names.push(...(await listDirectoryEntryNames(join(this.outputRoot, root))));
+    }
+    return names;
   }
 
   async loadToolDirsToDelete(): Promise<AiDir[]> {
