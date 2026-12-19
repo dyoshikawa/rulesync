@@ -730,6 +730,40 @@ describe("DeepCode permissions never widen a canonical restriction", () => {
       ],
     },
     {
+      name: "a carried narrower write ask does not carve patches out of apply_patch's own deny",
+      permission: { apply_patch: { "*": "deny" }, write: { "src/**": "ask" } },
+      atLeast: [
+        { tool: "apply_patch", argument: "src/a.ts", action: "deny" },
+        { tool: "apply_patch", argument: "x", action: "deny" },
+      ],
+    },
+    {
+      name: "a carried narrower edit ask does not carve notebooks out of notebookedit's own deny",
+      permission: { notebookedit: { "*": "deny" }, edit: { "src/**": "ask" } },
+      atLeast: [{ tool: "notebook_edit", argument: "src/a.ipynb", action: "deny" }],
+    },
+    {
+      name: "a carried write ask under a write allow does not carve patches out of apply_patch's deny",
+      permission: { apply_patch: { "*": "deny" }, write: { "*": "allow", "secrets/**": "ask" } },
+      atLeast: [
+        { tool: "apply_patch", argument: "secrets/a", action: "deny" },
+        { tool: "apply_patch", argument: "src/a", action: "deny" },
+      ],
+    },
+    {
+      name: "a carried narrower edit ask does not carve patches out of an all-tools deny",
+      permission: { "*": { "*": "deny" }, edit: { "secrets/**": "ask" } },
+      atLeast: [
+        { tool: "apply_patch", argument: "secrets/a", action: "deny" },
+        { tool: "notebook_edit", argument: "secrets/a", action: "deny" },
+      ],
+    },
+    {
+      name: "a carried narrower write ask does not carve patches out of a covering wildcard's deny",
+      permission: { "a*": { "*": "deny" }, write: { "src/**": "ask" } },
+      atLeast: [{ tool: "apply_patch", argument: "src/a.ts", action: "deny" }],
+    },
+    {
       name: "a bash pattern made only of * reaches code",
       permission: { bash: { "**": "deny" } },
       atLeast: [{ tool: "code", argument: "code=import os", action: "deny" }],
@@ -753,6 +787,26 @@ describe("DeepCode permissions never widen a canonical restriction", () => {
           rank(evaluateDeepcode({ permissions, tool, argument })),
           `${tool} ${argument}`,
         ).toBeGreaterThanOrEqual(RANK[action]);
+      }
+    });
+
+    it(`carry only tightens: ${name}`, () => {
+      // Without write / edit / bash nothing is carried, and the carried tools
+      // are left with their own rules and the wildcards covering them.
+      const withoutCarry = Object.fromEntries(
+        Object.entries(permission).filter(
+          ([category]) => !["write", "edit", "bash"].includes(category),
+        ),
+      );
+      const permissions = convertToDeepcodePermissions({ permission });
+      const baseline = convertToDeepcodePermissions({ permission: withoutCarry });
+
+      for (const { tool, argument } of PROBES) {
+        if (!["apply_patch", "notebook_edit", "code"].includes(tool)) continue;
+        expect(
+          rank(evaluateDeepcode({ permissions, tool, argument })),
+          `${tool} ${argument}`,
+        ).toBeGreaterThanOrEqual(rank(evaluateDeepcode({ permissions: baseline, tool, argument })));
       }
     });
 
@@ -999,6 +1053,25 @@ describe("convertFromDeepcodePermissions", () => {
       expect.stringMatching(
         /notebook_edit rule\(s\) for "\*", "tmp\/\*\*", "secrets\/\*\*" match the write\/edit ask\/deny rules/,
       ),
+    );
+    expect(convertToDeepcodePermissions({ permission: shared })).toEqual(generated);
+  });
+
+  it("should recognize a carried notebook_edit rule generate raised to the notebook catch-all", () => {
+    const warn = vi.fn();
+    const generated = convertToDeepcodePermissions({
+      permission: { notebookedit: { "*": "deny" }, edit: { "src/**": "ask" } },
+    });
+    expect(generated.notebook_edit).toEqual({ "*": "deny", "src/**": "deny" });
+
+    const { shared } = convertFromDeepcodePermissions({
+      permissions: generated,
+      logger: { warn } as never,
+    });
+
+    expect(shared.notebookedit).toEqual({ "*": "deny", "src/**": "deny" });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('notebook_edit rule(s) for "src/**" match the write/edit'),
     );
     expect(convertToDeepcodePermissions({ permission: shared })).toEqual(generated);
   });

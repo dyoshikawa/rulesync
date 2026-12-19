@@ -345,8 +345,25 @@ function notebookPatternsGenerateCarries(shared: Record<string, Rules>): string[
   const carried = fileEditRestrictions((tool) =>
     Object.hasOwn(shared, tool) ? shared[tool] : undefined,
   );
+  // Generate may have raised a narrower carried pattern to the catch-all
+  // notebooks already had (see raiseToDestinationCatchAll).
+  const catchAlls = [
+    catchAllAction(notebookRules),
+    catchAllAction(shared[ALL_TOOLS_PERMISSION_CATEGORY]),
+  ].filter((action) => action !== undefined);
+  const destinationCatchAll = catchAlls.length === 0 ? undefined : strictestAction(catchAlls);
   return Object.entries(notebookRules)
-    .filter(([pattern, action]) => Object.hasOwn(carried, pattern) && carried[pattern] === action)
+    .filter(([pattern, action]) => {
+      if (!Object.hasOwn(carried, pattern)) return false;
+      const carriedAction = carried[pattern];
+      if (carriedAction === undefined) return false;
+      return (
+        carriedAction === action ||
+        (!isCatchAllPattern(pattern) &&
+          action === destinationCatchAll &&
+          isStricterAction({ action, existing: carriedAction }))
+      );
+    })
     .map(([pattern]) => pattern);
 }
 
@@ -384,7 +401,12 @@ function coverFileEditTools({
   warnOnAllowExclusionsNotCarried({ byTool, restrictions, logger });
   const overridden: string[] = [];
   for (const { tool } of FILE_EDIT_CARRY_TOOLS) {
-    carryRestrictions({ byTool, toolKey: tool, restrictions, overridden });
+    carryRestrictions({
+      byTool,
+      toolKey: tool,
+      restrictions: raiseToDestinationCatchAll({ byTool, toolKey: tool, restrictions }),
+      overridden,
+    });
   }
   if (overridden.length > 0) {
     warnWithFallback(
@@ -392,6 +414,37 @@ function coverFileEditTools({
       `${TOOL_LABEL}'s other file tools also get every write/edit ask or deny rule, and the stricter action wins on a shared pattern, so the looser rule(s) ${overridden.join(", ")} were written with the write/edit action instead. A narrower allow pattern can still carve an exception out of a carried catch-all.`,
     );
   }
+}
+
+/**
+ * Raise each carried narrower pattern to the catch-all `toolKey` already
+ * has (its own, or a covering wildcard's or the all-tools `*`'s) when that is
+ * stricter, unless `toolKey` states the same pattern itself. DeepCode applies
+ * the more specific pattern, and a tool's own key overrides a wildcard's, so
+ * a carried `"src/**": "ask"` would otherwise carve `src/` out of an
+ * `apply_patch: {"*": "deny"}` or an all-tools `*` deny and leave the tool
+ * looser than without the carry. Read before the carry, so a catch-all the
+ * carry itself adds does not undo a source tool's own carve-out.
+ */
+function raiseToDestinationCatchAll({
+  byTool,
+  toolKey,
+  restrictions,
+}: {
+  byTool: Map<string, Rules>;
+  toolKey: string;
+  restrictions: Array<[string, PermissionAction]>;
+}): Array<[string, PermissionAction]> {
+  const destinationCatchAll = effectiveCatchAllAction({ byTool, toolKey });
+  if (destinationCatchAll === undefined) return restrictions;
+  const own = byTool.get(toolKey) ?? {};
+  return restrictions.map(([pattern, action]) =>
+    !isCatchAllPattern(pattern) &&
+    !Object.hasOwn(own, pattern) &&
+    isStricterAction({ action: destinationCatchAll, existing: action })
+      ? [pattern, destinationCatchAll]
+      : [pattern, action],
+  );
 }
 
 /**
