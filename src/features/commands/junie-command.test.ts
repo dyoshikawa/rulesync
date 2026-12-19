@@ -213,6 +213,75 @@ describe("JunieCommand", () => {
       });
     });
 
+    describe("description fallback", () => {
+      const importCommand = (frontmatter: Record<string, unknown>, body: string) =>
+        new JunieCommand({
+          outputRoot: testDir,
+          relativeDirPath: ".junie/commands",
+          relativeFilePath: "deploy.md",
+          frontmatter: frontmatter as any,
+          body,
+        }).toRulesyncCommand();
+
+      it("derives a missing description from the first non-heading paragraph", () => {
+        const rulesyncCommand = importCommand(
+          {},
+          "# Deploy\n\nDeploy the app to staging\nand report the URL.\n\nMore details.",
+        );
+
+        expect(rulesyncCommand.getFrontmatter()).toEqual({
+          targets: ["*"],
+          description: "Deploy the app to staging and report the URL.",
+        });
+        expect(rulesyncCommand.getBody()).toBe(
+          "# Deploy\n\nDeploy the app to staging\nand report the URL.\n\nMore details.",
+        );
+      });
+
+      it("derives a blank description from the body", () => {
+        const rulesyncCommand = importCommand({ description: "   " }, "Run the tests.");
+
+        expect(rulesyncCommand.getFrontmatter().description).toBe("Run the tests.");
+      });
+
+      it("keeps an explicit description", () => {
+        const rulesyncCommand = importCommand({ description: "Deploy" }, "Run the deploy.");
+
+        expect(rulesyncCommand.getFrontmatter().description).toBe("Deploy");
+      });
+
+      it("truncates the derived description to 1,024 characters", () => {
+        const rulesyncCommand = importCommand({}, "a".repeat(1100));
+
+        expect(rulesyncCommand.getFrontmatter().description).toBe("a".repeat(1024));
+      });
+
+      it("derives the description from the body before the $prompt rewrite", () => {
+        const rulesyncCommand = importCommand(
+          { allowPromptArgument: true },
+          "Fix the issue in $prompt.",
+        );
+
+        expect(rulesyncCommand.getBody()).toBe("Fix the issue in $ARGUMENTS.");
+        expect(rulesyncCommand.getFrontmatter()).toEqual({
+          targets: ["*"],
+          description: "Fix the issue in $prompt.",
+        });
+      });
+
+      it("leaves the description unset when the body has only headings", () => {
+        const rulesyncCommand = importCommand({}, "# Deploy\n\n## Steps");
+
+        expect(rulesyncCommand.getFrontmatter()).toEqual({ targets: ["*"] });
+      });
+
+      it("leaves the description unset when the body is empty", () => {
+        const rulesyncCommand = importCommand({}, "");
+
+        expect(rulesyncCommand.getFrontmatter().description).toBeUndefined();
+      });
+    });
+
     const importCommand = (frontmatter: Record<string, unknown>, body: string) =>
       new JunieCommand({
         outputRoot: testDir,
@@ -444,6 +513,44 @@ describe("JunieCommand", () => {
       expect(command).toBeInstanceOf(JunieCommand);
       expect(command.getBody()).toBe(body);
       expect(command.getFrontmatter()).toEqual(frontmatter);
+    });
+
+    it("imports a frontmatter-less command with a description derived from its body", async () => {
+      const relativeDirPath = join(".junie", "commands");
+      await ensureDir(join(testDir, relativeDirPath));
+      await writeFileContent(
+        join(testDir, relativeDirPath, "deploy.md"),
+        "# Deploy\n\nDeploy the app to staging and report the URL.\n",
+      );
+
+      const command = await JunieCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "deploy.md",
+      });
+
+      expect(command.getFrontmatter()).toEqual({});
+      expect(command.toRulesyncCommand().getFrontmatter()).toEqual({
+        targets: ["*"],
+        description: "Deploy the app to staging and report the URL.",
+      });
+    });
+
+    it("derives the description when the frontmatter leaves it empty", async () => {
+      const relativeDirPath = join(".junie", "commands");
+      await ensureDir(join(testDir, relativeDirPath));
+      await writeFileContent(
+        join(testDir, relativeDirPath, "deploy.md"),
+        "---\ndescription:\n---\nDeploy the app to staging.\n",
+      );
+
+      const command = await JunieCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "deploy.md",
+      });
+
+      expect(command.toRulesyncCommand().getFrontmatter().description).toBe(
+        "Deploy the app to staging.",
+      );
     });
 
     it("should throw error if frontmatter in file is invalid", async () => {

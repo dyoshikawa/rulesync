@@ -2,11 +2,15 @@ import { basename } from "node:path";
 
 import { z } from "zod/mini";
 
-import { JUNIE_COMMANDS_DIR_PATH } from "../../constants/junie-paths.js";
+import {
+  JUNIE_COMMANDS_DIR_PATH,
+  JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
+} from "../../constants/junie-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog, stripControlCharacters } from "../../utils/control-characters.js";
 import { subdirectoryDepthOf } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { deriveDescriptionFromBody, isMissingText } from "../../utils/markdown-paragraph.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import { RulesyncCommand, type RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import type {
@@ -127,9 +131,22 @@ export class JunieCommand extends FrontmatterMarkdownToolCommand<JunieCommandFro
     const { allowPromptArgument: _allowPromptArgument, ...fieldsWithoutFlag } = junieFields;
     const restFields = translatedBody !== this.body ? fieldsWithoutFlag : junieFields;
 
+    // Junie's frontmatter is optional: without a `description`, Junie shows
+    // the first non-heading paragraph of the body, truncated to 1,024
+    // characters. Import takes the same fallback so other targets get the
+    // description Junie shows; it is derived from the body as written, before
+    // the `$prompt` rewrite. A body with no such paragraph leaves it unset.
+    // https://junie.jetbrains.com/docs/custom-slash-commands.html
+    const importedDescription = isMissingText(description)
+      ? (deriveDescriptionFromBody({
+          body: this.body,
+          maxLength: JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
+        }) ?? description)
+      : description;
+
     const rulesyncFrontmatter: RulesyncCommandFrontmatter = {
       targets: ["*"],
-      description,
+      description: importedDescription,
       // Preserve extra fields in junie section
       ...(Object.keys(restFields).length > 0 && { junie: restFields }),
     };
