@@ -11,7 +11,10 @@ import {
   toOpencodeDefault,
   toOpencodeV2Package,
   toOpencodeV2Providers,
+  warnIgnoredOpencodeDiscovery,
 } from "./opencode-models.js";
+import { Opencodev1Models } from "./opencodev1-models.js";
+import type { RulesyncModelsFile } from "./rulesync-models.js";
 
 describe("OpenCode V2 mapping", () => {
   let testDir: string;
@@ -439,6 +442,243 @@ describe("OpenCode V2 mapping", () => {
     expect(toolModels.getFileContent()).not.toContain("old/m");
     const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
     expect(warnings.some((message) => message.includes('"model"'))).toBe(true);
+  });
+
+  describe("provider discovery and keys Rulesync does not write", () => {
+    const GATEWAY = {
+      name: "Gateway",
+      api: "https://gw.example/v1",
+      env: ["GW_KEY"],
+      npm: "@opencode/ai/providers/openai-compatible",
+    };
+
+    const warningsOf = (logger: ReturnType<typeof createMockLogger>) =>
+      vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+
+    it("writes `discovery` from the opencode block only", async () => {
+      const toolModels = await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: {
+            gw: GATEWAY,
+            shared: { ...GATEWAY, discovery: { format: "openai" } },
+          },
+          opencode: {
+            providers: {
+              gw: { ...GATEWAY, discovery: { format: "litellm", path: "/v1/model/info" } },
+            },
+          },
+        }),
+        logger: createMockLogger(),
+      });
+      const written = JSON.parse(toolModels.getFileContent());
+      expect(written.providers.gw).toEqual({
+        name: "Gateway",
+        env: ["GW_KEY"],
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: "https://gw.example/v1" },
+        discovery: { format: "litellm", path: "/v1/model/info" },
+      });
+      expect(written.providers.shared.discovery).toBeUndefined();
+    });
+
+    it("does not write `discovery` for OpenCode 1.x", async () => {
+      const toolModels = await Opencodev1Models.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: {},
+          opencodev1: { providers: { gw: { ...GATEWAY, discovery: { format: "openai" } } } },
+        }),
+        logger: createMockLogger(),
+      });
+      expect(toolModels.getFileContent()).not.toContain("discovery");
+    });
+
+    it("keeps the keys Rulesync does not write on a declared provider and its models", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.jsonc"),
+        JSON.stringify({
+          providers: {
+            gw: {
+              canonical: "openai",
+              name: "Old name",
+              env: ["OLD_KEY"],
+              package: "aisdk:@ai-sdk/openai",
+              headers: { "X-Tenant": "eng" },
+              body: { metadata: { app: "opencode" } },
+              identity: "acme",
+              compatibility: { reasoning: "openai" },
+              discovery: { format: "openrouter" },
+              settings: { baseURL: "https://old.example/v1", timeout: 30000 },
+              models: {
+                m: { name: "Old", variants: [{ id: "fast" }], limit: { context: 1 } },
+                gone: { name: "Gone" },
+              },
+            },
+          },
+        }),
+      );
+      const toolModels = await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: {
+            gw: { env: ["GW_KEY"], models: { m: { id: "m", limit: { context: 2 } } } },
+          },
+        }),
+        logger: createMockLogger(),
+      });
+      expect(JSON.parse(toolModels.getFileContent()).providers.gw).toEqual({
+        canonical: "openai",
+        env: ["GW_KEY"],
+        headers: { "X-Tenant": "eng" },
+        body: { metadata: { app: "opencode" } },
+        identity: "acme",
+        compatibility: { reasoning: "openai" },
+        // Without a `discovery` in the opencode block, the file's own is kept.
+        discovery: { format: "openrouter" },
+        // `baseURL` is owned: the source has no `api`, so it is removed.
+        settings: { timeout: 30000 },
+        models: { m: { variants: [{ id: "fast" }], limit: { context: 2 } } },
+      });
+    });
+
+    it("replaces the file's `discovery` with the one in the opencode block", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({ providers: { gw: { discovery: { format: "openai", path: "/models" } } } }),
+      );
+      const toolModels = await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, {
+          providers: {},
+          opencode: { providers: { gw: { ...GATEWAY, discovery: { format: "litellm" } } } },
+        }),
+        logger: createMockLogger(),
+      });
+      expect(JSON.parse(toolModels.getFileContent()).providers.gw.discovery).toEqual({
+        format: "litellm",
+      });
+    });
+
+    it("warns before removing providers the source does not declare", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          providers: { local: {}, handwritten: { discovery: { format: "openai" } } },
+        }),
+      );
+      const logger = createMockLogger();
+      const toolModels = await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir),
+        logger,
+      });
+      expect(JSON.parse(toolModels.getFileContent()).providers.handwritten).toBeUndefined();
+      const removals = warningsOf(logger).filter((message) => message.includes("removing"));
+      expect(removals).toHaveLength(1);
+      expect(removals[0]).toContain("`providers`");
+      expect(removals[0]).toContain(": handwritten.");
+    });
+
+    it("warns before removing OpenCode 1.x providers the source does not declare", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({ provider: { handwritten: {} } }),
+      );
+      const logger = createMockLogger();
+      await Opencodev1Models.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir),
+        logger,
+      });
+      expect(
+        warningsOf(logger).some(
+          (message) => message.includes("`provider`") && message.includes(": handwritten."),
+        ),
+      ).toBe(true);
+    });
+
+    it("imports `discovery` into the opencode block and round-trips it", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          providers: {
+            gw: {
+              env: ["GW_KEY"],
+              settings: { baseURL: "https://gw.example/v1" },
+              discovery: { format: "openai", path: "/v1/models" },
+            },
+            invalid: { discovery: { format: "ollama" } },
+          },
+        }),
+      );
+      const json = (await OpencodeModels.fromFile({ outputRoot: testDir }))
+        .toRulesyncModels()
+        .getJson();
+      expect(json.providers.gw).toEqual({ api: "https://gw.example/v1", env: ["GW_KEY"] });
+      expect(json.providers.invalid).toEqual({});
+      expect(json.opencode).toEqual({
+        providers: {
+          gw: {
+            api: "https://gw.example/v1",
+            env: ["GW_KEY"],
+            discovery: { format: "openai", path: "/v1/models" },
+          },
+        },
+      });
+
+      const regenerated = await OpencodeModels.fromRulesyncModels({
+        outputRoot: testDir,
+        rulesyncModels: rulesyncModelsFixture(testDir, json),
+        logger: createMockLogger(),
+      });
+      expect(JSON.parse(regenerated.getFileContent()).providers.gw).toEqual({
+        env: ["GW_KEY"],
+        settings: { baseURL: "https://gw.example/v1" },
+        discovery: { format: "openai", path: "/v1/models" },
+      });
+    });
+
+    it("does not import `discovery` for OpenCode 1.x", async () => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({ providers: { gw: { discovery: { format: "openai" } } } }),
+      );
+      const json = (await Opencodev1Models.fromFile({ outputRoot: testDir }))
+        .toRulesyncModels()
+        .getJson();
+      expect(json.opencode).toBeUndefined();
+    });
+
+    it("warns about a `discovery` the target ignores", () => {
+      const config = {
+        providers: {
+          shared: { discovery: { format: "openai" } },
+          gw: { discovery: { format: "openai" } },
+        },
+        opencode: { providers: { gw: { discovery: { format: "openai" } } } },
+        opencodev1: { providers: { v1: { discovery: { format: "openai" } } } },
+      } as RulesyncModelsFile;
+      const warningsFor = (toolTarget: "opencode" | "opencodev1" | "pi") => {
+        const logger = createMockLogger();
+        warnIgnoredOpencodeDiscovery({ config, toolTarget, logger });
+        return warningsOf(logger);
+      };
+
+      const opencode = warningsFor("opencode");
+      expect(opencode).toHaveLength(1);
+      expect(opencode[0]).toContain('provider "shared" sets `discovery` outside the `opencode`');
+
+      const opencodev1 = warningsFor("opencodev1");
+      expect(opencodev1.map((message) => /provider "(\w+)"/.exec(message)?.[1])).toEqual([
+        "shared",
+        "gw",
+        "v1",
+      ]);
+      expect(opencodev1[0]).toContain("the `opencodev1` target ignores it");
+
+      expect(warningsFor("pi")).toHaveLength(2);
+    });
   });
 
   it("reports no models content for an unrelated config", async () => {
