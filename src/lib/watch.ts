@@ -17,15 +17,15 @@ import { stripControlCharacters } from "../utils/control-characters.js";
  */
 export const DEFAULT_WATCH_DEBOUNCE_MS = 300;
 
-type WatchRun = (params: { triggers: string[] }) => Promise<unknown>;
-
 export type WatchSchedulerParams = {
-  run: WatchRun;
+  /** Called once per batch of changed absolute paths. Runs never overlap. */
+  run: (params: { triggers: string[] }) => Promise<unknown>;
   /**
    * Called when `run` rejects. Watching continues afterwards, so this must not
    * rethrow.
    */
   onError: (params: { error: unknown; triggers: string[] }) => void;
+  /** Wait for this many milliseconds of quiet before running (default 300). */
   debounceMs?: number;
 };
 
@@ -41,7 +41,7 @@ export type WatchSchedulerParams = {
  *   causes a run per event.
  */
 export class WatchScheduler {
-  private readonly run: WatchRun;
+  private readonly run: WatchSchedulerParams["run"];
   private readonly onError: (params: { error: unknown; triggers: string[] }) => void;
   private readonly debounceMs: number;
   private readonly pending = new Set<string>();
@@ -238,26 +238,20 @@ function watchTargetWithRearm({
     watchedIdentity = identity;
   };
 
-  const closeWatcher = async (current: FSWatcher): Promise<void> => {
-    try {
-      await current.close();
-    } catch (error) {
-      onError({ error, directory: target.directory });
-    }
-  };
-
   // chokidar's `close()` drops every listener, including a pending `ready`
   // one. Any watcher torn down before its initial scan completed would
   // otherwise leave `ready` hanging forever, so resolve it here: the target
   // being gone (or the handle closed) is as settled as the watch will get.
-  const detach = (): Promise<void> => {
+  const detach = (): void => {
     markReady();
     if (watcher !== undefined) {
       // Shutdown can race a previous detach while a directory is being replaced.
-      closing = Promise.all([closing, closeWatcher(watcher)]).then(() => undefined);
+      const detached = Promise.resolve(watcher.close()).catch((error: unknown) =>
+        onError({ error, directory: target.directory }),
+      );
+      closing = Promise.all([closing, detached]).then(() => undefined);
       watcher = undefined;
     }
-    return closing;
   };
 
   const scheduleRearm = (): void => {
@@ -305,7 +299,7 @@ function watchTargetWithRearm({
         return;
       }
     }
-    void detach();
+    detach();
     // Report the disappearance the same way an OS delete event would have —
     // liveness may have detected it purely by polling, with no event ever
     // delivered. The scheduler debounces, so an extra notification after an
@@ -356,7 +350,8 @@ function watchTargetWithRearm({
         clearInterval(rearmTimer);
         rearmTimer = undefined;
       }
-      return detach();
+      detach();
+      return closing;
     },
     ready,
   };
@@ -400,29 +395,23 @@ export function watchTargets({
   };
 }
 
-export type WatchCallbacks = {
-  /** Called once per batch of changed absolute paths. Runs never overlap. */
-  run: WatchRun;
+export type WatchCallbacks = Pick<WatchSchedulerParams, "run" | "debounceMs"> & {
   /** Report a failed run or a filesystem error without throwing. */
   onError: (
     params: { error: unknown; triggers: string[] } | { error: unknown; directory: string },
   ) => void;
-  /** Wait for this many milliseconds of quiet before running (default 300). */
-  debounceMs?: number;
 };
 
 /** Connect the CLI and programmatic API to the same scheduler and watcher lifecycle. */
 export async function watchSources({
   targets,
-  run,
-  onError,
-  debounceMs,
+  ...callbacks
 }: WatchCallbacks & { targets: readonly WatchTarget[] }): Promise<WatchHandle> {
-  const scheduler = new WatchScheduler({ run, onError, debounceMs });
+  const scheduler = new WatchScheduler(callbacks);
   const handle = watchTargets({
     targets,
     onChange: (change) => scheduler.notify(change),
-    onError,
+    onError: callbacks.onError,
   });
   await handle.ready;
 

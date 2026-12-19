@@ -146,7 +146,7 @@ async function validateInputRoots(inputRoots: readonly string[]): Promise<void> 
  */
 export async function watch(options: WatchOptions): Promise<WatchHandle> {
   return withRedactedParseErrors(async () => {
-    const { configPath, inputRoots, run, onError, debounceMs } = options;
+    const { configPath, inputRoots, ...callbacks } = options;
     const config = await ConfigResolver.resolve({ configPath, inputRoots, silent: true });
     const roots = config.getInputRoots();
     await validateInputRoots(roots);
@@ -154,7 +154,7 @@ export async function watch(options: WatchOptions): Promise<WatchHandle> {
       inputRoots: roots,
       configFilePath: config.getConfigFilePath(),
     });
-    return watchSources({ targets, run, onError, debounceMs });
+    return watchSources({ ...callbacks, targets });
   });
 }
 

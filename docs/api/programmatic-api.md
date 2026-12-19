@@ -3,7 +3,7 @@
 Rulesync can be used as a library in your Node.js/TypeScript projects. The `generate`, `watch`, `importFromTool`, and `convertFromTool` functions are available as named exports.
 
 ```typescript
-import { convertFromTool, generate, importFromTool } from "rulesync";
+import { convertFromTool, generate, importFromTool, watch } from "rulesync";
 
 // Generate configurations
 const result = await generate({
@@ -35,6 +35,14 @@ try {
   // line/column before rethrowing, so it no longer quotes the file.
   console.error("convert failed:", error instanceof Error ? error.message : error);
 }
+
+// Regenerate with the project configuration whenever a source file changes.
+const handle = await watch({
+  run: () => generate(),
+  onError: ({ error }) => console.error(error),
+});
+
+process.once("SIGINT", () => handle.close());
 ```
 
 ## `generate(options?)`
@@ -99,31 +107,17 @@ into a versioned `plan`; see [CLI Commands](../reference/cli-commands.md).
 
 ## `watch(options)`
 
-Run your own async operation when Rulesync sources change. For example, check for drift on each edit and report it without writing files.
+Runs your async function when [watched sources or configuration files](../reference/cli-commands.md#watch-mode) change. `await watch(options)` returns a `WatchHandle` once the initial scan finishes. To generate on startup too, call `generate()` before `watch()`.
 
-```typescript
-import { generate, watch } from "rulesync";
+| Option       | Type       | Default          | Description                                                                                                    |
+| ------------ | ---------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `run`        | function   | (required)       | Receives `{ triggers }` with the distinct absolute paths that changed. Edits during a run queue one follow-up. |
+| `onError`    | function   | (required)       | Receives `{ error, triggers }` if `run` rejects or `{ error, directory }` for a filesystem error.              |
+| `debounceMs` | `number`   | `300`            | Milliseconds to wait after the last change before calling `run`.                                               |
+| `inputRoots` | `string[]` | from config file | Source directories to watch, resolved as in `generate()`.                                                      |
+| `configPath` | `string`   | auto-detected    | Path to `rulesync.jsonc`.                                                                                      |
 
-const handle = await watch({
-  async run({ triggers }) {
-    const result = await generate({ check: true });
-    if (result.sourceLoadFailed) throw new Error("Could not read the sources");
-    if (result.hasDiff) console.log(`Outputs need updating. Changed paths: ${triggers.length}`);
-  },
-  onError({ error }) {
-    console.error(error instanceof Error ? error.message : error);
-  },
-});
-
-process.once("SIGINT", () => handle.close());
-```
-
-`watch(options: WatchOptions)` resolves to a `WatchHandle` once the initial scan finishes. The first change triggers the first run. For an initial pass like `generate --watch`, call your operation once before starting the watcher.
-
-- `configPath` and `inputRoots` work as in `generate()`. Rulesync watches the same source entries and configuration files as the CLI, follows symlinks and reattaches to recreated directories. Restart the watcher to change the set of paths. An invalid configuration or missing primary root rejects `watch()`.
-- `run({ triggers })` receives the distinct absolute paths in each batch. Rulesync waits for `debounceMs` milliseconds of quiet (default `300`). Changes during a run queue a single follow-up after the returned promise settles.
-- `onError` receives `{ error, triggers }` if `run` fails or `{ error, directory }` for a filesystem error. Handle the error without throwing so watching can continue.
-- `await handle.close()` stops watching, drops pending changes and waits for the active run to finish. Await it from outside `run`.
+Call `await handle.close()` outside `run` to stop watching, discard pending changes and wait for the active run to finish.
 
 ## `importFromTool(options)`
 
