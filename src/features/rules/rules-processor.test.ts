@@ -49,9 +49,10 @@ import {
   spliceRuleManagedBlock,
 } from "./rule-managed-block.js";
 import { RulesProcessor } from "./rules-processor.js";
-import { RulesyncRule } from "./rulesync-rule.js";
+import { RulesyncRule, type RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import { TaktAssistantInitFiles } from "./takt-assistant-init-files.js";
 import { type RulesProcessorToolTarget } from "./tool-rule-factories.js";
+import { ToolRule } from "./tool-rule.js";
 import { WarpRule } from "./warp-rule.js";
 
 const logger = createMockLogger();
@@ -4168,6 +4169,107 @@ globs: ["packages/api/**/*"]
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("; the last one wins wherever they collide."),
       );
+    });
+
+    describe("amp with claudecode writing .claude/rules/ into the same output root", () => {
+      // Amp also reads `.claude/rules/` at the workspace root, so a rule the
+      // claudecode target writes there must not be referenced a second time.
+      // https://ampcode.com/docs/customize/agents-md
+      const buildRule = (
+        relativeFilePath: string,
+        frontmatter: RulesyncRuleFrontmatter,
+        body = `# ${relativeFilePath}`,
+      ) =>
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath,
+          frontmatter,
+          body,
+        });
+      const buildRules = () => [
+        buildRule("overview.md", { root: true, targets: ["*"] }, "# Root"),
+        buildRule("ts.md", { root: false, targets: ["*"], globs: ["**/*.ts"] }),
+        buildRule("always.md", { root: false, targets: ["amp", "claudecode"] }),
+        buildRule("amp-only.md", { root: false, targets: ["amp"] }),
+        buildRule("loop.md", { root: false, targets: ["*"], claudecode: { channel: "loop" } }),
+        buildRule(join("sub", "nested.md"), { root: false, targets: ["*"] }),
+      ];
+      const outputPaths = (
+        files: { getRelativeDirPath(): string; getRelativeFilePath(): string }[],
+      ) => files.map((file) => join(file.getRelativeDirPath(), file.getRelativeFilePath()));
+      const rootContent = (files: { isRoot?(): boolean; getFileContent(): string }[]) =>
+        files.find((file) => file instanceof ToolRule && file.isRoot())?.getFileContent() ?? "";
+
+      it("should leave the rules claudecode writes to .claude/rules/ out of .agents/memories/ and AGENTS.md", async () => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "amp",
+          claudecodeRulesCoTarget: {},
+        });
+
+        const result = await processor.convertRulesyncFilesToToolFiles(buildRules());
+
+        // Claude Code-only surfaces (a loop rule), rules claudecode does not
+        // target, and rules in a subdirectory keep Amp's own copy.
+        expect(outputPaths(result).toSorted()).toEqual(
+          [
+            "AGENTS.md",
+            join(".agents", "memories", "amp-only.md"),
+            join(".agents", "memories", "loop.md"),
+            join(".agents", "memories", "sub", "nested.md"),
+          ].toSorted(),
+        );
+        const root = rootContent(result);
+        expect(root).not.toContain("ts.md");
+        expect(root).not.toContain("always.md");
+        expect(root).toContain("@.agents/memories/amp-only.md");
+        expect(logger.info).toHaveBeenCalledWith(
+          expect.stringContaining(
+            "amp also reads the claudecode target's .claude/rules/, so 2 non-root rule(s)",
+          ),
+        );
+      });
+
+      it("should keep a rule claudecode's include option leaves out", async () => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "amp",
+          claudecodeRulesCoTarget: { featureOptions: { include: ["overview", "always"] } },
+        });
+
+        const result = await processor.convertRulesyncFilesToToolFiles(buildRules());
+
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "ts.md"));
+        expect(outputPaths(result)).not.toContain(join(".agents", "memories", "always.md"));
+      });
+
+      it("should keep every rule when claudecode does not write rules into the output root", async () => {
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "amp" });
+
+        const result = await processor.convertRulesyncFilesToToolFiles(buildRules());
+
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "ts.md"));
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "always.md"));
+        expect(logger.info).not.toHaveBeenCalledWith(
+          expect.stringContaining("also reads the claudecode target's .claude/rules/"),
+        );
+      });
+
+      it("should not change a target whose tool does not read .claude/rules/", async () => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "agentsmd",
+          claudecodeRulesCoTarget: {},
+        });
+
+        const result = await processor.convertRulesyncFilesToToolFiles(buildRules());
+
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "ts.md"));
+      });
     });
 
     it("should register Takt policy facets in assistant.init_files of the project config", async () => {

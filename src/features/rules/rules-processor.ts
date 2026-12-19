@@ -48,6 +48,7 @@ import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { SkillsProcessor } from "../skills/skills-processor.js";
 import { SubagentsProcessor } from "../subagents/subagents-processor.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
+import { ClaudecodeRule } from "./claudecode-rule.js";
 import {
   normalizeRelativeDir,
   toInstructionBudgetFile,
@@ -208,6 +209,16 @@ const resolveRuleIncludeOption = (options?: FeatureOptions): string[] | undefine
  */
 const getRuleSelectionName = (rule: RulesyncRule): string =>
   normalizeRuleFilterName(toPosixPath(rule.getRelativeFilePath()));
+
+/**
+ * The `claudecode` target writes rules into the same output root as the
+ * processor's target, in this run or in a run over the configuration file's
+ * targets. `featureOptions` are claudecode's rules options, whose `include`
+ * decides which rules it writes.
+ */
+export type ClaudecodeRulesCoTarget = {
+  featureOptions?: FeatureOptions;
+};
 
 type RuleConversion = {
   toolRule: ToolRule;
@@ -474,6 +485,7 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly featureOptions?: FeatureOptions;
   private readonly deleteOrphans: boolean;
   private readonly preserveUnmanagedContent: boolean;
+  private readonly claudecodeRulesCoTarget: ClaudecodeRulesCoTarget | undefined;
   /**
    * Whether the last `loadRulesyncFiles` call's `include` option left out a
    * rule that targets this tool.
@@ -500,6 +512,7 @@ export class RulesProcessor extends FeatureProcessor {
     featureOptions,
     delete: deleteOrphans = false,
     preserveUnmanagedContent = false,
+    claudecodeRulesCoTarget,
     dryRun = false,
     logger,
   }: {
@@ -538,6 +551,12 @@ export class RulesProcessor extends FeatureProcessor {
      * outside the fence (the `preserveUnmanagedRuleContent` config option).
      */
     preserveUnmanagedContent?: boolean;
+    /**
+     * Set when the `claudecode` target writes rules into this output root (see
+     * {@link ClaudecodeRulesCoTarget}). Only a target whose tool also reads
+     * `.claude/rules/` (`meta.readsClaudecodeRulesDir`) consults it.
+     */
+    claudecodeRulesCoTarget?: ClaudecodeRulesCoTarget;
     dryRun?: boolean;
     logger: Logger;
   }) {
@@ -560,6 +579,7 @@ export class RulesProcessor extends FeatureProcessor {
     this.featureOptions = featureOptions;
     this.deleteOrphans = deleteOrphans;
     this.preserveUnmanagedContent = preserveUnmanagedContent;
+    this.claudecodeRulesCoTarget = claudecodeRulesCoTarget;
   }
 
   /**
@@ -628,7 +648,7 @@ export class RulesProcessor extends FeatureProcessor {
     const localRootRules = emittedRules.filter((rule) => rule.getFrontmatter().localRoot);
     const nonLocalRootRules = emittedRules.filter((rule) => !rule.getFrontmatter().localRoot);
 
-    const convertedRules = nonLocalRootRules
+    const allConvertedRules = nonLocalRootRules
       .map((rulesyncRule) => {
         if (!factory.class.isTargetedByRulesyncRule(rulesyncRule)) {
           return null;
@@ -642,6 +662,10 @@ export class RulesProcessor extends FeatureProcessor {
         return { toolRule, rulesyncRule };
       })
       .filter((rule): rule is RuleConversion => rule !== null);
+    const convertedRules = this.leaveRulesToClaudecode({
+      convertedRules: allConvertedRules,
+      factory,
+    });
 
     this.mergeRulesByOutputPath({
       convertedRules,
@@ -678,6 +702,65 @@ export class RulesProcessor extends FeatureProcessor {
     await this.warnForToolGenerationWarnings({ toolRules, factory });
     await this.warnForInstructionBudget({ toolRules, meta });
     return outputFiles;
+  }
+
+  /**
+   * Drop the non-root rules the `claudecode` target writes to `.claude/rules/`
+   * in the same output root, for a tool that reads that directory itself
+   * (`meta.readsClaudecodeRulesDir`, Amp): its own copy under its non-root
+   * directory, referenced from the root file, would load each rule twice.
+   * Project scope only. A rule is left to claudecode only when claudecode
+   * writes it there: it targets claudecode, opts into no other claudecode
+   * channel, and is selected by claudecode's `include` rules option. Rules in
+   * a subdirectory stay, since the tool is documented to read the directory
+   * only, and a rule with `agentsmd.subprojectPath` stays in its subtree file.
+   */
+  private leaveRulesToClaudecode({
+    convertedRules,
+    factory,
+  }: {
+    convertedRules: RuleConversion[];
+    factory: ToolRuleFactory;
+  }): RuleConversion[] {
+    const coTarget = this.claudecodeRulesCoTarget;
+    if (!factory.meta.readsClaudecodeRulesDir || this.global || coTarget === undefined) {
+      return convertedRules;
+    }
+    const nonRootDirPath = factory.class.getSettablePaths({ global: false }).nonRoot
+      ?.relativeDirPath;
+    if (nonRootDirPath === undefined) {
+      return convertedRules;
+    }
+    let includedNames: Set<string> | undefined;
+    try {
+      const include = resolveRuleIncludeOption(coTarget.featureOptions);
+      const names = include && [...new Set(include.map(normalizeRuleFilterName))];
+      includedNames = names && !isWildcardSelection(names) ? new Set(names) : undefined;
+    } catch {
+      // claudecode's own run reports invalid options; keep every rule here.
+      return convertedRules;
+    }
+
+    const leftRules: RulesyncRule[] = [];
+    const keptRules = convertedRules.filter(({ toolRule, rulesyncRule }) => {
+      const leave =
+        !toolRule.isRoot() &&
+        toolRule.getRelativeDirPath() === nonRootDirPath &&
+        dirname(toPosixPath(rulesyncRule.getRelativeFilePath())) === "." &&
+        ClaudecodeRule.writesModularRule(rulesyncRule) &&
+        (includedNames === undefined || includedNames.has(getRuleSelectionName(rulesyncRule)));
+      if (leave) {
+        leftRules.push(rulesyncRule);
+      }
+      return !leave;
+    });
+    if (leftRules.length > 0) {
+      const nonRootDir = toPosixPath(nonRootDirPath);
+      this.logger.info(
+        `${this.toolTarget} also reads the claudecode target's .claude/rules/, so ${leftRules.length} non-root rule(s) are not written to ${nonRootDir}/ or referenced from the root file, to avoid loading them twice: ${formatRulePaths(leftRules)}`,
+      );
+    }
+    return keptRules;
   }
 
   /** Print the tool's own generate warnings (`getGenerationWarnings`). */

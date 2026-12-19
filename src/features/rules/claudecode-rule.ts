@@ -428,6 +428,23 @@ export class ClaudecodeRule extends ToolRule {
   }
 
   /**
+   * Whether generate writes `rulesyncRule` as a modular rule file in the
+   * `.claude/rules/` directory: a non-root, non-`localRoot` rule that targets
+   * Claude Code and opts into no other channel. Other tools that read
+   * `.claude/rules/` themselves (Amp) use it to leave such a rule to this
+   * target instead of loading it twice.
+   */
+  static writesModularRule(rulesyncRule: RulesyncRule): boolean {
+    const frontmatter = rulesyncRule.getFrontmatter();
+    return (
+      !frontmatter.root &&
+      !frontmatter.localRoot &&
+      this.isTargetedByRulesyncRule(rulesyncRule) &&
+      this.findChannel(rulesyncRule) === undefined
+    );
+  }
+
+  /**
    * The directory of `loop.md`: `.claude/` under the project or the home
    * directory, or the root of a `CLAUDE_CONFIG_DIR` relocation.
    */

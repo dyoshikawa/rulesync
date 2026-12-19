@@ -19,7 +19,7 @@ import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
-import { RulesProcessor } from "../features/rules/rules-processor.js";
+import { type ClaudecodeRulesCoTarget, RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
 import { ensureCodexcliPluginManifests } from "../features/shared/codexcli-plugin-manifest.js";
 import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
@@ -1514,6 +1514,48 @@ async function loadConfigFileSkills({
   return skills;
 }
 
+/**
+ * Whether the `claudecode` target writes rules into the output root of
+ * `toolTarget`, for a target whose tool also reads `.claude/rules/` (Amp):
+ * that target then leaves the non-root rules claudecode writes there out of
+ * its own output. claudecode counts when it generates rules in this run, or
+ * would in a run over the configuration file's targets, so a run narrowed
+ * with `--targets` (and `generate --check`) expects what a full run writes.
+ * Project scope only.
+ */
+function getClaudecodeRulesCoTarget({
+  config,
+  toolTarget,
+  outputRoot,
+}: {
+  config: Config;
+  toolTarget: ToolTarget;
+  outputRoot: string;
+}): ClaudecodeRulesCoTarget | undefined {
+  const global = config.getGlobal();
+  if (global || !RulesProcessor.getFactory(toolTarget)?.meta.readsClaudecodeRulesDir) {
+    return undefined;
+  }
+  const claudecode: ToolTarget = "claudecode";
+  const rulesInRun =
+    config.getTargets().includes(claudecode) && config.getFeatures(claudecode).includes("rules");
+  const rulesInConfigFile =
+    config.getConfigFileTargets().includes(claudecode) &&
+    config.getConfigFileFeatures(claudecode).includes("rules");
+  if (!rulesInRun && !rulesInConfigFile) {
+    return undefined;
+  }
+  // Project scope: no tool home override moves either target's output root.
+  if (!config.getOutputRoots(claudecode).includes(outputRoot)) {
+    return undefined;
+  }
+  return {
+    featureOptions: rulesInRun
+      ? getRulesFeatureOptions(config, claudecode)
+      : config.getConfigFileFeatureOptions(claudecode, "rules"),
+  };
+}
+
 async function generateRulesCore(params: {
   config: Config;
   logger: Logger;
@@ -1569,6 +1611,7 @@ async function generateRulesCore(params: {
       featureOptions,
       delete: config.getDelete(),
       preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
+      claudecodeRulesCoTarget: getClaudecodeRulesCoTarget({ config, toolTarget, outputRoot }),
       dryRun: config.isPreviewMode(),
       logger,
     });

@@ -99,6 +99,15 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 - 🔧: Supports MCP tool config (`enabledTools`/`disabledTools`)
 - ⚠️: Deprecated — still supported, but see the note below
 
+## Amp and Claude Code rules
+
+Amp also reads Claude Code's modular rules from `.claude/rules/` at the
+workspace root. When the `claudecode` target writes rules into the same output
+root, the `amp` target leaves each non-root rule claudecode writes there out of
+`.agents/memories/` and the root `AGENTS.md`, so Amp loads it once. See the
+[Amp notes under File Formats > `rulesync/rules/*.md`](./file-formats.md#rulesyncrulesmd) for which rules stay in
+Amp's own output.
+
 ## Hermes Agent compatibility
 
 The `hermesagent` target is validated against Hermes Agent v1.0.7 (release

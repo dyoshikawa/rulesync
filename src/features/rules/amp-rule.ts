@@ -70,6 +70,15 @@ export type AmpRuleSettablePathsGlobal = ToolRuleSettablePathsGlobal;
  * `applyTo` field. Subtree AGENTS.md files additionally support `globs:`
  * frontmatter and `@`-mention imports.
  *
+ * Amp also reads Claude Code's modular rules from `.claude/rules/` at the
+ * workspace root (`paths` works the same as `globs`). When the `claudecode`
+ * target writes rules into the same output root, the rules processor leaves
+ * each non-root rule claudecode writes there out of `.agents/memories/` and
+ * the TOON list (`meta.readsClaudecodeRulesDir`), so Amp loads it once. Import
+ * reads only `AGENTS.md` and `.agents/memories/`; `.claude/rules/` is imported
+ * through the `claudecode` target.
+ * https://ampcode.com/docs/customize/agents-md
+ *
  * In global mode, only the root `~/.config/amp/AGENTS.md` is emitted; non-root
  * rules are not supported.
  */

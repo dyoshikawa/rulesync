@@ -182,10 +182,16 @@ function getOutputRoot(config: Config): string {
 }
 
 function buildRulesStrategy(ctx: ConvertContext) {
-  const { config, logger } = ctx;
+  const { config, logger, fromTool, toTools } = ctx;
   const global = config.getGlobal();
   const outputRoot = getOutputRoot(config);
   const allTargets = RulesProcessor.getToolTargets({ global });
+  // Every tool shares the one output root here, so `.claude/rules/` is there
+  // when claudecode is the source or one of the destinations: a destination
+  // that also reads it (Amp) then leaves those rules to it (mirrors
+  // `getClaudecodeRulesCoTarget` in generate.ts). Convert has no `include`.
+  const claudecodeRulesCoTarget =
+    !global && (fromTool === "claudecode" || toTools.includes("claudecode")) ? {} : undefined;
 
   return {
     feature: "rules" as const,
@@ -204,6 +210,7 @@ function buildRulesStrategy(ctx: ConvertContext) {
         // Read only the fenced part of a source root file, and fence the
         // destination's root file, as `import` and `generate` do.
         preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
+        claudecodeRulesCoTarget,
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),

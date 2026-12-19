@@ -181,6 +181,43 @@ describe("convertFromTool", () => {
       );
     });
 
+    it("should tell the processors claudecode writes .claude/rules/ when it is the source or a destination", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["cursor", "claudecode", "amp"]);
+
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "cursor",
+        toTools: ["claudecode", "amp"],
+      });
+      expect(RulesProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "amp", claudecodeRulesCoTarget: {} }),
+      );
+
+      vi.mocked(RulesProcessor).mockClear();
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "claudecode",
+        toTools: ["amp"],
+      });
+      expect(RulesProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "amp", claudecodeRulesCoTarget: {} }),
+      );
+
+      vi.mocked(RulesProcessor).mockClear();
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "cursor",
+        toTools: ["amp"],
+      });
+      expect(RulesProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "amp", claudecodeRulesCoTarget: undefined }),
+      );
+    });
+
     it("should return 0 when feature not enabled", async () => {
       mockConfig.getFeatures.mockReturnValue([]);
 

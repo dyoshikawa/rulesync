@@ -302,6 +302,14 @@ export type ToolRuleFactory = {
      * global rules directory, since it reads no global `AGENTS.md`).
      */
     skipsRootRule?: boolean;
+    /**
+     * The tool also reads Claude Code's modular rules from the project's
+     * `.claude/rules/` (Amp). When the `claudecode` target writes rules into
+     * the same output root, each non-root rule it writes there is left out of
+     * this target's own non-root directory and root-file references, so the
+     * tool does not load it twice. Project scope only.
+     */
+    readsClaudecodeRulesDir?: boolean;
     /** Whether this tool supports global (user scope) mode */
     supportsGlobal: boolean;
     /** How non-root rules are discovered or referenced */
@@ -434,10 +442,15 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // Amp reads a root `AGENTS.md` (project root or `~/.config/amp/AGENTS.md`
         // global) and `.agents/memories/*.md` non-root files referenced via TOON.
         // Subtree AGENTS.md files support `globs:` frontmatter and `@`-imports.
+        // Amp also reads Claude Code's `.claude/rules/` at the workspace root
+        // (`paths` works as `globs`), so a rule the `claudecode` target writes
+        // there is not referenced twice.
+        // https://ampcode.com/docs/customize/agents-md
         extension: "md",
         supportsGlobal: true,
         ruleDiscoveryMode: "toon",
         collisionPolicy: "compose",
+        readsClaudecodeRulesDir: true,
       },
     },
   ],

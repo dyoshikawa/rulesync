@@ -451,6 +451,46 @@ Rules for TypeScript files.`;
     });
   });
 
+  describe("writesModularRule", () => {
+    const buildRule = (frontmatter: ConstructorParameters<typeof RulesyncRule>[0]["frontmatter"]) =>
+      new RulesyncRule({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath: "test.md",
+        frontmatter,
+        body: "Test content",
+      });
+
+    it("should be true for a targeted non-root rule written to .claude/rules/", () => {
+      expect(
+        ClaudecodeRule.writesModularRule(
+          buildRule({ root: false, targets: ["*"], globs: ["**/*.ts"] }),
+        ),
+      ).toBe(true);
+      expect(ClaudecodeRule.writesModularRule(buildRule({ targets: ["claudecode"] }))).toBe(true);
+    });
+
+    it("should be false for a root, localRoot or channel rule, or one not targeting claudecode", () => {
+      expect(ClaudecodeRule.writesModularRule(buildRule({ root: true, targets: ["*"] }))).toBe(
+        false,
+      );
+      expect(ClaudecodeRule.writesModularRule(buildRule({ localRoot: true, targets: ["*"] }))).toBe(
+        false,
+      );
+      expect(ClaudecodeRule.writesModularRule(buildRule({ targets: ["amp"] }))).toBe(false);
+      expect(
+        ClaudecodeRule.writesModularRule(
+          buildRule({ targets: ["*"], claudecode: { channel: "loop" } }),
+        ),
+      ).toBe(false);
+      expect(
+        ClaudecodeRule.writesModularRule(
+          buildRule({ targets: ["*"], claudecode: { channel: "output-style" } }),
+        ),
+      ).toBe(false);
+    });
+  });
+
   describe("fromFile with global flag", () => {
     it("should load root file from .claude/CLAUDE.md when global=true", async () => {
       const globalDir = join(testDir, ".claude");
