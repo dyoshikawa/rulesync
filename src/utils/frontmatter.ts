@@ -435,6 +435,16 @@ function isBlankFrontmatterBlock(block: string): boolean {
   });
 }
 
+/**
+ * Whether the leading `---` block of `content` (as `parseFrontmatter` splits
+ * it) holds anything but blank lines. A block of comments only, such as a
+ * Markdown heading between two `---` horizontal rules, holds something even
+ * though YAML reads no keys from it.
+ */
+export function hasNonBlankFrontmatterBlock(content: string): boolean {
+  return splitFrontmatter(content).block.trim() !== "";
+}
+
 export function parseFrontmatter(
   content: string,
   filePath?: string,
@@ -585,6 +595,22 @@ export function isSingleLineFlowListValue(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether an unquoted frontmatter value is a whole YAML flow list on one line
+ * (see {@link isSingleLineFlowListValue}) whose every item YAML reads as a
+ * string. A list of anything else (`[1]`, `[true]`, `[!!binary YQ==]`) is not
+ * a list of patterns, so a loader that reads the value as raw text otherwise
+ * (Cursor's `globs`) can keep it as that text instead of handing YAML a value
+ * its schema then refuses.
+ */
+export function isSingleLineStringListValue(value: string): boolean {
+  if (!isSingleLineFlowListValue(value)) {
+    return false;
+  }
+  const items: unknown = loadYamlV4(value);
+  return Array.isArray(items) && items.every((item) => typeof item === "string");
 }
 
 /**

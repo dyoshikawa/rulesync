@@ -228,8 +228,8 @@ export function toAmpPluginRule({
  *   `&>` attached to a word read as a redirection (`sudo -u&>x root rm`), a
  *   word with a `=` after `--` or the first assignment that ends `env`'s
  *   options read as an assignment (`env -- -a=b rm`, `env A=1 -x=1 rm`), and
- *   the wrappers `nice`, `timeout` (with its duration) and `doas` unwrapped
- *   too.
+ *   the wrappers `nice`, `timeout` (with its duration), `doas`, `stdbuf`,
+ *   `setsid` and `ionice` unwrapped too.
  *   The command's own name is also tested
  *   without its directory (`/bin/rm` as `rm`) and without a redirection glued
  *   to it (`rm>x`), and a leading brace expansion is read as its words
@@ -239,7 +239,8 @@ export function toAmpPluginRule({
  *   adds candidates for `reject`/`ask` rules, which come before every
  *   `allow`; an `allow` rule is tested against the whole line only.
  * - Known gaps: an abbreviated long option is read only from the option lists
- *   below (GNU and uutils `env`, `sudo`, GNU `time`, `nice` and `timeout`),
+ *   below (GNU and uutils `env`, `sudo`, GNU `time`, `nice`, `timeout` and
+ *   `stdbuf`, and util-linux `setsid` and `ionice`),
  *   and one that could also be an option without a value (`sudo --pr`, which
  *   `getopt_long` rejects as ambiguous) is read as one without a value; the
  *   quote-aware split does not know here-documents or double quotes nested
@@ -331,11 +332,14 @@ const WRAPPER_VALUE_OPTIONS: Record<string, string[]> = {
     "--argv0", "--chdir", "--env0-from", "--file", "--quoting-style", "--unset",
   ],
   // Read only through SHELL_WRAPPER, in the reading shellForms gives; the
-  // earlier readings never match these names (coreutils nice.c and timeout.c,
-  // OpenBSD doas.c and OpenDoas).
+  // earlier readings never match these names (coreutils nice.c, timeout.c and
+  // stdbuf.c, OpenBSD doas.c and OpenDoas, util-linux setsid.c and ionice.c).
   nice: ["-n", "--adjustment"],
   timeout: ["-k", "-s", "--kill-after", "--signal"],
   doas: ["-a", "-C", "-u"],
+  stdbuf: ["-e", "-i", "-o", "--error", "--input", "--output"],
+  setsid: [],
+  ionice: ["-c", "-n", "-P", "-p", "-u", "--class", "--classdata", "--pgid", "--pid", "--uid"],
 };
 
 // The words a wrapper takes after its options and before the command:
@@ -375,6 +379,9 @@ const WRAPPER_FLAG_OPTIONS: Record<string, string[]> = {
   ],
   nice: ["--help", "--version"],
   timeout: ["--foreground", "--help", "--preserve-status", "--verbose", "--version"],
+  stdbuf: ["--help", "--version"],
+  setsid: ["--ctty", "--fork", "--help", "--version", "--wait"],
+  ionice: ["--help", "--ignore", "--version"],
 };
 
 // A long option somewhere in a command, the only place an abbreviation can be.
@@ -423,7 +430,9 @@ const WRAPPER_NAMES = ["time", "exec", "command", "builtin", "nohup", "sudo", "e
 const WRAPPER = wrapperPattern(WRAPPER_NAMES);
 
 // WRAPPER with the wrappers only the reading shellForms gives unwraps.
-const SHELL_WRAPPER = wrapperPattern(WRAPPER_NAMES.concat(["nice", "timeout", "doas"]));
+const SHELL_WRAPPER = wrapperPattern(
+  WRAPPER_NAMES.concat(["nice", "timeout", "doas", "stdbuf", "setsid", "ionice"]),
+);
 
 // One word and the blanks after it; blanks; a blank and the word after it.
 const WORD = /(\S+)\s*/y;
@@ -885,13 +894,21 @@ const SUBSTITUTION = "_";
 // "&>" redirection or ends ">&" or "<&" does not split. A backslash escapes
 // the next character outside single quotes, and a quote that is never closed
 // runs to the end of the line. One pass from left to right.
+// The quoting shellSegments is inside: none (""), single quotes ("'"), an
+// ANSI-C string ("$'", where a backslash escapes the next character), or
+// double quotes ('"', where only "$(" and a backtick are read).
+type Quote = "" | "'" | "$'" | '"';
+
 function shellSegments({
   command,
   comments,
   substitutions,
 }: {
   command: string;
+  // Whether a comment is left out of the command it ends.
   comments: boolean;
+  // Whether a command substitution is also one word of the command around it,
+  // rather than a place where that command is cut.
   substitutions: boolean;
 }): string[] {
   const segments: string[] = [];
@@ -905,7 +922,7 @@ function shellSegments({
     substitution: boolean;
     outer: string | null;
   }> = [];
-  let quote = "";
+  let quote: Quote = "";
   // The command being read is prefix followed by command.slice(start, index).
   let prefix = "";
   let start = 0;
@@ -950,7 +967,7 @@ function shellSegments({
     } else if (quote === "" && (char === " " || char === "\t")) {
       boundary = true;
     } else if (char === "'" || char === '"') {
-      quote = char;
+      quote = char === "'" ? "'" : '"';
     } else if (char === "$" && next === "'") {
       quote = "$'";
       index += 1;

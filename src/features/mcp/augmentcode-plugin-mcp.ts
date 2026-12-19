@@ -1,4 +1,5 @@
 import { isMcpServers } from "../../types/mcp.js";
+import type { Logger } from "../../utils/logger.js";
 import { isAugmentcodeSingleExecutable, toAugmentcodeMcpServers } from "./augmentcode-mcp.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
 import {
@@ -8,6 +9,7 @@ import {
   relativizePluginServer,
   staysInsidePlugin,
   warnPluginPathsLeavingRoot,
+  warnPluginRootKeptOnImport,
 } from "./claudecode-plugin-mcp.js";
 import type { RulesyncMcp } from "./rulesync-mcp.js";
 import type {
@@ -127,9 +129,12 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
     });
   }
 
+  /** The logger `fromFile` was given, for the warnings `toRulesyncMcp` gives. */
+  private importLogger?: Logger;
+
   static override async fromFile(params: ToolMcpFromFileParams): Promise<AugmentcodePluginMcp> {
     const base = await super.fromFile(params);
-    return new AugmentcodePluginMcp({
+    const mcp = new AugmentcodePluginMcp({
       outputRoot: params.outputRoot ?? process.cwd(),
       relativeDirPath: base.getRelativeDirPath(),
       relativeFilePath: base.getRelativeFilePath(),
@@ -137,6 +142,8 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
       validate: params.validate ?? true,
       global: params.global ?? false,
     });
+    mcp.importLogger = params.logger;
+    return mcp;
   }
 
   override toRulesyncMcp(): RulesyncMcp {
@@ -149,6 +156,13 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
           shouldRelativize: ({ relativized, isCommand }) =>
             staysInsidePlugin(relativized) && (!isCommand || isAnchoredCommand(relativized)),
         }),
+    });
+    warnPluginRootKeptOnImport({
+      mcpServers,
+      toolName: "AugmentCode plugin",
+      prefix: PLUGIN_ROOT_PREFIX,
+      placeholder: PLUGIN_ROOT_PLACEHOLDER,
+      logger: this.importLogger,
     });
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),

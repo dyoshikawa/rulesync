@@ -276,6 +276,37 @@ describe("ClaudecodePluginMcp", () => {
     expect(mcp.toRulesyncMcp().getMcpServers()).toEqual(servers);
   });
 
+  it("warns on import about a plugin-root value the canonical source keeps, naming only the server", async () => {
+    await writeFileContent(
+      join(testDir, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          out: { command: "${CLAUDE_PLUGIN_ROOT}/../shared/server", env: { T: "do-not-print" } },
+          data: { command: "npx", args: ["some-server", "${CLAUDE_PLUGIN_ROOT}/schema.json"] },
+          shell: { command: "node", args: ['"$CLAUDE_PLUGIN_ROOT"/../x.js'] },
+          inside: { command: "${CLAUDE_PLUGIN_ROOT}/servers/db-server" },
+          plain: { command: "npx", args: ["-y", "server"] },
+        },
+      }),
+    );
+    const logger = createMockLogger();
+    const mcp = await ClaudecodePluginMcp.fromFile({ outputRoot: testDir, logger });
+    mcp.toRulesyncMcp();
+
+    const messages = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toEqual([
+      expect.stringContaining('Import from Claude Code plugin: MCP server "out" keeps'),
+      expect.stringContaining('Import from Claude Code plugin: MCP server "data" keeps'),
+      expect.stringContaining('Import from Claude Code plugin: MCP server "shell" keeps'),
+    ]);
+    expect(messages[0]).toContain("${CLAUDE_PLUGIN_ROOT}");
+    expect(messages[0]).toContain("receive it unexpanded");
+    const all = messages.join("\n");
+    expect(all).not.toContain("shared");
+    expect(all).not.toContain("schema.json");
+    expect(all).not.toContain("do-not-print");
+  });
+
   it("round-trips a path whose .. segments stay inside the plugin", async () => {
     const source = {
       s: { command: "./servers/../bin/server" },

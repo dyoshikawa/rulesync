@@ -1011,8 +1011,8 @@ describe("CopilotcliMcp", () => {
         oauthClientId: "native",
         auth: { redirectPort: 9000, other: true },
       });
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeping 'oauthClientId'"));
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeping 'auth.redirectPort'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('keeping "oauthClientId"'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('keeping "auth.redirectPort"'));
     });
 
     it("should merge the callback port into an existing auth object", async () => {
@@ -1045,13 +1045,13 @@ describe("CopilotcliMcp", () => {
 
       expect(servers?.remote).toEqual({ type: "http", url: "https://example.com/mcp" });
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining("dropping 'oauth.authServerMetadataUrl'"),
+        expect.stringContaining('dropping "oauth.authServerMetadataUrl"'),
       );
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining("dropping malformed 'oauth.clientId'"),
+        expect.stringContaining('dropping malformed "oauth.clientId"'),
       );
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining("dropping malformed 'oauth.callbackPort'"),
+        expect.stringContaining('dropping malformed "oauth.callbackPort"'),
       );
     });
 
@@ -1061,7 +1061,7 @@ describe("CopilotcliMcp", () => {
       });
 
       expect(servers?.remote).toEqual({ type: "http", url: "https://example.com/mcp" });
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("dropping 'oauth'"));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('dropping "oauth"'));
     });
 
     it("should drop oauth from a local server with a warning", async () => {
@@ -1197,15 +1197,15 @@ describe("CopilotcliMcp", () => {
         });
         const messages = warn.mock.calls.map(([message]) => String(message));
         expect(messages).toEqual([
-          expect.stringContaining("dropping malformed 'oauthPublicClient': expected true or false"),
+          expect.stringContaining('dropping malformed "oauthPublicClient": expected true or false'),
           expect.stringContaining(
-            "dropping malformed 'oauthGrantType': expected a non-blank string",
+            'dropping malformed "oauthGrantType": expected a non-blank string',
           ),
           expect.stringContaining(
-            "dropping 'copilotcliOauthPublicClient', which Copilot CLI reads only on remote (http/sse) servers",
+            'dropping "copilotcliOauthPublicClient", which Copilot CLI reads only on remote (http/sse) servers',
           ),
           expect.stringContaining(
-            "dropping 'oauthGrantType', which Copilot CLI reads only on remote (http/sse) servers",
+            'dropping "oauthGrantType", which Copilot CLI reads only on remote (http/sse) servers',
           ),
         ]);
       });
@@ -1352,7 +1352,7 @@ describe("CopilotcliMcp", () => {
 
         expect(servers).toEqual({ remote: { type: "http", url: "https://example.com/mcp" } });
         expect(warn).toHaveBeenCalledWith(
-          expect.stringContaining("dropping malformed 'oidc': expected true or false"),
+          expect.stringContaining('dropping malformed "oidc": expected true or false'),
         );
       });
 
@@ -1659,7 +1659,7 @@ describe("CopilotcliMcp", () => {
         command: "gh-mcp",
         tools: ["create_issue"],
       });
-      expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining("dropping 'tools'"));
+      expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('dropping "tools"'));
     });
 
     it("should maintain data consistency across transformations", async () => {

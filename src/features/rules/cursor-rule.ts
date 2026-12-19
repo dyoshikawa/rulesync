@@ -14,7 +14,7 @@ import { readFileContent, toPosixPath } from "../../utils/file.js";
 import {
   exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
-  isSingleLineFlowListValue,
+  isSingleLineStringListValue,
   isFlowListValue,
   parseFrontmatter,
   validateFrontmatterSchema,
@@ -267,16 +267,18 @@ export class CursorRule extends ToolRule {
         const [, key = "", rawValue = ""] = match;
         const value = rawValue.trimEnd();
         // A value already quoted, a block scalar, a null keyword, or (for
-        // `globs` only) a one-line YAML flow list is read by YAML as its author
-        // intended and stays untouched. Cursor shows a `description` such as
-        // `[WIP]` as plain text, and a character-class glob such as
-        // `[a-z]/**/[0-9]` is not a list YAML can read, so both are quoted
-        // below like any other raw value. A flow list that goes on over more
-        // lines is left to YAML by the continuation check that follows.
+        // `globs` only) a one-line YAML flow list of strings is read by YAML as
+        // its author intended and stays untouched. Cursor shows a
+        // `description` such as `[WIP]` as plain text, a character-class glob
+        // such as `[a-z]/**/[0-9]` is not a list YAML can read, and a list
+        // with an item that is not a string (`[1]`, `[!!binary YQ==]`) is no
+        // list of patterns, so all three are quoted below like any other raw
+        // value, which is the text Cursor reads. A flow list that goes on over
+        // more lines is left to YAML by the continuation check that follows.
         if (
           /^["'|>]/.test(value) ||
           CURSOR_VALUE_LEFT_TO_YAML_PATTERN.test(value) ||
-          (key === "globs" && isSingleLineFlowListValue(value))
+          (key === "globs" && isSingleLineStringListValue(value))
         ) {
           return line;
         }

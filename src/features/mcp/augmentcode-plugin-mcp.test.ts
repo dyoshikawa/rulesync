@@ -1,7 +1,10 @@
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
+import { writeFileContent } from "../../utils/file.js";
 import { AugmentcodePluginMcp } from "./augmentcode-plugin-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
@@ -297,6 +300,28 @@ describe("AugmentcodePluginMcp", () => {
       expect(imported).toEqual(native);
       const { servers } = await generate(imported);
       expect(servers).toEqual(native);
+    });
+
+    it("should warn on import about a plugin-root value the canonical source keeps", async () => {
+      await writeFileContent(
+        join(testDir, ".mcp.json"),
+        JSON.stringify({
+          mcpServers: {
+            out: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/../s.js"] },
+            inside: { command: "${AUGMENT_PLUGIN_ROOT}/bin/server" },
+          },
+        }),
+      );
+      const logger = createMockLogger();
+      const mcp = await AugmentcodePluginMcp.fromFile({ outputRoot: testDir, logger });
+      mcp.toRulesyncMcp();
+
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toEqual([
+        expect.stringContaining('Import from AugmentCode plugin: MCP server "out" keeps'),
+      ]);
+      expect(messages[0]).toContain("${AUGMENT_PLUGIN_ROOT}");
+      expect(messages[0]).not.toContain("s.js");
     });
 
     it("should round-trip anchored paths through generate and import", async () => {

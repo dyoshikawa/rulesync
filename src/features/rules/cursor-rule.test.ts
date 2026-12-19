@@ -621,12 +621,22 @@ Test content`;
       expect(
         CursorRule.parseCursorFrontmatter("---\nglobs: [!!str]\n---\nBody\n").frontmatter.globs,
       ).toBe("[!!str]");
-      // And the other way round: js-yaml 4 reads this as a list.
+      // And the other way round: js-yaml 4 reads this as a list, but not of
+      // strings, so it is kept as the text Cursor reads.
       expect(
         CursorRule.parseCursorFrontmatter("---\nglobs: [!!binary YQ==]\n---\nBody\n").frontmatter
           .globs,
-      ).toEqual([new Uint8Array([97])]);
+      ).toBe("[!!binary YQ==]");
     });
+
+    it.each(["[1]", "[!!binary YQ==]", '["*.ts", true]', "[null]"])(
+      "should keep a flow list with an item that is not a string (%s) as glob text",
+      (value) => {
+        expect(
+          CursorRule.parseCursorFrontmatter(`---\nglobs: ${value}\n---\nBody\n`).frontmatter.globs,
+        ).toBe(value);
+      },
+    );
   });
 
   describe("fromFile", () => {
@@ -655,6 +665,21 @@ This is the rule content
       });
       expect(rule.getBody()).toBe("This is the rule content");
       expect(rule.getRelativeFilePath()).toBe("test.mdc");
+    });
+
+    it("should import a flow list of non-strings as the glob text Cursor reads, not refuse the file", async () => {
+      await writeFileContent(
+        join(testDir, ".cursor/rules", "numbers.mdc"),
+        "---\nalwaysApply: false\nglobs: [1]\n---\nBody\n",
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "numbers.mdc",
+      });
+
+      expect(rule.getFrontmatter().globs).toBe("[1]");
+      expect(rule.toRulesyncRule().getFrontmatter().globs).toEqual(["[1]"]);
     });
 
     it("should read an unquoted description containing a colon-space", async () => {

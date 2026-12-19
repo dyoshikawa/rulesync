@@ -340,6 +340,44 @@ export function warnPluginPathsLeavingRoot({
   }
 }
 
+/**
+ * Warn, once per server, when an imported server's `command` or an argument
+ * still starts with a plugin-root spelling after `relativizePluginServer`:
+ * a value whose `..` segments lead out of the plugin
+ * (`${CLAUDE_PLUGIN_ROOT}/../x`), or a data argument written with the
+ * placeholder. Import keeps it as written, so the canonical source then
+ * carries a placeholder only the plugin target substitutes, and every other
+ * target (such as the root `.mcp.json` of `claudecode`) receives it
+ * unexpanded. Only the server name is printed.
+ */
+export function warnPluginRootKeptOnImport({
+  mcpServers,
+  toolName,
+  prefix = PLUGIN_ROOT_PREFIX,
+  placeholder = PLUGIN_ROOT_PLACEHOLDER,
+  logger,
+}: {
+  mcpServers: unknown;
+  toolName: string;
+  prefix?: RegExp;
+  placeholder?: string;
+  logger?: Logger;
+}): void {
+  if (logger === undefined || !isPlainObject(mcpServers)) return;
+  for (const [name, server] of Object.entries(mcpServers)) {
+    if (!isPlainObject(server)) continue;
+    const { command, args } = splitCommand(server);
+    const values = [command, ...args];
+    if (!values.some((value) => typeof value === "string" && prefix.test(value))) continue;
+    logger.warn(
+      `Import from ${toolName}: MCP server ${quoteForLog(name)} keeps a plugin-root placeholder such as ${placeholder} in its \`command\` or arguments ` +
+        `(a path that leads out of the plugin through "..", or a value that is not a file the server runs), ` +
+        `which only the ${toolName} target substitutes, so other targets generated from the imported source ` +
+        `receive it unexpanded. Write a path inside the plugin, or an absolute path, if other targets should run this server.`,
+    );
+  }
+}
+
 /** Apply a per-server transform to every server entry that is an object. */
 export function mapPluginServers({
   mcpServers,
@@ -421,9 +459,12 @@ export class ClaudecodePluginMcp extends ClaudecodeMcp {
     });
   }
 
+  /** The logger `fromFile` was given, for the warnings `toRulesyncMcp` gives. */
+  private importLogger?: Logger;
+
   static override async fromFile(params: ToolMcpFromFileParams): Promise<ClaudecodePluginMcp> {
     const base = await super.fromFile(params);
-    return new ClaudecodePluginMcp({
+    const mcp = new ClaudecodePluginMcp({
       outputRoot: params.outputRoot ?? process.cwd(),
       relativeDirPath: base.getRelativeDirPath(),
       relativeFilePath: base.getRelativeFilePath(),
@@ -431,12 +472,19 @@ export class ClaudecodePluginMcp extends ClaudecodeMcp {
       validate: params.validate ?? true,
       global: params.global ?? false,
     });
+    mcp.importLogger = params.logger;
+    return mcp;
   }
 
   override toRulesyncMcp(): RulesyncMcp {
     const mcpServers = mapPluginServers({
       mcpServers: this.getJson().mcpServers ?? {},
       transform: (server) => relativizePluginServer({ server }),
+    });
+    warnPluginRootKeptOnImport({
+      mcpServers,
+      toolName: "Claude Code plugin",
+      logger: this.importLogger,
     });
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),

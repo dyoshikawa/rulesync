@@ -6,9 +6,11 @@ import { z } from "zod/mini";
 import {
   exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
+  hasNonBlankFrontmatterBlock,
   inspectFrontmatterFence,
   isFlowListValue,
   isSingleLineFlowListValue,
+  isSingleLineStringListValue,
   MAX_FRONTMATTER_DEPTH,
   MAX_FRONTMATTER_RAW_CHARS,
   MAX_FRONTMATTER_STRING_CHARS,
@@ -1381,6 +1383,37 @@ describe("isSingleLineFlowListValue", () => {
 
     expect(value.length).toBeGreaterThan(MAX_FRONTMATTER_RAW_CHARS);
     expect(isSingleLineFlowListValue(value)).toBe(false);
+  });
+});
+
+describe("isSingleLineStringListValue", () => {
+  it("accepts a one-line flow list of strings only", () => {
+    expect(isSingleLineStringListValue('["*.ts", "*.md"]')).toBe(true);
+    expect(isSingleLineStringListValue("[src/**, docs/**]")).toBe(true);
+    expect(isSingleLineStringListValue("[]")).toBe(true);
+  });
+
+  it("refuses a list with an item YAML does not read as a string", () => {
+    expect(isSingleLineStringListValue("[1]")).toBe(false);
+    expect(isSingleLineStringListValue('["*.ts", true]')).toBe(false);
+    expect(isSingleLineStringListValue("[!!binary YQ==]")).toBe(false);
+    expect(isSingleLineStringListValue("[null]")).toBe(false);
+    expect(isSingleLineStringListValue("[[a]]")).toBe(false);
+  });
+
+  it("refuses what is not a flow list at all", () => {
+    expect(isSingleLineStringListValue("[a-z]*.ts")).toBe(false);
+    expect(isSingleLineStringListValue("*.ts")).toBe(false);
+  });
+});
+
+describe("hasNonBlankFrontmatterBlock", () => {
+  it("tells a block with content from a blank or missing one", () => {
+    expect(hasNonBlankFrontmatterBlock("---\ndescription: x\n---\nbody")).toBe(true);
+    expect(hasNonBlankFrontmatterBlock("---\n# Review\n---\nbody")).toBe(true);
+    expect(hasNonBlankFrontmatterBlock("---\n\n---\nbody")).toBe(false);
+    expect(hasNonBlankFrontmatterBlock("---\n---\nbody")).toBe(false);
+    expect(hasNonBlankFrontmatterBlock("body")).toBe(false);
   });
 });
 

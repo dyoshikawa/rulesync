@@ -403,6 +403,13 @@ describe("Junie models mapping", () => {
     expect(keepsAuth("https://H.EXAMPLE.com:443/v1/chat/completions?api-version=2024-10-21")).toBe(
       true,
     );
+    // Some Azure services capitalize the dated preview.
+    expect(
+      keepsAuth("https://h.example.com/v1/chat/completions?api-version=2023-07-01-Preview"),
+    ).toBe(true);
+    expect(
+      keepsAuth("https://h.example.com/v1/chat/completions?api-version=2023-07-01-PREVIEW"),
+    ).toBe(false);
     // Any other query parameter may say where requests go.
     expect(keepsAuth("https://h.example.com/v1/chat/completions?api-version=1")).toBe(false);
     // The very same string is the same endpoint, however it is written.
@@ -853,6 +860,7 @@ describe("Junie models mapping", () => {
     const imported = {
       version: `${endpoint}?api-version=2024-10-21`,
       preview: `${endpoint}?api-version=2025-01-01-preview&api-key=\${AZ}`,
+      capitalized: `${endpoint}?api-version=2023-07-01-Preview`,
       v1: `${endpoint}?api-version=v1`,
       env: `${endpoint}?api-key=\${AZ}`,
     };
@@ -868,6 +876,7 @@ describe("Junie models mapping", () => {
     const json = junie.toRulesyncModels().getJson();
 
     expect(Object.keys(json.providers ?? {}).toSorted()).toEqual([
+      "ok-capitalized",
       "ok-env",
       "ok-preview",
       "ok-v1",
@@ -905,6 +914,7 @@ describe("Junie models mapping", () => {
     expect(written).toEqual({
       "ok-version.json": imported.version,
       "ok-preview.json": imported.preview,
+      "ok-capitalized.json": imported.capitalized,
       "ok-v1.json": imported.v1,
       "ok-env.json": imported.env,
     });

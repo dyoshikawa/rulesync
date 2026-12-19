@@ -224,6 +224,47 @@ describe("CrushCommand", () => {
       );
     });
 
+    it.each([
+      ["a heading between two horizontal rules", `---\n# Review\n...\n---\n\nMore body`],
+      ["a commented-out key", `---\n# description: Fix\n---\n\n${body}`],
+      ["a line of prose", `---\nRead the diff first.\n---\n\n${body}`],
+    ])(
+      "should keep the whole file when a closed leading block holds no keys (%s)",
+      async (_, content) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        await writeFileContent(join(testDir, ".crush", "commands", "rule.md"), `${content}\n`);
+
+        const command = await CrushCommand.fromFile({
+          outputRoot: testDir,
+          relativeFilePath: "rule.md",
+        });
+
+        expect(command.getFileContent()).toBe(content);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          'Crush commands: the leading `---` block of ".crush/commands/rule.md" holds no frontmatter keys, so it is read as Markdown (such as a horizontal rule) and imported as part of the command body. Crush reads no frontmatter and sends the whole file as the prompt.',
+        );
+      },
+    );
+
+    it("should still drop an empty leading block", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      await writeFileContent(
+        join(testDir, ".crush", "commands", "empty.md"),
+        `---\n\n---\n\n${body}\n`,
+      );
+
+      const command = await CrushCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "empty.md",
+      });
+
+      expect(command.getFileContent()).toBe(body);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('dropping the frontmatter block of ".crush/commands/empty.md"'),
+      );
+    });
+
     // Windows does not allow control characters in file names.
     it.skipIf(process.platform === "win32")(
       "should strip control characters from the path in the warning",
