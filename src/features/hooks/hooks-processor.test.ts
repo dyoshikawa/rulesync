@@ -2419,7 +2419,7 @@ describe("toolHooksFactories capability table", () => {
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
         supportedEvents: GROKBUILD_HOOK_EVENTS,
-        supportedHookTypes: ["command", "http"],
+        supportedHookTypes: ["command", "http", "prompt"],
         supportsMatcher: true,
       },
     ],
