@@ -55,6 +55,7 @@ import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -200,16 +201,17 @@ type ToolHooksFactory = {
    */
   overrideOnlyEvents?: readonly string[];
   /**
-   * Whether an override-block key outside `supportedEvents` and
-   * `overrideOnlyEvents` (a native event name an import filed there), when
-   * the adapter emits it at all, is written verbatim with its `matcher`. Such
-   * an event is left out of the "Skipped matcher hook(s)" check, which only
-   * knows the matcher rules of the events the target declares. Set for every
+   * The tool's native event names mapped to their canonical events, for an
    * adapter built on the shared hooks converter (see
-   * {@link converterCapabilities}); one that also sets
+   * {@link converterCapabilities}). Such an adapter writes every override-block
+   * key verbatim with its `matcher`, so the "Skipped matcher hook(s)" check
+   * reads a native name listed here as its canonical event (an ignored matcher
+   * on `UserPromptSubmit` is still reported), and leaves out any other key
+   * outside `supportedEvents` and `overrideOnlyEvents`: its matcher rules are
+   * the tool's, not the target's. An adapter that also sets
    * `dropsUnknownOverrideEvents` emits no such key.
    */
-  writesUnknownOverrideEventsVerbatim?: boolean;
+  toolToCanonicalEventNames?: Readonly<Record<string, string>>;
   /**
    * Rewrites the keys of the tool-specific override block the way the adapter
    * reads them (for example a native name of a mapped event read as its
@@ -336,16 +338,23 @@ function unsupportedMatcherEventNames({
     ...(factory.overrideOnlyEvents ?? []),
   ]);
   const eventsWithMatcher = new Set<string>();
-  for (const [event, definitions] of Object.entries(effectiveHooks)) {
-    // An override-only native event the adapter writes verbatim keeps its
-    // matcher, and whether the tool honours it there is the tool's call.
-    if (factory.writesUnknownOverrideEventsVerbatim && !declaredEvents.has(event)) continue;
+  for (const [key, definitions] of Object.entries(effectiveHooks)) {
+    const nativeNames = factory.toolToCanonicalEventNames;
+    // A native name of a known event is checked as that event. Any other
+    // undeclared key the adapter writes verbatim keeps its matcher, and
+    // whether the tool honours it there is the tool's call.
+    const event = declaredEvents.has(key)
+      ? key
+      : nativeNames === undefined
+        ? key
+        : lookupOwn({ record: nativeNames, key });
+    if (event === undefined) continue;
     const supportsEventMatcher =
       factory.supportsMatcher && matcherEvents?.has(event as HookEvent) === true;
     if (supportsEventMatcher) continue;
 
     for (const definition of definitions as Array<{ matcher?: unknown }>) {
-      if (definition.matcher) eventsWithMatcher.add(event);
+      if (definition.matcher) eventsWithMatcher.add(key);
     }
   }
   return [...eventsWithMatcher];
@@ -512,7 +521,7 @@ function converterCapabilities(
   | "supportsPerHookIf"
   | "supportsPerHookWhen"
   | "supportsCommandRegex"
-  | "writesUnknownOverrideEventsVerbatim"
+  | "toolToCanonicalEventNames"
 > {
   if (!config.supportedHookTypes) {
     throw new Error("Hooks converter config must declare its supportedHookTypes");
@@ -536,9 +545,9 @@ function converterCapabilities(
     ...(passesThroughIf ? { supportsPerHookIf: true } : {}),
     ...(passesThroughWhen ? { supportsPerHookWhen: true } : {}),
     ...(passesThroughCommandRegex ? { supportsCommandRegex: true } : {}),
-    // `canonicalToToolHooks` writes an override key it has no mapping for
-    // under that very name, with its matcher.
-    writesUnknownOverrideEventsVerbatim: true,
+    // `canonicalToToolHooks` writes every override key under its own name,
+    // with its matcher.
+    toolToCanonicalEventNames: config.toolToCanonicalEventNames,
   };
 }
 
@@ -1658,6 +1667,8 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // `~/.grok/hooks/rulesync.json` (global). All 14 documented events map 1:1
       // onto existing canonical arms; a `matcher` is honored on the tool-name
       // events (PreToolUse/PostToolUse/PostToolUseFailure/PermissionDenied).
+      // Handlers are `command`, `http` and (Grok Build 2.0.25+) `prompt`, the
+      // last on six events only.
       // Reference: https://docs.x.ai/build/features/hooks
       class: GrokbuildHooks,
       meta: {

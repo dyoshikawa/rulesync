@@ -65,6 +65,30 @@ import {
   ZCODE_HOOK_EVENTS,
   ZERO_HOOK_EVENTS,
   ZERO_MATCHER_EVENTS,
+  ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
+  AUGMENTCODE_TO_CANONICAL_EVENT_NAMES,
+  BOB_TO_CANONICAL_EVENT_NAMES,
+  CLAUDE_TO_CANONICAL_EVENT_NAMES,
+  CODEBUDDY_TO_CANONICAL_EVENT_NAMES,
+  CODEBUFF_TO_CANONICAL_EVENT_NAMES,
+  CODEXCLI_TO_CANONICAL_EVENT_NAMES,
+  COMMANDCODE_TO_CANONICAL_EVENT_NAMES,
+  CONTINUE_TO_CANONICAL_EVENT_NAMES,
+  CORTEXCODE_TO_CANONICAL_EVENT_NAMES,
+  DEEPCODE_TO_CANONICAL_EVENT_NAMES,
+  DEVIN_TO_CANONICAL_EVENT_NAMES,
+  FACTORYDROID_TO_CANONICAL_EVENT_NAMES,
+  FX_TO_CANONICAL_EVENT_NAMES,
+  GITLABDUO_TO_CANONICAL_EVENT_NAMES,
+  GOOSE_TO_CANONICAL_EVENT_NAMES,
+  GROKBUILD_TO_CANONICAL_EVENT_NAMES,
+  JUNIE_TO_CANONICAL_EVENT_NAMES,
+  LETTACODE_TO_CANONICAL_EVENT_NAMES,
+  OPENBITFUN_TO_CANONICAL_EVENT_NAMES,
+  OPENHANDS_TO_CANONICAL_EVENT_NAMES,
+  QODER_TO_CANONICAL_EVENT_NAMES,
+  TRAE_TO_CANONICAL_EVENT_NAMES,
+  ZCODE_TO_CANONICAL_EVENT_NAMES,
 } from "../../types/hooks.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { ClaudecodeHooks } from "./claudecode-hooks.js";
@@ -482,6 +506,63 @@ describe("HooksProcessor", () => {
         ]);
       },
     );
+
+    it.each([
+      { toolTarget: "qoder", nativeEvent: "UserPromptSubmit" },
+      { toolTarget: "codebuddy", nativeEvent: "Stop" },
+    ] as const)(
+      "should still report a matcher on a matcher-less event written under its native name ($toolTarget)",
+      async ({ toolTarget, nativeEvent }) => {
+        const rulesyncHooks = new RulesyncHooks({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: "hooks.json",
+          fileContent: JSON.stringify({
+            version: 1,
+            hooks: {},
+            [toolTarget]: {
+              hooks: { [nativeEvent]: [{ command: "native.sh", matcher: "x" }] },
+            },
+          }),
+          validate: false,
+        });
+
+        const processor = new HooksProcessor({ logger, outputRoot: testDir, toolTarget });
+        await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+        expect(logger.warn).toHaveBeenCalledWith(
+          `Skipped matcher hook(s) for ${toolTarget} (not supported): ${nativeEvent}`,
+        );
+      },
+    );
+
+    it("should not report a matcher on an override key CodeBuddy has no name for", async () => {
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: {},
+          codebuddy: { hooks: { FutureEvent: [{ command: "future.sh", matcher: "x" }] } },
+        }),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "codebuddy",
+      });
+      const [file] = await processor.convertRulesyncFilesToToolFiles([rulesyncHooks]);
+
+      expect(logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining("Skipped matcher hook(s)"),
+      );
+      expect(JSON.parse(file?.getFileContent() ?? "{}").hooks.FutureEvent).toEqual([
+        { matcher: "x", hooks: [{ type: "command", command: "future.sh" }] },
+      ]);
+    });
 
     it("should skip queryEnd with the usual warning for targets other than Qoder", async () => {
       const rulesyncHooks = new RulesyncHooks({
@@ -1831,7 +1912,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: ANTIGRAVITY_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1841,7 +1922,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: ANTIGRAVITY_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1852,7 +1933,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         dropsUnknownOverrideEvents: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: ANTIGRAVITY_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1872,7 +1953,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "prompt", "http", "mcp_tool", "agent"],
         supportsMatcher: true,
         supportsPerHookIf: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: CLAUDE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1884,7 +1965,7 @@ describe("toolHooksFactories capability table", () => {
         supportsMatcher: true,
         supportsPerHookIf: true,
         dropsUnknownOverrideEvents: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: CLAUDE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1895,7 +1976,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "http", "prompt", "agent"],
         supportsMatcher: true,
         matcherEvents: CODEBUDDY_MATCHER_HOOK_EVENTS,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: CODEBUDDY_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1906,7 +1987,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         dropsUnknownOverrideEvents: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: CODEBUFF_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1927,7 +2008,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: CODEXCLI_HOOK_EVENTS,
         supportedHookTypes: ["command", "mcp_tool"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: CODEXCLI_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1937,7 +2018,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: CODEXCLI_HOOK_EVENTS,
         supportedHookTypes: ["command", "mcp_tool"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: CODEXCLI_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1947,7 +2028,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: OPENBITFUN_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: OPENBITFUN_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1957,7 +2038,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: OPENHANDS_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: OPENHANDS_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -1968,7 +2049,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: ["preToolUse", "postToolUse"],
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: COMMANDCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2081,7 +2162,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsCommandRegex: true,
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: FACTORYDROID_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2092,7 +2173,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: FX_MATCHER_HOOK_EVENTS,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: FX_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2112,7 +2193,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: GOOSE_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: GOOSE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2180,7 +2261,7 @@ describe("toolHooksFactories capability table", () => {
           "postCompact",
           "subagentStart",
         ],
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: DEEPCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2222,7 +2303,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: ["preToolUse", "postToolUse", "postToolUseFailure", "permissionRequest"],
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: LETTACODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2232,7 +2313,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: DEVIN_HOOK_EVENTS,
         supportedHookTypes: ["command", "prompt"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: DEVIN_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2242,7 +2323,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: DEVIN_HOOK_EVENTS,
         supportedHookTypes: ["command", "prompt"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: DEVIN_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2252,7 +2333,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: AUGMENTCODE_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: AUGMENTCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2262,7 +2343,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: AUGMENTCODE_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: AUGMENTCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2295,7 +2376,7 @@ describe("toolHooksFactories capability table", () => {
           },
           note: "They need Bob Shell 2.1.0 or later, and an older Bob Shell ignores the whole hooks block of a settings file that names them.",
         },
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: BOB_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2318,7 +2399,7 @@ describe("toolHooksFactories capability table", () => {
           "preCompact",
           "configChange",
         ],
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: CONTINUE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2340,7 +2421,7 @@ describe("toolHooksFactories capability table", () => {
           "notification",
           "setup",
         ],
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: CORTEXCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2351,7 +2432,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "model"],
         supportsPerHookWhen: true,
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: JUNIE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2361,7 +2442,7 @@ describe("toolHooksFactories capability table", () => {
         supportedEvents: GITLABDUO_HOOK_EVENTS,
         supportedHookTypes: ["command"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: GITLABDUO_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2381,7 +2462,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         matcherEvents: ["preToolUse", "postToolUse", "notification"],
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: TRAE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2445,7 +2526,7 @@ describe("toolHooksFactories capability table", () => {
           "postModelSwitch",
           "queryEnd",
         ],
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: QODER_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2480,7 +2561,7 @@ describe("toolHooksFactories capability table", () => {
           "postModelSwitch",
           "queryEnd",
         ],
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: QODER_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2508,9 +2589,9 @@ describe("toolHooksFactories capability table", () => {
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
         supportedEvents: GROKBUILD_HOOK_EVENTS,
-        supportedHookTypes: ["command", "http"],
+        supportedHookTypes: ["command", "http", "prompt"],
         supportsMatcher: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: GROKBUILD_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2530,7 +2611,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         supportsPerHookEnabled: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: ZCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [
@@ -2541,7 +2622,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command"],
         supportsMatcher: true,
         supportsPerHookEnabled: true,
-        writesUnknownOverrideEventsVerbatim: true,
+        toolToCanonicalEventNames: ZCODE_TO_CANONICAL_EVENT_NAMES,
       },
     ],
     [

@@ -43,7 +43,7 @@ export const safeString = z.pipe(
  * All canonical hook types — the union of the `type` values accepted by every
  * supported tool:
  * - `command` — universal (Claude Code, Codex CLI, Qwen Code, Cursor, …)
- * - `prompt` — Claude Code, Codex CLI, Qwen Code, Copilot CLI, Cursor, Devin
+ * - `prompt` — Claude Code, Codex CLI, Qwen Code, Copilot CLI, Cursor, Devin, Grok Build
  * - `http` — Claude Code, Qwen Code, Copilot CLI, Grok Build
  * - `agent` — Claude Code, Codex CLI
  * - `mcp_tool` — Claude Code
@@ -134,13 +134,18 @@ export const HookDefinitionSchema = z.looseObject({
   // the canonical, flat list of definitions.
   // https://docs.factory.com/harness/hooks
   commandRegex: z.optional(safeString),
-  // Qwen Code: when true, the hooks within this matcher group run sequentially
-  // instead of in parallel (the default). Stored per-definition so it can be
-  // round-tripped through the canonical, flat list of definitions.
+  // Qwen Code, Tabnine and Qoder: when true, the hooks within this matcher
+  // group run sequentially instead of in parallel (the default). Stored
+  // per-definition so it can be round-tripped through the canonical, flat list
+  // of definitions; a group is written sequential when any of its definitions
+  // asks for it.
   // https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md
+  // https://docs.qoder.com/cli/hooks-reference
   sequential: z.optional(z.boolean()),
   // Qwen Code per-hook fields (PR https://github.com/QwenLM/qwen-code/pull/2827).
-  // Command hooks: `async` runs the command in the background without blocking;
+  // Command hooks: `async` runs the command in the background without blocking
+  // (Qoder also has a matcher-group `async`, which carries it for its other
+  // hook types and which a command hook's own `async` overrides);
   // `env` supplies extra environment variables to the subprocess; `shell`
   // selects the interpreter (`"bash"` | `"powershell"`).
   async: z.optional(z.boolean()),
