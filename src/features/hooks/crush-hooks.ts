@@ -24,7 +24,12 @@ import {
 } from "../crush-config.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import { RulesyncHooks } from "./rulesync-hooks.js";
-import { buildImportedHooksConfig } from "./tool-hooks-converter.js";
+import {
+  buildImportedHooksConfig,
+  emitKeywordFields,
+  importKeywordFields,
+  type KeywordPassthroughFieldSpec,
+} from "./tool-hooks-converter.js";
 import {
   ToolHooks,
   type ToolHooksForDeletionParams,
@@ -35,14 +40,38 @@ import {
 
 /**
  * One entry of a `hooks.<Event>` array in `crush.json`.
- * @see https://github.com/charmbracelet/crush/blob/v0.99.0/internal/hooks/config.go
+ * @see https://github.com/charmbracelet/crush/blob/v1.1.0/internal/hooks/config.go
  */
 type CrushHookEntry = {
   name?: string;
   matcher?: string;
   command: string;
   timeout?: number;
+  on_error?: string;
 };
+
+/**
+ * Crush v1.1.0+ spells the canonical `failClosed` as a per-hook
+ * `on_error: "allow" | "deny"`. Only `"deny"` changes behavior: a
+ * `PreToolUse` hook that times out, cannot run, or exits with a non-blocking
+ * code without a JSON verdict then denies the tool call. `"allow"` is the
+ * default, so `false` is omitted; Crush ignores the field on every other
+ * event, so a `true` there is dropped with a warning. Crush rejects the whole
+ * config on any other value, so on import only the two keywords are read.
+ * Older Crush versions ignore the unknown key and keep failing open.
+ * @see https://github.com/charmbracelet/crush/blob/v1.1.0/internal/hooks/config.go
+ * @see https://github.com/charmbracelet/crush/blob/v1.1.0/internal/config/hooks.go
+ * @see https://github.com/charmbracelet/crush/blob/v1.1.0/docs/integrations/hooks/02-execution.md
+ */
+const CRUSH_KEYWORD_FIELDS: readonly KeywordPassthroughFieldSpec[] = [
+  {
+    canonical: "failClosed",
+    tool: "on_error",
+    trueValue: "deny",
+    falseValue: "allow",
+    events: new Set(["preToolUse"]),
+  },
+];
 
 const SUPPORTED_CRUSH_EVENTS: ReadonlySet<string> = new Set(CRUSH_HOOK_EVENTS);
 
@@ -61,6 +90,20 @@ const NORMALIZED_CRUSH_TO_CANONICAL_EVENT_NAMES: Record<string, string> = Object
 
 function normalizeCrushEventName(event: string): string {
   return event.replaceAll("_", "").toLowerCase();
+}
+
+/**
+ * The canonical event a Crush event key names, in any spelling Crush accepts,
+ * or the key itself when it has no canonical counterpart (`PermissionResult`).
+ * Used to tell per-event keyword fields where they are honoured.
+ */
+function crushEventToCanonical(crushEvent: string): string {
+  return (
+    lookupOwn({
+      record: NORMALIZED_CRUSH_TO_CANONICAL_EVENT_NAMES,
+      key: normalizeCrushEventName(crushEvent),
+    }) ?? crushEvent
+  );
 }
 
 /** Crush tool events, by normalized spelling, on which a `matcher` is valid. */
@@ -119,7 +162,8 @@ function resolveOverrideCanonicalEvent(key: string): string | null {
  * no Crush event at all (such as the Claude Code spelling `Stop`) is skipped
  * with a warning, since Crush would refuse to load the whole config. A
  * `matcher` is only written on a tool event: Crush rejects the whole config
- * when one appears anywhere else.
+ * when one appears anywhere else. A `failClosed: true` is written as
+ * `on_error: "deny"` on `PreToolUse` and dropped with a warning elsewhere.
  */
 function canonicalToCrushHooks({
   config,
@@ -177,7 +221,13 @@ function canonicalToCrushHooks({
     const allowsMatcher = NORMALIZED_CRUSH_TOOL_EVENTS.has(normalizeCrushEventName(crushEvent));
     const entries: CrushHookEntry[] = [];
     for (const def of defs) {
-      const entry = canonicalDefToCrushEntry({ def, event: crushEvent, allowsMatcher, logger });
+      const entry = canonicalDefToCrushEntry({
+        def,
+        event: crushEvent,
+        canonicalEvent: crushEventToCanonical(crushEvent),
+        allowsMatcher,
+        logger,
+      });
       if (entry !== null) {
         entries.push(entry);
       }
@@ -194,11 +244,13 @@ function canonicalToCrushHooks({
 function canonicalDefToCrushEntry({
   def,
   event,
+  canonicalEvent,
   allowsMatcher,
   logger,
 }: {
   def: HookDefinition;
   event: string;
+  canonicalEvent: string;
   allowsMatcher: boolean;
   logger?: Logger;
 }): CrushHookEntry | null {
@@ -236,11 +288,29 @@ function canonicalDefToCrushEntry({
     // canonical value rounds up so the hook never gets less time.
     entry.timeout = Math.ceil(def.timeout);
   }
+  Object.assign(
+    entry,
+    emitKeywordFields({
+      def,
+      hookType: "command",
+      eventName: canonicalEvent,
+      fields: CRUSH_KEYWORD_FIELDS,
+      warn: (message) => logger?.warn(message),
+    }),
+  );
   return entry;
 }
 
 /** Convert one raw hook entry to a canonical definition, or null to skip. */
-function crushEntryToCanonicalDef(raw: unknown): HookDefinition | null {
+function crushEntryToCanonicalDef({
+  raw,
+  canonicalEvent,
+  logger,
+}: {
+  raw: unknown;
+  canonicalEvent: string;
+  logger?: Logger;
+}): HookDefinition | null {
   if (!isRecord(raw) || typeof raw.command !== "string") {
     return null;
   }
@@ -254,6 +324,16 @@ function crushEntryToCanonicalDef(raw: unknown): HookDefinition | null {
   if (typeof raw.timeout === "number") {
     def.timeout = raw.timeout;
   }
+  Object.assign(
+    def,
+    importKeywordFields({
+      h: raw,
+      hookType: "command",
+      eventName: canonicalEvent,
+      fields: CRUSH_KEYWORD_FIELDS,
+      warn: (message) => logger?.warn(message),
+    }),
+  );
   return def;
 }
 
@@ -263,7 +343,13 @@ function crushEntryToCanonicalDef(raw: unknown): HookDefinition | null {
  * carried under its own name so `buildImportedHooksConfig` files it under the
  * `crush.hooks` override.
  */
-function crushHooksToCanonical(hooksBlock: unknown): HooksConfig["hooks"] {
+function crushHooksToCanonical({
+  hooksBlock,
+  logger,
+}: {
+  hooksBlock: unknown;
+  logger?: Logger;
+}): HooksConfig["hooks"] {
   const canonical: HooksConfig["hooks"] = {};
   if (!isRecord(hooksBlock)) {
     return canonical;
@@ -275,13 +361,9 @@ function crushHooksToCanonical(hooksBlock: unknown): HooksConfig["hooks"] {
     if (isPrototypePollutionKey(crushEvent) || !Array.isArray(rawEntries)) {
       continue;
     }
-    const canonicalEvent =
-      lookupOwn({
-        record: NORMALIZED_CRUSH_TO_CANONICAL_EVENT_NAMES,
-        key: normalizeCrushEventName(crushEvent),
-      }) ?? crushEvent;
+    const canonicalEvent = crushEventToCanonical(crushEvent);
     const defs = rawEntries
-      .map((raw) => crushEntryToCanonicalDef(raw))
+      .map((raw) => crushEntryToCanonicalDef({ raw, canonicalEvent, logger }))
       .filter((def): def is HookDefinition => def !== null);
     if (defs.length === 0) {
       continue;
@@ -299,9 +381,10 @@ function crushHooksToCanonical(hooksBlock: unknown): HooksConfig["hooks"] {
  * `<project>/crush.json` (or an existing `.crush.json`; Crush merges the pair,
  * lists concatenated) at project scope and `~/.config/crush/crush.json` at
  * user scope — as
- * `hooks.<Event>: [{name?, matcher?, command, timeout?}]`. `matcher` is only
+ * `hooks.<Event>: [{name?, matcher?, command, timeout?, on_error?}]`. `matcher` is only
  * valid on tool events (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`,
- * `PermissionRequest`, `PermissionResult`). The `hooks` key is owned outright; every other top-level key
+ * `PermissionRequest`, `PermissionResult`), and `on_error` (v1.1.0+) is only
+ * honoured on `PreToolUse`. The `hooks` key is owned outright; every other top-level key
  * of the file is preserved and the file is never deleted.
  *
  * @see https://github.com/charmbracelet/crush/blob/v0.99.0/docs/hooks/README.md
@@ -390,7 +473,7 @@ export class CrushHooks extends ToolHooks {
   }
 
   toRulesyncHooks({ logger }: { logger?: Logger } = {}): RulesyncHooks {
-    const hooks = crushHooksToCanonical(this.json[CRUSH_HOOKS_KEY]);
+    const hooks = crushHooksToCanonical({ hooksBlock: this.json[CRUSH_HOOKS_KEY], logger });
     return this.toRulesyncHooksDefault({
       fileContent: JSON.stringify(
         buildImportedHooksConfig({ logger, hooks, overrideKey: "crush" }),

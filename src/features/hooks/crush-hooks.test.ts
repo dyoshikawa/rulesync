@@ -117,6 +117,117 @@ describe("CrushHooks", () => {
       });
     });
 
+    it("should write failClosed on a PreToolUse hook as on_error deny", async () => {
+      const logger = createMockLogger();
+      const hooks = await CrushHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({
+          version: 1,
+          hooks: {
+            preToolUse: [
+              { matcher: "Bash", command: "./guard.sh", timeout: 10, failClosed: true },
+              { command: "./open.sh", failClosed: false },
+            ],
+          },
+        }),
+        logger,
+      });
+
+      expect(hooks.getJson()).toEqual({
+        hooks: {
+          PreToolUse: [
+            { matcher: "Bash", command: "./guard.sh", timeout: 10, on_error: "deny" },
+            // `false` is Crush's "allow" default, so it is omitted.
+            { command: "./open.sh" },
+          ],
+        },
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should write failClosed from a crush override key in any Crush spelling of PreToolUse", async () => {
+      const hooks = await CrushHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({
+          version: 1,
+          hooks: {},
+          crush: { hooks: { pre_tool_use: [{ command: "./guard.sh", failClosed: true }] } },
+        }),
+      });
+
+      expect(hooks.getJson()).toEqual({
+        hooks: { PreToolUse: [{ command: "./guard.sh", on_error: "deny" }] },
+      });
+    });
+
+    it("should drop failClosed with a warning on events where Crush ignores on_error", async () => {
+      const logger = createMockLogger();
+      const hooks = await CrushHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks({
+          version: 1,
+          hooks: {
+            postToolUse: [{ command: "./post.sh", failClosed: true }],
+            stop: [{ command: "./stop.sh", failClosed: false }],
+          },
+          crush: { hooks: { PermissionResult: [{ command: "./result.sh", failClosed: true }] } },
+        }),
+        logger,
+      });
+
+      expect(hooks.getJson()).toEqual({
+        hooks: {
+          PostToolUse: [{ command: "./post.sh" }],
+          TurnEnd: [{ command: "./stop.sh" }],
+          PermissionResult: [{ command: "./result.sh" }],
+        },
+      });
+      // A `false` changes nothing when dropped, so only the two `true`s warn.
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Dropping "failClosed" from a "command" hook on "postToolUse"'),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'Dropping "failClosed" from a "command" hook on "PermissionResult"',
+        ),
+      );
+    });
+
+    it("should round-trip a fail-closed PreToolUse guard through import without a warning", async () => {
+      await writeFileContent(
+        join(testDir, "crush.json"),
+        JSON.stringify({
+          hooks: {
+            PreToolUse: [{ matcher: "^bash$", command: "./guard.sh", on_error: "deny" }],
+          },
+        }),
+      );
+      const importLogger = createMockLogger();
+      const imported = (await CrushHooks.fromFile({ outputRoot: testDir })).toRulesyncHooks({
+        logger: importLogger,
+      });
+      expect(imported.getJson().hooks).toEqual({
+        preToolUse: [
+          { type: "command", matcher: "^bash$", command: "./guard.sh", failClosed: true },
+        ],
+      });
+      expect(importLogger.warn).not.toHaveBeenCalled();
+
+      const logger = createMockLogger();
+      const regenerated = await CrushHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: buildRulesyncHooks(imported.getJson()),
+        logger,
+      });
+      expect(regenerated.getJson()).toEqual({
+        hooks: {
+          PreToolUse: [{ matcher: "^bash$", command: "./guard.sh", on_error: "deny" }],
+        },
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     it("should not create the config file for an empty payload at either scope", async () => {
       for (const global of [false, true]) {
         const hooks = await CrushHooks.fromRulesyncHooks({
@@ -510,6 +621,42 @@ describe("CrushHooks", () => {
         ],
       });
       expect(json.crush).toBeUndefined();
+    });
+
+    it("should read on_error back as failClosed on PreToolUse only", () => {
+      const logger = createMockLogger();
+      const hooks = new CrushHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".",
+        relativeFilePath: "crush.json",
+        fileContent: JSON.stringify({
+          hooks: {
+            pre_tool_use: [
+              { command: "./deny.sh", on_error: "deny" },
+              { command: "./allow.sh", on_error: "allow" },
+              { command: "./none.sh" },
+              { command: "./typo.sh", on_error: "DENY" },
+            ],
+            TurnEnd: [{ command: "./after.sh", on_error: "deny" }],
+          },
+        }),
+      });
+
+      const json = hooks.toRulesyncHooks({ logger }).getJson();
+      expect(json.hooks).toEqual({
+        preToolUse: [
+          { type: "command", command: "./deny.sh", failClosed: true },
+          { type: "command", command: "./allow.sh", failClosed: false },
+          { type: "command", command: "./none.sh" },
+          { type: "command", command: "./typo.sh" },
+        ],
+        stop: [{ type: "command", command: "./after.sh" }],
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"DENY" is not a value'));
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Dropping "on_error" from a "command" hook on "stop"'),
+      );
     });
 
     it("should yield no hooks when the config has no hooks block", () => {
