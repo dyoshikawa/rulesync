@@ -219,7 +219,10 @@ describe("WarpfactoryMcp", () => {
     await WarpfactoryMcp.fromRulesyncMcp({
       outputRoot: testDir,
       rulesyncMcp: buildRulesyncMcp({
-        gh: { command: "gh-mcp", env: { GITHUB_TOKEN: "ghp_literalsecret", SAFE: "{{GH_TOKEN}}" } },
+        gh: {
+          command: "gh-mcp",
+          env: { GITHUB_TOKEN: "ghp_plain_secret_value", SAFE: "{{GH_TOKEN}}" },
+        },
         api: {
           url: "https://mcp.example.com/mcp",
           headers: { Authorization: "Bearer ${API_TOKEN}", "X-Key": "{{API_KEY}}" },
@@ -235,7 +238,7 @@ describe("WarpfactoryMcp", () => {
       warnings.some((m) => m.includes('headers "Authorization"') && m.includes("does not expand")),
     ).toBe(true);
     for (const message of warnings) {
-      expect(message).not.toContain("ghp_literalsecret");
+      expect(message).not.toContain("ghp_plain_secret_value");
       expect(message).not.toContain("${API_TOKEN}");
     }
   });
