@@ -208,7 +208,7 @@ const DEEPCODE_SPEC: SettingsJsonHooksSpec = {
  * overwriting it.
  *
  * @see https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
- * @see https://github.com/HKUDS/DeepCode/blob/main/docs/guide/security.md
+ * @see https://github.com/HKUDS/DeepCode/blob/v2.5.0/docs/guide/security.md
  */
 export class DeepcodeHooks extends SettingsJsonHooks {
   static override getSpec(): SettingsJsonHooksSpec {

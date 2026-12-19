@@ -400,13 +400,36 @@ function coverFileEditTools({
  * Generate carries exactly these, and import recognizes a carried
  * `notebook_edit` rule by them, so both read the rules through this one
  * function (`rulesOf` gives the rules of `write` and of `edit`).
+ *
+ * In a carried tool the rules of both share one key, where DeepCode applies
+ * the most specific matching pattern, so a narrower rule of one source tool
+ * would carve its inputs out of the other's catch-all (`write: {"*":
+ * "deny"}` with `edit: {"src/*": "ask"}` would let a patch to `src/a.ts`
+ * only ask). A pattern is therefore raised to the other source tool's
+ * catch-all `ask` / `deny` when that is stricter, unless the other tool
+ * states the same pattern itself; a carve-out of a tool's own catch-all
+ * (`write: {"*": "deny", "src/*": "ask"}`) is kept.
  */
 function fileEditRestrictions(rulesOf: (tool: string) => Rules | undefined): Rules {
   const restrictions: Rules = {};
   for (const tool of FILE_EDIT_SOURCE_TOOLS) {
+    const others = FILE_EDIT_SOURCE_TOOLS.filter((other) => other !== tool).map(
+      (other) => rulesOf(other) ?? {},
+    );
     for (const [pattern, action] of Object.entries(rulesOf(tool) ?? {})) {
       if (action === "allow") continue;
-      mergeStricter({ target: restrictions, rules: { [pattern]: action } });
+      let carried: PermissionAction = action;
+      for (const otherRules of others) {
+        if (Object.hasOwn(otherRules, pattern)) continue;
+        const otherCatchAll = catchAllAction(otherRules);
+        if (
+          otherCatchAll !== undefined &&
+          isStricterAction({ action: otherCatchAll, existing: carried })
+        ) {
+          carried = otherCatchAll;
+        }
+      }
+      mergeStricter({ target: restrictions, rules: { [pattern]: carried } });
     }
   }
   return restrictions;
@@ -485,7 +508,7 @@ function warnOnAllowExclusionsNotCarried({
   );
   warnWithFallback(
     logger,
-    `${TOOL_LABEL}'s ${tools.map(({ tool }) => tool).join(" and ")} tool(s) get the write/edit catch-all ask or deny, but not the allow rule(s) ${dropped.map(({ rule, tools: missing }) => `${rule} (for ${missing.map(({ tool }) => tool).join(", ")})`).join(", ")} carved out of it, since carrying an allow would loosen those tools, so their calls there still follow the catch-all. Add ${tools.map(({ exemptWith }) => `a ${exemptWith} allow rule`).join(" or ")} with the same pattern to exempt them too.`,
+    `${TOOL_LABEL}'s ${tools.map(({ tool }) => tool).join(" and ")} tool(s) get the write/edit catch-all ask or deny, but not the allow rule(s) ${dropped.map(({ rule, tools: missing }) => `${rule} (for ${missing.map(({ tool }) => tool).join(", ")})`).join(", ")} carved out of it, since carrying an allow would loosen those tools, so their calls there still follow the catch-all. To exempt them too, add an allow rule with the same pattern for each tool named: ${tools.map(({ tool, exemptWith }) => `${exemptWith} for ${tool}`).join(" and/or ")}.`,
   );
 }
 
@@ -497,17 +520,21 @@ function warnOnAllowExclusionsNotCarried({
  * `code` must be denied as well where commands must not run.
  *
  * - `code` has no command line or path argument, so DeepCode matches its
- *   rules against `code=<program>`, where only a catch-all is meaningful:
+ *   rules against `code=<program>`, where only a catch-all is meaningful: a
+ *   `bash` pattern made only of `*` is carried as `code`'s `*`, while
  *   command-specific `bash` restrictions are not carried, and the ones
  *   stricter than what `code` ends up with are named in a warning.
  * - Only a restriction is carried, never an `allow`, so `code` is never
- *   looser than without the carry; a `code` rule of its own that the carry
- *   makes stricter is warned about.
+ *   looser than without the carry. A `code` catch-all of its own that the
+ *   carry makes stricter is warned about, and so is a narrower `code` rule
+ *   looser than the carried catch-all: every call is `code=<program>`, so a
+ *   pattern such as `code=*` matches it and, being more specific, wins.
  * - `spawn_agent` can start an external agent, which runs commands of its
  *   own too, but it also starts DeepCode's own sub-agents and is what the
- *   canonical `agent` category controls, so no `bash` rule is carried there;
- *   a warning says so when `spawn_agent` is looser than the strictest `bash`
- *   restriction.
+ *   canonical `agent` category controls (for every target), so no `bash`
+ *   rule is carried there. A warning suggests a DeepCode-only
+ *   `spawn_agent` rule when `spawn_agent` is looser than the `bash`
+ *   catch-all.
  *
  * @see https://github.com/HKUDS/DeepCode/blob/v2.5.0/docs/guide/security.md#access-presets
  * @see https://github.com/HKUDS/DeepCode/blob/v2.5.0/core/harness/code_mode/tool.py
@@ -517,51 +544,99 @@ function coverCodeTool({ byTool, logger }: { byTool: Map<string, Rules>; logger?
   const restrictions = Object.entries(bashRules).filter(([, action]) => action !== "allow");
   if (restrictions.length === 0) return;
 
-  const catchAll = restrictions.find(([pattern]) => pattern === CATCH_ALL_PATTERN);
-  if (catchAll !== undefined) {
+  const bashCatchAll = catchAllAction(bashRules);
+  const carriesCatchAll = bashCatchAll !== undefined && bashCatchAll !== "allow";
+  if (carriesCatchAll) {
+    const ownLooser = Object.entries(byTool.get(CODE_TOOL) ?? {}).filter(
+      ([pattern, action]) =>
+        !isCatchAllPattern(pattern) && isStricterAction({ action: bashCatchAll, existing: action }),
+    );
     const overridden: string[] = [];
-    carryRestrictions({ byTool, toolKey: CODE_TOOL, restrictions: [catchAll], overridden });
+    carryRestrictions({
+      byTool,
+      toolKey: CODE_TOOL,
+      restrictions: [[CATCH_ALL_PATTERN, bashCatchAll]],
+      overridden,
+    });
     if (overridden.length > 0) {
       warnWithFallback(
         logger,
         `${TOOL_LABEL}'s ${CODE_TOOL} tool also gets the bash catch-all ask or deny, since a ${CODE_TOOL} program can run commands itself, and the stricter action wins on a shared pattern, so the looser rule(s) ${overridden.join(", ")} were written with the bash action instead.`,
       );
     }
+    if (ownLooser.length > 0) {
+      warnWithFallback(
+        logger,
+        `${TOOL_LABEL} matches every ${CODE_TOOL} call as code=<program> and applies the most specific matching pattern, so the ${CODE_TOOL} rule(s) ${ownLooser.map(([pattern, action]) => `${describeRule(CODE_TOOL, pattern)} (${action})`).join(", ")} still override the bash catch-all ${bashCatchAll} carried over to ${CODE_TOOL} and can let a ${CODE_TOOL} program run commands; remove them where commands must not run.`,
+      );
+    }
   }
 
-  const codeCatchAll = catchAllAction(byTool.get(CODE_TOOL));
+  const codeCatchAll = effectiveCatchAllAction({ byTool, toolKey: CODE_TOOL });
   const notCarried = restrictions.filter(
     ([pattern, action]) =>
-      pattern !== CATCH_ALL_PATTERN && isStricterAction({ action, existing: codeCatchAll }),
+      !isCatchAllPattern(pattern) && isStricterAction({ action, existing: codeCatchAll }),
   );
   if (notCarried.length > 0) {
+    const example = strictestAction(notCarried.map(([, action]) => action));
     warnWithFallback(
       logger,
-      `${TOOL_LABEL} matches ${CODE_TOOL} rules against the program it runs rather than a command line, so only a bash catch-all ask or deny is carried over to ${CODE_TOOL}, and the bash rule(s) for ${notCarried.map(([pattern]) => quoteValueForWarning(pattern)).join(", ")} do not restrict commands a ${CODE_TOOL} program starts itself; add a "${DEEPCODE_OVERRIDE_KEY}.permission.${CODE_TOOL}" ask or deny rule (for example {"*": "ask"}) where those commands must not run.`,
+      `${TOOL_LABEL} matches ${CODE_TOOL} rules against the program it runs rather than a command line, so only a bash catch-all ask or deny is carried over to ${CODE_TOOL}, and the bash rule(s) for ${notCarried.map(([pattern]) => quoteValueForWarning(pattern)).join(", ")} do not restrict commands a ${CODE_TOOL} program starts itself; add a "${DEEPCODE_OVERRIDE_KEY}.permission.${CODE_TOOL}" ask or deny rule (for example {"*": "${example}"}) where those commands must not run.`,
     );
   }
 
-  const strictest = restrictions.reduce<PermissionAction>(
-    (stricter, [, action]) =>
-      isStricterAction({ action, existing: stricter }) ? action : stricter,
-    "ask",
-  );
-  const spawnAgentAction =
-    catchAllAction(byTool.get(SPAWN_AGENT_TOOL)) ??
-    catchAllAction(byTool.get(ALL_TOOLS_PERMISSION_CATEGORY));
-  if (isStricterAction({ action: strictest, existing: spawnAgentAction })) {
+  if (!carriesCatchAll) return;
+  const spawnAgentAction = effectiveCatchAllAction({ byTool, toolKey: SPAWN_AGENT_TOOL });
+  if (isStricterAction({ action: bashCatchAll, existing: spawnAgentAction })) {
     warnWithFallback(
       logger,
-      `A bash rule does not cover an external agent started with ${TOOL_LABEL}'s ${SPAWN_AGENT_TOOL} tool, which runs commands of its own, and the bash ask/deny rule(s) are not carried over to ${SPAWN_AGENT_TOOL}, since it also starts ${TOOL_LABEL}'s own sub-agents; add an "agent" ${strictest} rule where commands must not run through another agent.`,
+      `A bash rule does not cover an external agent started with ${TOOL_LABEL}'s ${SPAWN_AGENT_TOOL} tool, which runs commands of its own, and the bash catch-all ${bashCatchAll} is not carried over to ${SPAWN_AGENT_TOOL}, since it also starts ${TOOL_LABEL}'s own sub-agents; add a "${DEEPCODE_OVERRIDE_KEY}.permission.${SPAWN_AGENT_TOOL}" ${bashCatchAll} rule where commands must not run through another agent.`,
     );
   }
 }
 
-/** The action of a rule map's catch-all `*`, if it has one. */
+/** Whether a pattern is made only of `*`, which matches every input as `*` does. */
+function isCatchAllPattern(pattern: string): boolean {
+  return /^\*+$/.test(pattern);
+}
+
+/** The strictest of `actions` (at least one). */
+function strictestAction(actions: PermissionAction[]): PermissionAction {
+  return actions.reduce((stricter, action) =>
+    isStricterAction({ action, existing: stricter }) ? action : stricter,
+  );
+}
+
+/**
+ * The strictest action of a rule map's catch-all patterns (`*`, `**`, ...),
+ * if it has one. Equally specific rules are written with the strictest last,
+ * so that is the one DeepCode applies.
+ */
 function catchAllAction(rules: Rules | undefined): PermissionAction | undefined {
-  return rules !== undefined && Object.hasOwn(rules, CATCH_ALL_PATTERN)
-    ? rules[CATCH_ALL_PATTERN]
-    : undefined;
+  const actions = Object.entries(rules ?? {})
+    .filter(([pattern]) => isCatchAllPattern(pattern))
+    .map(([, action]) => action);
+  return actions.length === 0 ? undefined : strictestAction(actions);
+}
+
+/**
+ * The catch-all action a tool is left with: the strictest catch-all of its
+ * own key and of every wildcard key that covers it (the all-tools `*`
+ * included). A covering wildcard's catch-all applies where the tool's key has
+ * none, and generate restates it over a looser catch-all of the tool.
+ */
+function effectiveCatchAllAction({
+  byTool,
+  toolKey,
+}: {
+  byTool: Map<string, Rules>;
+  toolKey: string;
+}): PermissionAction | undefined {
+  const actions = [...byTool.entries()]
+    .filter(([key]) => key === toolKey || toolKeyCovers({ broad: key, narrow: toolKey }))
+    .map(([, rules]) => catchAllAction(rules))
+    .filter((action) => action !== undefined);
+  return actions.length === 0 ? undefined : strictestAction(actions);
 }
 
 /** Group the canonical categories by the DeepCode tool key they map to. */

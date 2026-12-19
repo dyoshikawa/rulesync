@@ -368,9 +368,11 @@ describe("convertToDeepcodePermissions (wildcard tool keys and apply_patch)", ()
       ),
     );
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('Add a "deepcode.permission.apply_patch" allow rule'),
+      expect.stringContaining(
+        'add an allow rule with the same pattern for each tool named: "deepcode.permission.apply_patch" for apply_patch.',
+      ),
     );
-    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('"notebookedit" allow'));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('"notebookedit" for'));
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("were written with"));
   });
 
@@ -412,6 +414,36 @@ describe("convertToDeepcodePermissions (wildcard tool keys and apply_patch)", ()
           expect.stringMatching(/the looser rule\(s\) "notebook_edit" "src\/\*\*" \(allow\)/),
         );
       }
+    }
+  });
+
+  it("should raise a narrower rule of one file tool to the other's stricter catch-all", () => {
+    const permissions = convertToDeepcodePermissions({
+      permission: { write: { "*": "deny" }, edit: { "src/*": "ask" } },
+    });
+
+    // DeepCode would apply the more specific src/* ask to every patch under
+    // src/, although write denies them.
+    expect(permissions.apply_patch).toEqual({ "*": "deny", "src/*": "deny" });
+    expect(permissions.notebook_edit).toEqual({ "*": "deny", "src/*": "deny" });
+    expect(evaluateDeepcode({ permissions, tool: "apply_patch", argument: "src/a.ts" })).toBe(
+      "deny",
+    );
+  });
+
+  it("should keep a carve-out of a file tool's own catch-all", () => {
+    for (const edit of [undefined, { "src/*": "ask" as const }]) {
+      const permissions = convertToDeepcodePermissions({
+        permission: {
+          write: { "*": "deny", "src/*": "ask" },
+          ...(edit === undefined ? {} : { edit }),
+        },
+      });
+
+      expect(permissions.apply_patch).toEqual({ "*": "deny", "src/*": "ask" });
+      expect(evaluateDeepcode({ permissions, tool: "apply_patch", argument: "src/a.ts" })).toBe(
+        "ask",
+      );
     }
   });
 
@@ -530,19 +562,24 @@ describe("convertToDeepcodePermissions (bash restrictions and code mode)", () =>
       });
 
       expect(permissions.spawn_agent).toEqual(agent);
+      // The suggested rule is DeepCode-only: the canonical agent category
+      // would disable subagents for every target.
       expect(warn).toHaveBeenCalledWith(
         expect.stringMatching(
-          /not carried over to spawn_agent, since it also starts DeepCode's own sub-agents; add an "agent" deny rule/,
+          /bash catch-all deny is not carried over to spawn_agent, since it also starts DeepCode's own sub-agents; add a "deepcode\.permission\.spawn_agent" deny rule/,
         ),
       );
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('"agent"'));
     }
   });
 
-  it("should not warn about spawn_agent when it or the all-tools key is at least as strict", () => {
+  it("should not warn about spawn_agent when it, a wildcard or the all-tools key is at least as strict, or bash has no catch-all restriction", () => {
     const permissions: Array<Record<string, Record<string, PermissionAction>>> = [
       { bash: { "*": "ask" }, agent: { "*": "ask" } },
-      { bash: { "rm -rf *": "deny" }, agent: { "*": "deny" } },
+      { bash: { "rm -rf *": "deny" } },
+      { bash: { "*": "allow", "rm -rf *": "deny" } },
       { "*": { "*": "deny" }, bash: { "*": "deny" } },
+      { "spawn_*": { "*": "deny" }, bash: { "*": "deny" } },
     ];
     for (const permission of permissions) {
       const warn = vi.fn();
@@ -550,6 +587,59 @@ describe("convertToDeepcodePermissions (bash restrictions and code mode)", () =>
 
       expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("spawn_agent"));
     }
+  });
+
+  it("should treat a bash pattern made only of * as a catch-all", () => {
+    const warn = vi.fn();
+    const permissions = convertToDeepcodePermissions({
+      permission: { bash: { "**": "deny" }, agent: { "*": "deny" } },
+      logger: { warn } as never,
+    });
+
+    expect(permissions.code).toEqual({ "*": "deny" });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("should not warn about command-specific bash rules a covering wildcard or the all-tools key already restricts in code", () => {
+    const permissions: Array<Record<string, Record<string, PermissionAction>>> = [
+      { "*": { "*": "deny" }, bash: { "git push*": "deny" } },
+      { "co*": { "*": "deny" }, bash: { "git push*": "deny" } },
+    ];
+    for (const permission of permissions) {
+      const warn = vi.fn();
+      convertToDeepcodePermissions({ permission, logger: { warn } as never });
+
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("do not restrict commands"));
+    }
+  });
+
+  it("should suggest the strictest bash action not carried to code", () => {
+    const warn = vi.fn();
+    convertToDeepcodePermissions({
+      permission: { bash: { "git push*": "ask", "rm -rf *": "deny" } },
+      logger: { warn } as never,
+    });
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('(for example {"*": "deny"})'));
+  });
+
+  it("should warn about a narrower code rule that still overrides the carried catch-all", () => {
+    const warn = vi.fn();
+    const permissions = convertToDeepcodePermissions({
+      permission: { bash: { "*": "deny" }, code: { "code=*": "allow" } },
+      logger: { warn } as never,
+    });
+
+    // DeepCode matches the more specific code=* for every program.
+    expect(permissions.code).toEqual({ "*": "deny", "code=*": "allow" });
+    expect(evaluateDeepcode({ permissions, tool: "code", argument: "code=import os" })).toBe(
+      "allow",
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'the code rule(s) "code" "code=*" (allow) still override the bash catch-all deny',
+      ),
+    );
   });
 });
 
@@ -605,6 +695,44 @@ describe("DeepCode permissions never widen a canonical restriction", () => {
         { tool: "notebook_edit", argument: "secrets/a.txt", action: "deny" },
         { tool: "notebook_edit", argument: "x", action: "ask" },
       ],
+    },
+    {
+      name: "a narrower edit ask does not carve patches out of the write catch-all deny",
+      permission: { write: { "*": "deny" }, edit: { "src/*": "ask" } },
+      atLeast: [
+        { tool: "apply_patch", argument: "src/a.ts", action: "deny" },
+        { tool: "notebook_edit", argument: "src/a.ts", action: "deny" },
+        { tool: "apply_patch", argument: "x", action: "deny" },
+      ],
+    },
+    {
+      name: "a narrower edit ask under an edit allow does not carve patches out of the write deny",
+      permission: { write: { "*": "deny" }, edit: { "*": "allow", "src/*": "ask" } },
+      atLeast: [
+        { tool: "apply_patch", argument: "src/a.ts", action: "deny" },
+        { tool: "notebook_edit", argument: "src/a.ts", action: "deny" },
+      ],
+    },
+    {
+      name: "an all-tools allow does not let a narrower edit ask carve patches out of the write deny",
+      permission: { "*": { "*": "allow" }, write: { "*": "deny" }, edit: { "src/*": "ask" } },
+      atLeast: [
+        { tool: "apply_patch", argument: "src/a.ts", action: "deny" },
+        { tool: "notebook_edit", argument: "src/a.ts", action: "deny" },
+      ],
+    },
+    {
+      name: "a path deny of one file tool is kept over the other's catch-all ask",
+      permission: { edit: { "*": "ask" }, write: { "*": "allow", "secret/*": "deny" } },
+      atLeast: [
+        { tool: "apply_patch", argument: "secret/a", action: "deny" },
+        { tool: "apply_patch", argument: "x", action: "ask" },
+      ],
+    },
+    {
+      name: "a bash pattern made only of * reaches code",
+      permission: { bash: { "**": "deny" } },
+      atLeast: [{ tool: "code", argument: "code=import os", action: "deny" }],
     },
     {
       name: "an all-tools deny is kept over looser bash and code rules",
