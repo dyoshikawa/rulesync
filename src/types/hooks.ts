@@ -43,7 +43,7 @@ export const safeString = z.pipe(
  * All canonical hook types — the union of the `type` values accepted by every
  * supported tool:
  * - `command` — universal (Claude Code, Codex CLI, Qwen Code, Cursor, …)
- * - `prompt` — Claude Code, Codex CLI, Qwen Code, Copilot CLI, Cursor, Devin
+ * - `prompt` — Claude Code, Codex CLI, Qwen Code, Copilot CLI, Cursor, Devin, Grok Build
  * - `http` — Claude Code, Qwen Code, Copilot CLI, Grok Build
  * - `agent` — Claude Code, Codex CLI
  * - `mcp_tool` — Claude Code
