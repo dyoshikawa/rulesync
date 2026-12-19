@@ -26,6 +26,8 @@ A Node.js CLI tool that automatically generates configuration files for various 
 npm install -g rulesync
 ```
 
+The npm package requires Node.js 22.22.2 or later on 22.x, 24.15.0 or later on 24.x, or 26.0.0 or later (`^22.22.2 || ^24.15.0 || >=26.0.0`). The Homebrew formula and the single binary do not need Node.js.
+
 Or install from our Homebrew tap (macOS and Linux):
 
 ```bash

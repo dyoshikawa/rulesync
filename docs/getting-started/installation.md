@@ -10,6 +10,11 @@ rulesync --version
 rulesync --help
 ```
 
+The npm package requires Node.js 22.22.2 or later on 22.x, 24.15.0 or later on
+24.x, or 26.0.0 or later (`^22.22.2 || ^24.15.0 || >=26.0.0`, the range its
+dependencies support). The [single binaries](#single-binary) do not need
+Node.js.
+
 ## Homebrew (macOS and Linux)
 
 rulesync ships a self-contained [Homebrew](https://brew.sh/) tap inside this
