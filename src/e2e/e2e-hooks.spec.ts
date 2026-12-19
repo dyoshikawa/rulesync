@@ -930,6 +930,57 @@ describe("E2E: hooks", () => {
     ]);
   });
 
+  it("should round-trip qoder QueryEnd and group sequential/async through import and generate", async () => {
+    const testDir = getTestDir();
+
+    // QueryEnd's matcher is the request's final reason; a group's `sequential`
+    // and `async` are read onto its hooks and written back on the group.
+    const qoderHooks = {
+      QueryEnd: [{ matcher: "error", hooks: [{ type: "command", command: "echo failed" }] }],
+      PreToolUse: [
+        {
+          sequential: true,
+          matcher: "Bash",
+          hooks: [
+            { type: "command", command: "echo first" },
+            { type: "command", command: "echo second" },
+          ],
+        },
+        {
+          async: true,
+          matcher: "Bash",
+          hooks: [{ type: "http", url: "https://example.com/audit" }],
+        },
+      ],
+    };
+    await writeFileContent(
+      join(testDir, ".qoder", "settings.json"),
+      JSON.stringify({ hooks: qoderHooks }, null, 2),
+    );
+
+    await runImport({ target: "qoder", features: "hooks" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.hooks.queryEnd).toEqual([
+      { type: "command", command: "echo failed", matcher: "error" },
+    ]);
+    expect(imported.hooks.preToolUse).toEqual([
+      { type: "command", command: "echo first", sequential: true, matcher: "Bash" },
+      { type: "command", command: "echo second", sequential: true, matcher: "Bash" },
+      { type: "http", url: "https://example.com/audit", async: true, matcher: "Bash" },
+    ]);
+    expect(imported.qoder).toBeUndefined();
+
+    await removeFile(join(testDir, ".qoder", "settings.json"));
+    const { stdout, stderr } = await runGenerate({ target: "qoder", features: "hooks" });
+
+    const generated = JSON.parse(await readFileContent(join(testDir, ".qoder", "settings.json")));
+    expect(generated.hooks).toEqual(qoderHooks);
+    expect(`${stdout}${stderr}`).not.toContain("Skipped matcher hook(s)");
+  });
+
   it("should generate devin hooks", async () => {
     const testDir = getTestDir();
 

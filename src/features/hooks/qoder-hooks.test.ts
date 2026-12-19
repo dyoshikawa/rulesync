@@ -65,14 +65,170 @@ describe("QoderHooks", () => {
       expect(qoderHooks.getRelativeDirPath()).toBe(".qoder");
       expect(qoderHooks.getRelativeFilePath()).toBe("settings.json");
       const parsed = JSON.parse(qoderHooks.getFileContent());
-      expect(Object.keys(parsed.hooks)).toHaveLength(29);
+      // The 29 documented events plus `Setup`, which the shipped CLI still reads.
+      expect(Object.keys(parsed.hooks)).toHaveLength(30);
       expect(parsed.hooks.UserPromptSubmit[0].hooks[0].command).toBe("beforeSubmitPrompt.sh");
       expect(parsed.hooks.PostToolUseFailure[0].hooks[0].command).toBe("postToolUseFailure.sh");
       expect(parsed.hooks.TeammateIdle[0].hooks[0].command).toBe("teammateIdle.sh");
       expect(parsed.hooks.Setup[0].hooks[0].command).toBe("setup.sh");
       expect(parsed.hooks.PreModelSwitch[0].hooks[0].command).toBe("preModelSwitch.sh");
       expect(parsed.hooks.PostModelSwitch[0].hooks[0].command).toBe("postModelSwitch.sh");
+      expect(parsed.hooks.QueryEnd[0].hooks[0].command).toBe("queryEnd.sh");
       expect(JSON.stringify(parsed.hooks)).not.toContain("model.sh");
+    });
+
+    it("should write queryEnd as QueryEnd with its reason matcher", async () => {
+      const rulesyncHooks = buildRulesyncHooks(testDir, {
+        version: 1,
+        hooks: {
+          queryEnd: [{ type: "command", command: "log-outcome.sh", matcher: "error|abort" }],
+        },
+      });
+
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      const qoderHooks = await QoderHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      expect(JSON.parse(qoderHooks.getFileContent()).hooks).toEqual({
+        QueryEnd: [
+          { matcher: "error|abort", hooks: [{ type: "command", command: "log-outcome.sh" }] },
+        ],
+      });
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { timeout: 15, warns: false },
+      { timeout: 16, warns: true },
+    ])(
+      "should warn about a queryEnd timeout over 15 seconds only (timeout $timeout)",
+      async ({ timeout, warns }) => {
+        const rulesyncHooks = buildRulesyncHooks(testDir, {
+          version: 1,
+          hooks: {
+            queryEnd: [
+              { type: "command", command: "a.sh", timeout: 3 },
+              { type: "command", command: "b.sh", timeout },
+            ],
+          },
+        });
+
+        const logger = createMockLogger();
+        const warnSpy = vi.spyOn(logger, "warn");
+        const qoderHooks = await QoderHooks.fromRulesyncHooks({
+          outputRoot: testDir,
+          rulesyncHooks,
+          validate: false,
+          logger,
+        });
+
+        // The value is written as authored; Qoder caps it.
+        expect(JSON.parse(qoderHooks.getFileContent()).hooks.QueryEnd[0].hooks[1].timeout).toBe(
+          timeout,
+        );
+        if (warns) {
+          expect(warnSpy).toHaveBeenCalledWith(
+            expect.stringContaining(`a timeout of ${timeout} seconds is cut to 15`),
+          );
+        } else {
+          expect(warnSpy).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it("should check the qoder override's QueryEnd timeout instead of the shared one", async () => {
+      const rulesyncHooks = buildRulesyncHooks(testDir, {
+        version: 1,
+        hooks: { queryEnd: [{ type: "command", command: "shared.sh", timeout: 60 }] },
+        qoder: { hooks: { QueryEnd: [{ type: "command", command: "own.sh", timeout: 20 }] } },
+      });
+
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      await QoderHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("a timeout of 20 seconds"));
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("60 seconds"));
+    });
+
+    it("should write sequential on a matcher group when any of its hooks asks for it", async () => {
+      const rulesyncHooks = buildRulesyncHooks(testDir, {
+        version: 1,
+        hooks: {
+          preToolUse: [
+            { type: "command", command: "a.sh", matcher: "Bash", sequential: true },
+            { type: "command", command: "b.sh", matcher: "Bash" },
+            { type: "command", command: "c.sh", matcher: "Edit", sequential: false },
+          ],
+        },
+      });
+
+      const qoderHooks = await QoderHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+      });
+
+      expect(JSON.parse(qoderHooks.getFileContent()).hooks.PreToolUse).toEqual([
+        {
+          sequential: true,
+          matcher: "Bash",
+          hooks: [
+            { type: "command", command: "a.sh" },
+            { type: "command", command: "b.sh" },
+          ],
+        },
+        { matcher: "Edit", hooks: [{ type: "command", command: "c.sh" }] },
+      ]);
+    });
+
+    it("should keep command-hook async on the hook and give async non-command hooks a group of their own", async () => {
+      const rulesyncHooks = buildRulesyncHooks(testDir, {
+        version: 1,
+        hooks: {
+          postToolUse: [
+            { type: "command", command: "bg.sh", matcher: "Bash", async: true },
+            { type: "http", url: "https://example.com/a", matcher: "Bash", async: true },
+            { type: "http", url: "https://example.com/b", matcher: "Bash" },
+          ],
+        },
+      });
+
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      const qoderHooks = await QoderHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      expect(JSON.parse(qoderHooks.getFileContent()).hooks.PostToolUse).toEqual([
+        {
+          matcher: "Bash",
+          hooks: [
+            { type: "command", command: "bg.sh", async: true },
+            { type: "http", url: "https://example.com/b" },
+          ],
+        },
+        {
+          async: true,
+          matcher: "Bash",
+          hooks: [{ type: "http", url: "https://example.com/a" }],
+        },
+      ]);
+      // The group carries the http hook's `async`, so nothing is dropped.
+      expect(warnSpy).not.toHaveBeenCalled();
     });
 
     it("should keep the destination-model matcher on model-switch hooks and warn that PreModelSwitch cannot block", async () => {
@@ -702,6 +858,122 @@ describe("QoderHooks", () => {
       expect(json.hooks.stop?.[1]).not.toHaveProperty("maxTurns");
       // A turn count must be a positive integer, so 0 is not imported.
       expect(json.hooks.stop?.[2]).not.toHaveProperty("maxTurns");
+    });
+
+    it("should import QueryEnd as the canonical queryEnd event", () => {
+      const qoderHooks = new QoderHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".qoder",
+        relativeFilePath: "settings.json",
+        fileContent: JSON.stringify({
+          hooks: {
+            QueryEnd: [
+              {
+                matcher: "error",
+                hooks: [{ type: "command", command: "on-error.sh", timeout: 10 }],
+              },
+            ],
+          },
+        }),
+        validate: false,
+      });
+
+      const json = qoderHooks.toRulesyncHooks().getJson();
+
+      expect(json.hooks.queryEnd).toEqual([
+        { type: "command", command: "on-error.sh", timeout: 10, matcher: "error" },
+      ]);
+      expect((json as Record<string, unknown>).qoder).toBeUndefined();
+    });
+
+    it("should read group sequential onto every hook and group async onto hooks without their own", () => {
+      const qoderHooks = new QoderHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".qoder",
+        relativeFilePath: "settings.json",
+        fileContent: JSON.stringify({
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: "Bash",
+                sequential: true,
+                async: true,
+                hooks: [
+                  { type: "command", command: "a.sh" },
+                  { type: "command", command: "b.sh", async: false },
+                  { type: "prompt", prompt: "Log it" },
+                ],
+              },
+              { matcher: "Edit", hooks: [{ type: "command", command: "c.sh" }] },
+            ],
+          },
+        }),
+        validate: false,
+      });
+
+      const json = qoderHooks.toRulesyncHooks().getJson();
+
+      expect(json.hooks.preToolUse).toEqual([
+        { type: "command", command: "a.sh", sequential: true, async: true, matcher: "Bash" },
+        { type: "command", command: "b.sh", async: false, sequential: true, matcher: "Bash" },
+        { type: "prompt", prompt: "Log it", sequential: true, async: true, matcher: "Bash" },
+        { type: "command", command: "c.sh", matcher: "Edit" },
+      ]);
+    });
+
+    it("should drop a non-boolean group sequential or async with a warning", () => {
+      const qoderHooks = new QoderHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".qoder",
+        relativeFilePath: "settings.json",
+        fileContent: JSON.stringify({
+          hooks: {
+            Stop: [{ sequential: "yes", async: 1, hooks: [{ type: "command", command: "s.sh" }] }],
+          },
+        }),
+        validate: false,
+      });
+
+      const logger = createMockLogger();
+      const warnSpy = vi.spyOn(logger, "warn");
+      const json = qoderHooks.toRulesyncHooks({ logger }).getJson();
+
+      expect(json.hooks.stop).toEqual([{ type: "command", command: "s.sh" }]);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('unusable "sequential"'));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('unusable "async"'));
+    });
+
+    it("should round-trip group sequential and async through generate", async () => {
+      const original = {
+        PreToolUse: [
+          {
+            sequential: true,
+            matcher: "Bash",
+            hooks: [{ type: "command", command: "a.sh", async: false }],
+          },
+          {
+            sequential: true,
+            async: true,
+            matcher: "Bash",
+            hooks: [{ type: "prompt", prompt: "Log it" }],
+          },
+        ],
+      };
+      const imported = new QoderHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".qoder",
+        relativeFilePath: "settings.json",
+        fileContent: JSON.stringify({ hooks: original }),
+        validate: false,
+      }).toRulesyncHooks();
+
+      const regenerated = await QoderHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks: imported,
+        validate: false,
+      });
+
+      expect(JSON.parse(regenerated.getFileContent()).hooks).toEqual(original);
     });
 
     it("should round-trip rewakeMessage and rewakeSummary on command hooks", () => {

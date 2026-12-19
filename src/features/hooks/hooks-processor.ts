@@ -200,6 +200,17 @@ type ToolHooksFactory = {
    */
   overrideOnlyEvents?: readonly string[];
   /**
+   * Whether an override-block key outside `supportedEvents` and
+   * `overrideOnlyEvents` (a native event name an import filed there), when
+   * the adapter emits it at all, is written verbatim with its `matcher`. Such
+   * an event is left out of the "Skipped matcher hook(s)" check, which only
+   * knows the matcher rules of the events the target declares. Set for every
+   * adapter built on the shared hooks converter (see
+   * {@link converterCapabilities}); one that also sets
+   * `dropsUnknownOverrideEvents` emits no such key.
+   */
+  writesUnknownOverrideEventsVerbatim?: boolean;
+  /**
    * Rewrites the keys of the tool-specific override block the way the adapter
    * reads them (for example a native name of a mapped event read as its
    * canonical event), so the processor's warnings see the events the adapter
@@ -320,8 +331,15 @@ function unsupportedMatcherEventNames({
   if (factory.supportsMatcher && !factory.matcherEvents) return [];
 
   const matcherEvents = factory.matcherEvents ? new Set(factory.matcherEvents) : undefined;
+  const declaredEvents: ReadonlySet<string> = new Set([
+    ...factory.supportedEvents,
+    ...(factory.overrideOnlyEvents ?? []),
+  ]);
   const eventsWithMatcher = new Set<string>();
   for (const [event, definitions] of Object.entries(effectiveHooks)) {
+    // An override-only native event the adapter writes verbatim keeps its
+    // matcher, and whether the tool honours it there is the tool's call.
+    if (factory.writesUnknownOverrideEventsVerbatim && !declaredEvents.has(event)) continue;
     const supportsEventMatcher =
       factory.supportsMatcher && matcherEvents?.has(event as HookEvent) === true;
     if (supportsEventMatcher) continue;
@@ -494,6 +512,7 @@ function converterCapabilities(
   | "supportsPerHookIf"
   | "supportsPerHookWhen"
   | "supportsCommandRegex"
+  | "writesUnknownOverrideEventsVerbatim"
 > {
   if (!config.supportedHookTypes) {
     throw new Error("Hooks converter config must declare its supportedHookTypes");
@@ -517,6 +536,9 @@ function converterCapabilities(
     ...(passesThroughIf ? { supportsPerHookIf: true } : {}),
     ...(passesThroughWhen ? { supportsPerHookWhen: true } : {}),
     ...(passesThroughCommandRegex ? { supportsCommandRegex: true } : {}),
+    // `canonicalToToolHooks` writes an override key it has no mapping for
+    // under that very name, with its matcher.
+    writesUnknownOverrideEventsVerbatim: true,
   };
 }
 
@@ -563,6 +585,8 @@ function qoderHooksFactory(hooksClass: typeof QoderHooks): ToolHooksFactory {
       // The matcher is the destination model of an explicit model switch.
       "preModelSwitch",
       "postModelSwitch",
+      // The matcher is the request's final `reason` (`end_turn`, `abort`, …).
+      "queryEnd",
     ],
   };
 }

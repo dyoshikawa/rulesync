@@ -332,6 +332,7 @@ export const HOOK_EVENTS = [
   "preSkillShellCommand",
   "modelResolve",
   "sessionTitle",
+  "queryEnd",
 ] as const;
 
 /** All canonical hook event names. */
@@ -1077,6 +1078,14 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
   // Qoder's `PreModelSwitch` is notification-only and cannot block the switch.
   preModelSwitch: "PreModelSwitch",
   postModelSwitch: "PostModelSwitch",
+  // Fires once when a main-conversation request reaches its final outcome
+  // (not for `/btw` side questions or subagent turns); the matcher is the
+  // `reason` (`end_turn`, `abort`, `max_turns`, `error`,
+  // `repeated_tool_call_denied`). Notification-only. All `QueryEnd` hooks
+  // share one wait of 5 seconds by default, which `timeout` raises to at most
+  // 15 seconds. Shipped in `@qoder-ai/qodercli` 1.1.110+.
+  // https://docs.qoder.com/cli/hooks-reference
+  queryEnd: "QueryEnd",
 } satisfies Partial<Record<HookEvent, string>>;
 
 /**
@@ -1086,9 +1095,10 @@ export const CANONICAL_TO_QODER_EVENT_NAMES: Record<string, string> = {
  * `<project>/.qoder/settings.json` and `<project>/.qoder/settings.local.json`
  * in the Claude-Code-shaped layout: PascalCase event names, a `matcher` per
  * group, and `command` / `http` / `prompt` / `agent` handlers with a `timeout`
- * in seconds. These are the 29 documented events; Claude Code's
- * `MessageDisplay`, `UserPromptExpansion`, `PostToolBatch` and `DirectoryAdded`
- * have no Qoder counterpart.
+ * in seconds. These are the 29 documented events, plus `Setup`, which the
+ * hooks reference no longer lists but the shipped CLI (1.2.x) still defines;
+ * Claude Code's `MessageDisplay`, `UserPromptExpansion`, `PostToolBatch` and
+ * `DirectoryAdded` have no Qoder counterpart.
  *
  * @see https://docs.qoder.com/en/cli/hooks-reference
  * @see https://docs.qoder.com/en/cli/hooks
