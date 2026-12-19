@@ -110,8 +110,9 @@ export const HookDefinitionSchema = z.looseObject({
   // Kiro IDE: whether the hook is active. Kiro writes `enabled` on every hook
   // entry and defaults it to `true`; without a canonical home, importing a
   // deliberately disabled hook and regenerating would silently switch it back
-  // on. The Kiro IDE emitter and ZCode's per-hook passthrough read and write
-  // it; other targets warn and emit the hook as active.
+  // on. The Kiro IDE emitter and the per-hook `enabled` fields of ZCode,
+  // Cortex Code, Zero and Qwen Code read and write it; other targets warn and
+  // emit the hook as active.
   // https://kiro.dev/docs/hooks/
   enabled: z.optional(z.boolean()),
   // Kiro: a confirmation prompt (`question` + `options[{ id, label, run }]`,
@@ -1465,6 +1466,12 @@ export const HooksConfigSchema = z.looseObject({
       hooks: z.optional(hooksRecordSchema),
       // Qwen Code top-level switch that disables every hook when true.
       disableAllHooks: z.optional(z.boolean()),
+      // Qwen Code's persistent per-hook disable list (`hooks.disabled` in
+      // settings.json, v0.30.0+): hook names or stable hook keys
+      // (`v1:<Event>:<matcher-or-*>:<hash>`). When absent, generate keeps the
+      // list already in the file.
+      // https://github.com/QwenLM/qwen-code/blob/v0.30.6/docs/users/features/hooks.md#disabling-individual-hooks
+      hooksDisabled: z.optional(z.array(safeString)),
     }),
   ),
 });

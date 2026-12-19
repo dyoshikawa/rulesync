@@ -85,6 +85,9 @@ const toolScopedMcpSchema = z.looseObject({
  * (MoonshotAI/kimi-code#4210). `reconnectInitialDelayMs` / `reconnectMaxDelayMs`
  * (Kimi Code 2.4.0) set the first delay and the cap of the automatic reconnect
  * backoff for workspace-level servers (MoonshotAI/kimi-code#4283).
+ * `maxStdioMessageBytes` (Kimi Code 2.10.1, MoonshotAI/kimi-code#5854) caps one
+ * newline-delimited message from a stdio server (default 32 MiB); a larger one
+ * closes the connection and stops the server.
  *
  * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
  */
@@ -92,6 +95,7 @@ const kimiCodeScopedMcpSchema = z.extend(toolScopedMcpSchema, {
   startupTimeoutMs: z.optional(z.number()),
   startupWaitMs: z.optional(z.int().check(z.nonnegative(), z.lte(2147483647))),
   toolTimeoutMs: z.optional(z.number()),
+  maxStdioMessageBytes: z.optional(z.int().check(z.gte(1), z.lte(536870888))),
   defaultDeferred: z.optional(z.boolean()),
   reconnectInitialDelayMs: z.optional(z.int().check(z.nonnegative())),
   reconnectMaxDelayMs: z.optional(z.int().check(z.nonnegative())),
@@ -175,6 +179,7 @@ export const RulesyncMcpFileSchema = z.looseObject({
   vibe: z.optional(toolScopedMcpSchema),
   warp: z.optional(toolScopedMcpSchema),
   warpcli: z.optional(toolScopedMcpSchema),
+  warpfactory: z.optional(toolScopedMcpSchema),
   xum: z.optional(toolScopedMcpSchema),
   zed: z.optional(toolScopedMcpSchema),
 });
