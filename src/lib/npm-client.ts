@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { Logger } from "../utils/logger.js";
+import { QUERY_PLACEHOLDER } from "../utils/url-for-log.js";
 import { findControlCharacter } from "../utils/validation.js";
 import {
   redactRequestUrlForLog,
@@ -208,28 +209,45 @@ export function resolveNpmToken(params: {
   return fallback;
 }
 
+/**
+ * `registryUrl` with a `/` at the end of its path, which is where the package
+ * name goes: `https://r.example/npm/`, and `https://r.example/npm/?x=1` for
+ * `https://r.example/npm?x=1` (a `/` after the query string would leave the
+ * path `/npm`, whose last segment the package name would replace). The query
+ * string and the fragment stay where they are; resolving the package name
+ * against the result drops them.
+ */
+function withTrailingPathSlash(registryUrl: string): string {
+  const cut = registryUrl.search(/[?#]/);
+  const path = cut === -1 ? registryUrl : registryUrl.slice(0, cut);
+  return path.endsWith("/") ? registryUrl : `${path}/${registryUrl.slice(path.length)}`;
+}
+
 /** Build the packument URL for a (possibly scoped) package on a registry. */
 export function buildPackumentUrl(params: { registryUrl: string; packageName: string }): string {
   const { registryUrl, packageName } = params;
   // Validate here too so the URL can never carry extra path segments, even if a
   // caller skips the fetch-level validation.
   validateNpmPackageName(packageName);
-  const base = registryUrl.endsWith("/") ? registryUrl : `${registryUrl}/`;
   // Scoped package names keep the "@" but encode the slash, per the npm registry API.
   const encodedName = packageName.replaceAll("/", "%2F");
-  return new URL(encodedName, base).toString();
+  return new URL(encodedName, withTrailingPathSlash(registryUrl)).toString();
 }
 
 /**
  * The packument URL as a message shows it: the registry URL without its
  * credentials, followed by the package name. Built from the two parts rather
  * than by redacting the whole URL, where the `@` of a scoped package would
- * read as the end of user information.
+ * read as the end of user information. The `?…` that stands for the
+ * registry's query string is left out, since the request does not carry it.
  */
 function packumentUrlForLog(params: { registryUrl: string; packageName: string }): string {
   const { registryUrl, packageName } = params;
-  const base = registryUrl.endsWith("/") ? registryUrl : `${registryUrl}/`;
-  return `${redactSourceForLog(base)}${packageName.replaceAll("/", "%2F")}`;
+  const shown = redactSourceForLog(withTrailingPathSlash(registryUrl));
+  const base = shown.endsWith(QUERY_PLACEHOLDER)
+    ? shown.slice(0, -QUERY_PLACEHOLDER.length)
+    : shown;
+  return `${base}${packageName.replaceAll("/", "%2F")}`;
 }
 
 async function fetchWithTimeout(params: {

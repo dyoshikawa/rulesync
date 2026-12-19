@@ -25,6 +25,20 @@ describe("redactUrlForLog", () => {
     ["a percent-encoded '@' in the password", "https://user:PASSWORD%40SECRET@example.com/mcp"],
     ["a fullwidth '@'", "https://user:PASSWORD-SECRET\uFF20example.com/mcp"],
     ["a small '@'", "https://user:PASSWORD-SECRET\uFE6Bexample.com/mcp"],
+    // The URL does not parse: the parser reads `SECRET%40example.com` as a port.
+    ["a percent-encoded '@' as the separator", "https://user:SECRET%40example.com/mcp"],
+    [
+      "a percent-encoded '@' in the password and as the separator",
+      "https://user:PART%40SECRET%40example.com/mcp",
+    ],
+    [
+      "a literal '@' in the user name and a percent-encoded '@' as the separator",
+      "https://user@corp.example:SECRET%40example.com/mcp",
+    ],
+    [
+      "a fullwidth '@' in the user name and a percent-encoded '@' as the separator",
+      "https://user\uFF20corp.example:SECRET%40example.com/mcp",
+    ],
   ])("should hide user information with %s", (_label, url) => {
     const redacted = redactUrlForLog(url);
 
@@ -53,24 +67,56 @@ describe("redactUrlForLog", () => {
   );
 
   it.each([
-    ["a percent-encoded '@' as the separator", "https://user:SECRET%40example.com/mcp"],
+    ["a query string", "https://user:SECRET%40example.com?key=SECRET", "https://***@example.com?…"],
+    ["a fragment", "https://user:SECRET%40example.com#SECRET", "https://***@example.com"],
+    // As with `@`, nothing follows the scheme when the last `%40` comes after a `?`.
     [
-      "a percent-encoded '@' in the password and as the separator",
-      "https://user:PART%40SECRET%40example.com/mcp",
+      "a '%40' in the query string",
+      "https://user:SECRET%40example.com/mcp?email=me%40example.com",
+      "https://***…",
     ],
-  ])("should hide user information when the URL does not parse and has %s", (_label, url) => {
-    const redacted = redactUrlForLog(url);
+    // As with `@`, a `%40` in the path hides the host and the path before it.
+    [
+      "a '%40' in the path",
+      "https://user:SECRET%40example.com/users/%40me/mcp",
+      "https://***@me/mcp",
+    ],
+    ["no scheme", "user:SECRET%40example.com/mcp", "***@example.com/mcp"],
+    [
+      "a literal '@' in the user name and a query string",
+      "https://me@corp.example:SECRET%40example.com/mcp?key=SECRET",
+      "https://***@example.com/mcp?…",
+    ],
+  ])(
+    "should hide user information before a percent-encoded '@' followed by %s",
+    (_label, url, expected) => {
+      const redacted = redactUrlForLog(url);
 
-    expect(redacted).toBe("https://***@example.com/mcp");
-    expect(redacted).not.toContain("user");
-    expect(redacted).not.toContain("SECRET");
-    expect(redacted).not.toContain("PART");
-  });
+      expect(redacted).toBe(expected);
+      expect(redacted).not.toContain("SECRET");
+    },
+  );
 
   it("should keep a percent-encoded '@' in the path of a URL that parses", () => {
     expect(redactUrlForLog("https://example.com/users/%40me/mcp")).toBe(
       "https://example.com/users/%40me/mcp",
     );
+    expect(redactUrlForLog("https://me@example.com/users/%40me/mcp")).toBe(
+      "https://***@example.com/users/%40me/mcp",
+    );
+  });
+
+  it.each([
+    ["file:///home/me%40work/repo", "file:///home/me%40work/repo"],
+    ["file:///home/me@work/repo", "file:///home/me@work/repo"],
+    ["file:///home/me@work/repo?token=SECRET#SECRET", "file:///home/me@work/repo?…"],
+  ])("should keep an '@' in the path of a file URL without an authority: %s", (url, expected) => {
+    expect(redactUrlForLog(url)).toBe(expected);
+  });
+
+  it("should take a percent-encoded '@' in a URL without an authority for a separator", () => {
+    // `mailto:me%40example.com` has the shape of `user:SECRET%40example.com`.
+    expect(redactUrlForLog("mailto:me%40example.com")).toBe("***@example.com");
   });
 
   it("should keep the host of an IPv6 address after user information", () => {
@@ -158,6 +204,12 @@ describe("quoteUrlForLog", () => {
     const quoted = quoteUrlForLog(`https://example.com/${"a".repeat(1_000_000)}?key=SECRET`);
 
     expect(quoted).toBe(`"https://example.com/${"a".repeat(180)}…(truncated)"`);
+  });
+
+  it("should hide user information before a percent-encoded '@'", () => {
+    expect(quoteUrlForLog("https://user:SECRET%40example.com/mcp?key=SECRET")).toBe(
+      `"https://***@example.com/mcp?…"`,
+    );
   });
 
   it("should leave no control character to escape inside the quotes", () => {
