@@ -112,7 +112,7 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Cursor                    |  ✅   |   ✅   | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
 | deepagents-cli            |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | Factory Droid             |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |   ✅   |           |
-| fx                        |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
+| fx                        |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | OpenCode                  |  ✅   |        | ✅  |   ✅   |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | OpenCode V1               |  ✅   |        | ✅  |   ✅   |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |           |
 | OpenClaw                  |  ✅   |        | ✅  |        |          |           |   ✅   |       |             |        |           |
