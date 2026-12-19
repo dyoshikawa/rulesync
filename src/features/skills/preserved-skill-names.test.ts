@@ -1,55 +1,42 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ClaudecodeSkill } from "./claudecode-skill.js";
-import { rejectPreservedSkills } from "./preserved-skill-names.js";
-import { TaktSkill } from "./takt-skill.js";
+import { PreservedSkillNames } from "./preserved-skill-names.js";
 
-const claudecodeSkill = (dirName: string): ClaudecodeSkill =>
-  ClaudecodeSkill.forDeletion({
-    outputRoot: "/project",
-    relativeDirPath: ".claude/skills",
-    dirName,
-    global: false,
+describe("PreservedSkillNames", () => {
+  it("holds no names for an empty list", () => {
+    const preserved = new PreservedSkillNames({ names: [] });
+
+    expect(preserved.hasNames()).toBe(false);
+    expect(preserved.isPreserved("anything")).toBe(false);
   });
 
-describe("rejectPreservedSkills", () => {
-  it("returns every candidate when no name is preserved", () => {
-    const items = [claudecodeSkill("a"), claudecodeSkill("b")];
+  it("preserves exactly the listed names", () => {
+    const preserved = new PreservedSkillNames({ names: ["lark-doc", "x"] });
 
-    expect(rejectPreservedSkills({ items, preservedSkillNames: [] })).toBe(items);
+    expect(preserved.isPreserved("lark-doc")).toBe(true);
+    expect(preserved.isPreserved("x")).toBe(true);
+    expect(preserved.isPreserved("removed")).toBe(false);
+    expect(preserved.isPreserved("lark-doc-2")).toBe(false);
   });
 
-  it("drops the candidates whose skill name is listed, and keeps the rest", () => {
-    const items = [claudecodeSkill("lark-doc"), claudecodeSkill("removed"), claudecodeSkill("x")];
+  it("matches names case-insensitively", () => {
+    const preserved = new PreservedSkillNames({ names: ["lark-doc"] });
 
-    const result = rejectPreservedSkills({
-      items,
-      preservedSkillNames: ["lark-doc", "x"],
-    });
-
-    expect(result.map((d) => d.getDirName())).toEqual(["removed"]);
+    expect(preserved.isPreserved("Lark-Doc")).toBe(true);
   });
 
-  it("matches names case-insensitively, keeping the candidate on a mismatch in case", () => {
-    const items = [claudecodeSkill("Lark-Doc"), claudecodeSkill("removed")];
+  it("reports no unmatched name before any skills directory was observed", () => {
+    const preserved = new PreservedSkillNames({ names: ["lark-doc"] });
 
-    const result = rejectPreservedSkills({ items, preservedSkillNames: ["lark-doc"] });
-
-    expect(result.map((d) => d.getDirName())).toEqual(["removed"]);
+    expect(preserved.getUnmatchedNames()).toEqual([]);
   });
 
-  it("matches a flattening target's file stem rather than its path", () => {
-    const takt = (dirName: string): TaktSkill =>
-      TaktSkill.forDeletion({
-        outputRoot: "/project",
-        relativeDirPath: ".takt/facets/knowledge",
-        dirName,
-        global: false,
-      });
-    const items = [takt("lark-doc"), takt("removed")];
+  it("reports, as written, each listed name no observed directory holds", () => {
+    const preserved = new PreservedSkillNames({ names: ["Lark-Doc", "lark-wiki", "typo"] });
 
-    const result = rejectPreservedSkills({ items, preservedSkillNames: ["lark-doc"] });
+    preserved.observe(["lark-doc", "unrelated"]);
+    preserved.observe(["lark-wiki"]);
 
-    expect(result.map((d) => d.getDirName())).toEqual(["removed"]);
+    expect(preserved.getUnmatchedNames()).toEqual(["typo"]);
   });
 });

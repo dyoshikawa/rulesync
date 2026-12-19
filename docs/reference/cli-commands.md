@@ -238,7 +238,8 @@ The `generate` command reads source files from one or more rulesync source trees
 > - With `"preserveUnownedSkills": true`, retiring `skills` removes only the
 >   skill directories the current `.rulesync/skills/` sources generate for the
 >   retired tool; any other skill there is kept. With a list of skill names
->   instead, it removes every skill of the retired tool except the named ones.
+>   instead, it removes every skill of the retired tool except the named ones
+>   that the current sources do not generate.
 
 > **Note on `--delete` and shared output directories:** Several targets write
 > into one directory on purpose — `.agents/agents/`, `.agents/skills/`, and the

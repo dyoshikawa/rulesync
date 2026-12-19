@@ -29,7 +29,7 @@ import {
   type HermesProjectPluginName,
 } from "../features/shared/hermes-project-plugin-activation.js";
 import { mergePluginManifestResults } from "../features/shared/plugin-manifest-writer.js";
-import { rejectPreservedSkills } from "../features/skills/preserved-skill-names.js";
+import { PreservedSkillNames } from "../features/skills/preserved-skill-names.js";
 import { withRulesyncSkillCache } from "../features/skills/rulesync-skill-cache.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
@@ -44,7 +44,7 @@ import type { Feature, FeatureOptions } from "../types/features.js";
 import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { stripControlCharacters } from "../utils/control-characters.js";
+import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
   directoryExists,
@@ -78,6 +78,7 @@ import {
 import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
 import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
+import { loadSkillSweepCandidates } from "./skill-sweep-candidates.js";
 
 export type GenerateResult = {
   rulesCount: number;
@@ -293,8 +294,10 @@ async function processDirFeatureGeneration(params: {
   processor: DirFeatureProcessor;
   toolDirs: AiDir[];
   sweepPlan: OrphanSweepPlan;
+  /** The list form of `preserveUnownedSkills`, shared by every target of the run. */
+  preservedSkills: PreservedSkillNames;
 }): Promise<FeatureGenerateResult> {
-  const { config, processor, toolDirs, sweepPlan } = params;
+  const { config, processor, toolDirs, sweepPlan, preservedSkills } = params;
 
   let totalCount = 0;
   const allPaths: string[] = [];
@@ -354,18 +357,21 @@ async function processDirFeatureGeneration(params: {
     // skills it names, so a skill removed from `.rulesync/skills/` is still
     // swept while the named third-party ones stay.
     const preserveUnownedSkills = config.getPreserveUnownedSkills();
-    const preservedSkillNames = config.getPreservedSkillNames();
     sweepPlan.defer({
       sweep: async () => {
+        // The names this run generated count as found even when a preview
+        // (`--dry-run`, `--check`) has not written them to disk.
+        if (preservedSkills.hasNames()) {
+          preservedSkills.observe(toolDirs.map((d) => d.getDirName()));
+        }
         const orphanDirCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanAiDirs(
-              rejectPreservedSkills({
-                items: await sweepPlan.rejectClaimed({
-                  items: await processor.loadToolDirsToDelete(),
-                  getPath: (d) => d.getDirPath(),
-                }),
-                preservedSkillNames,
+              await loadSkillSweepCandidates({
+                processor,
+                sweepPlan,
+                kind: "directory",
+                preserved: preservedSkills,
               }),
               toolDirs,
             );
@@ -377,16 +383,11 @@ async function processDirFeatureGeneration(params: {
         const orphanFileCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanFlatFiles({
-              existingFlatFiles: rejectPreservedSkills({
-                items: await sweepPlan.rejectClaimed({
-                  items: await processor.loadToolFlatFilesToDelete(),
-                  // The directory stands in for a candidate that names no file, so
-                  // the key is always a real path. Nothing is lost by it: such a
-                  // candidate is not deletable either way — the sweep refuses it,
-                  // and a claim on the shared root drops it before that.
-                  getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
-                }),
-                preservedSkillNames,
+              existingFlatFiles: await loadSkillSweepCandidates({
+                processor,
+                sweepPlan,
+                kind: "flatFile",
+                preserved: preservedSkills,
               }),
               generatedDirs: toolDirs,
             });
@@ -1998,6 +1999,7 @@ async function generateSkillsCore(params: {
     featureName: "skills",
     logger,
   });
+  const preservedSkills = new PreservedSkillNames({ names: config.getPreservedSkillNames() });
 
   for (const toolTarget of toolTargets) {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -2034,6 +2036,7 @@ async function generateSkillsCore(params: {
         processor,
         toolDirs,
         sweepPlan,
+        preservedSkills,
       });
 
       totalCount += result.count;
@@ -2041,6 +2044,23 @@ async function generateSkillsCore(params: {
       if (result.hasDiff) hasDiff = true;
       if (result.sourceLoadFailed) sourceLoadFailed = true;
     }
+  }
+
+  // Queued after every target's sweep, so it sees what all of them found: a
+  // listed name no swept skills directory holds is most likely a typo, and
+  // would otherwise silently protect nothing.
+  if (config.getDelete() && preservedSkills.hasNames()) {
+    sweepPlan.defer({
+      sweep: async () => {
+        for (const name of preservedSkills.getUnmatchedNames()) {
+          logger.warn(
+            `"preserveUnownedSkills" lists ${quoteForLog(name)}, but no skill of that name was ` +
+              "found in the skills directories swept by this run; check the name for a typo.",
+          );
+        }
+        return false;
+      },
+    });
   }
 
   return { count: totalCount, paths: allPaths, skills: allSkills, hasDiff, sourceLoadFailed };

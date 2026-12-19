@@ -1597,7 +1597,7 @@ describe("generate", () => {
     it("should sweep every unowned skill except the named ones with a preserveUnownedSkills list", async () => {
       mockConfig.getFeatures.mockReturnValue(["skills"]);
       mockConfig.getDelete.mockReturnValue(true);
-      mockConfig.getPreservedSkillNames.mockReturnValue(["lark-doc"]);
+      mockConfig.getPreservedSkillNames.mockReturnValue(["lark-doc", "typo"]);
 
       const candidate = (dirName: string, flatFilePath?: string) => ({
         getDirName: () => dirName,
@@ -1636,6 +1636,32 @@ describe("generate", () => {
         generatedDirs: [],
       });
       expect(result.hasDiff).toBe(true);
+      // A listed name no swept directory holds is reported once; a found one is not.
+      const preserveWarnings = vi
+        .mocked(logger.warn)
+        .mock.calls.map(([message]) => String(message))
+        .filter((message) => message.includes("preserveUnownedSkills"));
+      expect(preserveWarnings).toEqual([
+        '"preserveUnownedSkills" lists "typo", but no skill of that name was found in the ' +
+          "skills directories swept by this run; check the name for a typo.",
+      ]);
+    });
+
+    it("should not warn about preserved skill names without delete", async () => {
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      mockConfig.getDelete.mockReturnValue(false);
+      mockConfig.getPreservedSkillNames.mockReturnValue(["typo"]);
+      vi.mocked(SkillsProcessor).mockImplementation(function () {
+        return createMockSkillsProcessor() as unknown as SkillsProcessor;
+      });
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(
+        vi
+          .mocked(logger.warn)
+          .mock.calls.some(([message]) => String(message).includes("preserveUnownedSkills")),
+      ).toBe(false);
     });
 
     it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(

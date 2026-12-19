@@ -1109,7 +1109,7 @@ This is the fallback skill body content.`;
     const taktKnowledgeDir = join(testDir, ".takt", "facets", "knowledge");
     await writeFileContent(
       join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
-      JSON.stringify({ preserveUnownedSkills: ["lark-doc", "lark-wiki"] }),
+      JSON.stringify({ preserveUnownedSkills: ["lark-doc", "lark-wiki", "lark-typo"] }),
     );
     for (const name of ["kept", "removed"]) {
       await writeFileContent(
@@ -1162,8 +1162,18 @@ This is the fallback skill body content.`;
       expect(await readFileContent(join(taktKnowledgeDir, "lark-doc.md"))).toBe("third party");
     }
 
-    // The kept third-party skills do not keep `--check` failing.
-    await runGenerate({ target: targets, features: "skills", deleteFiles: true, check: true });
+    // The kept third-party skills do not keep `--check` failing, and only the
+    // listed name that matches no skill anywhere is reported.
+    const { stderr } = await runGenerate({
+      target: targets,
+      features: "skills",
+      deleteFiles: true,
+      check: true,
+      env: { NODE_ENV: "e2e" },
+    });
+    expect(stderr).toContain('"preserveUnownedSkills" lists "lark-typo"');
+    expect(stderr).not.toContain('lists "lark-doc"');
+    expect(stderr).not.toContain('lists "lark-wiki"');
   });
 
   it("should not delete the takt facet root when the run generates no takt skill", async () => {

@@ -49,8 +49,12 @@ export const GITIGNORE_DESTINATION_KEY = "gitignoreDestination";
  * directory (or, for a flattening target such as Takt, the stem of its
  * `<name>.md` file) directly under a target's skills directory. It is only
  * ever compared against names the sweep lists there, never joined onto a path,
- * but it is still held to a single path segment so a typo such as
- * `"../skills"` is reported instead of silently matching nothing.
+ * but it is still held to a single, literal path segment so a typo such as
+ * `"../skills"`, a glob such as `"lark-*"`, or a padded `" lark-doc"` is
+ * reported instead of silently matching nothing. The Agent Skills name rule
+ * (lowercase letters, digits and hyphens) is deliberately not applied: Rulesync
+ * only warns about it, and the third-party skills this list protects need not
+ * follow it.
  */
 const PreservedSkillNameSchema = z.string().check(
   minLength(1, "preserveUnownedSkills entries must be non-empty skill names"),
@@ -58,6 +62,16 @@ const PreservedSkillNameSchema = z.string().check(
   refine(
     (v) => !v.includes("/") && !v.includes("\\"),
     "preserveUnownedSkills entries must be skill names, not paths",
+  ),
+  // Entries are matched literally, so a glob would silently protect nothing;
+  // rejecting the metacharacters also keeps them free to mean globs later.
+  refine(
+    (v) => !/[*?[\]{}]/.test(v),
+    "preserveUnownedSkills entries must be exact skill names; glob patterns (*, ?, [], {}) are not supported",
+  ),
+  refine(
+    (v) => v.trim() === v,
+    "preserveUnownedSkills entries must not have leading or trailing whitespace",
   ),
   refine(
     (v) => !hasControlCharacters(v),
@@ -195,7 +209,11 @@ const ConfigParamsSchema = z.object({
   // names keeps only those (compared case-insensitively) and lets the sweep
   // remove every other skill this run did not generate, so a skill removed
   // from `.rulesync/skills/` is still cleaned up.
-  preserveUnownedSkills: optional(z.union([z.boolean(), z.array(PreservedSkillNameSchema)])),
+  preserveUnownedSkills: optional(
+    z.union([z.boolean(), z.array(PreservedSkillNameSchema)], {
+      error: "preserveUnownedSkills must be true, false, or an array of skill names",
+    }),
+  ),
   // Keep MCP servers a host app wrote into the shared Codex CLI
   // `config.toml` (`[mcp_servers.<name>]` tables the sources do not declare)
   // instead of replacing the whole `mcp_servers` table; likewise for the

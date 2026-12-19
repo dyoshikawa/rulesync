@@ -851,6 +851,12 @@ describe("config-resolver", () => {
       ["the current directory", "."],
       ["an empty name", ""],
       ["a control character", "lark\ndoc"],
+      ["a glob star", "lark-*"],
+      ["a glob question mark", "lark-do?"],
+      ["a glob character class", "lark-[dw]oc"],
+      ["a glob brace", "lark-{doc,wiki}"],
+      ["leading whitespace", " lark-doc"],
+      ["trailing whitespace", "lark-doc "],
     ])("should reject %s as a preserved skill name", async (_label, name) => {
       await writeFileContent(
         join(testDir, "rulesync.jsonc"),
@@ -860,6 +866,17 @@ describe("config-resolver", () => {
       await expect(
         ConfigResolver.resolve({ configPath: join(testDir, "rulesync.jsonc") }),
       ).rejects.toThrow(/preserveUnownedSkills/);
+    });
+
+    it("should name the accepted forms when preserveUnownedSkills has the wrong type", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], preserveUnownedSkills: "lark-doc" }),
+      );
+
+      await expect(
+        ConfigResolver.resolve({ configPath: join(testDir, "rulesync.jsonc") }),
+      ).rejects.toThrow("preserveUnownedSkills must be true, false, or an array of skill names");
     });
 
     it("should read preserveUnownedMcpServers from rulesync.jsonc and default it to false", async () => {
