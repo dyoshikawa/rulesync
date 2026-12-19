@@ -9,7 +9,7 @@ import {
 } from "../../constants/antigravity-ide-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent, toKebabCaseFilename } from "../../utils/file.js";
+import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
 import {
   ANTIGRAVITY_NESTED_RULE_TARGETS,
@@ -18,13 +18,13 @@ import {
   STRATEGIES,
   extractAntigravitySubprojectPath,
   getAntigravityNestedFilePatterns,
+  getAntigravityNestedProjectRuleSkipWarning,
   resolveAntigravityNonRootFile,
   isAntigravitySubprojectPathDerived,
   resolveAntigravitySubprojectPath,
   scopeAntigravityFrontmatterToSubproject,
-  toGlobalRuleFileName,
+  toAntigravityRuleFileName,
   toSubprojectRelativeGlobs,
-  toSubprojectRuleFileName,
   warnAntigravityNestedProjectRule,
 } from "./antigravity-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -253,6 +253,19 @@ export class AntigravityIdeRule extends ToolRule {
       : { include: [], ignore: [] };
   }
 
+  /**
+   * Skip a stale nested `.agents/rules/<dir>/*.md` whose flattened file exists
+   * (not for the plugin, whose rules directory is not `.agents/rules/`).
+   * @see getAntigravityNestedProjectRuleSkipWarning
+   */
+  static getNonRootImportSkipWarning(params: {
+    relativeFilePath: string;
+    nonRootRelativeDirPath: string;
+    scannedRelativeFilePaths: string[];
+  }): string | undefined {
+    return getAntigravityNestedProjectRuleSkipWarning(params);
+  }
+
   static fromRulesyncRule({
     outputRoot = process.cwd(),
     rulesyncRule,
@@ -300,17 +313,13 @@ export class AntigravityIdeRule extends ToolRule {
             globsIncludeSubproject: isAntigravitySubprojectPathDerived(rulesyncRule),
             rulePath: rulesyncRule.getRelativePathFromCwd(),
           });
-    // The global rules directory is shared with the CLI, so use the name the
-    // CLI writes there.
-    const relativeFilePath =
-      subprojectPath !== undefined
-        ? toSubprojectRuleFileName({
-            subprojectPath,
-            relativeFilePath: rulesyncRule.getRelativeFilePath(),
-          })
-        : global
-          ? toGlobalRuleFileName(rulesyncRule.getRelativeFilePath())
-          : toKebabCaseFilename(rulesyncRule.getRelativeFilePath());
+    // The rules directories are shared with the CLI, so use the name the CLI
+    // writes there.
+    const relativeFilePath = toAntigravityRuleFileName({
+      relativeFilePath: rulesyncRule.getRelativeFilePath(),
+      subprojectPath,
+      global,
+    });
 
     return new this({
       outputRoot,

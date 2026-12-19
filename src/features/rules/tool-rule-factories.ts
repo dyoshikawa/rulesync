@@ -275,13 +275,17 @@ export type ToolRuleFactory = {
     }): Promise<string[]>;
     /**
      * The warning for a discovered non-root file that import skips because the
-     * tool reserves its path, or `undefined` to import it. `relativeFilePath`
-     * is relative to the non-root directory. See
-     * {@link RovodevRule.getNonRootImportSkipWarning}.
+     * tool reserves its path or another discovered file supersedes it, or
+     * `undefined` to import it. `relativeFilePath` and
+     * `scannedRelativeFilePaths` (every file found in the same scan) are
+     * relative to the non-root directory. See
+     * {@link RovodevRule.getNonRootImportSkipWarning} and
+     * {@link AntigravityCliRule.getNonRootImportSkipWarning}.
      */
     getNonRootImportSkipWarning?(params: {
       relativeFilePath: string;
       nonRootRelativeDirPath: string;
+      scannedRelativeFilePaths: string[];
     }): string | undefined;
   };
   meta: {

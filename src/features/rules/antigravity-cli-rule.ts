@@ -8,7 +8,7 @@ import {
   ANTIGRAVITY_RULE_FILE_NAME,
 } from "../../constants/antigravity-cli-paths.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent, toKebabCaseFilename } from "../../utils/file.js";
+import { readFileContent } from "../../utils/file.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
 import {
   ANTIGRAVITY_NESTED_RULE_TARGETS,
@@ -17,13 +17,13 @@ import {
   STRATEGIES,
   extractAntigravitySubprojectPath,
   getAntigravityNestedFilePatterns,
+  getAntigravityNestedProjectRuleSkipWarning,
   resolveAntigravityNonRootFile,
   isAntigravitySubprojectPathDerived,
   resolveAntigravitySubprojectPath,
   scopeAntigravityFrontmatterToSubproject,
-  toGlobalRuleFileName,
+  toAntigravityRuleFileName,
   toSubprojectRelativeGlobs,
-  toSubprojectRuleFileName,
   warnAntigravityNestedProjectRule,
 } from "./antigravity-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
@@ -188,43 +188,28 @@ export class AntigravityCliRule extends ToolRule {
       rulesyncFrontmatter,
     });
 
-    if (!global) {
-      // A subproject-scoped rule goes to the project-root `.agents/rules/` as a
-      // rule limited to that subproject, the same file the IDE writes for it.
-      const subprojectPath = resolveAntigravitySubprojectPath({ rulesyncRule, global });
-      if (subprojectPath === undefined) {
-        // Antigravity ignores files in subfolders of `.agents/rules/` unless
-        // `.agents/rules.json` registers them, so a nested rule is flattened
-        // under the IDE's name, and both targets write one file for one rule.
-        return new AntigravityCliRule({
-          ...params,
-          relativeFilePath: toKebabCaseFilename(params.relativeFilePath),
-          fileContent: stringifyFrontmatter(rulesyncRule.getBody(), triggerFrontmatter),
-          global,
-        });
-      }
-      const frontmatter = scopeAntigravityFrontmatterToSubproject({
-        frontmatter: triggerFrontmatter,
-        subprojectPath,
-        globsIncludeSubproject: isAntigravitySubprojectPathDerived(rulesyncRule),
-        rulePath: rulesyncRule.getRelativePathFromCwd(),
-      });
-      return new AntigravityCliRule({
-        ...params,
-        relativeFilePath: toSubprojectRuleFileName({
-          subprojectPath,
-          relativeFilePath: params.relativeFilePath,
-        }),
-        fileContent: stringifyFrontmatter(rulesyncRule.getBody(), frontmatter),
-        global,
-      });
-    }
-
-    const fileContent = stringifyFrontmatter(rulesyncRule.getBody(), triggerFrontmatter);
+    // A subproject-scoped rule goes to the project-root `.agents/rules/` as a
+    // rule limited to that subproject (project scope only). Every non-root rule
+    // gets the file name the IDE writes too, flattened because Antigravity
+    // scans `.agents/rules/` and `~/.gemini/config/rules/` flat.
+    const subprojectPath = resolveAntigravitySubprojectPath({ rulesyncRule, global });
+    const frontmatter =
+      subprojectPath === undefined
+        ? triggerFrontmatter
+        : scopeAntigravityFrontmatterToSubproject({
+            frontmatter: triggerFrontmatter,
+            subprojectPath,
+            globsIncludeSubproject: isAntigravitySubprojectPathDerived(rulesyncRule),
+            rulePath: rulesyncRule.getRelativePathFromCwd(),
+          });
     return new AntigravityCliRule({
       ...params,
-      relativeFilePath: toGlobalRuleFileName(params.relativeFilePath),
-      fileContent,
+      relativeFilePath: toAntigravityRuleFileName({
+        relativeFilePath: params.relativeFilePath,
+        subprojectPath,
+        global,
+      }),
+      fileContent: stringifyFrontmatter(rulesyncRule.getBody(), frontmatter),
       global,
     });
   }
@@ -270,6 +255,18 @@ export class AntigravityCliRule extends ToolRule {
    */
   static getNestedFilePatterns(): ToolRuleNestedFilePatterns {
     return getAntigravityNestedFilePatterns();
+  }
+
+  /**
+   * Skip a stale nested `.agents/rules/<dir>/*.md` whose flattened file exists.
+   * @see getAntigravityNestedProjectRuleSkipWarning
+   */
+  static getNonRootImportSkipWarning(params: {
+    relativeFilePath: string;
+    nonRootRelativeDirPath: string;
+    scannedRelativeFilePaths: string[];
+  }): string | undefined {
+    return getAntigravityNestedProjectRuleSkipWarning(params);
   }
 
   validate() {

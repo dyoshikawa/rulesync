@@ -9,7 +9,12 @@ import { WarningCollectingLogger, withFallbackLoggerTarget } from "../../utils/l
 import { AntigravityCliRule } from "./antigravity-cli-rule.js";
 import { AntigravityIdeRule } from "./antigravity-ide-rule.js";
 import { AntigravityPluginRule } from "./antigravity-plugin-rule.js";
-import { extractAntigravitySubprojectPath } from "./antigravity-rule.js";
+import {
+  extractAntigravitySubprojectPath,
+  getAntigravityNestedProjectRuleSkipWarning,
+  toAntigravityRuleFileName,
+  warnAntigravityNestedProjectRule,
+} from "./antigravity-rule.js";
 import { RulesyncRule, type RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 
 /** The warnings `operation` sends through the shared fallback logger. */
@@ -63,6 +68,106 @@ describe("extractAntigravitySubprojectPath", () => {
     join(".worktrees", "feature", ".agents", "rules"),
   ])("does not treat %s as a nested rules directory", (relativeDirPath) => {
     expect(extractAntigravitySubprojectPath(relativeDirPath)).toBeUndefined();
+  });
+});
+
+describe("toAntigravityRuleFileName", () => {
+  it.each([
+    [{ subprojectPath: undefined, global: false }, "frontend-react-hooks.md"],
+    [{ subprojectPath: undefined, global: true }, "frontend-reactHooks.md"],
+    [{ subprojectPath: "packages/web", global: false }, "packages-web-frontend-react-hooks.md"],
+  ])("names frontend/reactHooks.md for %o as %s", (options, expected) => {
+    expect(
+      toAntigravityRuleFileName({
+        relativeFilePath: join("frontend", "reactHooks.md"),
+        ...options,
+      }),
+    ).toBe(expected);
+  });
+});
+
+describe("nested project rule diagnostics", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory());
+    vi.spyOn(process, "cwd").mockReturnValue(testDir);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("warns once per file when both Antigravity targets read it", async () => {
+    await writeFileContent(
+      join(testDir, ".agents", "rules", "frontend", "react.md"),
+      "---\ntrigger: always_on\n---\nBody\n",
+    );
+    const warnings = await collectWarnings(async () => {
+      for (const RuleClass of [AntigravityIdeRule, AntigravityCliRule]) {
+        await RuleClass.fromFile({
+          outputRoot: testDir,
+          relativeDirPath: join(".agents", "rules"),
+          relativeFilePath: join("frontend", "react.md"),
+        });
+      }
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toMatch(/antigravity-(ide|cli)/);
+  });
+
+  it("strips control characters from the paths it reports", async () => {
+    const relativeFilePath = join("front\u001b[31mend", "react.md");
+    const warnings = await collectWarnings(() =>
+      warnAntigravityNestedProjectRule({
+        relativeDirPath: join(".agents", "rules"),
+        relativeFilePath,
+      }),
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain("\u001b");
+    const skipWarning = getAntigravityNestedProjectRuleSkipWarning({
+      relativeFilePath,
+      nonRootRelativeDirPath: join(".agents", "rules"),
+      scannedRelativeFilePaths: ["front-31-mend-react.md", relativeFilePath],
+    });
+    expect(skipWarning).toBeDefined();
+    expect(skipWarning).not.toContain("\u001b");
+  });
+
+  it("skips a nested file only when its flattened name exists, ignoring case", () => {
+    const nonRootRelativeDirPath = join(".agents", "rules");
+    const relativeFilePath = join("frontend", "react.md");
+    expect(
+      getAntigravityNestedProjectRuleSkipWarning({
+        relativeFilePath,
+        nonRootRelativeDirPath,
+        scannedRelativeFilePaths: [relativeFilePath, "Frontend-React.md"],
+      }),
+    ).toContain("Not importing .agents/rules/frontend/react.md: .agents/rules/Frontend-React.md");
+    expect(
+      getAntigravityNestedProjectRuleSkipWarning({
+        relativeFilePath,
+        nonRootRelativeDirPath,
+        scannedRelativeFilePaths: [relativeFilePath, "other.md"],
+      }),
+    ).toBeUndefined();
+    expect(
+      getAntigravityNestedProjectRuleSkipWarning({
+        relativeFilePath: "frontend-react.md",
+        nonRootRelativeDirPath,
+        scannedRelativeFilePaths: ["frontend-react.md"],
+      }),
+    ).toBeUndefined();
+    expect(
+      getAntigravityNestedProjectRuleSkipWarning({
+        relativeFilePath,
+        nonRootRelativeDirPath: join(".gemini", "config", "rules"),
+        scannedRelativeFilePaths: [relativeFilePath, "frontend-react.md"],
+      }),
+    ).toBeUndefined();
   });
 });
 
@@ -362,7 +467,7 @@ describe.each([
         ".agents/rules/frontend/react.md: Antigravity scans only the immediate .md files of .agents/rules/",
       ),
     ]);
-    expect(warnings[0]).toContain("generate writes to .agents/rules/frontend-react.md");
+    expect(warnings[0]).toContain("writes that rule to .agents/rules/frontend-react.md");
     if (!rule) throw new Error("rule was not imported");
     const rulesyncRule = rule.toRulesyncRule();
     expect(rulesyncRule.getRelativeFilePath()).toBe(join("frontend", "react.md"));
