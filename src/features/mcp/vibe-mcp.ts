@@ -6,11 +6,18 @@ import { ValidationResult } from "../../types/ai-file.js";
 import type { McpServer, McpServers } from "../../types/mcp.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
+import type { Logger } from "../../utils/logger.js";
 import {
   applySharedConfigPatch,
   parseSharedConfig,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
+import {
+  readVibeConfigFragments,
+  readVibeConfigFragmentsForWarning,
+  VIBE_CONFIG_FRAGMENTS_DISPLAY_PATH,
+  type VibeConfigFragment,
+} from "../shared/vibe-config-fragments.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -100,16 +107,27 @@ export class VibeMcp extends ToolMcp {
     };
   }
 
+  /**
+   * In global mode the servers of the user config fragments
+   * (`~/.vibe/config.d/*.toml`, Vibe v3.2.4+) are imported too, merged the
+   * way Vibe merges them: by `name`, in file-name order, below `config.toml`.
+   */
   static async fromFile({
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromFileParams): Promise<VibeMcp> {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const fileContent = (await readFileContentOrNull(filePath)) ?? smolToml.stringify({});
     const config = parseVibeConfig(fileContent);
-    config.mcp_servers = normalizeMcpServersArray(config.mcp_servers);
+    const fragments = global ? await readVibeConfigFragments({ outputRoot }) : [];
+    config.mcp_servers = mergeVibeMcpServerLayers([
+      ...fragments.map((fragment) => fragment.config.mcp_servers),
+      config.mcp_servers,
+    ]);
+    logImportedFragmentServers({ fragments, logger });
 
     return new VibeMcp({
       outputRoot,
@@ -126,6 +144,7 @@ export class VibeMcp extends ToolMcp {
     rulesyncMcp,
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<VibeMcp> {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
@@ -152,6 +171,9 @@ export class VibeMcp extends ToolMcp {
     // `config.toml`; delete it there (or via `vibe mcp remove`) as well.
     const unmanagedServers = existingServers.filter((server) => !managedNames.has(server.name));
     const servers = [...mcpServers, ...unmanagedServers];
+    if (global) {
+      await warnOnUnmanagedFragmentServers({ outputRoot, managedNames, logger });
+    }
 
     return new VibeMcp({
       outputRoot,
@@ -229,6 +251,84 @@ function normalizeMcpServersArray(value: unknown): VibeMcpServer[] {
       return entry !== null && typeof entry === "object" && !Array.isArray(entry);
     })
     .filter((entry): entry is VibeMcpServer => typeof entry.name === "string");
+}
+
+/**
+ * Merge `mcp_servers` lists lowest layer first, the way Vibe's union merge
+ * does: a later entry of the same `name` replaces the earlier one whole, in
+ * the earlier one's place.
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/utils/merge.py
+ */
+function mergeVibeMcpServerLayers(layers: unknown[]): VibeMcpServer[] {
+  const byName = new Map<string, VibeMcpServer>();
+  for (const layer of layers) {
+    for (const server of normalizeMcpServersArray(layer)) {
+      byName.set(server.name, server);
+    }
+  }
+  return [...byName.values()];
+}
+
+/** Each fragment server name, with the fragment that declares it last. */
+function fragmentServerSources(fragments: VibeConfigFragment[]): Map<string, string> {
+  const sources = new Map<string, string>();
+  for (const { fileName, config } of fragments) {
+    for (const server of normalizeMcpServersArray(config.mcp_servers)) {
+      sources.set(server.name, fileName);
+    }
+  }
+  return sources;
+}
+
+function describeFragmentServers(sources: Map<string, string>): string {
+  return [...sources].map(([name, fileName]) => `'${name}' (${fileName})`).join(", ");
+}
+
+function logImportedFragmentServers({
+  fragments,
+  logger,
+}: {
+  fragments: VibeConfigFragment[];
+  logger?: Logger;
+}): void {
+  const sources = fragmentServerSources(fragments);
+  if (sources.size === 0) {
+    return;
+  }
+  logger?.info(
+    `Importing Vibe MCP servers from ${VIBE_CONFIG_FRAGMENTS_DISPLAY_PATH}: ` +
+      `${describeFragmentServers(sources)}. A later generate writes them into ` +
+      "~/.vibe/config.toml, which Vibe reads above the fragments.",
+  );
+}
+
+/**
+ * Generate writes only `~/.vibe/config.toml`. A server a fragment declares
+ * that rulesync does not stays active, since Vibe merges the fragments below
+ * `config.toml`, and removing it from `.rulesync/mcp.jsonc` cannot turn it off.
+ */
+async function warnOnUnmanagedFragmentServers({
+  outputRoot,
+  managedNames,
+  logger,
+}: {
+  outputRoot: string;
+  managedNames: ReadonlySet<string>;
+  logger?: Logger;
+}): Promise<void> {
+  const fragments = await readVibeConfigFragmentsForWarning({ outputRoot, logger });
+  const unmanaged = new Map(
+    [...fragmentServerSources(fragments)].filter(([name]) => !managedNames.has(name)),
+  );
+  if (unmanaged.size === 0) {
+    return;
+  }
+  logger?.warn(
+    `Vibe MCP servers ${describeFragmentServers(unmanaged)} in ` +
+      `${VIBE_CONFIG_FRAGMENTS_DISPLAY_PATH} are not declared in rulesync but stay active: ` +
+      "rulesync writes only ~/.vibe/config.toml, and Vibe v3.2.4+ merges the fragments below " +
+      "it. Remove them from the fragment to turn them off.",
+  );
 }
 
 function rulesyncMcpServerToVibe(

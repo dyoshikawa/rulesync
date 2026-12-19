@@ -3,6 +3,7 @@ import { join } from "node:path";
 import * as smolToml from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
@@ -407,5 +408,123 @@ describe("VibeMcp", () => {
 
     const servers = (smolToml.parse(vibeMcp.getFileContent()) as any).mcp_servers;
     expect(servers.map((server: any) => server.name)).toEqual(["added-by-vibe-mcp-add"]);
+  });
+});
+
+describe("VibeMcp user config fragments (~/.vibe/config.d, Vibe v3.2.4+)", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  const writeFragment = async (fileName: string, lines: string[]): Promise<void> => {
+    await ensureDir(join(testDir, ".vibe", "config.d"));
+    await writeFileContent(join(testDir, ".vibe", "config.d", fileName), lines.join("\n"));
+  };
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory({ home: true }));
+  });
+
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  it("imports fragment servers in file-name order below config.toml, merged by name", async () => {
+    await ensureDir(join(testDir, ".vibe"));
+    await writeFileContent(
+      join(testDir, ".vibe", "config.toml"),
+      ["[[mcp_servers]]", 'name = "shared"', 'transport = "stdio"', 'command = "from-config"'].join(
+        "\n",
+      ),
+    );
+    await writeFragment("20-late.toml", [
+      "[[mcp_servers]]",
+      'name = "fragment"',
+      'transport = "stdio"',
+      'command = "late"',
+    ]);
+    await writeFragment("10-early.toml", [
+      "[[mcp_servers]]",
+      'name = "fragment"',
+      'transport = "stdio"',
+      'command = "early"',
+      "",
+      "[[mcp_servers]]",
+      'name = "shared"',
+      'transport = "stdio"',
+      'command = "from-fragment"',
+    ]);
+    // Skipped by Vibe: hidden, and not `.toml`.
+    await writeFragment(".hidden.toml", ["[[mcp_servers]]", 'name = "hidden"', 'command = "x"']);
+    await writeFragment("notes.txt", ["[[mcp_servers]]", 'name = "text"', 'command = "x"']);
+    const logger = createMockLogger();
+
+    const vibeMcp = await VibeMcp.fromFile({ outputRoot: testDir, global: true, logger });
+
+    const servers = vibeMcp.toRulesyncMcp().getMcpServers();
+    expect(Object.keys(servers)).toEqual(["fragment", "shared"]);
+    expect(servers.fragment?.command).toBe("late");
+    expect(servers.shared?.command).toBe("from-config");
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining("'fragment' (20-late.toml)"));
+  });
+
+  it("does not read fragments in project mode", async () => {
+    await writeFragment("10-a.toml", ["[[mcp_servers]]", 'name = "fragment"', 'command = "x"']);
+
+    const vibeMcp = await VibeMcp.fromFile({ outputRoot: testDir });
+
+    expect(vibeMcp.toRulesyncMcp().getMcpServers()).toEqual({});
+  });
+
+  it("reports a fragment that is not valid TOML on import", async () => {
+    await writeFragment("10-bad.toml", ["[[mcp_servers]"]);
+
+    await expect(VibeMcp.fromFile({ outputRoot: testDir, global: true })).rejects.toThrow(
+      /Invalid Vibe config fragment .*10-bad\.toml/,
+    );
+  });
+
+  it("warns on generate about fragment servers rulesync does not declare", async () => {
+    await writeFragment("10-a.toml", [
+      "[[mcp_servers]]",
+      'name = "managed"',
+      'command = "old"',
+      "",
+      "[[mcp_servers]]",
+      'name = "leftover"',
+      'command = "x"',
+    ]);
+    const logger = createMockLogger();
+
+    const vibeMcp = await VibeMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: buildRulesyncMcp({ testDir, servers: { managed: { command: "new" } } }),
+      global: true,
+      logger,
+    });
+
+    // Only config.toml is written; the fragment is left alone.
+    expect(smolToml.parse(vibeMcp.getFileContent()).mcp_servers).toEqual([
+      { name: "managed", transport: "stdio", command: "new" },
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const message = String(logger.warn.mock.calls[0]?.[0]);
+    expect(message).toContain("'leftover' (10-a.toml)");
+    expect(message).not.toContain("'managed'");
+  });
+
+  it("warns instead of failing generate when a fragment cannot be read", async () => {
+    await writeFragment("10-bad.toml", ["[[mcp_servers]"]);
+    const logger = createMockLogger();
+
+    await VibeMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: buildRulesyncMcp({ testDir, servers: { managed: { command: "new" } } }),
+      global: true,
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Could not read the Vibe config fragments"),
+    );
   });
 });
