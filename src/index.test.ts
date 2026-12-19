@@ -229,12 +229,13 @@ describe("watch", () => {
     vi.useRealTimers();
   });
 
-  it("passes changed paths to run and stops watching on close", async () => {
+  it("reports a failed run with its paths and redacts the parser input", async () => {
     vi.useFakeTimers();
     const close = vi.fn();
     vi.mocked(watchTargets).mockReturnValueOnce({ close, ready: Promise.resolve() });
-    const run = vi.fn(() => generate());
-    const handle = await watch({ run, onError: vi.fn() });
+    const run = vi.fn(async () => loadYaml("description: private-marker\n  bad: [\n"));
+    const onError = vi.fn();
+    const handle = await watch({ run, onError });
 
     const path = mockConfig.getConfigFilePath();
     const watcher = vi.mocked(watchTargets).mock.lastCall?.[0];
@@ -242,6 +243,8 @@ describe("watch", () => {
     watcher.onChange({ path });
     await vi.runAllTimersAsync();
     expect(run).toHaveBeenCalledWith({ triggers: [path] });
+    expect(onError).toHaveBeenCalledWith({ error: expect.any(Error), triggers: [path] });
+    expect(inspect(onError.mock.calls, { depth: 10 })).not.toContain("private-marker");
 
     watcher.onChange({ path });
     await handle.close();

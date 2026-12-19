@@ -161,7 +161,7 @@ export async function watch(options: WatchOptions): Promise<WatchHandle> {
     });
     const scheduler = new WatchScheduler({
       run: async (batch) => {
-        await run(batch);
+        await withRedactedParseErrors(() => run(batch));
       },
       onError,
       debounceMs,
