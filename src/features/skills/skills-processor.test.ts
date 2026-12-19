@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vite-plus/test";
 
+import { KIMI_CODE_SKILLS_DIR_PATH } from "../../constants/kimi-code-paths.js";
 import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
@@ -3560,6 +3561,24 @@ Content that would fail parsing`;
       expect((await takt.listSweepRootEntryNames()).toSorted()).toEqual([
         "lark-wiki",
         "lark-wiki.md",
+      ]);
+    });
+
+    it("gives the stem for a tool that reads flat-file skills without sweeping them", async () => {
+      // Kimi Code reads a `<name>.md` in its skills directory as a skill
+      // (`fromFlatFile`), though the sweep never removes one.
+      await writeFileContent(join(testDir, KIMI_CODE_SKILLS_DIR_PATH, "lark-doc.md"), "flat");
+      await writeFileContent(join(testDir, KIMI_CODE_SKILLS_DIR_PATH, "demo", "SKILL.md"), "skill");
+
+      const kimi = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        toolTarget: "kimi-code",
+      });
+      expect((await kimi.listSweepRootEntryNames()).toSorted()).toEqual([
+        "demo",
+        "lark-doc",
+        "lark-doc.md",
       ]);
     });
   });

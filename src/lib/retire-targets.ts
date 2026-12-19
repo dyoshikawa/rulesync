@@ -326,9 +326,11 @@ async function sweepDirs({
   //
   // Both decisions need the exact path: a third-party `Lark-Shared` beside a
   // generated `lark-shared` is a different directory on a case-sensitive file
-  // system, and not Rulesync's to remove. On a case-insensitive one, a copy
-  // whose name on disk differs from the source's only in case is kept, the
-  // safe side for an option whose purpose is to keep other installers' skills.
+  // system, and not Rulesync's to remove. A copy whose name on disk differs
+  // from the source's only in case (on a case-insensitive file system) or in
+  // Unicode normalization (NFD on disk, as HFS+ stores names, against an NFC
+  // source) is therefore kept too: the safe side for an option whose purpose
+  // is to keep other installers' skills.
   const owned = ownershipProcessor ? await loadSourceOwnedPaths(ownershipProcessor) : undefined;
   const isDirOwned = (d: AiDir): boolean => owned?.(d.getDirPath()) ?? false;
   // A candidate that names no file is never deleted by this sweep anyway.
@@ -366,7 +368,8 @@ async function sweepDirs({
 /**
  * The paths the current sources would write for the processor's target — each
  * directory, and the file a flattening tool writes in its place — as an exact
- * membership test, so it never reaches a differently cased sibling.
+ * membership test, so it never reaches a sibling spelled differently, whether
+ * in case or in Unicode normalization.
  */
 async function loadSourceOwnedPaths(
   processor: DirFeatureProcessor,
