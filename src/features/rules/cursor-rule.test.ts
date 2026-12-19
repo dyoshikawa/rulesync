@@ -26,6 +26,31 @@ describe("CursorRule", () => {
     vi.restoreAllMocks();
   });
 
+  it("should identify each generated rule and stay silent when importing quoted globs", async () => {
+    const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    for (const name of ["first", "second"]) {
+      const rule = CursorRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: new RulesyncRule({
+          frontmatter: { targets: ["*"], globs: ["[a-z]"] },
+          body: "Body",
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: name + ".md",
+        }),
+      });
+      expect(rule.getFileContent().split("\n")).toContain("globs: [a-z]");
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(name + ".mdc"));
+    }
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    warnSpy.mockClear();
+    await writeFileContent(
+      join(testDir, ".cursor", "rules", "quoted.mdc"),
+      '---\nglobs: "[a-z]"\n---\nBody',
+    );
+    await CursorRule.fromFile({ outputRoot: testDir, relativeFilePath: "quoted.mdc" });
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
   describe("constructor", () => {
     it("should create a CursorRule with minimal frontmatter", () => {
       const rule = new CursorRule({
@@ -854,11 +879,8 @@ This is the rule content
       });
 
       expect(rule.getFrontmatter().globs).toBe("[abc");
-      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("starts with"));
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("may not round-trip through import"),
-      );
     });
 
     it("should import a bracketed description as plain text", async () => {

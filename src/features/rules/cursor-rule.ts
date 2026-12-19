@@ -198,12 +198,6 @@ export class CursorRule extends ToolRule {
       const globs = String(frontmatter.globs)
         .replace(/[\r\n\u0085\u2028\u2029]+/g, " ")
         .trim();
-      if (isFlowListValue(globs)) {
-        warnOnceWithFallback(
-          undefined,
-          `The globs value ${quoteForLog(truncateText({ text: globs, maxLength: 200, suffix: "..." }))} is left unquoted for Cursor and Trae compatibility but may not round-trip through import. Check the imported patterns before regenerating this rule.`,
-        );
-      }
       lines.push(`globs: ${globs}`);
     }
 
@@ -215,6 +209,23 @@ export class CursorRule extends ToolRule {
     }
 
     return lines.join("\n");
+  }
+
+  static warnOnGeneratedGlobs({
+    globs,
+    filePath,
+  }: {
+    globs: string | undefined;
+    filePath: string;
+  }): void {
+    if (globs === undefined) return;
+    globs = globs.replace(/[\r\n\u0085\u2028\u2029]+/g, " ").trim();
+    if (isFlowListValue(globs)) {
+      warnOnceWithFallback(
+        undefined,
+        `The globs value ${quoteForLog(truncateText({ text: globs, maxLength: 200, suffix: "..." }))} in ${quoteForLog(toPosixPath(filePath))} is left unquoted for Cursor and Trae compatibility but may not round-trip through import. Check the imported patterns before regenerating this rule.`,
+      );
+    }
   }
 
   /**
@@ -419,7 +430,7 @@ export class CursorRule extends ToolRule {
     const nameWithoutExt = originalFileName.replace(/\.md$/, "");
     const newFileName = `${nameWithoutExt}.mdc`;
 
-    return new CursorRule({
+    const rule = new CursorRule({
       outputRoot: outputRoot,
       frontmatter: cursorFrontmatter,
       body,
@@ -427,6 +438,11 @@ export class CursorRule extends ToolRule {
       relativeFilePath: newFileName,
       validate,
     });
+    CursorRule.warnOnGeneratedGlobs({
+      globs: cursorFrontmatter.globs,
+      filePath: rule.getFilePath(),
+    });
+    return rule;
   }
 
   static async fromFile({
