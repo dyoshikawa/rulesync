@@ -259,6 +259,9 @@ function buildKimiCodeToolsSection(tools: unknown): Record<string, unknown> | un
  * `config` list replaces the existing `[[skills.config]]` entries, and a
  * sibling key rulesync does not author is kept. Returns `undefined` when
  * nothing is authored, which leaves the table as it stands.
+ *
+ * Replacing the list drops existing entries the source lacks, which turns a
+ * skill disabled by hand back on, so those entries are named in a warning.
  */
 function mergeKimiCodeSkillsSection({
   existingContent,
@@ -276,7 +279,46 @@ function mergeKimiCodeSkillsSection({
   } catch {
     existing = undefined;
   }
-  return { ...toRecord(existing), ...patch.skills };
+  const existingSection = toRecord(existing);
+  if (Array.isArray(patch.skills.config)) {
+    const leftOut = describeKimiCodeSkillEntriesLeftOut({
+      existing: existingSection.config,
+      generated: patch.skills.config,
+    });
+    if (leftOut.length > 0) {
+      warnWithFallback(
+        undefined,
+        `Kimi Code permissions: replacing [[skills.config]] entries in ${getKimiCodeConfigSharedFileKey({ global: true })} that are not in the Rulesync source: ${leftOut.join(", ")}. Run \`rulesync import --targets kimi-code --features permissions --global\` first to keep them.`,
+      );
+    }
+  }
+  return { ...existingSection, ...patch.skills };
+}
+
+/**
+ * The existing `[[skills.config]]` entries a regenerated list leaves out,
+ * compared by their `name` / `path` and `enabled`, formatted for a warning
+ * (`name "review-pr" (enabled = false)`).
+ */
+function describeKimiCodeSkillEntriesLeftOut({
+  existing,
+  generated,
+}: {
+  existing: unknown;
+  generated: unknown[];
+}): string[] {
+  const describe = (entry: Record<string, unknown>): string => {
+    const target =
+      typeof entry.name === "string"
+        ? `name ${JSON.stringify(entry.name)}`
+        : `path ${JSON.stringify(entry.path)}`;
+    return `${target} (enabled = ${String(entry.enabled)})`;
+  };
+  const kept = new Set(generated.filter(isRecord).map(describe));
+  return (Array.isArray(existing) ? existing : [])
+    .filter(isRecord)
+    .map(describe)
+    .filter((entry) => !kept.has(entry));
 }
 
 /**
@@ -937,7 +979,7 @@ export class KimiCodePermissions extends ToolPermissions {
     });
   }
 
-  toRulesyncPermissions(): RulesyncPermissions {
+  toRulesyncPermissions({ logger }: { logger?: Logger } = {}): RulesyncPermissions {
     const config = parseSharedConfig({
       format: "toml",
       fileContent: this.getFileContent(),
@@ -955,7 +997,7 @@ export class KimiCodePermissions extends ToolPermissions {
       ? permissionConfig.dangerous_command_guard
       : undefined;
     const tools = buildKimiCodeToolsSection(userConfig.tools);
-    const skills = buildKimiCodeSkillsSection({ skills: userConfig.skills });
+    const skills = buildKimiCodeSkillsSection({ skills: userConfig.skills, logger });
     const toolOverride = {
       ...(defaultPermissionMode === "manual" ||
       defaultPermissionMode === "yolo" ||

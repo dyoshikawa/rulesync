@@ -327,15 +327,34 @@ describe("KimiCodePermissions [skills] section", () => {
   });
 
   it("should replace the existing entries but keep sibling keys rulesync does not author", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
     // Shallow, like the Codex CLI `skills` override: the authored list wins
     // as a whole, while a key rulesync does not author survives.
     const config = generate({
       json: { permission: {}, "kimi-code": { skills: { config: skillsConfig } } },
       existingContent:
-        '[skills]\nsome_future_key = true\n\n[[skills.config]]\nname = "old"\nenabled = false\n',
+        '[skills]\nsome_future_key = true\n\n[[skills.config]]\nname = "old"\nenabled = false\n\n[[skills.config]]\nname = "review-pr"\nenabled = false\n',
     });
 
     expect(config.skills).toEqual({ some_future_key: true, config: skillsConfig });
+    // Dropping `old` turns that skill back on, so the warning names it alone.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      'Kimi Code permissions: replacing [[skills.config]] entries in .kimi-code/config.toml that are not in the Rulesync source: name "old" (enabled = false). Run `rulesync import --targets kimi-code --features permissions --global` first to keep them.',
+    );
+    warn.mockRestore();
+  });
+
+  it("should not warn when the authored list keeps every existing entry", () => {
+    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    const config = generate({
+      json: { permission: {}, "kimi-code": { skills: { config: skillsConfig } } },
+      existingContent: '[[skills.config]]\nname = "review-pr"\nenabled = false\n',
+    });
+
+    expect(config.skills).toEqual({ config: skillsConfig });
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("should leave an existing section untouched when no skills override is authored", () => {
@@ -390,7 +409,7 @@ describe("KimiCodePermissions [skills] section", () => {
   });
 
   it("should drop an entry Kimi would reject on import with a warning", () => {
-    const warn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    const logger = createMockLogger();
     const permissions = new KimiCodePermissions({
       outputRoot: ".",
       fileContent: [
@@ -405,13 +424,12 @@ describe("KimiCodePermissions [skills] section", () => {
       global: true,
     });
 
-    const imported = JSON.parse(permissions.toRulesyncPermissions().getFileContent());
+    const imported = JSON.parse(permissions.toRulesyncPermissions({ logger }).getFileContent());
 
     expect(imported["kimi-code"].skills).toEqual({
       config: [{ name: "review-pr", enabled: false }],
     });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('{"name":"no-enabled"}'));
-    warn.mockRestore();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('{"name":"no-enabled"}'));
   });
 
   it("should skip the override at project scope with a warning", () => {
