@@ -1530,6 +1530,19 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
   // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/config.md
   ".freehand/config.json": FREEHAND_CONFIG_DECLARATION,
   "config.json": FREEHAND_CONFIG_DECLARATION,
+  // Warp Factories settings (`factory/factory.yaml`, schema v1alpha1): the
+  // team's factory definition root. rulesync owns only the `mcpServers` map
+  // (the writer carries Warp-managed `warpId` entries over itself); every other
+  // key (`schemaVersion`, `name`, `repositories`, `workerDefaults`, ...) is the
+  // team's, and an unparseable root is refused rather than replaced.
+  // https://docs.warp.dev/factories/factory-as-code/
+  "factory/factory.yaml": {
+    format: "yaml",
+    invalidRootPolicy: "error",
+    features: {
+      mcp: { kind: "replace-owned-keys", ownedKeys: ["mcpServers"] },
+    },
+  },
   // fx hooks: the project file (`.fx/hooks.json`) and the user file
   // (`~/.fx/hooks.json`) share one layout. The user file may also hold
   // per-workspace hooks (`workspaces`) and the `claude_settings` switch, so
@@ -1541,6 +1554,20 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     invalidRootPolicy: "error",
     features: {
       hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    },
+  },
+  // fx user settings (`~/.fx/settings.json`): fx keeps every user preference
+  // there (`permission_mode`, `providers`, `tool_placement`, ...) and the
+  // per-workspace entries under `workspaces`, so the file is edited in place,
+  // the global `permission` object is the only key rulesync owns (never
+  // `workspaces[*].permission`), and an unparseable root is refused rather
+  // than replaced.
+  // https://github.com/vercel-labs/fx/blob/v0.0.21/src/core/config/config_runtime.zig
+  ".fx/settings.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
     },
   },
   // Command Code settings: the project file (`.commandcode/settings.json`) and

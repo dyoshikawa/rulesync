@@ -212,6 +212,10 @@ const skillsGenerateTargets = [
     outputPath: join(".devin", "skills", "test-skill", "SKILL.md"),
   },
   {
+    target: "warpfactory",
+    outputPath: join("factory", "skills", "test-skill", "SKILL.md"),
+  },
+  {
     target: "warp",
     outputPath: join(".warp", "skills", "test-skill", "SKILL.md"),
   },
@@ -667,6 +671,7 @@ describe("E2E: skills (import)", () => {
     { target: "rovodev", sourcePath: join(".rovodev", "skills", "test-skill", "SKILL.md") },
     { target: "devin", sourcePath: join(".devin", "skills", "test-skill", "SKILL.md") },
     { target: "warp", sourcePath: join(".warp", "skills", "test-skill", "SKILL.md") },
+    { target: "warpfactory", sourcePath: join("factory", "skills", "test-skill", "SKILL.md") },
     { target: "kiro", sourcePath: join(".kiro", "skills", "test-skill", "SKILL.md") },
     { target: "antigravity-ide", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
     { target: "antigravity-cli", sourcePath: join(".agents", "skills", "test-skill", "SKILL.md") },
@@ -2108,5 +2113,31 @@ This is the scheduled task body content.
     expect(
       await fileExists(join(projectDir, ".claude", "scheduled-tasks", "weekly-review", "SKILL.md")),
     ).toBe(false);
+  });
+});
+
+describe("E2E: skills (warpfactory)", () => {
+  const { getTestDir } = useTestDirectory();
+
+  // `factory/skills/` is read by Warp from the committed repository and holds
+  // the definition's own built-in skills, so `--delete` leaves it alone.
+  it("should keep the factory's own skills with --delete", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "test-skill", "SKILL.md"),
+      "---\nname: test-skill\ndescription: A test skill\n---\nDo the test.\n",
+    );
+    const builtIn = join(testDir, "factory", "skills", "code-review", "SKILL.md");
+    await writeFileContent(
+      builtIn,
+      "---\nname: code-review\ndescription: Review code\n---\nReview.\n",
+    );
+
+    await runGenerate({ target: "warpfactory", features: "skills", deleteFiles: true });
+
+    expect(
+      await readFileContent(join(testDir, "factory", "skills", "test-skill", "SKILL.md")),
+    ).toContain("Do the test.");
+    expect(await readFileContent(builtIn)).toContain("Review.");
   });
 });

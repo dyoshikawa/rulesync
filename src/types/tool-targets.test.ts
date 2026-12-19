@@ -101,6 +101,7 @@ describe("tool targets", () => {
         "gitlabduo-plugin",
         "vibe-plugin",
         "warpcli",
+        "warpfactory",
         "zcode-plugin",
         "openbitfun",
         "agentsskills",
