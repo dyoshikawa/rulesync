@@ -1729,6 +1729,23 @@ describe("QwencodeHooks", () => {
       expect(Object.keys(parsed.hooks)[0]).toBe("disabled");
       expect(parsed.hooks.disabled).toEqual(["audit", auditedShellKey]);
       expect(parsed.model).toEqual({ name: "kept" });
+      // Both entries switch off a hook the source keeps enabled.
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `"qwencode.hooksDisabled" switches off hook(s) the Rulesync source keeps enabled: "audit", "${auditedShellKey}".`,
+        ),
+      );
+    });
+
+    it("should not warn about an authored entry for a hook the source already disables", async () => {
+      const { logger } = await generate({
+        source: {
+          hooks: { preToolUse: [{ command: "node audit.js", name: "audit", enabled: false }] },
+          qwencode: { hooksDisabled: ["audit"] },
+        },
+      });
+
       expect(logger.warn).not.toHaveBeenCalled();
     });
 
@@ -1745,7 +1762,7 @@ describe("QwencodeHooks", () => {
     it("should warn when a project hooksDisabled entry matches no hook in the project file", async () => {
       const { parsed, logger } = await generate({
         source: {
-          hooks: { preToolUse: [{ ...auditedShell }] },
+          hooks: { preToolUse: [{ ...auditedShell, enabled: false }] },
           qwencode: { hooksDisabled: [auditedShellKey, "user-only-hook"] },
         },
       });
@@ -1759,14 +1776,119 @@ describe("QwencodeHooks", () => {
       );
     });
 
-    it("should not warn about unmatched hooksDisabled entries in user scope", async () => {
+    it("should warn in user scope that an unmatched entry reaches project and system hooks", async () => {
       const { parsed, logger } = await generate({
         source: { hooks: {}, qwencode: { hooksDisabled: ["project-hook"] } },
         global: true,
       });
 
       expect(parsed.hooks.disabled).toEqual(["project-hook"]);
-      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'matching no hook name or hook key in the user settings.json: "project-hook". A user-scope "hooks.disabled" also switches off project and system hooks',
+        ),
+      );
+    });
+
+    it("should note hooks whose key depends on an environment variable", async () => {
+      const { logger } = await generate({
+        source: {
+          hooks: { postToolUse: [{ type: "http", url: "https://example.com/${HOOK_PATH}" }] },
+          qwencode: { hooksDisabled: ["v1:PostToolUse:*:0000000000000000"] },
+        },
+      });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("The name or key of 1 hook(s) could not be checked"),
+      );
+    });
+
+    it("should warn about entries of the file's list an authored list drops while they still match", async () => {
+      await writeSettings({ hooks: { disabled: ["audit", "third-party", "kept"] } });
+
+      const { parsed, logger } = await generate({
+        source: {
+          hooks: {
+            preToolUse: [
+              { command: "node audit.js", name: "audit" },
+              { command: "node kept.js", name: "kept", enabled: false },
+            ],
+          },
+          qwencode: { hooksDisabled: ["kept"] },
+        },
+      });
+
+      expect(parsed.hooks.disabled).toEqual(["kept"]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('which Qwen Code will run again: "audit".'),
+      );
+    });
+
+    // Keys computed with Qwen Code v0.30.6's own `computeHookKey`
+    // (packages/core/src/hooks/hook-key.ts), not with Rulesync's copy.
+    it.each([
+      {
+        name: "an exec-form command hook",
+        event: "preToolUse",
+        def: { matcher: "Bash", command: "node", args: ["guard.js", "--strict"] },
+        key: "v1:PreToolUse:Bash:e3777e0d93104a89",
+      },
+      {
+        name: "an exec-form command hook with an empty args list",
+        event: "preToolUse",
+        def: { matcher: "Bash", command: "node", args: [] },
+        key: "v1:PreToolUse:Bash:ed5b16a778217ddc",
+      },
+      {
+        name: "an http hook",
+        event: "postToolUse",
+        def: { type: "http", matcher: "Edit", url: "https://example.com/hook" },
+        key: "v1:PostToolUse:Edit:8ce79535b1bdcea2",
+      },
+      {
+        name: "a matcher-less prompt hook",
+        event: "stop",
+        def: { type: "prompt", prompt: "Check the reply" },
+        key: "v1:Stop:*:9d16ef449b599e77",
+      },
+      {
+        name: "a matcher-less command hook",
+        event: "stop",
+        def: { command: "echo stop" },
+        key: "v1:Stop:*:ba2c0200cc09c84d",
+      },
+    ])("should match the hook key Qwen Code gives $name", async ({ event, def, key }) => {
+      await writeSettings({ hooks: { disabled: [key] } });
+
+      const { logger } = await generate({ source: { hooks: { [event]: [def] } } });
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`the Rulesync source keeps enabled: "${key}".`),
+      );
+    });
+
+    it("should skip reserved hooks keys authored as qwencode.hooks events", async () => {
+      const { parsed, logger } = await generate({
+        source: {
+          hooks: {},
+          qwencode: {
+            hooksDisabled: [],
+            hooks: { disabled: [{ command: "echo a" }], notifications: [{ command: "echo b" }] },
+          },
+        },
+      });
+
+      expect(parsed.hooks).toEqual({ disabled: [] });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Skipped the "qwencode.hooks" key "disabled"'),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Skipped the "qwencode.hooks" key "notifications"'),
+      );
     });
 
     it("should keep the existing hooks.disabled list and warn when it switches off a generated hook", async () => {
@@ -1887,6 +2009,16 @@ describe("QwencodeHooks", () => {
       });
       expect(Object.keys(config.hooks)).toEqual(["preToolUse"]);
       expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should not import reserved hooks keys as events", () => {
+      const matcherGroups = [{ hooks: [{ type: "command", command: "echo a" }] }];
+      const { config } = importSettings({
+        hooks: { enabled: matcherGroups, notifications: matcherGroups, Stop: matcherGroups },
+      });
+
+      expect(Object.keys(config.hooks)).toEqual(["stop"]);
+      expect(config.qwencode).toBeUndefined();
     });
 
     it("should not import a hooks.disabled that is not a list", () => {

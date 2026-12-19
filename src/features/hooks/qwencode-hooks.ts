@@ -60,6 +60,17 @@ function isQwencodeLegacyMillisecondTimeout(timeout: number | undefined): timeou
 const QWENCODE_DISABLED_LIST_KEY = "disabled";
 
 /**
+ * Keys Qwen Code reserves inside the `hooks` object for settings rather than
+ * events (`HOOKS_CONFIG_FIELDS`); its registry never reads them as events.
+ * @see https://github.com/QwenLM/qwen-code/blob/v0.30.6/packages/core/src/hooks/types.ts
+ */
+const QWENCODE_HOOKS_CONFIG_FIELDS: ReadonlySet<string> = new Set([
+  "enabled",
+  QWENCODE_DISABLED_LIST_KEY,
+  "notifications",
+]);
+
+/**
  * Read a `timeout` the way Qwen Code does. Settings files are not type-checked
  * and Qwen Code coerces a numeric string such as `"60000"` with `Number()`, so
  * import accepts one too; a value that is not a finite number is dropped, since
@@ -284,6 +295,19 @@ function warnOnExecFormCommandWithWhitespace({
 }
 
 /**
+ * Whether a `qwencode.hooks` event name is a key Qwen Code reserves inside
+ * `hooks` for settings, warning that it is skipped: written as an event it
+ * would never run, and a `disabled` one would collide with the disable list.
+ */
+function isReservedQwencodeHooksKey({ key, logger }: { key: string; logger?: Logger }): boolean {
+  if (!QWENCODE_HOOKS_CONFIG_FIELDS.has(key)) return false;
+  logger?.warn(
+    `Skipped the "qwencode.hooks" key ${quoteForLog(key)}: Qwen Code reserves it inside "hooks" for settings, not an event${key === QWENCODE_DISABLED_LIST_KEY ? '; author the disable list as "qwencode.hooksDisabled"' : ""}.`,
+  );
+  return true;
+}
+
+/**
  * Convert canonical hooks config to Qwen Code format.
  * Filters shared hooks to QWENCODE_HOOK_EVENTS, merges config.qwencode?.hooks,
  * then converts to PascalCase and Qwen Code matcher/hooks structure.
@@ -312,6 +336,7 @@ function canonicalToQwencodeHooks(config: HooksConfig, logger?: Logger): Record<
   for (const [eventName, definitions] of Object.entries(effectiveHooks)) {
     const qwencodeEventName =
       lookupOwn({ record: CANONICAL_TO_QWENCODE_EVENT_NAMES, key: eventName }) ?? eventName;
+    if (isReservedQwencodeHooksKey({ key: qwencodeEventName, logger })) continue;
     const byMatcher = new Map<string, HooksConfig["hooks"][string]>();
     for (const def of definitions) {
       if (!qwencodeSupportedTypes.has(def.type ?? "command")) continue;
@@ -657,9 +682,9 @@ function qwencodeHooksToCanonical({
   }
   const canonical: HooksConfig["hooks"] = {};
   for (const [qwencodeEventName, matcherEntries] of Object.entries(qwencodeHooks)) {
-    // The persistent disable list sits beside the events; it is read by
-    // `readQwencodeDisabledList`.
-    if (qwencodeEventName === QWENCODE_DISABLED_LIST_KEY) continue;
+    // Reserved settings keys sit beside the events; the persistent disable
+    // list among them is read by `readQwencodeDisabledList`.
+    if (QWENCODE_HOOKS_CONFIG_FIELDS.has(qwencodeEventName)) continue;
     const eventName =
       lookupOwn({ record: QWENCODE_TO_CANONICAL_EVENT_NAMES, key: qwencodeEventName }) ??
       qwencodeEventName;
@@ -723,6 +748,44 @@ function computeQwencodeHookKey({
 }
 
 /**
+ * Qwen Code's `$VAR` / `${VAR}` reference, which it expands in hook settings
+ * before matching `hooks.disabled` entries against anything but a command
+ * hook's `command` and `args` (those use the literal text).
+ * @see https://github.com/QwenLM/qwen-code/blob/v0.30.6/packages/core/src/utils/envVarResolver.ts
+ */
+const QWENCODE_ENV_REFERENCE = /\$(?:\w+|\{[^}]+\})/;
+
+function hasEnvReference(value: unknown): boolean {
+  return typeof value === "string" && QWENCODE_ENV_REFERENCE.test(value);
+}
+
+/**
+ * Whether Qwen Code computes a hook's name or key from a value Rulesync
+ * cannot know: an environment reference in its name, matcher, http `url` or
+ * prompt.
+ */
+function hasUncheckableIdentity({
+  hook,
+  matcher,
+}: {
+  hook: Record<string, unknown>;
+  matcher: string | undefined;
+}): boolean {
+  return (
+    hasEnvReference(matcher) ||
+    hasEnvReference(hook.name) ||
+    (hook.type === "http" && hasEnvReference(hook.url)) ||
+    (hook.type === "prompt" && hasEnvReference(hook.prompt))
+  );
+}
+
+type QwencodeHookIdentifiers = {
+  readonly identifiers: ReadonlySet<string>;
+  /** How many hooks have a name or key Rulesync could not compute exactly. */
+  readonly unchecked: number;
+};
+
+/**
  * Every `hooks.disabled` entry that would switch off one of the given hooks:
  * each hook's non-empty `name` and its stable key. With `onlyEnabled`, hooks
  * already switched off by `"enabled": false` are left out.
@@ -733,10 +796,11 @@ function collectQwencodeHookIdentifiers({
 }: {
   hooks: Record<string, unknown>;
   onlyEnabled: boolean;
-}): Set<string> {
+}): QwencodeHookIdentifiers {
   const identifiers = new Set<string>();
+  let unchecked = 0;
   for (const [eventName, groups] of Object.entries(hooks)) {
-    if (eventName === QWENCODE_DISABLED_LIST_KEY || !Array.isArray(groups)) continue;
+    if (QWENCODE_HOOKS_CONFIG_FIELDS.has(eventName) || !Array.isArray(groups)) continue;
     for (const group of groups) {
       if (!isPlainObject(group) || !Array.isArray(group.hooks)) continue;
       const matcher = typeof group.matcher === "string" ? group.matcher : undefined;
@@ -744,10 +808,11 @@ function collectQwencodeHookIdentifiers({
         if (!isPlainObject(hook) || (onlyEnabled && hook.enabled === false)) continue;
         if (typeof hook.name === "string" && hook.name !== "") identifiers.add(hook.name);
         identifiers.add(computeQwencodeHookKey({ hook, eventName, matcher }));
+        if (hasUncheckableIdentity({ hook, matcher })) unchecked++;
       }
     }
   }
-  return identifiers;
+  return { identifiers, unchecked };
 }
 
 /**
@@ -784,15 +849,110 @@ function formatEntryList(entries: readonly string[]): string {
   return entries.map((entry) => quoteForLog(entry)).join(", ");
 }
 
+/** The note a warning carries when some hooks could not be matched exactly. */
+function formatUncheckedNote(unchecked: number): string {
+  return unchecked === 0
+    ? ""
+    : ` The name or key of ${unchecked} hook(s) could not be checked: their name, matcher, http url or prompt holds a "$VAR" reference, and Qwen Code matches entries against the value after expanding environment variables.`;
+}
+
+function stringEntries(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
+    : [];
+}
+
+/**
+ * Warn about `hooks.disabled` entries that switch off a hook the source
+ * writes as enabled, whether the list is authored or kept from the file, so
+ * no hook is switched off silently (an import turns the entries
+ * `qwen hooks disable` wrote into an authored list).
+ */
+function warnOnEntriesDisablingEnabledHooks({
+  entries,
+  enabledGenerated,
+  authored,
+  logger,
+}: {
+  entries: readonly string[];
+  enabledGenerated: QwencodeHookIdentifiers;
+  authored: boolean;
+  logger?: Logger;
+}): void {
+  const matched = entries.filter((entry) => enabledGenerated.identifiers.has(entry));
+  if (matched.length === 0) return;
+  const note = formatUncheckedNote(enabledGenerated.unchecked);
+  logger?.warn(
+    authored
+      ? `"qwencode.hooksDisabled" switches off hook(s) the Rulesync source keeps enabled: ${formatEntryList(matched)}. If that is intended, set "enabled": false on those hooks instead; otherwise remove the entries.${note}`
+      : `Kept the "hooks.disabled" list already in settings.json because "qwencode.hooksDisabled" is not set; it switches off hook(s) the Rulesync source keeps enabled: ${formatEntryList(matched)}. Remove those entries (for example with "qwen hooks enable") or set "qwencode.hooksDisabled" to manage the list from Rulesync.${note}`,
+  );
+}
+
+/**
+ * Warn about authored entries that match no hook in the written file. A
+ * project list applies only to that project's own hooks, so such an entry
+ * does nothing; a user list also reaches project and system hooks, so such
+ * an entry may be meant for one of them.
+ */
+function warnOnUnmatchedAuthoredEntries({
+  authored,
+  written,
+  global,
+  logger,
+}: {
+  authored: readonly string[];
+  written: QwencodeHookIdentifiers;
+  global: boolean;
+  logger?: Logger;
+}): void {
+  const unmatched = authored.filter((entry) => !written.identifiers.has(entry));
+  if (unmatched.length === 0) return;
+  const listed = `"qwencode.hooksDisabled" lists ${unmatched.length} ${unmatched.length === 1 ? "entry" : "entries"} matching no hook name or hook key in the ${global ? "user" : "project"} settings.json: ${formatEntryList(unmatched)}.`;
+  const note = formatUncheckedNote(written.unchecked);
+  logger?.warn(
+    global
+      ? `${listed} A user-scope "hooks.disabled" also switches off project and system hooks with that name or key, in every project; make sure that is intended.${note}`
+      : `${listed} Qwen Code applies a project's "hooks.disabled" only to that project's own hooks, so it cannot switch off a user or system hook; list such a hook in the user settings (generate with --global) instead.${note}`,
+  );
+}
+
+/**
+ * Warn about entries of the list in the file that an authored list drops
+ * while they still switch off a hook written as enabled: Qwen Code runs those
+ * hooks again.
+ */
+function warnOnDroppedExistingEntries({
+  authored,
+  existing,
+  writtenEnabled,
+  logger,
+}: {
+  authored: readonly string[];
+  existing: { readonly value: unknown } | undefined;
+  writtenEnabled: QwencodeHookIdentifiers;
+  logger?: Logger;
+}): void {
+  const kept = new Set(authored);
+  const dropped = stringEntries(existing?.value).filter(
+    (entry) => !kept.has(entry) && writtenEnabled.identifiers.has(entry),
+  );
+  if (dropped.length === 0) return;
+  logger?.warn(
+    `Replaced the "hooks.disabled" list in settings.json with "qwencode.hooksDisabled", dropping entries that switched off hook(s) written as enabled, which Qwen Code will run again: ${formatEntryList(dropped)}. Add them to "qwencode.hooksDisabled" to keep those hooks off.${formatUncheckedNote(writtenEnabled.unchecked)}`,
+  );
+}
+
 /**
  * Decide the `hooks.disabled` list to write:
- * - `qwencode.hooksDisabled` in the source wins, as authored. In project scope
- *   an entry that matches no hook in the written file is reported, since
- *   Qwen Code applies a project list only to that project's own hooks.
+ * - `qwencode.hooksDisabled` in the source wins, as authored.
  * - Otherwise the list already in the file is kept as found, the way
  *   `disableAllHooks` is, so a hook switched off with `qwen hooks disable`
- *   stays off. When the kept list switches off a hook the source writes as
- *   enabled, that is reported rather than left silent.
+ *   stays off.
+ * Either way, an entry that switches off a hook the source writes as enabled
+ * is reported rather than left silent, and so is an authored entry that
+ * matches no hook in the file, or an entry of the file's list that an
+ * authored list drops while it still switches off a written hook.
  */
 function resolveQwencodeDisabledList({
   authored,
@@ -809,37 +969,40 @@ function resolveQwencodeDisabledList({
   global: boolean;
   logger?: Logger;
 }): { readonly value: unknown } | undefined {
-  if (authored !== undefined) {
-    if (!global) {
-      const identifiers = collectQwencodeHookIdentifiers({
-        hooks: writtenHooks,
-        onlyEnabled: false,
+  const enabledGenerated = collectQwencodeHookIdentifiers({
+    hooks: generatedHooks,
+    onlyEnabled: true,
+  });
+  if (authored === undefined) {
+    if (existing !== undefined) {
+      warnOnEntriesDisablingEnabledHooks({
+        entries: stringEntries(existing.value),
+        enabledGenerated,
+        authored: false,
+        logger,
       });
-      const unmatched = authored.filter((entry) => !identifiers.has(entry));
-      if (unmatched.length > 0) {
-        logger?.warn(
-          `"qwencode.hooksDisabled" lists ${unmatched.length} ${unmatched.length === 1 ? "entry" : "entries"} matching no hook name or hook key in the project settings.json: ${formatEntryList(unmatched)}. Qwen Code applies a project's "hooks.disabled" only to that project's own hooks, so it cannot switch off a user or system hook; list such a hook in the user settings (generate with --global) instead.`,
-        );
-      }
     }
-    return { value: [...authored] };
+    return existing;
   }
-  if (existing === undefined) return undefined;
-  if (Array.isArray(existing.value)) {
-    const identifiers = collectQwencodeHookIdentifiers({
-      hooks: generatedHooks,
-      onlyEnabled: true,
-    });
-    const matched = existing.value.filter(
-      (entry): entry is string => typeof entry === "string" && identifiers.has(entry),
-    );
-    if (matched.length > 0) {
-      logger?.warn(
-        `Kept the "hooks.disabled" list already in settings.json because "qwencode.hooksDisabled" is not set; it switches off hook(s) the Rulesync source keeps enabled: ${formatEntryList(matched)}. Remove those entries (for example with "qwen hooks enable") or set "qwencode.hooksDisabled" to manage the list from Rulesync.`,
-      );
-    }
-  }
-  return existing;
+  warnOnEntriesDisablingEnabledHooks({
+    entries: authored,
+    enabledGenerated,
+    authored: true,
+    logger,
+  });
+  warnOnUnmatchedAuthoredEntries({
+    authored,
+    written: collectQwencodeHookIdentifiers({ hooks: writtenHooks, onlyEnabled: false }),
+    global,
+    logger,
+  });
+  warnOnDroppedExistingEntries({
+    authored,
+    existing,
+    writtenEnabled: collectQwencodeHookIdentifiers({ hooks: writtenHooks, onlyEnabled: true }),
+    logger,
+  });
+  return { value: [...authored] };
 }
 
 /**
