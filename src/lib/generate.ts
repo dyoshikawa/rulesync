@@ -1,4 +1,4 @@
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { intersection } from "es-toolkit";
 
@@ -19,7 +19,7 @@ import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
-import { RulesProcessor } from "../features/rules/rules-processor.js";
+import { type ClaudecodeRulesCoTarget, RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
 import { ensureCodexcliPluginManifests } from "../features/shared/codexcli-plugin-manifest.js";
 import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
@@ -1514,6 +1514,70 @@ async function loadConfigFileSkills({
   return skills;
 }
 
+/**
+ * Whether the `claudecode` target writes rules into the output root of
+ * `toolTarget`, for a target whose tool also reads `.claude/rules/` (Amp):
+ * that target then leaves the non-root rules claudecode writes there out of
+ * its own output. Every condition leans toward keeping that target's own
+ * copy, since a dropped copy loses the rule for it:
+ *
+ * - claudecode generates rules in this run, so the files are written now (a
+ *   claudecode target of the configuration file alone does not count:
+ *   `.claude/rules/` may not exist, e.g. in a fresh clone that ignores it).
+ * - The output root is the project root: Amp reads `.claude/rules/` at the
+ *   workspace root only.
+ * - No other target that writes the same root file or non-root directory
+ *   (`agentsmd` writes `AGENTS.md` and `.agents/memories/` too) generates
+ *   rules into that root, in this run or in a run over the configuration
+ *   file's targets: its files would otherwise lose their references, or be
+ *   swept as this target's orphans.
+ *
+ * Project scope only.
+ */
+function getClaudecodeRulesCoTarget({
+  config,
+  toolTarget,
+  outputRoot,
+}: {
+  config: Config;
+  toolTarget: ToolTarget;
+  outputRoot: string;
+}): ClaudecodeRulesCoTarget | undefined {
+  if (config.getGlobal() || !RulesProcessor.getFactory(toolTarget)?.meta.readsClaudecodeRulesDir) {
+    return undefined;
+  }
+  const resolvedOutputRoot = resolve(outputRoot);
+  if (resolvedOutputRoot !== resolve(process.cwd())) {
+    return undefined;
+  }
+  const writesIntoOutputRoot = (target: ToolTarget): boolean =>
+    config.getOutputRoots(target).some((root) => resolve(root) === resolvedOutputRoot);
+  const claudecode: ToolTarget = "claudecode";
+  if (
+    !config.getTargets().includes(claudecode) ||
+    !config.getFeatures(claudecode).includes("rules") ||
+    !writesIntoOutputRoot(claudecode)
+  ) {
+    return undefined;
+  }
+  const otherRuleTargets = new Set<ToolTarget>([
+    ...config.getTargets().filter((target) => config.getFeatures(target).includes("rules")),
+    ...config
+      .getConfigFileTargets()
+      .filter((target) => config.getConfigFileFeatures(target).includes("rules")),
+  ]);
+  for (const otherTarget of otherRuleTargets) {
+    if (otherTarget === toolTarget || otherTarget === claudecode) continue;
+    if (
+      writesIntoOutputRoot(otherTarget) &&
+      RulesProcessor.sharesProjectRulePaths({ toolTarget, otherTarget })
+    ) {
+      return undefined;
+    }
+  }
+  return { featureOptions: getRulesFeatureOptions(config, claudecode) };
+}
+
 async function generateRulesCore(params: {
   config: Config;
   logger: Logger;
@@ -1569,6 +1633,7 @@ async function generateRulesCore(params: {
       featureOptions,
       delete: config.getDelete(),
       preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
+      claudecodeRulesCoTarget: getClaudecodeRulesCoTarget({ config, toolTarget, outputRoot }),
       dryRun: config.isPreviewMode(),
       logger,
     });

@@ -1104,6 +1104,111 @@ Second step.
     expect(loopContent.trim()).toBe("First step.\n\n---\n\nSecond step.");
   });
 
+  // Amp also reads Claude Code's `.claude/rules/` at the workspace root, so a
+  // non-root rule claudecode writes there is not referenced from AGENTS.md.
+  // https://ampcode.com/docs/customize/agents-md
+  it("should leave amp's copy of a non-root rule to claudecode's .claude/rules/", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ targets: ["amp", "claudecode"], features: ["rules"] }, null, 2),
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "ts.md"),
+      `---
+targets: ["*"]
+globs: ["**/*.ts"]
+---
+
+# TypeScript Instructions
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "amp-only.md"),
+      `---
+targets: ["amp"]
+---
+
+# Amp Instructions
+`,
+    );
+    // Where amp wrote the shared rule before: swept as an orphan.
+    await writeFileContent(
+      join(testDir, ".agents", "memories", "ts.md"),
+      "# TypeScript Instructions (stale)\n",
+    );
+
+    await runGenerate({ target: "amp,claudecode", features: "rules", deleteFiles: true });
+
+    expect(await readFileContent(join(testDir, ".claude", "rules", "ts.md"))).toContain(
+      "TypeScript Instructions",
+    );
+    expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(false);
+    expect(await fileExists(join(testDir, ".agents", "memories", "amp-only.md"))).toBe(true);
+    const agentsMd = await readFileContent(join(testDir, "AGENTS.md"));
+    expect(agentsMd).toContain("@.agents/memories/amp-only.md");
+    expect(agentsMd).not.toContain("ts.md");
+
+    await runGenerate({ target: "amp,claudecode", features: "rules", check: true });
+  });
+
+  // agentsmd writes the same AGENTS.md and .agents/memories/ files as amp, so
+  // amp keeps its own copies and references: dropping them would leave
+  // agentsmd's files unreferenced, or sweep them as amp's orphans.
+  it("should keep amp's copies when agentsmd also generates rules", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ targets: ["agentsmd", "amp", "claudecode"], features: ["rules"] }, null, 2),
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "ts.md"),
+      `---
+targets: ["*"]
+globs: ["**/*.ts"]
+---
+
+# TypeScript Instructions
+`,
+    );
+
+    await runGenerate({
+      target: "agentsmd,amp,claudecode",
+      features: "rules",
+      deleteFiles: true,
+    });
+
+    expect(await fileExists(join(testDir, ".claude", "rules", "ts.md"))).toBe(true);
+    expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(true);
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("@.agents/memories/ts.md");
+
+    await runGenerate({ target: "amp", features: "rules", deleteFiles: true });
+    expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(true);
+    await runGenerate({ target: "amp", features: "rules", check: true });
+  });
+
   it("should nest a rule under the directory derived from its globs when deriveSubprojectPathFromGlobs is on", async () => {
     const testDir = getTestDir();
 
