@@ -80,7 +80,7 @@ describe("TraeRule", () => {
       expect(warnSpy).toHaveBeenLastCalledWith(listWarning("packages/api/.trae/rules/a.md"));
     });
 
-    it.each(["[a-z]", "[!!binary YQ==]", "[a-z] #x"])(
+    it.each(["[a-z]", "[a-z] #x"])(
       "should leave glob %s unquoted and warn that import reads it as a YAML list",
       (glob) => {
         const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
@@ -101,16 +101,21 @@ describe("TraeRule", () => {
       });
     });
 
-    it.each(["[abc", "[a]x["])(
+    it.each([
+      ["[abc", "a YAML list that does not parse", "YAMLException"],
+      ["[a]x[", "a YAML list that does not parse", "YAMLException"],
+      ["[12]", "a YAML list with items that are not patterns", "Invalid frontmatter"],
+      ["[!!binary YQ==]", "a YAML list with items that are not patterns", "Invalid frontmatter"],
+    ])(
       "should warn that importing glob %s will fail, and the import does fail",
-      async (glob) => {
+      async (glob, reason, error) => {
         const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
         const content = generate({ globs: [glob] }).getFileContent();
         expect(content).toBe(`---\nalwaysApply: false\nglobs: ${glob}\n---\n\nRule body`);
         expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
-          `The globs value "${glob}" in ".trae/rules/a.md" is written unquoted for Trae, but import hands it to YAML as a list that does not parse, so importing rules from Trae will fail until the pattern is changed.`,
+          `The globs value "${glob}" in ".trae/rules/a.md" is written unquoted for Trae, but import reads it as ${reason}, so importing rules from Trae will fail until the pattern is changed.`,
         );
-        await expect(importFile(content)).rejects.toThrow("YAMLException");
+        await expect(importFile(content)).rejects.toThrow(error);
       },
     );
 
@@ -347,6 +352,10 @@ describe("TraeRule", () => {
     expect(await importFile("---\nalwaysApply: false\nglobs: FALSE\n---\nBody\n")).toMatchObject({
       globs: ["FALSE"],
     });
+    // The comment is kept as glob text, as Cursor's importer keeps it.
+    expect(await importFile("---\nalwaysApply: false\nglobs: true # c\n---\nBody\n")).toMatchObject(
+      { globs: ["true # c"] },
+    );
   });
 
   it("should end the frontmatter where parseFrontmatter does, even at a ---- line", async () => {

@@ -219,7 +219,7 @@ Test content`;
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
-    it.each(["[a-z]", "[0-9]", "[ab]", "[!!binary YQ==]", "[a-z] #x"])(
+    it.each(["[a-z]", "[0-9]", "[ab]", "[a-z] #x"])(
       "should leave glob %s unquoted and warn that import reads it as a YAML list",
       (glob) => {
         const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
@@ -237,6 +237,19 @@ Test content`;
       vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
       expect(await reimport(generateGlobs(["[a-z]"]))).toEqual(["a-z"]);
     });
+
+    it.each(["[12]", "[0]", "[!!binary YQ==]", "[{a,b}]"])(
+      "should warn that importing glob %s will fail, and the import does fail",
+      async (glob) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const rule = generateGlobs([glob]);
+        expect(rule.getFileContent()).toBe(`---\nglobs: ${glob}\n---\n\nRule body`);
+        expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+          `The globs value "${glob}" in ".cursor/rules/a.mdc" is written unquoted for Cursor, but import reads it as a YAML list with items that are not patterns, so importing rules from Cursor will fail until the pattern is changed.`,
+        );
+        await expect(reimport(rule)).rejects.toThrow("Invalid frontmatter");
+      },
+    );
 
     it.each([["[a-z]/**/*.ts"], ["[a-z]", "*.ts"], ["[abc"], ["[a]x["]])(
       "should write %j unquoted without a warning and import it back unchanged",

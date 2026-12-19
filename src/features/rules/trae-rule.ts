@@ -22,6 +22,7 @@ import {
   CursorRule,
   foldCursorGlobs,
   quoteGlobsForLog,
+  warnGlobsFailImport,
   warnOnGlobsReadAsYamlList,
 } from "./cursor-rule.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
@@ -224,10 +225,12 @@ export class TraeRule extends ToolRule {
    * unquoted, comma-separated scalar, which a YAML parser rejects or misreads
    * when it starts with `*`, `{`, `!` and the like. Such a value is quoted
    * before parsing, inside the frontmatter block only so the body is never
-   * rewritten. A quoted value, a YAML flow list, a null or boolean keyword and a
-   * block scalar indicator (`|`, `>`) are left alone. The block bounds are
-   * `parseFrontmatter`'s own (it closes the block at the first `\n---`, even
-   * inside a `----` line), so the quoting never reaches text it reads as body.
+   * rewritten. A quoted value, a YAML flow list, a null keyword and a block
+   * scalar indicator (`|`, `>`) are left alone; a boolean keyword is quoted
+   * like any other glob (see {@link UNQUOTED_GLOBS_LINE_REGEX}). The block
+   * bounds are `parseFrontmatter`'s own (it closes the block at the first
+   * `\n---`, even inside a `----` line), so the quoting never reaches text it
+   * reads as body.
    */
   private static parseTraeFrontmatter(
     fileContent: string,
@@ -257,7 +260,8 @@ export class TraeRule extends ToolRule {
   /**
    * Generate-time warnings about the `globs` written to `filePath`, which is
    * read the way {@link parseTraeFrontmatter} reads it. A one-line YAML flow
-   * list such as `[a-z]` is read back as a list; any other value the importer
+   * list such as `[a-z]` is read back as a list (or fails the import when an
+   * item is not a string, such as `[12]`); any other value the importer
    * leaves to YAML as a flow list, such as `[abc` or `[a]x[`, does not parse,
    * and the failure stops the whole Trae import. A glob past the brace
    * expansion cap, or one with a literal comma, still holds a comma that Trae
@@ -279,10 +283,12 @@ export class TraeRule extends ToolRule {
       !warnOnGlobsReadAsYamlList({ toolName: "Trae", globs, filePath }) &&
       isFlowListValue(globs)
     ) {
-      warnOnceWithFallback(
-        undefined,
-        `The globs value ${quoteGlobsForLog(globs)} in ${shownPath} is written unquoted for Trae, but import hands it to YAML as a list that does not parse, so importing rules from Trae will fail until the pattern is changed.`,
-      );
+      warnGlobsFailImport({
+        toolName: "Trae",
+        globs,
+        filePath,
+        reason: "a YAML list that does not parse",
+      });
     }
     const commaGlobs = normalizeGlobs(sourceGlobs)
       .flatMap((glob) => expandBraceAlternations(glob))

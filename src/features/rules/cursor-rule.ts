@@ -16,6 +16,7 @@ import {
   findFrontmatterBlockBounds,
   isSingleLineFlowListValue,
   parseFrontmatter,
+  parseSingleLineFlowListValue,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
@@ -124,12 +125,38 @@ export function quoteGlobsForLog(globs: string): string {
 }
 
 /**
+ * Warns that importing rules from `toolName` fails on the `globs` value
+ * written to `filePath`, which that tool's importer hands to YAML: `reason`
+ * says what YAML makes of it. A failed file stops the whole import for the
+ * tool, so the warning says so.
+ */
+export function warnGlobsFailImport({
+  toolName,
+  globs,
+  filePath,
+  reason,
+}: {
+  toolName: string;
+  globs: string;
+  filePath: string;
+  reason: string;
+}): void {
+  warnOnceWithFallback(
+    undefined,
+    `The globs value ${quoteGlobsForLog(globs)} in ${quoteForLog(displayPath({ filePath }))} is written unquoted for ${toolName}, but import reads it as ${reason}, so importing rules from ${toolName} will fail until the pattern is changed.`,
+  );
+}
+
+/**
  * Warns when a `globs` value written unquoted for Cursor or Trae is a one-line
- * YAML flow list, such as the lone character class `[a-z]`: both importers
- * leave such a value to YAML, which reads it back as a list (`a-z`) rather
- * than as the glob that was written. The value stays unquoted all the same,
- * since neither tool is known to match a quoted glob. Named after the output
- * file and deduplicated per message, so each affected rule gets one line.
+ * YAML flow list, which both importers leave to YAML. A list of strings, such
+ * as the lone character class `[a-z]`, is read back as that list (`a-z`)
+ * rather than as the glob that was written. A list holding anything else,
+ * such as `[12]` or `[!!binary YQ==]`, is not a list of patterns, so the
+ * import fails. The value stays unquoted all the same, since neither tool is
+ * known to match a quoted glob. Named after the output file and deduplicated
+ * per message, so each affected rule gets one line. Returns whether the value
+ * is such a list.
  */
 export function warnOnGlobsReadAsYamlList({
   toolName,
@@ -140,8 +167,18 @@ export function warnOnGlobsReadAsYamlList({
   globs: string;
   filePath: string;
 }): boolean {
-  if (!isSingleLineFlowListValue(globs)) {
+  const items = parseSingleLineFlowListValue(globs);
+  if (items === undefined) {
     return false;
+  }
+  if (!items.every((item) => typeof item === "string")) {
+    warnGlobsFailImport({
+      toolName,
+      globs,
+      filePath,
+      reason: "a YAML list with items that are not patterns",
+    });
+    return true;
   }
   warnOnceWithFallback(
     undefined,
@@ -255,7 +292,8 @@ export class CursorRule extends ToolRule {
 
   /**
    * Generate-time warnings about the `globs` written to `filePath`. A one-line
-   * YAML flow list such as `[a-z]` is read back as a list on import. A glob
+   * YAML flow list such as `[a-z]` is read back as a list on import, or fails
+   * the import when an item is not a string (`[12]`). A glob
    * holding a comma outside a brace group, such as `[a,b]*.ts`, does not match
    * as written, since Cursor separates globs with commas, and import splits it
    * the same way. A value that only looks like an unfinished list, such as

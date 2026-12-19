@@ -178,7 +178,7 @@ Multiple files can set `root: true` for the same target in project and global mo
 
 > **Cursor and Trae note (bracketed globs):** Cursor and Trae `globs` values are written unquoted, because whether either tool matches a quoted glob has not been verified, so a value starting with `[` can read differently on import. Rulesync warns on generate, naming the output rule file (`.cursor/rules/a.mdc`, `.trae/rules/a.md`), once per file:
 >
-> - A value that is a YAML flow list on its own, such as the lone character class `[a-z]` or `[abc]`, is read back as a one-item list (`a-z`, `abc`) in both tools. Review the imported patterns before regenerating the rule.
+> - A value that is a YAML flow list on its own, such as the lone character class `[a-z]` or `[abc]`, is read back as a one-item list (`a-z`, `abc`) in both tools. Review the imported patterns before regenerating the rule. A list with an item YAML does not read as text, such as `[12]` or `[!!binary YQ==]`, is not a list of patterns, so importing rules from that tool fails until the pattern is changed; Rulesync says so on generate.
 > - A value that only looks like the start of a list, such as `[abc` or `[a]x[`, is read back unchanged by Cursor, so no warning is given for Cursor. Trae's importer leaves it to YAML, which cannot parse it, so importing rules from Trae fails until the pattern is changed; Rulesync says so on generate.
 > - A comma inside a character class, such as `[a,b]*.ts`, is a glob separator for both tools, so the pattern does not match as written and import splits it (`[a`, `b]*.ts`). Both targets warn about it.
 >
