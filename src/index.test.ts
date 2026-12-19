@@ -5,19 +5,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { ConfigResolver } from "./config/config-resolver.js";
 import type { Config } from "./config/config.js";
-import { convertFromTool, generate, importFromTool } from "./index.js";
+import { convertFromTool, generate, importFromTool, watch } from "./index.js";
 import type { ConvertResult } from "./lib/convert.js";
 import { convertFromTool as coreConvertFromTool } from "./lib/convert.js";
 import type { GenerateResult } from "./lib/generate.js";
 import { generate as coreGenerate, inspectInputRoots } from "./lib/generate.js";
 import type { ImportResult } from "./lib/import.js";
 import { importFromTool as coreImportFromTool } from "./lib/import.js";
+import { watchTargets } from "./lib/watch.js";
 import { ConsoleLogger } from "./utils/logger.js";
 
 vi.mock("./config/config-resolver.js");
 vi.mock("./lib/generate.js");
 vi.mock("./lib/import.js");
 vi.mock("./lib/convert.js");
+vi.mock("./lib/watch.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./lib/watch.js")>()),
+  watchTargets: vi.fn(),
+}));
 vi.mock("./utils/logger.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./utils/logger.js")>();
   const MockConsoleLogger = vi.fn().mockImplementation(function () {
@@ -37,6 +42,7 @@ vi.mock("./utils/logger.js", async (importOriginal) => {
 });
 
 const mockConfig = {
+  getConfigFilePath: () => "/project/rulesync.jsonc",
   getOutputRoots: () => ["/project"],
   getInputRoots: () => [process.cwd()],
 } as unknown as Config;
@@ -215,6 +221,36 @@ describe("generate", () => {
 
     await expect(generate()).resolves.toEqual(mockGenerateResult);
     expect(coreGenerate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("watch", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reports a failed run with its paths and redacts the parser input", async () => {
+    vi.useFakeTimers();
+    const close = vi.fn();
+    vi.mocked(watchTargets).mockReturnValueOnce({ close, ready: Promise.resolve() });
+    const run = vi.fn(async () => loadYaml("description: private-marker\n  bad: [\n"));
+    const onError = vi.fn();
+    const handle = await watch({ run, onError });
+
+    const path = mockConfig.getConfigFilePath();
+    const watcher = vi.mocked(watchTargets).mock.lastCall?.[0];
+    expect.assert(watcher);
+    watcher.onChange({ path });
+    await vi.runAllTimersAsync();
+    expect(run).toHaveBeenCalledWith({ triggers: [path] });
+    expect(onError).toHaveBeenCalledWith({ error: expect.any(Error), triggers: [path] });
+    expect(inspect(onError.mock.calls, { depth: 10 })).not.toContain("private-marker");
+
+    watcher.onChange({ path });
+    await handle.close();
+    await vi.runAllTimersAsync();
+    expect(close).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
   });
 });
 

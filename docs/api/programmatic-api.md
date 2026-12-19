@@ -1,9 +1,9 @@
 # Programmatic API
 
-Rulesync can be used as a library in your Node.js/TypeScript projects. The `generate`, `importFromTool`, and `convertFromTool` functions are available as named exports.
+Rulesync can be used as a library in your Node.js/TypeScript projects. The `generate`, `watch`, `importFromTool`, and `convertFromTool` functions are available as named exports.
 
 ```typescript
-import { convertFromTool, generate, importFromTool } from "rulesync";
+import { convertFromTool, generate, importFromTool, watch } from "rulesync";
 
 // Generate configurations
 const result = await generate({
@@ -35,6 +35,14 @@ try {
   // line/column before rethrowing, so it no longer quotes the file.
   console.error("convert failed:", error instanceof Error ? error.message : error);
 }
+
+// Regenerate with the project configuration whenever a source file changes.
+const handle = await watch({
+  run: () => generate(),
+  onError: ({ error }) => console.error(error),
+});
+
+process.once("SIGINT", () => handle.close());
 ```
 
 ## `generate(options?)`
@@ -96,6 +104,20 @@ outright is listed whole (`[key]`), and a key it merges into with the user's
 entries (the `permissions` block of `.claude/settings.json`) at the deepest key
 the write touches (`["permissions", "deny"]`). The CLI's `--json` output turns these and the written paths
 into a versioned `plan`; see [CLI Commands](../reference/cli-commands.md).
+
+## `watch(options)`
+
+Runs your async function when [watched sources or configuration files](../reference/cli-commands.md#watch-mode) change. `await watch(options)` returns a `WatchHandle` once the initial scan finishes. To generate on startup too, call `generate()` before `watch()`.
+
+| Option       | Type       | Default          | Description                                                                                                    |
+| ------------ | ---------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `run`        | function   | (required)       | Receives `{ triggers }` with the distinct absolute paths that changed. Edits during a run queue one follow-up. |
+| `onError`    | function   | (required)       | Receives `{ error, triggers }` if `run` rejects or `{ error, directory }` for a filesystem error.              |
+| `debounceMs` | `number`   | `300`            | Milliseconds to wait after the last change before calling `run`.                                               |
+| `inputRoots` | `string[]` | from config file | Source directories to watch, resolved as in `generate()`.                                                      |
+| `configPath` | `string`   | auto-detected    | Path to `rulesync.jsonc`.                                                                                      |
+
+Call `await handle.close()` outside `run` to stop watching, discard pending changes and wait for the active run to finish.
 
 ## `importFromTool(options)`
 
