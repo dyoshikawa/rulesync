@@ -810,6 +810,56 @@ describe("config-resolver", () => {
         configPath: join(testDir, "rulesync.jsonc"),
       });
       expect(fromFile.getPreserveUnownedSkills()).toBe(true);
+      expect(fromFile.getPreservedSkillNames()).toEqual([]);
+      expect(byDefault.getPreservedSkillNames()).toEqual([]);
+    });
+
+    it("should read a list of preserved skill names without turning on preserve-all", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({
+          targets: ["claudecode"],
+          preserveUnownedSkills: ["lark-doc", "lark-wiki", "lark-doc"],
+        }),
+      );
+      const config = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+
+      expect(config.getPreserveUnownedSkills()).toBe(false);
+      expect(config.getPreservedSkillNames()).toEqual(["lark-doc", "lark-wiki"]);
+    });
+
+    it("should treat an empty list of preserved skill names like false", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], preserveUnownedSkills: [] }),
+      );
+      const config = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+
+      expect(config.getPreserveUnownedSkills()).toBe(false);
+      expect(config.getPreservedSkillNames()).toEqual([]);
+    });
+
+    it.each([
+      ["a path", "../lark-doc"],
+      ["a nested path", "team/lark-doc"],
+      ["a Windows path", "team\\lark-doc"],
+      ["the parent directory", ".."],
+      ["the current directory", "."],
+      ["an empty name", ""],
+      ["a control character", "lark\ndoc"],
+    ])("should reject %s as a preserved skill name", async (_label, name) => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], preserveUnownedSkills: [name] }),
+      );
+
+      await expect(
+        ConfigResolver.resolve({ configPath: join(testDir, "rulesync.jsonc") }),
+      ).rejects.toThrow(/preserveUnownedSkills/);
     });
 
     it("should read preserveUnownedMcpServers from rulesync.jsonc and default it to false", async () => {

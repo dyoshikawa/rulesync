@@ -29,6 +29,7 @@ import {
   type HermesProjectPluginName,
 } from "../features/shared/hermes-project-plugin-activation.js";
 import { mergePluginManifestResults } from "../features/shared/plugin-manifest-writer.js";
+import { rejectPreservedSkills } from "../features/skills/preserved-skill-names.js";
 import { withRulesyncSkillCache } from "../features/skills/rulesync-skill-cache.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
@@ -349,16 +350,22 @@ async function processDirFeatureGeneration(params: {
     // records which of them an earlier run wrote: a skill another installer put
     // in a shared root and a stale one Rulesync generated look the same. The
     // in-directory sweep below still runs, since a directory this run
-    // generates owns its whole tree either way.
+    // generates owns its whole tree either way. The list form keeps only the
+    // skills it names, so a skill removed from `.rulesync/skills/` is still
+    // swept while the named third-party ones stay.
     const preserveUnownedSkills = config.getPreserveUnownedSkills();
+    const preservedSkillNames = config.getPreservedSkillNames();
     sweepPlan.defer({
       sweep: async () => {
         const orphanDirCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanAiDirs(
-              await sweepPlan.rejectClaimed({
-                items: await processor.loadToolDirsToDelete(),
-                getPath: (d) => d.getDirPath(),
+              rejectPreservedSkills({
+                items: await sweepPlan.rejectClaimed({
+                  items: await processor.loadToolDirsToDelete(),
+                  getPath: (d) => d.getDirPath(),
+                }),
+                preservedSkillNames,
               }),
               toolDirs,
             );
@@ -370,13 +377,16 @@ async function processDirFeatureGeneration(params: {
         const orphanFileCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanFlatFiles({
-              existingFlatFiles: await sweepPlan.rejectClaimed({
-                items: await processor.loadToolFlatFilesToDelete(),
-                // The directory stands in for a candidate that names no file, so
-                // the key is always a real path. Nothing is lost by it: such a
-                // candidate is not deletable either way — the sweep refuses it,
-                // and a claim on the shared root drops it before that.
-                getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
+              existingFlatFiles: rejectPreservedSkills({
+                items: await sweepPlan.rejectClaimed({
+                  items: await processor.loadToolFlatFilesToDelete(),
+                  // The directory stands in for a candidate that names no file, so
+                  // the key is always a real path. Nothing is lost by it: such a
+                  // candidate is not deletable either way — the sweep refuses it,
+                  // and a claim on the shared root drops it before that.
+                  getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
+                }),
+                preservedSkillNames,
               }),
               generatedDirs: toolDirs,
             });

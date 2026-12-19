@@ -45,6 +45,35 @@ import { hasControlCharacters } from "../utils/validation.js";
 export const GITIGNORE_DESTINATION_KEY = "gitignoreDestination";
 
 /**
+ * One entry of the list form of `preserveUnownedSkills`: the name of a skill
+ * directory (or, for a flattening target such as Takt, the stem of its
+ * `<name>.md` file) directly under a target's skills directory. It is only
+ * ever compared against names the sweep lists there, never joined onto a path,
+ * but it is still held to a single path segment so a typo such as
+ * `"../skills"` is reported instead of silently matching nothing.
+ */
+const PreservedSkillNameSchema = z.string().check(
+  minLength(1, "preserveUnownedSkills entries must be non-empty skill names"),
+  refine((v) => v !== "." && v !== "..", 'preserveUnownedSkills entries must not be "." or ".."'),
+  refine(
+    (v) => !v.includes("/") && !v.includes("\\"),
+    "preserveUnownedSkills entries must be skill names, not paths",
+  ),
+  refine(
+    (v) => !hasControlCharacters(v),
+    "preserveUnownedSkills entries must not contain control characters",
+  ),
+);
+
+/**
+ * The skill names the list form of `preserveUnownedSkills` keeps, deduplicated
+ * in their first-seen order; empty for the boolean form.
+ */
+function toPreservedSkillNames(value: boolean | string[] | undefined): string[] {
+  return Array.isArray(value) ? [...new Set(value)] : [];
+}
+
+/**
  * A directory inside a declared source, such as `rulesPath`: relative, with no
  * `..` segment and no control characters, so it can only name a directory
  * inside the fetched repository or package.
@@ -161,9 +190,12 @@ const ConfigParamsSchema = z.object({
   // on, so an output root shared with other skill installers (`~/.claude/skills/`
   // in global mode) is not wiped. The `--delete` sweep still removes stale files
   // inside the skill directories this run generates. Off by default: rulesync
-  // keeps no record of the skills it generated earlier, so with it on a skill
-  // removed from `.rulesync/skills/` is left behind as well.
-  preserveUnownedSkills: optional(z.boolean()),
+  // keeps no record of the skills it generated earlier, so with `true` a skill
+  // removed from `.rulesync/skills/` is left behind as well. A list of skill
+  // names keeps only those (compared case-insensitively) and lets the sweep
+  // remove every other skill this run did not generate, so a skill removed
+  // from `.rulesync/skills/` is still cleaned up.
+  preserveUnownedSkills: optional(z.union([z.boolean(), z.array(PreservedSkillNameSchema)])),
   // Keep MCP servers a host app wrote into the shared Codex CLI
   // `config.toml` (`[mcp_servers.<name>]` tables the sources do not declare)
   // instead of replacing the whole `mcp_servers` table; likewise for the
@@ -564,6 +596,7 @@ export class Config {
   private readonly preserveUnownedHooks: boolean | undefined;
   private readonly preserveUnmanagedRuleContent: boolean;
   private readonly preserveUnownedSkills: boolean;
+  private readonly preservedSkillNames: string[];
   private readonly preserveUnownedMcpServers: boolean;
   private readonly deriveSubprojectPathFromGlobs: boolean;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
@@ -681,6 +714,7 @@ export class Config {
     // `=== true` rather than `?? false`: same result, and it keeps the
     // constructor under the lint complexity limit.
     this.preserveUnownedSkills = preserveUnownedSkills === true;
+    this.preservedSkillNames = toPreservedSkillNames(preserveUnownedSkills);
     this.preserveUnownedMcpServers = preserveUnownedMcpServers === true;
     this.deriveSubprojectPathFromGlobs = deriveSubprojectPathFromGlobs ?? false;
     this.flattenedCommandNaming = flattenedCommandNaming ?? "basename";
@@ -1122,8 +1156,22 @@ export class Config {
     return this.preserveUnmanagedRuleContent;
   }
 
+  /**
+   * True only for `"preserveUnownedSkills": true`, which keeps every skill the
+   * run did not generate. The list form is reported by
+   * {@link getPreservedSkillNames} instead and leaves this false, since it lets
+   * the sweep remove every skill it does not name.
+   */
   public getPreserveUnownedSkills(): boolean {
     return this.preserveUnownedSkills;
+  }
+
+  /**
+   * The skill names the list form of `preserveUnownedSkills` keeps out of the
+   * `--delete` sweep, or an empty list for the boolean form.
+   */
+  public getPreservedSkillNames(): string[] {
+    return [...this.preservedSkillNames];
   }
 
   public getPreserveUnownedMcpServers(): boolean {

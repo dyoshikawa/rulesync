@@ -10,6 +10,7 @@ import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { toolRuleFactories } from "../features/rules/tool-rule-factories.js";
+import { rejectPreservedSkills } from "../features/skills/preserved-skill-names.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
@@ -251,6 +252,7 @@ export function scheduleRetiredTargetSweeps({
                 processor,
                 sweepPlan,
                 ownershipProcessor,
+                preservedSkillNames: config.getPreservedSkillNames(),
               }),
             reportDeleted: () => processor.getRemovedPaths(),
             reportFailedRemoval: () => processor.hasFailedRemoval(),
@@ -293,33 +295,39 @@ async function sweepDirs({
   processor,
   sweepPlan,
   ownershipProcessor,
+  preservedSkillNames,
 }: {
   processor: DirFeatureProcessor;
   sweepPlan: OrphanSweepPlan;
-  /** Set only with `preserveUnownedSkills`; lists what the sources own. */
+  /** Set only with `"preserveUnownedSkills": true`; lists what the sources own. */
   ownershipProcessor: DirFeatureProcessor | undefined;
+  /** The list form of `preserveUnownedSkills`; empty for the boolean form. */
+  preservedSkillNames: string[];
 }): Promise<boolean> {
-  // With `preserveUnownedSkills`, retirement removes only the skills the
-  // current sources would generate for the retired target: those are the only
-  // ones known to be Rulesync's. Anything else in its skills directory may
-  // belong to another installer and is left in place.
+  // With `"preserveUnownedSkills": true`, retirement removes only the skills
+  // the current sources would generate for the retired target: those are the
+  // only ones known to be Rulesync's. Anything else in its skills directory may
+  // belong to another installer and is left in place. The list form keeps the
+  // skills it names and lets retirement remove the rest, as `--delete` does.
   const isOwned = ownershipProcessor ? await loadSourceOwnedPaths(ownershipProcessor) : undefined;
   const removedDirs = await processor.removeOrphanAiDirs(
-    (
-      await sweepPlan.rejectClaimed({
+    rejectPreservedSkills({
+      items: await sweepPlan.rejectClaimed({
         items: await processor.loadToolDirsToDelete(),
         getPath: (d) => d.getDirPath(),
-      })
-    ).filter((d) => isOwned?.(d.getDirPath()) ?? true),
+      }),
+      preservedSkillNames,
+    }).filter((d) => isOwned?.(d.getDirPath()) ?? true),
     [],
   );
   const removedFlatFiles = await processor.removeOrphanFlatFiles({
-    existingFlatFiles: (
-      await sweepPlan.rejectClaimed({
+    existingFlatFiles: rejectPreservedSkills({
+      items: await sweepPlan.rejectClaimed({
         items: await processor.loadToolFlatFilesToDelete(),
         getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
-      })
-    ).filter((d) => {
+      }),
+      preservedSkillNames,
+    }).filter((d) => {
       if (isOwned === undefined) return true;
       // A candidate that names no file is never deleted by this sweep anyway.
       const flatFilePath = d.getFlatFilePath();

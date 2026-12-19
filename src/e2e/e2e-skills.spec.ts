@@ -16,6 +16,7 @@ import {
   ensureDir,
   fileExists,
   readFileContent,
+  removeDirectory,
   removeFile,
   writeFileContent,
 } from "../utils/file.js";
@@ -1092,6 +1093,79 @@ This is the fallback skill body content.`;
     });
   });
 
+  it("should delete a removed skill but keep the named third-party skills with a preserveUnownedSkills list", async () => {
+    // The scenario from the issue: one generated skill and some third-party
+    // skills share several targets' output directories. A list names the
+    // third-party skills to keep, so removing the generated skill's source
+    // still removes its outputs, along with any unnamed unowned skill.
+    const testDir = getTestDir();
+    const targets = "claudecode,cursor,copilot,agentsskills,takt";
+    const skillDirs = [
+      join(".claude", "skills"),
+      join(".cursor", "skills"),
+      join(".github", "skills"),
+      join(".agents", "skills"),
+    ];
+    const taktKnowledgeDir = join(testDir, ".takt", "facets", "knowledge");
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedSkills: ["lark-doc", "lark-wiki"] }),
+    );
+    for (const name of ["kept", "removed"]) {
+      await writeFileContent(
+        join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, name, "SKILL.md"),
+        ["---", `name: ${name}`, `description: "${name}"`, "---", `${name} body.`].join("\n"),
+      );
+    }
+
+    await runGenerate({ target: targets, features: "skills", deleteFiles: true });
+    for (const skillsDir of skillDirs) {
+      expect(await fileExists(join(testDir, skillsDir, "removed", "SKILL.md"))).toBe(true);
+      await writeFileContent(join(testDir, skillsDir, "lark-doc", "SKILL.md"), "third party");
+      await writeFileContent(join(testDir, skillsDir, "lark-wiki", "SKILL.md"), "third party");
+      await writeFileContent(join(testDir, skillsDir, "unnamed", "SKILL.md"), "third party");
+    }
+    expect(await fileExists(join(taktKnowledgeDir, "removed.md"))).toBe(true);
+    await writeFileContent(join(taktKnowledgeDir, "lark-doc.md"), "third party");
+    await writeFileContent(join(taktKnowledgeDir, "unnamed.md"), "third party");
+
+    await removeDirectory(join(testDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "removed"));
+    await expect(
+      runGenerate({
+        target: targets,
+        features: "skills",
+        deleteFiles: true,
+        check: true,
+        env: { NODE_ENV: "e2e" },
+      }),
+    ).rejects.toMatchObject({ code: 1 });
+
+    // Twice: the second run has nothing left to remove and must not flip
+    // anything the first one kept.
+    for (let run = 0; run < 2; run++) {
+      await runGenerate({ target: targets, features: "skills", deleteFiles: true });
+
+      for (const skillsDir of skillDirs) {
+        expect(await fileExists(join(testDir, skillsDir, "kept", "SKILL.md"))).toBe(true);
+        expect(await fileExists(join(testDir, skillsDir, "removed"))).toBe(false);
+        expect(await fileExists(join(testDir, skillsDir, "unnamed"))).toBe(false);
+        expect(await readFileContent(join(testDir, skillsDir, "lark-doc", "SKILL.md"))).toBe(
+          "third party",
+        );
+        expect(await readFileContent(join(testDir, skillsDir, "lark-wiki", "SKILL.md"))).toBe(
+          "third party",
+        );
+      }
+      expect(await fileExists(join(taktKnowledgeDir, "kept.md"))).toBe(true);
+      expect(await fileExists(join(taktKnowledgeDir, "removed.md"))).toBe(false);
+      expect(await fileExists(join(taktKnowledgeDir, "unnamed.md"))).toBe(false);
+      expect(await readFileContent(join(taktKnowledgeDir, "lark-doc.md"))).toBe("third party");
+    }
+
+    // The kept third-party skills do not keep `--check` failing.
+    await runGenerate({ target: targets, features: "skills", deleteFiles: true, check: true });
+  });
+
   it("should not delete the takt facet root when the run generates no takt skill", async () => {
     // takt skills are flat files under one shared root, so every candidate the
     // orphan sweep enumerates reports that root as its path. With no takt skill
@@ -1674,6 +1748,51 @@ describe("E2E: skills (global mode)", () => {
     expect(await fileExists(join(outputDirPath, "old.txt"))).toBe(false);
     expect(await fileExists(join(outputDirPath, "SKILL.md"))).toBe(true);
     expect(await readFileContent(unmanagedSkillPath)).toBe("mine");
+  });
+
+  it("should delete a removed user skill but keep the named ones with a preserveUnownedSkills list", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const skillsDir = join(homeDir, ".claude", "skills");
+    const preservedSkillPath = join(skillsDir, "lark-doc", "SKILL.md");
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnownedSkills: ["lark-doc"] }),
+    );
+    for (const name of ["kept", "removed"]) {
+      await writeFileContent(
+        join(projectDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, name, "SKILL.md"),
+        ["---", `name: ${name}`, `description: "${name}"`, "---", `${name} body.`].join("\n"),
+      );
+    }
+    await writeFileContent(preservedSkillPath, "mine");
+    await writeFileContent(join(skillsDir, "unnamed", "SKILL.md"), "mine");
+    const env = { HOME_DIR: homeDir };
+
+    await runGenerate({
+      target: "claudecode",
+      features: "skills",
+      global: true,
+      deleteFiles: true,
+      env,
+    });
+    expect(await fileExists(join(skillsDir, "removed", "SKILL.md"))).toBe(true);
+    expect(await fileExists(join(skillsDir, "unnamed"))).toBe(false);
+
+    await removeDirectory(join(projectDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "removed"));
+    for (let run = 0; run < 2; run++) {
+      await runGenerate({
+        target: "claudecode",
+        features: "skills",
+        global: true,
+        deleteFiles: true,
+        env,
+      });
+
+      expect(await fileExists(join(skillsDir, "kept", "SKILL.md"))).toBe(true);
+      expect(await fileExists(join(skillsDir, "removed"))).toBe(false);
+      expect(await readFileContent(preservedSkillPath)).toBe("mine");
+    }
   });
 
   it("should import Hermes skill metadata into a target override", async () => {
