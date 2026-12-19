@@ -393,6 +393,70 @@ describe("watch", () => {
     expect(closed).toBe(true);
   });
 
+  it("keeps watching when onError throws a value that cannot be printed", async () => {
+    mockWatcher();
+    const handle = await watch({
+      run: vi.fn(),
+      onError: () => {
+        throw Object.create(null);
+      },
+    });
+
+    expect(() =>
+      lastWatcherParams().onError({ error: new Error("EACCES"), directory: "/project" }),
+    ).not.toThrow();
+    const logger = vi.mocked(ConsoleLogger).mock.results.at(-1)?.value as { error: unknown };
+    expect(logger.error).toHaveBeenCalledWith(
+      "watch: onError threw a value that cannot be printed",
+    );
+
+    await handle.close();
+  });
+
+  it("waits for the active run even when closing a file watcher fails", async () => {
+    vi.useFakeTimers();
+    const closeError = new Error("close failed");
+    mockWatcher(async () => {
+      throw closeError;
+    });
+    const { promise: runReleased, resolve: releaseRun } = Promise.withResolvers<void>();
+    const handle = await watch({ run: () => runReleased, onError: vi.fn() });
+
+    lastWatcherParams().onChange({ path: "/project/a.md" });
+    await vi.runAllTimersAsync();
+
+    let outcome: unknown;
+    const closing = handle.close().catch((error: unknown) => {
+      outcome = error;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toBeUndefined();
+
+    releaseRun();
+    await closing;
+    expect(outcome).toBe(closeError);
+  });
+
+  it("aborts the signal when run closes the handle before its first await", async () => {
+    vi.useFakeTimers();
+    mockWatcher();
+    let handle: WatchHandle | undefined;
+    let abortedAfterClose: boolean | undefined;
+    handle = await watch({
+      run: async ({ signal }) => {
+        void handle?.close();
+        abortedAfterClose = signal.aborted;
+      },
+      onError: vi.fn(),
+    });
+
+    lastWatcherParams().onChange({ path: "/project/a.md" });
+    await vi.runAllTimersAsync();
+
+    expect(abortedAfterClose).toBe(true);
+    await expect(handle.close()).resolves.toBeUndefined();
+  });
+
   it("does not wait for the active run when closed from inside it", async () => {
     vi.useFakeTimers();
     mockWatcher();

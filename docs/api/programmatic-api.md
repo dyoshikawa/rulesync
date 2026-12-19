@@ -122,7 +122,7 @@ Runs your async function when [watched sources or configuration files](../refere
 - **`onError` should not throw.** An error it throws is logged to stderr and otherwise ignored, so watching continues.
 - **Trigger paths are raw.** They are passed as the filesystem reports them; strip control characters before printing them to a terminal.
 
-`await handle.close()` stops watching, discards pending changes, aborts the active run's `signal`, and resolves once the file watchers have shut down and the active run has finished. Called from inside `run`, it does not wait for that run (which would wait on itself); a `run` that ignores `signal` and never settles keeps a `close()` called from elsewhere pending.
+`await handle.close()` stops watching, discards pending changes, aborts the active run's `signal`, and resolves once the file watchers have shut down and the active run has finished. Called from inside `run`, it does not wait for that run (which would wait on itself). The same holds for a call from work `run` started without awaiting it, such as a timer or an un-awaited promise, while that run is still active: `close()` can resolve before the run ends there, so await such work inside `run` if you need the run finished first. A `run` that ignores `signal` and never settles keeps a `close()` called from elsewhere pending.
 
 ## `importFromTool(options)`
 

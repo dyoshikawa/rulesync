@@ -6,7 +6,7 @@ import {
   type GenerateResult,
 } from "./lib/generate.js";
 import { importFromTool as coreImportFromTool, type ImportResult } from "./lib/import.js";
-import { buildWatchTargets, WatchScheduler, watchTargets } from "./lib/watch.js";
+import { buildWatchTargets, closeWatch, WatchScheduler, watchTargets } from "./lib/watch.js";
 import type { Feature } from "./types/features.js";
 import {
   type DeprecatedToolTargetAlias,
@@ -107,7 +107,9 @@ export type WatchHandle = {
   /**
    * Stops watching, discards pending changes, aborts the active run's
    * `signal`, and resolves once the file watchers are shut down and the active
-   * run has finished. Called from inside `run`, it does not wait for that run.
+   * run has finished. Called from inside `run`, or from work `run` started
+   * without awaiting it (a timer, say) while that run is still active, it
+   * does not wait for the run.
    */
   close: () => Promise<void>;
 };
@@ -190,13 +192,18 @@ export async function watch(options: WatchOptions): Promise<WatchHandle> {
     });
     // A throwing `onError` would otherwise escape from a timer or a chokidar
     // event listener as an unhandled error and take the process down.
+    const logger = new ConsoleLogger({ verbose: false, silent: true });
     const report = (event: WatchErrorEvent): void => {
       try {
         onError(event);
       } catch (error) {
-        new ConsoleLogger({ verbose: false, silent: true }).error(
-          `watch: onError threw: ${formatError(error)}`,
-        );
+        try {
+          logger.error(`watch: onError threw: ${formatError(error)}`);
+        } catch {
+          // Formatting can throw too (a value whose `toString` throws); the
+          // same listeners must not see that either.
+          logger.error("watch: onError threw a value that cannot be printed");
+        }
       }
     };
     const scheduler = new WatchScheduler({
@@ -214,9 +221,7 @@ export async function watch(options: WatchOptions): Promise<WatchHandle> {
     await watcher.ready;
 
     return {
-      close: async () => {
-        await Promise.all([watcher.close(), scheduler.close()]);
-      },
+      close: () => closeWatch({ watcher, scheduler }),
     };
   });
 }

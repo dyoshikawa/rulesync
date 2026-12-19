@@ -995,6 +995,87 @@ describe("watchTargets", () => {
     }
   });
 
+  describe("a watcher detached because its directory was replaced", () => {
+    /**
+     * Starts watching a directory through an inert watcher (no events, so only
+     * the liveness sweep notices the deletion) whose `close()` is `close`,
+     * deletes the directory, and waits until the watcher has been detached.
+     */
+    async function detachInertWatcher({
+      close,
+      onError = () => {},
+    }: {
+      close: () => Promise<void>;
+      onError?: (params: { error: unknown; directory: string }) => void;
+    }) {
+      const actual = await vi.importActual<typeof import("chokidar")>("chokidar");
+      const { testDir, cleanup } = await setupTestDirectory();
+      const watchedDir = join(testDir, RULESYNC_RELATIVE_DIR_PATH);
+      await mkdir(watchedDir, { recursive: true });
+      chokidarWatchMock.mockImplementationOnce(
+        () =>
+          ({
+            close,
+            on: () => {},
+            once: (_event: string, listener: () => void) => listener(),
+          }) as unknown as ReturnType<typeof actual.watch>,
+      );
+
+      const changed: string[] = [];
+      const handle = watchTargets({
+        targets: [{ directory: watchedDir, recursive: true }],
+        onChange: ({ path }) => {
+          changed.push(path);
+        },
+        onError,
+        rearmIntervalMs: 25,
+      });
+      await handle.ready;
+      await rm(watchedDir, { recursive: true, force: true });
+      await waitFor(() => changed.includes(watchedDir));
+      return { handle, watchedDir, cleanup };
+    }
+
+    it("is awaited by close", async () => {
+      const { promise: watcherClosed, resolve: finishWatcherClose } = Promise.withResolvers<void>();
+      const { handle, cleanup } = await detachInertWatcher({ close: () => watcherClosed });
+      try {
+        let closed = false;
+        const closing = handle.close().then(() => {
+          closed = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(closed).toBe(false);
+
+        finishWatcherClose();
+        await closing;
+        expect(closed).toBe(true);
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it("reports a failure to close through onError", async () => {
+      const closeError = new Error("close failed");
+      const errors: { error: unknown; directory: string }[] = [];
+      const { handle, watchedDir, cleanup } = await detachInertWatcher({
+        close: async () => {
+          throw closeError;
+        },
+        onError: (params) => {
+          errors.push(params);
+        },
+      });
+      try {
+        await waitFor(() => errors.length > 0);
+        expect(errors).toEqual([{ error: closeError, directory: watchedDir }]);
+        await expect(handle.close()).resolves.toBeUndefined();
+      } finally {
+        await cleanup();
+      }
+    });
+  });
+
   it("skips events that the include filter rejects", async () => {
     const { testDir, cleanup } = await setupTestDirectory();
     try {

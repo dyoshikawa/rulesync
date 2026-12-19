@@ -37,6 +37,11 @@ export type WatchSchedulerParams = {
  * The batch whose `run` the current async context belongs to, so `close()`
  * can tell a call made from inside that run (which must not wait for the run
  * to settle, or it would wait on itself forever) from a call made elsewhere.
+ *
+ * The context also reaches work the run starts without awaiting it (a timer,
+ * a fire-and-forget promise). A `close()` from there while the run is still
+ * in flight is treated the same way and does not wait for the run either:
+ * async context cannot tell it apart from the run awaiting `close()`.
  */
 const currentBatch = new AsyncLocalStorage<object>();
 
@@ -52,8 +57,8 @@ const currentBatch = new AsyncLocalStorage<object>();
  *   causes a run per event.
  */
 export class WatchScheduler {
-  private readonly run: (params: { triggers: string[]; signal: AbortSignal }) => Promise<void>;
-  private readonly onError: (params: { error: unknown; triggers: string[] }) => void;
+  private readonly run: WatchSchedulerParams["run"];
+  private readonly onError: WatchSchedulerParams["onError"];
   private readonly debounceMs: number;
   private readonly pending = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -80,8 +85,9 @@ export class WatchScheduler {
    * Stops accepting notifications, aborts the in-flight run's signal and waits
    * for that run to settle. Pending (not yet started) changes are dropped.
    *
-   * Called from inside the in-flight run itself, it returns without waiting:
-   * the run would otherwise wait on its own completion forever.
+   * Called from inside the in-flight run itself (or from work that run
+   * started while it is still in flight), it returns without waiting: the run
+   * would otherwise wait on its own completion forever.
    */
   public async close(): Promise<void> {
     this.closed = true;
@@ -119,14 +125,16 @@ export class WatchScheduler {
     const triggers = [...this.pending];
     this.pending.clear();
 
+    // Recorded before `run` starts, so a `close()` it makes before its first
+    // `await` already aborts the signal and is recognized as re-entrant.
     const batch = {};
     const abortController = new AbortController();
+    this.runningBatch = batch;
+    this.abortController = abortController;
     const running = currentBatch.run(batch, () =>
       this.runBatch({ triggers, signal: abortController.signal }),
     );
     this.running = running;
-    this.runningBatch = batch;
-    this.abortController = abortController;
     try {
       await running;
     } finally {
@@ -403,7 +411,7 @@ function watchTargetWithRearm({
         clearInterval(rearmTimer);
         rearmTimer = undefined;
       }
-      await Promise.all([detach(), ...backgroundClosing]);
+      await settleAll([detach(), ...backgroundClosing]);
     },
     ready,
   };
@@ -428,9 +436,7 @@ export function watchTargets({
 }): WatchTargetsHandle {
   const handles: WatchTargetsHandle[] = [];
 
-  const closeAll = async (): Promise<void> => {
-    await Promise.all(handles.map((handle) => handle.close()));
-  };
+  const closeAll = (): Promise<void> => settleAll(handles.map((handle) => handle.close()));
 
   try {
     for (const target of targets) {
@@ -447,6 +453,34 @@ export function watchTargets({
     close: closeAll,
     ready: Promise.all(handles.map((handle) => handle.ready)).then(() => undefined),
   };
+}
+
+/**
+ * Waits for every promise to settle, then rejects with the first rejection.
+ * Unlike `Promise.all`, a fast failure does not cut the wait for the others
+ * short, so a shutdown that reports an error has still finished.
+ */
+async function settleAll(promises: readonly Promise<unknown>[]): Promise<void> {
+  const results = await Promise.allSettled(promises);
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed !== undefined) {
+    throw failed.reason;
+  }
+}
+
+/**
+ * Shuts watch mode down: stops the file watchers and the scheduler, and
+ * resolves once the watchers have closed and the in-flight run has settled.
+ * Rejects with the first failure only after both have finished.
+ */
+export function closeWatch({
+  watcher,
+  scheduler,
+}: {
+  watcher: WatchTargetsHandle;
+  scheduler: WatchScheduler;
+}): Promise<void> {
+  return settleAll([watcher.close(), scheduler.close()]);
 }
 
 const SOURCE_TREE_ENTRY_NAMES: ReadonlySet<string> = new Set(
