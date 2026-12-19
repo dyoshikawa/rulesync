@@ -230,9 +230,11 @@ export function toAmpPluginRule({
  *   options read as an assignment (`env -- -a=b rm`, `env A=1 -x=1 rm`), and
  *   the wrappers `nice`, `timeout` (with its duration), `doas`, `stdbuf`,
  *   `setsid` and `ionice` unwrapped too; in that reading the command as it
- *   stood before each wrapper was removed is a form as well, so a rule on a
- *   wrapper still sees it behind another one (`nice setsid x` gives
- *   `setsid x`).
+ *   stood before each wrapper was removed is a form as well, also with the
+ *   wrapper's directory removed, so a rule on a wrapper still sees it behind
+ *   another one (`nice /usr/bin/setsid -w x` gives `setsid -w x`); when that
+ *   form is longer than the limit below, the wrapper's name followed by the
+ *   command the reading ends with is tested instead (`setsid x`).
  *   The command's own name is also tested
  *   without its directory (`/bin/rm` as `rm`) and without a redirection glued
  *   to it (`rm>x`), and a leading brace expansion is read as its words
@@ -257,8 +259,10 @@ export function toAmpPluginRule({
  *   and as no match for an `allow` rule. The refusal (or the ask dialog) then
  *   says that the value was too long to check instead of quoting the rule. A
  *   command line that long is tested only as a whole; a shorter one gives a
- *   bounded number of forms, each no longer than the line, worked out once
- *   per call and shared by every rule.
+ *   number of forms that grows with the commands and wrappers nested in it
+ *   (with nested wrappers, their total length grows quadratically, bounded
+ *   by the 10,000-character limit on the line), worked out once per call and
+ *   shared by every rule.
  * - A rule whose pattern failed to compile, or an error while matching, counts
  *   as a match for a `reject`/`ask` rule and as no match for an `allow` rule
  *   (fail-closed), and the refusal says the rule could not be checked. A
@@ -667,8 +671,12 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
   let assignments = "";
   // In the shell reading, the command as it stood before each wrapper was
   // removed ("setsid sleep 9" of "nice -n 5 setsid sleep 9"), so a rule
-  // written against a wrapper still sees it when another wrapper comes first.
+  // written against a wrapper still sees it when another wrapper comes first:
+  // as written, and with the wrapper's name read without its directory
+  // ("/usr/bin/setsid" as "setsid").
   const unwrapped: string[] = [];
+  // The names of the wrappers whose form as written was past the length limit.
+  const longWrappers = new Set<string>();
   for (;;) {
     index = skipBlanks(text, index);
     const assignmentPattern =
@@ -691,14 +699,20 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
     }
     const wrapper = matchAt(reading.shell ? SHELL_WRAPPER : WRAPPER, text, index);
     if (wrapper === null) break;
-    // Not past the length limit: the words of a line can hold more blanks
-    // than the line ("-u>x" reads as "-u >x"), and a form that long would
-    // count as a match for every reject/ask rule.
-    if (reading.shell && text.length - index <= MAX_VALUE_LENGTH) {
-      unwrapped.push(text.slice(index));
-    }
     const name = wrapper[1] ?? "";
     const skipped = skipWrapperOptions(text, index + wrapper[0].length, name, reading);
+    if (reading.shell) {
+      // A form as written is kept only up to the length limit: the words of a
+      // line can hold more blanks than the line ("&>a" reads as " &>a"), and
+      // a form that long would count as a match for every reject/ask rule.
+      // Past the limit, the wrapper's name is joined to the form the reading
+      // ends with instead, so the wrapper is still seen.
+      if (text.length - index <= MAX_VALUE_LENGTH) {
+        unwrapped.push(text.slice(index), name + " " + text.slice(index + wrapper[0].length));
+      } else {
+        longWrappers.add(name);
+      }
+    }
     index = skipped.index;
     assignments = words && (name === "env" || name === "sudo") ? name : "";
     if (reading.shell && name === "env" && skipped.end) assignments = "env-operands";
@@ -716,6 +730,7 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
     }
   }
   const forms = [text.slice(index), ...unwrapped];
+  for (const name of longWrappers) forms.push(name + " " + text.slice(index));
   const word = matchAt(COMMAND_WORD, text, index);
   if (word !== null && (word[1] !== undefined || word[3] !== undefined)) {
     let rest = index + word[0].length;

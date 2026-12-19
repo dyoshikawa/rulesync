@@ -1037,13 +1037,28 @@ describe("AmpPermissions", () => {
         "x; nice setsid sleep 9",
         "timeout 5 ionice -c3 make",
         "nice ionice -c 3 make",
+        // A wrapper named by its path behind another one.
+        "nice /usr/bin/setsid sleep 9",
+        "timeout 5 /usr/bin/ionice -c3 make",
+        "doas /usr/bin/setsid -w sleep 9",
+        // Padding that makes the form as written longer than the limit once
+        // each "&>" is read as its own word, while the line stays under it.
+        `timeout 5 setsid -w${" &>a".repeat(2400)} sleep 9`,
+        `timeout 5 setsid -w${"&>a".repeat(3300)} sleep 9`,
       ]) {
+        expect(command.length, command.slice(0, 40)).toBeLessThanOrEqual(10_000);
         await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
           action: "reject-and-continue",
           message: "A rulesync permission rule blocks this shell_command call.",
         });
       }
-      for (const command of ["doas stdbuf -oL cat", "timeout 5 sudo -u root ls", "nice sudo ls"]) {
+      for (const command of [
+        "doas stdbuf -oL cat",
+        "doas /usr/bin/stdbuf -oL cat",
+        "timeout 5 sudo -u root ls",
+        "nice sudo ls",
+        "nice /usr/bin/sudo ls",
+      ]) {
         const declined = ctxWith(() => Promise.resolve(false));
         await expect(handler(shellCall(command), declined), command).resolves.toEqual({
           action: "reject-and-continue",
@@ -1079,6 +1094,9 @@ describe("AmpPermissions", () => {
           "timeout 5 setsid ",
           "doas stdbuf -oL ",
           "nice -n 5 setsid ",
+          "nice /usr/bin/setsid ",
+          "doas /usr/bin/stdbuf -oL ",
+          "timeout 5 /usr/bin/ionice -c3 ",
         ]) {
           for (const option of [
             "",
