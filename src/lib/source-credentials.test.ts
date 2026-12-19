@@ -810,8 +810,14 @@ describe("findOccurrenceRuns", () => {
     expect(findOccurrenceRuns({ text: "a".repeat(1_000_000), secret: "a".repeat(8) })).toEqual([
       { start: 0, end: 1_000_000 },
     ]);
-    expect(findOccurrenceRuns({ text: "xababx", secret: "ab" })).toEqual([{ start: 1, end: 5 }]);
-    expect(findOccurrenceRuns({ text: "xabaabx", secret: "aba" })).toEqual([{ start: 1, end: 4 }]);
+    // Touching: "ab" at 1 and 3.
+    expect(findOccurrenceRuns({ text: `x${"ab".repeat(2)}x`, secret: "ab" })).toEqual([
+      { start: 1, end: 5 },
+    ]);
+    // Overlapping: "aba" at 1 and 3.
+    expect(findOccurrenceRuns({ text: `x${"ab".repeat(2)}ax`, secret: "aba" })).toEqual([
+      { start: 1, end: 6 },
+    ]);
   });
 
   it("keeps occurrences apart from each other as separate runs", () => {
