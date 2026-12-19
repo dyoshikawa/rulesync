@@ -103,6 +103,7 @@ const permissionsGlobalTargets = [
   "warp",
   "warpcli",
   "deepagents",
+  "fx",
   "gitlabduo",
   "zcode",
   "zed",
@@ -1840,6 +1841,7 @@ web_search_request = true
           permission: {
             bash: { "*": "ask", "git *": "allow", "git push*": "deny" },
             webfetch: { "*": "ask" },
+            edit: { "secrets/**": "deny" },
           },
         },
         null,
@@ -1850,11 +1852,18 @@ web_search_request = true
     await runGenerate({ target: "deepcode", features: "permissions" });
 
     const parsed = JSON.parse(await readFileContent(join(testDir, "deepcode_config.json")));
+    // The bash catch-all also restricts code mode, and the path-specific edit
+    // deny also restricts the other file tools (DeepCode 2.5.0 matches
+    // apply_patch against the files a patch names).
     expect(parsed.security).toEqual({
       accessPreset: "ask",
       permissions: {
         bash: { "*": "ask", "git *": "allow", "git push*": "deny" },
         web_fetch: { "*": "ask" },
+        edit: { "secrets/**": "deny" },
+        notebook_edit: { "secrets/**": "deny" },
+        apply_patch: { "secrets/**": "deny" },
+        code: { "*": "ask" },
       },
     });
     expect(parsed.mcpServers).toEqual({ local: { type: "stdio", command: "srv" } });
@@ -1866,6 +1875,11 @@ web_search_request = true
     );
     expect(imported.permission.bash).toEqual({ "*": "ask", "git *": "allow", "git push*": "deny" });
     expect(imported.permission.webfetch).toEqual({ "*": "ask" });
+    expect(imported.permission.edit).toEqual({ "secrets/**": "deny" });
+    expect(imported.deepcode.permission).toEqual({
+      apply_patch: { "secrets/**": "deny" },
+      code: { "*": "ask" },
+    });
   });
 
   it("should generate maki permissions into .maki/permissions.toml and import them back", async () => {
@@ -3295,6 +3309,7 @@ describe("E2E: permissions (global mode)", () => {
         },
         "kimi-code": {
           defaultPermissionMode: "manual",
+          skills: { config: [{ name: "review-pr", enabled: false }] },
         },
       }),
     );
@@ -3310,6 +3325,7 @@ describe("E2E: permissions (global mode)", () => {
       await readFileContent(join(homeDir, ".kimi-code", "config.toml")),
     );
     expect(generated.default_permission_mode).toBe("manual");
+    expect(generated.skills).toEqual({ config: [{ name: "review-pr", enabled: false }] });
     expect(generated.permission).toEqual({
       rules: [
         { decision: "deny", pattern: "Bash(rm *)", scope: "user" },
@@ -4368,6 +4384,69 @@ describe("E2E: permissions (global mode)", () => {
         { action: "run_command", resource: "git status", effect: "allow" },
         { action: "run_command", resource: "npm run *", effect: "allow" },
       ],
+    });
+  });
+
+  it("should generate and import fx permissions in ~/.fx/settings.json with --global", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(
+        {
+          permission: {
+            bash: { "git *": "allow", "rm *": "deny" },
+            read: { "**/.env": "deny" },
+            webfetch: { "domain:docs.rs": "allow" },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    // fx keeps every user preference and the per-workspace entries in the
+    // same file, so they must survive the merge.
+    await writeFileContent(
+      join(homeDir, ".fx", "settings.json"),
+      JSON.stringify({
+        permission_mode: "ask",
+        workspaces: { "/work/app": { permission: { bash: { "make *": "allow" } } } },
+      }),
+    );
+
+    await runGenerate({
+      target: "fx",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const settings = JSON.parse(await readFileContent(join(homeDir, ".fx", "settings.json")));
+    expect(settings.permission_mode).toBe("ask");
+    expect(settings.workspaces).toEqual({
+      "/work/app": { permission: { bash: { "make *": "allow" } } },
+    });
+    expect(settings.permission).toEqual({
+      bash: { "git *": "allow", "rm *": "deny", rm: "deny" },
+      read: { "**/.env": "deny", ".env": "deny" },
+      web_fetch: { "domain:docs.rs": "allow" },
+    });
+
+    await runImport({
+      target: "fx",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.permission).toEqual({
+      bash: { "git *": "allow", "rm *": "deny" },
+      read: { "**/.env": "deny" },
+      webfetch: { "domain:docs.rs": "allow" },
     });
   });
 

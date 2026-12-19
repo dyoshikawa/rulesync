@@ -190,9 +190,10 @@ Example:
   // warning. The same holds for `~/.copilot/mcp-config.json` with `--global`,
   // which the `copilotcli` and `copilot` targets share (`copilot mcp add` adds
   // servers there); without the option the `copilot` target names each server
-  // it is about to drop in a warning. It applies to Codex CLI, global Codebuff
-  // and that global Copilot file only; other targets (and the project files
-  // of Codebuff and Copilot) keep replacing their server list. Trade-off: Rulesync keeps no record of the servers it
+  // it is about to drop in a warning. Warp Factories' `factory/factory.yaml`
+  // (`warpfactory`) honors it too. It applies to Codex CLI, global Codebuff,
+  // that global Copilot file and `warpfactory` only; other targets (and the
+  // project files of Codebuff and Copilot) keep replacing their server list. Trade-off: Rulesync keeps no record of the servers it
   // generated earlier, so a server you remove from `.rulesync/mcp.jsonc`, or
   // stop targeting at Codex CLI (a per-server `targets` list, or a
   // `codexcli.mcpServers` override), is indistinguishable from one the app

@@ -6,9 +6,10 @@ const HEADING_LINE = /^#{1,6}(\s|$)/;
 /**
  * The first non-heading paragraph of a Markdown body, collapsed onto one line.
  *
- * JetBrains Junie falls back to this paragraph as the description of a skill
- * or subagent whose frontmatter omits one, and rulesync derives a missing Warp
- * skill description from it too. Warp's own extractor differs in edge cases
+ * JetBrains Junie falls back to this paragraph as the description of a skill,
+ * subagent or custom slash command whose frontmatter omits one, and rulesync
+ * derives a missing Warp skill description from it too. Warp's own extractor
+ * differs in edge cases
  * (it drops every `#`-leading line from each blank-line-separated block and
  * uses the first block that still has text, instead of stopping at a heading;
  * see `deriveWarpDescriptionFromBody` in `warp-skill.ts`). Heading

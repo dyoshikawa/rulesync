@@ -90,6 +90,9 @@ export class KiloHooks extends ToolHooks {
     // `export default { id, server }`. Named exports are documented as legacy,
     // so the Kilo target emits the default-export form (unlike OpenCode, which
     // keeps the named export). https://kilo.ai/docs/automate/extending/plugins
+    // This is the v1 plugin API: the Kilo v2 preview refuses it and needs the
+    // OpenCode 2.x `{ id, setup(ctx) }` shape instead (see the "Kilo Code v2
+    // preview" section of docs/reference/supported-tools.md).
     const fileContent = generateOpencodeStylePluginCode(
       config,
       KILO_HOOK_EVENTS,

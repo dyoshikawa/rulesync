@@ -129,10 +129,16 @@ describe("Config", () => {
           t !== "zcode-plugin" &&
           t !== "vibe-plugin" &&
           t !== "devin-plugin" &&
-          t !== "kimi-code-plugin",
+          t !== "kimi-code-plugin" &&
+          t !== "warpfactory",
       );
 
       expect(targets).toEqual(expectedTargets);
+    });
+
+    it("should leave warpfactory out of the wildcard but keep it next to it", () => {
+      expect(createConfig({ targets: ["*"] }).getTargets()).not.toContain("warpfactory");
+      expect(createConfig({ targets: ["*", "warpfactory"] }).getTargets()).toContain("warpfactory");
     });
 
     it("should replace opencode with an explicit opencodev1 next to the wildcard", () => {

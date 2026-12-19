@@ -79,6 +79,7 @@ import { DevinPluginSkill } from "./devin-plugin-skill.js";
 import { DevinSkill } from "./devin-skill.js";
 import { DshSkill } from "./dsh-skill.js";
 import { FactorydroidSkill } from "./factorydroid-skill.js";
+import { FreehandSkill } from "./freehand-skill.js";
 import { FxSkill } from "./fx-skill.js";
 import { GajaecodeSkill } from "./gajaecode-skill.js";
 import { GitlabduoPluginSkill } from "./gitlabduo-plugin-skill.js";
@@ -134,6 +135,7 @@ import { TraeSkill } from "./trae-skill.js";
 import { VibePluginSkill } from "./vibe-plugin-skill.js";
 import { VibeSkill } from "./vibe-skill.js";
 import { WarpSkill } from "./warp-skill.js";
+import { WarpfactorySkill } from "./warpfactory-skill.js";
 import { XumSkill } from "./xum-skill.js";
 import { ZcodePluginSkill } from "./zcode-plugin-skill.js";
 import { ZcodeSkill } from "./zcode-skill.js";
@@ -285,6 +287,17 @@ type ToolSkillFactory = {
      * always imported leniently.
      */
     lenientImport?: boolean;
+    /**
+     * The tool reads its skills from the committed repository (Warp Factories'
+     * `factory/skills/`), so the project directory is a committed output: the
+     * gitignore derivation skips it, and the `--delete` orphan sweep leaves its
+     * skill directories alone at project scope, because it routinely holds
+     * hand-written skills (Warp's default definitions ship editable built-in
+     * skills there) that no `.rulesync/skills/` source accounts for. A skill
+     * directory this run generates is still kept exact (stale files inside it
+     * are removed); a stale generated skill has to be removed by hand.
+     */
+    committedOutput?: boolean;
   };
 };
 
@@ -599,6 +612,17 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // https://docs.factory.com/harness/skills
       class: FactorydroidSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
+    "freehand",
+    {
+      // `~/.freehand/skills/<name>/SKILL.md` (user, or `$FREEHAND_HOME/skills/`).
+      // In a trusted project Freehand also reads `.agents/skills/`, which the
+      // agentsskills target writes, so this target is global-only.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#skills
+      class: FreehandSkill,
+      meta: { supportsProject: false, supportsSimulated: false, supportsGlobal: true },
     },
   ],
   [
@@ -973,6 +997,29 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
         supportsSimulated: false,
         supportsGlobal: true,
         lenientImport: true,
+      },
+    },
+  ],
+  [
+    "warpfactory",
+    {
+      // Warp Factories factory-wide skills: `factory/skills/<name>/SKILL.md`,
+      // available to every worker of the factory. Project scope only (a
+      // factory definition is a team resource), and a committed output: Warp
+      // reads it from the repository, and the directory also holds the
+      // definition's own built-in skills. Skill reference files
+      // (`factory/skills/*.yaml`) sit beside the directories and are neither
+      // read nor written.
+      // https://docs.warp.dev/factories/factory-skills/
+      class: WarpfactorySkill,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: false,
+        // The definition's skills may have been written for Warp alone; one
+        // that is not a valid Agent Skill is skipped with a warning on import.
+        lenientImport: true,
+        committedOutput: true,
       },
     },
   ],
@@ -1928,6 +1975,9 @@ export class SkillsProcessor extends DirFeatureProcessor {
 
   async loadToolDirsToDelete(): Promise<AiDir[]> {
     const factory = this.getFactory(this.toolTarget);
+    if (factory.meta.committedOutput === true && !this.global) {
+      return [];
+    }
     const paths = await this.getToolSettablePaths();
     const roots = toolSkillSearchRoots(paths);
 
