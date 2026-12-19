@@ -7,8 +7,9 @@ import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths
 import { TRAE_DIR, TRAE_USER_RULES_DIR_PATH } from "../../constants/trae-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { expandBraceAlternations, splitBraceAwareList } from "../../utils/brace-aware-list.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent } from "../../utils/file.js";
+import { displayPath, readFileContent } from "../../utils/file.js";
 import {
   exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
@@ -16,8 +17,14 @@ import {
   parseFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
-import { warnWithFallback } from "../../utils/logger.js";
-import { CursorRule } from "./cursor-rule.js";
+import { warnOnceWithFallback } from "../../utils/logger.js";
+import {
+  CursorRule,
+  foldCursorGlobs,
+  quoteGlobsForLog,
+  warnGlobsFailImport,
+  warnOnGlobsReadAsYamlList,
+} from "./cursor-rule.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import { extractRulesDirSubprojectPath } from "./rules-dir-subproject-path.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
@@ -55,12 +62,15 @@ type TraeRuleOutputFrontmatter = {
 };
 
 /**
- * An unquoted `globs:` value to quote before YAML parsing. YAML's null and
- * boolean keywords and block scalar indicators (`|`, `>`) are left for YAML to
- * read, so `globs: null` stays null and `globs: |-` stays a block scalar.
+ * An unquoted `globs:` value to quote before YAML parsing. YAML's null keywords
+ * and block scalar indicators (`|`, `>`) are left for YAML to read, so
+ * `globs: null` stays null and `globs: |-` stays a block scalar. A boolean
+ * keyword is quoted like any other glob: `globs` is never a boolean, so YAML's
+ * reading of `true` / `false` would only fail the schema, while rulesync writes
+ * a glob named `true` unquoted and Cursor's importer reads it back as text.
  */
 const UNQUOTED_GLOBS_LINE_REGEX =
-  /^globs:[ \t]*(?!(?:null|Null|NULL|~|true|True|TRUE|false|False|FALSE)[ \t]*(?:#[^\r\n]*)?$)(?![|>])([^\s"'][^\r\n]*)$/m;
+  /^globs:[ \t]*(?!(?:null|Null|NULL|~)[ \t]*(?:#[^\r\n]*)?$)(?![|>])([^\s"'][^\r\n]*)$/m;
 
 /** Globs that match every file, and so add nothing to an always-applied rule. */
 const UNIVERSAL_GLOBS = new Set(["**/*", "*"]);
@@ -215,10 +225,12 @@ export class TraeRule extends ToolRule {
    * unquoted, comma-separated scalar, which a YAML parser rejects or misreads
    * when it starts with `*`, `{`, `!` and the like. Such a value is quoted
    * before parsing, inside the frontmatter block only so the body is never
-   * rewritten. A quoted value, a YAML flow list, a null or boolean keyword and a
-   * block scalar indicator (`|`, `>`) are left alone. The block bounds are
-   * `parseFrontmatter`'s own (it closes the block at the first `\n---`, even
-   * inside a `----` line), so the quoting never reaches text it reads as body.
+   * rewritten. A quoted value, a YAML flow list, a null keyword and a block
+   * scalar indicator (`|`, `>`) are left alone; a boolean keyword is quoted
+   * like any other glob (see {@link UNQUOTED_GLOBS_LINE_REGEX}). The block
+   * bounds are `parseFrontmatter`'s own (it closes the block at the first
+   * `\n---`, even inside a `----` line), so the quoting never reaches text it
+   * reads as body.
    */
   private static parseTraeFrontmatter(
     fileContent: string,
@@ -245,6 +257,50 @@ export class TraeRule extends ToolRule {
     return parseFrontmatter(fileContent.slice(0, start) + block + fileContent.slice(end), filePath);
   }
 
+  /**
+   * Generate-time warnings about the `globs` written to `filePath`, which is
+   * read the way {@link parseTraeFrontmatter} reads it. A one-line YAML flow
+   * list such as `[a-z]` is read back as a list (or fails the import when an
+   * item is not a string, such as `[12]`); any other value the importer
+   * leaves to YAML as a flow list, such as `[abc` or `[a]x[`, does not parse,
+   * and the failure stops the whole Trae import. A glob past the brace
+   * expansion cap, or one with a literal comma, still holds a comma that Trae
+   * reads as a separator.
+   */
+  private static warnOnGeneratedGlobs({
+    globs: rawGlobs,
+    sourceGlobs,
+    filePath,
+  }: {
+    globs: string | undefined;
+    sourceGlobs: RulesyncRuleFrontmatter["globs"];
+    filePath: string;
+  }): void {
+    if (rawGlobs === undefined) return;
+    const globs = foldCursorGlobs(rawGlobs);
+    const shownPath = quoteForLog(displayPath({ filePath }));
+    if (
+      !warnOnGlobsReadAsYamlList({ toolName: "Trae", globs, filePath }) &&
+      isFlowListValue(globs)
+    ) {
+      warnGlobsFailImport({
+        toolName: "Trae",
+        globs,
+        filePath,
+        reason: "a YAML list that does not parse",
+      });
+    }
+    const commaGlobs = normalizeGlobs(sourceGlobs)
+      .flatMap((glob) => expandBraceAlternations(glob))
+      .filter((glob) => glob.includes(","));
+    if (commaGlobs.length > 0) {
+      warnOnceWithFallback(
+        undefined,
+        `Trae splits globs on every comma, so ${commaGlobs.map(quoteGlobsForLog).join(", ")} in ${shownPath} will not match as written.`,
+      );
+    }
+  }
+
   static fromRulesyncRule({
     outputRoot = process.cwd(),
     rulesyncRule,
@@ -252,17 +308,6 @@ export class TraeRule extends ToolRule {
     global = false,
   }: ToolRuleFromRulesyncRuleParams): TraeRule {
     const frontmatter = this.buildFrontmatter(rulesyncRule.getFrontmatter());
-    // A glob past the expansion cap, or one with a literal comma, still holds a
-    // comma that Trae reads as a separator.
-    const commaGlobs = normalizeGlobs(rulesyncRule.getFrontmatter().globs)
-      .flatMap((glob) => expandBraceAlternations(glob))
-      .filter((glob) => glob.includes(","));
-    if (frontmatter.globs !== undefined && commaGlobs.length > 0) {
-      warnWithFallback(
-        undefined,
-        `${rulesyncRule.getRelativeFilePath()}: Trae splits globs on every comma, so ${commaGlobs.map((glob) => `"${glob}"`).join(", ")} will not match as written.`,
-      );
-    }
     // A directory-scoped rule goes to that directory's own `.trae/rules/`,
     // which Trae applies only while working on files under it. Project scope
     // only: there is no workspace tree to nest under in global scope.
@@ -280,7 +325,11 @@ export class TraeRule extends ToolRule {
       validate,
       global,
     });
-    CursorRule.warnOnGeneratedGlobs({ globs: frontmatter.globs, filePath: rule.getFilePath() });
+    TraeRule.warnOnGeneratedGlobs({
+      globs: frontmatter.globs,
+      sourceGlobs: rulesyncRule.getFrontmatter().globs,
+      filePath: rule.getFilePath(),
+    });
     return rule;
   }
 

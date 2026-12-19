@@ -577,13 +577,24 @@ function repairFrontmatterLine(line: string): RepairedLine {
  * left for that parser to read.
  */
 export function isSingleLineFlowListValue(value: string): boolean {
+  return parseSingleLineFlowListValue(value) !== undefined;
+}
+
+/**
+ * The items of an unquoted frontmatter value that
+ * {@link isSingleLineFlowListValue} calls a list, as `parseFrontmatter` will
+ * read them (they need not be strings: `[12]` reads as a number), or
+ * `undefined` for any other value.
+ */
+export function parseSingleLineFlowListValue(value: string): unknown[] | undefined {
   if (!value.startsWith("[") || value.length > MAX_FRONTMATTER_RAW_CHARS) {
-    return false;
+    return undefined;
   }
   try {
-    return Array.isArray(loadYamlV4(value));
+    const parsed: unknown = loadYamlV4(value);
+    return Array.isArray(parsed) ? parsed : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
