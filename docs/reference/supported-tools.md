@@ -233,6 +233,45 @@ warns about each: `augmentcode-plugin` rules (1.x no longer loads `rules/` from
 plugins) and the `recommendedMarketplaces` permissions override (1.x no longer
 reads the key).
 
+## Kilo Code v2 preview
+
+[Kilo v2](https://kilo.ai/docs/v2) runs on the OpenCode v2 runtime. It is still
+a preview, separate from the default releases: the npm `kilo-v2` tag
+(`@kilocode/cli@kilo-v2`, `0.0.0-v2-393` as of 2026-12-18, executable `kilo2`)
+and the **Kilo Code (v2 preview)** VS Code extension. The default release is
+v1 (npm `latest` 7.10.0), and the JetBrains plugin stays on v1. The `kilo`
+target writes the v1 layout that the default release reads. Under v2, most of
+that output still loads through v2's v1 compatibility, as
+[What changed](https://kilo.ai/docs/v2/whats-changed) describes. That covers
+`AGENTS.md`, the v1 keys in `kilo.jsonc` (`permission`, `mcp`, `agent`,
+`command`, `instructions`) and `.kilo/{agents,commands,skills,rules}`. Three
+gaps remain:
+
+- **Hooks do not run.** `.kilo/plugins/rulesync-hooks.js` (global:
+  `~/.config/kilo/plugins/`) is a v1 plugin (`export default { id, server }`).
+  v2 only runs plugins written for its new plugin API. The `0.0.0-v2-393`
+  preview finds the file but refuses to load it ("Plugin must export a default
+  definition with an id and an effect or setup function"). It reports this only
+  as a warning in its server log, so every Kilo hook is skipped without notice.
+- **Global skills and global non-root rules are not read.** In `--global` mode
+  Rulesync writes them to `~/.kilo/skills/` and `~/.kilo/rules/*.md`. v2 scans
+  skills in its global directory (`~/.config/kilo/`), `~/.claude/skills/` and
+  `~/.agents/skills/`. It reads the v1 `rules/*.md` files only from `.kilo/` in
+  the active local directory. To share global skills with v2, also generate the
+  `agentsskills` target with `--global` (`~/.agents/skills/`). Rulesync does
+  not write global non-root rules anywhere v2 reads yet, so put what v2 must
+  see in the root rule (`~/.config/kilo/AGENTS.md`).
+- **The npm preview uses its own names.** `0.0.0-v2-393` reads `kilo2.json(c)`,
+  `.kilo2/` and `~/.config/kilo2/` instead of the `kilo` names in the v2 docs.
+  With `KILO_USE_RELEASE_CONFIG=1` it reads `kilo.json(c)` and `.kilo/`, but its
+  global directory stays `~/.config/kilo2/`. So it reads Rulesync's project
+  output only with that variable set, and it reads none of the `--global`
+  output except the shared `~/.agents/skills/` and `~/.claude/skills/`.
+
+Rulesync will follow v2 once it becomes Kilo's default release, as it did for
+OpenCode (`opencode` for 2.x, `opencodev1` for 1.x). Until then, stay on the
+default v1 release to use Rulesync's Kilo hooks.
+
 ## OpenHands coverage
 
 The `openhands` target covers the OpenHands surfaces that are not shared with
