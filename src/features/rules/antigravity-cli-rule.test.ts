@@ -325,6 +325,37 @@ describe("AntigravityCliRule", () => {
       expect(cliRule.getFileContent()).toBe(ideRule.getFileContent());
     });
 
+    it("should flatten a nested project rule into the file name antigravity-ide uses", () => {
+      const rulesyncRule = new RulesyncRule({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: join("frontend", "react.md"),
+        frontmatter: { root: false, targets: ["*"], globs: ["src/**/*.tsx"] },
+        body: "# React",
+      });
+
+      const cliRule = AntigravityCliRule.fromRulesyncRule({ rulesyncRule });
+      const ideRule = AntigravityIdeRule.fromRulesyncRule({ rulesyncRule });
+
+      // Antigravity ignores files in subfolders of `.agents/rules/`.
+      expect(cliRule.getRelativeDirPath()).toBe(join(".agents", "rules"));
+      expect(cliRule.getRelativeFilePath()).toBe("frontend-react.md");
+      expect(cliRule.getRelativeFilePath()).toBe(ideRule.getRelativeFilePath());
+      expect(cliRule.getFileContent()).toBe(ideRule.getFileContent());
+    });
+
+    it("should kebab-case a project rule file name like antigravity-ide", () => {
+      const rulesyncRule = new RulesyncRule({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "API_Reference.md",
+        frontmatter: { root: false, targets: ["*"] },
+        body: "# API",
+      });
+
+      expect(AntigravityCliRule.fromRulesyncRule({ rulesyncRule }).getRelativeFilePath()).toBe(
+        "api-reference.md",
+      );
+    });
+
     it("should use custom outputRoot for non-root rule", () => {
       const rulesyncRule = new RulesyncRule({
         relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
