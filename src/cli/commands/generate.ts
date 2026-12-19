@@ -17,6 +17,7 @@ import {
 import {
   buildConfigFilePaths,
   buildWatchTargets,
+  closeWatch,
   formatTriggerPaths,
   WatchScheduler,
   watchTargets,
@@ -483,9 +484,7 @@ async function generateWatchCommand(logger: Logger, options: GenerateOptions): P
     const shutdown = (): void => {
       process.off("SIGINT", shutdown);
       process.off("SIGTERM", shutdown);
-      handle.close();
-      void scheduler
-        .close()
+      void closeWatch({ watcher: handle, scheduler })
         .catch((error: unknown) => {
           logger.error(`Failed to stop the watcher cleanly: ${formatError(error)}`);
         })
