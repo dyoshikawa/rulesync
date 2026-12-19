@@ -132,11 +132,13 @@ export const GROKBUILD_CONVERTER_CONFIG: ToolHooksConverterConfig = {
 };
 
 /**
- * Check the prompt handlers about to be written, in place: drop an empty
- * `model` (Grok reports a load error for it, while an absent one lets the
- * session's model answer), warn about a `prompt` over Grok's 16 KiB cap, and
- * warn once that prompt hooks need Grok Build 2.0.25 or later (older versions
- * report each one as a hook load error and still run the other hooks).
+ * Check the prompt handlers about to be written, and return the hooks to
+ * write: skip a prompt handler with a missing or blank `prompt` (a Grok load
+ * error), drop an empty `model` (also a load error, while an absent one lets
+ * the session's model answer), warn about a `prompt` over Grok's 16 KiB cap,
+ * and warn once that prompt hooks need Grok Build 2.0.25 or later (older
+ * versions report each one as a hook load error and still run the other
+ * hooks), where `failClosed` cannot help.
  */
 function checkPromptHandlers({
   grokHooks,
@@ -144,36 +146,70 @@ function checkPromptHandlers({
 }: {
   grokHooks: Record<string, unknown[]>;
   logger?: Logger;
-}): void {
+}): Record<string, unknown[]> {
   const promptEvents: string[] = [];
+  const result: Record<string, unknown[]> = {};
   for (const [eventName, groups] of Object.entries(grokHooks)) {
+    const keptGroups: unknown[] = [];
     for (const group of groups) {
-      if (!isRecord(group) || !Array.isArray(group.hooks)) continue;
-      for (const handler of group.hooks) {
-        if (!isRecord(handler) || handler.type !== "prompt") continue;
-        if (!promptEvents.includes(eventName)) promptEvents.push(eventName);
-        if (handler.model === "") {
-          delete handler.model;
-          logger?.warn(
-            `Dropping the empty "model" of a Grok Build "${eventName}" prompt hook: Grok reports an empty model as a hook load error, and without it the session's model answers.`,
-          );
-        }
-        if (
-          typeof handler.prompt === "string" &&
-          Buffer.byteLength(handler.prompt, "utf8") > GROKBUILD_MAX_PROMPT_BYTES
-        ) {
-          logger?.warn(
-            `A Grok Build "${eventName}" prompt hook's prompt is longer than Grok's 16 KiB limit, so Grok will not load it. Shorten the prompt.`,
-          );
-        }
+      if (!isRecord(group) || !Array.isArray(group.hooks)) {
+        keptGroups.push(group);
+        continue;
       }
+      const handlers = group.hooks.filter((handler: unknown) =>
+        keepPromptHandler({ handler, eventName, logger }),
+      );
+      if (handlers.some((handler) => isRecord(handler) && handler.type === "prompt")) {
+        if (!promptEvents.includes(eventName)) promptEvents.push(eventName);
+      }
+      if (handlers.length > 0) {
+        keptGroups.push({ ...group, hooks: handlers });
+      }
+    }
+    if (keptGroups.length > 0) {
+      result[eventName] = keptGroups;
     }
   }
   if (promptEvents.length > 0) {
     logger?.warn(
-      `Grok Build prompt hooks (${promptEvents.join(", ")}) need Grok Build 2.0.25 or later and a session whose client answers them: elsewhere Grok reports each one as a hook load error and runs the other hooks.`,
+      `Grok Build prompt hooks (${promptEvents.join(", ")}) need Grok Build 2.0.25 or later and a session whose client answers them: elsewhere Grok reports each one as a hook load error and runs the other hooks, and "failClosed" cannot block anything for a hook that never loaded. Back a security check with a command or http hook as well.`,
     );
   }
+  return result;
+}
+
+/**
+ * Whether a handler should be written, fixing or warning about a prompt
+ * handler on the way. Handlers of other types are always kept.
+ */
+function keepPromptHandler({
+  handler,
+  eventName,
+  logger,
+}: {
+  handler: unknown;
+  eventName: string;
+  logger?: Logger;
+}): boolean {
+  if (!isRecord(handler) || handler.type !== "prompt") return true;
+  if (typeof handler.prompt !== "string" || handler.prompt.trim() === "") {
+    logger?.warn(
+      `Skipping a Grok Build "${eventName}" prompt hook with no prompt: Grok reports a prompt hook without one as a hook load error.`,
+    );
+    return false;
+  }
+  if (handler.model === "") {
+    delete handler.model;
+    logger?.warn(
+      `Dropping the empty "model" of a Grok Build "${eventName}" prompt hook: Grok reports an empty model as a hook load error, and without it the session's model answers.`,
+    );
+  }
+  if (Buffer.byteLength(handler.prompt, "utf8") > GROKBUILD_MAX_PROMPT_BYTES) {
+    logger?.warn(
+      `A Grok Build "${eventName}" prompt hook's prompt is longer than Grok's 16 KiB limit, so Grok will not load it and its "failClosed" cannot block anything. Shorten the prompt.`,
+    );
+  }
+  return true;
 }
 
 /**
@@ -212,13 +248,15 @@ export class GrokbuildHooks extends ToolHooks {
   }): Promise<GrokbuildHooks> {
     const paths = GrokbuildHooks.getSettablePaths({ global });
     const config = rulesyncHooks.getJson();
-    const grokHooks = canonicalToToolHooks({
-      config,
-      toolOverrideHooks: config.grokbuild?.hooks,
-      converterConfig: GROKBUILD_CONVERTER_CONFIG,
+    const grokHooks = checkPromptHandlers({
+      grokHooks: canonicalToToolHooks({
+        config,
+        toolOverrideHooks: config.grokbuild?.hooks,
+        converterConfig: GROKBUILD_CONVERTER_CONFIG,
+        logger,
+      }),
       logger,
     });
-    checkPromptHandlers({ grokHooks, logger });
     // The standalone rulesync.json is dedicated to hooks, so any existing
     // content is fully replaced; the write happens later in `writeAiFiles`.
     const fileContent = JSON.stringify({ hooks: grokHooks }, null, 2);

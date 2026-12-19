@@ -900,6 +900,9 @@ describe("GrokbuildHooks prompt hooks", () => {
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining("need Grok Build 2.0.25 or later"),
     );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Back a security check with a command or http hook"),
+    );
   });
 
   it("writes prompt hooks on all six events Grok runs them on", async () => {
@@ -996,6 +999,47 @@ describe("GrokbuildHooks prompt hooks", () => {
     const written = JSON.parse(hooks.getFileContent()).hooks;
     expect(written.Stop[0].hooks[0].prompt).toBe(prompt);
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("16 KiB limit"));
+  });
+
+  it("counts the 16 KiB limit in UTF-8 bytes, not characters", async () => {
+    const logger = createMockLogger();
+    // 6000 characters, 18000 bytes.
+    await fromCanonical(
+      { version: 1, hooks: { stop: [{ type: "prompt", prompt: "あ".repeat(6000) }] } },
+      logger,
+    );
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("16 KiB limit"));
+  });
+
+  it("skips a prompt hook with a missing or blank prompt, dropping a group left empty", async () => {
+    const logger = createMockLogger();
+    const hooks = await fromCanonical(
+      {
+        version: 1,
+        hooks: {
+          stop: [
+            { type: "prompt", prompt: "   " },
+            { type: "command", command: "./stop.sh" },
+          ],
+          subagentStop: [{ type: "prompt" }],
+        },
+      },
+      logger,
+    );
+
+    const written = JSON.parse(hooks.getFileContent()).hooks;
+    expect(written).toEqual({
+      Stop: [{ hooks: [{ type: "command", command: "./stop.sh" }] }],
+    });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Skipping a Grok Build "Stop" prompt hook with no prompt'),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Skipping a Grok Build "SubagentStop" prompt hook with no prompt'),
+    );
+    // No prompt hook is left, so there is no version warning.
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("2.0.25"));
   });
 
   it("does not warn about prompts at the 16 KiB limit", async () => {
