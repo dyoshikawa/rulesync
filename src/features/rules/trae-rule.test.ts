@@ -101,6 +101,19 @@ describe("TraeRule", () => {
       });
     });
 
+    it.each(["null", "Null", "NULL", "~"])(
+      "should warn that glob %s, a YAML null keyword, comes back as no globs",
+      async (glob) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const content = generate({ globs: [glob] }).getFileContent();
+        expect(content).toBe(`---\nalwaysApply: false\nglobs: ${glob}\n---\n\nRule body`);
+        expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+          `The globs value "${glob}" in ".trae/rules/a.md" is written unquoted for Trae, but import reads it as YAML null, so the rule comes back with no globs.`,
+        );
+        expect((await importFile(content)).globs).toEqual([]);
+      },
+    );
+
     it.each([
       ["[abc", "a YAML list that does not parse", "YAMLException"],
       ["[a]x[", "a YAML list that does not parse", "YAMLException"],

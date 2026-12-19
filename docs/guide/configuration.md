@@ -145,7 +145,8 @@ Example:
   // still removes stale files *inside* the skill directories this run generates,
   // and `generate --check` still reports them. It has no effect without
   // `delete`. With `--retire-targets`, only the skills the current sources
-  // generate are removed from the retired tool. Trade-off: Rulesync keeps no
+  // generate (with exactly the same spelling, case included) are removed from
+  // the retired tool. Trade-off: Rulesync keeps no
   // record of the skills it generated earlier, so a skill you remove from
   // `.rulesync/skills/` is indistinguishable from an unmanaged one and is left
   // behind too; delete its generated directories by hand.
@@ -161,8 +162,9 @@ Example:
   // can differ from a file system's own case folding for a few scripts), and
   // one name applies to every target, in project and global mode alike. With
   // `delete` on, a listed name that matches no entry (of any kind, links and
-  // hidden names included) in any swept skills directory is reported as a
-  // warning, since it is most likely a typo. `--retire-targets` likewise
+  // hidden names included, and a `<name>.md` file only for a target whose
+  // skills can be flat files, such as Takt) in any swept skills directory is
+  // reported as a warning, since it is most likely a typo. `--retire-targets` likewise
   // removes every skill of the retired tool except the named ones, but a named
   // skill the current sources generate (with exactly the same spelling, case
   // included) is still removed there, since that copy is Rulesync's own

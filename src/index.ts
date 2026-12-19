@@ -197,12 +197,19 @@ export async function watch(options: WatchOptions): Promise<WatchHandle> {
       try {
         onError(event);
       } catch (error) {
+        let message: string;
         try {
-          logger.error(`watch: onError threw: ${formatError(error)}`);
+          message = `watch: onError threw: ${formatError(error)}`;
         } catch {
           // Formatting can throw too (a value whose `toString` throws); the
           // same listeners must not see that either.
-          logger.error("watch: onError threw a value that cannot be printed");
+          message = "watch: onError threw a value that cannot be printed";
+        }
+        try {
+          logger.error(message);
+        } catch {
+          // Logging itself failed (a `console.error` that throws): there is
+          // nowhere left to report to, and the watcher keeps running.
         }
       }
     };

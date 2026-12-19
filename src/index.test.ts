@@ -413,6 +413,28 @@ describe("watch", () => {
     await handle.close();
   });
 
+  it("keeps watching when onError throws and logging the failure throws too", async () => {
+    mockWatcher();
+    const onError = vi.fn(() => {
+      throw new Error("onError failed");
+    });
+    const handle = await watch({ run: vi.fn(), onError });
+    const logger = vi.mocked(ConsoleLogger).mock.results.at(-1)?.value as {
+      error: ReturnType<typeof vi.fn>;
+    };
+    logger.error.mockImplementation(() => {
+      throw new Error("console.error failed");
+    });
+
+    expect(() =>
+      lastWatcherParams().onError({ error: new Error("EACCES"), directory: "/project" }),
+    ).not.toThrow();
+    expect(logger.error).toHaveBeenCalledOnce();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining("onError failed"));
+
+    await handle.close();
+  });
+
   it("waits for the active run even when closing a file watcher fails", async () => {
     vi.useFakeTimers();
     const closeError = new Error("close failed");

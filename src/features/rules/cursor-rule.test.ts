@@ -238,6 +238,29 @@ Test content`;
       expect(await reimport(generateGlobs(["[a-z]"]))).toEqual(["a-z"]);
     });
 
+    it.each(["null", "Null", "NULL", "~"])(
+      "should warn that glob %s, a YAML null keyword, comes back as no globs",
+      async (glob) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const rule = generateGlobs([glob]);
+        expect(rule.getFileContent()).toBe(`---\nglobs: ${glob}\n---\n\nRule body`);
+        expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+          `The globs value "${glob}" in ".cursor/rules/a.mdc" is written unquoted for Cursor, but import reads it as YAML null, so the rule comes back with no globs.`,
+        );
+        expect(await reimport(rule)).toEqual([]);
+      },
+    );
+
+    it.each([["nULL"], ["null", "*.ts"]])(
+      "should not warn about globs %s, which import reads back as written",
+      async (...globs) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const rule = generateGlobs(globs);
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(await reimport(rule)).toEqual(globs);
+      },
+    );
+
     it.each(["[12]", "[0]", "[!!binary YQ==]", "[{a,b}]"])(
       "should write glob %s, a list of non-strings, without a warning, since import reads it back as glob text",
       async (glob) => {

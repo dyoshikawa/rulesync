@@ -3539,6 +3539,31 @@ Content that would fail parsing`;
     });
   });
 
+  describe("listSweepRootEntryNames", () => {
+    it("gives a <name>.md entry's stem only for a tool whose skills can be flat files", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(join(testDir, ".claude", "skills", "lark-doc.md"), "stray");
+      await writeFileContent(join(testDir, ".claude", "skills", "demo", "SKILL.md"), "skill");
+      await writeFileContent(join(testDir, TAKT_SKILLS_DIR_PATH, "lark-wiki.md"), "flat skill");
+
+      const claudecode = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      });
+      expect((await claudecode.listSweepRootEntryNames()).toSorted()).toEqual([
+        "demo",
+        "lark-doc.md",
+      ]);
+
+      const takt = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "takt" });
+      expect((await takt.listSweepRootEntryNames()).toSorted()).toEqual([
+        "lark-wiki",
+        "lark-wiki.md",
+      ]);
+    });
+  });
+
   describe("getToolTargets", () => {
     it("should return supported non-simulated project targets by default", () => {
       const targets = SkillsProcessor.getToolTargets();

@@ -1011,29 +1011,40 @@ describe("watchTargets", () => {
       const actual = await vi.importActual<typeof import("chokidar")>("chokidar");
       const { testDir, cleanup } = await setupTestDirectory();
       const watchedDir = join(testDir, RULESYNC_RELATIVE_DIR_PATH);
-      await mkdir(watchedDir, { recursive: true });
-      chokidarWatchMock.mockImplementationOnce(
-        () =>
-          ({
-            close,
-            on: () => {},
-            once: (_event: string, listener: () => void) => listener(),
-          }) as unknown as ReturnType<typeof actual.watch>,
-      );
+      let handle: ReturnType<typeof watchTargets> | undefined;
+      // The caller's try/finally starts only once this returns, so a failure
+      // in here cleans up after itself.
+      try {
+        await mkdir(watchedDir, { recursive: true });
+        chokidarWatchMock.mockImplementationOnce(
+          () =>
+            ({
+              close,
+              on: () => {},
+              once: (_event: string, listener: () => void) => listener(),
+            }) as unknown as ReturnType<typeof actual.watch>,
+        );
 
-      const changed: string[] = [];
-      const handle = watchTargets({
-        targets: [{ directory: watchedDir, recursive: true }],
-        onChange: ({ path }) => {
-          changed.push(path);
-        },
-        onError,
-        rearmIntervalMs: 25,
-      });
-      await handle.ready;
-      await rm(watchedDir, { recursive: true, force: true });
-      await waitFor(() => changed.includes(watchedDir));
-      return { handle, watchedDir, cleanup };
+        const changed: string[] = [];
+        handle = watchTargets({
+          targets: [{ directory: watchedDir, recursive: true }],
+          onChange: ({ path }) => {
+            changed.push(path);
+          },
+          onError,
+          rearmIntervalMs: 25,
+        });
+        await handle.ready;
+        await rm(watchedDir, { recursive: true, force: true });
+        await waitFor(() => changed.includes(watchedDir));
+        return { handle, watchedDir, cleanup };
+      } catch (error) {
+        // Not awaited: `close` may wait on a promise only the test settles.
+        // The handle's timers stop as soon as it is called.
+        void handle?.close().catch(() => {});
+        await cleanup();
+        throw error;
+      }
     }
 
     it("is awaited by close", async () => {
