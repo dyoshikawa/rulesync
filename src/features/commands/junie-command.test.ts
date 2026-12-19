@@ -172,6 +172,15 @@ describe("JunieCommand", () => {
   });
 
   describe("toRulesyncCommand", () => {
+    const importCommand = (frontmatter: Record<string, unknown>, body: string) =>
+      new JunieCommand({
+        outputRoot: testDir,
+        relativeDirPath: ".junie/commands",
+        relativeFilePath: "test.md",
+        frontmatter,
+        body,
+      }).toRulesyncCommand();
+
     it("should convert to RulesyncCommand correctly", () => {
       const command = new JunieCommand({
         outputRoot: testDir,
@@ -214,15 +223,6 @@ describe("JunieCommand", () => {
     });
 
     describe("description fallback", () => {
-      const importCommand = (frontmatter: Record<string, unknown>, body: string) =>
-        new JunieCommand({
-          outputRoot: testDir,
-          relativeDirPath: ".junie/commands",
-          relativeFilePath: "deploy.md",
-          frontmatter: frontmatter as any,
-          body,
-        }).toRulesyncCommand();
-
       it("derives a missing description from the first non-heading paragraph", () => {
         const rulesyncCommand = importCommand(
           {},
@@ -275,21 +275,18 @@ describe("JunieCommand", () => {
         expect(rulesyncCommand.getFrontmatter()).toEqual({ targets: ["*"] });
       });
 
+      it("drops a blank description when the body has no paragraph", () => {
+        const rulesyncCommand = importCommand({ description: "  " }, "# Deploy");
+
+        expect(rulesyncCommand.getFrontmatter()).toEqual({ targets: ["*"] });
+      });
+
       it("leaves the description unset when the body is empty", () => {
         const rulesyncCommand = importCommand({}, "");
 
         expect(rulesyncCommand.getFrontmatter().description).toBeUndefined();
       });
     });
-
-    const importCommand = (frontmatter: Record<string, unknown>, body: string) =>
-      new JunieCommand({
-        outputRoot: testDir,
-        relativeDirPath: ".junie/commands",
-        relativeFilePath: "test.md",
-        frontmatter,
-        body,
-      }).toRulesyncCommand();
 
     it("should rewrite $prompt to $ARGUMENTS and drop the flag when allowPromptArgument is true", () => {
       const rulesyncCommand = importCommand(

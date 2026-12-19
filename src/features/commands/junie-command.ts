@@ -135,13 +135,14 @@ export class JunieCommand extends FrontmatterMarkdownToolCommand<JunieCommandFro
     // the first non-heading paragraph of the body, truncated to 1,024
     // characters. Import takes the same fallback so other targets get the
     // description Junie shows; it is derived from the body as written, before
-    // the `$prompt` rewrite. A body with no such paragraph leaves it unset.
+    // the `$prompt` rewrite. A body with no such paragraph leaves it unset, even
+    // when the frontmatter held a blank one.
     // https://junie.jetbrains.com/docs/custom-slash-commands.html
     const importedDescription = isMissingText(description)
-      ? (deriveDescriptionFromBody({
+      ? deriveDescriptionFromBody({
           body: this.body,
           maxLength: JUNIE_DERIVED_DESCRIPTION_MAX_LENGTH,
-        }) ?? description)
+        })
       : description;
 
     const rulesyncFrontmatter: RulesyncCommandFrontmatter = {
