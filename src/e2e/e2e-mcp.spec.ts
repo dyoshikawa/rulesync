@@ -1670,6 +1670,7 @@ describe("E2E: mcp (global mode)", () => {
         "kimi-code": {
           startupTimeoutMs: 45000,
           toolTimeoutMs: 90000,
+          maxStdioMessageBytes: 67108864,
           defaultDeferred: true,
           reconnectInitialDelayMs: 2000,
           reconnectMaxDelayMs: 60000,
@@ -1690,6 +1691,7 @@ describe("E2E: mcp (global mode)", () => {
     expect(generated.mcp).toEqual({
       startup_timeout_ms: 45000,
       tool_timeout_ms: 90000,
+      max_stdio_message_bytes: 67108864,
       default_deferred: true,
       reconnect_initial_delay_ms: 2000,
       reconnect_max_delay_ms: 60000,
@@ -1713,6 +1715,7 @@ describe("E2E: mcp (global mode)", () => {
     expect(imported["kimi-code"]).toEqual({
       startupTimeoutMs: 45000,
       toolTimeoutMs: 90000,
+      maxStdioMessageBytes: 67108864,
       defaultDeferred: true,
       reconnectInitialDelayMs: 2000,
       reconnectMaxDelayMs: 60000,

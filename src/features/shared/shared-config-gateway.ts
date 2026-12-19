@@ -694,10 +694,12 @@ const HERMES_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
- * Kimi Code's user config: hooks owns the flat `hooks` array; permissions owns
- * the ordered rule list and optional coarse default mode. `KIMI_CODE_HOME` can
- * name the profile directory itself, so the file has two spellings that share
- * one declaration — a policy edit cannot land on only one of them.
+ * Kimi Code's user config: hooks owns the flat `hooks` array; mcp owns the
+ * `[mcp]` defaults; permissions owns the ordered rule list, the optional coarse
+ * default mode, the `[tools]` allow/deny lists and the `[skills]` table.
+ * `KIMI_CODE_HOME` can name the profile directory itself, so the file has two
+ * spellings that share one declaration — a policy edit cannot land on only one
+ * of them.
  */
 const KIMI_CODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "toml",
@@ -711,8 +713,9 @@ const KIMI_CODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
     permissions: {
       kind: "replace-owned-keys",
       // `tools` is Kimi's global tool allow/deny switch, a second enforcement
-      // layer alongside `permission.rules`.
-      ownedKeys: ["permission", "default_permission_mode", "tools"],
+      // layer alongside `permission.rules`; `skills` holds the
+      // `[[skills.config]]` entries that turn a skill off by name or path.
+      ownedKeys: ["permission", "default_permission_mode", "tools", "skills"],
     },
   },
 };
