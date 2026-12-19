@@ -450,6 +450,39 @@ describe("RulesyncMcp", () => {
       expect(rulesyncMcp.validate().success).toBe(false);
     });
 
+    it.each([1, 536870888])("should accept a Kimi Code maxStdioMessageBytes of %d", (value) => {
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: basename(RULESYNC_MCP_RELATIVE_FILE_PATH),
+        fileContent: JSON.stringify({
+          mcpServers: {},
+          "kimi-code": { maxStdioMessageBytes: value },
+        }),
+        validate: false,
+      });
+
+      expect(rulesyncMcp.validate()).toEqual({ success: true, error: null });
+    });
+
+    it.each([
+      { name: "a zero", value: 0 },
+      { name: "a fractional", value: 1.5 },
+      { name: "an out-of-range", value: 536870889 },
+      { name: "a string", value: "33554432" },
+    ])("should reject $name Kimi Code maxStdioMessageBytes", ({ value }) => {
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: basename(RULESYNC_MCP_RELATIVE_FILE_PATH),
+        fileContent: JSON.stringify({
+          mcpServers: {},
+          "kimi-code": { maxStdioMessageBytes: value },
+        }),
+        validate: false,
+      });
+
+      expect(rulesyncMcp.validate().success).toBe(false);
+    });
+
     it("should validate an AI Assistant tool-scoped block", () => {
       const rulesyncMcp = makeInstance({
         mcpServers: { shared: { command: "node" } },

@@ -2657,6 +2657,7 @@ Second global content`;
           "theia",
           "vibe",
           "vibe-plugin",
+          "warpfactory",
           "xum",
           "zcode",
           "zero",

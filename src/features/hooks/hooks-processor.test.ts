@@ -34,6 +34,8 @@ import {
   DEEPCODE_HOOK_EVENTS,
   DEVIN_HOOK_EVENTS,
   FACTORYDROID_HOOK_EVENTS,
+  FREEHAND_HOOK_EVENTS,
+  FREEHAND_MATCHER_HOOK_EVENTS,
   FX_HOOK_EVENTS,
   FX_MATCHER_HOOK_EVENTS,
   GITLABDUO_HOOK_EVENTS,
@@ -1033,7 +1035,7 @@ describe("HooksProcessor", () => {
       // The event list must be part of the same message, and must name only the
       // events that actually carry a disabled hook.
       expect(logger.warn).toHaveBeenCalledWith(
-        'Emitting "enabled: false" hook(s) as active for claudecode (only the kiro-cli / kiro-ide / cortexcode / zcode / zcode-plugin / zero hooks formats support the flag): preToolUse',
+        'Emitting "enabled: false" hook(s) as active for claudecode (only the kiro-cli / kiro-ide / cortexcode / qwencode / zcode / zcode-plugin / zero hooks formats support the flag): preToolUse',
       );
     });
 
@@ -1457,6 +1459,7 @@ describe("HooksProcessor", () => {
         "omp",
         "gajaecode",
         "factorydroid",
+        "freehand",
         "fx",
         "cline",
         "goose",
@@ -1574,6 +1577,7 @@ describe("HooksProcessor", () => {
         "copilot",
         "copilotcli",
         "factorydroid",
+        "freehand",
         "fx",
         "goose",
         "hermesagent",
@@ -2166,6 +2170,17 @@ describe("toolHooksFactories capability table", () => {
       },
     ],
     [
+      "freehand",
+      {
+        meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
+        supportedEvents: FREEHAND_HOOK_EVENTS,
+        supportedHookTypes: ["command"],
+        supportsMatcher: true,
+        matcherEvents: FREEHAND_MATCHER_HOOK_EVENTS,
+        dropsUnknownOverrideEvents: true,
+      },
+    ],
+    [
       "fx",
       {
         meta: { supportsProject: true, supportsGlobal: true, supportsImport: true },
@@ -2572,6 +2587,7 @@ describe("toolHooksFactories capability table", () => {
         supportedHookTypes: ["command", "prompt", "http", "function"],
         supportsMatcher: true,
         supportsPerHookIf: true,
+        supportsPerHookEnabled: true,
       },
     ],
     [

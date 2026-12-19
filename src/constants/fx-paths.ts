@@ -36,6 +36,12 @@ export const FX_SKILLS_DIR_PATH = join(FX_DIR, "skills");
 // @see https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/hooks_host/loader.zig
 export const FX_HOOKS_FILE_NAME = "hooks.json";
 
+// Permissions: the global `permission` object of the user settings file
+// `~/.fx/settings.json`. A project `.fx.json` cannot define permission rules,
+// so the file is user-only for this feature.
+// @see https://fx.sh/docs/configure-fx/permissions
+export const FX_SETTINGS_FILE_NAME = "settings.json";
+
 // Subagents: agent profiles `.fx/agents/<name>/profile.json` plus an optional
 // `prompt.md` (project) and the same under `~/.fx/agents/` (user).
 // @see https://fx.sh/docs/configure-fx/agent-profiles.md

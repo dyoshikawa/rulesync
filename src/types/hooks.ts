@@ -110,8 +110,9 @@ export const HookDefinitionSchema = z.looseObject({
   // Kiro IDE: whether the hook is active. Kiro writes `enabled` on every hook
   // entry and defaults it to `true`; without a canonical home, importing a
   // deliberately disabled hook and regenerating would silently switch it back
-  // on. The Kiro IDE emitter and ZCode's per-hook passthrough read and write
-  // it; other targets warn and emit the hook as active.
+  // on. The Kiro IDE emitter and the per-hook `enabled` fields of ZCode,
+  // Cortex Code, Zero and Qwen Code read and write it; other targets warn and
+  // emit the hook as active.
   // https://kiro.dev/docs/hooks/
   enabled: z.optional(z.boolean()),
   // Kiro: a confirmation prompt (`question` + `options[{ id, label, run }]`,
@@ -959,6 +960,53 @@ export const CODEBUDDY_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invert
   CANONICAL_TO_CODEBUDDY_EVENT_NAMES,
 );
 
+/**
+ * Map canonical events to Freehand's hook events. Freehand has one tool, bash,
+ * so `pre_bash` / `post_bash` stand for the tool events, and `post_turn` runs
+ * when a turn ends.
+ *
+ * Hooks live under `hooks` in the user settings file `~/.freehand/config.json`
+ * only: a repository cannot add one. Each entry is a command (a string, or
+ * `{ "command", "timeout_s" }`) that gets a JSON event object on stdin; a
+ * non-zero exit from a `pre_bash` hook blocks the command.
+ *
+ * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/hooks.py
+ * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/config.md
+ */
+export const CANONICAL_TO_FREEHAND_EVENT_NAMES: Record<string, string> = {
+  sessionStart: "on_session_start",
+  preToolUse: "pre_bash",
+  postToolUse: "post_bash",
+  // The shell-only events land on the same two bash events.
+  beforeShellExecution: "pre_bash",
+  afterShellExecution: "post_bash",
+  stop: "post_turn",
+} satisfies Partial<Record<HookEvent, string>>;
+
+/** Canonical hook events the Freehand adapter emits. */
+export const FREEHAND_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
+  CANONICAL_TO_FREEHAND_EVENT_NAMES,
+);
+
+/**
+ * Freehand events whose canonical counterpart carries a tool `matcher`. A
+ * matcher there is kept only when it selects the shell tool, the only one
+ * Freehand has.
+ */
+export const FREEHAND_MATCHER_HOOK_EVENTS: readonly HookEvent[] = ["preToolUse", "postToolUse"];
+
+/**
+ * Map Freehand's hook events back to canonical camelCase. Spelled out rather
+ * than inverted: two canonical events share each bash event, and import reads
+ * them back as the tool events (with a `Bash` matcher, see the adapter).
+ */
+export const FREEHAND_TO_CANONICAL_EVENT_NAMES: Record<string, string> = {
+  on_session_start: "sessionStart",
+  pre_bash: "preToolUse",
+  post_bash: "postToolUse",
+  post_turn: "stop",
+};
+
 export const CANONICAL_TO_FX_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",
   sessionEnd: "SessionEnd",
@@ -1433,6 +1481,7 @@ export const HooksConfigSchema = z.looseObject({
   gajaecode: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   amp: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   factorydroid: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
+  freehand: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   fx: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   codexcli: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
   openbitfun: z.optional(z.looseObject({ hooks: z.optional(hooksRecordSchema) })),
@@ -1480,6 +1529,12 @@ export const HooksConfigSchema = z.looseObject({
       hooks: z.optional(hooksRecordSchema),
       // Qwen Code top-level switch that disables every hook when true.
       disableAllHooks: z.optional(z.boolean()),
+      // Qwen Code's persistent per-hook disable list (`hooks.disabled` in
+      // settings.json, v0.30.0+): hook names or stable hook keys
+      // (`v1:<Event>:<matcher-or-*>:<hash>`). When absent, generate keeps the
+      // list already in the file.
+      // https://github.com/QwenLM/qwen-code/blob/v0.30.6/docs/users/features/hooks.md#disabling-individual-hooks
+      hooksDisabled: z.optional(z.array(safeString)),
     }),
   ),
 });

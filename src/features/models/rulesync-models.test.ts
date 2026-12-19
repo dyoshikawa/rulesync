@@ -92,6 +92,15 @@ describe("RulesyncModels", () => {
     ).toThrow();
   });
 
+  it("accepts a boolean dynamic_models on a goose block provider only", () => {
+    const withValue = (dynamicModels: unknown) => ({
+      providers: {},
+      goose: { providers: { p: { api: "http://x/v1", dynamic_models: dynamicModels } } },
+    });
+    expect(RulesyncModelsFileSchema.safeParse(withValue(true)).success).toBe(true);
+    expect(RulesyncModelsFileSchema.safeParse(withValue("yes")).success).toBe(false);
+  });
+
   it("resolves the tool-scoped override block", () => {
     const config = RulesyncModelsFileSchema.parse({
       ...MODELS_SOURCE,

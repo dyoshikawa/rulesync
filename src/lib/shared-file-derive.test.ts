@@ -220,6 +220,10 @@ describe("shared-file write derivation", () => {
           "mcp",
           "permissions",
         ],
+        ".freehand/config.json": [
+          "hooks",
+          "mcp",
+        ],
         ".github/copilot/settings.json": [
           "hooks",
           "mcp",
@@ -345,6 +349,10 @@ describe("shared-file write derivation", () => {
           "ignore",
           "mcp",
           "permissions",
+        ],
+        "config.json": [
+          "hooks",
+          "mcp",
         ],
         "config.toml": [
           "hooks",
