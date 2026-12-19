@@ -694,10 +694,25 @@ const HERMES_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
 };
 
 /**
- * Kimi Code's user config: hooks owns the flat `hooks` array; permissions owns
- * the ordered rule list and optional coarse default mode. `KIMI_CODE_HOME` can
- * name the profile directory itself, so the file has two spellings that share
- * one declaration — a policy edit cannot land on only one of them.
+ * Freehand's user `config.json`. `FREEHAND_HOME` names the home itself, so the
+ * file has two spellings that share one declaration.
+ */
+const FREEHAND_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
+  format: "json",
+  invalidRootPolicy: "error",
+  features: {
+    mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp_servers"] },
+    hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+  },
+};
+
+/**
+ * Kimi Code's user config: hooks owns the flat `hooks` array; mcp owns the
+ * `[mcp]` defaults; permissions owns the ordered rule list, the optional coarse
+ * default mode, the `[tools]` allow/deny lists and the `[skills]` table.
+ * `KIMI_CODE_HOME` can name the profile directory itself, so the file has two
+ * spellings that share one declaration — a policy edit cannot land on only one
+ * of them.
  */
 const KIMI_CODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "toml",
@@ -711,8 +726,9 @@ const KIMI_CODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
     permissions: {
       kind: "replace-owned-keys",
       // `tools` is Kimi's global tool allow/deny switch, a second enforcement
-      // layer alongside `permission.rules`.
-      ownedKeys: ["permission", "default_permission_mode", "tools"],
+      // layer alongside `permission.rules`; `skills` holds the
+      // `[[skills.config]]` entries that turn a skill off by name or path.
+      ownedKeys: ["permission", "default_permission_mode", "tools", "skills"],
     },
   },
 };
@@ -1506,6 +1522,30 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       },
     },
   },
+  // Freehand's user settings (`~/.freehand/config.json`, or `config.json` at
+  // the root of `FREEHAND_HOME`): the model, provider, interface settings and
+  // folder trust live beside the two keys rulesync writes, and Freehand's own
+  // slash commands and `freehand mcp add` write the file too, so it is edited
+  // in place and an unparseable root is refused rather than replaced (Freehand
+  // itself refuses to start on one). mcp owns `mcp_servers`, hooks owns
+  // `hooks`. There is no project counterpart: a repository cannot change
+  // Freehand's settings.
+  // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/config.md
+  ".freehand/config.json": FREEHAND_CONFIG_DECLARATION,
+  "config.json": FREEHAND_CONFIG_DECLARATION,
+  // Warp Factories settings (`factory/factory.yaml`, schema v1alpha1): the
+  // team's factory definition root. rulesync owns only the `mcpServers` map
+  // (the writer carries Warp-managed `warpId` entries over itself); every other
+  // key (`schemaVersion`, `name`, `repositories`, `workerDefaults`, ...) is the
+  // team's, and an unparseable root is refused rather than replaced.
+  // https://docs.warp.dev/factories/factory-as-code/
+  "factory/factory.yaml": {
+    format: "yaml",
+    invalidRootPolicy: "error",
+    features: {
+      mcp: { kind: "replace-owned-keys", ownedKeys: ["mcpServers"] },
+    },
+  },
   // fx hooks: the project file (`.fx/hooks.json`) and the user file
   // (`~/.fx/hooks.json`) share one layout. The user file may also hold
   // per-workspace hooks (`workspaces`) and the `claude_settings` switch, so
@@ -1517,6 +1557,20 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     invalidRootPolicy: "error",
     features: {
       hooks: { kind: "replace-owned-keys", ownedKeys: ["hooks"] },
+    },
+  },
+  // fx user settings (`~/.fx/settings.json`): fx keeps every user preference
+  // there (`permission_mode`, `providers`, `tool_placement`, ...) and the
+  // per-workspace entries under `workspaces`, so the file is edited in place,
+  // the global `permission` object is the only key rulesync owns (never
+  // `workspaces[*].permission`), and an unparseable root is refused rather
+  // than replaced.
+  // https://github.com/vercel-labs/fx/blob/v0.0.21/src/core/config/config_runtime.zig
+  ".fx/settings.json": {
+    format: "json",
+    invalidRootPolicy: "error",
+    features: {
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
     },
   },
   // Command Code settings: the project file (`.commandcode/settings.json`) and

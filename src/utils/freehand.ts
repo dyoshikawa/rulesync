@@ -1,0 +1,119 @@
+import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+import {
+  FREEHAND_CONFIG_FILE_NAME,
+  FREEHAND_DIR,
+  FREEHAND_HOME_ENV,
+} from "../constants/freehand-paths.js";
+import {
+  parseSharedConfigFile,
+  sharedConfigFileKey,
+} from "../features/shared/shared-config-gateway.js";
+import type { SharedWritePath } from "../lib/shared-file-derive.js";
+import type { Logger } from "./logger.js";
+import { getToolRulesyncOutputRoot } from "./tool-home.js";
+import { isRecord } from "./type-guards.js";
+
+/**
+ * The home Freehand reads when `FREEHAND_HOME` is set, or `undefined` when the
+ * default `~/.freehand` applies. Upstream uses the variable as given whenever
+ * it is non-empty (`Path(os.environ.get("FREEHAND_HOME") or ...)`); a relative
+ * value is resolved against the working directory here, as it is there.
+ *
+ * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/runtime/auth.py
+ */
+export function getFreehandHome(): string | undefined {
+  const configuredHome = process.env[FREEHAND_HOME_ENV]?.trim();
+  return configuredHome ? resolve(configuredHome) : undefined;
+}
+
+/**
+ * Map a path relative to the Freehand home (`commands`, `skills`, `.` for the
+ * home itself) onto the directory rulesync writes in the requested scope:
+ * `.freehand/<path>` in a project and under the home directory, or `<path>`
+ * when `FREEHAND_HOME` names the home itself in global scope.
+ */
+export function getFreehandRelativeDirPath({
+  global,
+  relativeDirPath = ".",
+}: {
+  global: boolean;
+  relativeDirPath?: string;
+}): string {
+  return global && getFreehandHome() ? relativeDirPath : join(FREEHAND_DIR, relativeDirPath);
+}
+
+/**
+ * Both spellings the user `config.json` can take: under `.freehand/`, or at the
+ * root of `FREEHAND_HOME`. Declared unconditionally so the derived shared-file
+ * keys, and the drift guards checked against them, do not depend on the
+ * ambient environment.
+ */
+export function getFreehandSharedConfigWritePaths(): SharedWritePath[] {
+  return [
+    { relativeDirPath: FREEHAND_DIR, relativeFilePath: FREEHAND_CONFIG_FILE_NAME },
+    { relativeDirPath: ".", relativeFilePath: FREEHAND_CONFIG_FILE_NAME },
+  ];
+}
+
+/**
+ * The `SHARED_CONFIG_OWNERSHIP` key of the `config.json` actually being
+ * written. Both spellings carry the same declaration, but passing the key of
+ * the file being written keeps the write path and the drift guards on the same
+ * entry.
+ */
+export function getFreehandConfigSharedFileKey({ global }: { global: boolean }): string {
+  return sharedConfigFileKey({
+    relativeDirPath: getFreehandRelativeDirPath({ global }),
+    relativeFilePath: FREEHAND_CONFIG_FILE_NAME,
+  });
+}
+
+export function getFreehandRulesyncOutputRoot({
+  nativeOutputRoot,
+  global,
+}: {
+  nativeOutputRoot: string;
+  global: boolean;
+}): string {
+  return getToolRulesyncOutputRoot({ nativeOutputRoot, global, toolHome: getFreehandHome });
+}
+
+/**
+ * Warn when a generate is about to replace a non-empty `key` of the user
+ * `config.json` whose value differs from what rulesync writes: rulesync owns
+ * the key, so entries added by hand (a `pre_bash` guard, a server added with
+ * `freehand mcp add`) would be lost without a word. An unparseable file is
+ * left to the write itself, which refuses it.
+ */
+export function warnOnReplacedFreehandConfigKey({
+  existingContent,
+  fileKey,
+  key,
+  generated,
+  filePath,
+  logger,
+}: {
+  existingContent: string;
+  fileKey: string;
+  key: string;
+  generated: unknown;
+  filePath: string;
+  logger?: Logger;
+}): void {
+  if (!logger) return;
+  let existing: unknown;
+  try {
+    existing = parseSharedConfigFile({ fileKey, fileContent: existingContent, filePath })[key];
+  } catch {
+    return;
+  }
+  if (existing === undefined || (isRecord(existing) && Object.keys(existing).length === 0)) {
+    return;
+  }
+  if (isDeepStrictEqual(existing, generated)) return;
+  logger.warn(
+    `Replacing "${key}" in ${filePath}, which differs from what Rulesync generates: Rulesync owns that key, so entries written there by hand or by Freehand are dropped. Import them first (rulesync import --targets freehand --global) to keep them.`,
+  );
+}

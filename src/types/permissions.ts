@@ -513,6 +513,25 @@ const OmpPermissionsOverrideSchema = z.looseObject({
 });
 export type OmpPermissionsOverride = z.infer<typeof OmpPermissionsOverrideSchema>;
 
+/**
+ * One `[[skills.config]]` entry of Kimi's user `config.toml`. Kimi requires
+ * `enabled` and exactly one non-empty `name` or `path`, and rejects the whole
+ * `[skills]` table otherwise, so the same rule is checked here.
+ *
+ * @see https://github.com/MoonshotAI/kimi-code/blob/%40moonshot-ai/kimi-code%402.10.1/packages/agent-core-v2/src/features/skill/catalog/configSection.ts
+ */
+export const KimiCodeSkillConfigEntrySchema = z
+  .looseObject({
+    name: z.optional(z.string().check(z.minLength(1))),
+    path: z.optional(z.string().check(z.minLength(1))),
+    enabled: z.boolean(),
+  })
+  .check(
+    z.refine((entry) => (entry.name === undefined) !== (entry.path === undefined), {
+      message: 'A Kimi Code skills.config entry needs exactly one of "name" or "path"',
+    }),
+  );
+
 const KimiCodePermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
   defaultPermissionMode: z.optional(z.enum(["manual", "yolo", "auto"])),
@@ -551,6 +570,20 @@ const KimiCodePermissionsOverrideSchema = z.looseObject({
     z.looseObject({
       enabled: z.optional(z.array(z.string())),
       disabled: z.optional(z.array(z.string())),
+    }),
+  ),
+  /**
+   * Kimi's `[skills]` table (Kimi Code 2.10.1): `[[skills.config]]` entries
+   * that turn a discovered skill off (or back on) by `name` or by the absolute
+   * `path` of its `SKILL.md`, without editing the skill. The last matching
+   * entry wins. Global scope only, like the Codex CLI `skills` override.
+   *
+   * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#skills
+   * @see https://github.com/MoonshotAI/kimi-code/pull/6135
+   */
+  skills: z.optional(
+    z.looseObject({
+      config: z.optional(z.array(KimiCodeSkillConfigEntrySchema)),
     }),
   ),
 });
@@ -2295,6 +2328,7 @@ export const PermissionsConfigSchema = z.looseObject({
   // tool-scoped `permission` block (see ToolScopedPermissionSchema).
   "antigravity-ide": z.optional(CanonicalPermissionsOverrideSchema),
   continue: z.optional(CanonicalPermissionsOverrideSchema),
+  fx: z.optional(CanonicalPermissionsOverrideSchema),
   copilot: z.optional(CopilotPermissionsOverrideSchema),
   codebuddy: z.optional(CodebuddyPermissionsOverrideSchema),
   commandcode: z.optional(CommandcodePermissionsOverrideSchema),

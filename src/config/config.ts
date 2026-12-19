@@ -475,10 +475,22 @@ export const CONFLICTING_TARGET_PAIRS: Array<[string, string]> = [
  * files as `opencode`, so expanding both would let one overwrite the other.
  */
 const LEGACY_TARGETS = ["augmentcode-legacy", "claudecode-legacy", "opencodev1"] as const;
+
+/**
+ * Targets that should NOT be included in wildcard (*) expansion because they
+ * write a committed tree into a generically named project directory rather
+ * than into a tool's own config folder. `warpfactory` writes a Warp Factories
+ * definition into `factory/`, which Warp's cloud reads from the repository
+ * (so it is not gitignored either); enabling it for every `*` user would
+ * create that folder in projects that have no factory, or write into a
+ * `factory/` directory that holds something else. These must be requested
+ * explicitly.
+ */
+const OPT_IN_TARGETS = ["warpfactory"] as const;
 /**
  * Expand the wildcard target (`*`) to every ordinary non-legacy tool target.
- * Legacy aliases and package-root targets are excluded because they must be
- * requested explicitly. A target whose conflicting partner is listed
+ * Legacy aliases, package-root targets and opt-in targets are excluded
+ * because they must be requested explicitly. A target whose conflicting partner is listed
  * explicitly next to `*` is left out too, so `["*", "opencodev1"]` means
  * "everything, with OpenCode 1.x instead of OpenCode" rather than both.
  * Shared by `Config.getTargets()` and `extractConfigFileTargets()` so the two
@@ -496,6 +508,7 @@ export function expandWildcardTargets({
     (target) =>
       !LEGACY_TARGETS.includes(target as (typeof LEGACY_TARGETS)[number]) &&
       !PACKAGING_TOOL_TARGETS.includes(target as (typeof PACKAGING_TOOL_TARGETS)[number]) &&
+      !OPT_IN_TARGETS.includes(target as (typeof OPT_IN_TARGETS)[number]) &&
       !displaced.has(target),
   );
 }
