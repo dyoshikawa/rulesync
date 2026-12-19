@@ -54,6 +54,40 @@ function hasEntries(value: Record<string, string> | undefined): value is Record<
   return value !== undefined && Object.keys(value).length > 0;
 }
 
+/** A value made only of Warp managed-secret placeholders (`{{NAME}}`) and whitespace. */
+const PLACEHOLDER_ONLY_PATTERN = /^\s*(?:\{\{[^{}]+\}\}\s*)+$/;
+
+/**
+ * `factory.yaml` is committed and pushed, because Warp reads the definition
+ * from the repository, so an `env` or `headers` value that is not a Warp
+ * managed-secret placeholder ends up in version control. Warn about each such
+ * value by server and key name only — never the value — and point at
+ * `{{NAME}}`. A `${VAR}` reference is called out: Warp does not expand it, so
+ * the reference itself is what the server receives.
+ */
+function warnAboutLiteralValues({
+  name,
+  field,
+  values,
+  logger,
+}: {
+  name: string;
+  field: "env" | "headers";
+  values: Record<string, string>;
+  logger?: Logger;
+}): void {
+  for (const [key, value] of Object.entries(values)) {
+    if (PLACEHOLDER_ONLY_PATTERN.test(value) || value.trim() === "") continue;
+    const reason = value.includes("${")
+      ? "uses a ${...} reference, which Warp does not expand"
+      : "is not a Warp managed-secret placeholder";
+    warnWithFallback(
+      logger,
+      `${LABEL} MCP: ${field} ${quoteValueForWarning(key)} of the server ${quoteValueForWarning(name)} ${reason}; factory/factory.yaml is committed, so the value is stored in the repository as written. Use a managed secret placeholder such as {{NAME}} for credentials.`,
+    );
+  }
+}
+
 /**
  * Convert one canonical server to a Warp Factories `mcpServers` entry, or
  * `null` (after a warning) when it cannot be expressed: it is disabled, it
@@ -98,7 +132,10 @@ function toWarpfactoryServer({
     }
     result.command = command;
     if (args.length > 0) result.args = args;
-    if (hasEntries(server.env)) result.env = server.env;
+    if (hasEntries(server.env)) {
+      result.env = server.env;
+      warnAboutLiteralValues({ name, field: "env", values: server.env, logger });
+    }
   } else if (url !== undefined) {
     if (!HTTP_URL_PATTERN.test(url)) {
       warnWithFallback(
@@ -108,7 +145,10 @@ function toWarpfactoryServer({
       return null;
     }
     result.url = url;
-    if (hasEntries(server.headers)) result.headers = server.headers;
+    if (hasEntries(server.headers)) {
+      result.headers = server.headers;
+      warnAboutLiteralValues({ name, field: "headers", values: server.headers, logger });
+    }
   }
 
   // Keys the chosen transport does not take are dropped with a warning. The
@@ -125,13 +165,19 @@ function toWarpfactoryServer({
   if (dropped.length > 0) {
     warnWithFallback(
       logger,
-      `${LABEL} MCP: the server ${label} sets ${dropped.join(", ")}, which a factory MCP server does not accept; dropped.`,
+      `${LABEL} MCP: the server ${label} sets ${dropped.map(quoteValueForWarning).join(", ")}, which a factory MCP server does not accept; dropped.`,
     );
   }
   return result;
 }
 
-function toWarpfactoryServers(mcpServers: McpServers, logger?: Logger): Record<string, unknown> {
+function toWarpfactoryServers({
+  mcpServers,
+  logger,
+}: {
+  mcpServers: McpServers;
+  logger?: Logger;
+}): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [name, server] of Object.entries(mcpServers)) {
     if (PROTOTYPE_POLLUTION_KEYS.has(name) || !isRecord(server)) continue;
@@ -156,10 +202,26 @@ function stringRecordOf(value: unknown): Record<string, string> | undefined {
  * Warp-managed server (`warpId`) has no canonical form, so it is left out of
  * the import with a warning; it stays in `factory.yaml` on every generate.
  */
-function fromWarpfactoryServers(servers: Record<string, unknown>, logger?: Logger): McpServers {
+function fromWarpfactoryServers({
+  servers,
+  logger,
+}: {
+  servers: Record<string, unknown>;
+  logger?: Logger;
+}): McpServers {
   const result: McpServers = {};
   for (const [name, entry] of Object.entries(servers)) {
     if (PROTOTYPE_POLLUTION_KEYS.has(name) || !isRecord(entry)) continue;
+    // A Warp-managed server is checked first: an entry that also carries a
+    // `command` or `url` is invalid in Warp (one transport only) and is still
+    // not a server rulesync can own.
+    if (entry.warpId !== undefined) {
+      warnWithFallback(
+        logger,
+        `${LABEL} MCP: the server ${quoteValueForWarning(name)} is a Warp-managed server (warpId); it has no rulesync form and was not imported.`,
+      );
+      continue;
+    }
     if (typeof entry.command === "string") {
       const env = stringRecordOf(entry.env);
       result[name] = {
@@ -176,7 +238,7 @@ function fromWarpfactoryServers(servers: Record<string, unknown>, logger?: Logge
     }
     warnWithFallback(
       logger,
-      `${LABEL} MCP: the server ${quoteValueForWarning(name)} is a Warp-managed server (warpId) or has no transport; it has no rulesync form and was not imported.`,
+      `${LABEL} MCP: the server ${quoteValueForWarning(name)} has no command or url; it was not imported.`,
     );
   }
   return result;
@@ -199,9 +261,11 @@ function fromWarpfactoryServers(servers: Record<string, unknown>, logger?: Logge
  */
 export class WarpfactoryMcp extends ToolMcp {
   private readonly settings: Record<string, unknown>;
+  private readonly logger: Logger | undefined;
 
-  constructor(params: ToolMcpParams) {
+  constructor({ logger, ...params }: ToolMcpParams & { logger?: Logger }) {
     super(params);
+    this.logger = logger;
     this.settings = parseSharedConfigFile({
       fileKey: sharedConfigFileKey(WarpfactoryMcp.getSettablePaths()),
       fileContent: this.fileContent ?? "",
@@ -243,6 +307,7 @@ export class WarpfactoryMcp extends ToolMcp {
     outputRoot = process.cwd(),
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromFileParams): Promise<WarpfactoryMcp> {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
@@ -255,6 +320,7 @@ export class WarpfactoryMcp extends ToolMcp {
       fileContent,
       validate,
       global,
+      logger,
     });
   }
 
@@ -270,7 +336,7 @@ export class WarpfactoryMcp extends ToolMcp {
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = await readFileContentOrNull(filePath);
     const declaredServers = rulesyncMcp.getMcpServers();
-    const converted = toWarpfactoryServers(declaredServers, logger);
+    const converted = toWarpfactoryServers({ mcpServers: declaredServers, logger });
 
     if (existingContent === null) {
       if (Object.keys(converted).length > 0) {
@@ -297,16 +363,16 @@ export class WarpfactoryMcp extends ToolMcp {
       ? existing[WARPFACTORY_MCP_SERVERS_KEY]
       : {};
     // Carried over: Warp-managed servers (`warpId`), which rulesync cannot
-    // express, and with `preserveUnownedMcpServers` every server the sources
-    // do not declare. A declared name is never carried over, even when its
-    // server was skipped above.
+    // express, unless a server of the same name is written this run (one the
+    // sources declare but that was skipped above does not displace it); and
+    // with `preserveUnownedMcpServers` every server the sources do not
+    // declare.
     const carriedOver = Object.fromEntries(
-      Object.entries(existingServers).filter(
-        ([name, entry]) =>
-          !PROTOTYPE_POLLUTION_KEYS.has(name) &&
-          !Object.hasOwn(declaredServers, name) &&
-          (preserveUnowned || (isRecord(entry) && entry.warpId !== undefined)),
-      ),
+      Object.entries(existingServers).filter(([name, entry]) => {
+        if (PROTOTYPE_POLLUTION_KEYS.has(name) || Object.hasOwn(converted, name)) return false;
+        if (isRecord(entry) && entry.warpId !== undefined) return true;
+        return preserveUnowned && !Object.hasOwn(declaredServers, name);
+      }),
     );
 
     return new WarpfactoryMcp({
@@ -336,7 +402,11 @@ export class WarpfactoryMcp extends ToolMcp {
     // Only the servers: the factory's own keys (`name`, `repositories`,
     // `workerDefaults`, ...) must not leak into rulesync mcp.json.
     return this.toRulesyncMcpDefault({
-      fileContent: JSON.stringify({ mcpServers: fromWarpfactoryServers(servers) }, null, 2),
+      fileContent: JSON.stringify(
+        { mcpServers: fromWarpfactoryServers({ servers, logger: this.logger }) },
+        null,
+        2,
+      ),
     });
   }
 

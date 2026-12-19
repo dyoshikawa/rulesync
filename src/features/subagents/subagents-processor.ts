@@ -1232,6 +1232,9 @@ export const toolSubagentFactories = new Map<SubagentsProcessorToolTarget, ToolS
         supportsSimulated: false,
         supportsGlobal: false,
         filePattern: "*/worker.md",
+        // The v1alpha1 schema also accepts `workers/<name>/agent.md`, so
+        // import reads both; generation always writes `worker.md`.
+        importFilePatterns: ["*/worker.md", "*/agent.md"],
         committedOutput: true,
       },
     },

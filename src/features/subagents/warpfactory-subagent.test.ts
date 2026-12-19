@@ -187,6 +187,27 @@ describe("WarpfactorySubagent", () => {
     ).toBe(false);
   });
 
+  it("should import a workers/<name>/agent.md worker too", async () => {
+    await writeFileContent(
+      join(workersDir(), "planner", "agent.md"),
+      "---\ndescription: Plans work.\n---\nPlan it.\n",
+    );
+
+    const processor = new SubagentsProcessor({
+      outputRoot: testDir,
+      toolTarget: "warpfactory",
+      logger: createMockLogger(),
+    });
+    const [toolFile] = await processor.loadToolFiles();
+
+    expect(toolFile).toBeInstanceOf(WarpfactorySubagent);
+    expect((toolFile as WarpfactorySubagent).toRulesyncSubagent().getFrontmatter()).toEqual({
+      targets: ["*"],
+      name: "planner",
+      description: "Plans work.",
+    });
+  });
+
   it("should leave hand-written workers alone in the --delete sweep", async () => {
     const foreman = join(workersDir(), "foreman", "worker.md");
     await writeFileContent(foreman, "---\nworkerRole: FOREMAN\n---\nRoute the work.\n");

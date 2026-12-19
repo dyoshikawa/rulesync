@@ -209,7 +209,59 @@ describe("WarpfactoryMcp", () => {
     expect(warnings.some((message) => message.includes('"off"'))).toBe(true);
     expect(warnings.some((message) => message.includes("not an http or https URL"))).toBe(true);
     expect(warnings.some((message) => message.includes("both a command and a url"))).toBe(true);
-    expect(warnings.some((message) => message.includes("cwd, timeout"))).toBe(true);
+    expect(warnings.some((message) => message.includes('"cwd", "timeout"'))).toBe(true);
+  });
+
+  it("should warn about env and header values that are not secret placeholders, without the value", async () => {
+    await writeFileContent(factoryYamlPath(), FACTORY_YAML);
+    const logger = createMockLogger();
+
+    await WarpfactoryMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: buildRulesyncMcp({
+        gh: { command: "gh-mcp", env: { GITHUB_TOKEN: "ghp_literalsecret", SAFE: "{{GH_TOKEN}}" } },
+        api: {
+          url: "https://mcp.example.com/mcp",
+          headers: { Authorization: "Bearer ${API_TOKEN}", "X-Key": "{{API_KEY}}" },
+        },
+      }),
+      logger,
+    });
+
+    const warnings = logger.warn.mock.calls.map(([message]) => String(message));
+    expect(warnings).toHaveLength(2);
+    expect(warnings.some((m) => m.includes('env "GITHUB_TOKEN"') && m.includes('"gh"'))).toBe(true);
+    expect(
+      warnings.some((m) => m.includes('headers "Authorization"') && m.includes("does not expand")),
+    ).toBe(true);
+    for (const message of warnings) {
+      expect(message).not.toContain("ghp_literalsecret");
+      expect(message).not.toContain("${API_TOKEN}");
+    }
+  });
+
+  it("should keep a warpId entry when the same-named source server is skipped", async () => {
+    await writeFileContent(factoryYamlPath(), FACTORY_YAML);
+
+    const mcp = await WarpfactoryMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: buildRulesyncMcp({ linear: { command: "linear-mcp", disabled: true } }),
+      logger: createMockLogger(),
+    });
+
+    expect(documentOf(mcp).mcpServers).toEqual({ linear: { warpId: "linear" } });
+  });
+
+  it("should not import an entry with warpId even when it also sets a command", async () => {
+    await writeFileContent(
+      factoryYamlPath(),
+      "schemaVersion: v1alpha1\nname: payments\nrepositories: []\nmcpServers:\n  mixed:\n    warpId: abc\n    command: run-me\n",
+    );
+    const logger = createMockLogger();
+    const mcp = await WarpfactoryMcp.fromFile({ outputRoot: testDir, logger });
+
+    expect(mcp.toRulesyncMcp().getJson().mcpServers).toEqual({});
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Warp-managed server"));
   });
 
   it("should refuse to rewrite a factory.yaml whose root is not a mapping", async () => {
