@@ -6,6 +6,7 @@ import {
   anchorPluginServer,
   isPluginRelativeCommand,
   mapPluginServers,
+  type PluginMcpParams,
   relativizePluginServer,
   staysInsidePlugin,
   warnPluginPathsLeavingRoot,
@@ -33,6 +34,10 @@ const PLUGIN_ROOT_PLACEHOLDER = "${AUGMENT_PLUGIN_ROOT}";
 // The spellings of the plugin root that import turns back into `./`: the
 // placeholder generate writes and the two aliases Auggie replaces the same way.
 const PLUGIN_ROOT_PREFIX = /^\$\{(?:AUGMENT|AUGGIE|CLAUDE)_PLUGIN_ROOT\}\//;
+
+// The same braced spellings anywhere in a value, for the import warning about
+// a placeholder the canonical source keeps.
+const PLUGIN_ROOT_ANYWHERE = /\$\{(?:AUGMENT|AUGGIE|CLAUDE)_PLUGIN_ROOT\}/;
 
 /**
  * Whether generate anchors this `command`: a path inside the plugin that
@@ -130,20 +135,24 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
   }
 
   /** The logger `fromFile` was given, for the warnings `toRulesyncMcp` gives. */
-  private importLogger?: Logger;
+  private readonly importLogger?: Logger;
+
+  constructor({ importLogger, ...params }: PluginMcpParams) {
+    super(params);
+    this.importLogger = importLogger;
+  }
 
   static override async fromFile(params: ToolMcpFromFileParams): Promise<AugmentcodePluginMcp> {
     const base = await super.fromFile(params);
-    const mcp = new AugmentcodePluginMcp({
+    return new AugmentcodePluginMcp({
       outputRoot: params.outputRoot ?? process.cwd(),
       relativeDirPath: base.getRelativeDirPath(),
       relativeFilePath: base.getRelativeFilePath(),
       fileContent: base.getFileContent(),
       validate: params.validate ?? true,
       global: params.global ?? false,
+      importLogger: params.logger,
     });
-    mcp.importLogger = params.logger;
-    return mcp;
   }
 
   override toRulesyncMcp(): RulesyncMcp {
@@ -160,7 +169,7 @@ export class AugmentcodePluginMcp extends ClaudecodeMcp {
     warnPluginRootKeptOnImport({
       mcpServers,
       toolName: "AugmentCode plugin",
-      prefix: PLUGIN_ROOT_PREFIX,
+      pattern: PLUGIN_ROOT_ANYWHERE,
       placeholder: PLUGIN_ROOT_PLACEHOLDER,
       logger: this.importLogger,
     });

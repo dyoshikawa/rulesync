@@ -229,7 +229,10 @@ export function toAmpPluginRule({
  *   word with a `=` after `--` or the first assignment that ends `env`'s
  *   options read as an assignment (`env -- -a=b rm`, `env A=1 -x=1 rm`), and
  *   the wrappers `nice`, `timeout` (with its duration), `doas`, `stdbuf`,
- *   `setsid` and `ionice` unwrapped too.
+ *   `setsid` and `ionice` unwrapped too; in that reading the command as it
+ *   stood before each wrapper was removed is a form as well, so a rule on a
+ *   wrapper still sees it behind another one (`nice setsid x` gives
+ *   `setsid x`).
  *   The command's own name is also tested
  *   without its directory (`/bin/rm` as `rm`) and without a redirection glued
  *   to it (`rm>x`), and a leading brace expansion is read as its words
@@ -662,6 +665,10 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
   // "env-operands" (env once its options have ended, at "--" or its first
   // assignment, in the shell reading) or "" (nothing).
   let assignments = "";
+  // In the shell reading, the command as it stood before each wrapper was
+  // removed ("setsid sleep 9" of "nice -n 5 setsid sleep 9"), so a rule
+  // written against a wrapper still sees it when another wrapper comes first.
+  const unwrapped: string[] = [];
   for (;;) {
     index = skipBlanks(text, index);
     const assignmentPattern =
@@ -684,6 +691,12 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
     }
     const wrapper = matchAt(reading.shell ? SHELL_WRAPPER : WRAPPER, text, index);
     if (wrapper === null) break;
+    // Not past the length limit: the words of a line can hold more blanks
+    // than the line ("-u>x" reads as "-u >x"), and a form that long would
+    // count as a match for every reject/ask rule.
+    if (reading.shell && text.length - index <= MAX_VALUE_LENGTH) {
+      unwrapped.push(text.slice(index));
+    }
     const name = wrapper[1] ?? "";
     const skipped = skipWrapperOptions(text, index + wrapper[0].length, name, reading);
     index = skipped.index;
@@ -702,7 +715,7 @@ function commandForms(form: string, braces: boolean, reading: Reading): string[]
       split = true;
     }
   }
-  const forms = [text.slice(index)];
+  const forms = [text.slice(index), ...unwrapped];
   const word = matchAt(COMMAND_WORD, text, index);
   if (word !== null && (word[1] !== undefined || word[3] !== undefined)) {
     let rest = index + word[0].length;
@@ -876,6 +889,11 @@ const ENV_WORD = /(?:^|[\s\/])env(?:\s|$)/;
 // What stands for a command substitution in the command around it: one word.
 const SUBSTITUTION = "_";
 
+// The quoting shellSegments is inside: none (""), single quotes ("'"), an
+// ANSI-C string ("$'", where a backslash escapes the next character), or
+// double quotes ('"', where only "$(" and a backtick are read).
+type Quote = "" | "'" | "$'" | '"';
+
 // Every command chained or nested in a command line, split where the shell
 // splits it: on ; & | newlines, parentheses and backticks outside quotes, and
 // inside double quotes where "$(" or a backtick opens a command substitution
@@ -894,11 +912,6 @@ const SUBSTITUTION = "_";
 // "&>" redirection or ends ">&" or "<&" does not split. A backslash escapes
 // the next character outside single quotes, and a quote that is never closed
 // runs to the end of the line. One pass from left to right.
-// The quoting shellSegments is inside: none (""), single quotes ("'"), an
-// ANSI-C string ("$'", where a backslash escapes the next character), or
-// double quotes ('"', where only "$(" and a backtick are read).
-type Quote = "" | "'" | "$'" | '"';
-
 function shellSegments({
   command,
   comments,

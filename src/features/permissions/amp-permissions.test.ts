@@ -1018,6 +1018,41 @@ describe("AmpPermissions", () => {
       }
     });
 
+    it("still matches a rule written against a wrapper that another wrapper runs", async () => {
+      const handler = await loadHandler({
+        permission: {
+          bash: {
+            "setsid *": "deny",
+            "ionice *": "deny",
+            "stdbuf *": "ask",
+            "sudo *": "ask",
+            "*": "allow",
+          },
+        },
+      });
+      for (const command of [
+        "nice -n 5 setsid sleep 9",
+        "doas setsid sleep 9",
+        "timeout 5 setsid sleep 9",
+        "x; nice setsid sleep 9",
+        "timeout 5 ionice -c3 make",
+        "nice ionice -c 3 make",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      for (const command of ["doas stdbuf -oL cat", "timeout 5 sudo -u root ls", "nice sudo ls"]) {
+        const declined = ctxWith(() => Promise.resolve(false));
+        await expect(handler(shellCall(command), declined), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "The user did not allow this shell_command call.",
+        });
+        expect(declined.ui.confirm, command).toHaveBeenCalledOnce();
+      }
+    });
+
     // The plugin without the reading shellForms adds: the readings main had
     // before issue #4303, which the shell reading is only added to.
     const withoutShellForms = (content: string): string => {
@@ -1040,6 +1075,10 @@ describe("AmpPermissions", () => {
           "'sudo' ",
           "nice -n 5 ",
           "doas ",
+          // Nested wrappers, which the shell reading removes one by one.
+          "timeout 5 setsid ",
+          "doas stdbuf -oL ",
+          "nice -n 5 setsid ",
         ]) {
           for (const option of [
             "",

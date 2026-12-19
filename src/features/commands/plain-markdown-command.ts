@@ -4,8 +4,8 @@ import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import {
-  hasNonBlankFrontmatterBlock,
   inspectFrontmatterFence,
+  isMarkdownFrontmatterBlock,
   parseFrontmatter,
 } from "../../utils/frontmatter.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
@@ -144,9 +144,9 @@ export abstract class PlainMarkdownCommand extends ToolCommand {
  * with a warning instead of failing the whole import over a file the tool
  * reads fine. A leading `---` line that nothing closes is no block at all
  * (the parser would take the whole file for one and leave the body empty), so
- * the file is kept whole, with a warning. So is a closed block YAML reads no
- * keys from that is not blank (comments, or a scalar): it is Markdown, such as
- * a heading between two `---` horizontal rules.
+ * the file is kept whole, with a warning. So is a closed block that is
+ * Markdown rather than frontmatter (see `isMarkdownFrontmatterBlock`), such
+ * as a heading between two `---` horizontal rules.
  */
 function importPlainMarkdownCommandBody({
   fileContent,
@@ -177,17 +177,13 @@ function importPlainMarkdownCommandBody({
     return fileContent.trim();
   }
 
-  // A block YAML reads no keys from, such as `---`, `# Review`, `---` (a
+  // A block YAML reads no mapping from, such as `---`, `# Review`, `---` (a
   // heading between two horizontal rules), is Markdown rather than
   // frontmatter: dropping it would cut the top of the prompt off.
-  if (
-    parsed.hasFrontmatter &&
-    Object.keys(parsed.frontmatter).length === 0 &&
-    hasNonBlankFrontmatterBlock(fileContent)
-  ) {
+  if (parsed.hasFrontmatter && isMarkdownFrontmatterBlock(fileContent)) {
     warnOnceWithFallback(
       undefined,
-      `${notice.label}: the leading \`---\` block of ${quoteForLog(displayPath)} holds no frontmatter keys, so it is read as Markdown (such as a horizontal rule) and imported as part of the command body. ${notice.keptReason}`,
+      `${notice.label}: the leading \`---\` block of ${quoteForLog(displayPath)} holds no frontmatter mapping, so it is read as Markdown (such as a horizontal rule) and imported as part of the command body. ${notice.keptReason}`,
     );
     return fileContent.trim();
   }

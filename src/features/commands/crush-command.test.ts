@@ -242,10 +242,34 @@ describe("CrushCommand", () => {
         expect(command.getFileContent()).toBe(content);
         expect(warnSpy).toHaveBeenCalledTimes(1);
         expect(warnSpy).toHaveBeenCalledWith(
-          'Crush commands: the leading `---` block of ".crush/commands/rule.md" holds no frontmatter keys, so it is read as Markdown (such as a horizontal rule) and imported as part of the command body. Crush reads no frontmatter and sends the whole file as the prompt.',
+          'Crush commands: the leading `---` block of ".crush/commands/rule.md" holds no frontmatter mapping, so it is read as Markdown (such as a horizontal rule) and imported as part of the command body. Crush reads no frontmatter and sends the whole file as the prompt.',
         );
       },
     );
+
+    it.each([
+      ["a key without a value", "---\ndescription:\n---\n"],
+      ["a null value", "---\ndescription: ~\n---\n"],
+      ["an empty mapping", "---\n{}\n---\n"],
+      ["an explicit null", "---\nnull\n---\n"],
+      ["a prototype key", "---\n__proto__: x\n---\n"],
+    ])("should drop a frontmatter block that yields no keys (%s)", async (_, block) => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      await writeFileContent(
+        join(testDir, ".crush", "commands", "keyless.md"),
+        `${block}\n${body}\n`,
+      );
+
+      const command = await CrushCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "keyless.md",
+      });
+
+      expect(command.getFileContent()).toBe(body);
+      expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining('dropping the frontmatter block of ".crush/commands/keyless.md"'),
+      );
+    });
 
     it("should still drop an empty leading block", async () => {
       const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});

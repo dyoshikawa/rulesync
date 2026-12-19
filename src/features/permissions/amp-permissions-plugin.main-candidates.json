@@ -547,6 +547,222 @@
   "doas --us root rm -rf /": ["doas --us root rm -rf /"],
   "doas --us root git push x": ["doas --us root git push x"],
   "doas --us root echo rm -rf /": ["doas --us root echo rm -rf /"],
+  "timeout 5 setsid rm -rf /": ["timeout 5 setsid rm -rf /"],
+  "timeout 5 setsid git push x": ["timeout 5 setsid git push x"],
+  "timeout 5 setsid echo rm -rf /": ["timeout 5 setsid echo rm -rf /"],
+  "timeout 5 setsid -u&>x root rm -rf /": [
+    "timeout 5 setsid -u&>x root rm -rf /",
+    "timeout 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "timeout 5 setsid -u&>x root git push x": [
+    "timeout 5 setsid -u&>x root git push x",
+    "timeout 5 setsid -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "timeout 5 setsid -u&>x root echo rm -rf /": [
+    "timeout 5 setsid -u&>x root echo rm -rf /",
+    "timeout 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "timeout 5 setsid -p 'a;b' rm -rf /": [
+    "timeout 5 setsid -p 'a;b' rm -rf /",
+    "timeout 5 setsid -p 'a",
+    "b' rm -rf /",
+    "timeout 5 setsid -p a;b rm -rf /",
+    "timeout 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "timeout 5 setsid -p 'a;b' git push x": [
+    "timeout 5 setsid -p 'a;b' git push x",
+    "timeout 5 setsid -p 'a",
+    "b' git push x",
+    "timeout 5 setsid -p a;b git push x",
+    "timeout 5 setsid -p a",
+    "b git push x"
+  ],
+  "timeout 5 setsid -p 'a;b' echo rm -rf /": [
+    "timeout 5 setsid -p 'a;b' echo rm -rf /",
+    "timeout 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "timeout 5 setsid -p a;b echo rm -rf /",
+    "timeout 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "timeout 5 setsid -- -a=b rm -rf /": ["timeout 5 setsid -- -a=b rm -rf /"],
+  "timeout 5 setsid -- -a=b git push x": ["timeout 5 setsid -- -a=b git push x"],
+  "timeout 5 setsid -- -a=b echo rm -rf /": ["timeout 5 setsid -- -a=b echo rm -rf /"],
+  "timeout 5 setsid A=1 -x=1 rm -rf /": ["timeout 5 setsid A=1 -x=1 rm -rf /"],
+  "timeout 5 setsid A=1 -x=1 git push x": ["timeout 5 setsid A=1 -x=1 git push x"],
+  "timeout 5 setsid A=1 -x=1 echo rm -rf /": ["timeout 5 setsid A=1 -x=1 echo rm -rf /"],
+  "timeout 5 setsid -u $(id -un) rm -rf /": [
+    "timeout 5 setsid -u $(id -un) rm -rf /",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "timeout 5 setsid -u $(id -un) git push x": [
+    "timeout 5 setsid -u $(id -un) git push x",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "git push x"
+  ],
+  "timeout 5 setsid -u $(id -un) echo rm -rf /": [
+    "timeout 5 setsid -u $(id -un) echo rm -rf /",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "timeout 5 setsid --us root rm -rf /": ["timeout 5 setsid --us root rm -rf /"],
+  "timeout 5 setsid --us root git push x": ["timeout 5 setsid --us root git push x"],
+  "timeout 5 setsid --us root echo rm -rf /": ["timeout 5 setsid --us root echo rm -rf /"],
+  "doas stdbuf -oL rm -rf /": ["doas stdbuf -oL rm -rf /"],
+  "doas stdbuf -oL git push x": ["doas stdbuf -oL git push x"],
+  "doas stdbuf -oL echo rm -rf /": ["doas stdbuf -oL echo rm -rf /"],
+  "doas stdbuf -oL -u&>x root rm -rf /": [
+    "doas stdbuf -oL -u&>x root rm -rf /",
+    "doas stdbuf -oL -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "doas stdbuf -oL -u&>x root git push x": [
+    "doas stdbuf -oL -u&>x root git push x",
+    "doas stdbuf -oL -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "doas stdbuf -oL -u&>x root echo rm -rf /": [
+    "doas stdbuf -oL -u&>x root echo rm -rf /",
+    "doas stdbuf -oL -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "doas stdbuf -oL -p 'a;b' rm -rf /": [
+    "doas stdbuf -oL -p 'a;b' rm -rf /",
+    "doas stdbuf -oL -p 'a",
+    "b' rm -rf /",
+    "doas stdbuf -oL -p a;b rm -rf /",
+    "doas stdbuf -oL -p a",
+    "b rm -rf /"
+  ],
+  "doas stdbuf -oL -p 'a;b' git push x": [
+    "doas stdbuf -oL -p 'a;b' git push x",
+    "doas stdbuf -oL -p 'a",
+    "b' git push x",
+    "doas stdbuf -oL -p a;b git push x",
+    "doas stdbuf -oL -p a",
+    "b git push x"
+  ],
+  "doas stdbuf -oL -p 'a;b' echo rm -rf /": [
+    "doas stdbuf -oL -p 'a;b' echo rm -rf /",
+    "doas stdbuf -oL -p 'a",
+    "b' echo rm -rf /",
+    "doas stdbuf -oL -p a;b echo rm -rf /",
+    "doas stdbuf -oL -p a",
+    "b echo rm -rf /"
+  ],
+  "doas stdbuf -oL -- -a=b rm -rf /": ["doas stdbuf -oL -- -a=b rm -rf /"],
+  "doas stdbuf -oL -- -a=b git push x": ["doas stdbuf -oL -- -a=b git push x"],
+  "doas stdbuf -oL -- -a=b echo rm -rf /": ["doas stdbuf -oL -- -a=b echo rm -rf /"],
+  "doas stdbuf -oL A=1 -x=1 rm -rf /": ["doas stdbuf -oL A=1 -x=1 rm -rf /"],
+  "doas stdbuf -oL A=1 -x=1 git push x": ["doas stdbuf -oL A=1 -x=1 git push x"],
+  "doas stdbuf -oL A=1 -x=1 echo rm -rf /": ["doas stdbuf -oL A=1 -x=1 echo rm -rf /"],
+  "doas stdbuf -oL -u $(id -un) rm -rf /": [
+    "doas stdbuf -oL -u $(id -un) rm -rf /",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "doas stdbuf -oL -u $(id -un) git push x": [
+    "doas stdbuf -oL -u $(id -un) git push x",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "git push x"
+  ],
+  "doas stdbuf -oL -u $(id -un) echo rm -rf /": [
+    "doas stdbuf -oL -u $(id -un) echo rm -rf /",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "doas stdbuf -oL --us root rm -rf /": ["doas stdbuf -oL --us root rm -rf /"],
+  "doas stdbuf -oL --us root git push x": ["doas stdbuf -oL --us root git push x"],
+  "doas stdbuf -oL --us root echo rm -rf /": ["doas stdbuf -oL --us root echo rm -rf /"],
+  "nice -n 5 setsid rm -rf /": ["nice -n 5 setsid rm -rf /"],
+  "nice -n 5 setsid git push x": ["nice -n 5 setsid git push x"],
+  "nice -n 5 setsid echo rm -rf /": ["nice -n 5 setsid echo rm -rf /"],
+  "nice -n 5 setsid -u&>x root rm -rf /": [
+    "nice -n 5 setsid -u&>x root rm -rf /",
+    "nice -n 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "nice -n 5 setsid -u&>x root git push x": [
+    "nice -n 5 setsid -u&>x root git push x",
+    "nice -n 5 setsid -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "nice -n 5 setsid -u&>x root echo rm -rf /": [
+    "nice -n 5 setsid -u&>x root echo rm -rf /",
+    "nice -n 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "nice -n 5 setsid -p 'a;b' rm -rf /": [
+    "nice -n 5 setsid -p 'a;b' rm -rf /",
+    "nice -n 5 setsid -p 'a",
+    "b' rm -rf /",
+    "nice -n 5 setsid -p a;b rm -rf /",
+    "nice -n 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "nice -n 5 setsid -p 'a;b' git push x": [
+    "nice -n 5 setsid -p 'a;b' git push x",
+    "nice -n 5 setsid -p 'a",
+    "b' git push x",
+    "nice -n 5 setsid -p a;b git push x",
+    "nice -n 5 setsid -p a",
+    "b git push x"
+  ],
+  "nice -n 5 setsid -p 'a;b' echo rm -rf /": [
+    "nice -n 5 setsid -p 'a;b' echo rm -rf /",
+    "nice -n 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "nice -n 5 setsid -p a;b echo rm -rf /",
+    "nice -n 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "nice -n 5 setsid -- -a=b rm -rf /": ["nice -n 5 setsid -- -a=b rm -rf /"],
+  "nice -n 5 setsid -- -a=b git push x": ["nice -n 5 setsid -- -a=b git push x"],
+  "nice -n 5 setsid -- -a=b echo rm -rf /": ["nice -n 5 setsid -- -a=b echo rm -rf /"],
+  "nice -n 5 setsid A=1 -x=1 rm -rf /": ["nice -n 5 setsid A=1 -x=1 rm -rf /"],
+  "nice -n 5 setsid A=1 -x=1 git push x": ["nice -n 5 setsid A=1 -x=1 git push x"],
+  "nice -n 5 setsid A=1 -x=1 echo rm -rf /": ["nice -n 5 setsid A=1 -x=1 echo rm -rf /"],
+  "nice -n 5 setsid -u $(id -un) rm -rf /": [
+    "nice -n 5 setsid -u $(id -un) rm -rf /",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "nice -n 5 setsid -u $(id -un) git push x": [
+    "nice -n 5 setsid -u $(id -un) git push x",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "git push x"
+  ],
+  "nice -n 5 setsid -u $(id -un) echo rm -rf /": [
+    "nice -n 5 setsid -u $(id -un) echo rm -rf /",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "nice -n 5 setsid --us root rm -rf /": ["nice -n 5 setsid --us root rm -rf /"],
+  "nice -n 5 setsid --us root git push x": ["nice -n 5 setsid --us root git push x"],
+  "nice -n 5 setsid --us root echo rm -rf /": ["nice -n 5 setsid --us root echo rm -rf /"],
   "true; rm -rf /": ["true; rm -rf /", "true", "rm -rf /"],
   "true; git push x": ["true; git push x", "true", "git push x"],
   "true; echo rm -rf /": ["true; echo rm -rf /", "true", "echo rm -rf /"],
@@ -1461,6 +1677,393 @@
     "true; doas --us root echo rm -rf /",
     "true",
     "doas --us root echo rm -rf /"
+  ],
+  "true; timeout 5 setsid rm -rf /": [
+    "true; timeout 5 setsid rm -rf /",
+    "true",
+    "timeout 5 setsid rm -rf /"
+  ],
+  "true; timeout 5 setsid git push x": [
+    "true; timeout 5 setsid git push x",
+    "true",
+    "timeout 5 setsid git push x"
+  ],
+  "true; timeout 5 setsid echo rm -rf /": [
+    "true; timeout 5 setsid echo rm -rf /",
+    "true",
+    "timeout 5 setsid echo rm -rf /"
+  ],
+  "true; timeout 5 setsid -u&>x root rm -rf /": [
+    "true; timeout 5 setsid -u&>x root rm -rf /",
+    "true",
+    "timeout 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "true; timeout 5 setsid -u&>x root git push x": [
+    "true; timeout 5 setsid -u&>x root git push x",
+    "true",
+    "timeout 5 setsid -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "true; timeout 5 setsid -u&>x root echo rm -rf /": [
+    "true; timeout 5 setsid -u&>x root echo rm -rf /",
+    "true",
+    "timeout 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "true; timeout 5 setsid -p 'a;b' rm -rf /": [
+    "true; timeout 5 setsid -p 'a;b' rm -rf /",
+    "true",
+    "timeout 5 setsid -p 'a",
+    "b' rm -rf /",
+    "true; timeout 5 setsid -p a;b rm -rf /",
+    "timeout 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "true; timeout 5 setsid -p 'a;b' git push x": [
+    "true; timeout 5 setsid -p 'a;b' git push x",
+    "true",
+    "timeout 5 setsid -p 'a",
+    "b' git push x",
+    "true; timeout 5 setsid -p a;b git push x",
+    "timeout 5 setsid -p a",
+    "b git push x"
+  ],
+  "true; timeout 5 setsid -p 'a;b' echo rm -rf /": [
+    "true; timeout 5 setsid -p 'a;b' echo rm -rf /",
+    "true",
+    "timeout 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "true; timeout 5 setsid -p a;b echo rm -rf /",
+    "timeout 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "true; timeout 5 setsid -- -a=b rm -rf /": [
+    "true; timeout 5 setsid -- -a=b rm -rf /",
+    "true",
+    "timeout 5 setsid -- -a=b rm -rf /"
+  ],
+  "true; timeout 5 setsid -- -a=b git push x": [
+    "true; timeout 5 setsid -- -a=b git push x",
+    "true",
+    "timeout 5 setsid -- -a=b git push x"
+  ],
+  "true; timeout 5 setsid -- -a=b echo rm -rf /": [
+    "true; timeout 5 setsid -- -a=b echo rm -rf /",
+    "true",
+    "timeout 5 setsid -- -a=b echo rm -rf /"
+  ],
+  "true; timeout 5 setsid A=1 -x=1 rm -rf /": [
+    "true; timeout 5 setsid A=1 -x=1 rm -rf /",
+    "true",
+    "timeout 5 setsid A=1 -x=1 rm -rf /"
+  ],
+  "true; timeout 5 setsid A=1 -x=1 git push x": [
+    "true; timeout 5 setsid A=1 -x=1 git push x",
+    "true",
+    "timeout 5 setsid A=1 -x=1 git push x"
+  ],
+  "true; timeout 5 setsid A=1 -x=1 echo rm -rf /": [
+    "true; timeout 5 setsid A=1 -x=1 echo rm -rf /",
+    "true",
+    "timeout 5 setsid A=1 -x=1 echo rm -rf /"
+  ],
+  "true; timeout 5 setsid -u $(id -un) rm -rf /": [
+    "true; timeout 5 setsid -u $(id -un) rm -rf /",
+    "true",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "true; timeout 5 setsid -u $(id -un) git push x": [
+    "true; timeout 5 setsid -u $(id -un) git push x",
+    "true",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "git push x"
+  ],
+  "true; timeout 5 setsid -u $(id -un) echo rm -rf /": [
+    "true; timeout 5 setsid -u $(id -un) echo rm -rf /",
+    "true",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "true; timeout 5 setsid --us root rm -rf /": [
+    "true; timeout 5 setsid --us root rm -rf /",
+    "true",
+    "timeout 5 setsid --us root rm -rf /"
+  ],
+  "true; timeout 5 setsid --us root git push x": [
+    "true; timeout 5 setsid --us root git push x",
+    "true",
+    "timeout 5 setsid --us root git push x"
+  ],
+  "true; timeout 5 setsid --us root echo rm -rf /": [
+    "true; timeout 5 setsid --us root echo rm -rf /",
+    "true",
+    "timeout 5 setsid --us root echo rm -rf /"
+  ],
+  "true; doas stdbuf -oL rm -rf /": [
+    "true; doas stdbuf -oL rm -rf /",
+    "true",
+    "doas stdbuf -oL rm -rf /"
+  ],
+  "true; doas stdbuf -oL git push x": [
+    "true; doas stdbuf -oL git push x",
+    "true",
+    "doas stdbuf -oL git push x"
+  ],
+  "true; doas stdbuf -oL echo rm -rf /": [
+    "true; doas stdbuf -oL echo rm -rf /",
+    "true",
+    "doas stdbuf -oL echo rm -rf /"
+  ],
+  "true; doas stdbuf -oL -u&>x root rm -rf /": [
+    "true; doas stdbuf -oL -u&>x root rm -rf /",
+    "true",
+    "doas stdbuf -oL -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "true; doas stdbuf -oL -u&>x root git push x": [
+    "true; doas stdbuf -oL -u&>x root git push x",
+    "true",
+    "doas stdbuf -oL -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "true; doas stdbuf -oL -u&>x root echo rm -rf /": [
+    "true; doas stdbuf -oL -u&>x root echo rm -rf /",
+    "true",
+    "doas stdbuf -oL -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "true; doas stdbuf -oL -p 'a;b' rm -rf /": [
+    "true; doas stdbuf -oL -p 'a;b' rm -rf /",
+    "true",
+    "doas stdbuf -oL -p 'a",
+    "b' rm -rf /",
+    "true; doas stdbuf -oL -p a;b rm -rf /",
+    "doas stdbuf -oL -p a",
+    "b rm -rf /"
+  ],
+  "true; doas stdbuf -oL -p 'a;b' git push x": [
+    "true; doas stdbuf -oL -p 'a;b' git push x",
+    "true",
+    "doas stdbuf -oL -p 'a",
+    "b' git push x",
+    "true; doas stdbuf -oL -p a;b git push x",
+    "doas stdbuf -oL -p a",
+    "b git push x"
+  ],
+  "true; doas stdbuf -oL -p 'a;b' echo rm -rf /": [
+    "true; doas stdbuf -oL -p 'a;b' echo rm -rf /",
+    "true",
+    "doas stdbuf -oL -p 'a",
+    "b' echo rm -rf /",
+    "true; doas stdbuf -oL -p a;b echo rm -rf /",
+    "doas stdbuf -oL -p a",
+    "b echo rm -rf /"
+  ],
+  "true; doas stdbuf -oL -- -a=b rm -rf /": [
+    "true; doas stdbuf -oL -- -a=b rm -rf /",
+    "true",
+    "doas stdbuf -oL -- -a=b rm -rf /"
+  ],
+  "true; doas stdbuf -oL -- -a=b git push x": [
+    "true; doas stdbuf -oL -- -a=b git push x",
+    "true",
+    "doas stdbuf -oL -- -a=b git push x"
+  ],
+  "true; doas stdbuf -oL -- -a=b echo rm -rf /": [
+    "true; doas stdbuf -oL -- -a=b echo rm -rf /",
+    "true",
+    "doas stdbuf -oL -- -a=b echo rm -rf /"
+  ],
+  "true; doas stdbuf -oL A=1 -x=1 rm -rf /": [
+    "true; doas stdbuf -oL A=1 -x=1 rm -rf /",
+    "true",
+    "doas stdbuf -oL A=1 -x=1 rm -rf /"
+  ],
+  "true; doas stdbuf -oL A=1 -x=1 git push x": [
+    "true; doas stdbuf -oL A=1 -x=1 git push x",
+    "true",
+    "doas stdbuf -oL A=1 -x=1 git push x"
+  ],
+  "true; doas stdbuf -oL A=1 -x=1 echo rm -rf /": [
+    "true; doas stdbuf -oL A=1 -x=1 echo rm -rf /",
+    "true",
+    "doas stdbuf -oL A=1 -x=1 echo rm -rf /"
+  ],
+  "true; doas stdbuf -oL -u $(id -un) rm -rf /": [
+    "true; doas stdbuf -oL -u $(id -un) rm -rf /",
+    "true",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "true; doas stdbuf -oL -u $(id -un) git push x": [
+    "true; doas stdbuf -oL -u $(id -un) git push x",
+    "true",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "git push x"
+  ],
+  "true; doas stdbuf -oL -u $(id -un) echo rm -rf /": [
+    "true; doas stdbuf -oL -u $(id -un) echo rm -rf /",
+    "true",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "true; doas stdbuf -oL --us root rm -rf /": [
+    "true; doas stdbuf -oL --us root rm -rf /",
+    "true",
+    "doas stdbuf -oL --us root rm -rf /"
+  ],
+  "true; doas stdbuf -oL --us root git push x": [
+    "true; doas stdbuf -oL --us root git push x",
+    "true",
+    "doas stdbuf -oL --us root git push x"
+  ],
+  "true; doas stdbuf -oL --us root echo rm -rf /": [
+    "true; doas stdbuf -oL --us root echo rm -rf /",
+    "true",
+    "doas stdbuf -oL --us root echo rm -rf /"
+  ],
+  "true; nice -n 5 setsid rm -rf /": [
+    "true; nice -n 5 setsid rm -rf /",
+    "true",
+    "nice -n 5 setsid rm -rf /"
+  ],
+  "true; nice -n 5 setsid git push x": [
+    "true; nice -n 5 setsid git push x",
+    "true",
+    "nice -n 5 setsid git push x"
+  ],
+  "true; nice -n 5 setsid echo rm -rf /": [
+    "true; nice -n 5 setsid echo rm -rf /",
+    "true",
+    "nice -n 5 setsid echo rm -rf /"
+  ],
+  "true; nice -n 5 setsid -u&>x root rm -rf /": [
+    "true; nice -n 5 setsid -u&>x root rm -rf /",
+    "true",
+    "nice -n 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "true; nice -n 5 setsid -u&>x root git push x": [
+    "true; nice -n 5 setsid -u&>x root git push x",
+    "true",
+    "nice -n 5 setsid -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "true; nice -n 5 setsid -u&>x root echo rm -rf /": [
+    "true; nice -n 5 setsid -u&>x root echo rm -rf /",
+    "true",
+    "nice -n 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "true; nice -n 5 setsid -p 'a;b' rm -rf /": [
+    "true; nice -n 5 setsid -p 'a;b' rm -rf /",
+    "true",
+    "nice -n 5 setsid -p 'a",
+    "b' rm -rf /",
+    "true; nice -n 5 setsid -p a;b rm -rf /",
+    "nice -n 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "true; nice -n 5 setsid -p 'a;b' git push x": [
+    "true; nice -n 5 setsid -p 'a;b' git push x",
+    "true",
+    "nice -n 5 setsid -p 'a",
+    "b' git push x",
+    "true; nice -n 5 setsid -p a;b git push x",
+    "nice -n 5 setsid -p a",
+    "b git push x"
+  ],
+  "true; nice -n 5 setsid -p 'a;b' echo rm -rf /": [
+    "true; nice -n 5 setsid -p 'a;b' echo rm -rf /",
+    "true",
+    "nice -n 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "true; nice -n 5 setsid -p a;b echo rm -rf /",
+    "nice -n 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "true; nice -n 5 setsid -- -a=b rm -rf /": [
+    "true; nice -n 5 setsid -- -a=b rm -rf /",
+    "true",
+    "nice -n 5 setsid -- -a=b rm -rf /"
+  ],
+  "true; nice -n 5 setsid -- -a=b git push x": [
+    "true; nice -n 5 setsid -- -a=b git push x",
+    "true",
+    "nice -n 5 setsid -- -a=b git push x"
+  ],
+  "true; nice -n 5 setsid -- -a=b echo rm -rf /": [
+    "true; nice -n 5 setsid -- -a=b echo rm -rf /",
+    "true",
+    "nice -n 5 setsid -- -a=b echo rm -rf /"
+  ],
+  "true; nice -n 5 setsid A=1 -x=1 rm -rf /": [
+    "true; nice -n 5 setsid A=1 -x=1 rm -rf /",
+    "true",
+    "nice -n 5 setsid A=1 -x=1 rm -rf /"
+  ],
+  "true; nice -n 5 setsid A=1 -x=1 git push x": [
+    "true; nice -n 5 setsid A=1 -x=1 git push x",
+    "true",
+    "nice -n 5 setsid A=1 -x=1 git push x"
+  ],
+  "true; nice -n 5 setsid A=1 -x=1 echo rm -rf /": [
+    "true; nice -n 5 setsid A=1 -x=1 echo rm -rf /",
+    "true",
+    "nice -n 5 setsid A=1 -x=1 echo rm -rf /"
+  ],
+  "true; nice -n 5 setsid -u $(id -un) rm -rf /": [
+    "true; nice -n 5 setsid -u $(id -un) rm -rf /",
+    "true",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "true; nice -n 5 setsid -u $(id -un) git push x": [
+    "true; nice -n 5 setsid -u $(id -un) git push x",
+    "true",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "git push x"
+  ],
+  "true; nice -n 5 setsid -u $(id -un) echo rm -rf /": [
+    "true; nice -n 5 setsid -u $(id -un) echo rm -rf /",
+    "true",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "true; nice -n 5 setsid --us root rm -rf /": [
+    "true; nice -n 5 setsid --us root rm -rf /",
+    "true",
+    "nice -n 5 setsid --us root rm -rf /"
+  ],
+  "true; nice -n 5 setsid --us root git push x": [
+    "true; nice -n 5 setsid --us root git push x",
+    "true",
+    "nice -n 5 setsid --us root git push x"
+  ],
+  "true; nice -n 5 setsid --us root echo rm -rf /": [
+    "true; nice -n 5 setsid --us root echo rm -rf /",
+    "true",
+    "nice -n 5 setsid --us root echo rm -rf /"
   ],
   "echo \"$(rm -rf /": ["echo \"$(rm -rf /", "echo \"$", "rm -rf /", "echo $(rm -rf /", "echo $"],
   "echo \"$(git push x": [
@@ -2710,6 +3313,510 @@
     "echo $(doas --us root echo rm -rf /",
     "echo $"
   ],
+  "echo \"$(timeout 5 setsid rm -rf /": [
+    "echo \"$(timeout 5 setsid rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid rm -rf /",
+    "echo $(timeout 5 setsid rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid git push x": [
+    "echo \"$(timeout 5 setsid git push x",
+    "echo \"$",
+    "timeout 5 setsid git push x",
+    "echo $(timeout 5 setsid git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid echo rm -rf /": [
+    "echo \"$(timeout 5 setsid echo rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid echo rm -rf /",
+    "echo $(timeout 5 setsid echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid -u&>x root rm -rf /": [
+    "echo \"$(timeout 5 setsid -u&>x root rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /",
+    "echo $(timeout 5 setsid -u&>x root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid -u&>x root git push x": [
+    "echo \"$(timeout 5 setsid -u&>x root git push x",
+    "echo \"$",
+    "timeout 5 setsid -u",
+    ">x root git push x",
+    "root git push x",
+    "echo $(timeout 5 setsid -u&>x root git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid -u&>x root echo rm -rf /": [
+    "echo \"$(timeout 5 setsid -u&>x root echo rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo $(timeout 5 setsid -u&>x root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid -p 'a;b' rm -rf /": [
+    "echo \"$(timeout 5 setsid -p 'a;b' rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid -p 'a",
+    "b' rm -rf /",
+    "echo $(timeout 5 setsid -p a;b rm -rf /",
+    "echo $",
+    "timeout 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "echo \"$(timeout 5 setsid -p 'a;b' git push x": [
+    "echo \"$(timeout 5 setsid -p 'a;b' git push x",
+    "echo \"$",
+    "timeout 5 setsid -p 'a",
+    "b' git push x",
+    "echo $(timeout 5 setsid -p a;b git push x",
+    "echo $",
+    "timeout 5 setsid -p a",
+    "b git push x"
+  ],
+  "echo \"$(timeout 5 setsid -p 'a;b' echo rm -rf /": [
+    "echo \"$(timeout 5 setsid -p 'a;b' echo rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "echo $(timeout 5 setsid -p a;b echo rm -rf /",
+    "echo $",
+    "timeout 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "echo \"$(timeout 5 setsid -- -a=b rm -rf /": [
+    "echo \"$(timeout 5 setsid -- -a=b rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid -- -a=b rm -rf /",
+    "echo $(timeout 5 setsid -- -a=b rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid -- -a=b git push x": [
+    "echo \"$(timeout 5 setsid -- -a=b git push x",
+    "echo \"$",
+    "timeout 5 setsid -- -a=b git push x",
+    "echo $(timeout 5 setsid -- -a=b git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid -- -a=b echo rm -rf /": [
+    "echo \"$(timeout 5 setsid -- -a=b echo rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid -- -a=b echo rm -rf /",
+    "echo $(timeout 5 setsid -- -a=b echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid A=1 -x=1 rm -rf /": [
+    "echo \"$(timeout 5 setsid A=1 -x=1 rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid A=1 -x=1 rm -rf /",
+    "echo $(timeout 5 setsid A=1 -x=1 rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid A=1 -x=1 git push x": [
+    "echo \"$(timeout 5 setsid A=1 -x=1 git push x",
+    "echo \"$",
+    "timeout 5 setsid A=1 -x=1 git push x",
+    "echo $(timeout 5 setsid A=1 -x=1 git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid A=1 -x=1 echo rm -rf /": [
+    "echo \"$(timeout 5 setsid A=1 -x=1 echo rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid A=1 -x=1 echo rm -rf /",
+    "echo $(timeout 5 setsid A=1 -x=1 echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid -u $(id -un) rm -rf /": [
+    "echo \"$(timeout 5 setsid -u $(id -un) rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "rm -rf /",
+    "echo $(timeout 5 setsid -u $(id -un) rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid -u $(id -un) git push x": [
+    "echo \"$(timeout 5 setsid -u $(id -un) git push x",
+    "echo \"$",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "git push x",
+    "echo $(timeout 5 setsid -u $(id -un) git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid -u $(id -un) echo rm -rf /": [
+    "echo \"$(timeout 5 setsid -u $(id -un) echo rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /",
+    "echo $(timeout 5 setsid -u $(id -un) echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid --us root rm -rf /": [
+    "echo \"$(timeout 5 setsid --us root rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid --us root rm -rf /",
+    "echo $(timeout 5 setsid --us root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid --us root git push x": [
+    "echo \"$(timeout 5 setsid --us root git push x",
+    "echo \"$",
+    "timeout 5 setsid --us root git push x",
+    "echo $(timeout 5 setsid --us root git push x",
+    "echo $"
+  ],
+  "echo \"$(timeout 5 setsid --us root echo rm -rf /": [
+    "echo \"$(timeout 5 setsid --us root echo rm -rf /",
+    "echo \"$",
+    "timeout 5 setsid --us root echo rm -rf /",
+    "echo $(timeout 5 setsid --us root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL rm -rf /": [
+    "echo \"$(doas stdbuf -oL rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL rm -rf /",
+    "echo $(doas stdbuf -oL rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL git push x": [
+    "echo \"$(doas stdbuf -oL git push x",
+    "echo \"$",
+    "doas stdbuf -oL git push x",
+    "echo $(doas stdbuf -oL git push x",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL echo rm -rf /": [
+    "echo \"$(doas stdbuf -oL echo rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL echo rm -rf /",
+    "echo $(doas stdbuf -oL echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL -u&>x root rm -rf /": [
+    "echo \"$(doas stdbuf -oL -u&>x root rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL -u",
+    ">x root rm -rf /",
+    "root rm -rf /",
+    "echo $(doas stdbuf -oL -u&>x root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL -u&>x root git push x": [
+    "echo \"$(doas stdbuf -oL -u&>x root git push x",
+    "echo \"$",
+    "doas stdbuf -oL -u",
+    ">x root git push x",
+    "root git push x",
+    "echo $(doas stdbuf -oL -u&>x root git push x",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL -u&>x root echo rm -rf /": [
+    "echo \"$(doas stdbuf -oL -u&>x root echo rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo $(doas stdbuf -oL -u&>x root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL -p 'a;b' rm -rf /": [
+    "echo \"$(doas stdbuf -oL -p 'a;b' rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL -p 'a",
+    "b' rm -rf /",
+    "echo $(doas stdbuf -oL -p a;b rm -rf /",
+    "echo $",
+    "doas stdbuf -oL -p a",
+    "b rm -rf /"
+  ],
+  "echo \"$(doas stdbuf -oL -p 'a;b' git push x": [
+    "echo \"$(doas stdbuf -oL -p 'a;b' git push x",
+    "echo \"$",
+    "doas stdbuf -oL -p 'a",
+    "b' git push x",
+    "echo $(doas stdbuf -oL -p a;b git push x",
+    "echo $",
+    "doas stdbuf -oL -p a",
+    "b git push x"
+  ],
+  "echo \"$(doas stdbuf -oL -p 'a;b' echo rm -rf /": [
+    "echo \"$(doas stdbuf -oL -p 'a;b' echo rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL -p 'a",
+    "b' echo rm -rf /",
+    "echo $(doas stdbuf -oL -p a;b echo rm -rf /",
+    "echo $",
+    "doas stdbuf -oL -p a",
+    "b echo rm -rf /"
+  ],
+  "echo \"$(doas stdbuf -oL -- -a=b rm -rf /": [
+    "echo \"$(doas stdbuf -oL -- -a=b rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL -- -a=b rm -rf /",
+    "echo $(doas stdbuf -oL -- -a=b rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL -- -a=b git push x": [
+    "echo \"$(doas stdbuf -oL -- -a=b git push x",
+    "echo \"$",
+    "doas stdbuf -oL -- -a=b git push x",
+    "echo $(doas stdbuf -oL -- -a=b git push x",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL -- -a=b echo rm -rf /": [
+    "echo \"$(doas stdbuf -oL -- -a=b echo rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL -- -a=b echo rm -rf /",
+    "echo $(doas stdbuf -oL -- -a=b echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL A=1 -x=1 rm -rf /": [
+    "echo \"$(doas stdbuf -oL A=1 -x=1 rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL A=1 -x=1 rm -rf /",
+    "echo $(doas stdbuf -oL A=1 -x=1 rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL A=1 -x=1 git push x": [
+    "echo \"$(doas stdbuf -oL A=1 -x=1 git push x",
+    "echo \"$",
+    "doas stdbuf -oL A=1 -x=1 git push x",
+    "echo $(doas stdbuf -oL A=1 -x=1 git push x",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL A=1 -x=1 echo rm -rf /": [
+    "echo \"$(doas stdbuf -oL A=1 -x=1 echo rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL A=1 -x=1 echo rm -rf /",
+    "echo $(doas stdbuf -oL A=1 -x=1 echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL -u $(id -un) rm -rf /": [
+    "echo \"$(doas stdbuf -oL -u $(id -un) rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "rm -rf /",
+    "echo $(doas stdbuf -oL -u $(id -un) rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL -u $(id -un) git push x": [
+    "echo \"$(doas stdbuf -oL -u $(id -un) git push x",
+    "echo \"$",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "git push x",
+    "echo $(doas stdbuf -oL -u $(id -un) git push x",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL -u $(id -un) echo rm -rf /": [
+    "echo \"$(doas stdbuf -oL -u $(id -un) echo rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "echo rm -rf /",
+    "echo $(doas stdbuf -oL -u $(id -un) echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL --us root rm -rf /": [
+    "echo \"$(doas stdbuf -oL --us root rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL --us root rm -rf /",
+    "echo $(doas stdbuf -oL --us root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL --us root git push x": [
+    "echo \"$(doas stdbuf -oL --us root git push x",
+    "echo \"$",
+    "doas stdbuf -oL --us root git push x",
+    "echo $(doas stdbuf -oL --us root git push x",
+    "echo $"
+  ],
+  "echo \"$(doas stdbuf -oL --us root echo rm -rf /": [
+    "echo \"$(doas stdbuf -oL --us root echo rm -rf /",
+    "echo \"$",
+    "doas stdbuf -oL --us root echo rm -rf /",
+    "echo $(doas stdbuf -oL --us root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid rm -rf /": [
+    "echo \"$(nice -n 5 setsid rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid rm -rf /",
+    "echo $(nice -n 5 setsid rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid git push x": [
+    "echo \"$(nice -n 5 setsid git push x",
+    "echo \"$",
+    "nice -n 5 setsid git push x",
+    "echo $(nice -n 5 setsid git push x",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid echo rm -rf /": [
+    "echo \"$(nice -n 5 setsid echo rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid echo rm -rf /",
+    "echo $(nice -n 5 setsid echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid -u&>x root rm -rf /": [
+    "echo \"$(nice -n 5 setsid -u&>x root rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /",
+    "echo $(nice -n 5 setsid -u&>x root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid -u&>x root git push x": [
+    "echo \"$(nice -n 5 setsid -u&>x root git push x",
+    "echo \"$",
+    "nice -n 5 setsid -u",
+    ">x root git push x",
+    "root git push x",
+    "echo $(nice -n 5 setsid -u&>x root git push x",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid -u&>x root echo rm -rf /": [
+    "echo \"$(nice -n 5 setsid -u&>x root echo rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /",
+    "echo $(nice -n 5 setsid -u&>x root echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid -p 'a;b' rm -rf /": [
+    "echo \"$(nice -n 5 setsid -p 'a;b' rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid -p 'a",
+    "b' rm -rf /",
+    "echo $(nice -n 5 setsid -p a;b rm -rf /",
+    "echo $",
+    "nice -n 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "echo \"$(nice -n 5 setsid -p 'a;b' git push x": [
+    "echo \"$(nice -n 5 setsid -p 'a;b' git push x",
+    "echo \"$",
+    "nice -n 5 setsid -p 'a",
+    "b' git push x",
+    "echo $(nice -n 5 setsid -p a;b git push x",
+    "echo $",
+    "nice -n 5 setsid -p a",
+    "b git push x"
+  ],
+  "echo \"$(nice -n 5 setsid -p 'a;b' echo rm -rf /": [
+    "echo \"$(nice -n 5 setsid -p 'a;b' echo rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "echo $(nice -n 5 setsid -p a;b echo rm -rf /",
+    "echo $",
+    "nice -n 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "echo \"$(nice -n 5 setsid -- -a=b rm -rf /": [
+    "echo \"$(nice -n 5 setsid -- -a=b rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid -- -a=b rm -rf /",
+    "echo $(nice -n 5 setsid -- -a=b rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid -- -a=b git push x": [
+    "echo \"$(nice -n 5 setsid -- -a=b git push x",
+    "echo \"$",
+    "nice -n 5 setsid -- -a=b git push x",
+    "echo $(nice -n 5 setsid -- -a=b git push x",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid -- -a=b echo rm -rf /": [
+    "echo \"$(nice -n 5 setsid -- -a=b echo rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid -- -a=b echo rm -rf /",
+    "echo $(nice -n 5 setsid -- -a=b echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid A=1 -x=1 rm -rf /": [
+    "echo \"$(nice -n 5 setsid A=1 -x=1 rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid A=1 -x=1 rm -rf /",
+    "echo $(nice -n 5 setsid A=1 -x=1 rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid A=1 -x=1 git push x": [
+    "echo \"$(nice -n 5 setsid A=1 -x=1 git push x",
+    "echo \"$",
+    "nice -n 5 setsid A=1 -x=1 git push x",
+    "echo $(nice -n 5 setsid A=1 -x=1 git push x",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid A=1 -x=1 echo rm -rf /": [
+    "echo \"$(nice -n 5 setsid A=1 -x=1 echo rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid A=1 -x=1 echo rm -rf /",
+    "echo $(nice -n 5 setsid A=1 -x=1 echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid -u $(id -un) rm -rf /": [
+    "echo \"$(nice -n 5 setsid -u $(id -un) rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "rm -rf /",
+    "echo $(nice -n 5 setsid -u $(id -un) rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid -u $(id -un) git push x": [
+    "echo \"$(nice -n 5 setsid -u $(id -un) git push x",
+    "echo \"$",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "git push x",
+    "echo $(nice -n 5 setsid -u $(id -un) git push x",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid -u $(id -un) echo rm -rf /": [
+    "echo \"$(nice -n 5 setsid -u $(id -un) echo rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /",
+    "echo $(nice -n 5 setsid -u $(id -un) echo rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid --us root rm -rf /": [
+    "echo \"$(nice -n 5 setsid --us root rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid --us root rm -rf /",
+    "echo $(nice -n 5 setsid --us root rm -rf /",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid --us root git push x": [
+    "echo \"$(nice -n 5 setsid --us root git push x",
+    "echo \"$",
+    "nice -n 5 setsid --us root git push x",
+    "echo $(nice -n 5 setsid --us root git push x",
+    "echo $"
+  ],
+  "echo \"$(nice -n 5 setsid --us root echo rm -rf /": [
+    "echo \"$(nice -n 5 setsid --us root echo rm -rf /",
+    "echo \"$",
+    "nice -n 5 setsid --us root echo rm -rf /",
+    "echo $(nice -n 5 setsid --us root echo rm -rf /",
+    "echo $"
+  ],
   "echo x | rm -rf /": ["echo x | rm -rf /", "echo x", "rm -rf /"],
   "echo x | git push x": ["echo x | git push x", "echo x", "git push x"],
   "echo x | echo rm -rf /": ["echo x | echo rm -rf /", "echo x", "echo rm -rf /"],
@@ -3650,6 +4757,393 @@
     "echo x",
     "doas --us root echo rm -rf /"
   ],
+  "echo x | timeout 5 setsid rm -rf /": [
+    "echo x | timeout 5 setsid rm -rf /",
+    "echo x",
+    "timeout 5 setsid rm -rf /"
+  ],
+  "echo x | timeout 5 setsid git push x": [
+    "echo x | timeout 5 setsid git push x",
+    "echo x",
+    "timeout 5 setsid git push x"
+  ],
+  "echo x | timeout 5 setsid echo rm -rf /": [
+    "echo x | timeout 5 setsid echo rm -rf /",
+    "echo x",
+    "timeout 5 setsid echo rm -rf /"
+  ],
+  "echo x | timeout 5 setsid -u&>x root rm -rf /": [
+    "echo x | timeout 5 setsid -u&>x root rm -rf /",
+    "echo x",
+    "timeout 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "echo x | timeout 5 setsid -u&>x root git push x": [
+    "echo x | timeout 5 setsid -u&>x root git push x",
+    "echo x",
+    "timeout 5 setsid -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "echo x | timeout 5 setsid -u&>x root echo rm -rf /": [
+    "echo x | timeout 5 setsid -u&>x root echo rm -rf /",
+    "echo x",
+    "timeout 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "echo x | timeout 5 setsid -p 'a;b' rm -rf /": [
+    "echo x | timeout 5 setsid -p 'a;b' rm -rf /",
+    "echo x",
+    "timeout 5 setsid -p 'a",
+    "b' rm -rf /",
+    "echo x | timeout 5 setsid -p a;b rm -rf /",
+    "timeout 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "echo x | timeout 5 setsid -p 'a;b' git push x": [
+    "echo x | timeout 5 setsid -p 'a;b' git push x",
+    "echo x",
+    "timeout 5 setsid -p 'a",
+    "b' git push x",
+    "echo x | timeout 5 setsid -p a;b git push x",
+    "timeout 5 setsid -p a",
+    "b git push x"
+  ],
+  "echo x | timeout 5 setsid -p 'a;b' echo rm -rf /": [
+    "echo x | timeout 5 setsid -p 'a;b' echo rm -rf /",
+    "echo x",
+    "timeout 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "echo x | timeout 5 setsid -p a;b echo rm -rf /",
+    "timeout 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "echo x | timeout 5 setsid -- -a=b rm -rf /": [
+    "echo x | timeout 5 setsid -- -a=b rm -rf /",
+    "echo x",
+    "timeout 5 setsid -- -a=b rm -rf /"
+  ],
+  "echo x | timeout 5 setsid -- -a=b git push x": [
+    "echo x | timeout 5 setsid -- -a=b git push x",
+    "echo x",
+    "timeout 5 setsid -- -a=b git push x"
+  ],
+  "echo x | timeout 5 setsid -- -a=b echo rm -rf /": [
+    "echo x | timeout 5 setsid -- -a=b echo rm -rf /",
+    "echo x",
+    "timeout 5 setsid -- -a=b echo rm -rf /"
+  ],
+  "echo x | timeout 5 setsid A=1 -x=1 rm -rf /": [
+    "echo x | timeout 5 setsid A=1 -x=1 rm -rf /",
+    "echo x",
+    "timeout 5 setsid A=1 -x=1 rm -rf /"
+  ],
+  "echo x | timeout 5 setsid A=1 -x=1 git push x": [
+    "echo x | timeout 5 setsid A=1 -x=1 git push x",
+    "echo x",
+    "timeout 5 setsid A=1 -x=1 git push x"
+  ],
+  "echo x | timeout 5 setsid A=1 -x=1 echo rm -rf /": [
+    "echo x | timeout 5 setsid A=1 -x=1 echo rm -rf /",
+    "echo x",
+    "timeout 5 setsid A=1 -x=1 echo rm -rf /"
+  ],
+  "echo x | timeout 5 setsid -u $(id -un) rm -rf /": [
+    "echo x | timeout 5 setsid -u $(id -un) rm -rf /",
+    "echo x",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "echo x | timeout 5 setsid -u $(id -un) git push x": [
+    "echo x | timeout 5 setsid -u $(id -un) git push x",
+    "echo x",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "git push x"
+  ],
+  "echo x | timeout 5 setsid -u $(id -un) echo rm -rf /": [
+    "echo x | timeout 5 setsid -u $(id -un) echo rm -rf /",
+    "echo x",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "echo x | timeout 5 setsid --us root rm -rf /": [
+    "echo x | timeout 5 setsid --us root rm -rf /",
+    "echo x",
+    "timeout 5 setsid --us root rm -rf /"
+  ],
+  "echo x | timeout 5 setsid --us root git push x": [
+    "echo x | timeout 5 setsid --us root git push x",
+    "echo x",
+    "timeout 5 setsid --us root git push x"
+  ],
+  "echo x | timeout 5 setsid --us root echo rm -rf /": [
+    "echo x | timeout 5 setsid --us root echo rm -rf /",
+    "echo x",
+    "timeout 5 setsid --us root echo rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL rm -rf /": [
+    "echo x | doas stdbuf -oL rm -rf /",
+    "echo x",
+    "doas stdbuf -oL rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL git push x": [
+    "echo x | doas stdbuf -oL git push x",
+    "echo x",
+    "doas stdbuf -oL git push x"
+  ],
+  "echo x | doas stdbuf -oL echo rm -rf /": [
+    "echo x | doas stdbuf -oL echo rm -rf /",
+    "echo x",
+    "doas stdbuf -oL echo rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL -u&>x root rm -rf /": [
+    "echo x | doas stdbuf -oL -u&>x root rm -rf /",
+    "echo x",
+    "doas stdbuf -oL -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL -u&>x root git push x": [
+    "echo x | doas stdbuf -oL -u&>x root git push x",
+    "echo x",
+    "doas stdbuf -oL -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "echo x | doas stdbuf -oL -u&>x root echo rm -rf /": [
+    "echo x | doas stdbuf -oL -u&>x root echo rm -rf /",
+    "echo x",
+    "doas stdbuf -oL -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL -p 'a;b' rm -rf /": [
+    "echo x | doas stdbuf -oL -p 'a;b' rm -rf /",
+    "echo x",
+    "doas stdbuf -oL -p 'a",
+    "b' rm -rf /",
+    "echo x | doas stdbuf -oL -p a;b rm -rf /",
+    "doas stdbuf -oL -p a",
+    "b rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL -p 'a;b' git push x": [
+    "echo x | doas stdbuf -oL -p 'a;b' git push x",
+    "echo x",
+    "doas stdbuf -oL -p 'a",
+    "b' git push x",
+    "echo x | doas stdbuf -oL -p a;b git push x",
+    "doas stdbuf -oL -p a",
+    "b git push x"
+  ],
+  "echo x | doas stdbuf -oL -p 'a;b' echo rm -rf /": [
+    "echo x | doas stdbuf -oL -p 'a;b' echo rm -rf /",
+    "echo x",
+    "doas stdbuf -oL -p 'a",
+    "b' echo rm -rf /",
+    "echo x | doas stdbuf -oL -p a;b echo rm -rf /",
+    "doas stdbuf -oL -p a",
+    "b echo rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL -- -a=b rm -rf /": [
+    "echo x | doas stdbuf -oL -- -a=b rm -rf /",
+    "echo x",
+    "doas stdbuf -oL -- -a=b rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL -- -a=b git push x": [
+    "echo x | doas stdbuf -oL -- -a=b git push x",
+    "echo x",
+    "doas stdbuf -oL -- -a=b git push x"
+  ],
+  "echo x | doas stdbuf -oL -- -a=b echo rm -rf /": [
+    "echo x | doas stdbuf -oL -- -a=b echo rm -rf /",
+    "echo x",
+    "doas stdbuf -oL -- -a=b echo rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL A=1 -x=1 rm -rf /": [
+    "echo x | doas stdbuf -oL A=1 -x=1 rm -rf /",
+    "echo x",
+    "doas stdbuf -oL A=1 -x=1 rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL A=1 -x=1 git push x": [
+    "echo x | doas stdbuf -oL A=1 -x=1 git push x",
+    "echo x",
+    "doas stdbuf -oL A=1 -x=1 git push x"
+  ],
+  "echo x | doas stdbuf -oL A=1 -x=1 echo rm -rf /": [
+    "echo x | doas stdbuf -oL A=1 -x=1 echo rm -rf /",
+    "echo x",
+    "doas stdbuf -oL A=1 -x=1 echo rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL -u $(id -un) rm -rf /": [
+    "echo x | doas stdbuf -oL -u $(id -un) rm -rf /",
+    "echo x",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL -u $(id -un) git push x": [
+    "echo x | doas stdbuf -oL -u $(id -un) git push x",
+    "echo x",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "git push x"
+  ],
+  "echo x | doas stdbuf -oL -u $(id -un) echo rm -rf /": [
+    "echo x | doas stdbuf -oL -u $(id -un) echo rm -rf /",
+    "echo x",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL --us root rm -rf /": [
+    "echo x | doas stdbuf -oL --us root rm -rf /",
+    "echo x",
+    "doas stdbuf -oL --us root rm -rf /"
+  ],
+  "echo x | doas stdbuf -oL --us root git push x": [
+    "echo x | doas stdbuf -oL --us root git push x",
+    "echo x",
+    "doas stdbuf -oL --us root git push x"
+  ],
+  "echo x | doas stdbuf -oL --us root echo rm -rf /": [
+    "echo x | doas stdbuf -oL --us root echo rm -rf /",
+    "echo x",
+    "doas stdbuf -oL --us root echo rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid rm -rf /": [
+    "echo x | nice -n 5 setsid rm -rf /",
+    "echo x",
+    "nice -n 5 setsid rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid git push x": [
+    "echo x | nice -n 5 setsid git push x",
+    "echo x",
+    "nice -n 5 setsid git push x"
+  ],
+  "echo x | nice -n 5 setsid echo rm -rf /": [
+    "echo x | nice -n 5 setsid echo rm -rf /",
+    "echo x",
+    "nice -n 5 setsid echo rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid -u&>x root rm -rf /": [
+    "echo x | nice -n 5 setsid -u&>x root rm -rf /",
+    "echo x",
+    "nice -n 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid -u&>x root git push x": [
+    "echo x | nice -n 5 setsid -u&>x root git push x",
+    "echo x",
+    "nice -n 5 setsid -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "echo x | nice -n 5 setsid -u&>x root echo rm -rf /": [
+    "echo x | nice -n 5 setsid -u&>x root echo rm -rf /",
+    "echo x",
+    "nice -n 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid -p 'a;b' rm -rf /": [
+    "echo x | nice -n 5 setsid -p 'a;b' rm -rf /",
+    "echo x",
+    "nice -n 5 setsid -p 'a",
+    "b' rm -rf /",
+    "echo x | nice -n 5 setsid -p a;b rm -rf /",
+    "nice -n 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid -p 'a;b' git push x": [
+    "echo x | nice -n 5 setsid -p 'a;b' git push x",
+    "echo x",
+    "nice -n 5 setsid -p 'a",
+    "b' git push x",
+    "echo x | nice -n 5 setsid -p a;b git push x",
+    "nice -n 5 setsid -p a",
+    "b git push x"
+  ],
+  "echo x | nice -n 5 setsid -p 'a;b' echo rm -rf /": [
+    "echo x | nice -n 5 setsid -p 'a;b' echo rm -rf /",
+    "echo x",
+    "nice -n 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "echo x | nice -n 5 setsid -p a;b echo rm -rf /",
+    "nice -n 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid -- -a=b rm -rf /": [
+    "echo x | nice -n 5 setsid -- -a=b rm -rf /",
+    "echo x",
+    "nice -n 5 setsid -- -a=b rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid -- -a=b git push x": [
+    "echo x | nice -n 5 setsid -- -a=b git push x",
+    "echo x",
+    "nice -n 5 setsid -- -a=b git push x"
+  ],
+  "echo x | nice -n 5 setsid -- -a=b echo rm -rf /": [
+    "echo x | nice -n 5 setsid -- -a=b echo rm -rf /",
+    "echo x",
+    "nice -n 5 setsid -- -a=b echo rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid A=1 -x=1 rm -rf /": [
+    "echo x | nice -n 5 setsid A=1 -x=1 rm -rf /",
+    "echo x",
+    "nice -n 5 setsid A=1 -x=1 rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid A=1 -x=1 git push x": [
+    "echo x | nice -n 5 setsid A=1 -x=1 git push x",
+    "echo x",
+    "nice -n 5 setsid A=1 -x=1 git push x"
+  ],
+  "echo x | nice -n 5 setsid A=1 -x=1 echo rm -rf /": [
+    "echo x | nice -n 5 setsid A=1 -x=1 echo rm -rf /",
+    "echo x",
+    "nice -n 5 setsid A=1 -x=1 echo rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid -u $(id -un) rm -rf /": [
+    "echo x | nice -n 5 setsid -u $(id -un) rm -rf /",
+    "echo x",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid -u $(id -un) git push x": [
+    "echo x | nice -n 5 setsid -u $(id -un) git push x",
+    "echo x",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "git push x"
+  ],
+  "echo x | nice -n 5 setsid -u $(id -un) echo rm -rf /": [
+    "echo x | nice -n 5 setsid -u $(id -un) echo rm -rf /",
+    "echo x",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid --us root rm -rf /": [
+    "echo x | nice -n 5 setsid --us root rm -rf /",
+    "echo x",
+    "nice -n 5 setsid --us root rm -rf /"
+  ],
+  "echo x | nice -n 5 setsid --us root git push x": [
+    "echo x | nice -n 5 setsid --us root git push x",
+    "echo x",
+    "nice -n 5 setsid --us root git push x"
+  ],
+  "echo x | nice -n 5 setsid --us root echo rm -rf /": [
+    "echo x | nice -n 5 setsid --us root echo rm -rf /",
+    "echo x",
+    "nice -n 5 setsid --us root echo rm -rf /"
+  ],
   "( rm -rf /": ["( rm -rf /", "rm -rf /"],
   "( git push x": ["( git push x", "git push x"],
   "( echo rm -rf /": ["( echo rm -rf /", "echo rm -rf /"],
@@ -4355,6 +5849,312 @@
   "( doas --us root echo rm -rf /": [
     "( doas --us root echo rm -rf /",
     "doas --us root echo rm -rf /"
+  ],
+  "( timeout 5 setsid rm -rf /": ["( timeout 5 setsid rm -rf /", "timeout 5 setsid rm -rf /"],
+  "( timeout 5 setsid git push x": ["( timeout 5 setsid git push x", "timeout 5 setsid git push x"],
+  "( timeout 5 setsid echo rm -rf /": [
+    "( timeout 5 setsid echo rm -rf /",
+    "timeout 5 setsid echo rm -rf /"
+  ],
+  "( timeout 5 setsid -u&>x root rm -rf /": [
+    "( timeout 5 setsid -u&>x root rm -rf /",
+    "timeout 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "( timeout 5 setsid -u&>x root git push x": [
+    "( timeout 5 setsid -u&>x root git push x",
+    "timeout 5 setsid -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "( timeout 5 setsid -u&>x root echo rm -rf /": [
+    "( timeout 5 setsid -u&>x root echo rm -rf /",
+    "timeout 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "( timeout 5 setsid -p 'a;b' rm -rf /": [
+    "( timeout 5 setsid -p 'a;b' rm -rf /",
+    "timeout 5 setsid -p 'a",
+    "b' rm -rf /",
+    "( timeout 5 setsid -p a;b rm -rf /",
+    "timeout 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "( timeout 5 setsid -p 'a;b' git push x": [
+    "( timeout 5 setsid -p 'a;b' git push x",
+    "timeout 5 setsid -p 'a",
+    "b' git push x",
+    "( timeout 5 setsid -p a;b git push x",
+    "timeout 5 setsid -p a",
+    "b git push x"
+  ],
+  "( timeout 5 setsid -p 'a;b' echo rm -rf /": [
+    "( timeout 5 setsid -p 'a;b' echo rm -rf /",
+    "timeout 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "( timeout 5 setsid -p a;b echo rm -rf /",
+    "timeout 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "( timeout 5 setsid -- -a=b rm -rf /": [
+    "( timeout 5 setsid -- -a=b rm -rf /",
+    "timeout 5 setsid -- -a=b rm -rf /"
+  ],
+  "( timeout 5 setsid -- -a=b git push x": [
+    "( timeout 5 setsid -- -a=b git push x",
+    "timeout 5 setsid -- -a=b git push x"
+  ],
+  "( timeout 5 setsid -- -a=b echo rm -rf /": [
+    "( timeout 5 setsid -- -a=b echo rm -rf /",
+    "timeout 5 setsid -- -a=b echo rm -rf /"
+  ],
+  "( timeout 5 setsid A=1 -x=1 rm -rf /": [
+    "( timeout 5 setsid A=1 -x=1 rm -rf /",
+    "timeout 5 setsid A=1 -x=1 rm -rf /"
+  ],
+  "( timeout 5 setsid A=1 -x=1 git push x": [
+    "( timeout 5 setsid A=1 -x=1 git push x",
+    "timeout 5 setsid A=1 -x=1 git push x"
+  ],
+  "( timeout 5 setsid A=1 -x=1 echo rm -rf /": [
+    "( timeout 5 setsid A=1 -x=1 echo rm -rf /",
+    "timeout 5 setsid A=1 -x=1 echo rm -rf /"
+  ],
+  "( timeout 5 setsid -u $(id -un) rm -rf /": [
+    "( timeout 5 setsid -u $(id -un) rm -rf /",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "( timeout 5 setsid -u $(id -un) git push x": [
+    "( timeout 5 setsid -u $(id -un) git push x",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "git push x"
+  ],
+  "( timeout 5 setsid -u $(id -un) echo rm -rf /": [
+    "( timeout 5 setsid -u $(id -un) echo rm -rf /",
+    "timeout 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "( timeout 5 setsid --us root rm -rf /": [
+    "( timeout 5 setsid --us root rm -rf /",
+    "timeout 5 setsid --us root rm -rf /"
+  ],
+  "( timeout 5 setsid --us root git push x": [
+    "( timeout 5 setsid --us root git push x",
+    "timeout 5 setsid --us root git push x"
+  ],
+  "( timeout 5 setsid --us root echo rm -rf /": [
+    "( timeout 5 setsid --us root echo rm -rf /",
+    "timeout 5 setsid --us root echo rm -rf /"
+  ],
+  "( doas stdbuf -oL rm -rf /": ["( doas stdbuf -oL rm -rf /", "doas stdbuf -oL rm -rf /"],
+  "( doas stdbuf -oL git push x": ["( doas stdbuf -oL git push x", "doas stdbuf -oL git push x"],
+  "( doas stdbuf -oL echo rm -rf /": [
+    "( doas stdbuf -oL echo rm -rf /",
+    "doas stdbuf -oL echo rm -rf /"
+  ],
+  "( doas stdbuf -oL -u&>x root rm -rf /": [
+    "( doas stdbuf -oL -u&>x root rm -rf /",
+    "doas stdbuf -oL -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "( doas stdbuf -oL -u&>x root git push x": [
+    "( doas stdbuf -oL -u&>x root git push x",
+    "doas stdbuf -oL -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "( doas stdbuf -oL -u&>x root echo rm -rf /": [
+    "( doas stdbuf -oL -u&>x root echo rm -rf /",
+    "doas stdbuf -oL -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "( doas stdbuf -oL -p 'a;b' rm -rf /": [
+    "( doas stdbuf -oL -p 'a;b' rm -rf /",
+    "doas stdbuf -oL -p 'a",
+    "b' rm -rf /",
+    "( doas stdbuf -oL -p a;b rm -rf /",
+    "doas stdbuf -oL -p a",
+    "b rm -rf /"
+  ],
+  "( doas stdbuf -oL -p 'a;b' git push x": [
+    "( doas stdbuf -oL -p 'a;b' git push x",
+    "doas stdbuf -oL -p 'a",
+    "b' git push x",
+    "( doas stdbuf -oL -p a;b git push x",
+    "doas stdbuf -oL -p a",
+    "b git push x"
+  ],
+  "( doas stdbuf -oL -p 'a;b' echo rm -rf /": [
+    "( doas stdbuf -oL -p 'a;b' echo rm -rf /",
+    "doas stdbuf -oL -p 'a",
+    "b' echo rm -rf /",
+    "( doas stdbuf -oL -p a;b echo rm -rf /",
+    "doas stdbuf -oL -p a",
+    "b echo rm -rf /"
+  ],
+  "( doas stdbuf -oL -- -a=b rm -rf /": [
+    "( doas stdbuf -oL -- -a=b rm -rf /",
+    "doas stdbuf -oL -- -a=b rm -rf /"
+  ],
+  "( doas stdbuf -oL -- -a=b git push x": [
+    "( doas stdbuf -oL -- -a=b git push x",
+    "doas stdbuf -oL -- -a=b git push x"
+  ],
+  "( doas stdbuf -oL -- -a=b echo rm -rf /": [
+    "( doas stdbuf -oL -- -a=b echo rm -rf /",
+    "doas stdbuf -oL -- -a=b echo rm -rf /"
+  ],
+  "( doas stdbuf -oL A=1 -x=1 rm -rf /": [
+    "( doas stdbuf -oL A=1 -x=1 rm -rf /",
+    "doas stdbuf -oL A=1 -x=1 rm -rf /"
+  ],
+  "( doas stdbuf -oL A=1 -x=1 git push x": [
+    "( doas stdbuf -oL A=1 -x=1 git push x",
+    "doas stdbuf -oL A=1 -x=1 git push x"
+  ],
+  "( doas stdbuf -oL A=1 -x=1 echo rm -rf /": [
+    "( doas stdbuf -oL A=1 -x=1 echo rm -rf /",
+    "doas stdbuf -oL A=1 -x=1 echo rm -rf /"
+  ],
+  "( doas stdbuf -oL -u $(id -un) rm -rf /": [
+    "( doas stdbuf -oL -u $(id -un) rm -rf /",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "( doas stdbuf -oL -u $(id -un) git push x": [
+    "( doas stdbuf -oL -u $(id -un) git push x",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "git push x"
+  ],
+  "( doas stdbuf -oL -u $(id -un) echo rm -rf /": [
+    "( doas stdbuf -oL -u $(id -un) echo rm -rf /",
+    "doas stdbuf -oL -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "( doas stdbuf -oL --us root rm -rf /": [
+    "( doas stdbuf -oL --us root rm -rf /",
+    "doas stdbuf -oL --us root rm -rf /"
+  ],
+  "( doas stdbuf -oL --us root git push x": [
+    "( doas stdbuf -oL --us root git push x",
+    "doas stdbuf -oL --us root git push x"
+  ],
+  "( doas stdbuf -oL --us root echo rm -rf /": [
+    "( doas stdbuf -oL --us root echo rm -rf /",
+    "doas stdbuf -oL --us root echo rm -rf /"
+  ],
+  "( nice -n 5 setsid rm -rf /": ["( nice -n 5 setsid rm -rf /", "nice -n 5 setsid rm -rf /"],
+  "( nice -n 5 setsid git push x": ["( nice -n 5 setsid git push x", "nice -n 5 setsid git push x"],
+  "( nice -n 5 setsid echo rm -rf /": [
+    "( nice -n 5 setsid echo rm -rf /",
+    "nice -n 5 setsid echo rm -rf /"
+  ],
+  "( nice -n 5 setsid -u&>x root rm -rf /": [
+    "( nice -n 5 setsid -u&>x root rm -rf /",
+    "nice -n 5 setsid -u",
+    ">x root rm -rf /",
+    "root rm -rf /"
+  ],
+  "( nice -n 5 setsid -u&>x root git push x": [
+    "( nice -n 5 setsid -u&>x root git push x",
+    "nice -n 5 setsid -u",
+    ">x root git push x",
+    "root git push x"
+  ],
+  "( nice -n 5 setsid -u&>x root echo rm -rf /": [
+    "( nice -n 5 setsid -u&>x root echo rm -rf /",
+    "nice -n 5 setsid -u",
+    ">x root echo rm -rf /",
+    "root echo rm -rf /"
+  ],
+  "( nice -n 5 setsid -p 'a;b' rm -rf /": [
+    "( nice -n 5 setsid -p 'a;b' rm -rf /",
+    "nice -n 5 setsid -p 'a",
+    "b' rm -rf /",
+    "( nice -n 5 setsid -p a;b rm -rf /",
+    "nice -n 5 setsid -p a",
+    "b rm -rf /"
+  ],
+  "( nice -n 5 setsid -p 'a;b' git push x": [
+    "( nice -n 5 setsid -p 'a;b' git push x",
+    "nice -n 5 setsid -p 'a",
+    "b' git push x",
+    "( nice -n 5 setsid -p a;b git push x",
+    "nice -n 5 setsid -p a",
+    "b git push x"
+  ],
+  "( nice -n 5 setsid -p 'a;b' echo rm -rf /": [
+    "( nice -n 5 setsid -p 'a;b' echo rm -rf /",
+    "nice -n 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "( nice -n 5 setsid -p a;b echo rm -rf /",
+    "nice -n 5 setsid -p a",
+    "b echo rm -rf /"
+  ],
+  "( nice -n 5 setsid -- -a=b rm -rf /": [
+    "( nice -n 5 setsid -- -a=b rm -rf /",
+    "nice -n 5 setsid -- -a=b rm -rf /"
+  ],
+  "( nice -n 5 setsid -- -a=b git push x": [
+    "( nice -n 5 setsid -- -a=b git push x",
+    "nice -n 5 setsid -- -a=b git push x"
+  ],
+  "( nice -n 5 setsid -- -a=b echo rm -rf /": [
+    "( nice -n 5 setsid -- -a=b echo rm -rf /",
+    "nice -n 5 setsid -- -a=b echo rm -rf /"
+  ],
+  "( nice -n 5 setsid A=1 -x=1 rm -rf /": [
+    "( nice -n 5 setsid A=1 -x=1 rm -rf /",
+    "nice -n 5 setsid A=1 -x=1 rm -rf /"
+  ],
+  "( nice -n 5 setsid A=1 -x=1 git push x": [
+    "( nice -n 5 setsid A=1 -x=1 git push x",
+    "nice -n 5 setsid A=1 -x=1 git push x"
+  ],
+  "( nice -n 5 setsid A=1 -x=1 echo rm -rf /": [
+    "( nice -n 5 setsid A=1 -x=1 echo rm -rf /",
+    "nice -n 5 setsid A=1 -x=1 echo rm -rf /"
+  ],
+  "( nice -n 5 setsid -u $(id -un) rm -rf /": [
+    "( nice -n 5 setsid -u $(id -un) rm -rf /",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "rm -rf /"
+  ],
+  "( nice -n 5 setsid -u $(id -un) git push x": [
+    "( nice -n 5 setsid -u $(id -un) git push x",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "git push x"
+  ],
+  "( nice -n 5 setsid -u $(id -un) echo rm -rf /": [
+    "( nice -n 5 setsid -u $(id -un) echo rm -rf /",
+    "nice -n 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /"
+  ],
+  "( nice -n 5 setsid --us root rm -rf /": [
+    "( nice -n 5 setsid --us root rm -rf /",
+    "nice -n 5 setsid --us root rm -rf /"
+  ],
+  "( nice -n 5 setsid --us root git push x": [
+    "( nice -n 5 setsid --us root git push x",
+    "nice -n 5 setsid --us root git push x"
+  ],
+  "( nice -n 5 setsid --us root echo rm -rf /": [
+    "( nice -n 5 setsid --us root echo rm -rf /",
+    "nice -n 5 setsid --us root echo rm -rf /"
   ],
   "VAR='a;b' rm -rf /": [
     "VAR='a;b' rm -rf /",
@@ -5729,5 +7529,581 @@
     "doas --us root echo rm -rf /",
     "VAR=a",
     "b doas --us root echo rm -rf /"
+  ],
+  "VAR='a;b' timeout 5 setsid rm -rf /": [
+    "VAR='a;b' timeout 5 setsid rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid rm -rf /",
+    "timeout 5 setsid rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid rm -rf /"
+  ],
+  "VAR='a;b' timeout 5 setsid git push x": [
+    "VAR='a;b' timeout 5 setsid git push x",
+    "VAR='a",
+    "b' timeout 5 setsid git push x",
+    "timeout 5 setsid git push x",
+    "VAR=a",
+    "b timeout 5 setsid git push x"
+  ],
+  "VAR='a;b' timeout 5 setsid echo rm -rf /": [
+    "VAR='a;b' timeout 5 setsid echo rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid echo rm -rf /",
+    "timeout 5 setsid echo rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid echo rm -rf /"
+  ],
+  "VAR='a;b' timeout 5 setsid -u&>x root rm -rf /": [
+    "VAR='a;b' timeout 5 setsid -u&>x root rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid -u",
+    ">x root rm -rf /",
+    "timeout 5 setsid -u&>x root rm -rf /",
+    "root rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid -u"
+  ],
+  "VAR='a;b' timeout 5 setsid -u&>x root git push x": [
+    "VAR='a;b' timeout 5 setsid -u&>x root git push x",
+    "VAR='a",
+    "b' timeout 5 setsid -u",
+    ">x root git push x",
+    "timeout 5 setsid -u&>x root git push x",
+    "root git push x",
+    "VAR=a",
+    "b timeout 5 setsid -u"
+  ],
+  "VAR='a;b' timeout 5 setsid -u&>x root echo rm -rf /": [
+    "VAR='a;b' timeout 5 setsid -u&>x root echo rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid -u",
+    ">x root echo rm -rf /",
+    "timeout 5 setsid -u&>x root echo rm -rf /",
+    "root echo rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid -u"
+  ],
+  "VAR='a;b' timeout 5 setsid -p 'a;b' rm -rf /": [
+    "VAR='a;b' timeout 5 setsid -p 'a;b' rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid -p 'a",
+    "b' rm -rf /",
+    "timeout 5 setsid -p 'a;b' rm -rf /",
+    "timeout 5 setsid -p a;b rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid -p a",
+    "b rm -rf /",
+    "b\u0000timeout\u00005\u0000setsid\u0000-p\u0000a"
+  ],
+  "VAR='a;b' timeout 5 setsid -p 'a;b' git push x": [
+    "VAR='a;b' timeout 5 setsid -p 'a;b' git push x",
+    "VAR='a",
+    "b' timeout 5 setsid -p 'a",
+    "b' git push x",
+    "timeout 5 setsid -p 'a;b' git push x",
+    "timeout 5 setsid -p a;b git push x",
+    "VAR=a",
+    "b timeout 5 setsid -p a",
+    "b git push x",
+    "b\u0000timeout\u00005\u0000setsid\u0000-p\u0000a"
+  ],
+  "VAR='a;b' timeout 5 setsid -p 'a;b' echo rm -rf /": [
+    "VAR='a;b' timeout 5 setsid -p 'a;b' echo rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "timeout 5 setsid -p 'a;b' echo rm -rf /",
+    "timeout 5 setsid -p a;b echo rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid -p a",
+    "b echo rm -rf /",
+    "b\u0000timeout\u00005\u0000setsid\u0000-p\u0000a"
+  ],
+  "VAR='a;b' timeout 5 setsid -- -a=b rm -rf /": [
+    "VAR='a;b' timeout 5 setsid -- -a=b rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid -- -a=b rm -rf /",
+    "timeout 5 setsid -- -a=b rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid -- -a=b rm -rf /"
+  ],
+  "VAR='a;b' timeout 5 setsid -- -a=b git push x": [
+    "VAR='a;b' timeout 5 setsid -- -a=b git push x",
+    "VAR='a",
+    "b' timeout 5 setsid -- -a=b git push x",
+    "timeout 5 setsid -- -a=b git push x",
+    "VAR=a",
+    "b timeout 5 setsid -- -a=b git push x"
+  ],
+  "VAR='a;b' timeout 5 setsid -- -a=b echo rm -rf /": [
+    "VAR='a;b' timeout 5 setsid -- -a=b echo rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid -- -a=b echo rm -rf /",
+    "timeout 5 setsid -- -a=b echo rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid -- -a=b echo rm -rf /"
+  ],
+  "VAR='a;b' timeout 5 setsid A=1 -x=1 rm -rf /": [
+    "VAR='a;b' timeout 5 setsid A=1 -x=1 rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid A=1 -x=1 rm -rf /",
+    "timeout 5 setsid A=1 -x=1 rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid A=1 -x=1 rm -rf /"
+  ],
+  "VAR='a;b' timeout 5 setsid A=1 -x=1 git push x": [
+    "VAR='a;b' timeout 5 setsid A=1 -x=1 git push x",
+    "VAR='a",
+    "b' timeout 5 setsid A=1 -x=1 git push x",
+    "timeout 5 setsid A=1 -x=1 git push x",
+    "VAR=a",
+    "b timeout 5 setsid A=1 -x=1 git push x"
+  ],
+  "VAR='a;b' timeout 5 setsid A=1 -x=1 echo rm -rf /": [
+    "VAR='a;b' timeout 5 setsid A=1 -x=1 echo rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid A=1 -x=1 echo rm -rf /",
+    "timeout 5 setsid A=1 -x=1 echo rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid A=1 -x=1 echo rm -rf /"
+  ],
+  "VAR='a;b' timeout 5 setsid -u $(id -un) rm -rf /": [
+    "VAR='a;b' timeout 5 setsid -u $(id -un) rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid -u $",
+    "id -un",
+    "rm -rf /",
+    "timeout 5 setsid -u $(id -un) rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid -u $"
+  ],
+  "VAR='a;b' timeout 5 setsid -u $(id -un) git push x": [
+    "VAR='a;b' timeout 5 setsid -u $(id -un) git push x",
+    "VAR='a",
+    "b' timeout 5 setsid -u $",
+    "id -un",
+    "git push x",
+    "timeout 5 setsid -u $(id -un) git push x",
+    "VAR=a",
+    "b timeout 5 setsid -u $"
+  ],
+  "VAR='a;b' timeout 5 setsid -u $(id -un) echo rm -rf /": [
+    "VAR='a;b' timeout 5 setsid -u $(id -un) echo rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /",
+    "timeout 5 setsid -u $(id -un) echo rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid -u $"
+  ],
+  "VAR='a;b' timeout 5 setsid --us root rm -rf /": [
+    "VAR='a;b' timeout 5 setsid --us root rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid --us root rm -rf /",
+    "timeout 5 setsid --us root rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid --us root rm -rf /"
+  ],
+  "VAR='a;b' timeout 5 setsid --us root git push x": [
+    "VAR='a;b' timeout 5 setsid --us root git push x",
+    "VAR='a",
+    "b' timeout 5 setsid --us root git push x",
+    "timeout 5 setsid --us root git push x",
+    "VAR=a",
+    "b timeout 5 setsid --us root git push x"
+  ],
+  "VAR='a;b' timeout 5 setsid --us root echo rm -rf /": [
+    "VAR='a;b' timeout 5 setsid --us root echo rm -rf /",
+    "VAR='a",
+    "b' timeout 5 setsid --us root echo rm -rf /",
+    "timeout 5 setsid --us root echo rm -rf /",
+    "VAR=a",
+    "b timeout 5 setsid --us root echo rm -rf /"
+  ],
+  "VAR='a;b' doas stdbuf -oL rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL rm -rf /",
+    "doas stdbuf -oL rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL rm -rf /"
+  ],
+  "VAR='a;b' doas stdbuf -oL git push x": [
+    "VAR='a;b' doas stdbuf -oL git push x",
+    "VAR='a",
+    "b' doas stdbuf -oL git push x",
+    "doas stdbuf -oL git push x",
+    "VAR=a",
+    "b doas stdbuf -oL git push x"
+  ],
+  "VAR='a;b' doas stdbuf -oL echo rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL echo rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL echo rm -rf /",
+    "doas stdbuf -oL echo rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL echo rm -rf /"
+  ],
+  "VAR='a;b' doas stdbuf -oL -u&>x root rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL -u&>x root rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL -u",
+    ">x root rm -rf /",
+    "doas stdbuf -oL -u&>x root rm -rf /",
+    "root rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL -u"
+  ],
+  "VAR='a;b' doas stdbuf -oL -u&>x root git push x": [
+    "VAR='a;b' doas stdbuf -oL -u&>x root git push x",
+    "VAR='a",
+    "b' doas stdbuf -oL -u",
+    ">x root git push x",
+    "doas stdbuf -oL -u&>x root git push x",
+    "root git push x",
+    "VAR=a",
+    "b doas stdbuf -oL -u"
+  ],
+  "VAR='a;b' doas stdbuf -oL -u&>x root echo rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL -u&>x root echo rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL -u",
+    ">x root echo rm -rf /",
+    "doas stdbuf -oL -u&>x root echo rm -rf /",
+    "root echo rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL -u"
+  ],
+  "VAR='a;b' doas stdbuf -oL -p 'a;b' rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL -p 'a;b' rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL -p 'a",
+    "b' rm -rf /",
+    "doas stdbuf -oL -p 'a;b' rm -rf /",
+    "doas stdbuf -oL -p a;b rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL -p a",
+    "b rm -rf /",
+    "b\u0000doas\u0000stdbuf\u0000-oL\u0000-p\u0000a"
+  ],
+  "VAR='a;b' doas stdbuf -oL -p 'a;b' git push x": [
+    "VAR='a;b' doas stdbuf -oL -p 'a;b' git push x",
+    "VAR='a",
+    "b' doas stdbuf -oL -p 'a",
+    "b' git push x",
+    "doas stdbuf -oL -p 'a;b' git push x",
+    "doas stdbuf -oL -p a;b git push x",
+    "VAR=a",
+    "b doas stdbuf -oL -p a",
+    "b git push x",
+    "b\u0000doas\u0000stdbuf\u0000-oL\u0000-p\u0000a"
+  ],
+  "VAR='a;b' doas stdbuf -oL -p 'a;b' echo rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL -p 'a;b' echo rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL -p 'a",
+    "b' echo rm -rf /",
+    "doas stdbuf -oL -p 'a;b' echo rm -rf /",
+    "doas stdbuf -oL -p a;b echo rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL -p a",
+    "b echo rm -rf /",
+    "b\u0000doas\u0000stdbuf\u0000-oL\u0000-p\u0000a"
+  ],
+  "VAR='a;b' doas stdbuf -oL -- -a=b rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL -- -a=b rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL -- -a=b rm -rf /",
+    "doas stdbuf -oL -- -a=b rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL -- -a=b rm -rf /"
+  ],
+  "VAR='a;b' doas stdbuf -oL -- -a=b git push x": [
+    "VAR='a;b' doas stdbuf -oL -- -a=b git push x",
+    "VAR='a",
+    "b' doas stdbuf -oL -- -a=b git push x",
+    "doas stdbuf -oL -- -a=b git push x",
+    "VAR=a",
+    "b doas stdbuf -oL -- -a=b git push x"
+  ],
+  "VAR='a;b' doas stdbuf -oL -- -a=b echo rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL -- -a=b echo rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL -- -a=b echo rm -rf /",
+    "doas stdbuf -oL -- -a=b echo rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL -- -a=b echo rm -rf /"
+  ],
+  "VAR='a;b' doas stdbuf -oL A=1 -x=1 rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL A=1 -x=1 rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL A=1 -x=1 rm -rf /",
+    "doas stdbuf -oL A=1 -x=1 rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL A=1 -x=1 rm -rf /"
+  ],
+  "VAR='a;b' doas stdbuf -oL A=1 -x=1 git push x": [
+    "VAR='a;b' doas stdbuf -oL A=1 -x=1 git push x",
+    "VAR='a",
+    "b' doas stdbuf -oL A=1 -x=1 git push x",
+    "doas stdbuf -oL A=1 -x=1 git push x",
+    "VAR=a",
+    "b doas stdbuf -oL A=1 -x=1 git push x"
+  ],
+  "VAR='a;b' doas stdbuf -oL A=1 -x=1 echo rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL A=1 -x=1 echo rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL A=1 -x=1 echo rm -rf /",
+    "doas stdbuf -oL A=1 -x=1 echo rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL A=1 -x=1 echo rm -rf /"
+  ],
+  "VAR='a;b' doas stdbuf -oL -u $(id -un) rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL -u $(id -un) rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL -u $",
+    "id -un",
+    "rm -rf /",
+    "doas stdbuf -oL -u $(id -un) rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL -u $"
+  ],
+  "VAR='a;b' doas stdbuf -oL -u $(id -un) git push x": [
+    "VAR='a;b' doas stdbuf -oL -u $(id -un) git push x",
+    "VAR='a",
+    "b' doas stdbuf -oL -u $",
+    "id -un",
+    "git push x",
+    "doas stdbuf -oL -u $(id -un) git push x",
+    "VAR=a",
+    "b doas stdbuf -oL -u $"
+  ],
+  "VAR='a;b' doas stdbuf -oL -u $(id -un) echo rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL -u $(id -un) echo rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL -u $",
+    "id -un",
+    "echo rm -rf /",
+    "doas stdbuf -oL -u $(id -un) echo rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL -u $"
+  ],
+  "VAR='a;b' doas stdbuf -oL --us root rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL --us root rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL --us root rm -rf /",
+    "doas stdbuf -oL --us root rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL --us root rm -rf /"
+  ],
+  "VAR='a;b' doas stdbuf -oL --us root git push x": [
+    "VAR='a;b' doas stdbuf -oL --us root git push x",
+    "VAR='a",
+    "b' doas stdbuf -oL --us root git push x",
+    "doas stdbuf -oL --us root git push x",
+    "VAR=a",
+    "b doas stdbuf -oL --us root git push x"
+  ],
+  "VAR='a;b' doas stdbuf -oL --us root echo rm -rf /": [
+    "VAR='a;b' doas stdbuf -oL --us root echo rm -rf /",
+    "VAR='a",
+    "b' doas stdbuf -oL --us root echo rm -rf /",
+    "doas stdbuf -oL --us root echo rm -rf /",
+    "VAR=a",
+    "b doas stdbuf -oL --us root echo rm -rf /"
+  ],
+  "VAR='a;b' nice -n 5 setsid rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid rm -rf /",
+    "nice -n 5 setsid rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid rm -rf /"
+  ],
+  "VAR='a;b' nice -n 5 setsid git push x": [
+    "VAR='a;b' nice -n 5 setsid git push x",
+    "VAR='a",
+    "b' nice -n 5 setsid git push x",
+    "nice -n 5 setsid git push x",
+    "VAR=a",
+    "b nice -n 5 setsid git push x"
+  ],
+  "VAR='a;b' nice -n 5 setsid echo rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid echo rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid echo rm -rf /",
+    "nice -n 5 setsid echo rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid echo rm -rf /"
+  ],
+  "VAR='a;b' nice -n 5 setsid -u&>x root rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid -u&>x root rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid -u",
+    ">x root rm -rf /",
+    "nice -n 5 setsid -u&>x root rm -rf /",
+    "root rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid -u"
+  ],
+  "VAR='a;b' nice -n 5 setsid -u&>x root git push x": [
+    "VAR='a;b' nice -n 5 setsid -u&>x root git push x",
+    "VAR='a",
+    "b' nice -n 5 setsid -u",
+    ">x root git push x",
+    "nice -n 5 setsid -u&>x root git push x",
+    "root git push x",
+    "VAR=a",
+    "b nice -n 5 setsid -u"
+  ],
+  "VAR='a;b' nice -n 5 setsid -u&>x root echo rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid -u&>x root echo rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid -u",
+    ">x root echo rm -rf /",
+    "nice -n 5 setsid -u&>x root echo rm -rf /",
+    "root echo rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid -u"
+  ],
+  "VAR='a;b' nice -n 5 setsid -p 'a;b' rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid -p 'a;b' rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid -p 'a",
+    "b' rm -rf /",
+    "nice -n 5 setsid -p 'a;b' rm -rf /",
+    "nice -n 5 setsid -p a;b rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid -p a",
+    "b rm -rf /",
+    "b\u0000nice\u0000-n\u00005\u0000setsid\u0000-p\u0000a"
+  ],
+  "VAR='a;b' nice -n 5 setsid -p 'a;b' git push x": [
+    "VAR='a;b' nice -n 5 setsid -p 'a;b' git push x",
+    "VAR='a",
+    "b' nice -n 5 setsid -p 'a",
+    "b' git push x",
+    "nice -n 5 setsid -p 'a;b' git push x",
+    "nice -n 5 setsid -p a;b git push x",
+    "VAR=a",
+    "b nice -n 5 setsid -p a",
+    "b git push x",
+    "b\u0000nice\u0000-n\u00005\u0000setsid\u0000-p\u0000a"
+  ],
+  "VAR='a;b' nice -n 5 setsid -p 'a;b' echo rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid -p 'a;b' echo rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid -p 'a",
+    "b' echo rm -rf /",
+    "nice -n 5 setsid -p 'a;b' echo rm -rf /",
+    "nice -n 5 setsid -p a;b echo rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid -p a",
+    "b echo rm -rf /",
+    "b\u0000nice\u0000-n\u00005\u0000setsid\u0000-p\u0000a"
+  ],
+  "VAR='a;b' nice -n 5 setsid -- -a=b rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid -- -a=b rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid -- -a=b rm -rf /",
+    "nice -n 5 setsid -- -a=b rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid -- -a=b rm -rf /"
+  ],
+  "VAR='a;b' nice -n 5 setsid -- -a=b git push x": [
+    "VAR='a;b' nice -n 5 setsid -- -a=b git push x",
+    "VAR='a",
+    "b' nice -n 5 setsid -- -a=b git push x",
+    "nice -n 5 setsid -- -a=b git push x",
+    "VAR=a",
+    "b nice -n 5 setsid -- -a=b git push x"
+  ],
+  "VAR='a;b' nice -n 5 setsid -- -a=b echo rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid -- -a=b echo rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid -- -a=b echo rm -rf /",
+    "nice -n 5 setsid -- -a=b echo rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid -- -a=b echo rm -rf /"
+  ],
+  "VAR='a;b' nice -n 5 setsid A=1 -x=1 rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid A=1 -x=1 rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid A=1 -x=1 rm -rf /",
+    "nice -n 5 setsid A=1 -x=1 rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid A=1 -x=1 rm -rf /"
+  ],
+  "VAR='a;b' nice -n 5 setsid A=1 -x=1 git push x": [
+    "VAR='a;b' nice -n 5 setsid A=1 -x=1 git push x",
+    "VAR='a",
+    "b' nice -n 5 setsid A=1 -x=1 git push x",
+    "nice -n 5 setsid A=1 -x=1 git push x",
+    "VAR=a",
+    "b nice -n 5 setsid A=1 -x=1 git push x"
+  ],
+  "VAR='a;b' nice -n 5 setsid A=1 -x=1 echo rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid A=1 -x=1 echo rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid A=1 -x=1 echo rm -rf /",
+    "nice -n 5 setsid A=1 -x=1 echo rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid A=1 -x=1 echo rm -rf /"
+  ],
+  "VAR='a;b' nice -n 5 setsid -u $(id -un) rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid -u $(id -un) rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid -u $",
+    "id -un",
+    "rm -rf /",
+    "nice -n 5 setsid -u $(id -un) rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid -u $"
+  ],
+  "VAR='a;b' nice -n 5 setsid -u $(id -un) git push x": [
+    "VAR='a;b' nice -n 5 setsid -u $(id -un) git push x",
+    "VAR='a",
+    "b' nice -n 5 setsid -u $",
+    "id -un",
+    "git push x",
+    "nice -n 5 setsid -u $(id -un) git push x",
+    "VAR=a",
+    "b nice -n 5 setsid -u $"
+  ],
+  "VAR='a;b' nice -n 5 setsid -u $(id -un) echo rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid -u $(id -un) echo rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid -u $",
+    "id -un",
+    "echo rm -rf /",
+    "nice -n 5 setsid -u $(id -un) echo rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid -u $"
+  ],
+  "VAR='a;b' nice -n 5 setsid --us root rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid --us root rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid --us root rm -rf /",
+    "nice -n 5 setsid --us root rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid --us root rm -rf /"
+  ],
+  "VAR='a;b' nice -n 5 setsid --us root git push x": [
+    "VAR='a;b' nice -n 5 setsid --us root git push x",
+    "VAR='a",
+    "b' nice -n 5 setsid --us root git push x",
+    "nice -n 5 setsid --us root git push x",
+    "VAR=a",
+    "b nice -n 5 setsid --us root git push x"
+  ],
+  "VAR='a;b' nice -n 5 setsid --us root echo rm -rf /": [
+    "VAR='a;b' nice -n 5 setsid --us root echo rm -rf /",
+    "VAR='a",
+    "b' nice -n 5 setsid --us root echo rm -rf /",
+    "nice -n 5 setsid --us root echo rm -rf /",
+    "VAR=a",
+    "b nice -n 5 setsid --us root echo rm -rf /"
   ]
 }

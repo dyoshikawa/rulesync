@@ -6,9 +6,9 @@ import { z } from "zod/mini";
 import {
   exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
-  hasNonBlankFrontmatterBlock,
   inspectFrontmatterFence,
   isFlowListValue,
+  isMarkdownFrontmatterBlock,
   isSingleLineFlowListValue,
   isSingleLineStringListValue,
   MAX_FRONTMATTER_DEPTH,
@@ -1391,13 +1391,16 @@ describe("isSingleLineStringListValue", () => {
     expect(isSingleLineStringListValue('["*.ts", "*.md"]')).toBe(true);
     expect(isSingleLineStringListValue("[src/**, docs/**]")).toBe(true);
     expect(isSingleLineStringListValue("[]")).toBe(true);
+    // A null item is dropped by parseFrontmatter, so it does not spoil the list.
+    expect(isSingleLineStringListValue("[a, null]")).toBe(true);
+    expect(isSingleLineStringListValue("[a, ~]")).toBe(true);
+    expect(isSingleLineStringListValue("[null]")).toBe(true);
   });
 
   it("refuses a list with an item YAML does not read as a string", () => {
     expect(isSingleLineStringListValue("[1]")).toBe(false);
     expect(isSingleLineStringListValue('["*.ts", true]')).toBe(false);
     expect(isSingleLineStringListValue("[!!binary YQ==]")).toBe(false);
-    expect(isSingleLineStringListValue("[null]")).toBe(false);
     expect(isSingleLineStringListValue("[[a]]")).toBe(false);
   });
 
@@ -1407,13 +1410,29 @@ describe("isSingleLineStringListValue", () => {
   });
 });
 
-describe("hasNonBlankFrontmatterBlock", () => {
-  it("tells a block with content from a blank or missing one", () => {
-    expect(hasNonBlankFrontmatterBlock("---\ndescription: x\n---\nbody")).toBe(true);
-    expect(hasNonBlankFrontmatterBlock("---\n# Review\n---\nbody")).toBe(true);
-    expect(hasNonBlankFrontmatterBlock("---\n\n---\nbody")).toBe(false);
-    expect(hasNonBlankFrontmatterBlock("---\n---\nbody")).toBe(false);
-    expect(hasNonBlankFrontmatterBlock("body")).toBe(false);
+describe("isMarkdownFrontmatterBlock", () => {
+  it.each([
+    ["---\n# Review\n...\n---\nbody"],
+    ["---\n# description: x\n---\nbody"],
+    ["---\nRead the diff first.\n---\nbody"],
+    ["---\n- one\n- two\n---\nbody"],
+  ])("reads %j as Markdown", (content) => {
+    expect(isMarkdownFrontmatterBlock(content)).toBe(true);
+  });
+
+  it.each([
+    ["---\ndescription: x\n---\nbody"],
+    ["---\ndescription:\n---\nbody"],
+    ["---\ndescription: ~\n---\nbody"],
+    ["---\n{}\n---\nbody"],
+    ["---\nnull\n---\nbody"],
+    ["---\n~\n---\nbody"],
+    ["---\n__proto__: x\n---\nbody"],
+    ["---\n\n---\nbody"],
+    ["---\n---\nbody"],
+    ["body"],
+  ])("reads %j as frontmatter or no block", (content) => {
+    expect(isMarkdownFrontmatterBlock(content)).toBe(false);
   });
 });
 

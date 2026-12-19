@@ -309,6 +309,8 @@ describe("AugmentcodePluginMcp", () => {
           mcpServers: {
             out: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/../s.js"] },
             inside: { command: "${AUGMENT_PLUGIN_ROOT}/bin/server" },
+            cwd: { command: "npx", cwd: "${AUGGIE_PLUGIN_ROOT}/srv" },
+            unbraced: { command: "npx", env: { ROOT: "$AUGMENT_PLUGIN_ROOT" } },
           },
         }),
       );
@@ -319,6 +321,7 @@ describe("AugmentcodePluginMcp", () => {
       const messages = logger.warn.mock.calls.map(([message]) => String(message));
       expect(messages).toEqual([
         expect.stringContaining('Import from AugmentCode plugin: MCP server "out" keeps'),
+        expect.stringContaining('Import from AugmentCode plugin: MCP server "cwd" keeps'),
       ]);
       expect(messages[0]).toContain("${AUGMENT_PLUGIN_ROOT}");
       expect(messages[0]).not.toContain("s.js");
