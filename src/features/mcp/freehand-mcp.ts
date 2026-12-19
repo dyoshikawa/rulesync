@@ -11,9 +11,11 @@ import {
   getFreehandRelativeDirPath,
   getFreehandRulesyncOutputRoot,
   getFreehandSharedConfigWritePaths,
+  warnOnReplacedFreehandConfigKey,
 } from "../../utils/freehand.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isRecord } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
@@ -108,6 +110,7 @@ function toFreehandServer({
         logger,
       });
     }
+    warnOnUnexpandedPlaceholders({ serverName, fields: { url }, logger });
     const headers = toStringRecord(serverConfig.headers);
     return { url, ...(headers && { headers }) };
   }
@@ -116,14 +119,43 @@ function toFreehandServer({
   if (command === undefined) {
     return warnAndSkipMcpServer({ toolName: TOOL_NAME, serverName, reason: "no command", logger });
   }
+  const cwd =
+    typeof serverConfig.cwd === "string" && serverConfig.cwd !== "" ? serverConfig.cwd : undefined;
+  warnOnUnexpandedPlaceholders({
+    serverName,
+    fields: { command, args: args.join(" "), ...(cwd !== undefined && { cwd }) },
+    logger,
+  });
   const env = toStringRecord(serverConfig.env);
   return {
     command,
     ...(args.length > 0 && { args }),
     ...(env && { env }),
-    ...(typeof serverConfig.cwd === "string" &&
-      serverConfig.cwd !== "" && { cwd: serverConfig.cwd }),
+    ...(cwd !== undefined && { cwd }),
   };
+}
+
+/**
+ * Freehand reads `${NAME}` from the environment only in `env` and `headers`
+ * values; anywhere else the placeholder reaches the server as literal text.
+ * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/mcp.py
+ */
+function warnOnUnexpandedPlaceholders({
+  serverName,
+  fields,
+  logger,
+}: {
+  serverName: string;
+  fields: Record<string, string>;
+  logger?: Logger;
+}): void {
+  const placeholderFields = Object.entries(fields)
+    .filter(([, value]) => value.includes("${"))
+    .map(([field]) => field);
+  if (placeholderFields.length === 0) return;
+  logger?.warn(
+    `${TOOL_NAME} MCP: ${quoteValueForWarning(serverName)} has a \${...} placeholder in ${placeholderFields.join(", ")}, which Freehand passes on as written: it reads \${NAME} from the environment only in env and headers values.`,
+  );
 }
 
 /** Read Freehand's `mcp_servers` back into canonical servers. */
@@ -227,6 +259,7 @@ export class FreehandMcp extends ToolMcp {
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? "";
 
+    const fileKey = getFreehandConfigSharedFileKey({ global });
     const servers: Record<string, FreehandMcpServer> = {};
     for (const [serverName, serverConfig] of Object.entries(rulesyncMcp.getMcpServers())) {
       if (isPrototypePollutionKey(serverName)) continue;
@@ -234,17 +267,27 @@ export class FreehandMcp extends ToolMcp {
       if (server !== null) servers[serverName] = server;
     }
 
+    const generated = undefinedWhenEmpty(servers);
+    warnOnReplacedFreehandConfigKey({
+      existingContent,
+      fileKey,
+      key: FREEHAND_MCP_SERVERS_KEY,
+      generated,
+      filePath,
+      logger,
+    });
+
     return new FreehandMcp({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
       fileContent: applySharedConfigPatch({
-        fileKey: getFreehandConfigSharedFileKey({ global }),
+        fileKey,
         feature: "mcp",
         existingContent,
         // With no server left the key is retracted rather than left as an
         // empty object, so the file states nothing rulesync no longer generates.
-        patch: { [FREEHAND_MCP_SERVERS_KEY]: undefinedWhenEmpty(servers) },
+        patch: { [FREEHAND_MCP_SERVERS_KEY]: generated },
         filePath,
         logger,
       }),

@@ -99,4 +99,53 @@ describe("FreehandSkill", () => {
     expect(rulesyncSkill.getOutputRoot()).toBe(testDir);
     expect(rulesyncSkill.getFrontmatter().name).toBe("release-checklist");
   });
+
+  it("should write and read back the root disable-model-invocation flag", async () => {
+    const rulesyncSkill = new RulesyncSkill({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SKILLS_RELATIVE_DIR_PATH,
+      dirName: "deploy",
+      frontmatter: {
+        name: "deploy",
+        description: "Deploy by hand",
+        targets: ["*"],
+        "disable-model-invocation": true,
+      },
+      body: "Deploy.",
+      validate: true,
+    });
+
+    const skill = FreehandSkill.fromRulesyncSkill({
+      outputRoot: testDir,
+      rulesyncSkill,
+      global: true,
+    });
+    expect(skill.getFrontmatter()["disable-model-invocation"]).toBe(true);
+
+    await writeFileContent(
+      join(testDir, ".freehand", "skills", "deploy", "SKILL.md"),
+      [
+        "---",
+        "name: deploy",
+        "description: Deploy by hand",
+        "disable-model-invocation: true",
+        "---",
+        "Deploy.",
+      ].join("\n"),
+    );
+    const imported = (
+      await FreehandSkill.fromDir({ outputRoot: testDir, dirName: "deploy", global: true })
+    ).toRulesyncSkill();
+    expect(imported.getFrontmatter()["disable-model-invocation"]).toBe(true);
+    expect(imported.getFrontmatter().agentsskills).toBeUndefined();
+  });
+
+  it("should leave the flag out when the rulesync skill does not set it", () => {
+    const skill = FreehandSkill.fromRulesyncSkill({
+      outputRoot: testDir,
+      rulesyncSkill: makeRulesyncSkill(["*"]),
+      global: true,
+    });
+    expect(skill.getFrontmatter()).not.toHaveProperty("disable-model-invocation");
+  });
 });

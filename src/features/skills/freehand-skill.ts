@@ -1,8 +1,8 @@
 import { FREEHAND_SKILLS_DIR_NAME } from "../../constants/freehand-paths.js";
 import { getFreehandRelativeDirPath, getFreehandRulesyncOutputRoot } from "../../utils/freehand.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
-import type { RulesyncSkill, RulesyncSkillFrontmatterInput } from "./rulesync-skill.js";
-import { ToolSkillSettablePaths } from "./tool-skill.js";
+import { RulesyncSkill, type RulesyncSkillFrontmatterInput } from "./rulesync-skill.js";
+import { ToolSkillFromRulesyncSkillParams, ToolSkillSettablePaths } from "./tool-skill.js";
 
 /**
  * Freehand skills are Agent Skills directories holding a `SKILL.md`, so this
@@ -12,7 +12,13 @@ import { ToolSkillSettablePaths } from "./tool-skill.js";
  * agentsskills target writes, so emitting `.freehand/skills/` too would only
  * write every skill twice.
  *
+ * On top of the standard fields, Freehand (0.1.5 and later) reads
+ * `disable-model-invocation`: a skill with `true` is left out of what the model
+ * is told and stays a `/name` command for the person. It is written from the
+ * root-level rulesync value and read back there.
+ *
  * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#skills
+ * @see https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/session.py
  */
 export class FreehandSkill extends AgentsSkillsSkill {
   static override getSettablePaths({
@@ -24,6 +30,49 @@ export class FreehandSkill extends AgentsSkillsSkill {
         relativeDirPath: FREEHAND_SKILLS_DIR_NAME,
       }),
     };
+  }
+
+  static override fromRulesyncSkill(params: ToolSkillFromRulesyncSkillParams): FreehandSkill {
+    const base = super.fromRulesyncSkill(params);
+    const disableModelInvocation =
+      params.rulesyncSkill.getFrontmatter()["disable-model-invocation"];
+    return new FreehandSkill({
+      outputRoot: base.getOutputRoot(),
+      relativeDirPath: base.getRelativeDirPath(),
+      dirName: base.getDirName(),
+      frontmatter: {
+        ...base.getFrontmatter(),
+        ...(disableModelInvocation !== undefined && {
+          "disable-model-invocation": disableModelInvocation,
+        }),
+      },
+      body: base.getBody(),
+      otherFiles: base.getOtherFiles(),
+      validate: params.validate ?? true,
+      global: params.global ?? false,
+    });
+  }
+
+  override toRulesyncSkill(): RulesyncSkill {
+    const base = super.toRulesyncSkill();
+    const disableModelInvocation = this.getFrontmatter()["disable-model-invocation"];
+    if (disableModelInvocation === undefined) {
+      return base;
+    }
+    const frontmatter: RulesyncSkillFrontmatterInput = {
+      ...base.getFrontmatter(),
+      "disable-model-invocation": disableModelInvocation,
+    };
+    return new RulesyncSkill({
+      outputRoot: base.getOutputRoot(),
+      relativeDirPath: base.getRelativeDirPath(),
+      dirName: base.getDirName(),
+      frontmatter,
+      body: base.getBody(),
+      otherFiles: base.getOtherFiles(),
+      validate: true,
+      global: this.global,
+    });
   }
 
   /**

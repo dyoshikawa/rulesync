@@ -1,13 +1,19 @@
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   FREEHAND_CONFIG_FILE_NAME,
   FREEHAND_DIR,
   FREEHAND_HOME_ENV,
 } from "../constants/freehand-paths.js";
-import { sharedConfigFileKey } from "../features/shared/shared-config-gateway.js";
+import {
+  parseSharedConfigFile,
+  sharedConfigFileKey,
+} from "../features/shared/shared-config-gateway.js";
 import type { SharedWritePath } from "../lib/shared-file-derive.js";
+import type { Logger } from "./logger.js";
 import { getToolRulesyncOutputRoot } from "./tool-home.js";
+import { isRecord } from "./type-guards.js";
 
 /**
  * The home Freehand reads when `FREEHAND_HOME` is set, or `undefined` when the
@@ -72,4 +78,42 @@ export function getFreehandRulesyncOutputRoot({
   global: boolean;
 }): string {
   return getToolRulesyncOutputRoot({ nativeOutputRoot, global, toolHome: getFreehandHome });
+}
+
+/**
+ * Warn when a generate is about to replace a non-empty `key` of the user
+ * `config.json` whose value differs from what rulesync writes: rulesync owns
+ * the key, so entries added by hand (a `pre_bash` guard, a server added with
+ * `freehand mcp add`) would be lost without a word. An unparseable file is
+ * left to the write itself, which refuses it.
+ */
+export function warnOnReplacedFreehandConfigKey({
+  existingContent,
+  fileKey,
+  key,
+  generated,
+  filePath,
+  logger,
+}: {
+  existingContent: string;
+  fileKey: string;
+  key: string;
+  generated: unknown;
+  filePath: string;
+  logger?: Logger;
+}): void {
+  if (!logger) return;
+  let existing: unknown;
+  try {
+    existing = parseSharedConfigFile({ fileKey, fileContent: existingContent, filePath })[key];
+  } catch {
+    return;
+  }
+  if (existing === undefined || (isRecord(existing) && Object.keys(existing).length === 0)) {
+    return;
+  }
+  if (isDeepStrictEqual(existing, generated)) return;
+  logger.warn(
+    `Replacing "${key}" in ${filePath}, which differs from what Rulesync generates: Rulesync owns that key, so entries written there by hand or by Freehand are dropped. Import them first (rulesync import --targets freehand --global) to keep them.`,
+  );
 }

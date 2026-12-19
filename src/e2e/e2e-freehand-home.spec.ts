@@ -103,6 +103,10 @@ describe("E2E: FREEHAND_HOME", () => {
       ].join("\n"),
     );
     await writeFileContent(
+      join(freehandHome, "commands", "imported-command.md"),
+      ["---", 'description: "Imported command"', "---", "Imported custom-home command."].join("\n"),
+    );
+    await writeFileContent(
       join(freehandHome, "config.json"),
       JSON.stringify({
         mcp_servers: { imported: { command: "node", args: ["imported.js"] } },
@@ -112,7 +116,7 @@ describe("E2E: FREEHAND_HOME", () => {
 
     await runImport({
       target: "freehand",
-      features: "rules,mcp,skills,hooks",
+      features: "rules,mcp,commands,skills,hooks",
       global: true,
       env,
     });
@@ -125,6 +129,11 @@ describe("E2E: FREEHAND_HOME", () => {
     expect(await readFileContent(join(homeDir, RULESYNC_MCP_RELATIVE_FILE_PATH))).toContain(
       "imported.js",
     );
+    expect(
+      await readFileContent(
+        join(homeDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "imported-command.md"),
+      ),
+    ).toContain("Imported custom-home command");
     expect(
       await readFileContent(
         join(homeDir, RULESYNC_SKILLS_RELATIVE_DIR_PATH, "imported-skill", "SKILL.md"),

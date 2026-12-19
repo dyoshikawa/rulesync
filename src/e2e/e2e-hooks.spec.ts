@@ -2259,7 +2259,7 @@ describe("E2E: hooks (global mode)", () => {
     );
     expect(imported.hooks).toEqual({
       sessionStart: [{ type: "command", command: "start.sh" }],
-      preToolUse: [{ type: "command", command: "guard.sh", timeout: 5 }],
+      preToolUse: [{ type: "command", command: "guard.sh", timeout: 5, matcher: "Bash" }],
     });
   });
 

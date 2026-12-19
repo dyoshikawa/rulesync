@@ -110,8 +110,114 @@ describe("FreehandHooks", () => {
     expect(JSON.parse(hooks.getFileContent())).toEqual({
       hooks: { pre_bash: [{ command: "shell-guard.sh" }] },
     });
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn.mock.calls[0]?.[0]).toContain("Edit|Write");
+    const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+    expect(warnings.filter((message) => message.includes("Edit|Write"))).toHaveLength(1);
+    expect(warnings.some((message) => message.includes("edit-guard.sh"))).toBe(false);
+  });
+
+  it("should warn about the pre_bash payload once per hook written there", async () => {
+    const logger = createMockLogger();
+    await FreehandHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks: makeRulesyncHooks({
+        hooks: {
+          preToolUse: [{ command: "a.sh", matcher: "Bash" }, { command: "b.sh" }],
+          postToolUse: [{ command: "log.sh" }],
+        },
+      }),
+      global: true,
+      logger,
+    });
+
+    const payloadWarnings = logger.warn.mock.calls
+      .map((call) => String(call[0]))
+      .filter((message) => message.includes("only a non-zero exit blocks"));
+    expect(payloadWarnings).toHaveLength(2);
+    expect(payloadWarnings[0]).toContain('"event", "session", "cwd", "command"');
+  });
+
+  it("should skip async preToolUse hooks", async () => {
+    const logger = createMockLogger();
+    const hooks = await FreehandHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks: makeRulesyncHooks({
+        hooks: {
+          preToolUse: [
+            { command: "bg.sh", async: true },
+            { command: "wake.sh", asyncRewake: true },
+            { command: "guard.sh" },
+          ],
+          postToolUse: [{ command: "log.sh", async: true }],
+        },
+      }),
+      global: true,
+      logger,
+    });
+
+    expect(JSON.parse(hooks.getFileContent())).toEqual({
+      hooks: { pre_bash: [{ command: "guard.sh" }], post_bash: [{ command: "log.sh" }] },
+    });
+    const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+    expect(warnings.some((message) => message.includes('async "preToolUse" hook "bg.sh"'))).toBe(
+      true,
+    );
+    expect(
+      warnings.some((message) => message.includes('asyncRewake "preToolUse" hook "wake.sh"')),
+    ).toBe(true);
+  });
+
+  it("should write the shell execution events to the bash events", async () => {
+    const hooks = await FreehandHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks: makeRulesyncHooks({
+        hooks: {
+          preToolUse: [{ command: "tool-guard.sh", matcher: "Bash" }],
+          beforeShellExecution: [{ command: "shell-guard.sh" }],
+          afterShellExecution: [{ command: "shell-log.sh" }],
+        },
+      }),
+      global: true,
+    });
+
+    expect(JSON.parse(hooks.getFileContent())).toEqual({
+      hooks: {
+        pre_bash: [{ command: "tool-guard.sh" }, { command: "shell-guard.sh" }],
+        post_bash: [{ command: "shell-log.sh" }],
+      },
+    });
+  });
+
+  it("should warn when generate replaces hooks that differ from the generated ones", async () => {
+    await writeFileContent(
+      join(testDir, ".freehand", "config.json"),
+      JSON.stringify({ hooks: { pre_bash: ["hand-written-guard.sh"] } }),
+    );
+    const logger = createMockLogger();
+    await FreehandHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks: makeRulesyncHooks({ hooks: { stop: [{ command: "notify.sh" }] } }),
+      global: true,
+      logger,
+    });
+
+    const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+    expect(warnings.some((message) => message.includes('Replacing "hooks"'))).toBe(true);
+  });
+
+  it("should not warn when the existing hooks equal the generated ones", async () => {
+    await writeFileContent(
+      join(testDir, ".freehand", "config.json"),
+      JSON.stringify({ hooks: { post_turn: [{ command: "notify.sh" }] } }),
+    );
+    const logger = createMockLogger();
+    await FreehandHooks.fromRulesyncHooks({
+      outputRoot: testDir,
+      rulesyncHooks: makeRulesyncHooks({ hooks: { stop: [{ command: "notify.sh" }] } }),
+      global: true,
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("should warn when a timeout exceeds Freehand's cap", async () => {
@@ -192,10 +298,10 @@ describe("FreehandHooks", () => {
     expect(imported.hooks).toEqual({
       sessionStart: [{ type: "command", command: "start.sh" }],
       preToolUse: [
-        { type: "command", command: "guard.sh", timeout: 10 },
-        { type: "command", command: "audit.sh" },
+        { type: "command", command: "guard.sh", timeout: 10, matcher: "Bash" },
+        { type: "command", command: "audit.sh", matcher: "Bash" },
       ],
-      postToolUse: [{ type: "command", command: "log.sh" }],
+      postToolUse: [{ type: "command", command: "log.sh", matcher: "Bash" }],
       stop: [{ type: "command", command: "notify.sh" }],
     });
     expect(imported.freehand).toBeUndefined();

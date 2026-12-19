@@ -18,6 +18,7 @@ import {
   getFreehandRelativeDirPath,
   getFreehandRulesyncOutputRoot,
   getFreehandSharedConfigWritePaths,
+  warnOnReplacedFreehandConfigKey,
 } from "../../utils/freehand.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
@@ -50,6 +51,9 @@ const MATCH_ALL_MATCHERS: ReadonlySet<string> = new Set(["", "*", ".*"]);
  * is bash, so a tool hook whose matcher selects one of these runs there.
  */
 const SHELL_TOOL_NAMES = ["Bash", "shell"];
+
+/** The matcher imported `pre_bash` / `post_bash` hooks get. */
+const FREEHAND_BASH_MATCHER = "Bash";
 
 /** Freehand clamps a hook's `timeout_s` to this many seconds. */
 const FREEHAND_MAX_TIMEOUT_S = 120;
@@ -100,6 +104,17 @@ function definitionsToEntries({
         continue;
       }
     }
+    if (nativeEvent === "pre_bash") {
+      if (def.async === true || def.asyncRewake === true) {
+        logger?.warn(
+          `Freehand waits for every "pre_bash" hook before the command runs and has no background hooks: the ${def.asyncRewake === true ? "asyncRewake" : "async"} "${sourceEvent}" hook ${quoteValueForWarning(def.command)} would block each bash command, so it is skipped.`,
+        );
+        continue;
+      }
+      logger?.warn(
+        `Freehand runs the "${sourceEvent}" hook ${quoteValueForWarning(def.command)} as a "pre_bash" hook: it gets {"event", "session", "cwd", "command"} on stdin (not Claude Code's payload), and only a non-zero exit blocks the command; a JSON decision on stdout is not read.`,
+      );
+    }
     const entry: FreehandHookEntry = { command: def.command };
     if (typeof def.timeout === "number") {
       if (def.timeout > FREEHAND_MAX_TIMEOUT_S) {
@@ -143,7 +158,9 @@ function canonicalToFreehandHooks({
       definitions: defs,
       logger,
     });
-    if (entries.length > 0) result[nativeEvent] = entries;
+    // `preToolUse` and `beforeShellExecution` (and their post twins) share
+    // one Freehand event, so their entries are appended in source order.
+    if (entries.length > 0) result[nativeEvent] = [...(result[nativeEvent] ?? []), ...entries];
   }
   return result;
 }
@@ -183,7 +200,13 @@ function freehandHooksToCanonical(hooks: unknown): HooksConfig["hooks"] {
     const event = lookupOwn({ record: FREEHAND_TO_CANONICAL_EVENT_NAMES, key });
     // Freehand runs only its four events, so any other key is not a hook.
     if (event === undefined) continue;
-    const definitions = readFreehandEntries(value);
+    // `pre_bash` / `post_bash` run around bash only, so they come back as tool
+    // hooks scoped to `Bash`: a matcher-less tool hook would run around every
+    // tool in the other targets.
+    const matcher = key === "pre_bash" || key === "post_bash" ? FREEHAND_BASH_MATCHER : undefined;
+    const definitions = readFreehandEntries(value).map((definition) =>
+      matcher === undefined ? definition : { ...definition, matcher },
+    );
     if (definitions.length > 0) canonical[event] = definitions;
   }
   return canonical;
@@ -194,8 +217,10 @@ function freehandHooksToCanonical(hooks: unknown): HooksConfig["hooks"] {
  *
  * Freehand reads hooks only from `hooks` in the user settings file
  * `~/.freehand/config.json` (or `$FREEHAND_HOME/config.json`); a repository
- * cannot add one. Its four events map to `sessionStart`, `preToolUse`,
- * `postToolUse` (bash only) and `stop`. Each hook gets a JSON event object on
+ * cannot add one. Its four events map to `sessionStart`, `preToolUse` /
+ * `beforeShellExecution`, `postToolUse` / `afterShellExecution` (bash only)
+ * and `stop`; import reads the bash events back as tool hooks with a `Bash`
+ * matcher. Each hook gets a JSON event object on
  * stdin (not Claude Code's payload) and any non-zero exit of a `pre_bash` hook
  * blocks the command. The file holds every other Freehand setting, so only the
  * `hooks` key is replaced and the file is never deleted.
@@ -263,15 +288,25 @@ export class FreehandHooks extends ToolHooks {
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
     const existingContent = (await readFileContentOrNull(filePath)) ?? "";
     const hooks = canonicalToFreehandHooks({ config: rulesyncHooks.getJson(), logger });
+    const fileKey = getFreehandConfigSharedFileKey({ global });
+    const generated = Object.keys(hooks).length > 0 ? hooks : undefined;
+    warnOnReplacedFreehandConfigKey({
+      existingContent,
+      fileKey,
+      key: "hooks",
+      generated,
+      filePath,
+      logger,
+    });
     return new FreehandHooks({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
       fileContent: applySharedConfigPatch({
-        fileKey: getFreehandConfigSharedFileKey({ global }),
+        fileKey,
         feature: "hooks",
         existingContent,
-        patch: { hooks: Object.keys(hooks).length > 0 ? hooks : undefined },
+        patch: { hooks: generated },
         filePath,
         logger,
       }),

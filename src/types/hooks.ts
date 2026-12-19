@@ -970,6 +970,9 @@ export const CANONICAL_TO_FREEHAND_EVENT_NAMES: Record<string, string> = {
   sessionStart: "on_session_start",
   preToolUse: "pre_bash",
   postToolUse: "post_bash",
+  // The shell-only events land on the same two bash events.
+  beforeShellExecution: "pre_bash",
+  afterShellExecution: "post_bash",
   stop: "post_turn",
 } satisfies Partial<Record<HookEvent, string>>;
 
@@ -985,10 +988,17 @@ export const FREEHAND_HOOK_EVENTS: readonly HookEvent[] = eventsOf(
  */
 export const FREEHAND_MATCHER_HOOK_EVENTS: readonly HookEvent[] = ["preToolUse", "postToolUse"];
 
-/** Map Freehand's hook events back to canonical camelCase. */
-export const FREEHAND_TO_CANONICAL_EVENT_NAMES: Record<string, string> = invertRecord(
-  CANONICAL_TO_FREEHAND_EVENT_NAMES,
-);
+/**
+ * Map Freehand's hook events back to canonical camelCase. Spelled out rather
+ * than inverted: two canonical events share each bash event, and import reads
+ * them back as the tool events (with a `Bash` matcher, see the adapter).
+ */
+export const FREEHAND_TO_CANONICAL_EVENT_NAMES: Record<string, string> = {
+  on_session_start: "sessionStart",
+  pre_bash: "preToolUse",
+  post_bash: "postToolUse",
+  post_turn: "stop",
+};
 
 export const CANONICAL_TO_FX_EVENT_NAMES: Record<string, string> = {
   sessionStart: "SessionStart",

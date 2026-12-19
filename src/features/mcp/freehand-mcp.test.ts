@@ -127,6 +127,62 @@ describe("FreehandMcp", () => {
     expect(logger.warn.mock.calls[1]?.[0]).toContain("off");
   });
 
+  it("should warn about ${...} placeholders Freehand does not expand", async () => {
+    const logger = createMockLogger();
+    await FreehandMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: makeRulesyncMcp({
+        local: {
+          command: "${TOOLS}/server",
+          args: ["--root", "${WORKSPACE}"],
+          cwd: "${WORKSPACE}",
+          env: { TOKEN: "${MY_TOKEN}" },
+        },
+        remote: { type: "http", url: "https://${HOST}/mcp" },
+        plain: { command: "plain-server", env: { TOKEN: "${MY_TOKEN}" } },
+      }),
+      global: true,
+      logger,
+    });
+
+    const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('"local"');
+    expect(warnings[0]).toContain("command, args, cwd");
+    expect(warnings[1]).toContain('"remote"');
+    expect(warnings[1]).toContain("in url");
+  });
+
+  it("should warn when generate replaces mcp_servers that differ from the generated ones", async () => {
+    await writeFileContent(
+      join(testDir, ".freehand", "config.json"),
+      JSON.stringify({ mcp_servers: { added: { command: "added-by-hand" } } }),
+    );
+    const logger = createMockLogger();
+    await FreehandMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: makeRulesyncMcp({ kept: { command: "kept-server" } }),
+      global: true,
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]?.[0]).toContain('Replacing "mcp_servers"');
+
+    const quietLogger = createMockLogger();
+    await writeFileContent(
+      join(testDir, ".freehand", "config.json"),
+      JSON.stringify({ mcp_servers: { kept: { command: "kept-server" } } }),
+    );
+    await FreehandMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: makeRulesyncMcp({ kept: { command: "kept-server" } }),
+      global: true,
+      logger: quietLogger,
+    });
+    expect(quietLogger.warn).not.toHaveBeenCalled();
+  });
+
   it("should retract mcp_servers when no server is left", async () => {
     await writeFileContent(
       join(testDir, ".freehand", "config.json"),

@@ -13,6 +13,7 @@ describe("FreehandCommand", () => {
   let testDir: string;
   let cleanup: () => Promise<void>;
   const originalFreehandHome = process.env.FREEHAND_HOME;
+  const originalHomeDir = process.env.HOME_DIR;
 
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory());
@@ -24,6 +25,8 @@ describe("FreehandCommand", () => {
     vi.restoreAllMocks();
     if (originalFreehandHome === undefined) delete process.env.FREEHAND_HOME;
     else process.env.FREEHAND_HOME = originalFreehandHome;
+    if (originalHomeDir === undefined) delete process.env.HOME_DIR;
+    else process.env.HOME_DIR = originalHomeDir;
   });
 
   const makeRulesyncCommand = ({
@@ -86,6 +89,24 @@ describe("FreehandCommand", () => {
     expect(rulesyncCommand.getBody()).toBe("Fix issue $ARGUMENTS.");
   });
 
+  it("should import from FREEHAND_HOME into the rulesync home", async () => {
+    const freehandHome = join(testDir, "custom-freehand");
+    process.env.FREEHAND_HOME = freehandHome;
+    process.env.HOME_DIR = testDir;
+    await writeFileContent(
+      join(freehandHome, "commands", "fix-issue.md"),
+      ["---", "description: Fix an issue", "---", "Fix it."].join("\n"),
+    );
+
+    const command = await FreehandCommand.fromFile({
+      outputRoot: freehandHome,
+      relativeFilePath: "fix-issue.md",
+      global: true,
+    });
+
+    expect(command.toRulesyncCommand().getOutputRoot()).toBe(testDir);
+  });
+
   it("should refuse a command name Freehand would not load", () => {
     const accepted = ["review.md", "Fix_Issue-2.md", `${"a".repeat(40)}.md`];
     for (const relativeFilePath of accepted) {
@@ -105,6 +126,26 @@ describe("FreehandCommand", () => {
           global: false,
         }),
       ).toContain("Freehand loads a command only when its file name");
+    }
+  });
+
+  it("should refuse a command named after one of Freehand's own commands", () => {
+    for (const relativeFilePath of ["diff.md", "Help.md", "exit.md", "branch.md"]) {
+      expect(
+        FreehandCommand.getWriteBlockReason({
+          rulesyncCommand: makeRulesyncCommand({ relativeFilePath }),
+          global: false,
+        }),
+      ).toContain("one of Freehand's own commands");
+    }
+    // `init` and `review` are built-in prompts a command file replaces.
+    for (const relativeFilePath of ["init.md", "review.md"]) {
+      expect(
+        FreehandCommand.getWriteBlockReason({
+          rulesyncCommand: makeRulesyncCommand({ relativeFilePath }),
+          global: false,
+        }),
+      ).toBeNull();
     }
   });
 });
