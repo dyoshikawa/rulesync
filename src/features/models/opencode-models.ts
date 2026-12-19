@@ -737,7 +737,9 @@ export function warnIgnoredOpencodeDiscovery({
   const blockProviders: Record<string, OpencodeModelProvider> =
     toolTarget === "opencode" ? (config.opencode?.providers ?? {}) : {};
   for (const [id, provider] of Object.entries(providers)) {
-    if (!Object.hasOwn(provider, "discovery") || Object.hasOwn(blockProviders, id)) continue;
+    // `null` only says "no discovery", which every target already does.
+    if (provider.discovery === undefined || provider.discovery === null) continue;
+    if (Object.hasOwn(blockProviders, id)) continue;
     logger.warn(
       toolTarget === "opencode"
         ? `OpenCode models: provider "${id}" sets \`discovery\` outside the \`opencode\` block, where it is ignored; set it on \`opencode.providers.${id}\` in .rulesync/models.jsonc.`

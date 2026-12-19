@@ -36,12 +36,14 @@ import {
 } from "../shared/shared-config-gateway.js";
 import {
   forTargetModelConfig,
+  type GooseModelProvider,
   type ModelsDefault,
   ModelsDefaultSchema,
   resolveDefaultModelId,
   type RulesyncModel,
   type RulesyncModelProvider,
   type RulesyncModels,
+  type RulesyncModelsFile,
 } from "./rulesync-models.js";
 import {
   ToolModels,
@@ -70,6 +72,8 @@ const GooseProviderSchema = z.looseObject({
   base_url: z.optional(z.string()),
   models: z.optional(z.array(GooseModelSchema)),
   requires_auth: z.optional(z.boolean()),
+  // Goose writes `null` for a provider it creates without one.
+  dynamic_models: z.optional(z.nullable(z.boolean())),
 });
 
 type GooseModel = z.infer<typeof GooseModelSchema>;
@@ -338,10 +342,13 @@ function checkGooseProvider({
 export function toGooseProvider({
   id,
   provider,
+  dynamicModels,
   logger,
 }: {
   id: string;
   provider: RulesyncModelProvider;
+  /** `dynamic_models` from the provider in the `goose` block, if it sets one. */
+  dynamicModels?: boolean;
   logger?: Logger;
 }): GooseProvider | undefined {
   const checked = checkGooseProvider({ id, provider });
@@ -377,7 +384,20 @@ export function toGooseProvider({
     base_url: toGooseBaseUrl({ engine, api }),
     models,
     requires_auth: apiKeyEnv !== undefined,
+    ...(dynamicModels !== undefined && { dynamic_models: dynamicModels }),
   };
+}
+
+/**
+ * The `dynamic_models` a provider file gets when neither the `goose` block nor
+ * the existing file sets one: `false` when models are declared, so Goose lists
+ * the declared models instead of the endpoint's, and nothing otherwise, so
+ * Goose asks the endpoint (its default).
+ *
+ * @see https://github.com/aaif-goose/goose/pull/14184
+ */
+function defaultGooseDynamicModels(modelCount: number): false | undefined {
+  return modelCount > 0 ? false : undefined;
 }
 
 function fromGooseApiKeyEnv({
@@ -465,6 +485,8 @@ const GOOSE_MAPPED_MODEL_FIELDS = [
  * same ID: the fields Rulesync maps are replaced, and every other field of the
  * file and of its models is kept. An `auth` command in the file is kept as the
  * credential, because Goose refuses a provider that also sets `api_key_env`.
+ * `dynamic_models` comes from the `goose` block, else from the file, else
+ * from {@link defaultGooseDynamicModels}.
  */
 export function mergeGooseProvider({
   relativePath,
@@ -477,16 +499,60 @@ export function mergeGooseProvider({
   generated: GooseProvider;
   logger?: Logger;
 }): Record<string, unknown> {
-  if (existingContent === null || existingContent.trim() === "") return generated;
+  const existing = parseExistingGooseProvider({ relativePath, existingContent, logger });
+  const merged =
+    existing === undefined
+      ? { ...generated }
+      : mergeOverExisting({ existing, generated, relativePath, logger });
+  const modelCount = generated.models?.length ?? 0;
+  if (typeof merged.dynamic_models !== "boolean") {
+    const fallback = defaultGooseDynamicModels(modelCount);
+    if (fallback !== undefined) merged.dynamic_models = fallback;
+  }
+  if (merged.dynamic_models === false && modelCount === 0) {
+    logger?.warn(
+      `Goose models: ${relativePath} sets \`dynamic_models: false\` but declares no models; Goose 1.64.0 and earlier refuse such a provider, and later versions list the models.dev catalog for it.`,
+    );
+  }
+  if (existing !== undefined && !isDeepStrictEqual(existing, merged)) {
+    logger?.warn(
+      `Goose models: updating ${relativePath} with the generated provider (fields Rulesync has no slot for are kept).`,
+    );
+  }
+  return merged;
+}
+
+function parseExistingGooseProvider({
+  relativePath,
+  existingContent,
+  logger,
+}: {
+  relativePath: string;
+  existingContent: string | null;
+  logger?: Logger;
+}): Record<string, unknown> | undefined {
+  if (existingContent === null || existingContent.trim() === "") return undefined;
   let existing: unknown;
   try {
     existing = JSON.parse(existingContent);
   } catch {
     logger?.warn(`Goose models: replacing ${relativePath}, which is not valid JSON.`);
-    return generated;
+    return undefined;
   }
-  if (!isRecord(existing)) return generated;
+  return isRecord(existing) ? existing : undefined;
+}
 
+function mergeOverExisting({
+  existing,
+  generated,
+  relativePath,
+  logger,
+}: {
+  existing: Record<string, unknown>;
+  generated: GooseProvider;
+  relativePath: string;
+  logger?: Logger;
+}): Record<string, unknown> {
   const existingModels = Array.isArray(existing.models) ? existing.models.filter(isRecord) : [];
   const models = (generated.models ?? []).map((model) => {
     const previous = existingModels.find((candidate) => candidate.name === model.name);
@@ -498,11 +564,6 @@ export function mergeGooseProvider({
       `Goose models: ${relativePath} authenticates with \`auth.command\`, which Goose does not allow next to \`api_key_env\`, so the file keeps its command and the \`env\` name is not written.`,
     );
     merged.api_key_env = "";
-  }
-  if (!isDeepStrictEqual(existing, merged)) {
-    logger?.warn(
-      `Goose models: updating ${relativePath} with the generated provider (fields Rulesync has no slot for are kept).`,
-    );
   }
   return merged;
 }
@@ -769,14 +830,24 @@ export class GooseModels extends ToolModels {
     rulesyncModels: RulesyncModels;
     logger?: Logger;
   }): Promise<ToolFile[]> {
-    const { providers } = forTargetModelConfig({
-      config: rulesyncModels.getJson(),
-      toolTarget: "goose",
-    });
+    const config = rulesyncModels.getJson();
+    const { providers } = forTargetModelConfig({ config, toolTarget: "goose" });
+    const gooseProviders = config.goose?.providers ?? {};
     const files: ToolFile[] = [];
     for (const [id, provider] of Object.entries(providers)) {
       if (isPrototypePollutionKey(id)) continue;
-      const entry = toGooseProvider({ id, provider, logger });
+      const gooseProvider = Object.hasOwn(gooseProviders, id) ? gooseProviders[id] : undefined;
+      if (gooseProvider === undefined && Object.hasOwn(provider, "dynamic_models")) {
+        logger?.warn(
+          `Goose models: provider "${id}" sets \`dynamic_models\` outside the \`goose\` block, where it is ignored; set it on \`goose.providers.${id}\` in .rulesync/models.jsonc.`,
+        );
+      }
+      const entry = toGooseProvider({
+        id,
+        provider,
+        dynamicModels: gooseProvider?.dynamic_models,
+        logger,
+      });
       if (!entry) continue;
       const relativeFilePath = `${id}.json`;
       const existingContent = await readFileContentOrNull(
@@ -807,16 +878,27 @@ export class GooseModels extends ToolModels {
 
   toRulesyncModels(): RulesyncModels {
     const providers: Record<string, RulesyncModelProvider> = {};
+    // A `dynamic_models` that generate would not write by itself is kept in
+    // the `goose` block, so the shared provider stays free of Goose-only keys.
+    const gooseProviders: Record<string, GooseModelProvider> = {};
     for (const [id, provider] of Object.entries(this.providers)) {
       const entry = fromGooseProvider({ id, provider, logger: this.logger });
-      if (entry) providers[id] = entry;
+      if (!entry) continue;
+      providers[id] = entry;
+      const dynamicModels = provider.dynamic_models;
+      if (
+        typeof dynamicModels === "boolean" &&
+        dynamicModels !== defaultGooseDynamicModels(Object.keys(entry.models ?? {}).length)
+      ) {
+        gooseProviders[id] = { ...entry, dynamic_models: dynamicModels };
+      }
     }
-    return this.toRulesyncModelsDefault({
-      json: {
-        providers,
-        ...(this.defaultValue !== undefined && { default: this.defaultValue }),
-      },
-    });
+    const json: RulesyncModelsFile = {
+      providers,
+      ...(this.defaultValue !== undefined && { default: this.defaultValue }),
+      ...(Object.keys(gooseProviders).length > 0 && { goose: { providers: gooseProviders } }),
+    };
+    return this.toRulesyncModelsDefault({ json });
   }
 
   validate(): ValidationResult {

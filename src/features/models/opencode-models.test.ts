@@ -814,6 +814,7 @@ describe("OpenCode V2 mapping", () => {
         providers: {
           shared: { discovery: { format: "openai" } },
           gw: { discovery: { format: "openai" } },
+          off: { discovery: null },
         },
         opencode: { providers: { gw: { discovery: { format: "openai" } } } },
         opencodev1: { providers: { v1: { discovery: { format: "openai" } } } },

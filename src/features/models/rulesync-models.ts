@@ -94,6 +94,19 @@ const ModelsToolOverrideSchema = z.looseObject({
   providers: z.optional(z.record(z.string(), RulesyncModelProviderSchema)),
 });
 
+// Goose's block also takes `dynamic_models` on a provider: whether Goose asks
+// the endpoint for its model list instead of using the declared `models`.
+// It is Goose-only, so it is read from this block and not from the shared
+// providers.
+const GooseModelProviderSchema = z.extend(RulesyncModelProviderSchema, {
+  dynamic_models: z.optional(z.boolean()),
+});
+
+const GooseModelsToolOverrideSchema = z.looseObject({
+  default: z.optional(ModelsDefaultSchema),
+  providers: z.optional(z.record(z.string(), GooseModelProviderSchema)),
+});
+
 /** Tool targets that read a tool-scoped override block from the models file. */
 export const MODELS_OVERRIDE_TOOL_TARGETS = [
   "goose",
@@ -136,7 +149,7 @@ export const RulesyncModelsFileSchema = z.looseObject({
   $schema: z.optional(z.string()),
   providers: z.record(z.string(), RulesyncModelProviderSchema),
   default: z.optional(ModelsDefaultSchema),
-  goose: z.optional(ModelsToolOverrideSchema),
+  goose: z.optional(GooseModelsToolOverrideSchema),
   hermesagent: z.optional(ModelsToolOverrideSchema),
   junie: z.optional(ModelsToolOverrideSchema),
   opencode: z.optional(OpencodeModelsToolOverrideSchema),
@@ -147,6 +160,7 @@ export const RulesyncModelsFileSchema = z.looseObject({
 
 export type RulesyncModel = z.infer<typeof RulesyncModelSchema>;
 export type RulesyncModelProvider = z.infer<typeof RulesyncModelProviderSchema>;
+export type GooseModelProvider = z.infer<typeof GooseModelProviderSchema>;
 export type RulesyncModelsFile = z.infer<typeof RulesyncModelsFileSchema>;
 export type ModelsDefault = z.infer<typeof ModelsDefaultSchema>;
 
