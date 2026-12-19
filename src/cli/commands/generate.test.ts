@@ -27,7 +27,9 @@ vi.mock("../../lib/watch.js", async () => {
   const actual = await vi.importActual<typeof import("../../lib/watch.js")>("../../lib/watch.js");
   return {
     ...actual,
-    watchTargets: vi.fn().mockReturnValue({ close: vi.fn(), ready: Promise.resolve() }),
+    watchTargets: vi
+      .fn()
+      .mockReturnValue({ close: vi.fn(async () => {}), ready: Promise.resolve() }),
   };
 });
 vi.mock("es-toolkit", () => ({
@@ -72,6 +74,7 @@ describe("generateCommand", () => {
       getDeriveSubprojectPathFromGlobs: vi.fn().mockReturnValue(false),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
       getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
+      getPreservedSkillNames: vi.fn().mockReturnValue([]),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getDryRun: vi.fn().mockReturnValue(false),
       getCheck: vi.fn().mockReturnValue(false),
@@ -1807,13 +1810,25 @@ describe("generateCommand", () => {
 
       // The watcher blocks until it is interrupted, so stop it as soon as it
       // is up — reaching that point at all is what this test is asserting.
+      // Shutting down then waits for the file watchers to close.
+      const { promise: watcherClosed, resolve: finishWatcherClose } = Promise.withResolvers<void>();
+      const close = vi.fn(() => watcherClosed);
       vi.mocked(watchTargets).mockImplementation(() => {
         setTimeout(() => process.emit("SIGINT"), 0);
-        return { close: vi.fn(), ready: Promise.resolve() } as any;
+        return { close, ready: Promise.resolve() };
       });
 
-      await expect(generateCommand(mockLogger, { watch: true })).resolves.toBeUndefined();
+      let finished = false;
+      const command = generateCommand(mockLogger, { watch: true }).then(() => {
+        finished = true;
+      });
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(finished).toBe(false);
 
+      finishWatcherClose();
+      await command;
+      expect(finished).toBe(true);
       expect(vi.mocked(watchTargets)).toHaveBeenCalled();
       expect(mockLogger.info).toHaveBeenCalledWith("Still watching for changes...");
     });

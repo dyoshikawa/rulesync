@@ -19,6 +19,7 @@ import {
   validateNpmRegistryUrl,
   verifyTarballIntegrity,
 } from "./npm-client.js";
+import { registryForLockfile } from "./npm-sources-lock.js";
 
 // Obviously-fake placeholder token for tests (never a real credential).
 const FAKE_TOKEN = "npm-test-token-placeholder";
@@ -226,6 +227,39 @@ describe("buildPackumentUrl", () => {
     expect(
       buildPackumentUrl({ registryUrl: "https://registry.npmjs.org", packageName: "my-pkg" }),
     ).toBe("https://registry.npmjs.org/my-pkg");
+  });
+
+  it.each([
+    ["https://r.example/npm?x=1", "my-pkg", "https://r.example/npm/my-pkg"],
+    ["https://r.example/npm/?x=1", "my-pkg", "https://r.example/npm/my-pkg"],
+    ["https://r.example/npm#top", "my-pkg", "https://r.example/npm/my-pkg"],
+    ["https://r.example/npm?x=1#top", "my-pkg", "https://r.example/npm/my-pkg"],
+    ["https://r.example?x=1", "my-pkg", "https://r.example/my-pkg"],
+    ["https://r.example:8443/npm?x=1", "my-pkg", "https://r.example:8443/npm/my-pkg"],
+    ["https://u:p@r.example/npm?x=1", "my-pkg", "https://u:p@r.example/npm/my-pkg"],
+    ["https://r.example/npm?x=1", "@acme/skills", "https://r.example/npm/@acme%2Fskills"],
+  ])(
+    "keeps the registry path of %s, which has a query string or a fragment",
+    (registryUrl, packageName, url) => {
+      expect(buildPackumentUrl({ registryUrl, packageName })).toBe(url);
+    },
+  );
+
+  it.each([
+    "https://registry.npmjs.org",
+    "https://r.example/npm",
+    "https://r.example/npm/",
+    "https://r.example/npm?x=1",
+    "https://r.example/npm/?x=1",
+    "https://r.example/npm#top",
+    "https://r.example/npm?x=1#top",
+    "https://r.example:8443/a/b?x=1",
+    "https://u:p@r.example/npm?x=1",
+  ])("requests the path the lockfile records for %s", (registryUrl) => {
+    const recorded = new URL(registryForLockfile(registryUrl)).pathname;
+    const expected = `${recorded.endsWith("/") ? recorded : `${recorded}/`}pkg`;
+
+    expect(new URL(buildPackumentUrl({ registryUrl, packageName: "pkg" })).pathname).toBe(expected);
   });
 
   it("rejects package names that would inject extra URL path segments", () => {
@@ -696,6 +730,28 @@ describe("URLs of a scoped package in error messages", () => {
     await expect(
       fetchPackument({ registryUrl: "http://localhost:4873", packageName: "@acme/skills" }),
     ).rejects.toThrow("Network error while requesting http://localhost:4873/@acme%2Fskills");
+  });
+
+  it.each([
+    "https://r.example/npm?token=SECRET",
+    "https://r.example/npm#SECRET",
+    "https://r.example/npm?token=SECRET#SECRET",
+  ])("names the registry path when the registry URL is %s", async (registryUrl) => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      fetchPackument({
+        registryUrl,
+        packageName: "@acme/skills",
+      }),
+    ).rejects.toMatchObject({
+      message: "Network error while requesting https://r.example/npm/@acme%2Fskills",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://r.example/npm/@acme%2Fskills",
+      expect.anything(),
+    );
   });
 
   it("names the whole tarball URL when the download fails", async () => {
