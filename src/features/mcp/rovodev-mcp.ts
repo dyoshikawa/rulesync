@@ -439,6 +439,13 @@ export type RovodevMcpLayout = {
    * (`rovo mcp` opens `~/.rovo/mcp.json`); Rovo Dev's docs disagree about theirs.
    */
   globalMcpFileIsDefault: boolean;
+  /**
+   * Whether the product matches `mcp.disabledMcpServers` entries against server
+   * names. Rovo CLI matches them against its own server identifier (for a stdio
+   * server, `stdio:<command>:<args>`), so a name written there switches nothing
+   * off and a disabled server is left out of `mcp.json` instead.
+   */
+  disablesServersByName: boolean;
 };
 
 export const ROVODEV_MCP_LAYOUT: RovodevMcpLayout = {
@@ -448,6 +455,7 @@ export const ROVODEV_MCP_LAYOUT: RovodevMcpLayout = {
   productName: "Rovo Dev",
   alternateMcpFileName: ROVODEV_ALTERNATE_MCP_FILE_NAME,
   globalMcpFileIsDefault: false,
+  disablesServersByName: true,
 };
 
 /**
@@ -1039,6 +1047,14 @@ export class RovodevMcp extends ToolMcp {
               rovodevEnableInstructions: enableInstructions,
             }),
           };
+          if (record.disabled === true && !layout.disablesServersByName) {
+            logger?.warn(
+              `${layout.productName} MCP: skipping disabled server "${name}". ${layout.productName} matches ` +
+                `mcp.disabledMcpServers against its own server identifier, not the server name, so ` +
+                `rulesync cannot switch it off.`,
+            );
+            return null;
+          }
           if (record.disabled === true && !canWriteDisableToggle) {
             logger?.warn(
               `${layout.productName} MCP: skipping disabled server "${name}" because config.yml cannot be ` +
@@ -1102,16 +1118,16 @@ export class RovodevMcp extends ToolMcp {
     const servers = targeted.getMcpServers();
     // Only servers whose entry is actually emitted to `mcp.json` count as
     // managed here: one with an unsupported transport (`ws`) is skipped by
-    // `toRovodevServer`, so its name must neither gain a stale toggle nor
-    // strip a same-named user-authored entry from the existing disabled list.
-    const managedNames = Object.keys(servers).filter(
-      (name) =>
-        toRovodevServer({
-          name,
-          server: servers[name] as Record<string, unknown>,
-          productName: layout.productName,
-        }) !== null,
-    );
+    // `toRovodevServer`, and a disabled one is skipped where the product does
+    // not disable servers by name, so its name must neither gain a stale toggle
+    // nor strip a same-named user-authored entry from the existing disabled list.
+    const managedNames = Object.keys(servers).filter((name) => {
+      const server = servers[name] as Record<string, unknown>;
+      if (server.disabled === true && !layout.disablesServersByName) {
+        return false;
+      }
+      return toRovodevServer({ name, server, productName: layout.productName }) !== null;
+    });
     const disabledNames = managedNames.filter((name) => {
       const server = servers[name];
       return isRecord(server) && server.disabled === true;

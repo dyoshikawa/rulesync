@@ -20,5 +20,6 @@ export class RovoMcp extends RovodevMcp {
     productName: "Rovo CLI",
     alternateMcpFileName: undefined,
     globalMcpFileIsDefault: true,
+    disablesServersByName: false,
   };
 }

@@ -64,7 +64,32 @@ describe("RovoMcp", () => {
     expect(mcp.shouldSkipCreationWhenPayloadEmpty()).toBe(true);
   });
 
-  it("should point mcpConfigPath at ~/.rovo/mcp.json and switch disabled servers off there", async () => {
+  it("should leave a disabled server out of ~/.rovo/mcp.json, since Rovo CLI does not disable by name", async () => {
+    const logger = createMockLogger();
+    const rulesyncMcp = makeRulesyncMcp({
+      mcpServers: { on: { command: "on" }, off: { command: "off", disabled: true } },
+    });
+
+    const mcp = await RovoMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp,
+      global: true,
+      logger,
+    });
+
+    expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({ on: { command: "on" } });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Rovo CLI MCP: skipping disabled server "off". Rovo CLI matches mcp.disabledMcpServers against ' +
+        "its own server identifier, not the server name, so rulesync cannot switch it off.",
+    );
+  });
+
+  it("should point mcpConfigPath at ~/.rovo/mcp.json and keep server names out of disabledMcpServers", async () => {
+    await ensureDir(join(testDir, ".rovo"));
+    await writeFileContent(
+      join(testDir, ".rovo", "config.yml"),
+      "mcp:\n  disabledMcpServers:\n    - 'stdio:legacy:--serve'\n",
+    );
     const logger = createMockLogger();
     const rulesyncMcp = makeRulesyncMcp({
       mcpServers: { on: { command: "on" }, off: { command: "off", disabled: true } },
@@ -82,7 +107,9 @@ describe("RovoMcp", () => {
     expect(auxiliary[0]!.getRelativeFilePath()).toBe("config.yml");
     const content = auxiliary[0]!.getFileContent();
     expect(content).toContain("mcpConfigPath: ~/.rovo/mcp.json");
-    expect(content).toContain("- 'off'");
+    // The user's own entry, in Rovo CLI's identifier form, stays as it is.
+    expect(content).toContain("- stdio:legacy:--serve");
+    expect(content).not.toContain("off");
     // `~/.rovo/mcp.json` is already Rovo CLI's default, so naming it is a note,
     // not the machine-wide warning Rovo Dev's pointer gets.
     expect(logger.info).toHaveBeenCalledWith(
