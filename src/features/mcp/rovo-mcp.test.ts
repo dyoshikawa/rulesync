@@ -183,6 +183,33 @@ describe("RovoMcp", () => {
     expect(auxiliary[0]!.getFileContent()).toContain("mcpConfigPath: ~/.rovo/mcp.json");
   });
 
+  it.each([
+    ["no ~/.rovo/config.yml", undefined],
+    ["an empty ~/.rovo/config.yml", ""],
+  ])(
+    "should import ~/.rovo/mcp.json without a warning when there is %s",
+    async (_label, config) => {
+      await ensureDir(join(testDir, ".rovo"));
+      await writeFileContent(
+        join(testDir, ".rovo", "mcp.json"),
+        JSON.stringify({ mcpServers: { kept: { command: "kept" } } }),
+      );
+      if (config !== undefined) {
+        await writeFileContent(join(testDir, ".rovo", "config.yml"), config);
+      }
+      const logger = createMockLogger();
+
+      const mcp = await RovoMcp.fromFile({ outputRoot: testDir, global: true, logger });
+
+      expect(JSON.parse(mcp.toRulesyncMcp().getFileContent()).mcpServers).toEqual({
+        kept: { command: "kept" },
+      });
+      // `rovo config` creates an empty config.yml, and Rovo CLI then reads
+      // ~/.rovo/mcp.json, so a missing pointer is not worth a warning.
+      expect(logger.warn).not.toHaveBeenCalled();
+    },
+  );
+
   it("should import ~/.rovo/mcp.json with the disabled toggle from ~/.rovo/config.yml", async () => {
     await ensureDir(join(testDir, ".rovo"));
     await writeFileContent(

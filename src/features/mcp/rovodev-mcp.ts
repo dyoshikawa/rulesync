@@ -327,10 +327,14 @@ async function resolveRovodevMcpImportPath({
   const configuredPath = mcp.mcpConfigPath;
 
   if (configuredPath === undefined) {
-    logger?.warn(
-      `${layout.productName} MCP: mcp.mcpConfigPath is unset in ${join(layout.dir, ROVODEV_CONFIG_FILE_NAME)}. ` +
-        `Importing ${join(layout.dir, ROVODEV_MCP_FILE_NAME)}, which may not be the file ${layout.productName} reads.`,
-    );
+    // Without a pointer Rovo CLI reads the global `mcp.json` anyway, so the
+    // fallback is the right file and there is nothing to caution about.
+    if (!pointerRestatesDefault({ global, layout })) {
+      logger?.warn(
+        `${layout.productName} MCP: mcp.mcpConfigPath is unset in ${join(layout.dir, ROVODEV_CONFIG_FILE_NAME)}. ` +
+          `Importing ${join(layout.dir, ROVODEV_MCP_FILE_NAME)}, which may not be the file ${layout.productName} reads.`,
+      );
+    }
     return fallback;
   }
   if (typeof configuredPath !== "string" || configuredPath.trim() === "") {
@@ -448,7 +452,7 @@ export type RovodevMcpLayout = {
   disablesServersByName: boolean;
 };
 
-export const ROVODEV_MCP_LAYOUT: RovodevMcpLayout = {
+const ROVODEV_MCP_LAYOUT: RovodevMcpLayout = {
   toolTarget: "rovodev",
   dir: ROVODEV_DIR,
   configSharedFileKey: ROVODEV_CONFIG_SHARED_FILE_KEY,
