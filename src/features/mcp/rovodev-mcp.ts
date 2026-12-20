@@ -9,6 +9,7 @@ import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { ValidationResult } from "../../types/ai-file.js";
 import { isMcpServers } from "../../types/mcp.js";
 import { ToolFile } from "../../types/tool-file.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import {
   pathEscapesRoot,
@@ -135,11 +136,17 @@ function readEnableInstructions(rawServer: unknown): boolean | undefined {
   return typeof raw === "boolean" ? raw : undefined;
 }
 
-function toRovodevServer(
-  name: string,
-  server: Record<string, unknown>,
-  logger?: Logger,
-): Record<string, unknown> | null {
+function toRovodevServer({
+  name,
+  server,
+  logger,
+  productName,
+}: {
+  name: string;
+  server: Record<string, unknown>;
+  logger?: Logger;
+  productName: string;
+}): Record<string, unknown> | null {
   // `disabled` is dropped from the entry: `mcp.json` has no such key. The
   // toggle itself is written to `mcp.disabledMcpServers` in `config.yml` by
   // `getAuxiliaryFiles`, so the server definition survives and can be
@@ -165,7 +172,7 @@ function toRovodevServer(
     // Skip the whole entry rather than emit one whose transport is anyone's
     // guess, matching the Kimi Code adapter over the same vocabulary.
     logger?.warn(
-      `Rovo Dev MCP: skipping "${name}" because the "${declared}" transport is unsupported.`,
+      `${productName} MCP: skipping "${name}" because the "${declared}" transport is unsupported.`,
     );
     return null;
   }
@@ -205,11 +212,13 @@ function fromRovodevServer(server: Record<string, unknown>): Record<string, unkn
  */
 async function readRovodevConfigYaml({
   outputRoot,
+  layout,
 }: {
   outputRoot: string;
+  layout: RovodevMcpLayout;
 }): Promise<Record<string, unknown> | null> {
   const content = await readFileContentOrNull(
-    join(outputRoot, ROVODEV_DIR, ROVODEV_CONFIG_FILE_NAME),
+    join(outputRoot, layout.dir, ROVODEV_CONFIG_FILE_NAME),
   );
   if (content === null) {
     return null;
@@ -217,7 +226,7 @@ async function readRovodevConfigYaml({
   return parseSharedConfig({
     format: "yaml",
     fileContent: content,
-    filePath: join(ROVODEV_DIR, ROVODEV_CONFIG_FILE_NAME),
+    filePath: join(layout.dir, ROVODEV_CONFIG_FILE_NAME),
   });
 }
 
@@ -250,11 +259,13 @@ function resolveMcpConfigCandidatePath({
   global,
   normalizedPath,
   configuredPath,
+  layout,
 }: {
   outputRoot: string;
   global: boolean;
   normalizedPath: string;
   configuredPath: string;
+  layout: RovodevMcpLayout;
 }): McpConfigCandidateResult {
   if (global && normalizedPath.startsWith("~/")) {
     return { path: resolve(outputRoot, normalizedPath.slice(2)) };
@@ -269,9 +280,9 @@ function resolveMcpConfigCandidatePath({
     // is.
     return {
       rejectionMessage:
-        `Rovo Dev MCP: mcp.mcpConfigPath is ${quoteValueForWarning(configuredPath)} in project scope. ` +
+        `${layout.productName} MCP: mcp.mcpConfigPath is ${quoteValueForWarning(configuredPath)} in project scope. ` +
         `A home-anchored path cannot be imported as part of a project, so importing ` +
-        `${join(ROVODEV_DIR, ROVODEV_MCP_FILE_NAME)} instead.`,
+        `${join(layout.dir, ROVODEV_MCP_FILE_NAME)} instead.`,
     };
   }
   if (isAbsolute(normalizedPath)) {
@@ -282,9 +293,9 @@ function resolveMcpConfigCandidatePath({
   }
   return {
     rejectionMessage:
-      `Rovo Dev MCP: mcp.mcpConfigPath is ${quoteValueForWarning(configuredPath)} in global scope. ` +
+      `${layout.productName} MCP: mcp.mcpConfigPath is ${quoteValueForWarning(configuredPath)} in global scope. ` +
       `Only home-anchored or absolute paths can be imported safely, so importing ` +
-      `${join(ROVODEV_DIR, ROVODEV_MCP_FILE_NAME)} instead.`,
+      `${join(layout.dir, ROVODEV_MCP_FILE_NAME)} instead.`,
   };
 }
 
@@ -299,15 +310,17 @@ async function resolveRovodevMcpImportPath({
   global,
   config,
   logger,
+  layout,
 }: {
   outputRoot: string;
   global: boolean;
   config: Record<string, unknown> | null;
   logger?: Logger;
+  layout: RovodevMcpLayout;
 }): Promise<RovodevMcpImportPath> {
   const fallback: RovodevMcpImportPath = {
-    filePath: join(outputRoot, ROVODEV_DIR, ROVODEV_MCP_FILE_NAME),
-    relativeDirPath: ROVODEV_DIR,
+    filePath: join(outputRoot, layout.dir, ROVODEV_MCP_FILE_NAME),
+    relativeDirPath: layout.dir,
     relativeFilePath: ROVODEV_MCP_FILE_NAME,
   };
   const mcp = config && isRecord(config.mcp) ? config.mcp : {};
@@ -315,15 +328,15 @@ async function resolveRovodevMcpImportPath({
 
   if (configuredPath === undefined) {
     logger?.warn(
-      `Rovo Dev MCP: mcp.mcpConfigPath is unset in ${join(ROVODEV_DIR, ROVODEV_CONFIG_FILE_NAME)}. ` +
-        `Importing ${join(ROVODEV_DIR, ROVODEV_MCP_FILE_NAME)}, which may not be the file Rovo Dev reads.`,
+      `${layout.productName} MCP: mcp.mcpConfigPath is unset in ${join(layout.dir, ROVODEV_CONFIG_FILE_NAME)}. ` +
+        `Importing ${join(layout.dir, ROVODEV_MCP_FILE_NAME)}, which may not be the file ${layout.productName} reads.`,
     );
     return fallback;
   }
   if (typeof configuredPath !== "string" || configuredPath.trim() === "") {
     logger?.warn(
-      `Rovo Dev MCP: mcp.mcpConfigPath in ${join(ROVODEV_DIR, ROVODEV_CONFIG_FILE_NAME)} must be a ` +
-        `non-empty string. Importing ${join(ROVODEV_DIR, ROVODEV_MCP_FILE_NAME)} instead.`,
+      `${layout.productName} MCP: mcp.mcpConfigPath in ${join(layout.dir, ROVODEV_CONFIG_FILE_NAME)} must be a ` +
+        `non-empty string. Importing ${join(layout.dir, ROVODEV_MCP_FILE_NAME)} instead.`,
     );
     return fallback;
   }
@@ -334,6 +347,7 @@ async function resolveRovodevMcpImportPath({
     global,
     normalizedPath,
     configuredPath,
+    layout,
   });
   if ("rejectionMessage" in candidateResult) {
     logger?.warn(candidateResult.rejectionMessage);
@@ -349,8 +363,8 @@ async function resolveRovodevMcpImportPath({
     (await resolvedPathEscapesRoot({ rootPath: outputRoot, targetPath: candidatePath }))
   ) {
     logger?.warn(
-      `Rovo Dev MCP: mcp.mcpConfigPath is ${quoteValueForWarning(configuredPath)}, which is outside ` +
-        `the import scope or traverses a symbolic link. Importing ${join(ROVODEV_DIR, ROVODEV_MCP_FILE_NAME)} instead.`,
+      `${layout.productName} MCP: mcp.mcpConfigPath is ${quoteValueForWarning(configuredPath)}, which is outside ` +
+        `the import scope or traverses a symbolic link. Importing ${join(layout.dir, ROVODEV_MCP_FILE_NAME)} instead.`,
     );
     return fallback;
   }
@@ -378,8 +392,17 @@ function disabledNamesOf(config: Record<string, unknown> | null): string[] {
  * resolve against the current project. `~` is the spelling Atlassian's own
  * documented default uses.
  */
-const ROVODEV_PROJECT_MCP_CONFIG_POINTER = posix.join(ROVODEV_DIR, ROVODEV_MCP_FILE_NAME);
-const ROVODEV_GLOBAL_MCP_CONFIG_POINTER = posix.join("~", ROVODEV_DIR, ROVODEV_MCP_FILE_NAME);
+function mcpConfigPointer({
+  global,
+  layout,
+}: {
+  global: boolean;
+  layout: RovodevMcpLayout;
+}): string {
+  return global
+    ? posix.join("~", layout.dir, ROVODEV_MCP_FILE_NAME)
+    : posix.join(layout.dir, ROVODEV_MCP_FILE_NAME);
+}
 
 /**
  * The other file name Atlassian documents as the `mcpConfigPath` default —
@@ -390,6 +413,56 @@ const ROVODEV_GLOBAL_MCP_CONFIG_POINTER = posix.join("~", ROVODEV_DIR, ROVODEV_M
  * replaces that file rather than merging with it.
  */
 const ROVODEV_ALTERNATE_MCP_FILE_NAME = "mcp_config.json";
+
+/**
+ * Where one Rovo CLI generation keeps its MCP files, and the names its
+ * messages use. Rovo Dev CLI (`rovodev`) reads `.rovodev/`; its successor Rovo
+ * CLI (`rovo`) reads `~/.rovo/`. Each class picks one through
+ * {@link RovodevMcp.layout}.
+ */
+export type RovodevMcpLayout = {
+  toolTarget: ToolTarget;
+  /** The config folder, relative to the output root. */
+  dir: string;
+  /** The shared-config key of `config.yml` in {@link RovodevMcpLayout.dir}. */
+  configSharedFileKey: string;
+  /** The product name messages start with. */
+  productName: string;
+  /**
+   * A second `mcpConfigPath` default the product's docs name, if any (see
+   * {@link ROVODEV_ALTERNATE_MCP_FILE_NAME}).
+   */
+  alternateMcpFileName: string | undefined;
+  /**
+   * Whether the product's own `mcpConfigPath` default is the global `mcp.json`
+   * rulesync writes, so the global pointer only restates it. Rovo CLI's is
+   * (`rovo mcp` opens `~/.rovo/mcp.json`); Rovo Dev's docs disagree about theirs.
+   */
+  globalMcpFileIsDefault: boolean;
+};
+
+export const ROVODEV_MCP_LAYOUT: RovodevMcpLayout = {
+  toolTarget: "rovodev",
+  dir: ROVODEV_DIR,
+  configSharedFileKey: ROVODEV_CONFIG_SHARED_FILE_KEY,
+  productName: "Rovo Dev",
+  alternateMcpFileName: ROVODEV_ALTERNATE_MCP_FILE_NAME,
+  globalMcpFileIsDefault: false,
+};
+
+/**
+ * Whether the pointer for this scope names the file the product reads anyway,
+ * so writing it, or finding it left with no servers, changes nothing.
+ */
+function pointerRestatesDefault({
+  global,
+  layout,
+}: {
+  global: boolean;
+  layout: RovodevMcpLayout;
+}): boolean {
+  return global && layout.globalMcpFileIsDefault;
+}
 
 /**
  * Describe what the user would lose by pointing `mcpConfigPath` at the global
@@ -405,10 +478,16 @@ const ROVODEV_ALTERNATE_MCP_FILE_NAME = "mcp_config.json";
  */
 async function describeDisplacedGlobalServers({
   outputRoot,
+  layout,
 }: {
   outputRoot: string;
+  layout: RovodevMcpLayout;
 }): Promise<string | null> {
-  const label = posix.join("~", ROVODEV_DIR, ROVODEV_ALTERNATE_MCP_FILE_NAME);
+  const alternateFileName = layout.alternateMcpFileName;
+  if (alternateFileName === undefined) {
+    return null;
+  }
+  const label = posix.join("~", layout.dir, alternateFileName);
   // A reason clause, not a whole message: the two callers put it in sentences
   // that need different endings, since one is talking to a user whose
   // `mcpConfigPath` is unset and the other to one who already has a value.
@@ -418,9 +497,7 @@ async function describeDisplacedGlobalServers({
     `${label} ${reason}, so the servers it holds cannot be ruled out`;
   let content: string | null;
   try {
-    content = await readFileContentOrNull(
-      join(outputRoot, ROVODEV_DIR, ROVODEV_ALTERNATE_MCP_FILE_NAME),
-    );
+    content = await readFileContentOrNull(join(outputRoot, layout.dir, alternateFileName));
   } catch {
     return cannotRuleOut("exists but cannot be read");
   }
@@ -476,12 +553,14 @@ function mcpFileSpellings({
   fileName,
   global,
   outputRoot,
+  layout,
 }: {
   fileName: string;
   global: boolean;
   outputRoot: string;
+  layout: RovodevMcpLayout;
 }): string[] {
-  const tail = posix.join(ROVODEV_DIR, fileName);
+  const tail = posix.join(layout.dir, fileName);
   if (!global) {
     return [tail];
   }
@@ -498,8 +577,14 @@ function mcpFileSpellings({
  * `$HOME` directory and reads no servers at all, so they get a message of
  * their own instead.
  */
-function envVarMcpFileSpellings({ fileName }: { fileName: string }): string[] {
-  const tail = posix.join(ROVODEV_DIR, fileName);
+function envVarMcpFileSpellings({
+  fileName,
+  layout,
+}: {
+  fileName: string;
+  layout: RovodevMcpLayout;
+}): string[] {
+  const tail = posix.join(layout.dir, fileName);
   return [`$HOME/${tail}`, `\${HOME}/${tail}`];
 }
 
@@ -520,10 +605,12 @@ export function classifyExistingPointer({
   existing,
   global,
   outputRoot,
+  layout = ROVODEV_MCP_LAYOUT,
 }: {
   existing: unknown;
   global: boolean;
   outputRoot: string;
+  layout?: RovodevMcpLayout;
 }): ExistingPointerClassification {
   if (existing === undefined) return { kind: "unset" };
 
@@ -531,16 +618,20 @@ export function classifyExistingPointer({
     typeof existing === "string" ? normalizeMcpConfigPathValue(existing) : undefined;
   const namesFile = (fileName: string): boolean =>
     normalized !== undefined &&
-    mcpFileSpellings({ fileName, global, outputRoot }).includes(normalized);
+    mcpFileSpellings({ fileName, global, outputRoot, layout }).includes(normalized);
 
   if (namesFile(ROVODEV_MCP_FILE_NAME)) return { kind: "already-generated" };
-  if (global && namesFile(ROVODEV_ALTERNATE_MCP_FILE_NAME)) {
+  if (
+    global &&
+    layout.alternateMcpFileName !== undefined &&
+    namesFile(layout.alternateMcpFileName)
+  ) {
     return { kind: "documented-default" };
   }
   if (
     global &&
     normalized !== undefined &&
-    envVarMcpFileSpellings({ fileName: ROVODEV_MCP_FILE_NAME }).includes(normalized)
+    envVarMcpFileSpellings({ fileName: ROVODEV_MCP_FILE_NAME, layout }).includes(normalized)
   ) {
     return { kind: "env-var-spelling" };
   }
@@ -606,23 +697,23 @@ export function classifyExistingPointer({
  * files as the user sees them — so a global-scope message does not report a
  * home-directory file by its repo-relative path.
  */
-function pointerLabels(global: boolean): {
+function pointerLabels({ global, layout }: { global: boolean; layout: RovodevMcpLayout }): {
   pointer: string;
   configLabel: string;
   mcpLabel: string;
 } {
+  const pointer = mcpConfigPointer({ global, layout });
   if (global) {
-    const pointer = ROVODEV_GLOBAL_MCP_CONFIG_POINTER;
     return {
       pointer,
-      configLabel: posix.join("~", ROVODEV_DIR, ROVODEV_CONFIG_FILE_NAME),
+      configLabel: posix.join("~", layout.dir, ROVODEV_CONFIG_FILE_NAME),
       mcpLabel: pointer,
     };
   }
   return {
-    pointer: ROVODEV_PROJECT_MCP_CONFIG_POINTER,
-    configLabel: join(ROVODEV_DIR, ROVODEV_CONFIG_FILE_NAME),
-    mcpLabel: join(ROVODEV_DIR, ROVODEV_MCP_FILE_NAME),
+    pointer,
+    configLabel: join(layout.dir, ROVODEV_CONFIG_FILE_NAME),
+    mcpLabel: join(layout.dir, ROVODEV_MCP_FILE_NAME),
   };
 }
 
@@ -641,16 +732,18 @@ async function warnAtDocumentedDefault({
   existing,
   outputRoot,
   logger,
+  layout,
 }: {
   existing: unknown;
   outputRoot: string;
   logger?: Logger;
+  layout: RovodevMcpLayout;
 }): Promise<void> {
-  const { pointer, configLabel, mcpLabel } = pointerLabels(true);
-  const displaced = await describeDisplacedGlobalServers({ outputRoot });
+  const { pointer, configLabel, mcpLabel } = pointerLabels({ global: true, layout });
+  const displaced = await describeDisplacedGlobalServers({ outputRoot, layout });
   logger?.warn(
-    `Rovo Dev MCP: leaving mcp.mcpConfigPath as ${quoteValueForWarning(existing)} in ${configLabel}. ` +
-      `That is the default Atlassian's settings reference documents, so it may be Rovo Dev's ` +
+    `${layout.productName} MCP: leaving mcp.mcpConfigPath as ${quoteValueForWarning(existing)} in ${configLabel}. ` +
+      `That is the default Atlassian's settings reference documents, so it may be ${layout.productName}'s ` +
       `own value rather than one you chose — and while it stands, the generated ${mcpLabel} is ` +
       `never read. ` +
       (displaced === null
@@ -677,10 +770,25 @@ async function warnAtDocumentedDefault({
  * rather than merging with it, since `mcpConfigPath` names a single config.
  * Both are consequences worth stating out loud rather than applying silently.
  */
-function announcePointer({ global, logger }: { global: boolean; logger?: Logger }): void {
-  const { pointer, configLabel, mcpLabel } = pointerLabels(global);
+function announcePointer({
+  global,
+  logger,
+  layout,
+}: {
+  global: boolean;
+  logger?: Logger;
+  layout: RovodevMcpLayout;
+}): void {
+  const { pointer, configLabel, mcpLabel } = pointerLabels({ global, layout });
+  if (pointerRestatesDefault({ global, layout })) {
+    logger?.info(
+      `${layout.productName} MCP: setting mcp.mcpConfigPath to "${pointer}" in ${configLabel}, ` +
+        `the file ${layout.productName} reads by default.`,
+    );
+    return;
+  }
   const announcement =
-    `Rovo Dev MCP: setting mcp.mcpConfigPath to "${pointer}" in ${configLabel}. Rovo Dev will ` +
+    `${layout.productName} MCP: setting mcp.mcpConfigPath to "${pointer}" in ${configLabel}. ${layout.productName} will ` +
     `now launch the servers in ${mcpLabel}${global ? " on every project" : " for this project"} ` +
     `instead of the ones in the config its default names.`;
   if (global) {
@@ -696,25 +804,31 @@ async function applyMcpConfigPointer({
   hasLiveServers,
   outputRoot,
   logger,
+  layout,
 }: {
   existingMcp: Record<string, unknown>;
   global: boolean;
   hasLiveServers: boolean;
   outputRoot: string;
   logger?: Logger;
+  layout: RovodevMcpLayout;
 }): Promise<boolean> {
-  const { pointer, configLabel, mcpLabel } = pointerLabels(global);
+  const { pointer, configLabel, mcpLabel } = pointerLabels({ global, layout });
   const existing = existingMcp.mcpConfigPath;
-  const classification = classifyExistingPointer({ existing, global, outputRoot });
+  const classification = classifyExistingPointer({ existing, global, outputRoot, layout });
 
   if (!hasLiveServers) {
-    if (classification.kind === "already-generated") {
+    // An empty file the product would read anyway is just "no servers".
+    if (
+      classification.kind === "already-generated" &&
+      !pointerRestatesDefault({ global, layout })
+    ) {
       logger?.warn(
-        `Rovo Dev MCP: mcp.mcpConfigPath in ${configLabel} points at ${mcpLabel}, which now has ` +
-          `no enabled server. Rovo Dev reads MCP servers from that file and nowhere else, so ` +
-          `${global ? "Rovo Dev has" : "this project has"} no MCP servers at all until one ` +
-          `targeting rovodev is added back — remove the mcp.mcpConfigPath line to fall back to ` +
-          `${global ? "Rovo Dev's own default" : "the global config"}.`,
+        `${layout.productName} MCP: mcp.mcpConfigPath in ${configLabel} points at ${mcpLabel}, which now has ` +
+          `no enabled server. ${layout.productName} reads MCP servers from that file and nowhere else, so ` +
+          `${global ? `${layout.productName} has` : "this project has"} no MCP servers at all until one ` +
+          `targeting ${layout.toolTarget} is added back — remove the mcp.mcpConfigPath line to fall back to ` +
+          `${global ? `${layout.productName}'s own default` : "the global config"}.`,
       );
     }
     return false;
@@ -722,10 +836,12 @@ async function applyMcpConfigPointer({
 
   switch (classification.kind) {
     case "unset": {
-      const displaced = global ? await describeDisplacedGlobalServers({ outputRoot }) : null;
+      const displaced = global
+        ? await describeDisplacedGlobalServers({ outputRoot, layout })
+        : null;
       if (displaced !== null) {
         logger?.warn(
-          `Rovo Dev MCP: leaving mcp.mcpConfigPath unset in ${configLabel}, because ${displaced}. ` +
+          `${layout.productName} MCP: leaving mcp.mcpConfigPath unset in ${configLabel}, because ${displaced}. ` +
             `Atlassian documents that path and ${mcpLabel} as two different defaults for the ` +
             `setting, and mcpConfigPath names one config rather than merging, so pointing it at ` +
             `${mcpLabel} would stop those servers being read on every project. Move the ones you ` +
@@ -737,27 +853,27 @@ async function applyMcpConfigPointer({
       }
 
       existingMcp.mcpConfigPath = pointer;
-      announcePointer({ global, logger });
+      announcePointer({ global, logger, layout });
       return true;
     }
     case "already-generated":
       return false;
     case "documented-default":
-      await warnAtDocumentedDefault({ existing, outputRoot, logger });
+      await warnAtDocumentedDefault({ existing, outputRoot, logger, layout });
       return false;
     case "env-var-spelling":
       logger?.warn(
-        `Rovo Dev MCP: mcp.mcpConfigPath in ${configLabel} is ${quoteValueForWarning(existing)}. That ` +
-          `names ${mcpLabel} only if Rovo Dev expands environment variables in this setting, ` +
+        `${layout.productName} MCP: mcp.mcpConfigPath in ${configLabel} is ${quoteValueForWarning(existing)}. That ` +
+          `names ${mcpLabel} only if ${layout.productName} expands environment variables in this setting, ` +
           `which Atlassian does not document — if it does not, the path resolves literally and ` +
-          `Rovo Dev reads no MCP servers at all. Write "${pointer}" instead, the form its own ` +
+          `${layout.productName} reads no MCP servers at all. Write "${pointer}" instead, the form its own ` +
           `documented default uses.`,
       );
       return false;
     case "unrelated":
       logger?.warn(
-        `Rovo Dev MCP: leaving mcp.mcpConfigPath as ${quoteValueForWarning(existing)} in ${configLabel}. ` +
-          `Rovo Dev reads MCP servers from that path, so the generated ${mcpLabel} is unused until ` +
+        `${layout.productName} MCP: leaving mcp.mcpConfigPath as ${quoteValueForWarning(existing)} in ${configLabel}. ` +
+          `${layout.productName} reads MCP servers from that path, so the generated ${mcpLabel} is unused until ` +
           `it is set to "${pointer}".`,
       );
       return false;
@@ -787,6 +903,12 @@ class RovodevMcpConfigYaml extends ToolFile {
 }
 
 export class RovodevMcp extends ToolMcp {
+  /**
+   * The folder, target and product name this class reads and writes. The
+   * `rovo` subclass swaps Rovo Dev's `.rovodev/` for Rovo CLI's `~/.rovo/`.
+   */
+  protected static readonly layout: RovodevMcpLayout = ROVODEV_MCP_LAYOUT;
+
   private readonly json: Record<string, unknown>;
 
   constructor(params: ToolMcpParams) {
@@ -812,7 +934,7 @@ export class RovodevMcp extends ToolMcp {
 
   static getSettablePaths(_options?: { global?: boolean }): ToolMcpSettablePaths {
     return {
-      relativeDirPath: ROVODEV_DIR,
+      relativeDirPath: this.layout.dir,
       relativeFilePath: ROVODEV_MCP_FILE_NAME,
     };
   }
@@ -823,12 +945,14 @@ export class RovodevMcp extends ToolMcp {
     global = false,
     logger,
   }: ToolMcpFromFileParams): Promise<RovodevMcp> {
-    const rovodevConfig = await readRovodevConfigYaml({ outputRoot });
+    const { layout } = this;
+    const rovodevConfig = await readRovodevConfigYaml({ outputRoot, layout });
     const paths = await resolveRovodevMcpImportPath({
       outputRoot,
       global,
       config: rovodevConfig,
       logger,
+      layout,
     });
     const fileContent = (await readFileContentOrNull(paths.filePath)) ?? '{"mcpServers":{}}';
     const json = parseRovodevMcpJson(fileContent, paths.relativeDirPath, paths.relativeFilePath);
@@ -855,7 +979,7 @@ export class RovodevMcp extends ToolMcp {
       }
     }
 
-    return new RovodevMcp({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -872,6 +996,7 @@ export class RovodevMcp extends ToolMcp {
     global = false,
     logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<RovodevMcp> {
+    const { layout } = this;
     const paths = this.getSettablePaths({ global });
 
     const fileContent =
@@ -887,7 +1012,7 @@ export class RovodevMcp extends ToolMcp {
     // (fail-closed: restore the old skip for exactly those entries).
     let canWriteDisableToggle = true;
     try {
-      await readRovodevConfigYaml({ outputRoot });
+      await readRovodevConfigYaml({ outputRoot, layout });
     } catch {
       canWriteDisableToggle = false;
     }
@@ -916,12 +1041,17 @@ export class RovodevMcp extends ToolMcp {
           };
           if (record.disabled === true && !canWriteDisableToggle) {
             logger?.warn(
-              `Rovo Dev MCP: skipping disabled server "${name}" because config.yml cannot be ` +
+              `${layout.productName} MCP: skipping disabled server "${name}" because config.yml cannot be ` +
                 `parsed, so mcp.disabledMcpServers cannot be written to switch it off.`,
             );
             return null;
           }
-          const converted = toRovodevServer(name, record, logger);
+          const converted = toRovodevServer({
+            name,
+            server: record,
+            logger,
+            productName: layout.productName,
+          });
           return converted === null ? null : ([name, converted] as const);
         })
         .filter((entry) => entry !== null),
@@ -936,7 +1066,7 @@ export class RovodevMcp extends ToolMcp {
     // default state and bury nothing.
     const rovodevConfig = { ...json, mcpServers };
 
-    return new RovodevMcp({
+    return new this({
       outputRoot,
       relativeDirPath: paths.relativeDirPath,
       relativeFilePath: paths.relativeFilePath,
@@ -953,7 +1083,7 @@ export class RovodevMcp extends ToolMcp {
    * the servers themselves live in `mcp.json`.
    */
   static getExtraSharedWritePaths(): SharedWritePath[] {
-    return [{ relativeDirPath: ROVODEV_DIR, relativeFilePath: ROVODEV_CONFIG_FILE_NAME }];
+    return [{ relativeDirPath: this.layout.dir, relativeFilePath: ROVODEV_CONFIG_FILE_NAME }];
   }
 
   static override async getAuxiliaryFiles({
@@ -967,33 +1097,41 @@ export class RovodevMcp extends ToolMcp {
     rulesyncMcp: RulesyncMcp;
     logger?: Logger;
   }): Promise<ToolFile[]> {
-    const targeted = rulesyncMcp.forTarget({ toolTarget: "rovodev", global, logger });
+    const { layout } = this;
+    const targeted = rulesyncMcp.forTarget({ toolTarget: layout.toolTarget, global, logger });
     const servers = targeted.getMcpServers();
     // Only servers whose entry is actually emitted to `mcp.json` count as
     // managed here: one with an unsupported transport (`ws`) is skipped by
     // `toRovodevServer`, so its name must neither gain a stale toggle nor
     // strip a same-named user-authored entry from the existing disabled list.
     const managedNames = Object.keys(servers).filter(
-      (name) => toRovodevServer(name, servers[name] as Record<string, unknown>) !== null,
+      (name) =>
+        toRovodevServer({
+          name,
+          server: servers[name] as Record<string, unknown>,
+          productName: layout.productName,
+        }) !== null,
     );
     const disabledNames = managedNames.filter((name) => {
       const server = servers[name];
       return isRecord(server) && server.disabled === true;
     });
 
-    const configPath = join(outputRoot, ROVODEV_DIR, ROVODEV_CONFIG_FILE_NAME);
+    const configPath = join(outputRoot, layout.dir, ROVODEV_CONFIG_FILE_NAME);
     const existingContent = (await readFileContentOrNull(configPath)) ?? "";
     let existingParsed: Record<string, unknown>;
     try {
       existingParsed = parseSharedConfig({
         format: "yaml",
         fileContent: existingContent,
-        filePath: join(ROVODEV_DIR, ROVODEV_CONFIG_FILE_NAME),
+        filePath: join(layout.dir, ROVODEV_CONFIG_FILE_NAME),
       });
     } catch (error) {
       // Skip only this file: the servers in `mcp.json` must still be written
       // even when a hand-edited `config.yml` cannot be parsed.
-      logger?.warn(`Skipping the Rovo Dev mcp.disabledMcpServers update: ${formatError(error)}`);
+      logger?.warn(
+        `Skipping the ${layout.productName} mcp.disabledMcpServers update: ${formatError(error)}`,
+      );
       return [];
     }
 
@@ -1011,7 +1149,7 @@ export class RovodevMcp extends ToolMcp {
     );
     if (reEnabled.length > 0) {
       logger?.warn(
-        `Rovo Dev MCP: re-enabling ${reEnabled.join(", ")} — the canonical config does not mark ` +
+        `${layout.productName} MCP: re-enabling ${reEnabled.join(", ")} — the canonical config does not mark ` +
           `${reEnabled.length === 1 ? "it" : "them"} disabled. Set "disabled": true in ` +
           `.rulesync/mcp.jsonc to keep a managed server off.`,
       );
@@ -1050,6 +1188,7 @@ export class RovodevMcp extends ToolMcp {
       hasLiveServers: liveNames.length > 0,
       outputRoot,
       logger,
+      layout,
     });
 
     // Nothing to write and nothing to clean up: do not create or touch the
@@ -1059,17 +1198,17 @@ export class RovodevMcp extends ToolMcp {
     }
 
     const fileContent = applySharedConfigPatch({
-      fileKey: ROVODEV_CONFIG_SHARED_FILE_KEY,
+      fileKey: layout.configSharedFileKey,
       feature: "mcp",
       existingContent,
       patch: { mcp: Object.keys(existingMcp).length > 0 ? existingMcp : undefined },
-      filePath: join(ROVODEV_DIR, ROVODEV_CONFIG_FILE_NAME),
+      filePath: join(layout.dir, ROVODEV_CONFIG_FILE_NAME),
     });
 
     return [
       new RovodevMcpConfigYaml({
         outputRoot,
-        relativeDirPath: ROVODEV_DIR,
+        relativeDirPath: layout.dir,
         relativeFilePath: ROVODEV_CONFIG_FILE_NAME,
         fileContent,
         global,
@@ -1099,7 +1238,7 @@ export class RovodevMcp extends ToolMcp {
     relativeFilePath,
     global = false,
   }: ToolMcpForDeletionParams): RovodevMcp {
-    return new RovodevMcp({
+    return new this({
       outputRoot,
       relativeDirPath,
       relativeFilePath,

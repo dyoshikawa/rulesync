@@ -2890,6 +2890,7 @@ const rulesGlobalTargets = [
   { target: "commandcode", outputPath: join(".commandcode", "AGENTS.md") },
   { target: "qoder", outputPath: join(".qoder", "AGENTS.md") },
   { target: "qodercn", outputPath: join(".qoder-cn", "AGENTS.md") },
+  { target: "rovo", outputPath: join(".rovo", "AGENTS.md") },
   { target: "xum", outputPath: join(".xum", "AGENTS.md") },
   { target: "jcode", outputPath: join(".jcode", "prompt-overlay.md") },
   { target: "grokbuild", outputPath: join(".grok", "AGENTS.md") },

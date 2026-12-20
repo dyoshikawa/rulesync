@@ -95,6 +95,10 @@ export const SHARED_USER_MANAGED_CONFIG_PATHS: readonly string[] = [
   // (Bitbucket Cloud Agentic Pipelines), so neither is gitignored.
   ".rovodev/config.yml",
   ".rovodev/mcp.json",
+  // Rovo CLI's user files (`~/.rovo/`, global scope only), the same layout:
+  // listed so a global generate with no servers does not create them empty.
+  ".rovo/config.yml",
+  ".rovo/mcp.json",
   // Pool settings: the project file is documented as the shared, committed
   // team settings (`settings.local.yaml` is the untracked twin Pool leaves to
   // each developer), and the user one lives under `~/.config/poolside/`. Both

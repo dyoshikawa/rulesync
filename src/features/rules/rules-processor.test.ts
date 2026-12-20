@@ -3644,6 +3644,7 @@ Content that would fail parsing`;
         "qwencode",
         "reasonix",
         "roo",
+        "rovo",
         "rovodev",
         "zoocode",
         "tabnine",
@@ -3667,7 +3668,7 @@ Content that would fail parsing`;
       const regularTargets = RulesProcessor.getToolTargets();
 
       // All global targets but the global-only ones should be in regular targets
-      const globalOnlyTargets = ["codebuff", "freehand", "fx"];
+      const globalOnlyTargets = ["codebuff", "freehand", "fx", "rovo"];
       for (const target of globalTargets) {
         if (globalOnlyTargets.includes(target)) {
           expect(regularTargets).not.toContain(target);
@@ -3737,7 +3738,8 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("maki");
       expect(globalTargets).toContain("trae");
       expect(globalTargets).toContain("aiderdesk");
-      expect(globalTargets.length).toBe(61);
+      expect(globalTargets).toContain("rovo");
+      expect(globalTargets.length).toBe(62);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");

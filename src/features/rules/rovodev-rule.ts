@@ -7,6 +7,7 @@ import {
 } from "../../constants/rovodev-paths.js";
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { readFileContent, toPosixPath } from "../../utils/file.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import {
@@ -37,12 +38,19 @@ export type RovodevRuleSettablePaths = ToolRuleSettablePaths & {
 /**
  * Rovodev CLI memory: project `.rovodev/AGENTS.md` (canonical rulesync output), mirrored `./AGENTS.md`
  * for [Rovo Dev project memory](https://support.atlassian.com/rovo/docs/use-memory-in-rovo-dev-cli/),
- * and user `~/.rovodev/AGENTS.md` in global mode. `localRoot` rulesync maps to `./AGENTS.local.md`.
+ * and user `~/.rovodev/AGENTS.md` in global mode (the `rovo` subclass swaps `~/.rovodev/` for
+ * `~/.rovo/` through {@link RovodevRule.globalConfigDir}). `localRoot` rulesync maps to `./AGENTS.local.md`.
  * Non-root modular rules live under `.rovodev/.rulesync/modular-rules/` (import via `loadToolFiles`, generate via `fromRulesyncRule` in project mode only).
  *
  * @see https://developer.atlassian.com/platform/rovodev-cli/
  */
 export class RovodevRule extends ToolRule {
+  /**
+   * The user-level config directory (relative to the home directory). The
+   * project tree is always `.rovodev/`; Rovo CLI reads `~/.rovo/` instead.
+   */
+  protected static readonly globalConfigDir: string = ROVODEV_DIR;
+
   /**
    * Build this tool's separate personal local-root file (`localRootMode:
    * "separate-local-file"`), for generation and import. See
@@ -55,7 +63,7 @@ export class RovodevRule extends ToolRule {
     relativeDirPath,
     localRoot,
   }: ToolRuleBuildLocalRootFileParams): ToolRule {
-    return new RovodevRule({
+    return new this({
       outputRoot,
       relativeDirPath: relativeDirPath ?? ".",
       relativeFilePath: fileName,
@@ -106,17 +114,13 @@ export class RovodevRule extends ToolRule {
   }: {
     global?: boolean;
   } = {}): RovodevRuleSettablePaths | ToolRuleSettablePathsGlobal {
-    const rovodevAgents = {
-      relativeDirPath: ROVODEV_DIR,
-      relativeFilePath: ROVODEV_RULE_FILE_NAME,
-    };
     if (global) {
       return {
-        root: rovodevAgents,
+        root: { relativeDirPath: this.globalConfigDir, relativeFilePath: ROVODEV_RULE_FILE_NAME },
       };
     }
     return {
-      root: rovodevAgents,
+      root: { relativeDirPath: ROVODEV_DIR, relativeFilePath: ROVODEV_RULE_FILE_NAME },
       alternativeRoots: [{ relativeDirPath: ".", relativeFilePath: ROVODEV_RULE_FILE_NAME }],
       nonRoot: {
         relativeDirPath: ROVODEV_MODULAR_RULES_DIR_PATH,
@@ -177,7 +181,7 @@ export class RovodevRule extends ToolRule {
       );
     }
     const fileContent = await readFileContent(join(outputRoot, relativeDirPath, relativeFilePath));
-    return new RovodevRule({
+    return new this({
       outputRoot,
       relativeDirPath,
       relativeFilePath,
@@ -232,7 +236,7 @@ export class RovodevRule extends ToolRule {
 
     const fileContent = await readFileContent(join(outputRoot, relativeDirPath, relativeFilePath));
 
-    return new RovodevRule({
+    return new this({
       outputRoot,
       relativeDirPath,
       relativeFilePath,
@@ -249,7 +253,7 @@ export class RovodevRule extends ToolRule {
     relativeFilePath,
     global = false,
   }: ToolRuleForDeletionParams): RovodevRule {
-    return new RovodevRule({
+    return new this({
       outputRoot,
       relativeDirPath: relativeDirPath ?? ".",
       relativeFilePath: relativeFilePath ?? ROVODEV_RULE_FILE_NAME,
@@ -270,7 +274,7 @@ export class RovodevRule extends ToolRule {
     const isRoot = rulesyncRule.getFrontmatter().root ?? false;
 
     if (isRoot) {
-      return new RovodevRule(
+      return new this(
         this.buildToolRuleParamsDefault({
           outputRoot,
           rulesyncRule,
@@ -295,7 +299,7 @@ export class RovodevRule extends ToolRule {
       );
     }
 
-    return new RovodevRule(
+    return new this(
       this.buildToolRuleParamsDefault({
         outputRoot,
         rulesyncRule,
@@ -333,7 +337,7 @@ export class RovodevRule extends ToolRule {
     return { success: true, error: null };
   }
 
-  protected static override readonly toolTarget = "rovodev";
+  protected static override readonly toolTarget: ToolTarget = "rovodev";
 
   /**
    * Root-mirror contract: rovodev mirrors its primary `.rovodev/AGENTS.md` root

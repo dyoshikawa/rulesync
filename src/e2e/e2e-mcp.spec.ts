@@ -1426,6 +1426,7 @@ const mcpGlobalTargets = [
   { target: "commandcode", outputPath: join(".commandcode", "mcp.json") },
   { target: "qoder", outputPath: join(".qoder", "settings.json") },
   { target: "qodercn", outputPath: join(".qoder-cn", "settings.json") },
+  { target: "rovo", outputPath: join(".rovo", "mcp.json") },
   { target: "xum", outputPath: join(".xum", "mcp.jsonc") },
   { target: "jcode", outputPath: join(".jcode", "mcp.json") },
   { target: "musecode", outputPath: join(".config", "muse", "settings.json") },

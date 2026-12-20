@@ -77,6 +77,7 @@ import { QodercnMcp } from "./qodercn-mcp.js";
 import { QwencodeMcp } from "./qwencode-mcp.js";
 import { ReasonixMcp } from "./reasonix-mcp.js";
 import { RooMcp } from "./roo-mcp.js";
+import { RovoMcp } from "./rovo-mcp.js";
 import { RovodevMcp } from "./rovodev-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import { TabnineMcp } from "./tabnine-mcp.js";
@@ -1069,6 +1070,22 @@ export const toolMcpFactories = new Map<McpProcessorToolTarget, ToolMcpFactory>(
         supportsGlobal: false,
         supportsEnabledTools: false,
         supportsDisabledTools: true,
+      },
+    },
+  ],
+  [
+    "rovo",
+    {
+      // Rovo CLI reads user servers from `~/.rovo/mcp.json` (the file
+      // `rovo mcp` opens), with `disabledMcpServers` and `mcpConfigPath` in
+      // `~/.rovo/config.yml`. Global-only: no project folder is documented.
+      // https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta
+      class: RovoMcp,
+      meta: {
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsEnabledTools: false,
+        supportsDisabledTools: false,
       },
     },
   ],

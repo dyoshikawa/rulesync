@@ -35,6 +35,8 @@ const TARGETS_WITHOUT_GITIGNORE_ENTRIES = new Set([
   // Warp reads the factory definition from the committed repository, so
   // every warpfactory output is a committed output.
   "warpfactory",
+  // Global-only: Rovo CLI output goes to `~/.rovo/`, never into a project.
+  "rovo",
 ]);
 
 describe("GITIGNORE_ENTRY_REGISTRY", () => {
@@ -153,6 +155,11 @@ describe("registry derivation", () => {
       // scope writes `.cortex/settings.json` instead), so project derivation
       // never yields it.
       "**/.snowflake/cortex/hooks.json",
+      // Rovo CLI user files: the rovo target is GLOBAL-only, so project
+      // derivation never yields them. They stay listed so a global generate
+      // with no servers does not create an empty `~/.rovo/mcp.json`.
+      "**/.rovo/config.yml",
+      "**/.rovo/mcp.json",
       // DeepSeek Harness home patch layer: the dsh MCP target is GLOBAL-only,
       // so project derivation never yields it. It stays listed as a shared
       // user-managed config so a global generate with no servers does not
