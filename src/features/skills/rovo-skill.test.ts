@@ -38,14 +38,15 @@ describe("RovoSkill", () => {
       validate: true,
     });
 
-  it("should use ~/.rovo/skills and ~/.agents/skills, leaving rovodev on ~/.rovodev/skills", () => {
+  it("should write ~/.rovo/skills and import ~/.agents/skills, leaving rovodev on ~/.rovodev/skills", () => {
     expect(RovoSkill.getSettablePaths({ global: true })).toEqual({
       relativeDirPath: join(".rovo", "skills"),
+      importOnlySkillRoots: [join(".agents", "skills")],
+    });
+    expect(RovodevSkill.getSettablePaths({ global: true })).toEqual({
+      relativeDirPath: join(".rovodev", "skills"),
       alternativeSkillRoots: [join(".agents", "skills")],
     });
-    expect(RovodevSkill.getSettablePaths({ global: true }).relativeDirPath).toBe(
-      join(".rovodev", "skills"),
-    );
   });
 
   it("should write the rovodev section into a ~/.rovo/skills skill", () => {

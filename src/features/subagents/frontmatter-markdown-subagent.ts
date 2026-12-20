@@ -39,8 +39,8 @@ export type FrontmatterMarkdownToolSubagentParams<
 /**
  * Base class for targets whose subagent is one Markdown file per agent with a
  * YAML frontmatter block, validated by a tool-specific schema, and whose extra
- * frontmatter keys round-trip through the `<toolTarget>:` section of the
- * Rulesync subagent.
+ * frontmatter keys round-trip through the tool's section of the Rulesync
+ * subagent (`<toolTarget>:` unless `getSectionKey` says otherwise).
  *
  * Subclasses provide `getSettablePaths`, `getToolTarget` and
  * `getFrontmatterSchema`, and may override `toToolFrontmatter` where the
@@ -84,7 +84,7 @@ export class FrontmatterMarkdownToolSubagent<
     throw new Error("Please implement this method in the subclass.");
   }
 
-  /** The tool target, also the key of the tool's section in the Rulesync frontmatter. */
+  /** The tool target that `targets` is matched against. */
   protected static getToolTarget(): ToolTarget {
     throw new Error("Please implement this method in the subclass.");
   }
@@ -134,7 +134,8 @@ export class FrontmatterMarkdownToolSubagent<
     return this.getToolSectionForTarget({
       rulesyncSubagent,
       logger,
-      toolTarget: this.getSectionKey(),
+      toolTarget: this.getToolTarget(),
+      sectionKey: this.getSectionKey(),
     });
   }
 

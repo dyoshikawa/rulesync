@@ -202,10 +202,10 @@ export class RovodevCommand extends ToolCommand {
 
   /**
    * Rebuilds `.rovodev/prompts.yml` (project) / `~/.rovodev/prompts.yml`
-   * (global) from every `RovodevCommand` generated in this pass. The `prompts`
-   * array is fully replaced with the current set of rulesync-managed prompts
-   * (mirrors `RovodevMcp` fully replacing `mcpServers`); any other top-level
-   * key in an existing manifest is preserved.
+   * (global; `~/.rovo/prompts.yml` for `rovo`) from every command generated in
+   * this pass. The `prompts` array is fully replaced with the current set of
+   * rulesync-managed prompts (mirrors `RovodevMcp` fully replacing
+   * `mcpServers`); any other top-level key in an existing manifest is preserved.
    */
   static async getAuxiliaryFiles({
     toolCommands,
@@ -217,7 +217,7 @@ export class RovodevCommand extends ToolCommand {
     global?: boolean;
   }): Promise<ToolFile[]> {
     const rovodevCommands = toolCommands.filter(
-      (command): command is RovodevCommand => command instanceof RovodevCommand,
+      (command): command is RovodevCommand => command instanceof this,
     );
     if (rovodevCommands.length === 0) {
       return [];
@@ -264,8 +264,8 @@ export class RovodevCommand extends ToolCommand {
 
 /**
  * The `prompts` entry shape read back from `content_file`, matched against
- * either the resolved path (relative to `prompts.yml`, i.e. the `.rovodev/`
- * directory) or the entry `name`, to recover the `description` that isn't
+ * either the resolved path (relative to `prompts.yml`, i.e. its own folder)
+ * or the entry `name`, to recover the `description` that isn't
  * stored in the content file itself.
  */
 async function lookupPromptDescription({

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { RovoSubagent } from "./rovo-subagent.js";
@@ -58,6 +59,35 @@ describe("RovoSubagent", () => {
     expect(subagent.getRelativeDirPath()).toBe(join(".rovo", "subagents"));
     expect(subagent.getFileContent()).toBe(
       "---\nname: reviewer\ndescription: Review code\ntools:\n  - grep\n---\nYou are a reviewer.\n",
+    );
+  });
+
+  it("should name both the rovodev section and the rovo target when the section is not a mapping", () => {
+    const logger = createMockLogger();
+    const rulesyncSubagent = new RulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      relativeFilePath: "reviewer.md",
+      frontmatter: {
+        targets: ["rovo"],
+        name: "reviewer",
+        description: "Review code",
+        rovodev: "oops",
+      },
+      body: "You are a reviewer.",
+      validate: false,
+    } as never);
+
+    RovoSubagent.fromRulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      rulesyncSubagent,
+      global: true,
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      'Subagent reviewer.md has a "rovodev" section that is not a mapping; ignoring it for rovo.',
     );
   });
 

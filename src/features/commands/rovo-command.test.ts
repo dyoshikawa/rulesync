@@ -96,6 +96,23 @@ describe("RovoCommand", () => {
     });
   });
 
+  it("should keep rovodev's global manifest at ~/.rovodev/prompts.yml", async () => {
+    const command = RovodevCommand.fromRulesyncCommand({
+      outputRoot: testDir,
+      rulesyncCommand: makeRulesyncCommand(["rovodev"]),
+      global: true,
+    });
+
+    const [manifest] = await RovodevCommand.getAuxiliaryFiles({
+      toolCommands: [command],
+      outputRoot: testDir,
+      global: true,
+    });
+
+    expect(manifest?.getRelativeDirPath()).toBe(".rovodev");
+    expect(manifest?.getRelativeFilePath()).toBe("prompts.yml");
+  });
+
   it("should read the description back from ~/.rovo/prompts.yml on import", async () => {
     await writeFileContent(join(testDir, ".rovo", "prompts", "review-pr.md"), "Check the diff.");
     await writeFileContent(
