@@ -51,6 +51,9 @@ export class RovodevRule extends ToolRule {
    */
   protected static readonly globalConfigDir: string = ROVODEV_DIR;
 
+  /** The product name the root-file errors start with. */
+  protected static readonly displayName: string = "Rovodev";
+
   /**
    * Build this tool's separate personal local-root file (`localRootMode:
    * "separate-local-file"`), for generation and import. See
@@ -216,7 +219,7 @@ export class RovodevRule extends ToolRule {
 
     if (relativeFilePath !== ROVODEV_RULE_FILE_NAME) {
       throw new Error(
-        `Rovodev rules support only AGENTS.md at ${agentsMdExpectedLocationsDescription}, got: ${join(relativeDirPath, relativeFilePath)}`,
+        `${this.displayName} rules support only AGENTS.md at ${agentsMdExpectedLocationsDescription}, got: ${join(relativeDirPath, relativeFilePath)}`,
       );
     }
 
@@ -230,7 +233,7 @@ export class RovodevRule extends ToolRule {
 
     if (!allowed) {
       throw new Error(
-        `Rovodev AGENTS.md must be at ${agentsMdExpectedLocationsDescription}, got: ${join(relativeDirPath, relativeFilePath)}`,
+        `${this.displayName} AGENTS.md must be at ${agentsMdExpectedLocationsDescription}, got: ${join(relativeDirPath, relativeFilePath)}`,
       );
     }
 

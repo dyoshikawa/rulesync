@@ -234,4 +234,16 @@ describe("RovoMcp", () => {
     });
     expect(logger.warn).not.toHaveBeenCalled();
   });
+
+  it("should build a RovoMcp for deletion", () => {
+    const mcp = RovoMcp.forDeletion({
+      outputRoot: testDir,
+      relativeDirPath: ".rovo",
+      relativeFilePath: "mcp.json",
+      global: true,
+    });
+
+    expect(mcp).toBeInstanceOf(RovoMcp);
+    expect(mcp.getRelativeDirPath()).toBe(".rovo");
+  });
 });

@@ -14,4 +14,5 @@ import { RovodevRule } from "./rovodev-rule.js";
 export class RovoRule extends RovodevRule {
   protected static override readonly globalConfigDir = ROVO_DIR;
   protected static override readonly toolTarget: ToolTarget = "rovo";
+  protected static override readonly displayName = "Rovo CLI";
 }

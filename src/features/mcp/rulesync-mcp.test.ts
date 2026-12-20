@@ -1240,6 +1240,20 @@ describe("RulesyncMcp", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"kiro"'));
     });
 
+    it("should read the rovodev block for rovo and warn about a block under rovo", () => {
+      const logger = makeLogger();
+      const instance = makeInstance({
+        mcpServers: { shared: { command: "node" } },
+        rovodev: { mcpServers: { extra: { command: "uvx" } } },
+        rovo: { mcpServers: { ignored: { command: "uvx" } } },
+      });
+
+      const effective = instance.forTarget({ toolTarget: "rovo", logger });
+
+      expect(Object.keys(effective.getMcpServers())).toEqual(["shared", "extra"]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"rovodev"'));
+    });
+
     it("should read the claudecode block for the claudecode-legacy target", () => {
       const instance = makeInstance({
         mcpServers: { shared: { command: "node", targets: ["claudecode"] } },

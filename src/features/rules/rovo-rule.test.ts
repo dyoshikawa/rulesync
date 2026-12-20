@@ -75,6 +75,18 @@ describe("RovoRule", () => {
         relativeFilePath: "AGENTS.md",
         global: true,
       }),
-    ).rejects.toThrow(`must be at ${join(".rovo", "AGENTS.md")}`);
+    ).rejects.toThrow(`Rovo CLI AGENTS.md must be at ${join(".rovo", "AGENTS.md")}`);
+  });
+
+  it("should build a RovoRule for deletion", () => {
+    const rule = RovoRule.forDeletion({
+      outputRoot: testDir,
+      relativeDirPath: ".rovo",
+      relativeFilePath: "AGENTS.md",
+      global: true,
+    });
+
+    expect(rule).toBeInstanceOf(RovoRule);
+    expect(rule.getRelativeDirPath()).toBe(".rovo");
   });
 });
