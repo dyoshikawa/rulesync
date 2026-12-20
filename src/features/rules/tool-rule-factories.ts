@@ -83,6 +83,7 @@ import { QwencodeRule } from "./qwencode-rule.js";
 import { ReasonixRule } from "./reasonix-rule.js";
 import { ReplitRule } from "./replit-rule.js";
 import { RooRule } from "./roo-rule.js";
+import { RovoRule } from "./rovo-rule.js";
 import { RovodevRule } from "./rovodev-rule.js";
 import { RulesyncRule } from "./rulesync-rule.js";
 import { TabnineRule } from "./tabnine-rule.js";
@@ -1361,6 +1362,23 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // the checked-in AGENTS.md — mirrors the rovodev entry below.
         localRootMode: "separate-local-file",
         localRootFileName: "AGENTS.local.md",
+      },
+    },
+  ],
+  [
+    "rovo",
+    {
+      class: RovoRule,
+      meta: {
+        // Rovo CLI, the successor to Rovo Dev CLI, keeps user memory in
+        // `~/.rovo/AGENTS.md` (its migration guide copies `~/.rovodev/AGENTS.md`
+        // there). Atlassian has not documented which project folder it reads,
+        // so this target is global-only and project output stays with `rovodev`.
+        // https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta
+        extension: "md",
+        supportsProject: false,
+        supportsGlobal: true,
+        ruleDiscoveryMode: "toon",
       },
     },
   ],

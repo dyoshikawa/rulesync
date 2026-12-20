@@ -75,6 +75,7 @@ describe("tool targets", () => {
         "reasonix",
         "replit",
         "roo",
+        "rovo",
         "rovodev",
         "tabnine",
         "takt",

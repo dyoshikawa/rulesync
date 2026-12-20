@@ -623,6 +623,8 @@ const REASONIX_GLOBAL_CONFIG_SHARED_FILE_KEY = ".reasonix/config.toml";
 const DEEPCODE_PROJECT_CONFIG_SHARED_FILE_KEY = "deepcode_config.json";
 const DEEPCODE_GLOBAL_CONFIG_SHARED_FILE_KEY = ".deepcode/deepcode_config.json";
 export const ROVODEV_CONFIG_SHARED_FILE_KEY = ".rovodev/config.yml";
+/** Rovo CLI's user config (`~/.rovo/config.yml`), the same layout. */
+export const ROVO_CONFIG_SHARED_FILE_KEY = ".rovo/config.yml";
 const OPENCLAW_CONFIG_SHARED_FILE_KEY = ".openclaw/openclaw.json";
 const POOL_PROJECT_SETTINGS_SHARED_FILE_KEY = ".poolside/settings.yaml";
 const POOL_GLOBAL_SETTINGS_SHARED_FILE_KEY = ".config/poolside/settings.yaml";
@@ -1897,6 +1899,14 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
       // Likewise recomputed: the generated levels are merged over the existing
       // `toolPermissions` block before the patch is applied.
       permissions: { kind: "replace-owned-keys", ownedKeys: ["toolPermissions"] },
+    },
+  },
+  // Rovo CLI's user config (`~/.rovo/config.yml`, global scope only): the same
+  // `mcp` block as Rovo Dev's, recomputed the same way.
+  [ROVO_CONFIG_SHARED_FILE_KEY]: {
+    format: "yaml",
+    features: {
+      mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp"] },
     },
   },
   // OpenClaw's Gateway config (`~/.openclaw/openclaw.json`, JSON5): it also

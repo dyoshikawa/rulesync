@@ -968,9 +968,19 @@ const MCP_BLOCK_KEY_ALIASES: Partial<Record<string, string>> = {
   "kiro-ide": "kiro",
   // Qoder CN writes the same project `.mcp.json` as Qoder in Qoder's shape.
   qodercn: "qoder",
+  // Rovo CLI writes Rovo Dev's `mcp.json` shape under `~/.rovo/`.
+  rovo: "rovodev",
 };
 
 const MCP_IGNORED_ALIAS_SOURCE_KEYS = Object.keys(MCP_BLOCK_KEY_ALIASES);
+
+/**
+ * The block a target that shares no output file reads: its own, or the one it
+ * aliases (`rovo` reads `rovodev`).
+ */
+function ownMcpBlockKey(toolTarget: string): string {
+  return MCP_BLOCK_KEY_ALIASES[toolTarget] ?? toolTarget;
+}
 
 type McpTargetResolution = {
   /** Tool-scoped block keys applied in order (a later block wins per server). */
@@ -995,6 +1005,8 @@ type McpTargetResolution = {
  *   per server on conflict).
  * - `qodercn` reads the `qoder` block at both scopes (Qoder CN writes Qoder's
  *   shape; its project file is Qoder's `.mcp.json`).
+ * - `rovo` reads the `rovodev` block (Rovo CLI writes Rovo Dev's shape under
+ *   `~/.rovo/`).
  * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode`, `qoder`
  *   (with `qodercn`), `bb` and `copilot` share the root `.mcp.json` in PROJECT
  *   mode only (their global files differ: `~/.claude.json`,
@@ -1070,7 +1082,7 @@ function resolveMcpTarget({
       acceptedTargetNames: new Set(["antigravity-ide", "antigravity-cli"]),
     };
   }
-  return { blockKeys: [toolTarget], acceptedTargetNames: new Set([toolTarget]) };
+  return { blockKeys: [ownMcpBlockKey(toolTarget)], acceptedTargetNames: new Set([toolTarget]) };
 }
 
 /**
