@@ -2556,6 +2556,7 @@ Second global content`;
         "qodercn",
         "qwencode",
         "reasonix",
+        "rovo",
         "rovodev",
         "tabnine",
         "takt",

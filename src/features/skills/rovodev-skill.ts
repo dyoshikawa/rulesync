@@ -1,11 +1,15 @@
+import { join } from "node:path";
+
 import { z } from "zod/mini";
 
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   ROVODEV_AGENTS_SKILLS_DIR_PATH,
+  ROVODEV_DIR,
   ROVODEV_SKILLS_DIR_PATH,
 } from "../../constants/rovodev-paths.js";
 import { ValidationResult } from "../../types/ai-dir.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import { pickStandardSkillFields, resolveStandardSkillFields } from "./skills-utils.js";
 import {
@@ -54,6 +58,9 @@ export type RovodevSkillParams = {
  * @see https://support.atlassian.com/rovo/docs/extend-rovo-dev-cli-with-agent-skills/
  */
 export class RovodevSkill extends ToolSkill {
+  /** The user-level config directory; Rovo CLI reads `~/.rovo/`. */
+  protected static readonly globalConfigDir: string = ROVODEV_DIR;
+
   constructor({
     outputRoot = process.cwd(),
     relativeDirPath = ROVODEV_SKILLS_DIR_PATH,
@@ -85,9 +92,11 @@ export class RovodevSkill extends ToolSkill {
     }
   }
 
-  static getSettablePaths(_options?: { global?: boolean }): ToolSkillSettablePaths {
+  static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolSkillSettablePaths {
+    // The home-directory root is applied by the processor in global mode, so
+    // only the config directory name differs between the scopes.
     return {
-      relativeDirPath: ROVODEV_SKILLS_DIR_PATH,
+      relativeDirPath: global ? join(this.globalConfigDir, "skills") : ROVODEV_SKILLS_DIR_PATH,
       alternativeSkillRoots: [ROVODEV_AGENTS_SKILLS_DIR_PATH],
     };
   }
@@ -125,7 +134,7 @@ export class RovodevSkill extends ToolSkill {
     validate = true,
     global = false,
   }: ToolSkillFromRulesyncSkillParams): RovodevSkill {
-    const settablePaths = RovodevSkill.getSettablePaths({ global });
+    const settablePaths = this.getSettablePaths({ global });
     const rulesyncFrontmatter = rulesyncSkill.getFrontmatter();
     const rovodevSection = rulesyncFrontmatter.rovodev;
     // The Agent Skills standard fields fall back to the root-level rulesync
@@ -143,7 +152,7 @@ export class RovodevSkill extends ToolSkill {
       }),
     };
 
-    return new RovodevSkill({
+    return new this({
       outputRoot,
       relativeDirPath: settablePaths.relativeDirPath,
       dirName: rovodevFrontmatter.name,
@@ -155,10 +164,10 @@ export class RovodevSkill extends ToolSkill {
     });
   }
 
-  protected static override readonly toolTarget = "rovodev";
+  protected static override readonly toolTarget: ToolTarget = "rovodev";
 
   static async fromDir(params: ToolSkillFromDirParams): Promise<RovodevSkill> {
-    return new RovodevSkill(
+    return new this(
       await this.loadStandardSkillParamsMatchingDirName({
         params,
         schema: RovodevSkillFrontmatterSchema,
@@ -167,6 +176,6 @@ export class RovodevSkill extends ToolSkill {
   }
 
   static forDeletion(params: ToolSkillForDeletionParams): RovodevSkill {
-    return new RovodevSkill(this.forDeletionParams(params));
+    return new this(this.forDeletionParams(params));
   }
 }

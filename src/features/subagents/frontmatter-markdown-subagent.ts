@@ -89,6 +89,15 @@ export class FrontmatterMarkdownToolSubagent<
     throw new Error("Please implement this method in the subclass.");
   }
 
+  /**
+   * The key of the tool's section in the Rulesync frontmatter. Defaults to the
+   * tool target; a variant target that shares another target's file format
+   * (`rovo` reading `rovodev`) overrides it.
+   */
+  protected static getSectionKey(): ToolTarget {
+    return this.getToolTarget();
+  }
+
   protected static getFrontmatterSchema(): z.ZodMiniType<FrontmatterMarkdownToolSubagentFrontmatter> {
     throw new Error("Please implement this method in the subclass.");
   }
@@ -125,7 +134,7 @@ export class FrontmatterMarkdownToolSubagent<
     return this.getToolSectionForTarget({
       rulesyncSubagent,
       logger,
-      toolTarget: this.getToolTarget(),
+      toolTarget: this.getSectionKey(),
     });
   }
 
@@ -173,14 +182,14 @@ export class FrontmatterMarkdownToolSubagent<
   }
 
   toRulesyncSubagent(): RulesyncSubagent {
-    const toolTarget = (this.constructor as typeof FrontmatterMarkdownToolSubagent).getToolTarget();
+    const sectionKey = (this.constructor as typeof FrontmatterMarkdownToolSubagent).getSectionKey();
     const { name, description, ...rest } = this.frontmatter;
 
     const rulesyncFrontmatter: RulesyncSubagentFrontmatter = {
       targets: ["*"] as const,
       name,
       description,
-      [toolTarget]: {
+      [sectionKey]: {
         ...rest,
       },
     };

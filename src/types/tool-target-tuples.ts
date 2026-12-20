@@ -250,6 +250,7 @@ export const commandsProcessorToolTargetTuple = [
   "reasonix",
   "roo",
   "zoocode",
+  "rovo",
   "rovodev",
   "tabnine",
   "takt",
@@ -321,6 +322,7 @@ export const subagentsProcessorToolTargetTuple = [
   // when both targets are enabled. Guarded by a test in
   // zoocode-subagent.test.ts.
   "zoocode",
+  "rovo",
   "rovodev",
   "tabnine",
   "takt",
@@ -399,6 +401,7 @@ export const skillsProcessorToolTargetTuple = [
   "reasonix",
   "replit",
   "roo",
+  "rovo",
   "rovodev",
   "tabnine",
   "takt",

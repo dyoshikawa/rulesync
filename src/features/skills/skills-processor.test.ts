@@ -3942,6 +3942,7 @@ Content that would fail parsing`;
         "replit",
         "roo",
         "zoocode",
+        "rovo",
         "rovodev",
         "tabnine",
         "takt",

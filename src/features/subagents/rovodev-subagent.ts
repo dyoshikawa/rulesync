@@ -1,6 +1,8 @@
+import { join } from "node:path";
+
 import { z } from "zod/mini";
 
-import { ROVODEV_SUBAGENTS_DIR_PATH } from "../../constants/rovodev-paths.js";
+import { ROVODEV_DIR, ROVODEV_SUBAGENTS_DIR_PATH } from "../../constants/rovodev-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { FrontmatterMarkdownToolSubagent } from "./frontmatter-markdown-subagent.js";
 import type { ToolSubagentSettablePaths } from "./tool-subagent.js";
@@ -23,9 +25,18 @@ type RovodevSubagentFrontmatter = z.infer<typeof RovodevSubagentFrontmatterSchem
  * @see https://support.atlassian.com/rovo/docs/use-subagents-in-rovo-dev-cli/
  */
 export class RovodevSubagent extends FrontmatterMarkdownToolSubagent<RovodevSubagentFrontmatter> {
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolSubagentSettablePaths {
+  /** The user-level config directory; Rovo CLI reads `~/.rovo/`. */
+  protected static readonly globalConfigDir: string = ROVODEV_DIR;
+
+  // The home-directory root is applied by the processor in global mode, so
+  // only the config directory name differs between the scopes.
+  static getSettablePaths({
+    global = false,
+  }: { global?: boolean } = {}): ToolSubagentSettablePaths {
     return {
-      relativeDirPath: ROVODEV_SUBAGENTS_DIR_PATH,
+      relativeDirPath: global
+        ? join(this.globalConfigDir, "subagents")
+        : ROVODEV_SUBAGENTS_DIR_PATH,
     };
   }
 
