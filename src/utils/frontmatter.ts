@@ -435,6 +435,30 @@ function isBlankFrontmatterBlock(block: string): boolean {
   });
 }
 
+/**
+ * Whether the leading `---` block of `content` (as `parseFrontmatter` splits
+ * it) is Markdown rather than frontmatter: it holds something, yet YAML reads
+ * no mapping from it. That is a block of comments and document markers only
+ * (`# Review` between two `---` horizontal rules), or one YAML reads as a
+ * scalar or a list (a line of prose, `- item` lines). A mapping is
+ * frontmatter whatever its values (`description:`, `{}`, `__proto__: x`), and
+ * so is an explicit `null` or `~`. Decided on the raw YAML, before
+ * `parseFrontmatter` drops null values and prototype keys. Call it only on
+ * content `parseFrontmatter` has read, so the block is known to be YAML.
+ */
+export function isMarkdownFrontmatterBlock(content: string): boolean {
+  const { block } = splitFrontmatter(content);
+  if (block.trim() === "") return false;
+  const data: unknown = isBlankFrontmatterBlock(block) ? null : loadYamlV4(block);
+  if (isPlainObject(data)) return false;
+  if (data !== null && data !== undefined) return true;
+  // Null: Markdown only when nothing but comments and document markers wrote it.
+  return block.split(/\r\n|\r|\n/).every((line) => {
+    const trimmed = line.trim();
+    return trimmed === "" || trimmed.startsWith("#") || trimmed === "...";
+  });
+}
+
 export function parseFrontmatter(
   content: string,
   filePath?: string,
@@ -577,14 +601,46 @@ function repairFrontmatterLine(line: string): RepairedLine {
  * left for that parser to read.
  */
 export function isSingleLineFlowListValue(value: string): boolean {
+  return parseSingleLineFlowListValue(value) !== undefined;
+}
+
+/**
+ * The items of an unquoted frontmatter value that
+ * {@link isSingleLineFlowListValue} calls a list, as `parseFrontmatter` will
+ * read them (they need not be strings: `[12]` reads as a number), or
+ * `undefined` for any other value.
+ */
+export function parseSingleLineFlowListValue(value: string): unknown[] | undefined {
   if (!value.startsWith("[") || value.length > MAX_FRONTMATTER_RAW_CHARS) {
-    return false;
+    return undefined;
   }
   try {
-    return Array.isArray(loadYamlV4(value));
+    const parsed: unknown = loadYamlV4(value);
+    return Array.isArray(parsed) ? parsed : undefined;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/**
+ * Whether an unquoted frontmatter value is a whole YAML flow list on one line
+ * (see {@link isSingleLineFlowListValue}) whose every item YAML reads as a
+ * string or as null (see {@link isFlowListItem}). A list of anything else
+ * (`[1]`, `[true]`, `[!!binary YQ==]`) is not
+ * a list of patterns, so a loader that reads the value as raw text otherwise
+ * (Cursor's `globs`) can keep it as that text instead of handing YAML a value
+ * its schema then refuses.
+ */
+export function isSingleLineStringListValue(value: string): boolean {
+  return parseSingleLineFlowListValue(value)?.every(isFlowListItem) ?? false;
+}
+
+/**
+ * Whether one item of a YAML flow list of patterns is acceptable: a string,
+ * or null (`[a, ~]`), which `parseFrontmatter` drops from the list.
+ */
+export function isFlowListItem(item: unknown): boolean {
+  return item === null || typeof item === "string";
 }
 
 /**

@@ -26,31 +26,6 @@ describe("CursorRule", () => {
     vi.restoreAllMocks();
   });
 
-  it("should identify each generated rule and stay silent when importing quoted globs", async () => {
-    const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
-    for (const name of ["first", "second"]) {
-      const rule = CursorRule.fromRulesyncRule({
-        outputRoot: testDir,
-        rulesyncRule: new RulesyncRule({
-          frontmatter: { targets: ["*"], globs: ["[a-z]"] },
-          body: "Body",
-          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
-          relativeFilePath: name + ".md",
-        }),
-      });
-      expect(rule.getFileContent().split("\n")).toContain("globs: [a-z]");
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(name + ".mdc"));
-    }
-    expect(warnSpy).toHaveBeenCalledTimes(2);
-    warnSpy.mockClear();
-    await writeFileContent(
-      join(testDir, ".cursor", "rules", "quoted.mdc"),
-      '---\nglobs: "[a-z]"\n---\nBody',
-    );
-    await CursorRule.fromFile({ outputRoot: testDir, relativeFilePath: "quoted.mdc" });
-    expect(warnSpy).not.toHaveBeenCalled();
-  });
-
   describe("constructor", () => {
     it("should create a CursorRule with minimal frontmatter", () => {
       const rule = new CursorRule({
@@ -206,41 +181,129 @@ Test content`;
   });
 
   describe("fromRulesyncRule", () => {
-    it.each(["[a-z]", "[0-9]", "[ab]", "[!!binary YQ==]", "[a-z] #x", "[abc"])(
-      "should leave ambiguous glob %s unquoted and warn about import",
+    const generateGlobs = (globs: string[], relativeFilePath = "a.md") =>
+      CursorRule.fromRulesyncRule({
+        outputRoot: testDir,
+        rulesyncRule: new RulesyncRule({
+          frontmatter: { targets: ["cursor"], globs },
+          body: "Rule body",
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath,
+        }),
+      });
+
+    const reimport = async (rule: CursorRule) => {
+      await writeFileContent(rule.getFilePath(), rule.getFileContent());
+      const imported = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: rule.getRelativeFilePath(),
+      });
+      return imported.toRulesyncRule().getFrontmatter().globs;
+    };
+
+    it("should name each generated rule by its output path and stay silent when importing quoted globs", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      for (const name of ["first", "second"]) {
+        generateGlobs(["[a-z]"], `${name}.md`);
+        expect(warnSpy).toHaveBeenLastCalledWith(
+          `The globs value "[a-z]" in ".cursor/rules/${name}.mdc" is written unquoted for Cursor, but import reads it back as a YAML list, so a character class such as "[a-z]" comes back as "a-z". Check the imported patterns before regenerating this rule.`,
+        );
+      }
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      warnSpy.mockClear();
+      await writeFileContent(
+        join(testDir, ".cursor", "rules", "quoted.mdc"),
+        '---\nglobs: "[a-z]"\n---\nBody',
+      );
+      await CursorRule.fromFile({ outputRoot: testDir, relativeFilePath: "quoted.mdc" });
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it.each(["[a-z]", "[0-9]", "[ab]", "[a-z] #x"])(
+      "should leave glob %s unquoted and warn that import reads it as a YAML list",
       (glob) => {
         const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
-        const generated = CursorRule.fromRulesyncRule({
-          rulesyncRule: new RulesyncRule({
-            frontmatter: { targets: ["cursor"], globs: [glob] },
-            body: "Rule body",
-            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
-            relativeFilePath: "character-class.md",
-          }),
-        });
-        expect(generated.getFileContent()).toContain(`globs: ${glob}`);
+        expect(generateGlobs([glob]).getFileContent()).toBe(
+          `---\nglobs: ${glob}\n---\n\nRule body`,
+        );
+        expect(warnSpy).toHaveBeenCalledOnce();
         expect(warnSpy).toHaveBeenCalledWith(
-          expect.stringContaining("may not round-trip through import"),
+          expect.stringContaining("import reads it back as a YAML list"),
         );
       },
     );
 
-    it.each([["[a-z]/**/*.ts"], ["[a-z]", "*.ts"]])(
-      "should preserve unambiguous globs without a warning: %j",
-      (...globs) => {
+    it("should read a lone character class back as a one-item list, as the warning says", async () => {
+      vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      expect(await reimport(generateGlobs(["[a-z]"]))).toEqual(["a-z"]);
+    });
+
+    it.each(["null", "Null", "NULL", "~"])(
+      "should warn that glob %s, a YAML null keyword, comes back as no globs",
+      async (glob) => {
         const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
-        const generated = CursorRule.fromRulesyncRule({
-          rulesyncRule: new RulesyncRule({
-            frontmatter: { targets: ["cursor"], globs },
-            body: "Rule body",
-            relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
-            relativeFilePath: "unambiguous.md",
-          }),
-        });
-        expect(generated.getFileContent()).toContain(`globs: ${globs.join(",")}`);
-        expect(warnSpy).not.toHaveBeenCalled();
+        const rule = generateGlobs([glob]);
+        expect(rule.getFileContent()).toBe(`---\nglobs: ${glob}\n---\n\nRule body`);
+        expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+          `The globs value "${glob}" in ".cursor/rules/a.mdc" is written unquoted for Cursor, but import reads it as YAML null, so the rule comes back with no globs.`,
+        );
+        expect(await reimport(rule)).toEqual([]);
       },
     );
+
+    it.each([["nULL"], ["null", "*.ts"]])(
+      "should not warn about globs %s, which import reads back as written",
+      async (...globs) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const rule = generateGlobs(globs);
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(await reimport(rule)).toEqual(globs);
+      },
+    );
+
+    it.each(["[12]", "[0]", "[!!binary YQ==]", "[{a,b}]"])(
+      "should write glob %s, a list of non-strings, without a warning, since import reads it back as glob text",
+      async (glob) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const rule = generateGlobs([glob]);
+        expect(rule.getFileContent()).toBe(`---\nglobs: ${glob}\n---\n\nRule body`);
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(await reimport(rule)).toEqual([glob]);
+      },
+    );
+
+    it("should warn that a list with a null item is read back as a YAML list, not that import fails", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const rule = generateGlobs(["[a-z, ~]"]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("import reads it back as a YAML list"),
+      );
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("will fail"));
+      expect(await reimport(rule)).toEqual(["a-z"]);
+    });
+
+    it.each([["[a-z]/**/*.ts"], ["[a-z]", "*.ts"], ["[abc"], ["[a]x["]])(
+      "should write %j unquoted without a warning and import it back unchanged",
+      async (...globs) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const rule = generateGlobs(globs);
+        expect(rule.getFileContent()).toBe(`---\nglobs: ${globs.join(",")}\n---\n\nRule body`);
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(await reimport(rule)).toEqual(globs);
+      },
+    );
+
+    it("should warn about a comma inside a character class, which import splits", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const rule = generateGlobs(["[a,b]*.ts", "src/**/*.{ts,tsx}"]);
+      expect(rule.getFileContent()).toBe(
+        "---\nglobs: [a,b]*.ts,src/**/*.{ts,tsx}\n---\n\nRule body",
+      );
+      expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+        'Cursor separates globs with commas, so "[a,b]*.ts" in ".cursor/rules/a.mdc" will not match as written, and import splits it at the comma.',
+      );
+      expect(await reimport(rule)).toEqual(["[a", "b]*.ts", "src/**/*.{ts,tsx}"]);
+    });
 
     it("should convert RulesyncRule to CursorRule with basic frontmatter", () => {
       const rulesyncRule = new RulesyncRule({
@@ -621,12 +684,35 @@ Test content`;
       expect(
         CursorRule.parseCursorFrontmatter("---\nglobs: [!!str]\n---\nBody\n").frontmatter.globs,
       ).toBe("[!!str]");
-      // And the other way round: js-yaml 4 reads this as a list.
+      // And the other way round: js-yaml 4 reads this as a list, but not of
+      // strings, so it is kept as the text Cursor reads.
       expect(
         CursorRule.parseCursorFrontmatter("---\nglobs: [!!binary YQ==]\n---\nBody\n").frontmatter
           .globs,
-      ).toEqual([new Uint8Array([97])]);
+      ).toBe("[!!binary YQ==]");
     });
+
+    it.each(["[1]", "[!!binary YQ==]", '["*.ts", true]'])(
+      "should keep a flow list with an item that is not a string (%s) as glob text",
+      (value) => {
+        expect(
+          CursorRule.parseCursorFrontmatter(`---\nglobs: ${value}\n---\nBody\n`).frontmatter.globs,
+        ).toBe(value);
+      },
+    );
+
+    it.each([
+      ["[a, null]", ["a"]],
+      ["[a, ~]", ["a"]],
+      ["[null]", []],
+    ])(
+      "should read a flow list with null items (%s) as a list, dropping the nulls",
+      (value, globs) => {
+        expect(
+          CursorRule.parseCursorFrontmatter(`---\nglobs: ${value}\n---\nBody\n`).frontmatter.globs,
+        ).toEqual(globs);
+      },
+    );
   });
 
   describe("fromFile", () => {
@@ -655,6 +741,21 @@ This is the rule content
       });
       expect(rule.getBody()).toBe("This is the rule content");
       expect(rule.getRelativeFilePath()).toBe("test.mdc");
+    });
+
+    it("should import a flow list of non-strings as the glob text Cursor reads, not refuse the file", async () => {
+      await writeFileContent(
+        join(testDir, ".cursor/rules", "numbers.mdc"),
+        "---\nalwaysApply: false\nglobs: [1]\n---\nBody\n",
+      );
+
+      const rule = await CursorRule.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "numbers.mdc",
+      });
+
+      expect(rule.getFrontmatter().globs).toBe("[1]");
+      expect(rule.toRulesyncRule().getFrontmatter().globs).toEqual(["[1]"]);
     });
 
     it("should read an unquoted description containing a colon-space", async () => {

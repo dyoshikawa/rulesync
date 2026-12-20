@@ -40,14 +40,14 @@ const DEEPCODE_TOOL_MATCHER_EVENTS: ReadonlySet<string> = new Set([
 // names, while canonical matchers use Claude Code's capitalized names. An
 // exact matcher (word characters and `|`) is compared by equality, so `Bash`
 // never matches DeepCode's `bash`. A canonical name with several DeepCode
-// counterparts expands to all of them: DeepCode 2.4.0 registers `apply_patch`
-// by default, which edits and creates files, so a guard on `Edit`, `Write` or
+// counterparts expands to all of them: DeepCode registers `apply_patch` by
+// default, which edits and creates files, so a guard on `Edit`, `Write` or
 // `MultiEdit` also covers it. `web_search` and `notebook_edit` are built-in
-// tools in DeepCode releases after 2.4.0; MCP tools keep the canonical
+// tools since DeepCode 2.5.0; MCP tools keep the canonical
 // `mcp__<server>__<tool>` spelling. `Task` is Claude Code's former name of the
 // subagent tool and is accepted on generate only.
 // https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/tools/__init__.py
-// https://github.com/HKUDS/DeepCode/blob/main/core/harness/tools/__init__.py
+// https://github.com/HKUDS/DeepCode/blob/v2.5.0/core/harness/tools/__init__.py
 // https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/mcp/naming.py
 const CANONICAL_TO_DEEPCODE_TOOL_NAMES: Readonly<Record<string, readonly string[]>> = {
   Bash: ["bash"],
@@ -168,10 +168,10 @@ function deepcodeToCanonicalMatcher(matcher: string): string {
 // DeepCode runs hook commands through the user's shell with the session's
 // working directory as cwd and documents no project-directory variable, so
 // commands are written verbatim. `statusMessage` is read on command hooks.
-// `async: true` runs fire-and-forget in DeepCode releases after 2.4.0; 2.4.0
-// skips such a hook, which generate warns about (see `adjustGeneratedHooks`).
+// `async: true` runs fire-and-forget since DeepCode 2.5.0; 2.4.0 and earlier
+// skip such a hook, which generate warns about (see `adjustGeneratedHooks`).
 // https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
-// https://github.com/HKUDS/DeepCode/blob/main/core/harness/hooks/discovery.py
+// https://github.com/HKUDS/DeepCode/blob/v2.5.0/core/harness/hooks/discovery.py
 const DEEPCODE_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   supportedEvents: DEEPCODE_HOOK_EVENTS,
   canonicalToToolEventNames: CANONICAL_TO_DEEPCODE_EVENT_NAMES,
@@ -208,7 +208,7 @@ const DEEPCODE_SPEC: SettingsJsonHooksSpec = {
  * overwriting it.
  *
  * @see https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
- * @see https://github.com/HKUDS/DeepCode/blob/main/docs/guide/security.md
+ * @see https://github.com/HKUDS/DeepCode/blob/v2.5.0/docs/guide/security.md
  */
 export class DeepcodeHooks extends SettingsJsonHooks {
   static override getSpec(): SettingsJsonHooksSpec {
@@ -220,7 +220,7 @@ export class DeepcodeHooks extends SettingsJsonHooks {
     return { relativeDirPath: DEEPCODE_DIR, relativeFilePath: DEEPCODE_HOOKS_FILE_NAME };
   }
 
-  /** Warn about `async` hooks, which DeepCode 2.4.0 skips. The map is unchanged. */
+  /** Warn about `async` hooks, which DeepCode 2.4.0 and earlier skip. The map is unchanged. */
   static override adjustGeneratedHooks({
     hooks,
     logger,
@@ -240,7 +240,7 @@ export class DeepcodeHooks extends SettingsJsonHooks {
       .map(([eventName]) => eventName);
     if (asyncEvents.length > 0) {
       logger?.warn(
-        `DeepCode hooks: the async hook(s) on ${asyncEvents.map((name) => quoteValueForWarning(name)).join(", ")} run fire-and-forget only in DeepCode releases after 2.4.0; DeepCode 2.4.0 skips them.`,
+        `DeepCode hooks: the async hook(s) on ${asyncEvents.map((name) => quoteValueForWarning(name)).join(", ")} run fire-and-forget only in DeepCode 2.5.0 and later; DeepCode 2.4.0 and earlier skip them.`,
       );
     }
     return hooks;

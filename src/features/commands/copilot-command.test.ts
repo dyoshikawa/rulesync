@@ -587,7 +587,7 @@ Body content`;
         );
         expect(reason).toContain(
           'To keep it, import the skill before running --delete, or set "preserveUnownedSkills": ' +
-            "true in rulesync.jsonc",
+            "true (or list the skill's name in it) in rulesync.jsonc",
         );
       });
 

@@ -1,4 +1,4 @@
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { intersection } from "es-toolkit";
 
@@ -19,7 +19,7 @@ import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
-import { RulesProcessor } from "../features/rules/rules-processor.js";
+import { type ClaudecodeRulesCoTarget, RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
 import { ensureCodexcliPluginManifests } from "../features/shared/codexcli-plugin-manifest.js";
 import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
@@ -29,6 +29,7 @@ import {
   type HermesProjectPluginName,
 } from "../features/shared/hermes-project-plugin-activation.js";
 import { mergePluginManifestResults } from "../features/shared/plugin-manifest-writer.js";
+import { PreservedSkillNames } from "../features/skills/preserved-skill-names.js";
 import { withRulesyncSkillCache } from "../features/skills/rulesync-skill-cache.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
@@ -43,7 +44,7 @@ import type { Feature, FeatureOptions } from "../types/features.js";
 import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { stripControlCharacters } from "../utils/control-characters.js";
+import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
   directoryExists,
@@ -77,6 +78,7 @@ import {
 import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
 import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
+import { loadSkillSweepCandidates } from "./skill-sweep-candidates.js";
 
 export type GenerateResult = {
   rulesCount: number;
@@ -292,8 +294,10 @@ async function processDirFeatureGeneration(params: {
   processor: DirFeatureProcessor;
   toolDirs: AiDir[];
   sweepPlan: OrphanSweepPlan;
+  /** The list form of `preserveUnownedSkills`, shared by every target of the run. */
+  preservedSkills: PreservedSkillNames;
 }): Promise<FeatureGenerateResult> {
-  const { config, processor, toolDirs, sweepPlan } = params;
+  const { config, processor, toolDirs, sweepPlan, preservedSkills } = params;
 
   let totalCount = 0;
   const allPaths: string[] = [];
@@ -349,16 +353,32 @@ async function processDirFeatureGeneration(params: {
     // records which of them an earlier run wrote: a skill another installer put
     // in a shared root and a stale one Rulesync generated look the same. The
     // in-directory sweep below still runs, since a directory this run
-    // generates owns its whole tree either way.
+    // generates owns its whole tree either way. The list form keeps only the
+    // skills it names, so a skill removed from `.rulesync/skills/` is still
+    // swept while the named third-party ones stay.
     const preserveUnownedSkills = config.getPreserveUnownedSkills();
     sweepPlan.defer({
       sweep: async () => {
+        // Every name on disk under the swept skills directories counts as
+        // found, swept or not — a linked skill, a hidden one, a command's skill
+        // — and so does every name this run generated, even when a preview
+        // (`--dry-run`, `--check`) has not written it. A `<name>.md` counts
+        // under its stem only for a tool whose skills can be flat files (see
+        // `listSweepRootEntryNames`).
+        if (preservedSkills.hasNames()) {
+          preservedSkills.observe([
+            ...toolDirs.map((d) => d.getDirName()),
+            ...(await processor.listSweepRootEntryNames()),
+          ]);
+        }
         const orphanDirCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanAiDirs(
-              await sweepPlan.rejectClaimed({
-                items: await processor.loadToolDirsToDelete(),
-                getPath: (d) => d.getDirPath(),
+              await loadSkillSweepCandidates({
+                processor,
+                sweepPlan,
+                kind: "directory",
+                preserved: preservedSkills,
               }),
               toolDirs,
             );
@@ -370,13 +390,11 @@ async function processDirFeatureGeneration(params: {
         const orphanFileCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanFlatFiles({
-              existingFlatFiles: await sweepPlan.rejectClaimed({
-                items: await processor.loadToolFlatFilesToDelete(),
-                // The directory stands in for a candidate that names no file, so
-                // the key is always a real path. Nothing is lost by it: such a
-                // candidate is not deletable either way — the sweep refuses it,
-                // and a claim on the shared root drops it before that.
-                getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
+              existingFlatFiles: await loadSkillSweepCandidates({
+                processor,
+                sweepPlan,
+                kind: "flatFile",
+                preserved: preservedSkills,
               }),
               generatedDirs: toolDirs,
             });
@@ -1495,6 +1513,70 @@ async function loadConfigFileSkills({
   return skills;
 }
 
+/**
+ * Whether the `claudecode` target writes rules into the output root of
+ * `toolTarget`, for a target whose tool also reads `.claude/rules/` (Amp):
+ * that target then leaves the non-root rules claudecode writes there out of
+ * its own output. Every condition leans toward keeping that target's own
+ * copy, since a dropped copy loses the rule for it:
+ *
+ * - claudecode generates rules in this run, so the files are written now (a
+ *   claudecode target of the configuration file alone does not count:
+ *   `.claude/rules/` may not exist, e.g. in a fresh clone that ignores it).
+ * - The output root is the project root: Amp reads `.claude/rules/` at the
+ *   workspace root only.
+ * - No other target that writes the same root file or non-root directory
+ *   (`agentsmd` writes `AGENTS.md` and `.agents/memories/` too) generates
+ *   rules into that root, in this run or in a run over the configuration
+ *   file's targets: its files would otherwise lose their references, or be
+ *   swept as this target's orphans.
+ *
+ * Project scope only.
+ */
+function getClaudecodeRulesCoTarget({
+  config,
+  toolTarget,
+  outputRoot,
+}: {
+  config: Config;
+  toolTarget: ToolTarget;
+  outputRoot: string;
+}): ClaudecodeRulesCoTarget | undefined {
+  if (config.getGlobal() || !RulesProcessor.getFactory(toolTarget)?.meta.readsClaudecodeRulesDir) {
+    return undefined;
+  }
+  const resolvedOutputRoot = resolve(outputRoot);
+  if (resolvedOutputRoot !== resolve(process.cwd())) {
+    return undefined;
+  }
+  const writesIntoOutputRoot = (target: ToolTarget): boolean =>
+    config.getOutputRoots(target).some((root) => resolve(root) === resolvedOutputRoot);
+  const claudecode: ToolTarget = "claudecode";
+  if (
+    !config.getTargets().includes(claudecode) ||
+    !config.getFeatures(claudecode).includes("rules") ||
+    !writesIntoOutputRoot(claudecode)
+  ) {
+    return undefined;
+  }
+  const otherRuleTargets = new Set<ToolTarget>([
+    ...config.getTargets().filter((target) => config.getFeatures(target).includes("rules")),
+    ...config
+      .getConfigFileTargets()
+      .filter((target) => config.getConfigFileFeatures(target).includes("rules")),
+  ]);
+  for (const otherTarget of otherRuleTargets) {
+    if (otherTarget === toolTarget || otherTarget === claudecode) continue;
+    if (
+      writesIntoOutputRoot(otherTarget) &&
+      RulesProcessor.sharesProjectRulePaths({ toolTarget, otherTarget })
+    ) {
+      return undefined;
+    }
+  }
+  return { featureOptions: getRulesFeatureOptions(config, claudecode) };
+}
+
 async function generateRulesCore(params: {
   config: Config;
   logger: Logger;
@@ -1550,6 +1632,7 @@ async function generateRulesCore(params: {
       featureOptions,
       delete: config.getDelete(),
       preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
+      claudecodeRulesCoTarget: getClaudecodeRulesCoTarget({ config, toolTarget, outputRoot }),
       dryRun: config.isPreviewMode(),
       logger,
     });
@@ -1988,6 +2071,7 @@ async function generateSkillsCore(params: {
     featureName: "skills",
     logger,
   });
+  const preservedSkills = new PreservedSkillNames({ names: config.getPreservedSkillNames() });
 
   for (const toolTarget of toolTargets) {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -2024,6 +2108,7 @@ async function generateSkillsCore(params: {
         processor,
         toolDirs,
         sweepPlan,
+        preservedSkills,
       });
 
       totalCount += result.count;
@@ -2031,6 +2116,23 @@ async function generateSkillsCore(params: {
       if (result.hasDiff) hasDiff = true;
       if (result.sourceLoadFailed) sourceLoadFailed = true;
     }
+  }
+
+  // Queued after every target's sweep, so it sees what all of them found: a
+  // listed name no swept skills directory holds is most likely a typo, and
+  // would otherwise silently protect nothing.
+  if (config.getDelete() && preservedSkills.hasNames()) {
+    sweepPlan.defer({
+      sweep: async () => {
+        for (const name of preservedSkills.getUnmatchedNames()) {
+          logger.warn(
+            `"preserveUnownedSkills" lists ${quoteForLog(name)}, but no skill of that name was ` +
+              "found in the skills directories swept by this run; check the name for a typo.",
+          );
+        }
+        return false;
+      },
+    });
   }
 
   return { count: totalCount, paths: allPaths, skills: allSkills, hasDiff, sourceLoadFailed };

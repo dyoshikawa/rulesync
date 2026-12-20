@@ -43,6 +43,39 @@ describe("RulesyncModels", () => {
     ).toBe(true);
   });
 
+  it("checks `discovery` in the opencode block as OpenCode does", () => {
+    const withDiscovery = (discovery: unknown) => ({
+      providers: {},
+      opencode: { providers: { gw: { api: "https://gw.example/v1", discovery } } },
+    });
+    for (const discovery of [
+      { format: "openai" },
+      { format: "openrouter", path: "/api/v1/models" },
+      { format: "litellm", path: "/v1/model/info" },
+      null,
+    ]) {
+      expect(RulesyncModelsFileSchema.safeParse(withDiscovery(discovery)).success).toBe(true);
+    }
+    for (const discovery of [
+      {},
+      { format: "ollama" },
+      { format: "openai", path: "models" },
+      { format: "openai", path: "//other.example/models" },
+      { format: "openai", path: "/a b" },
+      { format: "openai", path: "/a\\b" },
+      "openai",
+    ]) {
+      expect(RulesyncModelsFileSchema.safeParse(withDiscovery(discovery)).success).toBe(false);
+    }
+    // Only the opencode block checks it; elsewhere it is an unknown key that
+    // generate warns about.
+    expect(
+      RulesyncModelsFileSchema.safeParse({
+        providers: { gw: { discovery: { format: "ollama" } } },
+      }).success,
+    ).toBe(true);
+  });
+
   it("rejects values OpenCode would reject", () => {
     const withModel = (model: Record<string, unknown>) => ({
       providers: { p: { models: { m: { id: "m", ...model } } } },
@@ -90,6 +123,15 @@ describe("RulesyncModels", () => {
           validate: true,
         }),
     ).toThrow();
+  });
+
+  it("accepts a boolean dynamic_models on a goose block provider only", () => {
+    const withValue = (dynamicModels: unknown) => ({
+      providers: {},
+      goose: { providers: { p: { api: "http://x/v1", dynamic_models: dynamicModels } } },
+    });
+    expect(RulesyncModelsFileSchema.safeParse(withValue(true)).success).toBe(true);
+    expect(RulesyncModelsFileSchema.safeParse(withValue("yes")).success).toBe(false);
   });
 
   it("resolves the tool-scoped override block", () => {

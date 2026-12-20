@@ -188,7 +188,9 @@ describe("DeepcodeHooks", () => {
     expect(parsed.hooks.PostToolUse.flatMap((g: { hooks: unknown[] }) => g.hooks)).toEqual([
       { type: "command", command: "./run.sh", statusMessage: "Checking", async: true },
     ]);
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("DeepCode 2.4.0 skips them"));
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("DeepCode 2.4.0 and earlier skip them"),
+    );
   });
 
   it("should keep other top-level keys of an existing file and replace hooks", async () => {

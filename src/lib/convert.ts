@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import { Config } from "../config/config.js";
 import { ChecksProcessor } from "../features/checks/checks-processor.js";
 import { CommandsProcessor } from "../features/commands/commands-processor.js";
@@ -182,11 +184,29 @@ function getOutputRoot(config: Config): string {
 }
 
 function buildRulesStrategy(ctx: ConvertContext) {
-  const { config, logger } = ctx;
+  const { config, logger, fromTool, toTools } = ctx;
   const global = config.getGlobal();
   const outputRoot = getOutputRoot(config);
   const allTargets = RulesProcessor.getToolTargets({ global });
-
+  // Every tool shares the one output root here, so `.claude/rules/` is there
+  // when claudecode is the source or one of the destinations, and a
+  // destination that also reads it (Amp) can leave those rules to it. The
+  // same conditions as `getClaudecodeRulesCoTarget` in generate.ts keep its
+  // own copy otherwise: the root must be the project root (Amp reads
+  // `.claude/rules/` there only), and no other tool of the conversion may
+  // share its root file or non-root directory. Convert has no `include`.
+  const claudecodeRulesCoTarget = (toolTarget: ToolTarget) =>
+    !global &&
+    resolve(outputRoot) === resolve(process.cwd()) &&
+    (fromTool === "claudecode" || toTools.includes("claudecode")) &&
+    ![fromTool, ...toTools].some(
+      (otherTarget) =>
+        otherTarget !== toolTarget &&
+        otherTarget !== "claudecode" &&
+        RulesProcessor.sharesProjectRulePaths({ toolTarget, otherTarget }),
+    )
+      ? {}
+      : undefined;
   return {
     feature: "rules" as const,
     itemLabel: "rule file(s)",
@@ -204,6 +224,7 @@ function buildRulesStrategy(ctx: ConvertContext) {
         // Read only the fenced part of a source root file, and fence the
         // destination's root file, as `import` and `generate` do.
         preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
+        claudecodeRulesCoTarget: claudecodeRulesCoTarget(toolTarget),
       }),
     loadSource: (p) => p.loadToolFiles(),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),

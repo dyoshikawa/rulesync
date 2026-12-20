@@ -963,6 +963,20 @@ describe("AmpPermissions", () => {
         "doas -n -C /etc/doas.conf rm -rf /",
         "/usr/bin/nice -n 5 sudo -u root rm -rf /",
         "true && timeout 5 doas rm -rf /",
+        // stdbuf, setsid and ionice do too.
+        "stdbuf -oL rm -rf /",
+        "stdbuf -o L -e 0 rm -rf /",
+        "stdbuf --output=L rm -rf /",
+        "stdbuf --out L rm -rf /",
+        "setsid rm -rf /",
+        "setsid -f -w rm -rf /",
+        "setsid --fork rm -rf /",
+        "ionice rm -rf /",
+        "ionice -c 3 rm -rf /",
+        "ionice -c2 -n 7 -t rm -rf /",
+        "ionice --class idle rm -rf /",
+        "/usr/bin/setsid stdbuf -oL ionice -c 3 rm -rf /",
+        "true && nohup setsid rm -rf /",
       ]) {
         await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
           action: "reject-and-continue",
@@ -983,6 +997,11 @@ describe("AmpPermissions", () => {
         "timeout -s rm 5 echo x",
         "nice -n 5 echo rm -rf /",
         "doas -u root echo rm -rf /",
+        "stdbuf -o rm echo x",
+        "stdbuf -oL echo rm -rf /",
+        "setsid -w echo rm -rf /",
+        "ionice -c 3 echo rm -rf /",
+        "ionice -n rm echo x",
         "sudo -u&>x root echo rm -rf /",
         "echo x&>y rm",
         "ls &>/dev/null",
@@ -997,6 +1016,103 @@ describe("AmpPermissions", () => {
       ]) {
         await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
       }
+    });
+
+    it("still matches a rule written against a wrapper that another wrapper runs", async () => {
+      const handler = await loadHandler({
+        permission: {
+          bash: {
+            "setsid *": "deny",
+            "ionice *": "deny",
+            "stdbuf *": "ask",
+            "sudo *": "ask",
+            "*": "allow",
+          },
+        },
+      });
+      for (const command of [
+        "nice -n 5 setsid sleep 9",
+        "doas setsid sleep 9",
+        "timeout 5 setsid sleep 9",
+        "x; nice setsid sleep 9",
+        "timeout 5 ionice -c3 make",
+        "nice ionice -c 3 make",
+        // A wrapper named by its path behind another one.
+        "nice /usr/bin/setsid sleep 9",
+        "timeout 5 /usr/bin/ionice -c3 make",
+        "doas /usr/bin/setsid -w sleep 9",
+        // Behind more wrappers than the forms given for other wrappers.
+        `${"timeout 5 ".repeat(20)}/usr/bin/setsid sleep 9`,
+        `${"nice ".repeat(20)}doas /usr/bin/ionice -c3 make`,
+      ]) {
+        expect(command.length, command.slice(0, 40)).toBeLessThanOrEqual(10_000);
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      // Padding that makes the form as written longer than the limit once
+      // each "&>" is read as its own word, while the line stays under it. The
+      // form from setsid on is kept past the limit, so the first reject rule
+      // may refuse the call as too long to check rather than quote the rule.
+      for (const command of [
+        `timeout 5 setsid -w${" &>a".repeat(2400)} sleep 9`,
+        `timeout 5 setsid -w${"&>a".repeat(3300)} sleep 9`,
+      ]) {
+        expect(command.length, command.slice(0, 40)).toBeLessThanOrEqual(10_000);
+        await expect(handler(shellCall(command), noUi()), command.slice(0, 40)).resolves.toEqual({
+          action: "reject-and-continue",
+          message: expect.any(String),
+        });
+      }
+      for (const command of [
+        "doas stdbuf -oL cat",
+        "doas /usr/bin/stdbuf -oL cat",
+        "timeout 5 sudo -u root ls",
+        "nice sudo ls",
+        "nice /usr/bin/sudo ls",
+      ]) {
+        const declined = ctxWith(() => Promise.resolve(false));
+        await expect(handler(shellCall(command), declined), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "The user did not allow this shell_command call.",
+        });
+        expect(declined.ui.confirm, command).toHaveBeenCalledOnce();
+      }
+    });
+
+    it("refuses as too long a padded option-bearing wrapper whose form is past the limit (issue #4338)", async () => {
+      // Each "&>a" reads as its own word, so the form as written from the
+      // first stdbuf, setsid or ionice on is past the limit while the line is
+      // not. The reading before those wrappers were unwrapped ended there and
+      // refused such a line as too long to check; the name joined to the
+      // final form ("stdbuf cat") would lose the option the rule is about.
+      const handler = await loadHandler({
+        permission: {
+          bash: {
+            "stdbuf -oL*": "deny",
+            "setsid -w *": "deny",
+            "ionice -c*": "deny",
+            "*": "allow",
+          },
+        },
+      });
+      const padding = "&>a".repeat(3300);
+      for (const command of [
+        `doas /usr/bin/stdbuf -oL${padding} cat`,
+        `nice setsid -w${padding} sleep 9`,
+        `timeout 5 ionice -c3${padding} make`,
+      ]) {
+        expect(command.length, command.slice(0, 40)).toBeLessThanOrEqual(10_000);
+        await expect(handler(shellCall(command), noUi()), command.slice(0, 40)).resolves.toEqual({
+          action: "reject-and-continue",
+          message: expect.stringContaining("longer than 10000 characters"),
+        });
+      }
+      // Below the limit the line is checked as usual.
+      await expect(handler(shellCall("doas /usr/bin/stdbuf -o0 cat"), noUi())).resolves.toEqual(
+        allow,
+      );
     });
 
     // The plugin without the reading shellForms adds: the readings main had
@@ -1021,6 +1137,13 @@ describe("AmpPermissions", () => {
           "'sudo' ",
           "nice -n 5 ",
           "doas ",
+          // Nested wrappers, which the shell reading removes one by one.
+          "timeout 5 setsid ",
+          "doas stdbuf -oL ",
+          "nice -n 5 setsid ",
+          "nice /usr/bin/setsid ",
+          "doas /usr/bin/stdbuf -oL ",
+          "timeout 5 /usr/bin/ionice -c3 ",
         ]) {
           for (const option of [
             "",

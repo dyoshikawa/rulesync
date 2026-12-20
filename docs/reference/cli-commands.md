@@ -237,7 +237,10 @@ The `generate` command reads source files from one or more rulesync source trees
 >   target so its outputs can be located.
 > - With `"preserveUnownedSkills": true`, retiring `skills` removes only the
 >   skill directories the current `.rulesync/skills/` sources generate for the
->   retired tool; any other skill there is kept.
+>   retired tool, matched with exactly the same spelling, case and Unicode
+>   normalization included; any other skill there is kept. With a list of skill names
+>   instead, it removes every skill of the retired tool except the named ones
+>   that the current sources do not generate.
 
 > **Note on `--delete` and shared output directories:** Several targets write
 > into one directory on purpose — `.agents/agents/`, `.agents/skills/`, and the
@@ -287,7 +290,11 @@ The `generate` command reads source files from one or more rulesync source trees
 > every whole skill this run did not generate and still sweeps inside the skill
 > directories it generates (and `--check` still reports what that sweep would
 > remove). A skill removed from `.rulesync/skills/` is then left behind too,
-> since nothing records that Rulesync generated it; see
+> since nothing records that Rulesync generated it. To have such a skill
+> removed while still keeping specific third-party skills, set the option to a
+> list of the skill names to keep instead, such as
+> `"preserveUnownedSkills": ["lark-doc", "lark-wiki"]`: `--delete` then keeps
+> only those and removes every other skill this run did not generate; see
 > [Configuration](../guide/configuration.md).
 >
 > An output directory reached through a symbolic link that leads outside the
@@ -432,7 +439,7 @@ With the global `--json` flag, `generate` reports the files it wrote, the manage
 
 `generate --watch` runs one generation immediately and then keeps running, regenerating whenever the rulesync sources change. It is meant for iterating on rules, commands, subagents or skills without re-running the command by hand.
 
-- **What is watched**: within each input root (`.rulesync/` by default, or every `inputRoots` entry), only the top-level entries `generate` reads: the `rules/`, `commands/`, `subagents/`, `skills/` and `checks/` directories (recursively), the `mcp`, `hooks` and `permissions` files in both their `.jsonc` and legacy `.json` spellings (plus the deprecated `.mcp.json`), and `.aiignore`. Everything else under the root is pruned, so churn in unrelated siblings such as `.git/` or `node_modules/` never triggers a regeneration even when the root is the project directory itself. Symbolic links inside a root are followed, so a linked `rules/` directory reports edits to its targets. The configuration files next to the source tree (`rulesync.jsonc` and `rulesync.local.jsonc`, or the file passed to `--config`) are watched as well. Generated output is never watched, so a regeneration cannot re-trigger the watcher.
+- **What is watched**: within each input root (`.rulesync/` by default, or every `inputRoots` entry), only the top-level entries `generate` reads: the `rules/`, `commands/`, `subagents/`, `skills/` and `checks/` directories (recursively), the `mcp`, `hooks` and `permissions` files in both their `.jsonc` and legacy `.json` spellings (plus the deprecated `.mcp.json`), and `.aiignore`. Everything else under the root is pruned, so churn in unrelated siblings such as `.git/` or `node_modules/` never triggers a regeneration even when the root is the project directory itself. Symbolic links inside a root are followed, as `generate` follows them, so a linked `rules/` directory reports edits to its targets; a link to a large tree (your home directory, say) makes the watcher walk all of it, so link only what the sources need. The configuration files next to the source tree (`rulesync.jsonc` and `rulesync.local.jsonc`, or the file passed to `--config`) are watched as well. Generated output is never watched, so a regeneration cannot re-trigger the watcher.
 - **Debouncing**: bursts of file-system events (editor save storms, `git checkout` switching many files) are coalesced into a single regeneration after a short quiet period. Changes that arrive while a generation is running trigger exactly one follow-up run.
 - **Errors keep the watcher alive**: a failing generation (e.g. invalid frontmatter saved mid-edit) is reported and watching continues; the process does not exit.
 - **Configuration changes**: editing the configuration file triggers a regeneration, and the new values apply to it because the configuration is re-resolved on every run. The **set of watched paths is fixed at startup**, so changing `inputRoot`/`inputRoots` (or the location of the configuration file itself) requires restarting the command. A warning is printed whenever the configuration file changes as a reminder.
@@ -441,7 +448,7 @@ With the global `--json` flag, `generate` reports the files it wrote, the manage
 
 ### Tool home overrides win over the output root in global scope
 
-Six tools read their profile location from environment variables: Hermes Agent (`HERMES_HOME`), Kimi Code (`KIMI_CODE_HOME`), deepagents-cli (`DEEPAGENTS_HOME`), oh-my-pi (`OMP_PROFILE` / `PI_PROFILE`, `PI_CODING_AGENT_DIR` and `PI_CONFIG_DIR`, which together choose its agent directory), the Kiro CLI (`KIRO_HOME`, `kiro-cli` target only), and Claude Code (`CLAUDE_CONFIG_DIR`, `claudecode` and `claudecode-legacy` targets). When one of them is set, `generate --global` and `convert --global` write that tool's output under it, **overriding both `outputRoots` and an explicit `--output-roots`** for that target. See [Supported Tools](./supported-tools.md) for what each profile root contains. This is deliberate — the variable names where the tool itself looks, so honoring the flag instead would produce files the tool never reads. Every other target still uses the configured output root.
+Seven tools read their profile location from environment variables: Hermes Agent (`HERMES_HOME`), Kimi Code (`KIMI_CODE_HOME`), deepagents-cli (`DEEPAGENTS_HOME`), Freehand (`FREEHAND_HOME`), oh-my-pi (`OMP_PROFILE` / `PI_PROFILE`, `PI_CODING_AGENT_DIR` and `PI_CONFIG_DIR`, which together choose its agent directory), the Kiro CLI (`KIRO_HOME`, `kiro-cli` target only), and Claude Code (`CLAUDE_CONFIG_DIR`, `claudecode` and `claudecode-legacy` targets). When one of them is set, `generate --global` and `convert --global` write that tool's output under it, **overriding both `outputRoots` and an explicit `--output-roots`** for that target. See [Supported Tools](./supported-tools.md) for what each profile root contains. This is deliberate — the variable names where the tool itself looks, so honoring the flag instead would produce files the tool never reads. Every other target still uses the configured output root.
 
 The override must be a usable directory: an empty value is ignored (the default profile location applies), and a value that is the filesystem root or an unnormalized path is rejected with an error naming the variable. `DEEPAGENTS_HOME` is additionally held to the spellings dcode itself accepts — an absolute path, or one beginning with `~/` (expanded against the home directory) — so a relative value, a bare `~`, or a `~user` form is rejected rather than resolved against the working directory, since dcode would refuse to start with it. The home directory itself (`DEEPAGENTS_HOME=~/`) is rejected for the same reason: a profile root owns everything beneath it, so that spelling would scatter the profile across your home. An oh-my-pi profile name that `omp` would refuse (anything not matching `^[a-z0-9][a-z0-9._-]{0,63}$`, `.`/`..`, a name ending in `.`, or a Windows reserved device name) is rejected the same way, and a relative `PI_CODING_AGENT_DIR` is resolved against the working directory, as `omp` does.
 

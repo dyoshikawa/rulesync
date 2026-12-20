@@ -119,6 +119,18 @@ export abstract class DirFeatureProcessor extends RulesyncSourceConsumer {
     return [];
   }
 
+  /**
+   * Every entry name directly under the directories the orphan sweep looks in,
+   * of whatever kind — symbolic links and hidden names included, never
+   * followed — for telling a name that is on disk but never swept (a linked
+   * skill, a command's skill) from one that is nowhere at all; for a tool
+   * whose entries can be flat `<name>.md` files, each such file's stem too.
+   * Read only; nothing is decided from it beyond that. Empty by default.
+   */
+  async listSweepRootEntryNames(): Promise<string[]> {
+    return [];
+  }
+
   abstract convertRulesyncDirsToToolDirs(rulesyncDirs: AiDir[]): Promise<AiDir[]>;
 
   abstract convertToolDirsToRulesyncDirs(toolDirs: AiDir[]): Promise<AiDir[]>;

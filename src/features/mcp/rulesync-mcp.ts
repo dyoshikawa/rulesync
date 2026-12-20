@@ -85,6 +85,9 @@ const toolScopedMcpSchema = z.looseObject({
  * (MoonshotAI/kimi-code#4210). `reconnectInitialDelayMs` / `reconnectMaxDelayMs`
  * (Kimi Code 2.4.0) set the first delay and the cap of the automatic reconnect
  * backoff for workspace-level servers (MoonshotAI/kimi-code#4283).
+ * `maxStdioMessageBytes` (Kimi Code 2.10.1, MoonshotAI/kimi-code#5854) caps one
+ * newline-delimited message from a stdio server (default 32 MiB); a larger one
+ * closes the connection and stops the server.
  *
  * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
  */
@@ -92,6 +95,7 @@ const kimiCodeScopedMcpSchema = z.extend(toolScopedMcpSchema, {
   startupTimeoutMs: z.optional(z.number()),
   startupWaitMs: z.optional(z.int().check(z.nonnegative(), z.lte(2147483647))),
   toolTimeoutMs: z.optional(z.number()),
+  maxStdioMessageBytes: z.optional(z.int().check(z.gte(1), z.lte(536870888))),
   defaultDeferred: z.optional(z.boolean()),
   reconnectInitialDelayMs: z.optional(z.int().check(z.nonnegative())),
   reconnectMaxDelayMs: z.optional(z.int().check(z.nonnegative())),
@@ -145,6 +149,7 @@ export const RulesyncMcpFileSchema = z.looseObject({
   devin: z.optional(toolScopedMcpSchema),
   dsh: z.optional(toolScopedMcpSchema),
   factorydroid: z.optional(toolScopedMcpSchema),
+  freehand: z.optional(toolScopedMcpSchema),
   fx: z.optional(toolScopedMcpSchema),
   gajaecode: z.optional(toolScopedMcpSchema),
   gitlabduo: z.optional(toolScopedMcpSchema),
@@ -175,6 +180,7 @@ export const RulesyncMcpFileSchema = z.looseObject({
   vibe: z.optional(toolScopedMcpSchema),
   warp: z.optional(toolScopedMcpSchema),
   warpcli: z.optional(toolScopedMcpSchema),
+  warpfactory: z.optional(toolScopedMcpSchema),
   xum: z.optional(toolScopedMcpSchema),
   zed: z.optional(toolScopedMcpSchema),
 });
@@ -962,9 +968,19 @@ const MCP_BLOCK_KEY_ALIASES: Partial<Record<string, string>> = {
   "kiro-ide": "kiro",
   // Qoder CN writes the same project `.mcp.json` as Qoder in Qoder's shape.
   qodercn: "qoder",
+  // Rovo CLI writes Rovo Dev's `mcp.json` shape under `~/.rovo/`.
+  rovo: "rovodev",
 };
 
 const MCP_IGNORED_ALIAS_SOURCE_KEYS = Object.keys(MCP_BLOCK_KEY_ALIASES);
+
+/**
+ * The block a target that shares no output file reads: its own, or the one it
+ * aliases (`rovo` reads `rovodev`).
+ */
+function ownMcpBlockKey(toolTarget: string): string {
+  return MCP_BLOCK_KEY_ALIASES[toolTarget] ?? toolTarget;
+}
 
 type McpTargetResolution = {
   /** Tool-scoped block keys applied in order (a later block wins per server). */
@@ -989,6 +1005,8 @@ type McpTargetResolution = {
  *   per server on conflict).
  * - `qodercn` reads the `qoder` block at both scopes (Qoder CN writes Qoder's
  *   shape; its project file is Qoder's `.mcp.json`).
+ * - `rovo` reads the `rovodev` block (Rovo CLI writes Rovo Dev's shape under
+ *   `~/.rovo/`).
  * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode`, `qoder`
  *   (with `qodercn`), `bb` and `copilot` share the root `.mcp.json` in PROJECT
  *   mode only (their global files differ: `~/.claude.json`,
@@ -1064,7 +1082,7 @@ function resolveMcpTarget({
       acceptedTargetNames: new Set(["antigravity-ide", "antigravity-cli"]),
     };
   }
-  return { blockKeys: [toolTarget], acceptedTargetNames: new Set([toolTarget]) };
+  return { blockKeys: [ownMcpBlockKey(toolTarget)], acceptedTargetNames: new Set([toolTarget]) };
 }
 
 /**

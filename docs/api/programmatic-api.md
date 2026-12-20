@@ -39,7 +39,7 @@ try {
 // Regenerate with the project configuration whenever a source file changes.
 const handle = await watch({
   run: () => generate(),
-  onError: ({ error }) => console.error(error),
+  onError: (event) => console.error(`watch ${event.kind} error:`, event.error),
 });
 
 process.once("SIGINT", () => handle.close());
@@ -107,17 +107,22 @@ into a versioned `plan`; see [CLI Commands](../reference/cli-commands.md).
 
 ## `watch(options)`
 
-Runs your async function when [watched sources or configuration files](../reference/cli-commands.md#watch-mode) change. `await watch(options)` returns a `WatchHandle` once the initial scan finishes. To generate on startup too, call `generate()` before `watch()`.
+Runs your async function when [watched sources or configuration files](../reference/cli-commands.md#watch-mode) change. `await watch(options)` returns a `WatchHandle` once the initial scan finishes. To generate on startup too, call `generate()` before `watch()`. It rejects, without starting any watcher, when the first input root is missing.
 
-| Option       | Type       | Default          | Description                                                                                                    |
-| ------------ | ---------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
-| `run`        | function   | (required)       | Receives `{ triggers }` with the distinct absolute paths that changed. Edits during a run queue one follow-up. |
-| `onError`    | function   | (required)       | Receives `{ error, triggers }` if `run` rejects or `{ error, directory }` for a filesystem error.              |
-| `debounceMs` | `number`   | `300`            | Milliseconds to wait after the last change before calling `run`.                                               |
-| `inputRoots` | `string[]` | from config file | Source directories to watch, resolved as in `generate()`.                                                      |
-| `configPath` | `string`   | auto-detected    | Path to `rulesync.jsonc`.                                                                                      |
+| Option       | Type       | Default          | Description                                                                                                                                                                              |
+| ------------ | ---------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`        | function   | (required)       | Receives `{ triggers, signal }`: the distinct absolute paths that changed, and an `AbortSignal` aborted by `handle.close()`. Runs never overlap; edits during a run queue one follow-up. |
+| `onError`    | function   | (required)       | Receives `{ kind: "run", error, triggers }` if `run` rejects or `{ kind: "filesystem", error, directory }` for a filesystem error. Watching continues afterwards.                        |
+| `debounceMs` | `number`   | `300`            | Milliseconds to wait after the last change before calling `run`.                                                                                                                         |
+| `inputRoots` | `string[]` | from config file | Source directories to watch, resolved as in `generate()`. The deprecated `inputRoot` is not accepted: pass `inputRoots: [join(inputRoot, ".rulesync")]` instead.                         |
+| `configPath` | `string`   | auto-detected    | Path to `rulesync.jsonc`.                                                                                                                                                                |
 
-Call `await handle.close()` outside `run` to stop watching, discard pending changes and wait for the active run to finish.
+- **Pass the same inputs to `generate()`.** `watch` only decides when `run` is called; it does not hand its options to `run`. With a custom `configPath` or `inputRoots`, give `generate()` the same values (`run: () => generate({ configPath, inputRoots })`); `run: () => generate()` only matches the defaults.
+- **The watched paths are fixed at startup.** Editing the configuration file triggers `run`, but a change to `inputRoots` or to where the configuration file lives takes effect only after you close the handle and call `watch()` again.
+- **`onError` should not throw.** An error it throws is logged to stderr and otherwise ignored, so watching continues.
+- **Trigger paths are raw.** They are passed as the filesystem reports them; strip control characters before printing them to a terminal.
+
+`await handle.close()` stops watching, discards pending changes, aborts the active run's `signal`, and resolves once the file watchers have shut down and the active run has finished. Called from inside `run`, it does not wait for that run (which would wait on itself). The same holds for a call from work `run` started without awaiting it, such as a timer or an un-awaited promise, while that run is still active: `close()` can resolve before the run ends there, so await such work inside `run` if you need the run finished first. A `run` that ignores `signal` and never settles keeps a `close()` called from elsewhere pending.
 
 ## `importFromTool(options)`
 

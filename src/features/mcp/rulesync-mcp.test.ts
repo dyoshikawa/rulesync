@@ -450,6 +450,39 @@ describe("RulesyncMcp", () => {
       expect(rulesyncMcp.validate().success).toBe(false);
     });
 
+    it.each([1, 536870888])("should accept a Kimi Code maxStdioMessageBytes of %d", (value) => {
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: basename(RULESYNC_MCP_RELATIVE_FILE_PATH),
+        fileContent: JSON.stringify({
+          mcpServers: {},
+          "kimi-code": { maxStdioMessageBytes: value },
+        }),
+        validate: false,
+      });
+
+      expect(rulesyncMcp.validate()).toEqual({ success: true, error: null });
+    });
+
+    it.each([
+      { name: "a zero", value: 0 },
+      { name: "a fractional", value: 1.5 },
+      { name: "an out-of-range", value: 536870889 },
+      { name: "a string", value: "33554432" },
+    ])("should reject $name Kimi Code maxStdioMessageBytes", ({ value }) => {
+      const rulesyncMcp = new RulesyncMcp({
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: basename(RULESYNC_MCP_RELATIVE_FILE_PATH),
+        fileContent: JSON.stringify({
+          mcpServers: {},
+          "kimi-code": { maxStdioMessageBytes: value },
+        }),
+        validate: false,
+      });
+
+      expect(rulesyncMcp.validate().success).toBe(false);
+    });
+
     it("should validate an AI Assistant tool-scoped block", () => {
       const rulesyncMcp = makeInstance({
         mcpServers: { shared: { command: "node" } },
@@ -1205,6 +1238,20 @@ describe("RulesyncMcp", () => {
       // The block under the alias SOURCE name is ignored, but not silently.
       expect(Object.keys(effective.getMcpServers())).toEqual(["shared"]);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"kiro"'));
+    });
+
+    it("should read the rovodev block for rovo and warn about a block under rovo", () => {
+      const logger = makeLogger();
+      const instance = makeInstance({
+        mcpServers: { shared: { command: "node" } },
+        rovodev: { mcpServers: { extra: { command: "uvx" } } },
+        rovo: { mcpServers: { ignored: { command: "uvx" } } },
+      });
+
+      const effective = instance.forTarget({ toolTarget: "rovo", logger });
+
+      expect(Object.keys(effective.getMcpServers())).toEqual(["shared", "extra"]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"rovodev"'));
     });
 
     it("should read the claudecode block for the claudecode-legacy target", () => {

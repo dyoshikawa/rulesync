@@ -1,22 +1,25 @@
 import type { SourceEntry } from "../config/config.js";
 import { ALL_GIT_PROVIDERS } from "../types/git-provider.js";
 import type { Logger } from "../utils/logger.js";
-import { redactUrlForLog } from "../utils/url-for-log.js";
+import {
+  AT_SIGN_PATTERN,
+  cutAtQueryOrFragment,
+  findEncodedUserInfoEnd,
+  isLocalFileUrl,
+  lastIndexOfAtSign,
+  redactUrlForLog,
+  showParsedUrl,
+} from "../utils/url-for-log.js";
 
 /** The scheme and authority a URL starts with (`https://user:token@host`). */
 const URL_AUTHORITY_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/?#]*)/;
 
 /**
- * The characters `redactUrlForLog` reads as the end of user information: `@`,
- * and the fullwidth (U+FF20) and small (U+FE6B) commercial at.
+ * What marks a part `redactUrlForLog` can hide: the end of user information
+ * (an `@`, see `AT_SIGN_PATTERN`, or a percent-encoded one, see
+ * `findEncodedUserInfoEnd`), a query string or a fragment.
  */
-const AT_SIGN_PATTERN = /[@＠﹫]/;
-
-/**
- * The characters that mark something `redactUrlForLog` hides: the end of user
- * information, a query string or a fragment.
- */
-const HIDDEN_PART_PATTERN = /[@＠﹫?#]/;
+const HIDDEN_PART_PATTERN = /[@＠﹫?#]|%40/;
 
 /**
  * The shapes of a source that are certainly not a URL, and so cannot hold a
@@ -109,7 +112,7 @@ function isPathFreeOfUserInfo(params: { authority: string; path: string }): bool
   if (first === -1) {
     return true;
   }
-  const last = Math.max(path.lastIndexOf("@"), path.lastIndexOf("＠"), path.lastIndexOf("﹫"));
+  const last = lastIndexOfAtSign(path);
   if (first !== last || path.charAt(first) !== "@") {
     return false;
   }
@@ -127,25 +130,12 @@ function isSshScheme(scheme: string): boolean {
 }
 
 /**
- * `text` up to its first `?` or `#`, followed by `?…` when what was cut starts
- * with a non-empty query string (what `redactUrlForLog` does with them).
- */
-function cutAtQueryOrFragment(text: string): string {
-  const cut = text.search(/[?#]/);
-  if (cut === -1) {
-    return text;
-  }
-  const next = text[cut + 1];
-  const hasQuery = text[cut] === "?" && next !== undefined && next !== "#";
-  return `${text.slice(0, cut)}${hasQuery ? "?…" : ""}`;
-}
-
-/**
  * `source` in the form a log line or an error message shows it.
  *
  * A source is a URL (`https://host/owner/repo`, a git remote, an npm registry
  * URL) or a shorthand (see `SHORTHAND_PATTERNS`). A shorthand is shown as it
- * is. Everything else with an `@`, `?` or `#` is trimmed and goes through
+ * is. Everything else with an `@`, a `%40`, a `?` or a `#` (see
+ * `HIDDEN_PART_PATTERN`) is trimmed and goes through
  * `redactUrlForLog`, which hides user information, query string and fragment,
  * with two exceptions that keep an ordinary source readable:
  *
@@ -186,7 +176,7 @@ function isUrlFreeOfUserInfo(text: string): boolean {
   }
   if (authority === "") {
     // A local file: its whole path is a path.
-    return /^file:/i.test(scheme);
+    return isLocalFileUrl(text);
   }
   const at = authority.indexOf("@");
   const host = authority.slice(at + 1);
@@ -217,8 +207,7 @@ export function redactRequestUrlForLog(url: string): string {
   if (URL.canParse(url)) {
     const parsed = new URL(url);
     if (parsed.username === "" && parsed.password === "" && parsed.host !== "") {
-      const query = parsed.search === "" ? "" : "?…";
-      return `${parsed.protocol}//${parsed.host}${parsed.pathname}${query}`;
+      return showParsedUrl(parsed);
     }
   }
   return redactSourceForLog(url);
@@ -237,10 +226,12 @@ const MIN_STANDALONE_SECRET_LENGTH = 4;
 const MIN_SECRET_PART_LENGTH = 8;
 
 /**
- * How many such pieces are searched for at most. Each one costs a pass over
- * the forwarded text, and a source can be split into thousands of them; the
- * first and the last ones are kept, which is where a token ends up (taken for
- * the host, or right in front of the `@`).
+ * How many such pieces (and how many query parameter values) are searched for
+ * at most. Each one costs a pass over the forwarded text, and a source can be
+ * split into thousands of them; the first and the last ones are kept, which is
+ * where a token ends up (taken for the host, or right in front of the `@`; the
+ * first or the last parameter). A token in a piece between them stays visible
+ * where forwarded text quotes that piece apart from the rest of the source.
  */
 const MAX_SECRET_PARTS = 32;
 
@@ -276,7 +267,12 @@ const MAX_SECRET_PARTS = 32;
  * long enough to be a secret (see `hasSecretQueryValue`): a tool that prints
  * the URL in its own spelling (a lower-cased host, a dropped default port)
  * keeps the query string, where a token can sit (`?access_token=…`), as it
- * was.
+ * was. Each value of a `name=value` parameter of at least
+ * `MIN_SECRET_PART_LENGTH` characters is searched for on its own as well, up
+ * to `MAX_SECRET_PARTS` of them, for a tool that prints one parameter rather
+ * than the whole query string (`access_token=…` out of `?a=1&access_token=…`).
+ * A parameter without `=` is left to the search for the whole query string:
+ * on its own it is mostly a word (`?download`) that forwarded text also uses.
  */
 function findSecrets(source: string): string[] {
   const secrets = new Set<string>();
@@ -290,8 +286,8 @@ function findSecrets(source: string): string[] {
   // A spelling with a `:` (`user:token`) is no ordinary word.
   const isUserInfoSecret = (spelling: string): boolean =>
     spelling.includes(":") || spelling.length >= MIN_STANDALONE_SECRET_LENGTH;
-  const userInfo = findUserInfoText(source);
-  if (userInfo !== undefined) {
+  const isLongPart = (spelling: string): boolean => spelling.length >= MIN_SECRET_PART_LENGTH;
+  for (const userInfo of findUserInfoTexts(source)) {
     add(userInfo, isUserInfoSecret);
     const colon = userInfo.indexOf(":");
     const secretPart = colon === -1 ? userInfo : userInfo.slice(colon + 1);
@@ -300,30 +296,46 @@ function findSecrets(source: string): string[] {
     }
     if (/[/?#]/.test(userInfo)) {
       add(trimTrailingSeparators(userInfo), isUserInfoSecret);
-      for (const part of findSecretParts(secretPart)) {
-        add(part, (spelling) => spelling.length >= MIN_SECRET_PART_LENGTH);
+      for (const part of pickSearchedParts(secretPart.split(/[/?#]/))) {
+        add(part, isLongPart);
       }
     }
   }
   for (const query of findQueryTexts(source)) {
     add(query, hasSecretQueryValue);
+    for (const value of pickSearchedParts(findAssignedQueryValues(query))) {
+      add(value, isLongPart);
+    }
   }
   return [...secrets].toSorted((a, b) => b.length - a.length);
 }
 
 /**
- * The distinct pieces of `secretPart` between its `/`, `?` and `#` that are
- * long enough to be searched for, at most `MAX_SECRET_PARTS` of them.
+ * The distinct `parts` that are long enough to be searched for on their own
+ * (`MIN_SECRET_PART_LENGTH`), at most `MAX_SECRET_PARTS` of them: the first
+ * and the last ones.
  */
-function findSecretParts(secretPart: string): string[] {
-  const parts = [
-    ...new Set(secretPart.split(/[/?#]/).filter((part) => part.length >= MIN_SECRET_PART_LENGTH)),
-  ];
-  if (parts.length <= MAX_SECRET_PARTS) {
-    return parts;
+function pickSearchedParts(parts: string[]): string[] {
+  const searched = [...new Set(parts.filter((part) => part.length >= MIN_SECRET_PART_LENGTH))];
+  if (searched.length <= MAX_SECRET_PARTS) {
+    return searched;
   }
   const half = MAX_SECRET_PARTS / 2;
-  return [...parts.slice(0, half), ...parts.slice(-half)];
+  return [...searched.slice(0, half), ...searched.slice(-half)];
+}
+
+/** The value of a query parameter: what follows its first `=`, or all of it without one. */
+function queryParameterValue(parameter: string): string {
+  const equals = parameter.indexOf("=");
+  return equals === -1 ? parameter : parameter.slice(equals + 1);
+}
+
+/** The values of the `name=value` parameters of a query string. */
+function findAssignedQueryValues(query: string): string[] {
+  return query
+    .split(/[&;]/)
+    .filter((parameter) => parameter.includes("="))
+    .map(queryParameterValue);
 }
 
 /**
@@ -333,11 +345,9 @@ function findSecretParts(secretPart: string): string[] {
  * or of separators alone (`a=`, `=`, `x=1&y=2`) would match ordinary text.
  */
 function hasSecretQueryValue(query: string): boolean {
-  return query.split(/[&;]/).some((parameter) => {
-    const equals = parameter.indexOf("=");
-    const value = equals === -1 ? parameter : parameter.slice(equals + 1);
-    return value.length >= MIN_STANDALONE_SECRET_LENGTH;
-  });
+  return query
+    .split(/[&;]/)
+    .some((parameter) => queryParameterValue(parameter).length >= MIN_STANDALONE_SECRET_LENGTH);
 }
 
 /**
@@ -376,35 +386,63 @@ function findQueryTexts(source: string): string[] {
 
 /**
  * The user information of `source` as it is written, however the source is
- * spelled; `undefined` for a shorthand, for an SSH login name and for a URL
- * without user information.
+ * spelled; empty for a shorthand, for an SSH login name and for a URL without
+ * user information.
+ *
+ * It ends at the `@` that `findUserInfoAtSign` finds. When what follows that
+ * `@` (the whole source, when there is none) does not read as a URL with a
+ * host, a percent-encoded `@` after it can end the user information instead
+ * (see `findEncodedUserInfoEnd`): `user:SECRET` in
+ * `https://user:SECRET%40host/o/r`, and `me@corp.com:SECRET` in
+ * `https://me@corp.com:SECRET%40host/o/r`, which is where `redactUrlForLog`
+ * cuts such a URL too. Both readings are returned then, so that what precedes
+ * the `@` is searched for on its own as well.
  */
-function findUserInfoText(source: string): string | undefined {
+function findUserInfoTexts(source: string): string[] {
   if (isShorthand(source)) {
-    return undefined;
+    return [];
   }
   const text = source.trim();
   const match = URL_AUTHORITY_PATTERN.exec(text);
   const scheme = match?.[1] ?? /^\/\//.exec(text)?.[0] ?? "";
   const afterScheme = text.slice(scheme.length);
+  const at = findUserInfoAtSign({ hasScheme: match !== null, afterScheme });
+  const encodedAt = findEncodedUserInfoEnd({
+    text,
+    start: scheme,
+    at: at === -1 ? -1 : scheme.length + at,
+  });
+  return [at, encodedAt === -1 ? -1 : encodedAt - scheme.length]
+    .filter((end) => end !== -1)
+    .map((end) => afterScheme.slice(0, end))
+    .filter(
+      // A login name alone (no password, and nothing that ended the authority
+      // early) is how an SSH remote is addressed.
+      (userInfo) => !(isSshScheme(scheme) && !/[:/?#]/.test(userInfo)),
+    );
+}
+
+/**
+ * The index in `afterScheme` (a source without its scheme) of the `@` that
+ * ends its user information, or -1: the last `@` of the authority, or, when an
+ * unencoded `/`, `?` or `#` in the user information ended the authority early,
+ * the last `@` of the rest (unless the authority is plainly a host and its
+ * path cannot hold user information, see `isPathFreeOfUserInfo`).
+ */
+function findUserInfoAtSign(params: { hasScheme: boolean; afterScheme: string }): number {
+  const { hasScheme, afterScheme } = params;
   const authority = /^[^/?#]*/.exec(afterScheme)?.[0] ?? "";
   if (AT_SIGN_PATTERN.test(authority)) {
-    const userInfo = authority.slice(
-      0,
-      Math.max(...["@", "＠", "﹫"].map((s) => authority.lastIndexOf(s))),
-    );
-    return isSshScheme(scheme) && !userInfo.includes(":") ? undefined : userInfo;
+    return lastIndexOfAtSign(authority);
   }
-  if (match === null || authority === "" || !afterScheme.includes("@")) {
-    return undefined;
+  if (!hasScheme || authority === "" || !afterScheme.includes("@")) {
+    return -1;
   }
   const path = afterScheme.slice(authority.length).split(/[?#]/)[0] ?? "";
   if (PLAIN_HOST_PATTERN.test(authority) && isPathFreeOfUserInfo({ authority, path })) {
-    return undefined;
+    return -1;
   }
-  // An unencoded `/`, `?` or `#` in the user information ended the
-  // authority early, so the user information reaches into the path.
-  return afterScheme.slice(0, afterScheme.lastIndexOf("@"));
+  return afterScheme.lastIndexOf("@");
 }
 
 function safeDecode(text: string): string {
@@ -419,19 +457,131 @@ function safeDecode(text: string): string {
  * `text` without the credentials of `source`: every verbatim occurrence of
  * the source is replaced by its redacted form, and then the user information
  * itself (and the password alone, and their percent-decoded forms) by `***`
- * wherever it still occurs. For text rulesync did not write itself and
- * forwards to the user, such as the message of an error a library or a child
- * process raised: `git` echoes the remote in `fatal: unable to access '...'`,
- * possibly normalized, and a failed `execFile` lists its whole command line.
+ * wherever it still occurs (see `maskSecrets`). For text rulesync did not
+ * write itself and forwards to the user, such as the message of an error a
+ * library or a child process raised: `git` echoes the remote in
+ * `fatal: unable to access '...'`, possibly normalized, and a failed
+ * `execFile` lists its whole command line.
  */
 export function redactSourceInText(params: { text: string; source: string }): string {
-  const { text, source } = params;
+  return createSourceRedactor(params.source)(params.text);
+}
+
+/**
+ * `redactSourceInText` for one `source` and any number of texts, with the
+ * redacted form and the secrets of the source found once.
+ */
+function createSourceRedactor(source: string): (text: string) => string {
   const shown = redactSourceForLog(source);
-  let result = shown === source ? text : text.replaceAll(source, shown);
-  for (const secret of findSecrets(source)) {
-    result = result.replaceAll(secret, "***");
+  const secrets = findSecrets(source);
+  return (text) =>
+    maskSecrets({
+      text: shown === source ? text : text.replaceAll(source, shown),
+      secrets,
+    });
+}
+
+/**
+ * `text` with every occurrence of each of `secrets` replaced by `***`, the
+ * occurrences found in `text` as it is, overlapping ones included. Where
+ * occurrences overlap or touch, their union becomes a single `***`, so no
+ * character of any of them is left: replacing one secret after another would
+ * leave the part of a secret that lies outside another one replaced before it
+ * (`***-TOKEN` for `abcdefghSECRET` and `SECRET-TOKEN` in `abcdefghSECRET-TOKEN`).
+ *
+ * Each secret's occurrences are merged into runs as they are found, so the
+ * work stays proportional to the text and the secrets even when a periodic
+ * secret occurs at every index of a long text (`aaaa...`): what is kept per
+ * secret is at most one run per gap between its occurrences, never one entry
+ * per occurrence.
+ */
+function maskSecrets(params: { text: string; secrets: string[] }): string {
+  const { text, secrets } = params;
+  const runs = secrets.flatMap((secret) => findOccurrenceRuns({ text, secret }));
+  if (runs.length === 0) {
+    return text;
   }
-  return result;
+  let result = "";
+  // The end of the union being masked, -1 before the first one.
+  let maskedEnd = -1;
+  for (const { start, end } of runs.toSorted((a, b) => a.start - b.start)) {
+    if (start > maskedEnd) {
+      // Apart from the previous union (one that touches it joins it).
+      result += `${text.slice(Math.max(maskedEnd, 0), start)}***`;
+      maskedEnd = end;
+    } else {
+      maskedEnd = Math.max(maskedEnd, end);
+    }
+  }
+  return result + text.slice(maskedEnd);
+}
+
+/**
+ * The stretches of `text` that occurrences of `secret` (not empty) cover, in
+ * order: occurrences that overlap or touch each other, overlapping ones
+ * included, form one run. Found in time proportional to the two lengths:
+ * `indexOf` skips to an occurrence, and the Knuth-Morris-Pratt automaton
+ * follows the run of occurrences that overlap it (a search from each next
+ * index would take quadratic time on `aaaa...`).
+ */
+export function findOccurrenceRuns(params: {
+  text: string;
+  secret: string;
+}): { start: number; end: number }[] {
+  const { text, secret } = params;
+  const runs: { start: number; end: number }[] = [];
+  const addOccurrence = (start: number): void => {
+    const end = start + secret.length;
+    const last = runs.at(-1);
+    if (last !== undefined && start <= last.end) {
+      last.end = end;
+    } else {
+      runs.push({ start, end });
+    }
+  };
+  let failure: number[] | undefined;
+  let next = text.indexOf(secret);
+  while (next !== -1) {
+    failure ??= buildFailureTable(secret);
+    let matched = 0;
+    let index = next;
+    for (; index < text.length; index++) {
+      while (matched > 0 && text[index] !== secret[matched]) {
+        matched = failure[matched - 1] ?? 0;
+      }
+      if (text[index] === secret[matched]) {
+        matched++;
+      }
+      if (matched === secret.length) {
+        addOccurrence(index + 1 - matched);
+        matched = failure[matched - 1] ?? 0;
+      } else if (matched === 0) {
+        // No occurrence starts before `index + 1`.
+        break;
+      }
+    }
+    next = index + 1 < text.length ? text.indexOf(secret, index + 1) : -1;
+  }
+  return runs;
+}
+
+/**
+ * For each prefix of `pattern`, the length of its longest proper prefix that
+ * is also a suffix of it (the failure function of Knuth-Morris-Pratt).
+ */
+function buildFailureTable(pattern: string): number[] {
+  const failure = Array.from({ length: pattern.length }, () => 0);
+  let length = 0;
+  for (let index = 1; index < pattern.length; index++) {
+    while (length > 0 && pattern[index] !== pattern[length]) {
+      length = failure[length - 1] ?? 0;
+    }
+    if (pattern[index] === pattern[length]) {
+      length++;
+    }
+    failure[index] = length;
+  }
+  return failure;
 }
 
 /** The own properties of a failed child process that can quote its command line. */
@@ -451,7 +601,7 @@ export function redactSourceInError(params: { error: unknown; source: string }):
   if (findSecrets(source).length === 0 && redactSourceForLog(source) === source) {
     return error;
   }
-  return redactErrorChain({ error, source, seen: new Set() });
+  return redactErrorChain({ error, redact: createSourceRedactor(source), seen: new Set() });
 }
 
 /**
@@ -487,12 +637,12 @@ const MAX_ERROR_DEPTH = 8;
 
 function redactErrorChain(params: {
   error: unknown;
-  source: string;
+  /** `redactSourceInText` for the source at hand. */
+  redact: (text: string) => string;
   seen: Set<unknown>;
   depth?: number;
 }): unknown {
-  const { error, source, seen, depth = 0 } = params;
-  const redact = (text: string): string => redactSourceInText({ text, source });
+  const { error, redact, seen, depth = 0 } = params;
   if (typeof error === "string") {
     return redact(error);
   }
@@ -510,7 +660,7 @@ function redactErrorChain(params: {
   }
   seen.add(error);
   const next = (value: unknown): unknown =>
-    redactErrorChain({ error: value, source, seen, depth: depth + 1 });
+    redactErrorChain({ error: value, redact, seen, depth: depth + 1 });
   if (isOpaqueContainer(error)) {
     return undefined;
   }

@@ -134,7 +134,7 @@ function renameEnabledToolsToTools({
   }
   if (rest.tools !== undefined) {
     logger?.warn(
-      `[CopilotcliMcp] MCP server "${serverName}" declares both 'tools' and 'enabledTools'; keeping 'enabledTools' and dropping 'tools'.`,
+      `[CopilotcliMcp] MCP server ${quoteForLog(serverName)} declares both "tools" and "enabledTools"; keeping "enabledTools" and dropping "tools".`,
     );
   }
   return { ...rest, tools: enabledTools };
@@ -173,10 +173,10 @@ type OauthFieldMapping = {
 };
 
 const keptNativeWarning = (nativeKey: string, canonicalKey: string): string =>
-  `keeping '${nativeKey}' and dropping 'oauth.${canonicalKey}', which sets the same field.`;
+  `keeping ${quoteForLog(nativeKey)} and dropping ${quoteForLog(`oauth.${canonicalKey}`)}, which sets the same field.`;
 
 const malformedWarning = (key: string, expected: string): string =>
-  `dropping malformed 'oauth.${key}': expected ${expected}.`;
+  `dropping malformed ${quoteForLog(`oauth.${key}`)}: expected ${expected}.`;
 
 function mapOauthClientId({
   oauth,
@@ -209,7 +209,7 @@ function mapOauthCallbackPort({
   if (auth !== undefined && !isPlainObject(auth)) {
     return {
       warning:
-        "dropping 'oauth.callbackPort', since 'auth' is not an object to hold 'redirectPort'.",
+        'dropping "oauth.callbackPort", since "auth" is not an object to hold "redirectPort".',
     };
   }
   if (isPlainObject(auth) && Object.hasOwn(auth, "redirectPort")) {
@@ -241,7 +241,7 @@ function mapOauthScopes({
     return {
       patch: { oauthScopes: scopes },
       ...(scope !== undefined && {
-        warning: "dropping 'oauth.scope', since 'oauth.scopes' already sets 'oauthScopes'.",
+        warning: 'dropping "oauth.scope", since "oauth.scopes" already sets "oauthScopes".',
       }),
     };
   }
@@ -288,13 +288,13 @@ function flattenOauthForCopilotcli({
     logger?.warn(`[CopilotcliMcp] MCP server ${quoteForLog(serverName)}: ${message}`);
   };
   if (!isPlainObject(oauth)) {
-    warn("dropping 'oauth', which must be an object to map onto Copilot CLI's OAuth fields.");
+    warn(`dropping "oauth", which must be an object to map onto Copilot CLI's OAuth fields.`);
     return rest;
   }
 
   for (const key of Object.keys(oauth)) {
     if (!COPILOTCLI_OAUTH_KEYS.has(key)) {
-      warn(`dropping 'oauth.${key}', which Copilot CLI does not read.`);
+      warn(`dropping ${quoteForLog(`oauth.${key}`)}, which Copilot CLI does not read.`);
     }
   }
 
@@ -390,7 +390,7 @@ function readCopilotcliOnlyFields({
   }
   for (const { entry, key } of rejected) {
     logger?.warn(
-      `[CopilotcliMcp] MCP server ${quoteForLog(serverName)}: dropping malformed '${key}': expected ${entry.expected}.`,
+      `[CopilotcliMcp] MCP server ${quoteForLog(serverName)}: dropping malformed ${quoteForLog(key)}: expected ${entry.expected}.`,
     );
   }
   return result;
@@ -705,7 +705,7 @@ function addTypeField(mcpServers: McpServers, logger?: Logger): CopilotcliMcpCon
     } = parsed;
     if (localOauth !== undefined) {
       logger?.warn(
-        `[CopilotcliMcp] MCP server ${quoteForLog(name)}: dropping 'oauth', which Copilot CLI reads only on remote (http/sse) servers.`,
+        `[CopilotcliMcp] MCP server ${quoteForLog(name)}: dropping "oauth", which Copilot CLI reads only on remote (http/sse) servers.`,
       );
     }
     // `oidc` is the one Copilot-only field a local server keeps: Copilot CLI
@@ -718,7 +718,7 @@ function addTypeField(mcpServers: McpServers, logger?: Logger): CopilotcliMcpCon
     } = takeCopilotcliOnlyFields({ server: local, remote: false });
     for (const key of localRemoteOnlyKeys) {
       logger?.warn(
-        `[CopilotcliMcp] MCP server ${quoteForLog(name)}: dropping '${key}', which Copilot CLI reads only on remote (http/sse) servers.`,
+        `[CopilotcliMcp] MCP server ${quoteForLog(name)}: dropping ${quoteForLog(key)}, which Copilot CLI reads only on remote (http/sse) servers.`,
       );
     }
     const command = resolveLocalMcpCommand(parsed);
@@ -922,9 +922,9 @@ export async function warnIfCopilotcliMcpShadowed({
   if (oidcLost.length > 0) {
     logger.warn(
       `[CopilotcliMcp] ${WORKSPACE_MCP_FILE_NAME} takes precedence over ${generatedPath} in GitHub Copilot CLI, ` +
-        `which then ignores ${generatedPath}, so 'oidc' is not in effect for these servers and no OIDC token is injected: ` +
+        `which then ignores ${generatedPath}, so "oidc" is not in effect for these servers and no OIDC token is injected: ` +
         `${oidcLost.map((name) => quoteForLog(name)).join(", ")}. ` +
-        `Rulesync writes 'oidc' to ${generatedPath} only, so to have GitHub Copilot CLI read it, remove ${WORKSPACE_MCP_FILE_NAME} ` +
+        `Rulesync writes "oidc" to ${generatedPath} only, so to have GitHub Copilot CLI read it, remove ${WORKSPACE_MCP_FILE_NAME} ` +
         `and stop generating it: a target that writes it (such as claudecode) rewrites it on the next generate.`,
     );
   }

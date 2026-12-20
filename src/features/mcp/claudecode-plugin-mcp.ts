@@ -19,7 +19,14 @@ import type {
   ToolMcpForDeletionParams,
   ToolMcpFromFileParams,
   ToolMcpFromRulesyncMcpParams,
+  ToolMcpParams,
 } from "./tool-mcp.js";
+
+/**
+ * A plugin MCP file's parameters, with the logger `fromFile` was given for
+ * the warnings `toRulesyncMcp` gives on import.
+ */
+export type PluginMcpParams = ToolMcpParams & { importLogger?: Logger };
 
 /**
  * The placeholder Claude Code substitutes with the installed plugin's own
@@ -340,6 +347,56 @@ export function warnPluginPathsLeavingRoot({
   }
 }
 
+// The spellings of the plugin root anywhere in a value: the braced
+// placeholder and the shell-variable form a hand-written file may copy from a
+// hook command.
+const PLUGIN_ROOT_ANYWHERE = /\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_])/;
+
+/**
+ * Warn, once per server, when an imported server still holds a plugin-root
+ * spelling (`pattern`) anywhere in its `command`, arguments, `cwd` or `env`
+ * values after `relativizePluginServer`: a path whose `..` segments lead out
+ * of the plugin (`${CLAUDE_PLUGIN_ROOT}/../x`), a data argument or option
+ * value written with the placeholder (`--config=${CLAUDE_PLUGIN_ROOT}/x`), or
+ * a `cwd` or `env` value, which import leaves as written. The canonical
+ * source then carries a placeholder only the plugin target substitutes, and
+ * every other target (such as the root `.mcp.json` of `claudecode`) receives
+ * it unexpanded. Only the server name is printed.
+ */
+export function warnPluginRootKeptOnImport({
+  mcpServers,
+  toolName,
+  pattern = PLUGIN_ROOT_ANYWHERE,
+  placeholder = PLUGIN_ROOT_PLACEHOLDER,
+  logger,
+}: {
+  mcpServers: unknown;
+  toolName: string;
+  pattern?: RegExp;
+  placeholder?: string;
+  logger?: Logger;
+}): void {
+  if (logger === undefined || !isPlainObject(mcpServers)) return;
+  for (const [name, server] of Object.entries(mcpServers)) {
+    if (!isPlainObject(server)) continue;
+    const { command, args } = splitCommand(server);
+    const values = [
+      command,
+      ...args,
+      server.cwd,
+      ...(isPlainObject(server.env) ? Object.values(server.env) : []),
+    ];
+    if (!values.some((value) => typeof value === "string" && pattern.test(value))) continue;
+    logger.warn(
+      `Import from ${toolName}: MCP server ${quoteForLog(name)} keeps a plugin-root placeholder such as ${placeholder} ` +
+        `in its \`command\`, arguments, \`cwd\` or \`env\` (a path that leads out of the plugin through "..", ` +
+        `or a value that is not a file the server runs), which only the ${toolName} target substitutes, ` +
+        `so other targets generated from the imported source receive it unexpanded. ` +
+        `Write a path inside the plugin, or an absolute path, if other targets should run this server.`,
+    );
+  }
+}
+
 /** Apply a per-server transform to every server entry that is an object. */
 export function mapPluginServers({
   mcpServers,
@@ -421,6 +478,14 @@ export class ClaudecodePluginMcp extends ClaudecodeMcp {
     });
   }
 
+  /** The logger `fromFile` was given, for the warnings `toRulesyncMcp` gives. */
+  private readonly importLogger?: Logger;
+
+  constructor({ importLogger, ...params }: PluginMcpParams) {
+    super(params);
+    this.importLogger = importLogger;
+  }
+
   static override async fromFile(params: ToolMcpFromFileParams): Promise<ClaudecodePluginMcp> {
     const base = await super.fromFile(params);
     return new ClaudecodePluginMcp({
@@ -430,6 +495,7 @@ export class ClaudecodePluginMcp extends ClaudecodeMcp {
       fileContent: base.getFileContent(),
       validate: params.validate ?? true,
       global: params.global ?? false,
+      importLogger: params.logger,
     });
   }
 
@@ -437,6 +503,11 @@ export class ClaudecodePluginMcp extends ClaudecodeMcp {
     const mcpServers = mapPluginServers({
       mcpServers: this.getJson().mcpServers ?? {},
       transform: (server) => relativizePluginServer({ server }),
+    });
+    warnPluginRootKeptOnImport({
+      mcpServers,
+      toolName: "Claude Code plugin",
+      logger: this.importLogger,
     });
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),

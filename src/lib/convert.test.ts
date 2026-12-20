@@ -181,6 +181,74 @@ describe("convertFromTool", () => {
       );
     });
 
+    it("should tell the processors claudecode writes .claude/rules/ when it is the source or a destination", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["cursor", "claudecode", "amp"]);
+
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "cursor",
+        toTools: ["claudecode", "amp"],
+      });
+      expect(RulesProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "amp", claudecodeRulesCoTarget: {} }),
+      );
+
+      vi.mocked(RulesProcessor).mockClear();
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "claudecode",
+        toTools: ["amp"],
+      });
+      expect(RulesProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "amp", claudecodeRulesCoTarget: {} }),
+      );
+
+      vi.mocked(RulesProcessor).mockClear();
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "cursor",
+        toTools: ["amp"],
+      });
+      expect(RulesProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "amp", claudecodeRulesCoTarget: undefined }),
+      );
+    });
+
+    it("should keep amp's copies when another tool shares its rule paths or the root is not the project root", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["agentsmd", "claudecode", "amp"]);
+      vi.mocked(RulesProcessor.sharesProjectRulePaths).mockImplementation(
+        ({ toolTarget, otherTarget }) => toolTarget === "amp" && otherTarget === "agentsmd",
+      );
+
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "claudecode",
+        toTools: ["agentsmd", "amp"],
+      });
+      expect(RulesProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "amp", claudecodeRulesCoTarget: undefined }),
+      );
+      vi.mocked(RulesProcessor.sharesProjectRulePaths).mockReset();
+
+      vi.mocked(RulesProcessor).mockClear();
+      mockConfig.getOutputRoots.mockReturnValue(["packages/app"]);
+      await convertFromTool({
+        logger,
+        config: mockConfig as never,
+        fromTool: "claudecode",
+        toTools: ["amp"],
+      });
+      expect(RulesProcessor).toHaveBeenCalledWith(
+        expect.objectContaining({ toolTarget: "amp", claudecodeRulesCoTarget: undefined }),
+      );
+    });
+
     it("should return 0 when feature not enabled", async () => {
       mockConfig.getFeatures.mockReturnValue([]);
 

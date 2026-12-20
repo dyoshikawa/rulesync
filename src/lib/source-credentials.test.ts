@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createMockLogger, getErrorChainText } from "../test-utils/mock-logger.js";
 import {
+  findOccurrenceRuns,
   redactRequestUrlForLog,
   redactSourceForLog,
   redactSourceInError,
@@ -33,6 +34,19 @@ describe("redactSourceForLog", () => {
     [`ssh://${SECRET}/x@example.com/repo`, "ssh://***@example.com/repo"],
     // A URL whose scheme was left out.
     [`user:${SECRET}@github.com/org/repo`, "***@github.com/org/repo"],
+    // A percent-encoded "@" as the separator: the URL does not parse to a host.
+    [
+      `https://user:${SECRET}%40example.com/team/skills.git`,
+      "https://***@example.com/team/skills.git",
+    ],
+    [
+      `https://user:${SECRET}%40example.com/team/skills.git?x=1`,
+      "https://***@example.com/team/skills.git?…",
+    ],
+    [`https://${SECRET}%40example.com/team/skills.git`, "https://***@example.com/team/skills.git"],
+    [`user:${SECRET}%40github.com/org/repo`, "***@github.com/org/repo"],
+    // ... also after a literal "@" in the user name.
+    [`https://me@corp.example:${SECRET}%40example.com/o/r`, "https://***@example.com/o/r"],
   ])("hides the credentials of %s", (source, expected) => {
     expect(redactSourceForLog(source)).toBe(expected);
     expect(redactSourceForLog(source)).not.toContain(SECRET);
@@ -87,6 +101,10 @@ describe("redactSourceForLog", () => {
     "https://git.example.com/o/r/tree/release@v1.0.0-rc.1",
     "https://npm.pkg.example.com/@scope",
     "https://npm.pkg.example.com/@scope/name",
+    // A percent-encoded "@" in the path of a URL that parses to a host.
+    "https://npm.pkg.example.com/%40scope%2Fname",
+    "https://github.com/org/repo/tree/feature%402",
+    "file:///home/me%40work/repo",
   ])("shows %s as it was written", (source) => {
     expect(redactSourceForLog(source)).toBe(source);
   });
@@ -402,6 +420,114 @@ describe("redactSourceInText", () => {
     expect(redactSourceInText({ text, source })).not.toContain(SECRET);
   });
 
+  it("replaces the credentials before a percent-encoded '@' however they are quoted", () => {
+    const source = `https://user:${SECRET}%40example.com/o/r.git`;
+    const text = [
+      `fatal: unable to access '${source}/': Port number was not a decimal number`,
+      `password ${SECRET} rejected for user:${SECRET}`,
+    ].join("\n");
+
+    const redacted = redactSourceInText({ text, source });
+
+    expect(redacted).not.toContain(SECRET);
+    expect(redacted).toContain("unable to access 'https://***@example.com/o/r.git/'");
+  });
+
+  it("replaces the credentials before a percent-encoded '@' after a literal '@'", () => {
+    const source = `https://me@corp.example:${SECRET}%40example.com/o/r`;
+    const text = `could not reach corp.example:${SECRET}; token ${SECRET}`;
+
+    expect(redactSourceInText({ text, source })).toBe(
+      "could not reach corp.example:***; token ***",
+    );
+  });
+
+  it("still replaces what precedes the literal '@' when a percent-encoded '@' follows it", () => {
+    const source = `https://${SECRET}@%40example.com/o/r`;
+
+    expect(redactSourceInText({ text: `bad token ${SECRET}`, source })).toBe("bad token ***");
+  });
+
+  it("searches for each long query parameter value on its own", () => {
+    const source = `https://host.example/o/r.git?a=1&access_token=${SECRET}`;
+
+    expect(redactSourceInText({ text: `rejected access_token=${SECRET} (a=1)`, source })).toBe(
+      "rejected access_token=*** (a=1)",
+    );
+  });
+
+  it("leaves a query parameter without '=' to the search for the whole query string", () => {
+    const source = "https://host.example/o/r.git?x=1&download";
+
+    expect(redactSourceInText({ text: "Failed to download from host", source })).toBe(
+      "Failed to download from host",
+    );
+    expect(redactSourceInText({ text: "query x=1&download", source })).toBe("query ***");
+  });
+
+  it.each([
+    [
+      "a query value that overlaps the password",
+      "https://u:SECRET-TOKEN@host.example/r?v=abcdefghSECRET",
+      "error: abcdefghSECRET-TOKEN",
+      "error: ***",
+    ],
+    [
+      "a query value that touches the password",
+      `https://u:${SECRET}@host.example/r?v=abcdefgh1234`,
+      `error: ${SECRET}abcdefgh1234 end`,
+      "error: *** end",
+    ],
+    [
+      "occurrences of one value that overlap each other",
+      `https://host.example/r?v=${"ab".repeat(4)}`,
+      `error: ${"ab".repeat(5)} end`,
+      "error: *** end",
+    ],
+    [
+      "occurrences apart from each other",
+      `https://u:${SECRET}@host.example/r?v=abcdefgh1234`,
+      `error: ${SECRET} and abcdefgh1234`,
+      "error: *** and ***",
+    ],
+  ])("leaves no character of a secret with %s", (_label, source, text, expected) => {
+    expect(redactSourceInText({ text, source })).toBe(expected);
+  });
+
+  it("finds overlapping occurrences in time proportional to the length of the text", () => {
+    const source = `https://host.example/r?v=${"a".repeat(10_000)}`;
+    const start = performance.now();
+
+    expect(redactSourceInText({ text: `x${"a".repeat(1_000_000)}x`, source })).toBe("x***x");
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+
+  it("masks many periodic secrets over a long text as one union", () => {
+    const values = Array.from({ length: 32 }, (_, index) => `v${index}=${"a".repeat(8 + index)}`);
+    const source = `https://host.example/r?${values.join("&")}`;
+
+    expect(redactSourceInText({ text: `x${"a".repeat(100_000)}x`, source })).toBe("x***x");
+  });
+
+  it("does not search for a short query parameter value on its own", () => {
+    const source = `https://host.example/o/r.git?a=1&lang=english`;
+
+    expect(redactSourceInText({ text: "lang=english was ignored", source })).toBe(
+      "lang=english was ignored",
+    );
+  });
+
+  it("searches for a bounded number of query parameter values, the first and the last ones", () => {
+    const values = Array.from(
+      { length: 12_000 },
+      (_, index) => `value-${String(index).padStart(5, "0")}`,
+    );
+    const source = `https://host.example/o/r.git?${values.map((value) => `k=${value}`).join("&")}`;
+    const text = "value-00000 value-06000 value-11999";
+
+    expect(redactSourceInText({ text, source })).toBe("*** value-06000 ***");
+  });
+
   it("leaves the text alone when the source has nothing to hide", () => {
     const text = "Ref not found in org/repo";
 
@@ -674,5 +800,32 @@ describe("warnAboutSourceCredentials", () => {
     });
 
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("findOccurrenceRuns", () => {
+  it("merges occurrences that overlap or touch into one run", () => {
+    // One run, not one entry per occurrence: the cost of masking stays
+    // bounded when a periodic secret occurs at every index of a long text.
+    expect(findOccurrenceRuns({ text: "a".repeat(1_000_000), secret: "a".repeat(8) })).toEqual([
+      { start: 0, end: 1_000_000 },
+    ]);
+    // Touching: "ab" at 1 and 3.
+    expect(findOccurrenceRuns({ text: `x${"ab".repeat(2)}x`, secret: "ab" })).toEqual([
+      { start: 1, end: 5 },
+    ]);
+    // Overlapping: "aba" at 1 and 3.
+    expect(findOccurrenceRuns({ text: `x${"ab".repeat(2)}ax`, secret: "aba" })).toEqual([
+      { start: 1, end: 6 },
+    ]);
+  });
+
+  it("keeps occurrences apart from each other as separate runs", () => {
+    expect(findOccurrenceRuns({ text: "ab-ab ab", secret: "ab" })).toEqual([
+      { start: 0, end: 2 },
+      { start: 3, end: 5 },
+      { start: 6, end: 8 },
+    ]);
+    expect(findOccurrenceRuns({ text: "none here", secret: "ab" })).toEqual([]);
   });
 });

@@ -24,6 +24,7 @@ import {
   toPosixPath,
   writeFileContent,
 } from "../../utils/file.js";
+import { recordPreviewWrite, withPreviewWriteOverlay } from "../../utils/preview-write-overlay.js";
 import {
   describeMalformedCodexReviewSection,
   removeCodexReviewSection,
@@ -48,9 +49,10 @@ import {
   spliceRuleManagedBlock,
 } from "./rule-managed-block.js";
 import { RulesProcessor } from "./rules-processor.js";
-import { RulesyncRule } from "./rulesync-rule.js";
+import { RulesyncRule, type RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import { TaktAssistantInitFiles } from "./takt-assistant-init-files.js";
 import { type RulesProcessorToolTarget } from "./tool-rule-factories.js";
+import { ToolRule } from "./tool-rule.js";
 import { WarpRule } from "./warp-rule.js";
 
 const logger = createMockLogger();
@@ -1386,6 +1388,37 @@ describe("RulesProcessor", () => {
       expect(cursorPaths).toContain(join("frontend", "react-rule.mdc"));
       expect(claudecodePaths).toContain(join("backend", "api-rule.md"));
     });
+
+    it.each(["antigravity-cli", "antigravity-ide"] as const)(
+      "should not import a stale nested %s project rule whose flattened file exists",
+      async (toolTarget) => {
+        const rulesDir = join(testDir, ".agents", "rules");
+        await writeFileContent(
+          join(rulesDir, "frontend-react.md"),
+          "---\ntrigger: always_on\n---\n\n# Current",
+        );
+        await writeFileContent(
+          join(rulesDir, "frontend", "react.md"),
+          "---\ntrigger: always_on\n---\n\n# Stale",
+        );
+        await writeFileContent(
+          join(rulesDir, "backend", "api.md"),
+          "---\ntrigger: always_on\n---\n\n# Nested only",
+        );
+        const warnSpy = vi.spyOn(logger, "warn");
+
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget });
+        const paths = (await processor.loadToolFiles()).map((file) => file.getRelativeFilePath());
+
+        // The nested file whose flattened name exists is a leftover and is not
+        // imported; one without a flattened twin still is.
+        expect(paths.toSorted()).toEqual([join("backend", "api.md"), "frontend-react.md"]);
+        expect(warnSpy).toHaveBeenCalledWith(
+          "Not importing .agents/rules/frontend/react.md: .agents/rules/frontend-react.md exists, which is where rulesync writes this rule and which Antigravity loads, so it is imported instead. Antigravity ignores .agents/rules/frontend/react.md unless .agents/rules.json registers it: merge any content only it has into .agents/rules/frontend-react.md and delete it.",
+        );
+        warnSpy.mockRestore();
+      },
+    );
 
     it.each(["antigravity-cli", "antigravity-ide"] as const)(
       "should skip unreadable and nested files in the shared %s global rules directory",
@@ -3585,6 +3618,7 @@ Content that would fail parsing`;
         "crush",
         "deepagents",
         "factorydroid",
+        "freehand",
         "fx",
         "jcode",
         "goose",
@@ -3610,6 +3644,7 @@ Content that would fail parsing`;
         "qwencode",
         "reasonix",
         "roo",
+        "rovo",
         "rovodev",
         "zoocode",
         "tabnine",
@@ -3633,7 +3668,7 @@ Content that would fail parsing`;
       const regularTargets = RulesProcessor.getToolTargets();
 
       // All global targets but the global-only ones should be in regular targets
-      const globalOnlyTargets = ["codebuff", "fx"];
+      const globalOnlyTargets = ["codebuff", "freehand", "fx", "rovo"];
       for (const target of globalTargets) {
         if (globalOnlyTargets.includes(target)) {
           expect(regularTargets).not.toContain(target);
@@ -3666,6 +3701,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("crush");
       expect(globalTargets).toContain("deepagents");
       expect(globalTargets).toContain("factorydroid");
+      expect(globalTargets).toContain("freehand");
       expect(globalTargets).toContain("fx");
       expect(globalTargets).toContain("junie");
       expect(globalTargets).toContain("kilo");
@@ -3702,7 +3738,8 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("maki");
       expect(globalTargets).toContain("trae");
       expect(globalTargets).toContain("aiderdesk");
-      expect(globalTargets.length).toBe(60);
+      expect(globalTargets).toContain("rovo");
+      expect(globalTargets.length).toBe(62);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
@@ -4167,6 +4204,147 @@ globs: ["packages/api/**/*"]
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("; the last one wins wherever they collide."),
       );
+    });
+
+    describe("sharesProjectRulePaths", () => {
+      it.each([
+        // AGENTS.md and .agents/memories/
+        { otherTarget: "agentsmd", expected: true },
+        // AGENTS.md (folds non-root rules into it)
+        { otherTarget: "codexcli", expected: true },
+        // mirrors its root rule to AGENTS.md
+        { otherTarget: "rovodev", expected: true },
+        // global-only, so it writes no project files even though it reuses Rovo Dev's paths
+        { otherTarget: "rovo", expected: false },
+        { otherTarget: "claudecode", expected: false },
+        { otherTarget: "cursor", expected: false },
+      ] as const)("should be $expected for amp and $otherTarget", ({ otherTarget, expected }) => {
+        expect(RulesProcessor.sharesProjectRulePaths({ toolTarget: "amp", otherTarget })).toBe(
+          expected,
+        );
+      });
+    });
+
+    describe("amp with claudecode writing .claude/rules/ into the same output root", () => {
+      // Amp also reads `.claude/rules/` at the workspace root, so a rule the
+      // claudecode target writes there must not be referenced a second time.
+      // https://ampcode.com/docs/customize/agents-md
+      const buildRule = (
+        relativeFilePath: string,
+        frontmatter: RulesyncRuleFrontmatter,
+        body = `# ${relativeFilePath}`,
+      ) =>
+        new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath,
+          frontmatter,
+          body,
+        });
+      const buildRules = () => [
+        buildRule("overview.md", { root: true, targets: ["*"] }, "# Root"),
+        buildRule("ts.md", { root: false, targets: ["*"], globs: ["**/*.ts"] }),
+        buildRule("always.md", { root: false, targets: ["amp", "claudecode"] }),
+        buildRule("amp-only.md", { root: false, targets: ["amp"] }),
+        buildRule("loop.md", { root: false, targets: ["*"], claudecode: { channel: "loop" } }),
+        buildRule(join("sub", "nested.md"), { root: false, targets: ["*"] }),
+      ];
+      const outputPaths = (
+        files: { getRelativeDirPath(): string; getRelativeFilePath(): string }[],
+      ) => files.map((file) => join(file.getRelativeDirPath(), file.getRelativeFilePath()));
+      const rootContent = (files: { isRoot?(): boolean; getFileContent(): string }[]) =>
+        files.find((file) => file instanceof ToolRule && file.isRoot())?.getFileContent() ?? "";
+
+      it("should leave the rules claudecode writes to .claude/rules/ out of .agents/memories/ and AGENTS.md", async () => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "amp",
+          claudecodeRulesCoTarget: {},
+        });
+
+        const result = await processor.convertRulesyncFilesToToolFiles(buildRules());
+
+        // Claude Code-only surfaces (a loop rule), rules claudecode does not
+        // target, and rules in a subdirectory keep Amp's own copy.
+        expect(outputPaths(result).toSorted()).toEqual(
+          [
+            "AGENTS.md",
+            join(".agents", "memories", "amp-only.md"),
+            join(".agents", "memories", "loop.md"),
+            join(".agents", "memories", "sub", "nested.md"),
+          ].toSorted(),
+        );
+        const root = rootContent(result);
+        expect(root).not.toContain("ts.md");
+        expect(root).not.toContain("always.md");
+        expect(root).toContain("@.agents/memories/amp-only.md");
+        expect(logger.info).toHaveBeenCalledWith(
+          expect.stringContaining(
+            "amp also reads the claudecode target's .claude/rules/, so 2 non-root rule(s)",
+          ),
+        );
+      });
+
+      it("should keep a rule claudecode's include option leaves out", async () => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "amp",
+          claudecodeRulesCoTarget: { featureOptions: { include: ["overview", "always"] } },
+        });
+
+        const result = await processor.convertRulesyncFilesToToolFiles(buildRules());
+
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "ts.md"));
+        expect(outputPaths(result)).not.toContain(join(".agents", "memories", "always.md"));
+      });
+
+      it("should keep every rule when claudecode does not write rules into the output root", async () => {
+        const processor = new RulesProcessor({ logger, outputRoot: testDir, toolTarget: "amp" });
+
+        const result = await processor.convertRulesyncFilesToToolFiles(buildRules());
+
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "ts.md"));
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "always.md"));
+        expect(logger.info).not.toHaveBeenCalledWith(
+          expect.stringContaining("also reads the claudecode target's .claude/rules/"),
+        );
+      });
+
+      it("should keep a rule whose claudecode.paths gates claudecode's file differently", async () => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "amp",
+          claudecodeRulesCoTarget: {},
+        });
+
+        const result = await processor.convertRulesyncFilesToToolFiles([
+          buildRule("overview.md", { root: true, targets: ["*"] }, "# Root"),
+          buildRule("ts.md", {
+            root: false,
+            targets: ["*"],
+            globs: ["**/*.ts"],
+            claudecode: { paths: ["src/**/*.ts"] },
+          }),
+        ]);
+
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "ts.md"));
+      });
+
+      it("should not change a target whose tool does not read .claude/rules/", async () => {
+        const processor = new RulesProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "agentsmd",
+          claudecodeRulesCoTarget: {},
+        });
+
+        const result = await processor.convertRulesyncFilesToToolFiles(buildRules());
+
+        expect(outputPaths(result)).toContain(join(".agents", "memories", "ts.md"));
+      });
     });
 
     it("should register Takt policy facets in assistant.init_files of the project config", async () => {
@@ -7134,6 +7312,7 @@ targets: ["factorydroid"]
         "commandcode",
         "crush",
         "deepagents",
+        "freehand",
         "fx",
         "jcode",
         "goose",
@@ -8916,6 +9095,58 @@ describe("RulesProcessor and the Codex review section in AGENTS.md", () => {
       expect.stringContaining("Did not write the rule content of AGENTS.md: a root rule holds"),
     );
   });
+
+  it.each([
+    { existing: "section", dryRun: false },
+    { existing: "section", dryRun: true },
+    // A file of blank lines holds no rule content either.
+    { existing: "blank lines", dryRun: false },
+    { existing: "blank lines", dryRun: true },
+  ])(
+    "says the rule content of an AGENTS.md holding only $existing was not written (dryRun: $dryRun)",
+    async ({ existing, dryRun }) => {
+      const content = existing === "section" ? section : "\n\n";
+      const agentsMd = join(testDir, "AGENTS.md");
+      const warnings = createMockLogger();
+      const processor = new RulesProcessor({
+        logger: warnings,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+        dryRun,
+      });
+      const stray = new RulesyncRule({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath: "overview.md",
+        frontmatter: { root: true, targets: ["*"] },
+        body: "# Rules\n\n<!-- Generated by Rulesync checks -->\n\nstray",
+      });
+
+      const result = await withPreviewWriteOverlay(async () => {
+        // In a fresh project the checks feature, which runs before the rules,
+        // may have just created AGENTS.md with its section alone.
+        if (dryRun) {
+          recordPreviewWrite({ filePath: agentsMd, content });
+        } else {
+          await writeFileContent(agentsMd, content);
+        }
+        return await processor.writeAiFiles(
+          await processor.convertRulesyncFilesToToolFiles([stray]),
+        );
+      });
+
+      expect(result.refusedPaths).toEqual(["AGENTS.md"]);
+      expect(warnings.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Did not write the rule content of AGENTS.md: a root rule holds"),
+      );
+      expect(warnings.warn).not.toHaveBeenCalledWith(expect.stringContaining("Left"));
+      if (dryRun) {
+        expect(await fileExists(agentsMd)).toBe(false);
+      } else {
+        expect(await readFileContent(agentsMd)).toBe(content);
+      }
+    },
+  );
 
   it("leaves an AGENTS.md with malformed section markers as it is, with a warning", async () => {
     const agentsMd = join(testDir, "AGENTS.md");

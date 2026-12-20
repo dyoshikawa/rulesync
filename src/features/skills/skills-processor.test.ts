@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vite-plus/test";
 
+import { KIMI_CODE_SKILLS_DIR_PATH } from "../../constants/kimi-code-paths.js";
 import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
@@ -3539,6 +3540,49 @@ Content that would fail parsing`;
     });
   });
 
+  describe("listSweepRootEntryNames", () => {
+    it("gives a <name>.md entry's stem only for a tool whose skills can be flat files", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(join(testDir, ".claude", "skills", "lark-doc.md"), "stray");
+      await writeFileContent(join(testDir, ".claude", "skills", "demo", "SKILL.md"), "skill");
+      await writeFileContent(join(testDir, TAKT_SKILLS_DIR_PATH, "lark-wiki.md"), "flat skill");
+
+      const claudecode = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      });
+      expect((await claudecode.listSweepRootEntryNames()).toSorted()).toEqual([
+        "demo",
+        "lark-doc.md",
+      ]);
+
+      const takt = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "takt" });
+      expect((await takt.listSweepRootEntryNames()).toSorted()).toEqual([
+        "lark-wiki",
+        "lark-wiki.md",
+      ]);
+    });
+
+    it("gives the stem for a tool that reads flat-file skills without sweeping them", async () => {
+      // Kimi Code reads a `<name>.md` in its skills directory as a skill
+      // (`fromFlatFile`), though the sweep never removes one.
+      await writeFileContent(join(testDir, KIMI_CODE_SKILLS_DIR_PATH, "lark-doc.md"), "flat");
+      await writeFileContent(join(testDir, KIMI_CODE_SKILLS_DIR_PATH, "demo", "SKILL.md"), "skill");
+
+      const kimi = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        toolTarget: "kimi-code",
+      });
+      expect((await kimi.listSweepRootEntryNames()).toSorted()).toEqual([
+        "demo",
+        "lark-doc",
+        "lark-doc.md",
+      ]);
+    });
+  });
+
   describe("getToolTargets", () => {
     it("should return supported non-simulated project targets by default", () => {
       const targets = SkillsProcessor.getToolTargets();
@@ -3613,6 +3657,7 @@ Content that would fail parsing`;
           "vibe",
           "vibe-plugin",
           "warp",
+          "warpfactory",
           "xum",
           "jcode",
           "devin",
@@ -3701,6 +3746,7 @@ Content that would fail parsing`;
           "vibe",
           "vibe-plugin",
           "warp",
+          "warpfactory",
           "xum",
           "jcode",
           "devin",
@@ -3788,6 +3834,7 @@ Content that would fail parsing`;
           "vibe",
           "vibe-plugin",
           "warp",
+          "warpfactory",
           "xum",
           "jcode",
           "devin",
@@ -3867,6 +3914,7 @@ Content that would fail parsing`;
         "cursor",
         "deepagents",
         "factorydroid",
+        "freehand",
         "fx",
         "goose",
         "hermesagent",

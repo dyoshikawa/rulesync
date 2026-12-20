@@ -78,11 +78,13 @@ function isVibeApprovalPolicyFileName(relativeFilePath: string): boolean {
  * policy, not to the agent. A key outside this list is kept, as Vibe keeps it:
  * an agent key passes, and an unknown key (a typo such as `disabled_tool`)
  * stays so Vibe can report it — or refuse it under `strict_config`.
- * Generated from the `VibeConfigSchema` fields of v3.2.1 minus `_AGENT_KEYS`
- * (unchanged since v3.1.5); `installed_agents`, a field up to v3.1.5, is kept
- * so a file written for those versions does not carry it either.
- * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/core/agents/models.py
- * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.1/vibe/core/config/vibe_schema.py
+ * Generated from the `VibeConfigSchema` fields of v3.2.7 minus `_AGENT_KEYS`
+ * (unchanged since v3.1.5). Two former fields are kept so a file written for
+ * the versions that had them does not carry them either: `installed_agents`
+ * (up to v3.1.5) and `enable_auto_update` (up to v3.2.3; since v3.2.4 Vibe
+ * reads it as an unknown key, which `strict_config` refuses).
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/agents/models.py
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/config/vibe_schema.py
  */
 const VIBE_AGENT_IGNORED_KEYS: ReadonlySet<string> = new Set([
   "safety",
@@ -200,6 +202,17 @@ const VIBE_AGENT_IGNORED_KEYS: ReadonlySet<string> = new Set([
   "project_context",
   "session_logging",
   "experiments",
+  // Added in v3.2.2 to v3.2.5.
+  "experimental_enable_final_message_guidance",
+  "experimental_shared_app_server",
+  "model_system_prompts",
+  "pr_archive_on_merge_new_prs",
+  "pr_auto_fix_new_prs",
+  "pr_auto_merge_new_prs",
+  "wake_on_process_end",
+  "experimental_enable_sandbox",
+  "sandbox",
+  "max_resident_sessions",
 ]);
 
 /**
@@ -287,6 +300,57 @@ function stripVibeAgentIgnoredSettings(tomlObj: Record<string, unknown>): {
 }
 
 /**
+ * The level an agent's model runs at (Vibe v3.2.5+). It is not a config field:
+ * Vibe folds it into the entry of the model the agent names in `active_model`.
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/agents/models.py
+ */
+const VIBE_AGENT_THINKING_KEY = "thinking";
+
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+/**
+ * Warn about a `thinking` Vibe ignores and reports as a config issue, for an
+ * agent file (`.vibe/agents/*.toml`) and a plugin agent document alike: one
+ * that is not a non-empty string is not a thinking level, and one without an
+ * `active_model` has no model to pin, so the level is dropped. The key is
+ * still written, as Vibe reads it, so the file keeps saying what was authored.
+ * Mirrors `agent_thinking_invalid` and `agent_thinking_requires_model`.
+ * @see https://github.com/mistralai/mistral-vibe/blob/v3.2.7/vibe/core/agents/models.py
+ */
+export function warnOnVibeAgentThinking({
+  section,
+  label,
+  logger,
+}: {
+  section: Record<string, unknown>;
+  /** Names the agent in the warning, e.g. `Vibe subagent reviewer.md`. */
+  label: string;
+  logger?: Logger;
+}): void {
+  const thinking = section[VIBE_AGENT_THINKING_KEY];
+  if (thinking === undefined) {
+    return;
+  }
+  if (!isNonBlankString(thinking)) {
+    logger?.warn(
+      `${label} sets '${VIBE_AGENT_THINKING_KEY}' to a value that is not a thinking level ` +
+        "(a non-empty string such as high), so Vibe v3.2.5+ ignores it and its model's " +
+        "default level applies.",
+    );
+    return;
+  }
+  if (!isNonBlankString(section.active_model)) {
+    logger?.warn(
+      `${label} sets '${VIBE_AGENT_THINKING_KEY}' without 'active_model', so Vibe v3.2.5+ ` +
+        "ignores the level and reports a config issue: the level needs a model to pin. " +
+        "Set 'active_model' alongside 'thinking'.",
+    );
+  }
+}
+
+/**
  * Vibe resolves a `system_prompt_id` by file name, and
  * `VibeConfigSchema._check_system_prompt` evaluates it during validation — an
  * unresolvable id raises and the agent is dropped at discovery. The id must
@@ -304,6 +368,7 @@ export const VibeSubagentTomlSchema = z.looseObject({
   description: z.optional(z.string()),
   safety: z.optional(z.string()),
   active_model: z.optional(z.string()),
+  thinking: z.optional(z.unknown()),
   system_prompt: z.optional(z.string()),
   system_prompt_id: z.optional(z.string()),
   compaction_prompt: z.optional(z.string()),
@@ -460,6 +525,12 @@ export class VibeSubagent extends ToolSubagent {
       }
       finalToml = kept;
     }
+
+    warnOnVibeAgentThinking({
+      section: finalToml,
+      label: `Vibe subagent ${rulesyncSubagent.getRelativeFilePath()}`,
+      logger,
+    });
 
     const body = smolToml.stringify(finalToml);
     const paths = this.getSettablePaths({ global });
