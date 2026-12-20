@@ -182,6 +182,7 @@ function assertPiExtensionHooks({
     expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
   } else if (target === "gajaecode") {
     expect(generatedContent).toContain('from "@gajae-code/coding-agent"');
+    expect(generatedContent).toContain('pi.on("session_context_clear"');
     expect(generatedContent).not.toContain("agent_before_settle");
     expect(generatedContent).not.toContain("session_stop");
     expect(generatedContent).toContain('pi.on("agent_end"');
