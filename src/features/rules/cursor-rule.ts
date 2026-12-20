@@ -8,13 +8,23 @@ import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { RulesyncTargets } from "../../types/tool-targets.js";
 import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
-import { readFileContent } from "../../utils/file.js";
+import { displayPath, readFileContent } from "../../utils/file.js";
 import {
+  exceedsFrontmatterSizeLimitAfterQuoting,
   findFrontmatterBlockBounds,
+  isSingleLineStringListValue,
   parseFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
+import { warnOnceWithFallback } from "../../utils/logger.js";
+import {
+  foldCursorGlobs,
+  quoteGlobsForLog,
+  warnOnGlobsReadAsNull,
+  warnOnGlobsReadAsYamlList,
+} from "./cursor-style-globs.js";
 import { RulesyncRule, RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import {
   ToolRule,
@@ -39,11 +49,43 @@ export type CursorRuleFrontmatter = z.infer<typeof CursorRuleFrontmatterSchema>;
 const CURSOR_RAW_SCALAR_LINE_PATTERN = /^(description|globs):[ \t]+(\S.*)$/;
 
 /**
- * Values that belong to YAML, not to Cursor's raw-text handling: a flow
- * sequence, a null keyword, or an empty value (which the line pattern above
- * does not match in the first place).
+ * Values that belong to YAML, not to Cursor's raw-text handling: a null
+ * keyword, or an empty value (which the line pattern above does not match in
+ * the first place).
  */
-const CURSOR_VALUE_LEFT_TO_YAML_PATTERN = /^(?:\[.*\]|null|~)$/i;
+const CURSOR_VALUE_LEFT_TO_YAML_PATTERN = /^(?:null|~)$/i;
+
+/**
+ * Whether an unquoted `globs` value that YAML does not read as a list looks
+ * like a list typed without quotes all the same: `[*.ts, *.md]` (YAML reads
+ * `*` as an alias), `[*.ts]` or `[*]`. Such a value starts with `[*`, or one of
+ * its comma-separated patterns opens a bracket it never closes or closes one
+ * it never opened. Character-class globs such as `[abc]*.ts,src/[x]` do
+ * neither. A few rare but valid classes trip it too, such as `[]a]*.ts` (a
+ * leading `]` is a literal member) or `[*?]x`; that is acceptable, since the
+ * check only adds a warning and the text is still imported as written.
+ */
+function looksLikeMistypedGlobList(value: string): boolean {
+  if (!value.startsWith("[")) {
+    return false;
+  }
+  return value.startsWith("[*") || splitBraceAwareList(value).some(hasUnbalancedBrackets);
+}
+
+function hasUnbalancedBrackets(pattern: string): boolean {
+  let inBracket = false;
+  for (const char of pattern) {
+    if (char === "[" && !inBracket) {
+      inBracket = true;
+    } else if (char === "]") {
+      if (!inBracket) {
+        return true;
+      }
+      inBracket = false;
+    }
+  }
+  return inBracket;
+}
 
 /**
  * Globs that match the whole project, and so say nothing `alwaysApply: true`
@@ -100,13 +142,13 @@ export class CursorRule extends ToolRule {
   }
 
   /**
-   * Custom stringify function for Cursor MDC files
-   * MDC files don't support quotes in YAML, so globs patterns must be output without quotes.
-   * Also used by Trae, whose `.trae/rules/*.md` files carry the same frontmatter.
+   * Custom stringify function for Cursor MDC files. Glob patterns stay
+   * unquoted, the way Cursor writes them: whether Cursor matches a quoted glob
+   * has not been verified. Also used by Trae, whose `.trae/rules/*.md` files
+   * carry the same frontmatter.
    */
   static stringifyCursorFrontmatter(body: string, frontmatter: CursorRuleFrontmatter): string {
-    // For cursor settings, manually build the YAML frontmatter
-    // to ensure they are output without quotes
+    // Build the frontmatter manually so ordinary glob patterns stay unquoted.
     const lines: string[] = ["---"];
 
     if (frontmatter.alwaysApply !== undefined) {
@@ -139,29 +181,9 @@ export class CursorRule extends ToolRule {
       lines.push(dump({ description }, { lineWidth: -1 }).trimEnd());
     }
     if (frontmatter.globs !== undefined) {
-      // Output globs without quotes, because Cursor's simplified MDC parser
-      // reads a pattern like `*.ts` literally rather than as YAML.
-      //
-      // Unquoted means the value is interpolated straight into the document,
-      // so newlines have to go: a glob carrying one would otherwise close this
-      // line and let the rest of the string write further frontmatter keys --
-      // or a second `---`, replacing the rule body an agent is handed. Such a
-      // value reaches here from a rule fetched or imported from somewhere
-      // else (a `.mdc` written with a `globs: |-` block scalar parses to a
-      // string with newlines in it, and the parse-time preprocessing below
-      // only quotes single-line patterns). Folding to spaces mirrors the
-      // description above, and loses nothing Cursor could have used: its
-      // frontmatter parser does not read block scalars either.
-      //
-      // NEL, LS and PS go with CR and LF: YAML 1.1 defines all five as line
-      // breaks, and Cursor's parser is a simplified one whose treatment of them
-      // is not something this side gets to know. Coerced to a string first
-      // rather than folded only when it already is one -- the schema types this
-      // field as a string, but `validate: false` lets a caller hand over an
-      // array, and a value that skips the fold is a value that skips the fix.
-      const globs = String(frontmatter.globs)
-        .replace(/[\r\n\u0085\u2028\u2029]+/g, " ")
-        .trim();
+      // Cursor reads ordinary patterns such as `*.ts` literally rather than as
+      // YAML. See `foldCursorGlobs` for why the value is folded onto one line.
+      const globs = foldCursorGlobs(frontmatter.globs);
       lines.push(`globs: ${globs}`);
     }
 
@@ -176,8 +198,46 @@ export class CursorRule extends ToolRule {
   }
 
   /**
-   * Custom parse function for Cursor MDC files
-   * MDC files don't support quotes in YAML, so we need to handle patterns like *.ts specially.
+   * Generate-time warnings about the `globs` written to `filePath`. A one-line
+   * YAML flow list of strings such as `[a-z]` is read back as a list on
+   * import; one with an item that is not a string (`[12]`) is read back as the
+   * glob text written, so it is not warned about. A glob
+   * holding a comma outside a brace group, such as `[a,b]*.ts`, does not match
+   * as written, since Cursor separates globs with commas, and import splits it
+   * the same way. A value that only looks like an unfinished list, such as
+   * `[abc`, is not warned about: Cursor's importer quotes it and reads it back
+   * unchanged.
+   */
+  private static warnOnGeneratedGlobs({
+    globs,
+    filePath,
+  }: {
+    globs: string[] | undefined;
+    filePath: string;
+  }): void {
+    if (globs === undefined) return;
+    const foldedGlobs = foldCursorGlobs(globs.join(","));
+    warnOnGlobsReadAsNull({ toolName: "Cursor", globs: foldedGlobs, filePath });
+    warnOnGlobsReadAsYamlList({
+      toolName: "Cursor",
+      globs: foldedGlobs,
+      filePath,
+      keepsNonStringListAsText: true,
+    });
+    const commaGlobs = globs.filter((glob) => splitBraceAwareList(glob).length > 1);
+    if (commaGlobs.length > 0) {
+      warnOnceWithFallback(
+        undefined,
+        `Cursor separates globs with commas, so ${commaGlobs.map(quoteGlobsForLog).join(", ")} in ${quoteForLog(displayPath({ filePath }))} will not match as written, and import splits ${commaGlobs.length === 1 ? "it" : "them"} at the comma.`,
+      );
+    }
+  }
+
+  /**
+   * Custom parse function for Cursor MDC files. Cursor reads an unquoted
+   * `description` or `globs` as the raw text after the key rather than as YAML,
+   * so such a value is quoted before YAML parsing, and patterns like `*.ts`
+   * are read the way Cursor shows them.
    */
   static parseCursorFrontmatter(
     fileContent: string,
@@ -196,7 +256,13 @@ export class CursorRule extends ToolRule {
       return parseFrontmatter(fileContent, filePath);
     }
     const { blockStart, blockEnd } = bounds;
-    const lines = fileContent.slice(blockStart, blockEnd).split("\n");
+    const rawBlock = fileContent.slice(blockStart, blockEnd);
+    // Refused for its size whatever the quoting does; skip the work.
+    if (exceedsFrontmatterSizeLimitAfterQuoting(rawBlock)) {
+      return parseFrontmatter(fileContent, filePath);
+    }
+    const lines = rawBlock.split("\n");
+    let mistypedGlobs: string | undefined;
     const block = lines
       .map((line, index) => {
         const carriageReturn = line.endsWith("\r") ? "\r" : "";
@@ -207,9 +273,20 @@ export class CursorRule extends ToolRule {
         }
         const [, key = "", rawValue = ""] = match;
         const value = rawValue.trimEnd();
-        // A value already quoted, or written as a block scalar or flow list, is
-        // read by YAML as its author intended and stays untouched.
-        if (/^["'|>]/.test(value) || CURSOR_VALUE_LEFT_TO_YAML_PATTERN.test(value)) {
+        // A value already quoted, a block scalar, a null keyword, or (for
+        // `globs` only) a one-line YAML flow list of strings is read by YAML as
+        // its author intended and stays untouched. Cursor shows a
+        // `description` such as `[WIP]` as plain text, a character-class glob
+        // such as `[a-z]/**/[0-9]` is not a list YAML can read, and a list
+        // with an item that is not a string (`[1]`, `[!!binary YQ==]`) is no
+        // list of patterns, so all three are quoted below like any other raw
+        // value, which is the text Cursor reads. A flow list that goes on over
+        // more lines is left to YAML by the continuation check that follows.
+        if (
+          /^["'|>]/.test(value) ||
+          CURSOR_VALUE_LEFT_TO_YAML_PATTERN.test(value) ||
+          (key === "globs" && isSingleLineStringListValue(value))
+        ) {
           return line;
         }
         // A plain scalar continued on the next indented line belongs to YAML:
@@ -218,11 +295,22 @@ export class CursorRule extends ToolRule {
         if (/^[ \t]/.test(lines[index + 1] ?? "")) {
           return line;
         }
+        if (key === "globs" && looksLikeMistypedGlobList(value)) {
+          mistypedGlobs = value;
+        }
         // Single quotes are YAML's literal-quote form: only a quote itself has
         // to be doubled, so the text Cursor displays survives unchanged.
         return `${key}: '${value.replaceAll("'", "''")}'${carriageReturn}`;
       })
       .join("\n");
+    if (mistypedGlobs !== undefined) {
+      // Kept as glob text all the same: only the author can tell whether a
+      // list was meant.
+      warnOnceWithFallback(
+        undefined,
+        `The globs value ${quoteGlobsForLog(mistypedGlobs)} in ${filePath === undefined ? "the input" : quoteForLog(displayPath({ filePath }))} starts with "[" but is not a YAML list, so it is read as glob text. To list several patterns, quote each one, for example ["*.ts", "*.md"].`,
+      );
+    }
     const preprocessedContent =
       fileContent.slice(0, blockStart) + block + fileContent.slice(blockEnd);
 
@@ -284,7 +372,8 @@ export class CursorRule extends ToolRule {
   }
 
   /**
-   * Resolve the Cursor `globs` string with priority: cursor-specific > parent.
+   * Resolve the Cursor globs, which are written joined with commas, with
+   * priority: cursor-specific > parent.
    *
    * The two ways `cursorSpecificGlobs` can be absent are deliberately different
    * and must stay that way: `undefined` means "no Cursor-specific opinion", so
@@ -313,7 +402,7 @@ export class CursorRule extends ToolRule {
     cursorSpecificGlobs: string[] | undefined;
     parentGlobs: string[] | undefined;
     alwaysApply: boolean;
-  }): string | undefined {
+  }): string[] | undefined {
     const targetGlobs = cursorSpecificGlobs !== undefined ? cursorSpecificGlobs : parentGlobs;
     if (!targetGlobs || targetGlobs.length === 0) {
       return undefined;
@@ -321,7 +410,7 @@ export class CursorRule extends ToolRule {
     if (alwaysApply && targetGlobs.every((glob) => UNIVERSAL_GLOBS.has(glob.trim()))) {
       return undefined;
     }
-    return targetGlobs.join(",");
+    return targetGlobs;
   }
 
   static fromRulesyncRule({
@@ -333,13 +422,14 @@ export class CursorRule extends ToolRule {
 
     const alwaysApply = rulesyncFrontmatter.cursor?.alwaysApply;
 
+    const globs = this.resolveCursorGlobs({
+      cursorSpecificGlobs: rulesyncFrontmatter.cursor?.globs,
+      parentGlobs: rulesyncFrontmatter.globs,
+      alwaysApply: alwaysApply === true,
+    });
     const cursorFrontmatter: CursorRuleFrontmatter = {
       description: rulesyncFrontmatter.description,
-      globs: this.resolveCursorGlobs({
-        cursorSpecificGlobs: rulesyncFrontmatter.cursor?.globs,
-        parentGlobs: rulesyncFrontmatter.globs,
-        alwaysApply: alwaysApply === true,
-      }),
+      globs: globs?.join(","),
       alwaysApply,
     };
 
@@ -351,7 +441,7 @@ export class CursorRule extends ToolRule {
     const nameWithoutExt = originalFileName.replace(/\.md$/, "");
     const newFileName = `${nameWithoutExt}.mdc`;
 
-    return new CursorRule({
+    const rule = new CursorRule({
       outputRoot: outputRoot,
       frontmatter: cursorFrontmatter,
       body,
@@ -359,6 +449,8 @@ export class CursorRule extends ToolRule {
       relativeFilePath: newFileName,
       validate,
     });
+    CursorRule.warnOnGeneratedGlobs({ globs, filePath: rule.getFilePath() });
+    return rule;
   }
 
   static async fromFile({

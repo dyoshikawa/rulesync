@@ -1,6 +1,6 @@
 {
   "name": "rulesync",
-  "version": "47.0.0",
+  "version": "52.0.0",
   "description": "Unified AI rules management CLI tool that generates configuration files for various AI development tools",
   "keywords": [
     "ai",
@@ -82,7 +82,7 @@
     "typecheck": "tsgo --noEmit"
   },
   "dependencies": {
-    "@inquirer/checkbox": "6.0.0",
+    "@inquirer/checkbox": "7.0.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@octokit/request-error": "7.1.2",
     "@octokit/rest": "22.0.1",
@@ -104,6 +104,7 @@
     "@secretlint/secretlint-rule-preset-recommend": "13.1.0",
     "@tsconfig/node24": "24.0.6",
     "@types/node": "26.6.11",
+    "@types/semver": "7.8.0",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "@vitest/coverage-v8": "catalog:",
     "cspell": "10.7.0",
@@ -114,6 +115,7 @@
     "repomix": "1.19.0",
     "resend": "6.43.1",
     "secretlint": "14.1.0",
+    "semver": "7.8.6",
     "simple-git": "4.3.0",
     "sort-package-json": "4.1.0",
     "tsx": "4.23.15",
@@ -124,7 +126,7 @@
     "vitest": "catalog:"
   },
   "engines": {
-    "node": ">=22.22.0",
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0",
     "pnpm": ">=10"
   },
   "publishConfig": {

@@ -1,11 +1,13 @@
 import { join } from "node:path";
 
 import type { McpServer, McpServers } from "../../types/mcp.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
+import { quoteUrlForLog } from "../../utils/url-for-log.js";
 import { AGENT_PLUGINS_MCP_SCHEMA_URL } from "../shared/agent-plugins-schemas.js";
 import type { RulesyncMcp } from "./rulesync-mcp.js";
 import {
@@ -86,6 +88,97 @@ function describeRejectedRemoteUrl(url: string): string | undefined {
 }
 
 /**
+ * The authority of an HTTP(S) URL as written: what stands between `//` and the
+ * first `/`, `\`, `?` or `#`, which is where the URL parser ends it.
+ */
+const RAW_HTTP_AUTHORITY_PATTERN = /^\s*https?:\/\/([^/\\?#]*)/i;
+
+/**
+ * The characters read as the end of user information: `@`, and the fullwidth
+ * (U+FF20) and small (U+FE6B) commercial at an input method or a pasted
+ * document can leave in a URL. The same three as `AT_SIGNS` in
+ * `src/utils/url-for-log.ts`, which redacts the URL the warning shows; a
+ * percent-encoded `%40` is not one of them.
+ */
+const AT_SIGNS = ["@", "\uFF20", "\uFE6B"] as const;
+
+/**
+ * Whether an accepted `url` looks like `user:password@host` whose password
+ * holds an unencoded `/` or `?`. The URL parser ends the authority at that
+ * character, so it reads the user name as the host and the digits before the
+ * character as the port (`https://user:12?x@host/mcp` is host `user`, port
+ * `12`, query `x@host/mcp`): the URL parses, carries no user information and
+ * names a host that was never meant.
+ *
+ * An `@` after the authority is ordinary (`/users/@me`, `/@scope/pkg`,
+ * `?email=a@b.c`), so all three of these must hold:
+ *
+ * - the authority is written as `name:port` (a user name and password need
+ *   the colon; without one nothing tells a user name from a host);
+ * - `name` has no dot and is not `localhost` or an IP literal, since a host
+ *   reached over HTTPS is almost always a dotted name while a user name
+ *   rarely is, which leaves `https://api.example.com:8443/users/@me` alone;
+ * - a host can be read right after the last `@` (see `AT_SIGNS`).
+ *
+ * The character that ends the authority can also be a `\`, which the URL
+ * parser reads as `/` in an HTTP(S) URL.
+ *
+ * A dotless host with a port and an `@` later (`https://intranet:8443/@me`)
+ * cannot be told from the mistyped form, so it warns too; the URL is written
+ * either way, and percent-encoding that at sign (`%40` for `@`) keeps it
+ * quiet. A `#` in the password never gets here: a URL with a fragment is
+ * refused before.
+ *
+ * Returns the at sign that was found (one of `AT_SIGNS`), so the warning can
+ * name it, or `undefined` when the URL does not look mistyped.
+ */
+function findMistypedUserInfoAtSign(url: string): string | undefined {
+  const authority = RAW_HTTP_AUTHORITY_PATTERN.exec(url)?.[1];
+  if (authority === undefined) return undefined;
+  const separator = authority.indexOf(":");
+  if (separator <= 0) return undefined;
+  const name = authority.slice(0, separator);
+  if (name.includes(".") || name.includes("[") || name.toLowerCase() === "localhost") {
+    return undefined;
+  }
+  const at = Math.max(...AT_SIGNS.map((sign) => url.lastIndexOf(sign)));
+  if (at === -1) return undefined;
+  const candidateHost = /^[^/\\?#]*/.exec(url.slice(at + 1))?.[0] ?? "";
+  if (candidateHost === "" || !URL.canParse(`https://${candidateHost}/`)) return undefined;
+  const candidate = new URL(`https://${candidateHost}/`);
+  return candidate.hostname !== "" && candidate.username === "" && candidate.password === ""
+    ? url.charAt(at)
+    : undefined;
+}
+
+/**
+ * The advice of the mistyped-user-information warning for the at sign that
+ * was found: how to write user information, and how to write the at sign so
+ * the warning stops when the host is the one meant. A fullwidth or small at
+ * sign is not the `@` that ends user information, so the first piece of
+ * advice also says to write an ASCII `@`, and the second gives that
+ * character's own percent-encoding rather than `%40`, which would turn it
+ * into a different character.
+ */
+function describeMistypedUserInfoAdvice({ atSign, tool }: { atSign: string; tool: string }): {
+  shownSign: string;
+  advice: string;
+} {
+  const isAscii = atSign === "@";
+  const codePoint = atSign.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0");
+  const shownSign = isAscii ? `"@"` : `"${atSign}" (U+${codePoint})`;
+  return {
+    shownSign,
+    advice:
+      `If user information was meant, percent-encode those characters in it ` +
+      `("/" as %2F, "\\" as %5C, "?" as %3F)` +
+      (isAscii ? "" : ` and write the ${shownSign} as an ASCII "@"`) +
+      `; note that ${tool} rejects a url that contains user information, so a credential belongs in \`headers\`. ` +
+      `If the host is the one meant, write the ${shownSign} as ${encodeURIComponent(atSign)} to silence this warning.`,
+  };
+}
+
+/**
  * Canonical keys the Agent Plugins server shapes have a slot for. Each shape
  * is closed, so any other key would make the client reject the server.
  */
@@ -132,7 +225,8 @@ export type AgentPluginsMcpDialect = {
   /**
    * Apply Codex's remote endpoint rules: skip a server whose `url` the client
    * refuses (not absolute HTTP(S), user information, a fragment, or plain HTTP
-   * to a non-loopback host), and drop the client-owned `headers` it strips.
+   * to a non-loopback host), drop the client-owned `headers` it strips, and
+   * drop the headers whose name or value would make it refuse the server.
    */
   enforcesRemoteEndpointRules?: boolean;
 };
@@ -178,7 +272,7 @@ function warnDroppedFields({
   );
   if (dropped.length > 0) {
     logger?.warn(
-      `${dialect.target} MCP server "${name}": dropping ${dropped.join(", ")}, ` +
+      `${dialect.target} MCP server ${quoteForLog(name)}: dropping ${dropped.map((key) => quoteForLog(key)).join(", ")}, ` +
         `which ${dialect.tool}'s plugin mcp.json does not accept.`,
     );
   }
@@ -207,15 +301,15 @@ function toStdioServer({
       : rawCommand;
   if (command === undefined || command === "") {
     logger?.warn(
-      `Skipping ${dialect.target} MCP server "${name}": a stdio server needs a command.`,
+      `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: a stdio server needs a command.`,
     );
     return undefined;
   }
   // The spec resolves `./` against the plugin root and refuses any other path.
   if (!command.startsWith("./") && /[\\/]/.test(command)) {
     logger?.warn(
-      `${dialect.target} MCP server "${name}": ${dialect.tool} accepts only a bare executable or a ` +
-        `"./"-relative path inside the plugin as the command, so ${JSON.stringify(command)} ` +
+      `${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} accepts only a bare executable or a ` +
+        `"./"-relative path inside the plugin as the command, so ${quoteForLog(command)} ` +
         `will be rejected.`,
     );
   }
@@ -225,15 +319,15 @@ function toStdioServer({
     !/^\$\{PLUGIN_(?:ROOT|DATA)\}(?:\/|$)/.test(server.cwd)
   ) {
     logger?.warn(
-      `${dialect.target} MCP server "${name}": ${dialect.tool} requires cwd to start with "./", ` +
-        `"\${PLUGIN_ROOT}" or "\${PLUGIN_DATA}", so ${JSON.stringify(server.cwd)} will be rejected.`,
+      `${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} requires cwd to start with "./", ` +
+        `"\${PLUGIN_ROOT}" or "\${PLUGIN_DATA}", so ${quoteForLog(server.cwd)} will be rejected.`,
     );
   }
   const env = Object.fromEntries(
     Object.entries(server.env ?? {}).filter(([key]) => {
       if (!isReservedEnv(key)) return true;
       logger?.warn(
-        `${dialect.target} MCP server "${name}": dropping env ${key}, which ${dialect.tool} ` +
+        `${dialect.target} MCP server ${quoteForLog(name)}: dropping env ${key}, which ${dialect.tool} ` +
           `reserves for plugin servers.`,
       );
       return false;
@@ -269,10 +363,70 @@ function dropClientOwnedHeaders({
   );
   if (owned.length === 0) return headers;
   logger?.warn(
-    `${dialect.target} MCP server "${name}": dropping headers ${owned.join(", ")}, ` +
+    `${dialect.target} MCP server ${quoteForLog(name)}: dropping headers ${owned.join(", ")}, ` +
       `which ${dialect.tool} sets itself and strips from a plugin server.`,
   );
   const kept = Object.entries(headers).filter(([key]) => !owned.includes(key));
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
+/**
+ * A valid HTTP header name: a non-empty token of ASCII letters, digits and
+ * ``!#$%&'*+-.^_`|~``, as Codex checks it (`is_valid_http_header_name`).
+ */
+const HTTP_HEADER_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/;
+
+/** Whether a header value holds a control character other than tab, or DEL. */
+function hasControlCharacterInHeaderValue(value: string): boolean {
+  return Array.from(value).some((character) => {
+    const code = character.charCodeAt(0);
+    return (code < 0x20 && code !== 0x09) || code === 0x7f;
+  });
+}
+
+/**
+ * Drop, with a warning each, the headers that would make a client with strict
+ * remote endpoint rules reject the whole server: a name that is not a valid
+ * HTTP header name, a value holding a control character other than tab, and a
+ * name that repeats an earlier one in another letter case (the first, as
+ * authored, is kept). Codex checks all three on a plugin server and refuses the
+ * server on any of them; `undefined` when no header is left.
+ *
+ * @see https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/codex-mcp/src/agent_plugin_config.rs
+ */
+function dropRejectedHeaders({
+  name,
+  headers,
+  dialect,
+  logger,
+}: {
+  name: string;
+  headers: Record<string, string>;
+  dialect: AgentPluginsMcpDialect;
+  logger?: Logger;
+}): Record<string, string> | undefined {
+  const kept: [string, string][] = [];
+  const keptByLowerCaseName = new Map<string, string>();
+  for (const [header, value] of Object.entries(headers)) {
+    const earlier = keptByLowerCaseName.get(header.toLowerCase());
+    const reason = !HTTP_HEADER_NAME.test(header)
+      ? "its name is not a valid HTTP header name"
+      : hasControlCharacterInHeaderValue(value)
+        ? "its value holds a control character"
+        : earlier !== undefined
+          ? `its name repeats ${quoteForLog(earlier)} in another letter case`
+          : undefined;
+    if (reason !== undefined) {
+      logger?.warn(
+        `${dialect.target} MCP server ${quoteForLog(name)}: dropping header ${quoteForLog(header)}, ` +
+          `since ${reason}, which would make ${dialect.tool} reject the whole server.`,
+      );
+      continue;
+    }
+    keptByLowerCaseName.set(header.toLowerCase(), header);
+    kept.push([header, value]);
+  }
+  if (kept.length === Object.keys(headers).length) return headers;
   return kept.length > 0 ? Object.fromEntries(kept) : undefined;
 }
 
@@ -291,7 +445,9 @@ function toRemoteServer({
 }): AgentPluginsMcpServer | undefined {
   const url = server.url ?? server.httpUrl;
   if (url === undefined) {
-    logger?.warn(`Skipping ${dialect.target} MCP server "${name}": a remote server needs a url.`);
+    logger?.warn(
+      `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: a remote server needs a url.`,
+    );
     return undefined;
   }
   let headers = server.headers;
@@ -299,13 +455,27 @@ function toRemoteServer({
     const rejection = describeRejectedRemoteUrl(url);
     if (rejection !== undefined) {
       logger?.warn(
-        `Skipping ${dialect.target} MCP server "${name}": ${dialect.tool} rejects the url ` +
-          `${JSON.stringify(url)} because ${rejection}.`,
+        `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} rejects the url ` +
+          `${quoteUrlForLog(url)} because ${rejection}.`,
       );
       return undefined;
     }
+    const atSign = findMistypedUserInfoAtSign(url);
+    if (atSign !== undefined) {
+      // Warning only: the URL is valid and is written as authored.
+      const { shownSign, advice } = describeMistypedUserInfoAdvice({ atSign, tool: dialect.tool });
+      logger?.warn(
+        `${dialect.target} MCP server ${quoteForLog(name)}: the url ${quoteUrlForLog(url)} has an ${shownSign} after ` +
+          `a "/", "\\" or "?", so what stands before that character is read as the host and port, ` +
+          `not as a user name and password, and the server would be reached at the wrong host. ` +
+          advice,
+      );
+    }
     if (headers !== undefined) {
       headers = dropClientOwnedHeaders({ name, headers, dialect, logger });
+    }
+    if (headers !== undefined) {
+      headers = dropRejectedHeaders({ name, headers, dialect, logger });
     }
   }
   warnDroppedFields({
@@ -336,12 +506,14 @@ export function toAgentPluginsMcpServers({
   const result: Record<string, AgentPluginsMcpServer> = {};
   for (const [name, server] of Object.entries(mcpServers)) {
     if (isPrototypePollutionKey(name)) {
-      logger?.warn(`Skipping ${dialect.target} MCP server "${name}": the name is reserved.`);
+      logger?.warn(
+        `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: the name is reserved.`,
+      );
       continue;
     }
     if (server.disabled === true) {
       logger?.warn(
-        `Skipping disabled ${dialect.target} MCP server "${name}": ${dialect.tool}'s plugin ` +
+        `Skipping disabled ${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool}'s plugin ` +
           `mcp.json has no per-server disable flag.`,
       );
       continue;
@@ -374,9 +546,9 @@ export function toAgentPluginsMcpServers({
       ? "stdio, streamable-http and sse"
       : "stdio and streamable-http";
     logger?.warn(
-      `Skipping ${dialect.target} MCP server "${name}": ${dialect.tool} runs only ` +
+      `Skipping ${dialect.target} MCP server ${quoteForLog(name)}: ${dialect.tool} runs only ` +
         `${supportedTransports} servers from a plugin` +
-        (transport === undefined ? "." : `, not ${JSON.stringify(transport)}.`),
+        (transport === undefined ? "." : `, not ${quoteForLog(transport)}.`),
     );
   }
   return result;

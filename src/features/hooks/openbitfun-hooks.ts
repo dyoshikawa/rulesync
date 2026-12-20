@@ -256,6 +256,7 @@ export class OpenbitfunHooks extends ToolHooks {
       toolOverrideHooks: rulesyncHooks.getJson().openbitfun?.hooks,
       converterConfig: OPENBITFUN_CONVERTER_CONFIG,
       toolLabel: "OpenBitFun",
+      toolName: "OpenBitFun",
       describeRejected: describeRejectedOpenbitfunHandler,
       preserveUnowned,
       logger,

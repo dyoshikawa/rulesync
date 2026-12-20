@@ -1028,7 +1028,155 @@ describe("VibePermissions", () => {
       logger.warn.mock.calls.some(
         ([message]) =>
           String(message).includes("stay reachable under the base permission") &&
-          String(message).includes('written as permission = "ask"'),
+          String(message).includes('written as permission = "ask"') &&
+          // The '*' allow is written as "always" again once the deny is gone.
+          !String(message).includes("Removing the deny later"),
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["always", "ask", true],
+    ["ask", "ask", false],
+    ["never", "never", false],
+  ])(
+    "should not leave an on-disk web_fetch permission = %s auto-approving a skipped deny",
+    async (onDisk, expected, warns) => {
+      await ensureDir(join(testDir, ".vibe"));
+      await writeFileContent(
+        join(testDir, ".vibe", "config.toml"),
+        ["[tools.web_fetch]", `permission = "${onDisk}"`, 'source = "local"', ""].join("\n"),
+      );
+      const logger = createMockLogger();
+      const vibePermissions = await VibePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission: { webfetch: { "*evil*": "deny" } } }),
+        }),
+        logger,
+        global: true,
+      });
+      const parsed = smolToml.parse(vibePermissions.getFileContent()) as any;
+
+      // Never looser than the file: only an auto-approving base is tightened.
+      expect(parsed.tools.web_fetch.permission).toBe(expected);
+      expect(
+        logger.warn.mock.calls.some(([message]) =>
+          String(message).includes(
+            `auto-approved by the permission = "always" already in [tools.web_fetch]`,
+          ),
+        ),
+      ).toBe(warns);
+      expect(
+        logger.warn.mock.calls.some(([message]) =>
+          String(message).includes(
+            'Removing the deny later does not undo this, because that "ask" is then what [tools.web_fetch] holds',
+          ),
+        ),
+      ).toBe(warns);
+    },
+  );
+
+  it("should write no web_fetch permission for a skipped deny when none is on disk", async () => {
+    const vibePermissions = await VibePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify({ permission: { webfetch: { "*evil*": "deny" } } }),
+      }),
+      global: true,
+    });
+    const parsed = smolToml.parse(vibePermissions.getFileContent()) as any;
+
+    // `WebFetchConfig.permission` defaults to `ask` already.
+    expect(parsed.tools?.web_fetch?.permission).toBeUndefined();
+  });
+
+  it.each([
+    ["no web_search table", [], { "secret *": "deny" }, "ask", true],
+    ["an on-disk always", ['permission = "always"'], { "secret *": "deny" }, "ask", true],
+    ["a '*' allow", [], { "*": "allow", "secret *": "deny" }, "ask", false],
+    ["an on-disk never", ['permission = "never"'], { "secret *": "deny" }, "never", false],
+    ["an on-disk ask", ['permission = "ask"'], { "secret *": "deny" }, "ask", false],
+    ["only allow patterns", [], { "docs *": "allow" }, undefined, false],
+  ])(
+    "should not leave web_search auto-approving a skipped deny pattern with %s",
+    async (_label, table, websearch, expected, keptAsk) => {
+      await ensureDir(join(testDir, ".vibe"));
+      await writeFileContent(
+        join(testDir, ".vibe", "config.toml"),
+        ["[tools.web_search]", 'model = "mistral-medium-latest"', ...table, ""].join("\n"),
+      );
+      const logger = createMockLogger();
+      const vibePermissions = await VibePermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: ".rulesync",
+          relativeFilePath: "permissions.json",
+          fileContent: JSON.stringify({ permission: { websearch } }),
+        }),
+        logger,
+      });
+      const parsed = smolToml.parse(vibePermissions.getFileContent()) as any;
+
+      // Native web_search defaults to `always`, so a skipped deny pattern asks
+      // for every query rather than leaving the denied ones unasked.
+      expect(parsed.tools.web_search.permission).toBe(expected);
+      expect(parsed.tools.web_search.model).toBe("mistral-medium-latest");
+      expect(parsed.disabled_tools).toBeUndefined();
+      // An "ask" written over a base from the file or Vibe's default is read
+      // back as the base next time, so the warning says it is not undone; a
+      // '*' allow is written as "always" again once the deny is gone.
+      expect(
+        logger.warn.mock.calls.some(([message]) =>
+          String(message).includes(
+            'Removing the deny later does not undo this, because that "ask" is then what [tools.web_search] holds',
+          ),
+        ),
+      ).toBe(keptAsk);
+    },
+  );
+
+  it("should import hand-written denied_domains without a source and write source = local globally", async () => {
+    await ensureDir(join(testDir, ".vibe"));
+    await writeFileContent(
+      join(testDir, ".vibe", "config.toml"),
+      ["[tools.web_fetch]", 'denied_domains = ["evil.example"]', ""].join("\n"),
+    );
+
+    const imported = (await VibePermissions.fromFile({ outputRoot: testDir, global: true }))
+      .toRulesyncPermissions()
+      .getJson();
+    expect(imported.permission.webfetch).toEqual({ "evil.example": "deny" });
+
+    const logger = createMockLogger();
+    const regenerated = await VibePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "permissions.json",
+        fileContent: JSON.stringify(imported),
+      }),
+      logger,
+      global: true,
+    });
+
+    // Intended: with source unset, Vibe may fetch through the connector, which
+    // denied_domains does not govern, so the global user config gains
+    // source = "local" (and says so) to keep the deny enforced.
+    expect(smolToml.parse(regenerated.getFileContent())).toEqual({
+      tools: { web_fetch: { denied_domains: ["evil.example"], source: "local" } },
+    });
+    expect(
+      logger.warn.mock.calls.some(([message]) =>
+        String(message).includes('Wrote source = "local" to [tools.web_fetch]'),
       ),
     ).toBe(true);
   });
@@ -4184,5 +4332,90 @@ describe("VibePermissions", () => {
       expect(imported.permission.bash).toEqual({ "npm test": "allow", "make lint": "allow" });
       expect(imported.vibe).toBeUndefined();
     });
+  });
+});
+
+describe("VibePermissions user config fragments (~/.vibe/config.d, Vibe v3.2.4+)", () => {
+  let testDir: string;
+  let cleanup: () => Promise<void>;
+
+  const writeFragment = async (fileName: string, lines: string[]): Promise<void> => {
+    await ensureDir(join(testDir, ".vibe", "config.d"));
+    await writeFileContent(join(testDir, ".vibe", "config.d", fileName), lines.join("\n"));
+  };
+
+  const rulesyncPermissions = (): RulesyncPermissions =>
+    new RulesyncPermissions({
+      outputRoot: testDir,
+      relativeDirPath: ".rulesync",
+      relativeFilePath: "permissions.json",
+      fileContent: JSON.stringify({ permission: { bash: { "*": "ask" } } }),
+    });
+
+  beforeEach(async () => {
+    ({ testDir, cleanup } = await setupTestDirectory({ home: true }));
+    await writeFragment("10-perms.toml", [
+      'disabled_tools = ["web_search"]',
+      "",
+      "[tools.bash]",
+      'allowlist = ["ls"]',
+    ]);
+    await writeFragment("20-other.toml", ['theme = "dark"']);
+  });
+
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  it("warns on global import that fragment permission keys are not imported", async () => {
+    await ensureDir(join(testDir, ".vibe"));
+    await writeFileContent(
+      join(testDir, ".vibe", "config.toml"),
+      ["[tools.read_file]", 'permission = "always"'].join("\n"),
+    );
+    const logger = createMockLogger();
+
+    const vibePermissions = await VibePermissions.fromFile({
+      outputRoot: testDir,
+      global: true,
+      logger,
+    });
+
+    expect(vibePermissions.toRulesyncPermissions().getJson().permission).toEqual({
+      read: { "*": "allow" },
+    });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const message = String(logger.warn.mock.calls[0]?.[0]);
+    expect(message).toContain('"10-perms.toml" (tools, disabled_tools)');
+    expect(message).not.toContain("20-other.toml");
+    expect(message).toContain("not imported");
+  });
+
+  it("warns on global generate that fragment permission keys still apply", async () => {
+    const logger = createMockLogger();
+
+    await VibePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissions(),
+      global: true,
+      logger,
+    });
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"10-perms.toml" (tools, disabled_tools). They still apply'),
+    );
+  });
+
+  it("ignores fragments in project mode", async () => {
+    const logger = createMockLogger();
+
+    await VibePermissions.fromFile({ outputRoot: testDir, logger });
+    await VibePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissions(),
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("config.d"));
   });
 });

@@ -2,7 +2,8 @@ import { join } from "node:path";
 
 import { ANTIGRAVITY_IDE_AGENTS_DIR } from "../../constants/antigravity-ide-paths.js";
 import { splitBraceAwareList } from "../../utils/brace-aware-list.js";
-import { toKebabCaseFilename } from "../../utils/file.js";
+import { stripControlCharacters } from "../../utils/control-characters.js";
+import { toKebabCaseFilename, toPosixPath } from "../../utils/file.js";
 import { warnOnceWithFallback } from "../../utils/logger.js";
 import { nestedScanExclusionGlobs } from "./nested-scan-exclusions.js";
 import { extractRulesDirSubprojectPath } from "./rules-dir-subproject-path.js";
@@ -80,8 +81,8 @@ function toPosixSubprojectPath(subprojectPath: string): string {
  * (`packages/api` + `frontend/codeStyle.md` →
  * `packages-api-frontend-code-style.md`), so rules of different subprojects
  * do not collide. The name is a fixed point of both targets' naming of
- * project-root rules (the IDE kebab-cases, the CLI keeps the name), so an
- * imported file is written back to the same place by either target.
+ * project-root rules (both kebab-case it), so an imported file is written back
+ * to the same place by either target.
  */
 export function toSubprojectRuleFileName({
   subprojectPath,
@@ -91,6 +92,34 @@ export function toSubprojectRuleFileName({
   relativeFilePath: string;
 }): string {
   return toKebabCaseFilename(toGlobalRuleFileName(`${subprojectPath}/${relativeFilePath}`));
+}
+
+/**
+ * File name of a non-root rule in the rules directory both Antigravity
+ * targets share, so the IDE and the CLI write one file for one rule:
+ *
+ * - a subproject-scoped rule: {@link toSubprojectRuleFileName};
+ * - global scope: {@link toGlobalRuleFileName} (`~/.gemini/config/rules/`);
+ * - project scope: the rule path flattened into one kebab-case name
+ *   (`frontend/react.md` → `frontend-react.md`), because Antigravity scans
+ *   only the immediate `.md` children of `.agents/rules/` and ignores files in
+ *   its subfolders unless `.agents/rules.json` registers them.
+ *
+ * @see https://antigravity.google/docs/rules
+ */
+export function toAntigravityRuleFileName({
+  relativeFilePath,
+  subprojectPath,
+  global,
+}: {
+  relativeFilePath: string;
+  subprojectPath: string | undefined;
+  global: boolean;
+}): string {
+  if (subprojectPath !== undefined) {
+    return toSubprojectRuleFileName({ subprojectPath, relativeFilePath });
+  }
+  return global ? toGlobalRuleFileName(relativeFilePath) : toKebabCaseFilename(relativeFilePath);
 }
 
 /**
@@ -274,6 +303,7 @@ export function getAntigravityNestedFilePatterns(): ToolRuleNestedFilePatterns {
     // `rulesync gitignore` ignores `**/.agents/rules/`, so the gitignore filter
     // stops at `<dir>/.agents` instead of testing the rules directory itself.
     ownedDirPath: PROJECT_RULES_DIR,
+    ownedDirDirectChildrenOnly: true,
   };
 }
 
@@ -301,6 +331,99 @@ export function resolveAntigravityNonRootFile({
     relativeDirPath: toAntigravityNestedRulesDirPath(nested.subprojectPath),
     relativeFilePath: join(nested.innerDirPath, relativeFilePath),
   };
+}
+
+/**
+ * The flattened project-root file name of a file found in a subfolder of the
+ * project-root `.agents/rules/` (`frontend/react.md` → `frontend-react.md`), or
+ * `undefined` for any other file. Legacy subproject rules directories are
+ * resolved apart from this, so they never match.
+ */
+function toFlattenedNestedProjectRuleFileName({
+  relativeDirPath,
+  relativeFilePath,
+}: {
+  relativeDirPath: string;
+  relativeFilePath: string;
+}): string | undefined {
+  const posixFilePath = toPosixPath(relativeFilePath);
+  if (toPosixPath(relativeDirPath) !== PROJECT_RULES_DIR || !posixFilePath.includes("/")) {
+    return undefined;
+  }
+  return toAntigravityRuleFileName({
+    relativeFilePath: posixFilePath,
+    subprojectPath: undefined,
+    global: false,
+  });
+}
+
+/**
+ * Warn about a project rule read from a subfolder of the project-root
+ * `.agents/rules/` (`.agents/rules/frontend/react.md`). Antigravity scans only
+ * the immediate `.md` children of that directory and ignores nested files
+ * unless `.agents/rules.json` registers them, and rulesync writes the rule
+ * under a flattened name, so the original becomes a leftover. Takes the
+ * location `resolveAntigravityNonRootFile` returned. The message does not name
+ * the target, so reading one file for both Antigravity targets in one run
+ * warns once.
+ * @see https://antigravity.google/docs/rules
+ */
+export function warnAntigravityNestedProjectRule({
+  relativeDirPath,
+  relativeFilePath,
+}: {
+  relativeDirPath: string;
+  relativeFilePath: string;
+}): void {
+  const flattened = toFlattenedNestedProjectRuleFileName({ relativeDirPath, relativeFilePath });
+  if (flattened === undefined) {
+    return;
+  }
+  const posixFilePath = toPosixPath(relativeFilePath);
+  warnOnceWithFallback(
+    undefined,
+    `${stripControlCharacters(`${PROJECT_RULES_DIR}/${posixFilePath}`)}: Antigravity scans only the immediate .md files of ${PROJECT_RULES_DIR}/ and ignores this file unless .agents/rules.json registers it. rulesync reads it as the rule "${stripControlCharacters(posixFilePath)}" and writes that rule to ${stripControlCharacters(`${PROJECT_RULES_DIR}/${flattened}`)}; once that file exists, delete this one (generate --delete removes it) and update any .agents/rules.json entry for it.`,
+  );
+}
+
+/**
+ * The import skip warning for a file in a subfolder of the project-root
+ * `.agents/rules/` whose flattened name already exists there, or `undefined`
+ * to import it. Such a file is a leftover of an earlier version that wrote
+ * nested rules (kept because generate ran without `--delete`): importing it
+ * would overwrite the rulesync rule with the stale content, and the next
+ * generate would write it over the flattened file Antigravity loads.
+ * `scannedRelativeFilePaths` are the files found in the same directory,
+ * compared case-insensitively as on macOS and Windows.
+ */
+export function getAntigravityNestedProjectRuleSkipWarning({
+  relativeFilePath,
+  nonRootRelativeDirPath,
+  scannedRelativeFilePaths,
+}: {
+  relativeFilePath: string;
+  nonRootRelativeDirPath: string;
+  scannedRelativeFilePaths: string[];
+}): string | undefined {
+  const flattened = toFlattenedNestedProjectRuleFileName({
+    relativeDirPath: nonRootRelativeDirPath,
+    relativeFilePath,
+  });
+  if (flattened === undefined) {
+    return undefined;
+  }
+  const flattenedKey = flattened.toLowerCase();
+  const existing = scannedRelativeFilePaths.find(
+    (scanned) => toPosixPath(scanned).toLowerCase() === flattenedKey,
+  );
+  if (existing === undefined) {
+    return undefined;
+  }
+  const nestedPath = stripControlCharacters(
+    `${PROJECT_RULES_DIR}/${toPosixPath(relativeFilePath)}`,
+  );
+  const flattenedPath = stripControlCharacters(`${PROJECT_RULES_DIR}/${toPosixPath(existing)}`);
+  return `Not importing ${nestedPath}: ${flattenedPath} exists, which is where rulesync writes this rule and which Antigravity loads, so it is imported instead. Antigravity ignores ${nestedPath} unless .agents/rules.json registers it: merge any content only it has into ${flattenedPath} and delete it.`;
 }
 
 /** The targets a nested rule is imported with: the two that read the shared tree. */

@@ -451,6 +451,64 @@ Rules for TypeScript files.`;
     });
   });
 
+  describe("writesModularRuleGatedByGlobs", () => {
+    const buildRule = (frontmatter: ConstructorParameters<typeof RulesyncRule>[0]["frontmatter"]) =>
+      new RulesyncRule({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+        relativeFilePath: "test.md",
+        frontmatter,
+        body: "Test content",
+      });
+
+    it("should be true for a targeted non-root rule written to .claude/rules/", () => {
+      expect(
+        ClaudecodeRule.writesModularRuleGatedByGlobs(
+          buildRule({ root: false, targets: ["*"], globs: ["**/*.ts"] }),
+        ),
+      ).toBe(true);
+      expect(
+        ClaudecodeRule.writesModularRuleGatedByGlobs(buildRule({ targets: ["claudecode"] })),
+      ).toBe(true);
+    });
+
+    it("should be false for a root, localRoot or channel rule, or one not targeting claudecode", () => {
+      expect(
+        ClaudecodeRule.writesModularRuleGatedByGlobs(buildRule({ root: true, targets: ["*"] })),
+      ).toBe(false);
+      expect(
+        ClaudecodeRule.writesModularRuleGatedByGlobs(
+          buildRule({ localRoot: true, targets: ["*"] }),
+        ),
+      ).toBe(false);
+      expect(ClaudecodeRule.writesModularRuleGatedByGlobs(buildRule({ targets: ["amp"] }))).toBe(
+        false,
+      );
+      expect(
+        ClaudecodeRule.writesModularRuleGatedByGlobs(
+          buildRule({ targets: ["*"], claudecode: { channel: "loop" } }),
+        ),
+      ).toBe(false);
+      expect(
+        ClaudecodeRule.writesModularRuleGatedByGlobs(
+          buildRule({ targets: ["*"], claudecode: { channel: "output-style" } }),
+        ),
+      ).toBe(false);
+    });
+
+    it("should be true only when claudecode.paths is unset or the same set as globs", () => {
+      const withPaths = (paths: string[], globs?: string[]) =>
+        ClaudecodeRule.writesModularRuleGatedByGlobs(
+          buildRule({ targets: ["*"], globs, claudecode: { paths } }),
+        );
+      expect(withPaths(["src/**/*.ts", "**/*.tsx"], ["**/*.tsx", "src/**/*.ts"])).toBe(true);
+      expect(withPaths(["src/**/*.ts"], ["**/*.ts"])).toBe(false);
+      expect(withPaths(["src/**/*.ts"])).toBe(false);
+      expect(withPaths(["src/**/*.ts"], ["src/**/*.ts", "**/*.md"])).toBe(false);
+      expect(withPaths([], [])).toBe(false);
+    });
+  });
+
   describe("fromFile with global flag", () => {
     it("should load root file from .claude/CLAUDE.md when global=true", async () => {
       const globalDir = join(testDir, ".claude");

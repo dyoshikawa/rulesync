@@ -318,7 +318,7 @@ describe("HermesagentSkill", () => {
   });
 
   describe("fromDir", () => {
-    it("should warn about an empty description, matching the agentsskills import", async () => {
+    it("should report an empty description to its caller, matching the agentsskills import", async () => {
       // Hermes reads the same `agentsskills` shape, so a diagnostic that fires
       // for one has to fire for the other.
       const skillDir = join(testDir, HERMESAGENT_SKILLS_DIR_PATH, "empty-description-skill");
@@ -328,17 +328,20 @@ describe("HermesagentSkill", () => {
         ["---", "name: empty-description-skill", 'description: ""', "---", "", "Body."].join("\n"),
       );
       const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const onEmptyDescription = vi.fn();
 
       try {
         const skill = await HermesagentSkill.fromDir({
           outputRoot: testDir,
           dirName: "empty-description-skill",
+          onEmptyDescription,
         });
 
         expect(skill.getBody()).toBe("Body.");
-        expect(warnSpy).toHaveBeenCalledWith(
-          expect.stringContaining("`description` is required and must not be empty"),
-        );
+        // The loader reports the fact and stays quiet: only the processor knows
+        // whether the skill is imported in the end, so the warning is its to give.
+        expect(onEmptyDescription).toHaveBeenCalledExactlyOnceWith(join(skillDir, SKILL_FILE_NAME));
+        expect(warnSpy).not.toHaveBeenCalled();
       } finally {
         warnSpy.mockRestore();
       }

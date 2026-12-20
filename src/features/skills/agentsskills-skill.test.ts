@@ -1195,7 +1195,7 @@ Body.`;
       },
     );
 
-    it("should warn about an empty description instead of dropping the skill", async () => {
+    it("should report an empty description to its caller instead of dropping the skill", async () => {
       // A conformant client skips such a skill, so the user has to be told.
       // Rulesync converts rather than loads, so it imports it all the same.
       const skillDir = join(testDir, ".agents", "skills", "empty-description-skill");
@@ -1205,17 +1205,20 @@ Body.`;
         ["---", "name: empty-description-skill", 'description: ""', "---", "", "Body."].join("\n"),
       );
       const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const onEmptyDescription = vi.fn();
 
       try {
         const skill = await AgentsSkillsSkill.fromDir({
           outputRoot: testDir,
           dirName: "empty-description-skill",
+          onEmptyDescription,
         });
 
         expect(skill.getBody()).toBe("Body.");
-        expect(warnSpy).toHaveBeenCalledWith(
-          expect.stringContaining("`description` is required and must not be empty"),
-        );
+        // The loader reports the fact and stays quiet: only the processor knows
+        // whether the skill is imported in the end, so the warning is its to give.
+        expect(onEmptyDescription).toHaveBeenCalledExactlyOnceWith(join(skillDir, SKILL_FILE_NAME));
+        expect(warnSpy).not.toHaveBeenCalled();
       } finally {
         warnSpy.mockRestore();
       }

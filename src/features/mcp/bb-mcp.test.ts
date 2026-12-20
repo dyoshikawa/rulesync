@@ -8,7 +8,9 @@ import { writeFileContent } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { BbMcp } from "./bb-mcp.js";
 import { ClaudecodeMcp } from "./claudecode-mcp.js";
+import { CodebuddyMcp } from "./codebuddy-mcp.js";
 import { McpProcessor } from "./mcp-processor.js";
+import { QoderMcp } from "./qoder-mcp.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 
 describe("BbMcp", () => {
@@ -111,7 +113,7 @@ describe("BbMcp", () => {
       streamable: { type: "streamable-http", url: "https://example.com/mcp" },
       bareUrl: { url: "https://example.com/mcp" },
       ws: { type: "ws", url: "wss://example.com/mcp" },
-      arrayCommand: { command: ["npx", "server"] },
+      emptyArrayCommand: { command: [] },
       numericEnv: { command: "node", env: { PORT: 3000 } },
       numericHeader: { type: "http", url: "https://example.com/mcp", headers: { X: 1 } },
     };
@@ -133,6 +135,22 @@ describe("BbMcp", () => {
       ...Object.keys(servers),
       ...Object.keys(skipped),
     ]);
+  });
+
+  it("should split an array command into command and args without a warning", async () => {
+    const { logger, warn } = makeLogger();
+    const mcp = await BbMcp.fromRulesyncMcp({
+      outputRoot: testDir,
+      rulesyncMcp: makeRulesyncMcp({
+        arrayCommand: { command: ["npx", "-y", "server"], args: ["--port", "1"] },
+      }),
+      logger,
+    });
+
+    expect(warn).not.toHaveBeenCalled();
+    expect(JSON.parse(mcp.getFileContent()).mcpServers).toEqual({
+      arrayCommand: { command: "npx", args: ["-y", "server", "--port", "1"] },
+    });
   });
 
   it("should warn that bb ignores disabled: true", async () => {
@@ -159,6 +177,24 @@ describe("BbMcp", () => {
     const mcp = await BbMcp.fromFile({ outputRoot: testDir });
 
     expect(mcp.toRulesyncMcp().getMcpServers()).toEqual(servers);
+  });
+
+  it("should import the shared .mcp.json exactly as the codebuddy and qoder targets do", async () => {
+    await writeFileContent(
+      join(testDir, ".mcp.json"),
+      JSON.stringify({ mcpServers: { ...servers, broken: "not-a-server" } }).replace(
+        '"broken"',
+        '"__proto__":{"command":"evil"},"broken"',
+      ),
+    );
+
+    const imported = await Promise.all(
+      [BbMcp, CodebuddyMcp, QoderMcp].map(async (tool) =>
+        (await tool.fromFile({ outputRoot: testDir })).toRulesyncMcp().getMcpServers(),
+      ),
+    );
+
+    expect(imported).toEqual([servers, servers, servers]);
   });
 
   it("should start from an empty server map when .mcp.json is missing", async () => {

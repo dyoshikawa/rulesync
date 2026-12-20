@@ -564,10 +564,14 @@ Body content`;
         expect(reason).toContain("did not generate from a command");
       });
 
-      it("should identify a regular file as a personal skill collision, not a permissions error", async () => {
+      it("should explain how to unblock a regular file without suggesting skill operations", async () => {
         await writeFileContent(skillDir(), "Personal content\n");
         const reason = await blockReason();
-        expect(reason).toContain("did not generate from a command");
+        expect(reason).toContain(join(".copilot", "skills", "review"));
+        expect(reason).toContain("is not a skill directory");
+        expect(reason).toContain("rename the command or move the file");
+        expect(reason).not.toContain("import");
+        expect(reason).not.toContain("--delete");
         expect(reason).not.toContain("fix its permissions");
       });
 
@@ -577,9 +581,14 @@ Body content`;
           "---\nname: review\ndescription: Personal review\n---\nPersonal content\n",
         );
         const reason = await blockReason();
-        expect(reason).toContain("skills --delete");
-        expect(reason).toContain("orphan");
-        expect(reason).toContain("before");
+        expect(reason).toContain(
+          "This blocks only command generation: a skills --delete run can still remove this " +
+            "directory as an orphan.",
+        );
+        expect(reason).toContain(
+          'To keep it, import the skill before running --delete, or set "preserveUnownedSkills": ' +
+            "true (or list the skill's name in it) in rulesync.jsonc",
+        );
       });
 
       it("should block a personal skill with extra keys or supporting files", async () => {

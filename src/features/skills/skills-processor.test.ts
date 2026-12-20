@@ -1,14 +1,17 @@
 import { chmod, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vite-plus/test";
 
+import { KIMI_CODE_SKILLS_DIR_PATH } from "../../constants/kimi-code-paths.js";
 import {
+  RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { TAKT_SKILLS_DIR_PATH } from "../../constants/takt-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import {
@@ -16,8 +19,10 @@ import {
   ensureDir,
   fileExists,
   readFileBuffer,
+  toPosixPath,
   writeFileContent,
 } from "../../utils/file.js";
+import { fallbackLogger } from "../../utils/logger.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { ClaudecodeSkill } from "./claudecode-skill.js";
 import { JunieSkill } from "./junie-skill.js";
@@ -28,6 +33,7 @@ import {
   SkillsProcessor,
   SkillsProcessorToolTarget,
   SkillsProcessorToolTargetSchema,
+  toolSkillFactories,
 } from "./skills-processor.js";
 import { TaktSkill } from "./takt-skill.js";
 import { WarpSkill } from "./warp-skill.js";
@@ -2433,6 +2439,258 @@ Missing description`,
     });
   });
 
+  describe("empty description warning on import", () => {
+    const IMPORTS_ANYWAY = "Rulesync imports it anyway";
+
+    async function writeEmptyDescriptionSkill({
+      rootDir,
+      base,
+      dirName,
+      name = dirName,
+      body = "Body.",
+    }: {
+      rootDir: string;
+      base: string;
+      dirName: string;
+      name?: string;
+      body?: string;
+    }): Promise<string> {
+      const skillFilePath = join(rootDir, base, dirName, "SKILL.md");
+      await writeFileContent(skillFilePath, `---\nname: ${name}\ndescription: ""\n---\n\n${body}`);
+      return skillFilePath;
+    }
+
+    // The warning used to be raised by the loaders, through the fallback
+    // logger, so both destinations are read: one that came back there would
+    // otherwise go unseen by a test that only watches the processor's logger.
+    let fallbackWarn: MockInstance<(typeof fallbackLogger)["warn"]>;
+    beforeEach(() => {
+      fallbackWarn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    });
+
+    function importsAnywayWarnings(logger: ReturnType<typeof createMockLogger>): string[] {
+      return [...logger.warn.mock.calls, ...fallbackWarn.mock.calls]
+        .map(([message]) => message)
+        .filter((message) => message.includes(IMPORTS_ANYWAY));
+    }
+
+    it("warns exactly once about a skill it imports with an empty description", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "cursor" });
+      const skillFilePath = await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".cursor", "skills"),
+        dirName: "empty",
+      });
+      await writeSkill({
+        testDir,
+        base: join(".cursor", "skills"),
+        dirName: "described",
+        body: "Body.",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs.map((dir) => dir.getDirName()).toSorted()).toEqual(["described", "empty"]);
+      expect(importsAnywayWarnings(logger)).toEqual([
+        `${toPosixPath(skillFilePath)}: \`description\` is required and must not be empty; conformant clients skip a skill without one. Rulesync imports it anyway so the content is not lost; fill it in before relying on this skill.`,
+      ]);
+    });
+
+    it("stays quiet about a shadowed duplicate, and names the copy that is imported", async () => {
+      // junie reads `.junie/skills` first and `.agents/skills` as an import-only
+      // root; the copy in the second root loses the name and is not imported.
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "junie" });
+      const claimed = await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".junie", "skills"),
+        dirName: "dup-skill",
+        body: "from-junie",
+      });
+      await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".agents", "skills"),
+        dirName: "dup-skill",
+        body: "from-agents",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs.map((dir) => (dir as JunieSkill).getBody())).toEqual(["from-junie"]);
+      const warnings = importsAnywayWarnings(logger);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(toPosixPath(claimed));
+    });
+
+    it("stays quiet about a shadowed duplicate whose winner has a description", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "junie" });
+      await writeSkill({
+        testDir,
+        base: join(".junie", "skills"),
+        dirName: "dup-skill",
+        body: "from-junie",
+      });
+      await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".agents", "skills"),
+        dirName: "dup-skill",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs).toHaveLength(1);
+      expect(importsAnywayWarnings(logger)).toEqual([]);
+    });
+
+    it("stays quiet about a junie skill skipped for a directory-name mismatch", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "junie" });
+      await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".junie", "skills"),
+        dirName: "actual-dir",
+        name: "another-name",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/^Skipping ".*actual-dir": /));
+      expect(importsAnywayWarnings(logger)).toEqual([]);
+    });
+
+    it("stays quiet about a warp skill skipped for having nothing to derive a description from", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "warp" });
+      await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".warp", "skills"),
+        dirName: "headings-only",
+        body: "# Title\n",
+      });
+      const derived = await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".warp", "skills"),
+        dirName: "derived",
+        body: "Derived from body.",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      // The one with a paragraph is imported under a derived description, and
+      // its file still has the empty one other clients skip it for.
+      expect(toolDirs.map((dir) => dir.getDirName())).toEqual(["derived"]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/^Skipping ".*headings-only": /),
+      );
+      const warnings = importsAnywayWarnings(logger);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(toPosixPath(derived));
+    });
+
+    it("warns about a flat-file skill it imports with an empty description (kimi-code)", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "kimi-code",
+      });
+      const { relativeDirPath } = await (processor as any).getToolSettablePaths();
+      const flatFilePath = join(testDir, relativeDirPath, "flat.md");
+      await writeFileContent(flatFilePath, '---\nname: flat\ndescription: ""\n---\n\nBody.');
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs).toHaveLength(1);
+      const warnings = importsAnywayWarnings(logger);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(toPosixPath(flatFilePath));
+    });
+
+    it("stays quiet about a simulated skill, which is never converted back", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+      });
+      const { relativeDirPath } = await (processor as any).getToolSettablePaths();
+      await writeEmptyDescriptionSkill({ rootDir: testDir, base: relativeDirPath, dirName: "sim" });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs).toHaveLength(1);
+      expect(await processor.convertToolDirsToRulesyncDirs(toolDirs)).toEqual([]);
+      expect(importsAnywayWarnings(logger)).toEqual([]);
+    });
+
+    it.each([
+      {
+        scope: "project",
+        global: false,
+        expectedTargets: [
+          "agentsskills",
+          "claudecode",
+          "codexcli",
+          "copilot",
+          "cursor",
+          "junie",
+          "opencode",
+          "warp",
+        ],
+      },
+      {
+        scope: "global",
+        global: true,
+        // `fx` and `zero` have no project scope, so only this run reaches them.
+        expectedTargets: ["claudecode", "codexcli", "cursor", "fx", "zero"],
+      },
+    ])(
+      "warns once for every $scope-scope target that imports the skill and never for one that drops it",
+      async ({ scope, global, expectedTargets }) => {
+        // Guards the path from each tool's loader to the processor: a loader that
+        // stopped handing `onEmptyDescription` down would import without a word.
+        const warnedTargets: string[] = [];
+        for (const [target, factory] of toolSkillFactories) {
+          if (!(global ? factory.meta.supportsGlobal : factory.meta.supportsProject)) {
+            continue;
+          }
+          const rootDir = join(testDir, "per-target", scope, target);
+          const logger = createMockLogger();
+          const processor = new SkillsProcessor({
+            logger,
+            outputRoot: rootDir,
+            toolTarget: target,
+            global,
+          });
+          let importedCount = 0;
+          try {
+            const { relativeDirPath } = await (processor as any).getToolSettablePaths();
+            await writeEmptyDescriptionSkill({ rootDir, base: relativeDirPath, dirName: "empty" });
+            importedCount = (
+              await processor.convertToolDirsToRulesyncDirs(await processor.loadToolDirs())
+            ).length;
+          } catch {
+            // A target that refuses the skill, or cannot be imported from at all,
+            // imports nothing; it must not claim otherwise.
+          }
+
+          expect({ target, warnings: importsAnywayWarnings(logger).length }).toEqual({
+            target,
+            warnings: importedCount,
+          });
+          if (importedCount > 0) {
+            warnedTargets.push(target);
+          }
+        }
+
+        expect(warnedTargets).toEqual(expect.arrayContaining(expectedTargets));
+      },
+    );
+  });
+
   describe("loadReasonixSkills", () => {
     let processor: SkillsProcessor;
     const reasonixSkillsDir = join(".reasonix", "skills");
@@ -2783,6 +3041,46 @@ Test skill content`;
       expect(dirsToDelete[0]).toBeInstanceOf(ClaudecodeSkill);
       expect(dirsToDelete[0]?.getDirName()).toBe("test-skill");
     });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "should keep an unreadable global copilot skill named after a command a candidate, with a warning",
+      async () => {
+        // Whether a copilot command generated it cannot be told, so it stays
+        // an ordinary personal skill, as before; the skills side now says so,
+        // since the commands side only reports the command it skips.
+        const logger = createMockLogger();
+        const processor = new SkillsProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "copilot",
+          global: true,
+        });
+        await writeFileContent(
+          join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md"),
+          '---\ntargets: ["copilot"]\ndescription: Review\n---\nBody\n',
+        );
+        const skillDir = join(testDir, ".copilot", "skills", "review");
+        await writeFileContent(
+          join(skillDir, "SKILL.md"),
+          "---\nname: review\ndescription: Review\ndisable-model-invocation: true\n---\nBody\n",
+        );
+        await chmod(skillDir, 0o000);
+        let dirsToDelete: Awaited<ReturnType<SkillsProcessor["loadToolDirsToDelete"]>>;
+        try {
+          dirsToDelete = await processor.loadToolDirsToDelete();
+        } finally {
+          await chmod(skillDir, 0o755);
+        }
+
+        expect(dirsToDelete.map((dir) => dir.getDirName())).toEqual(["review"]);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `${join(".copilot", "skills", "review")} in the home directory could not be read`,
+          ),
+        );
+      },
+    );
 
     it.skipIf(process.platform === "win32")(
       "should skip a project skills root reached through a linked parent directory",
@@ -3242,6 +3540,49 @@ Content that would fail parsing`;
     });
   });
 
+  describe("listSweepRootEntryNames", () => {
+    it("gives a <name>.md entry's stem only for a tool whose skills can be flat files", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(join(testDir, ".claude", "skills", "lark-doc.md"), "stray");
+      await writeFileContent(join(testDir, ".claude", "skills", "demo", "SKILL.md"), "skill");
+      await writeFileContent(join(testDir, TAKT_SKILLS_DIR_PATH, "lark-wiki.md"), "flat skill");
+
+      const claudecode = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      });
+      expect((await claudecode.listSweepRootEntryNames()).toSorted()).toEqual([
+        "demo",
+        "lark-doc.md",
+      ]);
+
+      const takt = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "takt" });
+      expect((await takt.listSweepRootEntryNames()).toSorted()).toEqual([
+        "lark-wiki",
+        "lark-wiki.md",
+      ]);
+    });
+
+    it("gives the stem for a tool that reads flat-file skills without sweeping them", async () => {
+      // Kimi Code reads a `<name>.md` in its skills directory as a skill
+      // (`fromFlatFile`), though the sweep never removes one.
+      await writeFileContent(join(testDir, KIMI_CODE_SKILLS_DIR_PATH, "lark-doc.md"), "flat");
+      await writeFileContent(join(testDir, KIMI_CODE_SKILLS_DIR_PATH, "demo", "SKILL.md"), "skill");
+
+      const kimi = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        toolTarget: "kimi-code",
+      });
+      expect((await kimi.listSweepRootEntryNames()).toSorted()).toEqual([
+        "demo",
+        "lark-doc",
+        "lark-doc.md",
+      ]);
+    });
+  });
+
   describe("getToolTargets", () => {
     it("should return supported non-simulated project targets by default", () => {
       const targets = SkillsProcessor.getToolTargets();
@@ -3316,6 +3657,7 @@ Content that would fail parsing`;
           "vibe",
           "vibe-plugin",
           "warp",
+          "warpfactory",
           "xum",
           "jcode",
           "devin",
@@ -3404,6 +3746,7 @@ Content that would fail parsing`;
           "vibe",
           "vibe-plugin",
           "warp",
+          "warpfactory",
           "xum",
           "jcode",
           "devin",
@@ -3491,6 +3834,7 @@ Content that would fail parsing`;
           "vibe",
           "vibe-plugin",
           "warp",
+          "warpfactory",
           "xum",
           "jcode",
           "devin",
@@ -3507,6 +3851,32 @@ Content that would fail parsing`;
 
     it("should be callable without instance", () => {
       expect(() => SkillsProcessor.getToolTargets()).not.toThrow();
+    });
+  });
+
+  describe("getSimulatedConventionSection", () => {
+    it("returns an empty string when there are no skills to list", () => {
+      expect(SkillsProcessor.getSimulatedConventionSection({ skillList: [] })).toBe("");
+    });
+
+    it("wraps every line at 80 columns without changing the wording", () => {
+      // The TOON rows carry each skill's own name and description, so short
+      // ones are used here; only the fixed prose is wrapped by rulesync.
+      const section = SkillsProcessor.getSimulatedConventionSection({
+        skillList: [
+          {
+            name: "pdf",
+            description: "Extract text from PDFs",
+            path: ".agents/skills/pdf/SKILL.md",
+          },
+        ],
+      });
+      expectMarkdownLinesWithin({ text: section, width: 80 });
+      expect(section.split("\n")[0]).toBe("## Simulated Skills");
+      expect(section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "))).toContain(
+        "Simulated skills are specialized capabilities that can be invoked to handle specific types of tasks. When you determine that a skill would be helpful for the current task, read the corresponding SKILL.md file and execute its instructions.",
+      );
+      expect(section).toContain("pdf,Extract text from PDFs,@.agents/skills/pdf/SKILL.md");
     });
   });
 
@@ -3544,6 +3914,7 @@ Content that would fail parsing`;
         "cursor",
         "deepagents",
         "factorydroid",
+        "freehand",
         "fx",
         "goose",
         "hermesagent",

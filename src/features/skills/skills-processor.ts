@@ -33,6 +33,7 @@ import {
   assertWritablePathInsideRoot,
   directoryExists,
   directoryExistsStrict,
+  listDirectoryEntryNames,
   listFileNames,
   listSubdirectoryNames,
 } from "../../utils/file.js";
@@ -78,6 +79,7 @@ import { DevinPluginSkill } from "./devin-plugin-skill.js";
 import { DevinSkill } from "./devin-skill.js";
 import { DshSkill } from "./dsh-skill.js";
 import { FactorydroidSkill } from "./factorydroid-skill.js";
+import { FreehandSkill } from "./freehand-skill.js";
 import { FxSkill } from "./fx-skill.js";
 import { GajaecodeSkill } from "./gajaecode-skill.js";
 import { GitlabduoPluginSkill } from "./gitlabduo-plugin-skill.js";
@@ -124,6 +126,7 @@ import {
   ToolSkillFromFlatFileParams,
   ToolSkillFromRulesyncSkillParams,
   ToolSkillSettablePaths,
+  emptyLoadedDescriptionWarning,
   isLenientImportSkillRoot,
   toolSkillImportRoots,
   toolSkillSearchRoots,
@@ -132,6 +135,7 @@ import { TraeSkill } from "./trae-skill.js";
 import { VibePluginSkill } from "./vibe-plugin-skill.js";
 import { VibeSkill } from "./vibe-skill.js";
 import { WarpSkill } from "./warp-skill.js";
+import { WarpfactorySkill } from "./warpfactory-skill.js";
 import { XumSkill } from "./xum-skill.js";
 import { ZcodePluginSkill } from "./zcode-plugin-skill.js";
 import { ZcodeSkill } from "./zcode-skill.js";
@@ -210,6 +214,11 @@ type ToolSkillFactory = {
        * directory name is an ordinary skill in global mode).
        */
       global: boolean;
+      /**
+       * For a hook that has to decide on a directory it cannot read (Copilot
+       * keeps an unreadable personal skill a skill, and says so).
+       */
+      logger?: Logger;
     }): Promise<boolean>;
     /**
      * Optional write-direction counterpart of `isDirOwned`: the reason this
@@ -217,9 +226,10 @@ type ToolSkillFactory = {
      * may. A name another feature owns must not be written from a rulesync
      * skill, because `isDirOwned` then refuses to delete it again and the
      * directory outlives the source it came from — so the two hooks have to
-     * agree, and they take the same parameters to make keeping them in step
-     * straightforward. The reason is logged verbatim, so it must not embed
-     * anything read off disk.
+     * agree, and they take the same parameters (bar `isDirOwned`'s optional
+     * `logger`: a write block is reported by the processor itself) to make
+     * keeping them in step straightforward. The reason is logged verbatim, so
+     * it must not embed anything read off disk.
      */
     getDirWriteBlockReason?(params: {
       outputRoot: string;
@@ -277,6 +287,17 @@ type ToolSkillFactory = {
      * always imported leniently.
      */
     lenientImport?: boolean;
+    /**
+     * The tool reads its skills from the committed repository (Warp Factories'
+     * `factory/skills/`), so the project directory is a committed output: the
+     * gitignore derivation skips it, and the `--delete` orphan sweep leaves its
+     * skill directories alone at project scope, because it routinely holds
+     * hand-written skills (Warp's default definitions ship editable built-in
+     * skills there) that no `.rulesync/skills/` source accounts for. A skill
+     * directory this run generates is still kept exact (stale files inside it
+     * are removed); a stale generated skill has to be removed by hand.
+     */
+    committedOutput?: boolean;
   };
 };
 
@@ -594,6 +615,17 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
     },
   ],
   [
+    "freehand",
+    {
+      // `~/.freehand/skills/<name>/SKILL.md` (user, or `$FREEHAND_HOME/skills/`).
+      // In a trusted project Freehand also reads `.agents/skills/`, which the
+      // agentsskills target writes, so this target is global-only.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/docs/usage.md#skills
+      class: FreehandSkill,
+      meta: { supportsProject: false, supportsSimulated: false, supportsGlobal: true },
+    },
+  ],
+  [
     "fx",
     {
       // `~/.fx/skills/<name>/SKILL.md` (user). In a project fx also reads
@@ -619,7 +651,7 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       // own `hermes skills trust` decision, and user skills from the profile's
       // `skills/`. rulesync writes the Hermes-native root in both scopes so it
       // never contends with the `agentsskills` target for `.agents/skills/`.
-      // https://github.com/NousResearch/hermes-agent/blob/v1.0.2/apps/docs/content/en/user-guide/features/skills.md#project-local-skills
+      // https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/skills.md#project-local-skills
       class: HermesagentSkill,
       meta: { supportsProject: true, supportsSimulated: false, supportsGlobal: true },
     },
@@ -953,15 +985,41 @@ export const toolSkillFactories = new Map<SkillsProcessorToolTarget, ToolSkillFa
       class: WarpSkill,
       // Warp treats SKILL.md frontmatter as optional (`name` falls back to the
       // skill directory name; `description` falls back to the first non-heading
-      // paragraph up to 512 chars) and drops a skill when no description can be
-      // derived. Importing follows suit so one invalid skill is skipped with
-      // a warning instead of aborting the run.
+      // paragraph, truncated like Warp to 512 code points at a sentence or word
+      // boundary, or to an empty string in Warp when none exists). The `warp`
+      // import skips a skill with no derivable description rather than write
+      // an empty one, and `lenientImport` turns that skip, like any other
+      // invalid Warp skill (e.g. malformed frontmatter), into a warning
+      // instead of aborting the run.
       // https://docs.warp.dev/agents/capabilities/skills/
       meta: {
         supportsProject: true,
         supportsSimulated: false,
         supportsGlobal: true,
         lenientImport: true,
+      },
+    },
+  ],
+  [
+    "warpfactory",
+    {
+      // Warp Factories factory-wide skills: `factory/skills/<name>/SKILL.md`,
+      // available to every worker of the factory. Project scope only (a
+      // factory definition is a team resource), and a committed output: Warp
+      // reads it from the repository, and the directory also holds the
+      // definition's own built-in skills. Skill reference files
+      // (`factory/skills/*.yaml`) sit beside the directories and are neither
+      // read nor written.
+      // https://docs.warp.dev/factories/factory-skills/
+      class: WarpfactorySkill,
+      meta: {
+        supportsProject: true,
+        supportsSimulated: false,
+        supportsGlobal: false,
+        // The definition's skills may have been written for Warp alone; one
+        // that is not a valid Agent Skill is skipped with a warning on import.
+        lenientImport: true,
+        committedOutput: true,
       },
     },
   ],
@@ -1514,6 +1572,25 @@ export class SkillsProcessor extends DirFeatureProcessor {
       }
       return false;
     };
+    // The loaders only report an empty description (`onEmptyDescription`); the
+    // warning waits until the skill is claimed, because its text says the skill
+    // is imported. A skill the loader then refused (a schema or directory-name
+    // mismatch, a tool's own skip) never gets here, a shadowed duplicate is
+    // turned away just above, and a simulated skill is never converted back
+    // (see `convertToolDirsToRulesyncDirs`). Once per run and file, since
+    // several targets read one `.agents/skills` tree.
+    const warnOnImportedEmptyDescription = ({
+      skill,
+      emptyDescriptionFilePath,
+    }: {
+      skill: ToolSkill;
+      emptyDescriptionFilePath: string | undefined;
+    }): void => {
+      if (emptyDescriptionFilePath === undefined || skill instanceof SimulatedSkill) {
+        return;
+      }
+      warnOnceWithFallback(this.logger, emptyLoadedDescriptionWarning(emptyDescriptionFilePath));
+    };
     const toolSkills: ToolSkill[] = [];
     for (const root of roots) {
       const rootOutputRoot = typeof root === "string" ? this.outputRoot : root.outputRoot;
@@ -1561,6 +1638,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
             // name the file on disk, and `getImportIdentity()` is not always
             // the directory name (Kimi Code derives it from frontmatter).
             const sourcePath = join(relativeDirPath, dirName);
+            const emptyDescriptionFilePaths: string[] = [];
             try {
               return {
                 skill: await factory.class.fromDir({
@@ -1568,8 +1646,12 @@ export class SkillsProcessor extends DirFeatureProcessor {
                   relativeDirPath,
                   dirName,
                   global: this.global,
+                  onEmptyDescription: (skillFilePath) => {
+                    emptyDescriptionFilePaths.push(skillFilePath);
+                  },
                 }),
                 sourcePath,
+                emptyDescriptionFilePath: emptyDescriptionFilePaths.at(0),
               };
             } catch (error) {
               if (!isLenientRoot) {
@@ -1585,9 +1667,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
           }),
         )
       ).filter((loaded) => loaded !== null);
-      for (const { skill, sourcePath } of directorySkills) {
+      for (const { skill, sourcePath, emptyDescriptionFilePath } of directorySkills) {
         if (claimSkillName({ skill, relativeDirPath, sourcePath })) {
           toolSkills.push(skill);
+          warnOnImportedEmptyDescription({ skill, emptyDescriptionFilePath });
         }
       }
 
@@ -1610,6 +1693,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
         await Promise.all(
           flatFileNames.map(async (fileName) => {
             const sourcePath = join(relativeDirPath, fileName);
+            const emptyDescriptionFilePaths: string[] = [];
             try {
               return {
                 skill: await fromFlatFile({
@@ -1617,8 +1701,12 @@ export class SkillsProcessor extends DirFeatureProcessor {
                   relativeDirPath,
                   relativeFilePath: fileName,
                   global: this.global,
+                  onEmptyDescription: (skillFilePath) => {
+                    emptyDescriptionFilePaths.push(skillFilePath);
+                  },
                 }),
                 sourcePath,
+                emptyDescriptionFilePath: emptyDescriptionFilePaths.at(0),
               };
             } catch (error) {
               // Same tolerance as the directory-form loads above.
@@ -1635,9 +1723,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
           }),
         )
       ).filter((loaded) => loaded !== null);
-      for (const { skill, sourcePath } of flatSkills) {
+      for (const { skill, sourcePath, emptyDescriptionFilePath } of flatSkills) {
         if (claimSkillName({ skill, relativeDirPath, sourcePath })) {
           toolSkills.push(skill);
+          warnOnImportedEmptyDescription({ skill, emptyDescriptionFilePath });
         }
       }
     }
@@ -1795,6 +1884,7 @@ export class SkillsProcessor extends DirFeatureProcessor {
       dirName,
       inputRoots: this.inputRoots,
       global: this.global,
+      logger: this.logger,
     });
   }
 
@@ -1858,8 +1948,36 @@ export class SkillsProcessor extends DirFeatureProcessor {
     return existingRoots;
   }
 
+  /**
+   * Also gives the stem of each `<name>.md` entry for a tool whose skills can
+   * be flat files (one that sweeps them, such as Takt, or reads them, such as
+   * Kimi Code): only there is such a file a skill. A stray `lark-doc.md` next
+   * to a directory-per-skill tool's skill directories is not one, and must
+   * not hide a typo in a preserved name.
+   */
+  override async listSweepRootEntryNames(): Promise<string[]> {
+    const factory = this.getFactory(this.toolTarget);
+    const readsFlatFiles =
+      factory.class.fromFlatFile !== undefined || factory.class.canSweepFlatFileName !== undefined;
+    const paths = await this.getToolSettablePaths();
+    const names: string[] = [];
+    for (const root of toolSkillSearchRoots(paths)) {
+      const entryNames = await listDirectoryEntryNames(join(this.outputRoot, root));
+      names.push(...entryNames);
+      if (readsFlatFiles) {
+        names.push(
+          ...entryNames.filter((name) => name.endsWith(".md")).map((name) => name.slice(0, -3)),
+        );
+      }
+    }
+    return names;
+  }
+
   async loadToolDirsToDelete(): Promise<AiDir[]> {
     const factory = this.getFactory(this.toolTarget);
+    if (factory.meta.committedOutput === true && !this.global) {
+      return [];
+    }
     const paths = await this.getToolSettablePaths();
     const roots = toolSkillSearchRoots(paths);
 
@@ -2033,6 +2151,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
    * Convention section describing simulated skills, embedded into a tool's root
    * rule (e.g. AGENTS.md) by the rules feature. Returns an empty string when there
    * are no skills to list.
+   *
+   * The section's fixed prose is wrapped at 80 columns (markdownlint's MD013
+   * default). The TOON skill list rows carry each skill's own name and
+   * description and are left as encoded.
    */
   static getSimulatedConventionSection({
     skillList,
@@ -2051,7 +2173,10 @@ export class SkillsProcessor extends DirFeatureProcessor {
 
     return `## Simulated Skills
 
-Simulated skills are specialized capabilities that can be invoked to handle specific types of tasks. When you determine that a skill would be helpful for the current task, read the corresponding SKILL.md file and execute its instructions.
+Simulated skills are specialized capabilities that can be invoked to handle
+specific types of tasks. When you determine that a skill would be helpful for
+the current task, read the corresponding SKILL.md file and execute its
+instructions.
 
 ${toonContent}`;
   }

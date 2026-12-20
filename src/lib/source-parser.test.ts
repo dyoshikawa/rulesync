@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { getErrorChainText } from "../test-utils/mock-logger.js";
 import { parseSource } from "./source-parser.js";
 
 describe("parseSource", () => {
@@ -303,6 +304,101 @@ describe("parseSource", () => {
       expect(() => parseSource("https://notgitlab.com/owner/repo")).toThrow(
         /Unknown Git provider for host/,
       );
+    });
+  });
+
+  describe("credentials in the source", () => {
+    const SECRET = "s3cr3t-t0ken";
+
+    function messageFor(source: string): string {
+      try {
+        parseSource(source);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      throw new Error(`Expected ${JSON.stringify(source)} to be refused`);
+    }
+
+    it("ignores them when the URL is otherwise valid", () => {
+      expect(parseSource(`https://x-access-token:${SECRET}@github.com/owner/repo`)).toEqual({
+        provider: "github",
+        owner: "owner",
+        repo: "repo",
+      });
+    });
+
+    it.each([
+      // Too few path segments.
+      [
+        `https://user:${SECRET}@github.com/owner`,
+        "Invalid github URL: https://***@github.com/owner.",
+      ],
+      // A ".." segment in the path.
+      [
+        `https://user:${SECRET}@github.com/owner/repo/tree/main/a%2F..%2Fb`,
+        "Invalid github URL: https://***@github.com/owner/repo/tree/main/a%2F..%2Fb.",
+      ],
+      // Malformed percent-encoding.
+      [
+        `https://user:${SECRET}@github.com/owner/repo/tree/main/%E0%A4%A`,
+        "Invalid github URL: https://***@github.com/owner/repo/tree/main/%E0%A4%A.",
+      ],
+      // A URL whose scheme was left out is read as a shorthand.
+      [`user:${SECRET}@github.com/owner/repo`, "Invalid source: ***@github.com/owner/repo."],
+    ])("keeps them out of the error for %s", (source, expectedStart) => {
+      const message = messageFor(source);
+
+      expect(message).toContain(expectedStart);
+      expect(message).not.toContain(SECRET);
+    });
+
+    it.each([
+      [` https://user:${SECRET}@github.com/owner/repo`],
+      [`https:/user:${SECRET}@github.com/owner/repo`],
+      [`//user:${SECRET}@github.com/owner/repo`],
+      [`${SECRET}@github.com/owner/repo`],
+      [`github:${SECRET}@github.com/owner/repo`],
+      // The URL parser takes what precedes an unencoded "/", "?" or "#" for the host.
+      [`https://user:${SECRET}/x@github.com/owner/repo`],
+      [`https://${SECRET}/x@github.com/owner/repo`],
+      [`https://user:${SECRET}?x@github.com/owner/repo`],
+      [`https://user:${SECRET}#x@github.com/owner/repo`],
+      [`https://user:12/${SECRET}@github.com/owner/repo`],
+      // A fullwidth "@" makes the host invalid.
+      [`https://user:${SECRET}＠github.com/owner/repo`],
+    ])("refuses the malformed source %j without printing them", (source) => {
+      let thrown: unknown;
+      try {
+        parseSource(source);
+      } catch (error) {
+        thrown = error;
+      }
+
+      expect(thrown).toBeInstanceOf(Error);
+      expect(getErrorChainText(thrown)).not.toContain(SECRET);
+    });
+
+    it.each([
+      [`https://oauth.v2/${SECRET}@github.com/owner/repo`],
+      [`https://to.ken/${SECRET}@github.com/owner/repo`],
+      [`https://to.ken/${SECRET}@github.com`],
+      [`https://${SECRET}.ken/@github.com/owner/repo`],
+    ])("does not name the dotted start of a token as the unknown host: %s", (source) => {
+      const message = messageFor(source);
+
+      expect(message).toContain("Unknown Git provider for host: ***.");
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toMatch(/oauth\.v2|to\.ken/);
+    });
+
+    it("names the host it does not know when the URL is otherwise plain", () => {
+      expect(messageFor(`https://user:${SECRET}@bitbucket.org/owner/repo`)).toContain(
+        "Unknown Git provider for host: bitbucket.org.",
+      );
+    });
+
+    it("keeps naming a shorthand whose @ introduces a ref", () => {
+      expect(messageFor("owner/repo@")).toContain("Invalid source: owner/repo@.");
     });
   });
 });

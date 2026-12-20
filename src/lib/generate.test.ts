@@ -293,6 +293,7 @@ describe("generate", () => {
     getPreserveUnownedHooks: ReturnType<typeof vi.fn>;
     getPreserveUnmanagedRuleContent: ReturnType<typeof vi.fn>;
     getPreserveUnownedSkills: ReturnType<typeof vi.fn>;
+    getPreservedSkillNames: ReturnType<typeof vi.fn>;
     getPreserveUnownedMcpServers: ReturnType<typeof vi.fn>;
     getFlattenedCommandNaming: ReturnType<typeof vi.fn>;
     getSimulateSubagents: ReturnType<typeof vi.fn>;
@@ -326,6 +327,7 @@ describe("generate", () => {
       getPreserveUnownedHooks: vi.fn().mockReturnValue(false),
       getPreserveUnmanagedRuleContent: vi.fn().mockReturnValue(false),
       getPreserveUnownedSkills: vi.fn().mockReturnValue(false),
+      getPreservedSkillNames: vi.fn().mockReturnValue([]),
       getPreserveUnownedMcpServers: vi.fn().mockReturnValue(false),
       getFlattenedCommandNaming: vi.fn().mockReturnValue("basename"),
       getSimulateSubagents: vi.fn().mockReturnValue(false),
@@ -355,7 +357,6 @@ describe("generate", () => {
 
     const createMockProcessor = () => ({
       loadToolFiles: vi.fn().mockResolvedValue([]),
-      removeAiFiles: vi.fn().mockResolvedValue(undefined),
       removeOrphanAiFiles: vi.fn().mockResolvedValue(0),
       ...mockProcessorBase(),
       loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
@@ -434,6 +435,134 @@ describe("generate", () => {
           featureOptions: { include: ["git-safety"] },
         }),
       );
+    });
+
+    describe("claudecodeRulesCoTarget", () => {
+      const stubFactory = () =>
+        vi.mocked(RulesProcessor.getFactory).mockImplementation(
+          (target) =>
+            ({
+              meta: target === "amp" ? { readsClaudecodeRulesDir: true } : {},
+            }) as unknown as ReturnType<typeof RulesProcessor.getFactory>,
+        );
+      const ampCall = () =>
+        vi
+          .mocked(RulesProcessor)
+          .mock.calls.map(([params]) => params)
+          .find((params) => params.toolTarget === "amp");
+
+      beforeEach(() => {
+        vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["amp", "claudecode"]);
+        stubFactory();
+      });
+
+      afterEach(() => {
+        // `clearAllMocks` keeps implementations, so undo the stubs here.
+        vi.mocked(RulesProcessor.getFactory).mockReset();
+        vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["claudecode"]);
+      });
+
+      it("should tell amp that claudecode writes rules into the same output root", async () => {
+        mockConfig.getTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
+
+        await generate({ logger, config: mockConfig as never });
+
+        expect(ampCall()?.claudecodeRulesCoTarget).toEqual({ featureOptions: undefined });
+        expect(
+          vi
+            .mocked(RulesProcessor)
+            .mock.calls.find(([params]) => params.toolTarget === "claudecode")?.[0]
+            .claudecodeRulesCoTarget,
+        ).toBeUndefined();
+      });
+
+      it("should pass claudecode's include option", async () => {
+        mockConfig.getTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getFeatureOptions.mockImplementation((target: string) =>
+          target === "claudecode" ? { include: ["git-safety"] } : undefined,
+        );
+
+        await generate({ logger, config: mockConfig as never });
+
+        expect(ampCall()?.claudecodeRulesCoTarget).toEqual({
+          featureOptions: { include: ["git-safety"] },
+        });
+      });
+
+      it("should not count a claudecode target of the config file alone", async () => {
+        // `.claude/rules/` may not exist (a fresh clone that ignores it), so
+        // only a claudecode run that writes it now lets amp drop its copy.
+        mockConfig.getTargets.mockReturnValue(["amp"]);
+        mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
+
+        await generate({ logger, config: mockConfig as never });
+
+        expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
+      });
+
+      it.each([
+        { name: "in this run", targets: ["agentsmd", "amp", "claudecode"] },
+        { name: "in the config file only", targets: ["amp", "claudecode"] },
+      ])(
+        "should not set it when a target sharing amp's rule paths generates rules $name",
+        async ({ targets }) => {
+          vi.mocked(RulesProcessor.getToolTargets).mockReturnValue([
+            "agentsmd",
+            "amp",
+            "claudecode",
+          ]);
+          vi.mocked(RulesProcessor.sharesProjectRulePaths).mockImplementation(
+            ({ toolTarget, otherTarget }) => toolTarget === "amp" && otherTarget === "agentsmd",
+          );
+          mockConfig.getTargets.mockReturnValue(targets);
+          mockConfig.getConfigFileTargets.mockReturnValue(["agentsmd", "amp", "claudecode"]);
+
+          await generate({ logger, config: mockConfig as never });
+
+          expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
+          vi.mocked(RulesProcessor.sharesProjectRulePaths).mockReset();
+        },
+      );
+
+      it("should not set it when the output root is not the project root", async () => {
+        mockConfig.getTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getOutputRoots.mockReturnValue(["packages/app"]);
+
+        await generate({ logger, config: mockConfig as never });
+
+        expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
+      });
+
+      it("should not set it when claudecode generates no rules or writes elsewhere", async () => {
+        mockConfig.getTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getFeatures.mockImplementation((target: string) =>
+          target === "claudecode" ? ["mcp"] : ["rules"],
+        );
+        await generate({ logger, config: mockConfig as never });
+        expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
+
+        vi.mocked(RulesProcessor).mockClear();
+        mockConfig.getFeatures.mockReturnValue(["rules"]);
+        mockConfig.getOutputRoots.mockImplementation((target?: string) =>
+          target === "claudecode" ? ["other"] : ["."],
+        );
+        await generate({ logger, config: mockConfig as never });
+        expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
+      });
+
+      it("should not set it in global mode", async () => {
+        mockConfig.getGlobal.mockReturnValue(true);
+        mockConfig.getTargets.mockReturnValue(["amp", "claudecode"]);
+        mockConfig.getConfigFileTargets.mockReturnValue(["amp", "claudecode"]);
+
+        await generate({ logger, config: mockConfig as never });
+
+        expect(ampCall()?.claudecodeRulesCoTarget).toBeUndefined();
+      });
     });
 
     it("should return 0 rules when feature is not enabled", async () => {
@@ -566,10 +695,12 @@ describe("generate", () => {
         cliTargets,
         diskMatches,
         sourceLoadFails = () => false,
+        refuses = () => false,
       }: {
         cliTargets: string[];
         diskMatches: (toolTarget: string) => boolean;
         sourceLoadFails?: (toolTarget: string) => boolean;
+        refuses?: (toolTarget: string) => boolean;
       }) => {
         const processors = new Map<string, { writeAiFiles: ReturnType<typeof vi.fn> }>();
         mockConfig.getCheck.mockReturnValue(true);
@@ -601,6 +732,9 @@ describe("generate", () => {
             loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
             convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([makeRootFile(toolTarget)]),
             writeAiFiles: vi.fn().mockImplementation(async (files: unknown[]) => {
+              if (files.length > 0 && refuses(toolTarget)) {
+                return { count: 0, paths: [], refusedPaths: ["AGENTS.md"] };
+              }
               const changed = files.length > 0 && !diskMatches(toolTarget) ? 1 : 0;
               return { count: changed, paths: changed ? ["AGENTS.md"] : [] };
             }),
@@ -634,6 +768,33 @@ describe("generate", () => {
         const [ownerFile] = processors.get("opencode")?.writeAiFiles.mock.calls[0]?.[0] ?? [];
         expect(ownerFile.getFileContent()).toBe("root for opencode");
         expect(result.hasDiff).toBe(true);
+      });
+
+      it("should report a diff, and the refused path, when the owner's write is refused", async () => {
+        setUp({
+          cliTargets: ["codexcli"],
+          diskMatches: () => true,
+          refuses: (toolTarget) => toolTarget === "opencode",
+        });
+
+        const result = await generate({ logger, config: mockConfig as never });
+
+        expect(result.hasDiff).toBe(true);
+        expect(result.refusedPathsByFeature).toEqual({ rules: ["AGENTS.md"] });
+      });
+
+      it("should report a diff, and the refused path, when a target's own write is refused", async () => {
+        setUp({
+          cliTargets: ["codexcli", "opencode"],
+          diskMatches: () => true,
+          refuses: (toolTarget) => toolTarget === "opencode",
+        });
+
+        const result = await generate({ logger, config: mockConfig as never });
+
+        expect(result.rulesCount).toBe(0);
+        expect(result.hasDiff).toBe(true);
+        expect(result.refusedPathsByFeature).toEqual({ rules: ["AGENTS.md"] });
       });
 
       it("should report no diff when the disk matches the owner's output", async () => {
@@ -815,7 +976,6 @@ describe("generate", () => {
 
       const mockProcessor = {
         loadToolFiles: vi.fn().mockResolvedValue([]),
-        removeAiFiles: vi.fn().mockResolvedValue(undefined),
         ...mockProcessorBase(),
         loadRulesyncFiles: vi.fn().mockResolvedValue([]),
         convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([]),
@@ -839,7 +999,6 @@ describe("generate", () => {
 
       const mockProcessor = {
         loadToolFiles: vi.fn().mockResolvedValue([]),
-        removeAiFiles: vi.fn().mockResolvedValue(undefined),
         ...mockProcessorBase(),
         emitsToolFilesForEmptySource: vi.fn().mockReturnValue(true),
         loadRulesyncFiles: vi.fn().mockResolvedValue([]),
@@ -864,7 +1023,6 @@ describe("generate", () => {
 
       const mockProcessor = {
         loadToolFiles: vi.fn().mockResolvedValue([]),
-        removeAiFiles: vi.fn().mockResolvedValue(undefined),
         ...mockProcessorBase(),
         emitsToolFilesForEmptySource: vi.fn().mockReturnValue(true),
         hasRulesyncSourceLoadFailure: vi.fn().mockReturnValue(true),
@@ -1130,7 +1288,6 @@ describe("generate", () => {
           loadToolFiles: vi
             .fn()
             .mockImplementation(async () => [...disk].map((p) => createMockAiFile(p, "body"))),
-          removeAiFiles: vi.fn().mockResolvedValue(undefined),
           removeOrphanAiFiles: vi
             .fn()
             .mockImplementation(
@@ -1395,6 +1552,88 @@ describe("generate", () => {
       expect(result.hasDiff).toBe(true);
     });
 
+    it("should report a diff when an orphan skill dir could not be deleted", async () => {
+      // Such a directory is in no count and in no removed path, so without the
+      // processor's own word for it the run would read as having nothing to do.
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      mockConfig.getDelete.mockReturnValue(true);
+
+      const mockSkillsProcessor = {
+        loadToolDirsToDelete: vi.fn().mockResolvedValue([]),
+        loadToolFlatFilesToDelete: vi.fn().mockResolvedValue([]),
+        removeOrphanFlatFiles: vi.fn().mockResolvedValue(0),
+        removeOrphanFilesInAiDirs: vi.fn().mockResolvedValue(0),
+        removeOrphanAiDirs: vi.fn().mockResolvedValue(0),
+        ...mockProcessorBase(),
+        hasFailedRemoval: vi.fn().mockReturnValue(true),
+        loadRulesyncDirs: vi.fn().mockResolvedValue([]),
+        convertRulesyncDirsToToolDirs: vi.fn().mockResolvedValue([]),
+        writeAiDirs: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+      };
+      vi.mocked(SkillsProcessor).mockImplementation(function () {
+        return mockSkillsProcessor as unknown as SkillsProcessor;
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.hasDiff).toBe(true);
+      expect(result.hasFailedRemoval).toBe(true);
+      expect(result.deletedPathsByFeature.skills ?? []).toEqual([]);
+    });
+
+    it.each([
+      { source: "with a source", rulesyncFiles: [{ file: "test" }] },
+      { source: "without a source", rulesyncFiles: [] },
+    ])(
+      "should carry a file feature's failed removal to the result ($source)",
+      async ({ rulesyncFiles }) => {
+        // The file sweeps of a feature with sources and of one without both
+        // ask the processor, so a file it could not delete is not lost.
+        mockConfig.getFeatures.mockReturnValue(["rules"]);
+        mockConfig.getDelete.mockReturnValue(true);
+        const mockProcessor = {
+          loadToolFiles: vi.fn().mockResolvedValue([]),
+          removeOrphanAiFiles: vi.fn().mockResolvedValue(0),
+          ...mockProcessorBase(),
+          hasFailedRemoval: vi.fn().mockReturnValue(true),
+          loadRulesyncFiles: vi.fn().mockResolvedValue(rulesyncFiles),
+          convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([]),
+          writeAiFiles: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+        };
+        vi.mocked(RulesProcessor).mockImplementation(function () {
+          return mockProcessor as unknown as RulesProcessor;
+        });
+
+        const result = await generate({ logger, config: mockConfig as never });
+
+        expect(mockProcessor.removeOrphanAiFiles).toHaveBeenCalled();
+        expect(result.hasDiff).toBe(true);
+        expect(result.hasFailedRemoval).toBe(true);
+        expect(result.deletedPathsByFeature.rules ?? []).toEqual([]);
+      },
+    );
+
+    it("should not report a failed removal when every sweep removed what it decided on", async () => {
+      mockConfig.getFeatures.mockReturnValue(["rules"]);
+      mockConfig.getDelete.mockReturnValue(true);
+      const mockProcessor = {
+        loadToolFiles: vi.fn().mockResolvedValue([]),
+        removeOrphanAiFiles: vi.fn().mockResolvedValue(0),
+        ...mockProcessorBase(),
+        loadRulesyncFiles: vi.fn().mockResolvedValue([{ file: "test" }]),
+        convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([]),
+        writeAiFiles: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+      };
+      vi.mocked(RulesProcessor).mockImplementation(function () {
+        return mockProcessor as unknown as RulesProcessor;
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(result.hasFailedRemoval).toBe(false);
+      expect(result.hasDiff).toBe(false);
+    });
+
     it("should report a diff when only a file inside a kept skill dir was swept", async () => {
       // A stale companion file inside a directory this run still generates is
       // removed by neither sweep above, so the third one is the only thing that
@@ -1482,6 +1721,98 @@ describe("generate", () => {
       // `--check` reports the stale file the in-directory sweep would remove.
       expect(result.hasDiff).toBe(true);
     });
+
+    it("should sweep every unowned skill except the named ones with a preserveUnownedSkills list", async () => {
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      mockConfig.getDelete.mockReturnValue(true);
+      // Besides a swept candidate, a name counts as found when it is on disk
+      // but never swept — a linked or hidden skill, a command's skill — or is
+      // a flattening tool's `<name>.md` stem, which the processor lists.
+      mockConfig.getPreservedSkillNames.mockReturnValue([
+        "lark-doc",
+        "typo",
+        "linked-skill",
+        ".hidden-skill",
+        "CMD1",
+        "flat-skill",
+      ]);
+
+      const candidate = (dirName: string, flatFilePath?: string) => ({
+        getDirName: () => dirName,
+        getDirPath: () => `/path/to/.claude/skills/${dirName}`,
+        getFlatFilePath: () => flatFilePath,
+      });
+      const removedDir = candidate("removed");
+      const removedFlatFile = candidate("removed", "/path/to/.takt/facets/knowledge/removed.md");
+      const mockSkillsProcessor = {
+        loadToolDirsToDelete: vi
+          .fn()
+          .mockResolvedValue([candidate("lark-doc"), removedDir, candidate("LARK-DOC")]),
+        loadToolFlatFilesToDelete: vi
+          .fn()
+          .mockResolvedValue([
+            candidate("lark-doc", "/path/to/.takt/facets/knowledge/lark-doc.md"),
+            removedFlatFile,
+          ]),
+        listSweepRootEntryNames: vi
+          .fn()
+          .mockResolvedValue([
+            "lark-doc",
+            "removed",
+            "linked-skill",
+            ".hidden-skill",
+            "CMD1",
+            "flat-skill.md",
+            "flat-skill",
+          ]),
+        removeOrphanFlatFiles: vi.fn().mockResolvedValue(1),
+        removeOrphanFilesInAiDirs: vi.fn().mockResolvedValue(0),
+        removeOrphanAiDirs: vi.fn().mockResolvedValue(1),
+        ...mockProcessorBase(),
+        loadRulesyncDirs: vi.fn().mockResolvedValue([]),
+        convertRulesyncDirsToToolDirs: vi.fn().mockResolvedValue([]),
+        writeAiDirs: vi.fn().mockResolvedValue({ count: 0, paths: [] }),
+      };
+      vi.mocked(SkillsProcessor).mockImplementation(function () {
+        return mockSkillsProcessor as unknown as SkillsProcessor;
+      });
+
+      const result = await generate({ logger, config: mockConfig as never });
+
+      expect(mockSkillsProcessor.removeOrphanAiDirs).toHaveBeenCalledWith([removedDir], []);
+      expect(mockSkillsProcessor.removeOrphanFlatFiles).toHaveBeenCalledWith({
+        existingFlatFiles: [removedFlatFile],
+        generatedDirs: [],
+      });
+      expect(result.hasDiff).toBe(true);
+      // A listed name no swept directory holds is reported once; a found one is not.
+      const preserveWarnings = vi
+        .mocked(logger.warn)
+        .mock.calls.map(([message]) => String(message))
+        .filter((message) => message.includes("preserveUnownedSkills"));
+      expect(preserveWarnings).toEqual([
+        '"preserveUnownedSkills" lists "typo", but no skill of that name was found in the ' +
+          "skills directories swept by this run; check the name for a typo.",
+      ]);
+    });
+
+    it("should not warn about preserved skill names without delete", async () => {
+      mockConfig.getFeatures.mockReturnValue(["skills"]);
+      mockConfig.getDelete.mockReturnValue(false);
+      mockConfig.getPreservedSkillNames.mockReturnValue(["typo"]);
+      vi.mocked(SkillsProcessor).mockImplementation(function () {
+        return createMockSkillsProcessor() as unknown as SkillsProcessor;
+      });
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(
+        vi
+          .mocked(logger.warn)
+          .mock.calls.some(([message]) => String(message).includes("preserveUnownedSkills")),
+      ).toBe(false);
+    });
+
     it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       "should go on without a tree claim when a skill directory's links cannot be read",
       async () => {
@@ -1879,6 +2210,19 @@ describe("generate", () => {
 
       expect(ensureCodexcliPluginManifests).toHaveBeenCalledWith(
         expect.objectContaining({ generatedHooksFilePaths: undefined }),
+      );
+    });
+
+    it("passes the run's --delete setting", async () => {
+      mockConfig.getTargets.mockReturnValue(["codexcli-plugin"]);
+      mockConfig.getOutputRoots.mockReturnValue(["/plugins/a"]);
+      mockConfig.getFeatures.mockReturnValue(["hooks"]);
+      mockConfig.getDelete.mockReturnValue(true);
+
+      await generate({ logger, config: mockConfig as never });
+
+      expect(ensureCodexcliPluginManifests).toHaveBeenCalledWith(
+        expect.objectContaining({ deleteOrphans: true }),
       );
     });
 

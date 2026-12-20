@@ -51,9 +51,11 @@ import { CommandcodeCommand } from "./commandcode-command.js";
 import { ContinueCommand } from "./continue-command.js";
 import { CopilotCommand } from "./copilot-command.js";
 import { CopilotcliPluginCommand } from "./copilotcli-plugin-command.js";
+import { CrushCommand } from "./crush-command.js";
 import { CursorCommand } from "./cursor-command.js";
 import { DevinCommand } from "./devin-command.js";
 import { FactorydroidCommand } from "./factorydroid-command.js";
+import { FreehandCommand } from "./freehand-command.js";
 import { GajaecodeCommand } from "./gajaecode-command.js";
 import { GitlabduoCommand } from "./gitlabduo-command.js";
 import { GitlabduoPluginCommand } from "./gitlabduo-plugin-command.js";
@@ -567,6 +569,23 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
     },
   ],
   [
+    "crush",
+    {
+      // `.crush/commands/` (project) and `~/.config/crush/commands/` (global).
+      // Crush walks both recursively and joins the path segments with `:`
+      // (`git/commit.md` is `project:git:commit`), so nesting is kept.
+      // https://github.com/charmbracelet/crush/blob/v1.0.0/internal/commands/commands.go
+      class: CrushCommand,
+      meta: {
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: true,
+      },
+    },
+  ],
+  [
     "cursor",
     {
       class: CursorCommand,
@@ -587,6 +606,24 @@ export const toolCommandFactories = new Map<CommandsProcessorToolTarget, ToolCom
         // Factory Droid custom slash commands are native Markdown files under
         // .factory/commands/ (project) and ~/.factory/commands/ (personal/global).
         // https://docs.factory.com/harness/custom-slash-commands
+        extension: "md",
+        supportsProject: true,
+        supportsGlobal: true,
+        isSimulated: false,
+        supportsSubdirectory: false,
+      },
+    },
+  ],
+  [
+    "freehand",
+    {
+      // `.freehand/commands/<name>.md` (project, trusted folders only) and
+      // `~/.freehand/commands/<name>.md` (global, or `$FREEHAND_HOME/commands/`).
+      // Freehand globs `*.md` directly in each directory, so subdirectories are
+      // flattened.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/usercommands.py
+      class: FreehandCommand,
+      meta: {
         extension: "md",
         supportsProject: true,
         supportsGlobal: true,
@@ -1388,7 +1425,7 @@ export class CommandsProcessor extends FeatureProcessor {
     );
 
     const rulesyncCommands = toolCommands.map((toolCommand) => {
-      return toolCommand.toRulesyncCommand();
+      return toolCommand.toRulesyncCommand({ logger: this.logger });
     });
 
     return rulesyncCommands;
@@ -1832,24 +1869,32 @@ export class CommandsProcessor extends FeatureProcessor {
   /**
    * Convention section describing how simulated custom slash commands are invoked,
    * embedded into a tool's root rule (e.g. AGENTS.md) by the rules feature.
+   *
+   * The section's fixed prose is wrapped at 80 columns (markdownlint's MD013
+   * default), and its paths use forward slashes on every platform.
    */
   static getSimulatedConventionSection(): string {
     return `## Simulated Custom Slash Commands
 
-Custom slash commands allow you to define frequently-used prompts as Markdown files that you can execute.
+Custom slash commands allow you to define frequently-used prompts as Markdown
+files that you can execute.
 
 ### Syntax
 
-Users can use following syntax to invoke a custom command.
+Users can use the following syntax to invoke a custom command.
 
 \`\`\`txt
 s/<command> [arguments]
 \`\`\`
 
-This syntax employs a double slash (\`s/\`) to prevent conflicts with built-in slash commands.
-The \`s\` in \`s/\` stands for *simulate*. Because custom slash commands are not built-in, this syntax provides a pseudo way to invoke them.
+This syntax employs a double slash (\`s/\`) to prevent conflicts with built-in
+slash commands. The \`s\` in \`s/\` stands for *simulate*. Because custom slash
+commands are not built-in, this syntax provides a pseudo way to invoke them.
 
-When users call a custom slash command, you have to look for the markdown file, \`${join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "{command}.md")}\` (or, for a command installed from a declared source, \`${join(RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "{command}.md")}\`), then execute the contents of that file as the block of operations.`;
+When users call a custom slash command, you have to look for the markdown file,
+\`${toPosixPath(join(RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "{command}.md"))}\` (or, for a command installed from a declared
+source, \`${toPosixPath(join(RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH, "{command}.md"))}\`), then execute the contents
+of that file as the block of operations.`;
   }
 
   /**

@@ -1,7 +1,9 @@
 import {
+  closeSync,
   constants,
   existsSync,
   lstatSync,
+  openSync,
   readdirSync,
   readlinkSync,
   realpathSync,
@@ -43,6 +45,7 @@ import { globbySync, isIgnoredByIgnoreFilesSync } from "globby";
 import { mapWithConcurrency } from "./concurrency.js";
 import { quoteForLog, stripControlCharacters } from "./control-characters.js";
 import { formatError } from "./error.js";
+import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { getPreviewWrite } from "./preview-write-overlay.js";
 import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
@@ -424,18 +427,23 @@ export function relativePathHoldsBackslashName({
  * parents (`<dir>/.trae`) still are, so a user's own ignore rule there holds.
  *
  * `suppressErrors` skips directories the `.gitignore` scan cannot read, as
- * `findFilesByGlobs` does; pass it when the paths came from such a walk.
+ * `findFilesByGlobs` does; pass it when the paths came from such a walk. It
+ * also makes globby skip a `.gitignore` file it cannot read, which would then
+ * leave that file's rules unapplied without a word, so each such file that
+ * could have changed the outcome is named in a warning through `logger`.
  */
 export function filterOutPathsInGitIgnoredDirectories({
   rootDir,
   filePaths,
   ownedDirPath,
   suppressErrors = false,
+  logger,
 }: {
   rootDir: string;
   filePaths: string[];
   ownedDirPath?: string;
   suppressErrors?: boolean;
+  logger?: Logger;
 }): string[] {
   if (filePaths.length === 0) {
     // Building the matcher scans the tree for `.gitignore` files, which is not
@@ -481,7 +489,85 @@ export function filterOutPathsInGitIgnoredDirectories({
     return index === -1 ? directory : directory.slice(0, index + 1 + ownedPosix.lastIndexOf("/"));
   };
 
+  if (suppressErrors) {
+    warnAboutUnreadableGitignoreFiles({
+      rootDir: resolvedRoot,
+      directories: filePaths.map(testedDirectory),
+      isIgnoredDirectory: isInIgnoredDirectory,
+      logger,
+    });
+  }
+
   return filePaths.filter((filePath) => !isInIgnoredDirectory(testedDirectory(filePath)));
+}
+
+/**
+ * Warn about each `.gitignore` the filter above would have read for these
+ * paths but cannot: one in an ancestor of a tested directory, at or below
+ * `rootDir`, that globby searches (one that is not itself ignored, since
+ * neither globby nor git looks inside an ignored directory). A tested
+ * directory's own `.gitignore` is left out: its rules cover what is below the
+ * directory, never the directory itself, so they cannot change whether it is
+ * ignored. Anything else, a missing file included, is what globby skips
+ * quietly without `suppressErrors` too. Warned once per file, since a run
+ * filters once per tool target.
+ */
+function warnAboutUnreadableGitignoreFiles({
+  rootDir,
+  directories,
+  isIgnoredDirectory,
+  logger,
+}: {
+  rootDir: string;
+  directories: string[];
+  isIgnoredDirectory: (directory: string) => boolean;
+  logger: Logger | undefined;
+}): void {
+  const checked = new Set<string>();
+  for (const tested of directories) {
+    const fromRoot = relative(rootDir, tested);
+    if (
+      fromRoot === "" ||
+      fromRoot === ".." ||
+      fromRoot.startsWith(`..${sep}`) ||
+      isAbsolute(fromRoot)
+    ) {
+      continue;
+    }
+    // Walking up from below `rootDir` reaches it, so the loop ends there at
+    // the latest; it stops earlier at a directory an earlier path covered.
+    for (let directory = dirname(tested); !checked.has(directory); directory = dirname(directory)) {
+      checked.add(directory);
+      if (!isIgnoredDirectory(directory)) {
+        const gitignorePath = join(directory, ".gitignore");
+        const error = probeReadable(gitignorePath);
+        if (error !== undefined && !isFileNotFoundError(error) && !isNotADirectoryError(error)) {
+          warnOnceWithFallback(
+            logger,
+            `Could not read ${quoteForLog(toPosixPath(relative(rootDir, gitignorePath)))}, so its ignore rules were not applied to the paths below it: ${stripControlCharacters(formatError(error))}`,
+          );
+        }
+      }
+      if (directory === rootDir) {
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Open `filePath` for reading and close it again, returning the error if that
+ * fails. A real open rather than `accessSync(R_OK)`, which does not consult
+ * ACLs on Windows. `O_NONBLOCK` (where the platform has it) keeps a FIFO
+ * from blocking the open.
+ */
+function probeReadable(filePath: string): unknown {
+  try {
+    closeSync(openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)));
+    return undefined;
+  } catch (error) {
+    return error;
+  }
 }
 
 /**
@@ -737,6 +823,15 @@ export function isFileNotFoundError(error: unknown): boolean {
   return someErrorInChain(error, (candidate) => "code" in candidate && candidate.code === "ENOENT");
 }
 
+/** Whether the failure is a permission problem: `EACCES` or `EPERM`. */
+export function isPermissionError(error: unknown): boolean {
+  return someErrorInChain(
+    error,
+    (candidate) =>
+      "code" in candidate && (candidate.code === "EACCES" || candidate.code === "EPERM"),
+  );
+}
+
 /**
  * `errno` codes are the whole alphabet-soup family, so they are recognized by
  * shape rather than enumerated: any new one a future Node release surfaces has
@@ -886,6 +981,19 @@ export async function getFileSizeAndExecutableBit(
   }
 }
 
+/**
+ * Names a file the way the rest of the run does: relative to the working
+ * directory when it lives under it (so `AGENTS.md`, or
+ * `packages/app/AGENTS.md` for a second output root), absolute otherwise.
+ */
+export function displayPath({ filePath }: { filePath: string }): string {
+  const rel = relative(process.cwd(), filePath);
+  // `relative` hands back an absolute path across Windows drives, and a
+  // sibling literally named `..x` must not read as "outside".
+  const outside = rel === "" || isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`);
+  return outside ? filePath : toPosixPath(rel);
+}
+
 export async function isSymlink(filepath: string): Promise<boolean> {
   try {
     const stats = await lstat(filepath);
@@ -893,6 +1001,37 @@ export async function isSymlink(filepath: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether `existingPath`, which is on disk, and `otherPath` — a spelling of
+ * the same name that differs only in case — are one file: a case-insensitive
+ * file system resolves both to it, a case-sensitive one keeps them apart.
+ * `true` when `otherPath` resolves to the same device and inode, `false` when
+ * it resolves to another file or to nothing, and `undefined` when that cannot
+ * be told (a stat that fails otherwise, or a file system without inode
+ * numbers). Links are not followed.
+ */
+export async function isSameFileOnDisk({
+  existingPath,
+  otherPath,
+}: {
+  existingPath: string;
+  otherPath: string;
+}): Promise<boolean | undefined> {
+  const existing = await lstat(existingPath, { bigint: true }).catch(() => undefined);
+  if (existing === undefined || existing.ino === 0n) {
+    return undefined;
+  }
+  // `null` for a spelling that resolves to nothing: a separate name, then.
+  const other = await lstat(otherPath, { bigint: true }).then(
+    (stats) => stats,
+    (error: unknown) => (isFileNotFoundError(error) ? null : undefined),
+  );
+  if (other === undefined) {
+    return undefined;
+  }
+  return other !== null && other.dev === existing.dev && other.ino === existing.ino;
 }
 
 /**
@@ -1373,6 +1512,56 @@ function createCycleSafeReaddirSync(): typeof readdirSync {
   return guarded as typeof readdirSync;
 }
 
+/**
+ * The `fs` override for one glob walk, or nothing when the walk reads the
+ * directories as they are. A new one per walk: the cycle check keeps the
+ * directories of the walk it belongs to.
+ */
+function walkFileSystem({
+  followSymbolicLinks,
+  skipDirectory,
+}: {
+  followSymbolicLinks: boolean;
+  skipDirectory: ((dirPath: string) => boolean) | undefined;
+}): { fs?: { readdirSync: typeof readdirSync; statSync: typeof statSync } } {
+  if (!followSymbolicLinks && skipDirectory === undefined) {
+    return {};
+  }
+  const cycleSafe = followSymbolicLinks ? createCycleSafeReaddirSync() : readdirSync;
+  return {
+    // `statSync` keeps globby's check that `cwd` is a directory, which it skips
+    // for a custom `fs` without one.
+    fs: {
+      readdirSync:
+        skipDirectory === undefined
+          ? cycleSafe
+          : createPruningReaddirSync({ skipDirectory, readdirSync: cycleSafe }),
+      statSync,
+    },
+  };
+}
+
+/**
+ * A `readdirSync` for one glob walk that reads as empty every directory
+ * `skipDirectory` turns down, so the walk neither reports anything below it nor
+ * descends into it. `readdirSync` is the reader the walk would otherwise use.
+ */
+function createPruningReaddirSync({
+  skipDirectory,
+  readdirSync: read,
+}: {
+  skipDirectory: (dirPath: string) => boolean;
+  readdirSync: typeof readdirSync;
+}): typeof readdirSync {
+  const guarded = (dirPath: string, options?: unknown): unknown => {
+    if (skipDirectory(resolve(dirPath))) {
+      return [];
+    }
+    return read(dirPath, options as Parameters<typeof readdirSync>[1]);
+  };
+  return guarded as typeof readdirSync;
+}
+
 export async function findFilesByGlobs(
   globs: string | string[],
   options: {
@@ -1424,6 +1613,20 @@ export async function findFilesByGlobs(
      * directory still reports a permission problem.
      */
     suppressErrors?: boolean;
+    /**
+     * Called with the absolute path of every directory the walk is about to
+     * read, the starting directory included; answering `true` reads it as
+     * empty, so nothing below it is reported and nothing below it is read.
+     * This is what `ignore` cannot say: a rule about what a directory holds
+     * ("it has its own `.git`") rather than about what it is called.
+     *
+     * Only a directory the walk reads is asked. A pattern with a literal
+     * prefix (`packages/**\/AGENTS.md`) starts reading at that prefix, so the
+     * directories above it are never offered, and a pattern with no glob in it
+     * is looked up directly without reading any directory. A caller whose rule
+     * must hold for every result has to check the results as well.
+     */
+    skipDirectory?: (dirPath: string) => boolean;
   } = {},
 ): Promise<string[]> {
   const {
@@ -1433,6 +1636,7 @@ export async function findFilesByGlobs(
     ignore,
     dot = false,
     suppressErrors = false,
+    skipDirectory,
   } = options;
   const globbyOptions =
     type === "file"
@@ -1470,11 +1674,7 @@ export async function findFilesByGlobs(
         absolute: true,
         cwd,
         followSymbolicLinks,
-        ...(followSymbolicLinks
-          ? // `statSync` keeps globby's check that `cwd` is a directory, which it skips
-            // for a custom `fs` without one.
-            { fs: { readdirSync: createCycleSafeReaddirSync(), statSync } }
-          : {}),
+        ...walkFileSystem({ followSymbolicLinks, skipDirectory }),
         dot,
         suppressErrors,
         ...(ignore ? { ignore: ignore.map((pattern) => pattern.replaceAll("\\", "/")) } : {}),
@@ -1835,20 +2035,50 @@ async function deduplicateRelativePathsByFileIdentity({
     .toSorted();
 }
 
+/**
+ * Best-effort removal of a directory and everything below it: a failure is
+ * swallowed, and so is the refusal of a path this never deletes. Use
+ * {@link tryRemoveDirectory} where the caller goes on to say that the
+ * directory is gone.
+ */
 export async function removeDirectory(dirPath: string): Promise<void> {
+  await tryRemoveDirectory(dirPath);
+}
+
+/**
+ * {@link removeDirectory}, handing back the reason the directory may still be
+ * there instead of swallowing it; `undefined` only when nothing is left at
+ * `dirPath`. `rm` with `recursive` and `force` cannot empty a directory it may
+ * not read or write (`EACCES` on a mode-000 directory, say), and a caller that
+ * reports what it deleted has to know.
+ *
+ * Nothing is asked of the path first: `rm` itself treats a path that is
+ * already gone as done (`force` ignores `ENOENT`), removes a link rather than
+ * what it points at, and reports a path it cannot reach. An existence check
+ * that follows links would read a dangling link, or an entry below a directory
+ * it may not search, as absent and call that success.
+ *
+ * A path this never deletes is refused with an error as well, since it is
+ * still there.
+ */
+export async function tryRemoveDirectory(dirPath: string): Promise<Error | undefined> {
   // Safety check: prevent deletion of dangerous paths
   const dangerousPaths = [".", "/", "~", "src", "node_modules"];
   if (dangerousPaths.includes(dirPath) || dirPath === "") {
-    return;
+    return new Error(`Refusing to remove the directory ${JSON.stringify(dirPath)}`);
   }
 
   try {
-    if (await fileExists(dirPath)) {
-      await rm(dirPath, { recursive: true, force: true });
-    }
-  } catch {
-    // Best-effort removal; silently ignore errors
+    await rm(dirPath, { recursive: true, force: true });
+    return undefined;
+  } catch (error) {
+    return toRemovalError(error);
   }
+}
+
+/** A failed `rm`'s rejection as the `Error` the `tryRemove*` helpers hand back. */
+function toRemovalError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 export async function removeDirectoryStrict(dirPath: string): Promise<void> {
@@ -1858,14 +2088,59 @@ export async function removeDirectoryStrict(dirPath: string): Promise<void> {
   await rm(dirPath, { recursive: true, force: true });
 }
 
+/**
+ * Best-effort removal of a file: a failure is swallowed. Use
+ * {@link tryRemoveFile} where the caller goes on to say that the file is gone.
+ */
 export async function removeFile(filepath: string): Promise<void> {
+  await tryRemoveFile(filepath);
+}
+
+/**
+ * {@link removeFile}, handing back the reason the file may still be there
+ * instead of swallowing it; `undefined` only when nothing is left at
+ * `filePath`. `rm` cannot unlink a file from a directory it may not write
+ * (`EACCES`), and a caller that reports what it deleted has to know. A
+ * directory at `filePath` is not removed, and is reported as well.
+ *
+ * As in {@link tryRemoveDirectory}, nothing is asked of the path first: `rm`
+ * treats a path that is already gone as done (`force` ignores `ENOENT`) and
+ * removes a link rather than what it points at, where an existence check that
+ * follows links would read a dangling link as absent and call that success.
+ * A path one of whose parents is a file (`ENOTDIR`) cannot hold a file either,
+ * so it counts as already gone too, and removal stays idempotent; not when the
+ * path ends in a separator, where `ENOTDIR` means a file is there.
+ */
+export async function tryRemoveFile(filePath: string): Promise<Error | undefined> {
   try {
-    if (await fileExists(filepath)) {
-      await rm(filepath);
+    await rm(filePath, { force: true });
+    return undefined;
+  } catch (error) {
+    // A trailing separator names the path as a directory, and `rm` answers
+    // ENOTDIR for an existing file spelled that way: that file is still there.
+    if (isNotDirectoryError(error) && !filePath.endsWith("/") && !filePath.endsWith(sep)) {
+      return undefined;
     }
-  } catch {
-    // Best-effort removal; silently ignore errors
+    return toRemovalError(error);
   }
+}
+
+/**
+ * {@link tryRemoveFile}, throwing the reason the file may still be there: for
+ * a caller that reports the removal as done once this returns.
+ */
+export async function removeFileOrThrow(filePath: string): Promise<void> {
+  const error = await tryRemoveFile(filePath);
+  if (error !== undefined) {
+    throw error;
+  }
+}
+
+function isNotDirectoryError(error: unknown): boolean {
+  return someErrorInChain(
+    error,
+    (candidate) => "code" in candidate && candidate.code === "ENOTDIR",
+  );
 }
 
 export async function removeFileStrict(filePath: string): Promise<void> {

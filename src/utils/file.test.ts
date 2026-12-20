@@ -1,9 +1,10 @@
-import { chmod, realpath, stat, symlink } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { chmod, link, lstat, realpath, stat, symlink } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
+import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
   addTrailingNewline,
@@ -26,8 +27,10 @@ import {
   getFileSizeAndExecutableBit,
   getHomeDirectory,
   isFileNotFoundError,
+  isPermissionError,
   isFileSystemError,
   isPresentButUnresolvable,
+  isSameFileOnDisk,
   landingEntersVcsMetadata,
   listDirectoryEntryNames,
   listFileNames,
@@ -52,6 +55,9 @@ import {
   SymlinkRefusedError,
   toKebabCaseFilename,
   toPosixPath,
+  tryRemoveDirectory,
+  tryRemoveFile,
+  removeFileOrThrow,
   validateOutputRoot,
   writeFileBuffer,
   writeFileContent,
@@ -769,6 +775,131 @@ describe("file utilities", () => {
           filterOutPathsInGitIgnoredDirectories({ rootDir: testDir, filePaths: [filePath] }),
         ).toEqual([filePath]);
       });
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should warn about an unreadable .gitignore that suppressErrors skips",
+        async () => {
+          const gitignorePath = join(testDir, "packages", "api", ".gitignore");
+          await writeFileContent(gitignorePath, "/gen/\n");
+          const filePath = join(testDir, "packages", "api", "gen", "AGENTS.md");
+          await writeFileContent(filePath, "keep");
+          await chmod(gitignorePath, 0o000);
+          const logger = createMockLogger();
+          try {
+            expect(
+              filterOutPathsInGitIgnoredDirectories({
+                rootDir: testDir,
+                filePaths: [filePath],
+                suppressErrors: true,
+                logger,
+              }),
+            ).toEqual([filePath]);
+          } finally {
+            await chmod(gitignorePath, 0o644);
+          }
+
+          expect(logger.warn).toHaveBeenCalledTimes(1);
+          expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining(
+              'Could not read "packages/api/.gitignore", so its ignore rules were not applied',
+            ),
+          );
+          expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("EACCES"));
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should keep the unreadable .gitignore warning on one line",
+        async () => {
+          // The error names the absolute path, so a line feed in a directory
+          // name would otherwise start a forged line of its own.
+          const gitignorePath = join(testDir, "a\nWARN forged", ".gitignore");
+          await writeFileContent(gitignorePath, "/gen/\n");
+          const filePath = join(testDir, "a\nWARN forged", "gen", "AGENTS.md");
+          await writeFileContent(filePath, "keep");
+          await chmod(gitignorePath, 0o000);
+          const logger = createMockLogger();
+          try {
+            filterOutPathsInGitIgnoredDirectories({
+              rootDir: testDir,
+              filePaths: [filePath],
+              suppressErrors: true,
+              logger,
+            });
+          } finally {
+            await chmod(gitignorePath, 0o644);
+          }
+
+          expect(logger.warn).toHaveBeenCalledTimes(1);
+          expect(logger.warn.mock.calls[0]?.[0]).not.toContain("\n");
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should not warn about an unreadable .gitignore inside an ignored directory",
+        async () => {
+          // Neither git nor globby reads a `.gitignore` below an ignored
+          // directory, so this one, above the dropped file, changes nothing.
+          await writeFileContent(join(testDir, ".gitignore"), "vendored/\n");
+          const gitignorePath = join(testDir, "vendored", "dep", ".gitignore");
+          await writeFileContent(gitignorePath, "*\n");
+          const kept = join(testDir, "packages", "api", "AGENTS.md");
+          const dropped = join(testDir, "vendored", "dep", "sub", "AGENTS.md");
+          await writeFileContent(kept, "keep");
+          await writeFileContent(dropped, "drop");
+          await chmod(gitignorePath, 0o000);
+          const logger = createMockLogger();
+          try {
+            expect(
+              filterOutPathsInGitIgnoredDirectories({
+                rootDir: testDir,
+                filePaths: [kept, dropped],
+                suppressErrors: true,
+                logger,
+              }),
+            ).toEqual([kept]);
+          } finally {
+            await chmod(gitignorePath, 0o644);
+          }
+
+          expect(logger.warn).not.toHaveBeenCalled();
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should not warn about the unreadable .gitignore of a tested directory itself",
+        async () => {
+          // A `.gitignore` covers what is below its directory, never the
+          // directory itself, so it cannot change whether that is ignored.
+          const ownGitignore = join(testDir, "packages", "api", ".gitignore");
+          const ownedGitignore = join(testDir, "pkg", ".trae", ".gitignore");
+          await writeFileContent(ownGitignore, "*\n");
+          await writeFileContent(ownedGitignore, "*\n");
+          const kept = join(testDir, "packages", "api", "AGENTS.md");
+          const keptTrae = join(testDir, "pkg", ".trae", "rules", "x.md");
+          await writeFileContent(kept, "keep");
+          await writeFileContent(keptTrae, "keep");
+          await chmod(ownGitignore, 0o000);
+          await chmod(ownedGitignore, 0o000);
+          const logger = createMockLogger();
+          try {
+            expect(
+              filterOutPathsInGitIgnoredDirectories({
+                rootDir: testDir,
+                filePaths: [kept, keptTrae],
+                ownedDirPath: join(".trae", "rules"),
+                suppressErrors: true,
+                logger,
+              }),
+            ).toEqual([kept, keptTrae]);
+          } finally {
+            await chmod(ownGitignore, 0o644);
+            await chmod(ownedGitignore, 0o644);
+          }
+
+          expect(logger.warn).not.toHaveBeenCalled();
+        },
+      );
     });
 
     describe("fileExists", () => {
@@ -810,6 +941,54 @@ describe("file utilities", () => {
         );
         expect(isFileNotFoundError("ENOENT")).toBe(false);
         expect(isFileNotFoundError(undefined)).toBe(false);
+      });
+    });
+
+    describe("isPermissionError", () => {
+      it("should recognize EACCES and EPERM, also wrapped as a cause", () => {
+        const eacces = Object.assign(new Error("denied"), { code: "EACCES" });
+        const eperm = Object.assign(new Error("not permitted"), { code: "EPERM" });
+
+        expect(isPermissionError(eacces)).toBe(true);
+        expect(isPermissionError(eperm)).toBe(true);
+        expect(isPermissionError(new Error("failed to read", { cause: eacces }))).toBe(true);
+      });
+
+      it("should reject errors that are not about permissions", () => {
+        expect(isPermissionError(Object.assign(new Error("loop"), { code: "ELOOP" }))).toBe(false);
+        expect(isPermissionError(Object.assign(new Error("missing"), { code: "ENOENT" }))).toBe(
+          false,
+        );
+        expect(isPermissionError("EACCES")).toBe(false);
+        expect(isPermissionError(undefined)).toBe(false);
+      });
+    });
+
+    describe("isSameFileOnDisk", () => {
+      it("should tell one file under two names from two files and from a missing name", async () => {
+        const existingPath = join(testDir, "reviewer.toml");
+        await writeFileContent(existingPath, "a\n");
+        await link(existingPath, join(testDir, "linked.toml"));
+        await writeFileContent(join(testDir, "other.toml"), "b\n");
+
+        expect(
+          await isSameFileOnDisk({ existingPath, otherPath: join(testDir, "linked.toml") }),
+        ).toBe(true);
+        expect(
+          await isSameFileOnDisk({ existingPath, otherPath: join(testDir, "other.toml") }),
+        ).toBe(false);
+        expect(
+          await isSameFileOnDisk({ existingPath, otherPath: join(testDir, "missing.toml") }),
+        ).toBe(false);
+      });
+
+      it("should not tell when the existing file is gone", async () => {
+        expect(
+          await isSameFileOnDisk({
+            existingPath: join(testDir, "missing.toml"),
+            otherPath: join(testDir, "other.toml"),
+          }),
+        ).toBeUndefined();
       });
     });
   });
@@ -1742,6 +1921,161 @@ describe("file utilities", () => {
         },
       );
 
+      describe("skipDirectory", () => {
+        beforeEach(async () => {
+          await writeFileContent(join(testDir, "tree", "top.md"), "top");
+          await writeFileContent(join(testDir, "tree", "kept", "a.md"), "a");
+          await writeFileContent(join(testDir, "tree", "kept", "deep", "b.md"), "b");
+          await writeFileContent(join(testDir, "tree", "skipped", "c.md"), "c");
+          await writeFileContent(join(testDir, "tree", "skipped", "deep", "d.md"), "d");
+          await writeFileContent(join(testDir, "tree", "kept", "skipped", "e.md"), "e");
+        });
+
+        const relativeTo = (root: string, paths: string[]): string[] =>
+          paths.map((path) => toPosixPath(relative(root, path))).toSorted();
+
+        it.each([{ followSymbolicLinks: true }, { followSymbolicLinks: false }])(
+          "should report nothing below a directory it is told to skip (followSymbolicLinks: $followSymbolicLinks)",
+          async ({ followSymbolicLinks }) => {
+            const root = join(testDir, "tree");
+            const asked: string[] = [];
+
+            const results = await findFilesByGlobs("**/*.md", {
+              cwd: root,
+              type: "file",
+              followSymbolicLinks,
+              skipDirectory: (dirPath) => {
+                asked.push(dirPath);
+                return dirPath.endsWith("skipped");
+              },
+            });
+
+            expect(relativeTo(root, results)).toEqual(["kept/a.md", "kept/deep/b.md", "top.md"]);
+            // Absolute paths, the starting directory included, and nothing below
+            // a skipped directory: it was never read, so never offered.
+            expect(relativeTo(root, asked)).toEqual([
+              "",
+              "kept",
+              "kept/deep",
+              "kept/skipped",
+              "skipped",
+            ]);
+            expect(asked.every((dirPath) => dirPath === resolve(dirPath))).toBe(true);
+          },
+        );
+
+        it("should give the same results as dropping the matches below such a directory afterwards", async () => {
+          const root = join(testDir, "tree");
+          const isSkipped = (dirPath: string): boolean => dirPath.endsWith("skipped");
+
+          const pruned = await findFilesByGlobs("**/*.md", {
+            cwd: root,
+            type: "file",
+            skipDirectory: isSkipped,
+          });
+          const filtered = (await findFilesByGlobs("**/*.md", { cwd: root, type: "file" })).filter(
+            (filePath) => !relative(root, filePath).split(sep).slice(0, -1).includes("skipped"),
+          );
+
+          expect(pruned).toEqual(filtered);
+        });
+
+        it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+          "should not read a skipped directory at all",
+          async () => {
+            // Without `suppressErrors` an unreadable directory fails the walk, so
+            // a walk that completes never tried to read this one.
+            const root = join(testDir, "tree");
+            const locked = join(root, "skipped", "locked");
+            await ensureDir(locked);
+            await chmod(locked, 0o000);
+            try {
+              await expect(
+                findFilesByGlobs("**/*.md", { cwd: root, type: "file" }),
+              ).rejects.toMatchObject({ code: "EACCES" });
+
+              const results = await findFilesByGlobs("**/*.md", {
+                cwd: root,
+                type: "file",
+                skipDirectory: (dirPath) => dirPath === join(root, "skipped"),
+              });
+              expect(relativeTo(root, results)).toEqual([
+                "kept/a.md",
+                "kept/deep/b.md",
+                "kept/skipped/e.md",
+                "top.md",
+              ]);
+            } finally {
+              await chmod(locked, 0o755);
+            }
+          },
+        );
+
+        it("should not ask about a directory `ignore` already leaves out", async () => {
+          const root = join(testDir, "tree");
+          await writeFileContent(join(root, "node_modules", "pkg", "g.md"), "g");
+          const asked: string[] = [];
+
+          await findFilesByGlobs("**/*.md", {
+            cwd: root,
+            type: "file",
+            ignore: ["**/node_modules/**"],
+            skipDirectory: (dirPath) => {
+              asked.push(dirPath);
+              return false;
+            },
+          });
+
+          expect(relativeTo(root, asked)).toEqual([
+            "",
+            "kept",
+            "kept/deep",
+            "kept/skipped",
+            "skipped",
+            "skipped/deep",
+          ]);
+        });
+
+        it("should only ask about the directories a pattern with a literal prefix reads", async () => {
+          // The walk starts at `kept`, so `tree` itself is never offered: a rule
+          // that must hold for every result cannot rest on this hook alone.
+          const root = join(testDir, "tree");
+          const asked: string[] = [];
+
+          const results = await findFilesByGlobs("kept/**/*.md", {
+            cwd: root,
+            type: "file",
+            skipDirectory: (dirPath) => {
+              asked.push(dirPath);
+              return false;
+            },
+          });
+
+          expect(relativeTo(root, results)).toEqual([
+            "kept/a.md",
+            "kept/deep/b.md",
+            "kept/skipped/e.md",
+          ]);
+          expect(relativeTo(root, asked)).toEqual(["kept", "kept/deep", "kept/skipped"]);
+        });
+
+        it.skipIf(process.platform === "win32")(
+          "should keep the link cycle check when it skips directories",
+          async () => {
+            const root = join(testDir, "tree");
+            await symlink(root, join(root, "kept", "loop"));
+
+            const results = await findFilesByGlobs("**/*.md", {
+              cwd: root,
+              type: "file",
+              skipDirectory: (dirPath) => dirPath.endsWith("skipped"),
+            });
+
+            expect(relativeTo(root, results)).toEqual(["kept/a.md", "kept/deep/b.md", "top.md"]);
+          },
+        );
+      });
+
       describe("type filtering", () => {
         it("should find only files when type is 'file'", async () => {
           const results = await findFilesByGlobs(join(testDir, "**/*"), { type: "file" });
@@ -2206,6 +2540,97 @@ describe("file utilities", () => {
         const filePath = join(testDir, "nonexistent.txt");
         await expect(removeFile(filePath)).resolves.toBeUndefined();
       });
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should stay best-effort for a file it cannot unlink",
+        async () => {
+          const dirPath = join(testDir, "readonly");
+          const filePath = join(dirPath, "file.txt");
+          await writeFileContent(filePath, "content");
+          await chmod(dirPath, 0o555);
+          try {
+            await expect(removeFile(filePath)).resolves.toBeUndefined();
+            expect(await fileExists(filePath)).toBe(true);
+          } finally {
+            await chmod(dirPath, 0o755);
+          }
+        },
+      );
+    });
+
+    describe("tryRemoveFile", () => {
+      it("should remove a file and report nothing", async () => {
+        const filePath = join(testDir, "toremove.txt");
+        await writeFileContent(filePath, "content");
+
+        expect(await tryRemoveFile(filePath)).toBeUndefined();
+        expect(await fileExists(filePath)).toBe(false);
+      });
+
+      it("should report nothing for a file that is already gone", async () => {
+        expect(await tryRemoveFile(join(testDir, "nonexistent.txt"))).toBeUndefined();
+      });
+
+      it("should report nothing for a path below a file, which cannot hold one", async () => {
+        // `rm` answers ENOTDIR here; the file asked about is not there all the same.
+        const parentFile = join(testDir, "a-file");
+        await writeFileContent(parentFile, "content");
+
+        expect(await tryRemoveFile(join(parentFile, "child.md"))).toBeUndefined();
+        await expect(removeFileOrThrow(join(parentFile, "child.md"))).resolves.toBeUndefined();
+        expect(await readFileContent(parentFile)).toBe("content");
+      });
+
+      it("should hand back the error for an existing file named with a trailing separator", async () => {
+        // `rm` answers ENOTDIR here too, but the file is still there.
+        const filePath = join(testDir, "kept.md");
+        await writeFileContent(filePath, "content");
+
+        for (const spelled of [
+          `${filePath}/`,
+          ...(process.platform === "win32" ? [`${filePath}\\`] : []),
+        ]) {
+          expect(await tryRemoveFile(spelled), spelled).toBeInstanceOf(Error);
+          await expect(removeFileOrThrow(spelled)).rejects.toBeInstanceOf(Error);
+        }
+        expect(await readFileContent(filePath)).toBe("content");
+      });
+
+      it("should hand back an error for a directory and leave it", async () => {
+        const dirPath = join(testDir, "a-directory");
+        await writeFileContent(join(dirPath, "file.txt"), "content");
+
+        expect(await tryRemoveFile(dirPath)).toBeInstanceOf(Error);
+        expect(await directoryExists(dirPath)).toBe(true);
+      });
+
+      it.skipIf(process.platform === "win32")(
+        "should remove a dangling link rather than read it as already gone",
+        async () => {
+          const linkPath = join(testDir, "dangling.md");
+          await symlink(join(testDir, "missing-target.md"), linkPath);
+
+          expect(await tryRemoveFile(linkPath)).toBeUndefined();
+          await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should hand back the error for a file in a directory it may not write",
+        async () => {
+          const dirPath = join(testDir, "readonly");
+          const filePath = join(dirPath, "file.txt");
+          await writeFileContent(filePath, "content");
+          await chmod(dirPath, 0o555);
+          try {
+            expect(await tryRemoveFile(filePath)).toMatchObject({ code: "EACCES" });
+            await expect(removeFileOrThrow(filePath)).rejects.toMatchObject({ code: "EACCES" });
+            expect(await fileExists(filePath)).toBe(true);
+          } finally {
+            await chmod(dirPath, 0o755);
+          }
+        },
+      );
     });
 
     describe("removeDirectory", () => {
@@ -2233,6 +2658,94 @@ describe("file utilities", () => {
         const dirPath = join(testDir, "nonexistent");
         await expect(removeDirectory(dirPath)).resolves.toBeUndefined();
       });
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should stay best-effort for a directory it cannot empty",
+        async () => {
+          const dirPath = join(testDir, "locked");
+          await writeFileContent(join(dirPath, "file.txt"), "content");
+          await chmod(dirPath, 0o000);
+          try {
+            await expect(removeDirectory(dirPath)).resolves.toBeUndefined();
+            expect(await directoryExists(dirPath)).toBe(true);
+          } finally {
+            await chmod(dirPath, 0o755);
+          }
+        },
+      );
+    });
+
+    describe("tryRemoveDirectory", () => {
+      it("should remove a directory and its contents and report nothing", async () => {
+        const dirPath = join(testDir, "toremove");
+        await writeFileContent(join(dirPath, "nested", "file.txt"), "content");
+
+        expect(await tryRemoveDirectory(dirPath)).toBeUndefined();
+        expect(await directoryExists(dirPath)).toBe(false);
+      });
+
+      it("should report nothing for a directory that is already gone", async () => {
+        expect(await tryRemoveDirectory(join(testDir, "nonexistent"))).toBeUndefined();
+      });
+
+      it("should hand back an error for the dangerous paths it refuses", async () => {
+        // The path is still there, so "nothing left to remove" would be wrong.
+        for (const path of [".", "/", "~", "src", "node_modules", ""]) {
+          const error = await tryRemoveDirectory(path);
+          expect(error).toBeInstanceOf(Error);
+          expect(error?.message).toBe(`Refusing to remove the directory ${JSON.stringify(path)}`);
+        }
+      });
+
+      it.skipIf(process.platform === "win32")(
+        "should remove a dangling link rather than read it as already gone",
+        async () => {
+          const linkPath = join(testDir, "dangling");
+          await symlink(join(testDir, "missing-target"), linkPath);
+
+          expect(await tryRemoveDirectory(linkPath)).toBeUndefined();
+          await expect(lstat(linkPath)).rejects.toMatchObject({ code: "ENOENT" });
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should hand back the error for a directory below one it may not search",
+        async () => {
+          // A following `stat` fails here too, which an existence check would
+          // have read as "already gone".
+          const parent = join(testDir, "sealed");
+          const dirPath = join(parent, "child");
+          await writeFileContent(join(dirPath, "file.txt"), "content");
+          await chmod(parent, 0o000);
+          try {
+            const error = await tryRemoveDirectory(dirPath);
+
+            expect(error).toBeInstanceOf(Error);
+            expect(error).toMatchObject({ code: "EACCES" });
+          } finally {
+            await chmod(parent, 0o755);
+          }
+          expect(await directoryExists(dirPath)).toBe(true);
+        },
+      );
+
+      it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "should hand back the error for a mode-000 directory it cannot empty",
+        async () => {
+          const dirPath = join(testDir, "locked");
+          await writeFileContent(join(dirPath, "file.txt"), "content");
+          await chmod(dirPath, 0o000);
+          try {
+            const error = await tryRemoveDirectory(dirPath);
+
+            expect(error).toBeInstanceOf(Error);
+            expect(error).toMatchObject({ code: "EACCES" });
+            expect(await directoryExists(dirPath)).toBe(true);
+          } finally {
+            await chmod(dirPath, 0o755);
+          }
+        },
+      );
     });
   });
 

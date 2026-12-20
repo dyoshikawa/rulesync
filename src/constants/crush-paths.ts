@@ -34,6 +34,21 @@ export const CRUSH_IGNORE_FILE_NAME = ".crushignore";
 export const CRUSH_SKILLS_PROJECT_DIR = join(".crush", "skills");
 export const CRUSH_SKILLS_GLOBAL_DIR = join(CRUSH_GLOBAL_DIR, "skills");
 
+// Custom commands are Markdown files Crush lists in its command palette. The
+// project directory is `<data_directory>/commands` (`project:` prefix): the
+// data directory is `.crush` unless the `--data-dir` flag, `$CRUSH_DATA_DIR`
+// or `options.data_directory` moves it, and rulesync assumes the default.
+// User commands are read from `$XDG_CONFIG_HOME/crush/commands`
+// (`~/.config/crush/commands` when unset) and from `~/.crush/commands`, both
+// with the `user:` prefix. rulesync writes only the first one, the
+// `~/.config/crush/` root its other global Crush outputs use, because a
+// command in both would be listed twice. Under `--clean` (`CRUSH_CLEAN`)
+// Crush reads no custom commands at all.
+// @see https://github.com/charmbracelet/crush/blob/v1.0.0/internal/commands/commands.go
+// @see https://github.com/charmbracelet/crush/blob/v1.0.0/internal/config/load.go
+export const CRUSH_COMMANDS_PROJECT_DIR = join(".crush", "commands");
+export const CRUSH_COMMANDS_GLOBAL_DIR = join(CRUSH_GLOBAL_DIR, "commands");
+
 // Crush's JSON config. Project scope reads `.crush.json` and `crush.json` at
 // the working directory (walking up to the git root); the global file is
 // `~/.config/crush/crush.json`. Every discovered file is merged key by key

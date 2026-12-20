@@ -10,4 +10,5 @@ import { QoderMcp } from "./qoder-mcp.js";
  */
 export class QodercnMcp extends QoderMcp {
   protected static override readonly globalConfigDir = QODERCN_DIR;
+  protected static override readonly toolDisplayName = "Qoder CN";
 }

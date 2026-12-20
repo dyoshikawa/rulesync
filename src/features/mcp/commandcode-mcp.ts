@@ -14,7 +14,7 @@ import {
   PROTOTYPE_POLLUTION_KEYS,
 } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
-import { parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
+import { parseMcpJsonObjectOrThrow, splitArrayCommandsInMcpServers } from "./mcp-json-config.js";
 import {
   declaresNoTransport,
   isRemoteMcpServer,
@@ -306,10 +306,16 @@ export class CommandcodeMcp extends ToolMcp {
     // stripped before writing the Command Code config. The project file is
     // shared with the `claudecode` target and must come out identical from
     // both, so only the global file is rewritten into Command Code's own
-    // documented spelling (see the class doc).
+    // documented spelling (see the class doc). Both scopes write an array
+    // `command` as the string `command` plus `args`.
     const mcpServers = global
       ? convertToCommandcodeFormat(rulesyncMcp.getMcpServers(), logger)
-      : rulesyncMcp.getMcpServers();
+      : splitArrayCommandsInMcpServers({
+          mcpServers: rulesyncMcp.getMcpServers(),
+          toolName: "Command Code",
+          relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
+          logger,
+        });
     const commandcodeConfig = { ...json, mcpServers };
 
     return new CommandcodeMcp({

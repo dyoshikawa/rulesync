@@ -4,6 +4,7 @@ import type { SourceEntry } from "../config/config.js";
 import { RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import type { Logger } from "../utils/logger.js";
 import { fetchSkillFiles, resolveDefaultRef, resolveRefToSha, validateRef } from "./git-client.js";
+import { redactSourceForLog } from "./source-credentials.js";
 import {
   assertMatchingFilesFound,
   assertMatchingSkillsFound,
@@ -100,7 +101,7 @@ async function ensureGitRequestedRef(params: {
   }
   if (frozen) {
     throw new Error(
-      `Frozen install failed: lockfile entry for "${url}" is missing requestedRef. Run 'rulesync install' to update the lockfile.`,
+      `Frozen install failed: lockfile entry for "${redactSourceForLog(url)}" is missing requestedRef. Run 'rulesync install' to update the lockfile.`,
     );
   }
   const defaultRef = await resolveDefaultRef(url);
@@ -138,7 +139,8 @@ export async function fetchFilesViaGit(params: {
     frozen,
     logger,
   } = params;
-  const sourceKey = sourceEntry.source;
+  const url = sourceEntry.source;
+  const sourceKey = redactSourceForLog(url);
   const locked = getLockedSource(lock, lockKey);
   const lockedNames = locked ? getLockedFileNames(locked, feature) : [];
   const lockedOrResolved = await resolveGitFetchRef({ sourceEntry, locked, updateSources });
@@ -161,12 +163,12 @@ export async function fetchFilesViaGit(params: {
     return { count: 0, fetchedNames: lockedNames, updatedLock: lock };
   }
   const { requestedRef, resolvedSha: resolvedRef } = await ensureGitRequestedRef({
-    url: sourceKey,
+    url,
     ...lockedOrResolved,
     frozen,
   });
   const files = await fetchSkillFiles({
-    url: sourceKey,
+    url,
     ref: requestedRef,
     resolvedRef,
     skillsPath: resolveFileFeatureSourcePath(sourceEntry, feature),
@@ -241,6 +243,7 @@ export async function fetchSourceViaGit(params: {
   } = params;
   const { lock } = params;
   const url = sourceEntry.source;
+  const sourceKey = redactSourceForLog(url);
   const locked = getLockedSource(lock, lockKey);
   const lockedSkillNames = locked ? getLockedSkillNames(locked) : [];
 
@@ -281,7 +284,7 @@ export async function fetchSourceViaGit(params: {
 
   const allNames = [...skillFileMap.keys()];
   const filteredNames = isWildcard ? allNames : allNames.filter((n) => skillFilter.includes(n));
-  assertMatchingSkillsFound({ skillNames: filteredNames, source: url });
+  assertMatchingSkillsFound({ skillNames: filteredNames, source: sourceKey });
 
   if (locked) {
     await cleanPreviousCuratedSkills({
@@ -297,7 +300,7 @@ export async function fetchSourceViaGit(params: {
     if (
       shouldSkipSkill({
         skillName,
-        sourceKey: url,
+        sourceKey,
         localSkillNames,
         alreadyFetchedSkillNames,
         logger,
@@ -312,7 +315,7 @@ export async function fetchSourceViaGit(params: {
       curatedDir,
       locked,
       resolvedSha,
-      sourceKey: url,
+      sourceKey,
       frozen,
       logger,
     });
@@ -321,7 +324,7 @@ export async function fetchSourceViaGit(params: {
   const result = buildLockUpdate({
     lock,
     lockKey,
-    sourceKey: url,
+    sourceKey,
     fetchedSkills,
     locked,
     requestedRef,

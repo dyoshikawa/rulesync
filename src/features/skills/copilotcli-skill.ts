@@ -7,6 +7,7 @@ import {
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import { ValidationResult } from "../../types/ai-dir.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import type { Logger } from "../../utils/logger.js";
 import { isCopilotCommandSkillDir } from "../commands/copilot-command-skill-ownership.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 import {
@@ -200,7 +201,8 @@ export class CopilotcliSkill extends ToolSkill {
    * current rulesync command that targets `copilot` is owned by the commands
    * feature: it must not be imported as a skill nor deleted as an orphan
    * skill — unless a rulesync skill of the same name takes precedence over the
-   * command.
+   * command. A global directory that cannot be read stays a skill, with a
+   * warning through `logger`.
    */
   static async isDirOwned({
     outputRoot,
@@ -208,12 +210,14 @@ export class CopilotcliSkill extends ToolSkill {
     dirName,
     inputRoots,
     global,
+    logger,
   }: {
     outputRoot: string;
     relativeDirPath: string;
     dirName: string;
     inputRoots: readonly string[];
     global: boolean;
+    logger?: Logger;
   }): Promise<boolean> {
     return !(await isCopilotCommandSkillDir({
       outputRoot,
@@ -221,6 +225,7 @@ export class CopilotcliSkill extends ToolSkill {
       dirName,
       inputRoots,
       global,
+      logger,
     }));
   }
 

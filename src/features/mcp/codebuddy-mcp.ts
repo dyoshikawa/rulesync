@@ -1,15 +1,13 @@
 import { join } from "node:path";
 
 import { CODEBUDDY_DIR, CODEBUDDY_MCP_FILE_NAME } from "../../constants/codebuddy-paths.js";
-import { isMcpServers, type McpServers } from "../../types/mcp.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import {
-  omitPrototypePollutionKeys,
-  PROTOTYPE_POLLUTION_KEYS,
-} from "../../utils/prototype-pollution.js";
-import { isRecord } from "../../utils/type-guards.js";
-import { parseMcpJsonObjectOrThrow } from "./mcp-json-config.js";
+  convertFromPassThroughMcpServers,
+  parseMcpJsonObjectOrThrow,
+  splitArrayCommandsInMcpServers,
+} from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -39,24 +37,6 @@ function parseCodebuddyMcpConfig({
     label: "CodeBuddy",
     parse: parseJsonc,
   });
-}
-
-/**
- * Read CodeBuddy's server map back into the canonical shape. CodeBuddy's
- * per-server keys (`type`, `command`, `args`, `env`, `url`, `headers`,
- * `description`, ...) are already canonical, so entries pass through with
- * only prototype-pollution keys dropped.
- */
-function convertFromCodebuddyFormat(mcpServers: unknown): McpServers {
-  if (!isMcpServers(mcpServers)) {
-    return {};
-  }
-  const result: McpServers = {};
-  for (const [serverName, serverConfig] of Object.entries(mcpServers)) {
-    if (PROTOTYPE_POLLUTION_KEYS.has(serverName) || !isRecord(serverConfig)) continue;
-    result[serverName] = omitPrototypePollutionKeys(serverConfig);
-  }
-  return result;
 }
 
 /**
@@ -134,6 +114,7 @@ export class CodebuddyMcp extends ToolMcp {
     rulesyncMcp,
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<CodebuddyMcp> {
     const paths = this.getSettablePaths({ global });
     const filePath = join(outputRoot, paths.relativeDirPath, paths.relativeFilePath);
@@ -147,8 +128,16 @@ export class CodebuddyMcp extends ToolMcp {
     });
 
     // Use getMcpServers() (not getJson()) so rulesync-only fields are
-    // stripped before writing the CodeBuddy config.
-    const codebuddyConfig = { ...json, mcpServers: rulesyncMcp.getMcpServers() };
+    // stripped before writing the CodeBuddy config. CodeBuddy documents
+    // `command` as a string with `args` beside it, so the canonical array form
+    // is split, exactly as the other `.mcp.json` writers do.
+    const mcpServers = splitArrayCommandsInMcpServers({
+      mcpServers: rulesyncMcp.getMcpServers(),
+      toolName: "CodeBuddy",
+      relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
+      logger,
+    });
+    const codebuddyConfig = { ...json, mcpServers };
 
     return new CodebuddyMcp({
       outputRoot,
@@ -161,7 +150,7 @@ export class CodebuddyMcp extends ToolMcp {
   }
 
   toRulesyncMcp(): RulesyncMcp {
-    const mcpServers = convertFromCodebuddyFormat(this.json.mcpServers);
+    const mcpServers = convertFromPassThroughMcpServers(this.json.mcpServers);
     return this.toRulesyncMcpDefault({
       fileContent: JSON.stringify({ mcpServers }, null, 2),
     });

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { findFilesByGlobs, toPosixPath, writeFileContent } from "../../utils/file.js";
+import { MAX_FRONTMATTER_RAW_CHARS } from "../../utils/frontmatter.js";
 import { fallbackLogger } from "../../utils/logger.js";
 import { RulesyncRule, type RulesyncRuleFrontmatter } from "./rulesync-rule.js";
 import { TraeRule } from "./trae-rule.js";
@@ -41,6 +42,145 @@ describe("TraeRule", () => {
     return rule.toRulesyncRule().getFrontmatter();
   };
 
+  describe("fromRulesyncRule", () => {
+    const listWarning = (path: string) =>
+      `The globs value "[a-z]" in "${path}" is written unquoted for Trae, but import reads it back as a YAML list, so a character class such as "[a-z]" comes back as "a-z". Check the imported patterns before regenerating this rule.`;
+
+    it("should name each generated rule by its output path and stay silent when importing quoted globs", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      for (const name of ["first", "second"]) {
+        generate({ globs: ["[a-z]"] }, `${name}.md`);
+        expect(warnSpy).toHaveBeenLastCalledWith(listWarning(`.trae/rules/${name}.md`));
+      }
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      warnSpy.mockClear();
+      await writeFileContent(
+        join(testDir, ".trae", "rules", "quoted.md"),
+        '---\nglobs: "[a-z]"\n---\nBody',
+      );
+      await TraeRule.fromFile({ outputRoot: testDir, relativeFilePath: "quoted.md" });
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("should name the global and nested output paths in the warning", () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      TraeRule.fromRulesyncRule({
+        outputRoot: testDir,
+        global: true,
+        rulesyncRule: new RulesyncRule({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RULES_RELATIVE_DIR_PATH,
+          relativeFilePath: "a.md",
+          frontmatter: { targets: ["*"], globs: ["[a-z]"] },
+          body: "Rule body",
+        }),
+      });
+      expect(warnSpy).toHaveBeenLastCalledWith(listWarning(".trae/user_rules/a.md"));
+      generate({ globs: ["[a-z]"], agentsmd: { subprojectPath: "packages/api" } });
+      expect(warnSpy).toHaveBeenLastCalledWith(listWarning("packages/api/.trae/rules/a.md"));
+    });
+
+    it.each(["[a-z]", "[a-z] #x"])(
+      "should leave glob %s unquoted and warn that import reads it as a YAML list",
+      (glob) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        expect(generate({ globs: [glob] }).getFileContent()).toBe(
+          `---\nalwaysApply: false\nglobs: ${glob}\n---\n\nRule body`,
+        );
+        expect(warnSpy).toHaveBeenCalledOnce();
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("import reads it back as a YAML list"),
+        );
+      },
+    );
+
+    it("should read a lone character class back as a one-item list, as the warning says", async () => {
+      vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      expect(await importFile(generate({ globs: ["[a-z]"] }).getFileContent())).toMatchObject({
+        globs: ["a-z"],
+      });
+    });
+
+    it.each(["null", "Null", "NULL", "~"])(
+      "should warn that glob %s, a YAML null keyword, comes back as no globs",
+      async (glob) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const content = generate({ globs: [glob] }).getFileContent();
+        expect(content).toBe(`---\nalwaysApply: false\nglobs: ${glob}\n---\n\nRule body`);
+        expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+          `The globs value "${glob}" in ".trae/rules/a.md" is written unquoted for Trae, but import reads it as YAML null, so the rule comes back with no globs.`,
+        );
+        expect((await importFile(content)).globs).toEqual([]);
+      },
+    );
+
+    it.each([
+      ["[abc", "a YAML list that does not parse", "YAMLException"],
+      ["[a]x[", "a YAML list that does not parse", "YAMLException"],
+      ["[12]", "a YAML list with items that are not patterns", "Invalid frontmatter"],
+      ["[!!binary YQ==]", "a YAML list with items that are not patterns", "Invalid frontmatter"],
+    ])(
+      "should warn that importing glob %s will fail, and the import does fail",
+      async (glob, reason, error) => {
+        const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+        const content = generate({ globs: [glob] }).getFileContent();
+        expect(content).toBe(`---\nalwaysApply: false\nglobs: ${glob}\n---\n\nRule body`);
+        expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+          `The globs value "${glob}" in ".trae/rules/a.md" is written unquoted for Trae, but import reads it as ${reason}, so importing rules from Trae will fail until the pattern is changed.`,
+        );
+        await expect(importFile(content)).rejects.toThrow(error);
+      },
+    );
+
+    it("should not say import fails for a list whose only non-string item is null", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const content = generate({ globs: ["[a-z, ~]"] }).getFileContent();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("import reads it back as a YAML list"),
+      );
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("will fail"));
+      expect(await importFile(content)).toMatchObject({ globs: ["a-z"] });
+    });
+
+    it("should write a character class followed by more pattern without a warning", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const content = generate({ globs: ["[a-z]/**/*.ts"] }).getFileContent();
+      expect(content).toBe("---\nalwaysApply: false\nglobs: [a-z]/**/*.ts\n---\n\nRule body");
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(await importFile(content)).toMatchObject({ globs: ["[a-z]/**/*.ts"] });
+    });
+
+    it("should warn about a comma inside a character class, which import splits", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const content = generate({ globs: ["[a,b]*.ts"] }).getFileContent();
+      expect(content).toBe("---\nalwaysApply: false\nglobs: [a,b]*.ts\n---\n\nRule body");
+      expect(warnSpy).toHaveBeenCalledExactlyOnceWith(
+        'Trae splits globs on every comma, so "[a,b]*.ts" in ".trae/rules/a.md" will not match as written.',
+      );
+      expect(await importFile(content)).toMatchObject({ globs: ["[a", "b]*.ts"] });
+    });
+
+    it("should write and import back a glob named like a YAML boolean", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      for (const glob of ["true", "false"]) {
+        const content = generate({ globs: [glob] }).getFileContent();
+        expect(content).toBe(`---\nalwaysApply: false\nglobs: ${glob}\n---\n\nRule body`);
+        expect(await importFile(content)).toMatchObject({ globs: [glob] });
+      }
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("should warn when a glob still contains a comma after expansion", () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      // Nine two-way groups expand to 512 patterns, past the cap, so the glob is kept verbatim.
+      const tooMany = `${"{a,b}".repeat(9)}.ts`;
+      expect(generate({ globs: [tooMany] }).getFrontmatter().globs).toBe(tooMany);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Trae splits globs on every comma"),
+      );
+    });
+  });
+
   it("should place every rule under .trae/rules", () => {
     expect(TraeRule.getSettablePaths()).toEqual({
       nonRoot: { relativeDirPath: join(".trae", "rules") },
@@ -72,16 +212,6 @@ describe("TraeRule", () => {
       "---\nalwaysApply: false\nglobs: src/**/*.ts,src/**/*.tsx,docs/**\n---\n\nRule body",
     );
     expect(warnSpy).not.toHaveBeenCalled();
-  });
-
-  it("should warn when a glob still contains a comma after expansion", () => {
-    const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
-    // Nine two-way groups expand to 512 patterns, past the cap, so the glob is kept verbatim.
-    const tooMany = `${"{a,b}".repeat(9)}.ts`;
-    expect(generate({ globs: [tooMany] }).getFrontmatter().globs).toBe(tooMany);
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("Trae splits globs on every comma"),
-    );
   });
 
   it("should write a description-only rule as intelligently applied", () => {
@@ -213,7 +343,17 @@ describe("TraeRule", () => {
     ).toMatchObject({ globs: ["*.ts"] });
   });
 
-  it("should leave YAML null and boolean keywords and block scalars unquoted on import", async () => {
+  it("should read a block brought under the size limit by trimming blanks", async () => {
+    // The quoting drops trailing blanks, so it still runs on a raw block over
+    // the limit when what survives it fits.
+    expect(
+      await importFile(
+        `---\nalwaysApply: false\nglobs: *.ts${" ".repeat(MAX_FRONTMATTER_RAW_CHARS)}\n---\nBody\n`,
+      ),
+    ).toMatchObject({ globs: ["*.ts"] });
+  });
+
+  it("should leave YAML null keywords and block scalars unquoted on import", async () => {
     expect((await importFile("---\nalwaysApply: false\nglobs: null\n---\nBody\n")).globs).toEqual(
       [],
     );
@@ -226,13 +366,19 @@ describe("TraeRule", () => {
     expect(
       await importFile("---\nalwaysApply: false\nglobs: |-\n  *.ts,*.tsx\n---\nBody\n"),
     ).toMatchObject({ globs: ["*.ts", "*.tsx"] });
-    await writeFileContent(
-      join(testDir, ".trae", "rules", "a.md"),
-      "---\nalwaysApply: false\nglobs: true\n---\nBody\n",
+  });
+
+  it("should read YAML boolean keywords as glob text on import", async () => {
+    expect(await importFile("---\nalwaysApply: false\nglobs: true\n---\nBody\n")).toMatchObject({
+      globs: ["true"],
+    });
+    expect(await importFile("---\nalwaysApply: false\nglobs: FALSE\n---\nBody\n")).toMatchObject({
+      globs: ["FALSE"],
+    });
+    // The comment is kept as glob text, as Cursor's importer keeps it.
+    expect(await importFile("---\nalwaysApply: false\nglobs: true # c\n---\nBody\n")).toMatchObject(
+      { globs: ["true # c"] },
     );
-    await expect(
-      TraeRule.fromFile({ outputRoot: testDir, relativeFilePath: "a.md" }),
-    ).rejects.toThrow("Invalid frontmatter");
   });
 
   it("should end the frontmatter where parseFrontmatter does, even at a ---- line", async () => {
@@ -376,6 +522,12 @@ describe("TraeRule", () => {
       "packages/api/.trae/rules/api.md",
       "packages/api/.trae/rules/sub/deep.md",
     ]);
+  });
+
+  it("should decide what is a flow list with the parser that reads the block", async () => {
+    // js-yaml 5 reads `[!!str]` as a list and js-yaml 4, which reads the
+    // block, rejects it: left unquoted, it failed the whole import.
+    expect((await importFile("---\nglobs: [!!str]\n---\nBody\n")).globs).toEqual(["[!!str]"]);
   });
 
   describe("global scope", () => {

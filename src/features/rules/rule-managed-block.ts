@@ -37,27 +37,41 @@ type FencePosition = {
 const CODE_FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
 
 /**
+ * The code block a scan is in after `line`: the opening run (e.g. "```") of
+ * the block that line opens or leaves open, or `undefined` outside any block.
+ * `openCodeFence` is the state before the line. A closing fence uses the same
+ * character as the opening one, is at least as long, and carries nothing else.
+ */
+export const followCodeFence = ({
+  line,
+  openCodeFence,
+}: {
+  line: string;
+  openCodeFence: string | undefined;
+}): string | undefined => {
+  const codeFence = CODE_FENCE_PATTERN.exec(line.replace(/\r$/, ""))?.[1];
+  if (codeFence === undefined) {
+    return openCodeFence;
+  }
+  if (openCodeFence === undefined) {
+    return codeFence;
+  }
+  return codeFence[0] === openCodeFence[0] &&
+    codeFence.length >= openCodeFence.length &&
+    line.trim() === codeFence
+    ? undefined
+    : openCodeFence;
+};
+
+/**
  * The opening run (e.g. "```") of a Markdown code block `content` leaves open
  * at its end, or `undefined` when every code block in it is closed. Text
  * appended after an unclosed block would render as part of the code.
  */
 export const findOpenCodeFence = (content: string): string | undefined => {
   let openCodeFence: string | undefined;
-  for (const rawLine of content.split("\n")) {
-    const line = rawLine.replace(/\r$/, "");
-    const codeFence = CODE_FENCE_PATTERN.exec(line)?.[1];
-    if (codeFence === undefined) {
-      continue;
-    }
-    if (openCodeFence === undefined) {
-      openCodeFence = codeFence;
-    } else if (
-      codeFence[0] === openCodeFence[0] &&
-      codeFence.length >= openCodeFence.length &&
-      line.trim() === codeFence
-    ) {
-      openCodeFence = undefined;
-    }
+  for (const line of content.split("\n")) {
+    openCodeFence = followCodeFence({ line, openCodeFence });
   }
   return openCodeFence;
 };
@@ -71,9 +85,15 @@ export const closeOpenCodeFence = (content: string): string => {
   if (openCodeFence === undefined) {
     return content;
   }
-  const trailing = /\s*$/.exec(content)?.[0] ?? "";
-  return `${content.slice(0, content.length - trailing.length)}\n${openCodeFence}${trailing}`;
+  const body = content.trimEnd();
+  return `${body}\n${openCodeFence}${content.slice(body.length)}`;
 };
+
+type MarkedBlockScan =
+  | { kind: "found"; position: FencePosition }
+  /** A start marker outside code blocks with no end marker after it outside them. */
+  | { kind: "unclosed"; startLineBegin: number; startLineEnd: number }
+  | { kind: "none" };
 
 /**
  * Locate the first complete fence: a line that is exactly `startMarker`
@@ -90,9 +110,8 @@ const findMarkedBlock = ({
   content: string;
   startMarker: string;
   endMarker: string;
-}): FencePosition | undefined => {
-  let startLineBegin: number | undefined;
-  let startLineEnd = 0;
+}): MarkedBlockScan => {
+  let start: { startLineBegin: number; startLineEnd: number } | undefined;
   // The opening run of the code block the scan is in (e.g. "```"), if any.
   let openCodeFence: string | undefined;
   let offset = 0;
@@ -100,29 +119,17 @@ const findMarkedBlock = ({
     const newline = content.indexOf("\n", offset);
     const lineEnd = newline === -1 ? content.length : newline + 1;
     const rawLine = content.slice(offset, newline === -1 ? content.length : newline);
-    const codeFence = CODE_FENCE_PATTERN.exec(rawLine)?.[1];
-    if (openCodeFence !== undefined) {
-      // A closing fence uses the same character, is at least as long, and
-      // carries nothing else.
-      if (
-        codeFence !== undefined &&
-        codeFence[0] === openCodeFence[0] &&
-        codeFence.length >= openCodeFence.length &&
-        rawLine.trim() === codeFence
-      ) {
-        openCodeFence = undefined;
-      }
-    } else if (codeFence !== undefined) {
-      openCodeFence = codeFence;
-    } else {
+    const wasInCodeBlock = openCodeFence !== undefined;
+    openCodeFence = followCodeFence({ line: rawLine, openCodeFence });
+    // Neither in a code block nor a fence line opening one.
+    if (!wasInCodeBlock && openCodeFence === undefined) {
       const line = rawLine.trim();
-      if (startLineBegin === undefined) {
+      if (start === undefined) {
         if (line === startMarker) {
-          startLineBegin = offset;
-          startLineEnd = lineEnd;
+          start = { startLineBegin: offset, startLineEnd: lineEnd };
         }
       } else if (line === endMarker) {
-        return { startLineBegin, startLineEnd, endLineBegin: offset, endLineEnd: lineEnd };
+        return { kind: "found", position: { ...start, endLineBegin: offset, endLineEnd: lineEnd } };
       }
     }
     if (newline === -1) {
@@ -130,20 +137,311 @@ const findMarkedBlock = ({
     }
     offset = lineEnd;
   }
+  return start === undefined ? { kind: "none" } : { kind: "unclosed", ...start };
+};
+
+/**
+ * The first line at or after `from` that is exactly `marker` (surrounding
+ * whitespace aside), in a code block or not.
+ */
+const findMarkerLine = ({
+  content,
+  marker,
+  from,
+}: {
+  content: string;
+  marker: string;
+  from: number;
+}): { lineBegin: number; lineEnd: number } | undefined => {
+  let offset = from;
+  while (offset <= content.length) {
+    const newline = content.indexOf("\n", offset);
+    const lineEnd = newline === -1 ? content.length : newline + 1;
+    if (content.slice(offset, newline === -1 ? content.length : newline).trim() === marker) {
+      return { lineBegin: offset, lineEnd };
+    }
+    if (newline === -1) {
+      return undefined;
+    }
+    offset = lineEnd;
+  }
   return undefined;
 };
 
-const findFence = (content: string): FencePosition | undefined =>
-  findMarkedBlock({
+type FenceScan =
+  | {
+      kind: "found";
+      position: FencePosition;
+      /** Whether the end marker was taken from inside a code block. */
+      endInCode: boolean;
+    }
+  | Exclude<MarkedBlockScan, { kind: "found" }>;
+
+/**
+ * The fence of `content`. With `endInCode`, its end marker may sit inside a
+ * code block: an earlier rulesync did not close a block the rule body left
+ * open, so the end marker it wrote was swallowed into the code. A start marker
+ * without a counted end marker then takes the first end-marker line after it,
+ * in code or not. That line may also be one a person quoted after deleting the
+ * real end marker, and the two cannot be told apart, so only `import` reads a
+ * fence this way, with a warning (`findRuleManagedBlockEndInCode`): it writes
+ * nothing into the file. A rewrite and a removal do not take such a line and
+ * keep the file (`describeUnclosedRuleManagedBlock`).
+ */
+const scanFence = ({ content, endInCode }: { content: string; endInCode: boolean }): FenceScan => {
+  const scan = findMarkedBlock({
     content,
     startMarker: RULE_MANAGED_BLOCK_START,
     endMarker: RULE_MANAGED_BLOCK_END,
   });
+  if (scan.kind === "found") {
+    return { ...scan, endInCode: false };
+  }
+  if (scan.kind === "none" || !endInCode) {
+    return scan;
+  }
+  const end = findMarkerLine({
+    content,
+    marker: RULE_MANAGED_BLOCK_END,
+    from: scan.startLineEnd,
+  });
+  if (end === undefined) {
+    return scan;
+  }
+  return {
+    kind: "found",
+    position: {
+      startLineBegin: scan.startLineBegin,
+      startLineEnd: scan.startLineEnd,
+      endLineBegin: end.lineBegin,
+      endLineEnd: end.lineEnd,
+    },
+    endInCode: true,
+  };
+};
+
+const findFence = ({
+  content,
+  endInCode,
+}: {
+  content: string;
+  endInCode: boolean;
+}): FencePosition | undefined => {
+  const scan = scanFence({ content, endInCode });
+  return scan.kind === "found" ? scan.position : undefined;
+};
 
 /**
- * Whether `content` carries a complete rulesync fence.
+ * The part of `existingContent` `spliceRuleManagedBlock` looks for the fence
+ * in: all of it, or what follows its leading frontmatter when the generated
+ * content brings frontmatter of its own (which replaces the existing one).
  */
-export const hasRuleManagedBlock = (content: string): boolean => findFence(content) !== undefined;
+const spliceTarget = ({
+  existingContent,
+  generatedContent,
+}: {
+  existingContent: string;
+  generatedContent: string;
+}): string =>
+  splitLeadingFrontmatter(generatedContent).frontmatter === ""
+    ? existingContent
+    : splitLeadingFrontmatter(existingContent).rest;
+
+/** The 1-based number of the line of `existingContent` that `target` (a suffix of it) has at `offset`. */
+const lineNumberAt = ({
+  existingContent,
+  target,
+  offset,
+}: {
+  existingContent: string;
+  target: string;
+  offset: number;
+}): number => {
+  const absolute = existingContent.length - target.length + offset;
+  return existingContent.slice(0, absolute).split("\n").length;
+};
+
+/**
+ * The 1-based line `numberedContent` has the `marker` line that is line `line`
+ * of `content`: the same one counted among the `marker` lines of each. Or
+ * `undefined` when the two do not hold the same number of them.
+ */
+const markerLineNumberIn = ({
+  numberedContent,
+  content,
+  marker,
+  line,
+}: {
+  numberedContent: string;
+  content: string;
+  marker: string;
+  line: number;
+}): number | undefined => {
+  if (numberedContent === content) {
+    return line;
+  }
+  const markerLines = (text: string): number[] =>
+    text.split("\n").flatMap((each, index) => (each.trim() === marker ? [index + 1] : []));
+  const from = markerLines(content);
+  const to = markerLines(numberedContent);
+  const index = from.indexOf(line);
+  return from.length === to.length && index !== -1 ? to[index] : undefined;
+};
+
+/**
+ * Why `existingContent` cannot be rewritten under
+ * `preserveUnmanagedRuleContent`, or `undefined` when it can: it has a start
+ * marker and no end-marker line outside code blocks after it, so where the
+ * generated block ends and the hand-written text after it begins cannot be
+ * told. The caller leaves such a file as it is rather than rewrite it whole.
+ *
+ * An end-marker line inside a code block is not taken as the end: it may be
+ * the one an earlier rulesync wrote under a code block the rule body left
+ * open, but just as well one a person quoted below a deleted end marker, and
+ * then the text between it and the start marker is theirs. The reason names
+ * that line and the start marker's.
+ *
+ * `existingContent` must be the very string `spliceRuleManagedBlock` is given,
+ * so the two never disagree about the fence. When that string is not the file
+ * as it stands (the caller took a part out of it), `numberedContent` is the
+ * file with the same marker lines in the same order, and only the line
+ * numbers named are taken from it; they are left out when the two do not
+ * match up.
+ */
+export const describeUnclosedRuleManagedBlock = ({
+  existingContent,
+  generatedContent,
+  numberedContent = existingContent,
+}: {
+  existingContent: string;
+  generatedContent: string;
+  numberedContent?: string;
+}): string | undefined => {
+  const target = spliceTarget({ existingContent, generatedContent });
+  const scan = scanFence({ content: target, endInCode: false });
+  if (scan.kind !== "unclosed") {
+    return undefined;
+  }
+  const endInCode = findMarkerLine({
+    content: target,
+    marker: RULE_MANAGED_BLOCK_END,
+    from: scan.startLineEnd,
+  });
+  if (endInCode === undefined) {
+    return (
+      `it has a \`${RULE_MANAGED_BLOCK_START}\` line but no \`${RULE_MANAGED_BLOCK_END}\` line ` +
+      `after it, so where the generated block ends and the text written by hand begins cannot ` +
+      `be told. Put the end marker back after the generated block to keep that text, or delete ` +
+      `the start marker to let rulesync rewrite the whole file.`
+    );
+  }
+  const startLine = markerLineNumberIn({
+    numberedContent,
+    content: existingContent,
+    marker: RULE_MANAGED_BLOCK_START,
+    line: lineNumberAt({ existingContent, target, offset: scan.startLineBegin }),
+  });
+  const endLine = markerLineNumberIn({
+    numberedContent,
+    content: existingContent,
+    marker: RULE_MANAGED_BLOCK_END,
+    line: lineNumberAt({ existingContent, target, offset: endInCode.lineBegin }),
+  });
+  const startLabel = startLine === undefined ? "" : ` (line ${startLine})`;
+  const endLabel = endLine === undefined ? "one" : `the one on line ${endLine}`;
+  return (
+    `it has a \`${RULE_MANAGED_BLOCK_START}\` line${startLabel} but no ` +
+    `\`${RULE_MANAGED_BLOCK_END}\` line after it outside code blocks (${endLabel} is inside a ` +
+    `code block), so where the generated block ends and the text written by hand begins ` +
+    `cannot be told. If that line quotes the marker, put the end marker back after the ` +
+    `generated block to keep that text; if it is the generated block's own end marker (an ` +
+    `earlier version left a code block of the generated body open), close that code block on ` +
+    `the line above it. Or delete the start marker to let rulesync rewrite the whole file.`
+  );
+};
+
+/**
+ * The 1-based lines of `content`'s fence when its end marker is taken from
+ * inside a code block (see `scanFence`), or `undefined` otherwise. `import`
+ * warns with it, since it reads only the text between these lines.
+ */
+export const findRuleManagedBlockEndInCode = (
+  content: string,
+): { startLine: number; endLine: number } | undefined => {
+  const scan = scanFence({ content, endInCode: true });
+  if (scan.kind !== "found" || !scan.endInCode) {
+    return undefined;
+  }
+  return {
+    startLine: lineNumberAt({
+      existingContent: content,
+      target: content,
+      offset: scan.position.startLineBegin,
+    }),
+    endLine: lineNumberAt({
+      existingContent: content,
+      target: content,
+      offset: scan.position.endLineBegin,
+    }),
+  };
+};
+
+/**
+ * What `spliceRuleManagedBlock` guesses about `existingContent`, for the
+ * caller to warn about, or `undefined` when it guesses nothing: it finds no
+ * fence and replaces the whole file although a start-marker line is there,
+ * inside a code block (a code block left open above it hides it, or it is
+ * quoted).
+ * Worded for a `preview` (`--dry-run`/`--check`), where the file is not
+ * written yet, or for a write that has already replaced the text.
+ *
+ * As for `describeUnclosedRuleManagedBlock`, `existingContent` must be the
+ * very string `spliceRuleManagedBlock` is given, so the warning and the write
+ * never read the fence differently; `numberedContent`, the file as it stands,
+ * only supplies the line number named, which is left out when the two do not
+ * match up.
+ */
+export const describeRuleManagedBlockGuess = ({
+  existingContent,
+  generatedContent,
+  preview,
+  numberedContent = existingContent,
+}: {
+  existingContent: string;
+  generatedContent: string;
+  preview: boolean;
+  numberedContent?: string;
+}): string | undefined => {
+  const target = spliceTarget({ existingContent, generatedContent });
+  const scan = scanFence({ content: target, endInCode: false });
+  if (scan.kind !== "none") {
+    return undefined;
+  }
+  const quotedStart = findMarkerLine({
+    content: target,
+    marker: RULE_MANAGED_BLOCK_START,
+    from: 0,
+  });
+  if (quotedStart === undefined) {
+    return undefined;
+  }
+  const line = markerLineNumberIn({
+    numberedContent,
+    content: existingContent,
+    marker: RULE_MANAGED_BLOCK_START,
+    line: lineNumberAt({ existingContent, target, offset: quotedStart.lineBegin }),
+  });
+  const lineLabel = line === undefined ? "" : ` (line ${line})`;
+  return preview
+    ? `its \`${RULE_MANAGED_BLOCK_START}\` line${lineLabel} is inside a code block, so no ` +
+        `generated block is found and the whole file is taken as rulesync's and rewritten, ` +
+        `which replaces text written in it by hand. If a code block left open above that line ` +
+        `hides it, close that block to keep the text.`
+    : `its \`${RULE_MANAGED_BLOCK_START}\` line${lineLabel} was inside a code block, so no ` +
+        `generated block was found and the whole file was taken as rulesync's and rewritten, ` +
+        `which replaced text written in it by hand. If a code block left open above that line ` +
+        `hid it, restore the file from version control and close that block.`;
+};
 
 /**
  * Compose the content to write for a root rule file under
@@ -155,6 +453,9 @@ export const hasRuleManagedBlock = (content: string): boolean => findFence(conte
  * rulesync's — it is what rulesync wrote before the option was turned on, and
  * keeping it would duplicate that content outside the fence — so only the
  * fenced body is written. Hand edits belong outside the fence from then on.
+ * (A file with a start marker but no end marker outside code blocks is the
+ * exception: the caller leaves it as it is, see
+ * `describeUnclosedRuleManagedBlock`.)
  *
  * When the generated content starts with frontmatter, the existing file's
  * leading frontmatter is rulesync's too and is replaced rather than kept.
@@ -176,7 +477,10 @@ export const spliceRuleManagedBlock = ({
   generatedContent: string;
 }): string => {
   const generated = splitLeadingFrontmatter(generatedContent);
-  const body = generated.rest.replace(/^\n+/, "");
+  // A code block the body leaves open is closed inside the fence: the end
+  // marker would otherwise sit in the code, so the next run (and `import`)
+  // could not find the fence and would take the whole file for rulesync's.
+  const body = closeOpenCodeFence(generated.rest.replace(/^\n+/, ""));
   const block = `${RULE_MANAGED_BLOCK_START}\n${body}${body === "" || body.endsWith("\n") ? "" : "\n"}${RULE_MANAGED_BLOCK_END}\n`;
 
   if (existingContent === null) {
@@ -186,9 +490,8 @@ export const spliceRuleManagedBlock = ({
   // is not rewritten on every run.
   const eol = (text: string): string =>
     existingContent.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text;
-  const existing =
-    generated.frontmatter === "" ? existingContent : splitLeadingFrontmatter(existingContent).rest;
-  const fence = findFence(existing);
+  const existing = spliceTarget({ existingContent, generatedContent });
+  const fence = findFence({ content: existing, endInCode: false });
   if (fence === undefined) {
     return eol(generated.frontmatter + block);
   }
@@ -205,10 +508,12 @@ export const spliceRuleManagedBlock = ({
 /**
  * `content` with its first complete fence (marker lines included) taken out,
  * or `undefined` when it has none. Used when a root rule file stops being
- * generated: the fenced block is rulesync's to remove, the rest is not.
+ * generated: the fenced block is rulesync's to remove, the rest is not. An end
+ * marker inside a code block does not count (see `scanFence`): a file whose
+ * end marker is not found is kept whole.
  */
 export const removeRuleManagedBlock = (content: string): string | undefined => {
-  const fence = findFence(content);
+  const fence = findFence({ content, endInCode: false });
   if (fence === undefined) {
     return undefined;
   }
@@ -222,7 +527,7 @@ export const removeRuleManagedBlock = (content: string): string | undefined => {
  * source, where the next `generate` would write it a second time.
  */
 export const extractRuleManagedBlock = (content: string): string | undefined => {
-  const fence = findFence(content);
+  const fence = findFence({ content, endInCode: true });
   if (fence === undefined) {
     return undefined;
   }

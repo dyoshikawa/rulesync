@@ -1525,7 +1525,7 @@ This is the skill body.`;
       expect(skill.getBody()).toBe("This is the skill body.");
     });
 
-    it("should warn about an empty description", async () => {
+    it("should report an empty description to its caller", async () => {
       // The diagnostic lives in the shared loader, so every target that reads a
       // skill directory reports it — not only the Agent Skills targets.
       const skillDir = join(testDir, ".claude", "skills", "empty-description-skill");
@@ -1535,16 +1535,19 @@ This is the skill body.`;
         ["---", "name: empty-description-skill", 'description: ""', "---", "", "Body."].join("\n"),
       );
       const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      const onEmptyDescription = vi.fn();
 
       const skill = await ClaudecodeSkill.fromDir({
         outputRoot: testDir,
         dirName: "empty-description-skill",
+        onEmptyDescription,
       });
 
       expect(skill.getBody()).toBe("Body.");
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("`description` is required and must not be empty"),
-      );
+      // The loader reports the fact and stays quiet: only the processor knows
+      // whether the skill is imported in the end, so the warning is its to give.
+      expect(onEmptyDescription).toHaveBeenCalledExactlyOnceWith(join(skillDir, SKILL_FILE_NAME));
+      expect(warnSpy).not.toHaveBeenCalled();
     });
 
     it("should load skill with allowed-tools", async () => {

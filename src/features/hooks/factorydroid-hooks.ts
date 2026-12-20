@@ -66,12 +66,34 @@ const FACTORYDROID_TO_CANONICAL_TOOL_NAMES = invertRecord(CANONICAL_TO_FACTORYDR
 // name). The server part is matched lazily so `mcp__my_server__tool` keeps
 // `my_server`.
 const CANONICAL_MCP_PREFIX_PATTERN = /(?<=^|[^\w\\-]|\\\w)mcp__([A-Za-z0-9][\w-]*?)__/g;
-// A `mcp__` left in a regex once every literal `mcp__<server>__` is rewritten.
+// A `mcp__` left in a canonical regex once every literal `mcp__<server>__` is
+// masked. It is tested on the canonical matcher, not on the translation: a
+// server named `mcp` is written as `mcp___`, which this would match as well.
 const LEFTOVER_CANONICAL_MCP_PATTERN = /(?<=^|[^\w\\-]|\\\w)mcp__/;
-// Droid's MCP prefix `<server>___`, read back into the canonical spelling.
-const FACTORYDROID_MCP_PREFIX_PATTERN = /(?<=^|[^\w\\-]|\\\w)([A-Za-z0-9][\w-]*?)___/g;
+// What a translated `mcp__<server>__` is masked with for that test: a word
+// character, so the text after the prefix does not start a name of its own
+// (in `mcp__a__mcp__b`, the tool is `mcp__b`).
+const CANONICAL_MCP_PREFIX_MASK = "_";
+// A Droid regex whose name starts with the canonical `mcp__<server>` and then
+// has Droid's `___` separator, as in `mcp__srv___x`: on Droid it selects the
+// tools of a server whose own name is `mcp__srv`, and import reads it as
+// canonical (server `srv`).
+const FACTORYDROID_MCP_PREFIXED_SERVER_PATTERN = /(?<=^|[^\w\\-]|\\\w)mcp__[A-Za-z0-9][\w-]*?___/;
+// Droid's MCP prefix `<server>___`, read back into the canonical spelling. A name
+// that already starts with the canonical `mcp__<server>` is left alone, so
+// `mcp__srv___x` does not become `mcp__mcp__srv__x`; a Droid server named
+// `mcp` (`mcp___tool`) still maps back.
+// The same lookahead guards the exact-name pattern below, and in both it is a
+// deliberate choice: a Droid server whose own name starts with `mcp__` (one
+// literally named `mcp__srv`, whose tools Droid lists as `mcp__srv___x`) is
+// read as canonical, as server `srv` and tool `_x`. Rulesync cannot address
+// such a server in a regex anyway: the canonical prefix is matched
+// shortest-first, so `mcp__mcp__srv__x.*` is written as `mcp___srv__x.*`
+// (server `mcp`). An exact-name list is written as is, so the `mcp__srv___x`
+// that generate writes there is canonical and must stay so.
+const FACTORYDROID_MCP_PREFIX_PATTERN = /(?<=^|[^\w\\-]|\\\w)(?!mcp__[^_])([A-Za-z0-9][\w-]*?)___/g;
 // One Droid MCP tool name `<server>___<tool>` in an exact-name list.
-const FACTORYDROID_MCP_TOOL_NAME_PATTERN = /^([A-Za-z0-9][\w-]*?)___(.+)$/;
+const FACTORYDROID_MCP_TOOL_NAME_PATTERN = /^(?!mcp__[^_])([A-Za-z0-9][\w-]*?)___(.+)$/;
 // An exact name of an MCP server with no tool part, such as `mcp__memory`.
 const BARE_MCP_SERVER_NAME_PATTERN = /^mcp__(?!.*__)\S+$/;
 
@@ -130,7 +152,11 @@ function canonicalToFactorydroidMatcher({
     matcher.replace(CANONICAL_MCP_PREFIX_PATTERN, (_match, server: string) => `${server}___`),
     CANONICAL_TO_FACTORYDROID_TOOL_NAMES,
   );
-  if (LEFTOVER_CANONICAL_MCP_PATTERN.test(translated)) {
+  if (
+    LEFTOVER_CANONICAL_MCP_PATTERN.test(
+      matcher.replace(CANONICAL_MCP_PREFIX_PATTERN, CANONICAL_MCP_PREFIX_MASK),
+    )
+  ) {
     warn(
       `Factory Droid tests a regex matcher against the Droid name of an MCP tool, ` +
         `\`<server>___<tool>\`, so the "${eventName}" matcher ${quoteValueForWarning(matcher)} ` +
@@ -163,7 +189,7 @@ function factorydroidToCanonicalToolName(name: string): string {
  */
 function factorydroidToCanonicalMatcher(
   matcher: string,
-  { eventName }: { eventName: string },
+  { eventName, warn }: { eventName: string; warn?: (message: string) => void },
 ): string {
   if (!FACTORYDROID_TOOL_MATCHER_EVENTS.has(eventName) || isFactorydroidMatchAll(matcher)) {
     return matcher;
@@ -172,6 +198,19 @@ function factorydroidToCanonicalMatcher(
     // Each item keeps the spaces around it, so only the names change.
     return matcher.replace(/[^|,]+/g, (item) =>
       item.replace(/\S(?:.*\S)?/, (name) => factorydroidToCanonicalToolName(name)),
+    );
+  }
+  if (FACTORYDROID_MCP_PREFIXED_SERVER_PATTERN.test(matcher)) {
+    const regenerated = canonicalToFactorydroidMatcher({ matcher, eventName, warn: () => {} });
+    warn?.(
+      `Factory Droid tests a regex matcher against the Droid name of an MCP tool, ` +
+        `\`<server>___<tool>\`, so the "${eventName}" matcher ${quoteValueForWarning(matcher)} ` +
+        `selects the tools of a server whose own name starts with \`mcp__\`. Rulesync reads ` +
+        `\`mcp__<server>__\` in a regex as the canonical (Claude Code) prefix and keeps that ` +
+        `part as it is, so generating it again for Factory Droid writes ` +
+        `${quoteValueForWarning(regenerated)}, which no longer selects that server. If the ` +
+        `server is really named that way, list its tools by exact name instead, as in ` +
+        `\`mcp__srv___x|mcp__srv___y\`: an exact-name list is written as is.`,
     );
   }
   return replaceMatcherNames(

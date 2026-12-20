@@ -6,6 +6,7 @@ import { z } from "zod/mini";
 import { CODEWHALE_AGENTS_DIR_PATH } from "../../constants/codewhale-paths.js";
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import {
   directoryExists,
@@ -16,6 +17,7 @@ import {
 import type { Logger } from "../../utils/logger.js";
 import {
   CodewhaleMarkdownProfile,
+  hasClosedMarkdownProfileFrontmatter,
   isCodewhaleProfileToken,
   isMarkdownProfileContent,
   markdownProfileId,
@@ -356,6 +358,15 @@ export class CodewhaleSubagent extends ToolSubagent {
    * and refuses to select either of two profiles (TOML or Markdown) whose ids
    * match case-insensitively. Rulesync writes only TOML, so it warns when a
    * generated profile's id is already taken by a Markdown profile beside it.
+   *
+   * It also warns about a Markdown profile that opens a frontmatter block and
+   * never closes it. Codewhale cannot read such a file: its roster leaves the
+   * profile out (`load_agent_profiles_from_dir_tolerant_in`), and the id check
+   * it runs before saving any profile reads every profile in the directory and
+   * fails on that one (`load_agent_profile_identities_from_dir_in`), so no
+   * profile there can be saved until the file is fixed.
+   *
+   * @see https://github.com/codewhale-hq/Codewhale/blob/v0.10.5/crates/engine/src/fleet/profile.rs
    */
   static async warnAboutConflictingFiles({
     toolSubagents,
@@ -380,6 +391,11 @@ export class CodewhaleSubagent extends ToolSubagent {
       const content = await readFileContentOrNull(join(dirPath, fileName));
       if (content === null || !isMarkdownProfileContent(content)) {
         continue;
+      }
+      if (!hasClosedMarkdownProfileFrontmatter(content)) {
+        logger.warn(
+          `The Codewhale Markdown profile ${stripControlCharacters(join(first.getRelativeDirPath(), fileName))} opens a frontmatter block but has no closing \`---\` line. Codewhale cannot read it: it leaves the profile out, and refuses to save any agent profile in ${first.getRelativeDirPath()} while the file is there. Close the frontmatter, or remove the file.`,
+        );
       }
       markdownById.set(
         markdownProfileId({ relativeFilePath: fileName, content }).toLowerCase(),

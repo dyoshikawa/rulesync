@@ -205,4 +205,65 @@ dependencies:
       ),
     ).toThrow(/"git" field/);
   });
+
+  describe("credentials in a dependency URL", () => {
+    const SECRET = "s3cr3t-t0ken";
+
+    function messageFor(dependency: string): string {
+      try {
+        parseApmManifest(`dependencies:\n  apm:\n    - ${dependency}\n`);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      throw new Error(`Expected ${JSON.stringify(dependency)} to be refused`);
+    }
+
+    it("drops them from an accepted GitHub URL", () => {
+      const manifest = parseApmManifest(
+        `dependencies:\n  apm:\n    - https://user:${SECRET}@github.com/owner/repo.git\n`,
+      );
+
+      expect(manifest.dependencies[0]?.gitUrl).toBe("https://github.com/owner/repo.git");
+      expect(JSON.stringify(manifest)).not.toContain(SECRET);
+    });
+
+    it.each([
+      [
+        `git: https://user:${SECRET}@gitlab.com/owner/repo.git`,
+        'unsupported git URL "https://***@gitlab.com/owner/repo.git"',
+      ],
+      [
+        `https://user:${SECRET}@gitlab.com/owner/repo.git`,
+        'unsupported URL "https://***@gitlab.com/owner/repo.git"',
+      ],
+      [
+        `ssh://deploy:${SECRET}@github.com/owner/repo.git`,
+        'SSH URL dependencies ("ssh://***@github.com/owner/repo.git")',
+      ],
+      [
+        `http://user:${SECRET}@github.com/owner/repo`,
+        'shorthand ("http://***@github.com/owner/repo")',
+      ],
+      [`user:${SECRET}@github.com`, 'shorthand "***@github.com" must be'],
+      [`${SECRET}@github.com/owner/repo`, '("***@github.com/owner/repo")'],
+      [`https:/user:${SECRET}@github.com/owner/repo`, '("***@github.com/owner/repo")'],
+      [`"//user:${SECRET}@github.com/owner/repo"`, '("//***@github.com/owner/repo")'],
+    ])("keeps them out of the error for %s", (dependency, expected) => {
+      const message = messageFor(dependency);
+
+      expect(message).toContain(expected);
+      expect(message).not.toContain(SECRET);
+    });
+
+    it.each([
+      ["owner/repo/sub/path#v1", '("owner/repo/sub/path#v1")'],
+      ["/home/me@work/repo", '("/home/me@work/repo")'],
+      ["./vendor/me@work/repo", '("./vendor/me@work/repo")'],
+    ])(
+      "names the dependency %s, which holds no credentials, as written",
+      (dependency, expected) => {
+        expect(messageFor(dependency)).toContain(expected);
+      },
+    );
+  });
 });

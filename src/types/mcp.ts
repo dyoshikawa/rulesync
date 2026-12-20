@@ -200,6 +200,34 @@ export const McpServerSchema = z.looseObject({
   // key already carries Claude Code's `{ clientId }` object.
   // https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md#oauth
   dshOauth: z.optional(z.looseObject({})),
+  // GitHub Copilot CLI-specific: the OAuth fields of a remote server with no
+  // canonical counterpart — `oauthPublicClient` (`false` for a confidential
+  // client) and `oauthGrantType` (`"authorization_code"` or
+  // `"client_credentials"`). Written under those names by `copilotcli-mcp.ts`
+  // and stripped by `RulesyncMcp.getMcpServers()` together with the raw
+  // spellings, like the `crush*` OAuth keys, so they never reach another
+  // tool's config. Strict like those: a value of the wrong type, or a blank
+  // grant type, rejects the source file. The blank check is a refinement rather
+  // than `z.trim()`, so the generator, which parses servers through this
+  // schema, writes the value as authored.
+  // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
+  copilotcliOauthPublicClient: z.optional(z.boolean()),
+  copilotcliOauthGrantType: z.optional(
+    z.string().check(
+      z.refine((value) => value.trim() !== "", {
+        message: "copilotcliOauthGrantType must not be blank",
+      }),
+    ),
+  ),
+  // GitHub Copilot CLI-specific: `oidc`, which enables OIDC token injection.
+  // When `true`, Copilot CLI sends the token as a `Bearer` `Authorization`
+  // header to a remote server, or fills in the
+  // `GITHUB_COPILOT_OIDC_MCP_TOKEN` / `GITHUB_COPILOT_OIDC_MCP_TOKEN_<SUFFIX>`
+  // variables a local server's `env` block references. Written as `oidc` by
+  // `copilotcli-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()` together
+  // with the raw spelling, like `copilotcliOauthPublicClient`.
+  // https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
+  copilotcliOidc: z.optional(z.boolean()),
   // Pool-specific: the per-server `allow` list of tool-name glob patterns Pool's
   // approval layer auto-approves (`deny` wins over it). Written as `allow` by
   // `pool-mcp.ts` and stripped by `RulesyncMcp.getMcpServers()`, like

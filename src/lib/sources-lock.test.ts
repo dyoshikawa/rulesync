@@ -16,6 +16,7 @@ import {
   getLockedSkillNames,
   getLockKeyRepository,
   getLockedSource,
+  migrateCredentialLockKeys,
   normalizeLockKey,
   normalizeSourceKey,
   readLockFile,
@@ -28,6 +29,9 @@ import {
 const logger = createMockLogger();
 
 const VALID_SHA = "a".repeat(40);
+
+// Obviously-fake placeholder for a credential in a source URL.
+const SECRET = "s3cr3t";
 
 describe("sources-lock", () => {
   afterEach(() => {
@@ -298,6 +302,185 @@ describe("sources-lock", () => {
 
     it("should strip gitlab: prefix", () => {
       expect(normalizeSourceKey("gitlab:org/repo")).toBe("org/repo");
+    });
+
+    it("should strip the credentials of a source URL", () => {
+      expect(normalizeSourceKey(`https://x-access-token:${SECRET}@github.com/Org/Repo.git`)).toBe(
+        "org/repo",
+      );
+      expect(normalizeSourceKey(`https://${SECRET}@example.com/team/skills.git`)).toBe(
+        "https://example.com/team/skills",
+      );
+      expect(normalizeSourceKey(`ssh://deploy:${SECRET}@example.com/team/skills.git`)).toBe(
+        "ssh://example.com/team/skills",
+      );
+    });
+
+    it("should keep the user name of an SSH remote, which is not a credential", () => {
+      expect(normalizeSourceKey("ssh://git@example.com/team/skills.git")).toBe(
+        "ssh://git@example.com/team/skills",
+      );
+      expect(normalizeSourceKey("git@example.com:team/skills.git")).toBe(
+        "git@example.com:team/skills",
+      );
+    });
+  });
+
+  describe("credentials in a lock key", () => {
+    const entry = { resolvedRef: VALID_SHA, skills: {} };
+    const otherEntry = { resolvedRef: "b".repeat(40), skills: {} };
+
+    it("finds an entry that an earlier version stored with the credentials", () => {
+      const lock = {
+        lockfileVersion: LOCKFILE_VERSION,
+        sources: { [`https://user:${SECRET}@example.com/team/skills`]: entry },
+      };
+
+      expect(getLockedSource(lock, `https://user:${SECRET}@example.com/team/skills.git`)).toBe(
+        entry,
+      );
+      expect(getLockedSource(lock, "https://example.com/team/skills.git")).toBe(entry);
+    });
+
+    it("stores an entry without the credentials, replacing the one stored with them", () => {
+      const lock = {
+        lockfileVersion: LOCKFILE_VERSION,
+        sources: { [`https://user:${SECRET}@example.com/team/skills`]: entry },
+      };
+
+      const updated = setLockedSource(
+        lock,
+        normalizeSourceKey(`https://user:${SECRET}@example.com/team/skills.git`),
+        otherEntry,
+      );
+
+      expect(updated.sources).toEqual({ "https://example.com/team/skills": otherEntry });
+    });
+
+    describe("migrateCredentialLockKeys", () => {
+      const ALICE = `https://alice:${SECRET}@example.com/team/skills`;
+      const BOB = `https://bob:${SECRET}2@example.com/team/skills`;
+      const CLEAN = "https://example.com/team/skills";
+      const aliceEntry = { resolvedRef: "a".repeat(40), requestedRef: "v1", skills: {} };
+      const bobEntry = { resolvedRef: "b".repeat(40), requestedRef: "v2", skills: {} };
+      const cleanEntry = { resolvedRef: "c".repeat(40), requestedRef: "main", skills: {} };
+      const git = (source: string, ref?: string) => ({
+        source,
+        transport: "git" as const,
+        ...(ref !== undefined && { ref }),
+      });
+
+      function migrate(
+        sources: Parameters<typeof resolveSourceLockKeys>[0],
+        stored: Record<string, typeof aliceEntry>,
+      ) {
+        const lock = { lockfileVersion: LOCKFILE_VERSION, sources: stored };
+        return migrateCredentialLockKeys({
+          lock,
+          sources,
+          lockKeys: resolveSourceLockKeys(sources),
+        }).sources;
+      }
+
+      it("returns the same lock when no key carries credentials", () => {
+        const lock = {
+          lockfileVersion: LOCKFILE_VERSION,
+          sources: { "org/repo": entry, "ssh://git@example.com/team/skills": otherEntry },
+        };
+
+        expect(migrateCredentialLockKeys({ lock, sources: [], lockKeys: [] })).toBe(lock);
+      });
+
+      it("moves the entry of a single declaration to its clean key", () => {
+        expect(migrate([git(ALICE)], { [ALICE]: aliceEntry })).toEqual({ [CLEAN]: aliceEntry });
+      });
+
+      it("keeps two declarations that differ only in credentials apart", () => {
+        expect(migrate([git(ALICE), git(BOB)], { [ALICE]: aliceEntry, [BOB]: bobEntry })).toEqual({
+          [CLEAN]: aliceEntry,
+          [`${CLEAN}#entry=2`]: bobEntry,
+        });
+      });
+
+      it("keeps two declarations with credentials and different refs apart", () => {
+        expect(
+          migrate([git(ALICE, "v1"), git(BOB, "v2")], { [ALICE]: aliceEntry, [BOB]: bobEntry }),
+        ).toEqual({ [`${CLEAN}#ref=v1`]: aliceEntry, [`${CLEAN}#ref=v2`]: bobEntry });
+      });
+
+      it.each([
+        ["first", [git(CLEAN), git(BOB, "v2")]],
+        ["second", [git(BOB, "v2"), git(CLEAN)]],
+      ])(
+        "leaves the entry of a declaration without credentials alone when it comes %s",
+        (_position, sources) => {
+          expect(migrate(sources, { [BOB]: bobEntry, [CLEAN]: aliceEntry })).toEqual({
+            [CLEAN]: aliceEntry,
+            [`${CLEAN}#ref=v2`]: bobEntry,
+          });
+        },
+      );
+
+      it("moves the qualified keys of one URL declared twice", () => {
+        const sources = [git(ALICE, "v1"), git(ALICE, "v2")];
+
+        expect(
+          migrate(sources, { [`${ALICE}#ref=v1`]: aliceEntry, [`${ALICE}#ref=v2`]: bobEntry }),
+        ).toEqual({ [`${CLEAN}#ref=v1`]: aliceEntry, [`${CLEAN}#ref=v2`]: bobEntry });
+      });
+
+      it("keeps a stale entry under a key of its own when a declaration owns its clean key", () => {
+        // The credentials were rotated: no declaration wrote the stored key.
+        // The entry stays, so that the artifacts it lists can be cleaned up.
+        expect(migrate([git(ALICE)], { [BOB]: bobEntry })).toEqual({
+          [`${CLEAN}#stale=1`]: bobEntry,
+        });
+        expect(
+          migrate(
+            [
+              { ...git(ALICE), path: "a" },
+              { ...git(CLEAN), path: "c" },
+            ],
+            { [ALICE]: aliceEntry, [BOB]: bobEntry, [CLEAN]: cleanEntry },
+          ),
+        ).toEqual({
+          [`${CLEAN}#path=a`]: aliceEntry,
+          [`${CLEAN}#path=c`]: cleanEntry,
+          [CLEAN]: bobEntry,
+        });
+      });
+
+      it("moves a declaration without credentials that follows one with them", () => {
+        // Both used to be the only declaration of their repository.
+        expect(
+          migrate([git(ALICE), git(BOB), git(CLEAN)], {
+            [ALICE]: aliceEntry,
+            [BOB]: bobEntry,
+            [CLEAN]: cleanEntry,
+          }),
+        ).toEqual({
+          [CLEAN]: aliceEntry,
+          [`${CLEAN}#entry=2`]: bobEntry,
+          [`${CLEAN}#entry=3`]: cleanEntry,
+        });
+        expect(
+          migrate([git(ALICE), git(CLEAN)], { [ALICE]: aliceEntry, [CLEAN]: cleanEntry }),
+        ).toEqual({ [CLEAN]: aliceEntry, [`${CLEAN}#entry=2`]: cleanEntry });
+      });
+
+      it("puts a displaced entry without credentials under a key of its own", () => {
+        // CLEAN is no longer declared, and the declaration left takes its key.
+        expect(migrate([git(ALICE)], { [ALICE]: aliceEntry, [CLEAN]: cleanEntry })).toEqual({
+          [CLEAN]: aliceEntry,
+          [`${CLEAN}#stale=1`]: cleanEntry,
+        });
+      });
+
+      it("moves a stale entry of an undeclared repository to its clean key", () => {
+        expect(migrate([git("https://example.com/other/repo")], { [BOB]: bobEntry })).toEqual({
+          [CLEAN]: bobEntry,
+        });
+      });
     });
   });
 

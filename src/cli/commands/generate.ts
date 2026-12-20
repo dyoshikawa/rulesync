@@ -3,12 +3,21 @@ import type { Config } from "../../config/config.js";
 import {
   buildGenerateFeatureResults,
   buildGeneratePlanFromResult,
+  buildRefusedWrites,
+  countRefusedFiles,
   type GeneratePlan,
+  type RefusedWrite,
 } from "../../lib/generate-plan.js";
-import { formatSourceLoadFailure, generate, inspectInputRoots } from "../../lib/generate.js";
+import {
+  formatSourceLoadFailure,
+  generate,
+  type GenerateResult,
+  inspectInputRoots,
+} from "../../lib/generate.js";
 import {
   buildConfigFilePaths,
   buildWatchTargets,
+  closeWatch,
   formatTriggerPaths,
   WatchScheduler,
   watchTargets,
@@ -187,14 +196,19 @@ async function generateOnce(
   }
 
   const plan = buildGeneratePlanFromResult(result);
+  // Files left as they are because their write was refused: not in the plan,
+  // since nothing is written or deleted for them, but not up to date either.
+  const refused = buildRefusedWrites(result);
 
   // Capture JSON data if in JSON mode
   if (logger.jsonMode) {
     logger.captureData("features", featureResults);
     logger.captureData("totalFiles", totalGenerated);
     logger.captureData("hasDiff", result.hasDiff);
+    logger.captureData("hasFailedRemoval", result.hasFailedRemoval);
     logger.captureData("skills", result.skills ?? []);
     logger.captureData("plan", plan);
+    logger.captureData("refused", refused);
   }
 
   // A source file that failed to load was already reported as an error, but
@@ -219,11 +233,103 @@ async function generateOnce(
         "Files are not up to date. Run 'rulesync generate' to update.",
         ErrorCodes.GENERATION_FAILED,
         1,
-        { plan },
+        { plan, refused },
       );
     }
 
     logger.success("✓ All files are up to date.");
+    return;
+  }
+
+  logGenerateSummary({
+    logger,
+    result,
+    plan,
+    refused,
+    totalGenerated,
+    features,
+    isPreview,
+    modePrefix,
+  });
+}
+
+const FAILED_REMOVAL_SENTENCE =
+  "Some files or directories could not be deleted, so the outputs are not up to date";
+
+/**
+ * The closing line of a `generate` run that is not `--check`: what was (or
+ * would be) written or deleted, or that everything is up to date, and the
+ * files whose write was refused.
+ */
+function logGenerateSummary({
+  logger,
+  result,
+  plan,
+  refused,
+  totalGenerated,
+  features,
+  isPreview,
+  modePrefix,
+}: {
+  logger: Logger;
+  result: GenerateResult;
+  plan: GeneratePlan;
+  refused: readonly RefusedWrite[];
+  totalGenerated: number;
+  features: readonly string[];
+  isPreview: boolean;
+  modePrefix: string;
+}): void {
+  // A refused write leaves a file (or a feature's part of it) as it is,
+  // although it is not what this run would make it, so "up to date" would be
+  // wrong for it. Counted once per file, though several features (rules and
+  // checks for AGENTS.md) refuse it, and not called "unchanged": another
+  // feature may still write its own part of the same file.
+  const refusedCount = countRefusedFiles(refused);
+  const refusedMessage =
+    refusedCount === 0
+      ? undefined
+      : isPreview
+        ? `${modePrefix} Would refuse to write ${refusedCount} file(s), which would stay out of date (see the warnings above)`
+        : `Refused to write ${refusedCount} file(s), which stay out of date (see the warnings above)`;
+  const logRefused = (): void => {
+    if (refusedMessage === undefined) return;
+    // Under `--json`, `data.refused` already lists the files, and each one's
+    // own warning is in `warnings`: a summary there would read as one more.
+    if (logger.jsonMode) {
+      logger.info(refusedMessage);
+    } else {
+      logger.warn(refusedMessage);
+    }
+  };
+
+  // A path the orphan sweep could not delete was warned about on its own, but
+  // a closing line that only counts what was written or deleted would read as
+  // if the run had done everything it decided on, so a line of its own follows
+  // it. Never set by a preview, which deletes nothing.
+  const logFailedRemoval = (): void => {
+    if (!result.hasFailedRemoval) return;
+    const failedRemovalMessage = `${FAILED_REMOVAL_SENTENCE} (see the warnings above)`;
+    // Under `--json`, `data.hasFailedRemoval` already says so, and each path's
+    // own warning is in `warnings`: a summary there would read as one more.
+    if (logger.jsonMode) {
+      logger.info(failedRemovalMessage);
+    } else {
+      logger.warn(failedRemovalMessage);
+    }
+  };
+
+  if (totalGenerated > 0) {
+    const parts = buildFeatureCountSummaryParts(result);
+    if (isPreview) {
+      logger.info(
+        `${modePrefix} Would write ${totalGenerated} file(s) total (${parts.join(" + ")})`,
+      );
+    } else {
+      logger.success(`🎉 All done! Written ${totalGenerated} file(s) total (${parts.join(" + ")})`);
+    }
+    logFailedRemoval();
+    logRefused();
     return;
   }
 
@@ -232,28 +338,42 @@ async function generateOnce(
   const writeRemovedCount = plan.operations.filter(
     (operation) => operation.action === "delete" && operation.kind === "file",
   ).length;
-
-  if (totalGenerated === 0) {
-    if (writeRemovedCount > 0 && result.hasDiff) {
-      logger.info(
-        isPreview
-          ? `${modePrefix} Would delete ${writeRemovedCount} file(s) and write none`
-          : `✓ Deleted ${writeRemovedCount} file(s); nothing else needed writing`,
-      );
-      return;
-    }
-    const enabledFeatures = features.join(", ");
-    logger.info(`✓ All files are up to date (${enabledFeatures})`);
+  if (writeRemovedCount > 0 && result.hasDiff) {
+    logger.info(
+      isPreview
+        ? `${modePrefix} Would delete ${writeRemovedCount} file(s) and write none`
+        : `✓ Deleted ${writeRemovedCount} file(s); nothing else needed writing`,
+    );
+    logFailedRemoval();
+    logRefused();
     return;
   }
-
-  const parts = buildFeatureCountSummaryParts(result);
-
-  if (isPreview) {
-    logger.info(`${modePrefix} Would write ${totalGenerated} file(s) total (${parts.join(" + ")})`);
-  } else {
-    logger.success(`🎉 All done! Written ${totalGenerated} file(s) total (${parts.join(" + ")})`);
+  // Nothing written, nor a file deleted, and a path the sweep could not
+  // delete: even when it deleted a directory, the outputs are not up to date.
+  if (result.hasFailedRemoval) {
+    logFailedRemoval();
+    logRefused();
+    return;
   }
+  if (refusedMessage !== undefined) {
+    logRefused();
+    return;
+  }
+  // The run reports a difference and has nothing to show for it: a change it
+  // decided on could not be applied, which its own warning has already named.
+  // "Up to date" would be wrong, and a `--check` right after would say so.
+  // Defensive: no known path reaches it, since failed removals are handled above.
+  if (!isPreview && result.hasDiff && plan.operations.length === 0) {
+    const pendingMessage =
+      "Some changes could not be applied, so the outputs are not up to date (see the warnings above)";
+    if (logger.jsonMode) {
+      logger.info(pendingMessage);
+    } else {
+      logger.warn(pendingMessage);
+    }
+    return;
+  }
+  logger.info(`✓ All files are up to date (${features.join(", ")})`);
 }
 
 /**
@@ -364,9 +484,7 @@ async function generateWatchCommand(logger: Logger, options: GenerateOptions): P
     const shutdown = (): void => {
       process.off("SIGINT", shutdown);
       process.off("SIGTERM", shutdown);
-      handle.close();
-      void scheduler
-        .close()
+      void closeWatch({ watcher: handle, scheduler })
         .catch((error: unknown) => {
           logger.error(`Failed to stop the watcher cleanly: ${formatError(error)}`);
         })

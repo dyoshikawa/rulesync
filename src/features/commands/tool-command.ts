@@ -181,9 +181,10 @@ export abstract class ToolCommand extends AiFile {
    * 2. Transform body content if needed
    * 3. Return a RulesyncCommand instance
    *
+   * @param options.logger Reports what the import cannot carry over as written.
    * @returns A RulesyncCommand instance
    */
-  abstract toRulesyncCommand(): RulesyncCommand;
+  abstract toRulesyncCommand(options?: { logger?: Logger }): RulesyncCommand;
 
   /**
    * Check if this tool is targeted by a RulesyncCommand based on its targets field.
