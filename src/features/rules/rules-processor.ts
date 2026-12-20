@@ -2984,6 +2984,11 @@ below, in addition to the built-in functions.`;
     if (factory === undefined || otherFactory === undefined) {
       return false;
     }
+    // A global-only target writes nothing in project scope, whatever project
+    // paths its class reports (`rovo` inherits Rovo Dev's).
+    if (factory.meta.supportsProject === false || otherFactory.meta.supportsProject === false) {
+      return false;
+    }
     const toPath = ({
       relativeDirPath,
       relativeFilePath,

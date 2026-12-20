@@ -4214,6 +4214,8 @@ globs: ["packages/api/**/*"]
         { otherTarget: "codexcli", expected: true },
         // mirrors its root rule to AGENTS.md
         { otherTarget: "rovodev", expected: true },
+        // global-only, so it writes no project files even though it reuses Rovo Dev's paths
+        { otherTarget: "rovo", expected: false },
         { otherTarget: "claudecode", expected: false },
         { otherTarget: "cursor", expected: false },
       ] as const)("should be $expected for amp and $otherTarget", ({ otherTarget, expected }) => {
