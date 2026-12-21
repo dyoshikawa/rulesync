@@ -1,3 +1,4 @@
+// cspell:ignore uploadpack uploadpackfilter -- git config sections of upload-pack (uploadpack.allowFilter, uploadpackfilter.allow)
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -34,11 +35,14 @@ import {
 } from "../utils/file.js";
 import {
   GitClientError,
+  GitCommitNotInHistoryError,
   checkGitAvailable,
   fetchSkillFiles,
   resetGitCheck,
+  resetGitHistoryDepths,
   resolveDefaultRef,
   resolveGitExcludePath,
+  resolveRefTarget,
   resolveRefToSha,
   validateGitUrl,
   validateRef,
@@ -57,6 +61,7 @@ describe("git-client", () => {
   afterEach(() => {
     vi.clearAllMocks();
     resetGitCheck();
+    resetGitHistoryDepths();
   });
 
   describe("validateGitUrl", () => {
@@ -242,6 +247,29 @@ describe("git-client", () => {
     });
   });
 
+  describe("resolveRefTarget", () => {
+    it.each([
+      { kind: "a branch", stdout: `${SHA}\trefs/heads/v1\n`, isTag: false },
+      { kind: "a tag", stdout: `${SHA}\trefs/tags/v1\n`, isTag: true },
+      {
+        kind: "an annotated tag",
+        stdout: `${"c".repeat(40)}\trefs/tags/v1\n${SHA}\trefs/tags/v1^{}\n`,
+        isTag: true,
+      },
+      {
+        kind: "a branch and a tag at the same commit",
+        stdout: `${SHA}\trefs/heads/v1\n${SHA}\trefs/tags/v1\n`,
+        isTag: true,
+      },
+    ])("tells whether the ref names a tag for $kind", async ({ stdout, isTag }) => {
+      mockExecFileAsync.mockResolvedValue({ stdout });
+      expect(await resolveRefTarget("https://example.com/repo.git", "v1")).toEqual({
+        sha: SHA,
+        isTag,
+      });
+    });
+  });
+
   describe("resolveGitExcludePath", () => {
     it("resolves a relative --git-path against cwd", async () => {
       mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
@@ -294,7 +322,7 @@ describe("git-client", () => {
   });
 
   describe("fetchSkillFiles", () => {
-    it("fetches and checks out the exact locked commit", async () => {
+    it("checks out a locked commit that is the ref's tip without fetching anything more", async () => {
       mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => ({
         stdout: args.includes("rev-parse") ? `${SHA}\n` : "",
         stderr: "",
@@ -310,9 +338,11 @@ describe("git-client", () => {
         skillsPath: "skills",
       });
 
-      expect(mockExecFileAsync).toHaveBeenCalledWith(
+      // The commit is never fetched by id: a remote serves commits no branch
+      // or tag holds, such as those of pull-request refs.
+      expect(mockExecFileAsync).not.toHaveBeenCalledWith(
         "git",
-        ["-C", "/tmp/test", "fetch", "--depth", "1", "origin", SHA],
+        expect.arrayContaining(["fetch"]),
         expect.any(Object),
       );
       expect(mockExecFileAsync).toHaveBeenCalledWith(
@@ -325,6 +355,294 @@ describe("git-client", () => {
         ["-C", "/tmp/test", "rev-parse", "HEAD"],
         expect.any(Object),
       );
+    });
+
+    /**
+     * Answers the git commands of a clone whose ref's tip is `tip` and whose
+     * history holds `SHA` once it was deepened `foundAfterFetches` times (never
+     * when undefined). The history is complete after `--unshallow`. A fetch
+     * asking for one of `refusedFilters` fails as a server that does not
+     * support it would.
+     */
+    const mockHistory = (params: {
+      tip: string;
+      foundAfterFetches: number | undefined;
+      refusedFilters?: string[];
+    }) => {
+      const { tip, foundAfterFetches, refusedFilters = [] } = params;
+      let fetches = 0;
+      let complete = false;
+      let checkedOut = false;
+      const found = () => foundAfterFetches !== undefined && fetches >= foundAfterFetches;
+      mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
+        if (args.includes("fetch")) {
+          const filter = args.find((arg) => arg.startsWith("--filter="));
+          if (filter !== undefined && refusedFilters.includes(filter)) {
+            throw Object.assign(new Error("Command failed: git fetch"), {
+              code: 128,
+              stderr: `fatal: filter '${filter.slice("--filter=".length).split(":")[0]}' not supported\n`,
+            });
+          }
+          fetches++;
+          complete ||= args.includes("--unshallow");
+        }
+        if (args.includes("checkout")) {
+          checkedOut = true;
+        }
+        if (args.includes("rev-list")) {
+          return { stdout: `${tip}\n${found() ? `${SHA}\n` : ""}`, stderr: "" };
+        }
+        if (args.includes("merge-base")) {
+          if (found()) {
+            return { stdout: "", stderr: "" };
+          }
+          throw Object.assign(new Error("Command failed: git merge-base"), { code: 1 });
+        }
+        if (args.includes("--is-shallow-repository")) {
+          return { stdout: complete ? "false\n" : "true\n", stderr: "" };
+        }
+        if (args.includes("rev-parse")) {
+          return { stdout: `${checkedOut ? SHA : tip}\n`, stderr: "" };
+        }
+        return { stdout: "", stderr: "" };
+      });
+      vi.mocked(createTempDirectory).mockResolvedValue("/tmp/test");
+      vi.mocked(removeTempDirectory).mockResolvedValue(undefined);
+      vi.mocked(directoryExists).mockResolvedValue(false);
+    };
+
+    const gitCommands = () =>
+      mockExecFileAsync.mock.calls.map((call) => (call[1] as string[]).join(" "));
+
+    const historyFetch = (depth: string) =>
+      `-C /tmp/test fetch --no-tags --filter=tree:0 ${depth} origin`;
+
+    it("deepens the clone step by step until the ref's history holds an older locked commit, then checks it out", async () => {
+      mockHistory({ tip: "b".repeat(40), foundAfterFetches: 2 });
+
+      await fetchSkillFiles({
+        url: "https://example.com/repo.git",
+        ref: "main",
+        resolvedRef: SHA,
+        skillsPath: "skills",
+      });
+
+      const commands = gitCommands();
+      const listing = "-C /tmp/test rev-list HEAD";
+      expect(commands.filter((command) => command.includes(" fetch "))).toEqual([
+        historyFetch("--depth=64"),
+        historyFetch("--depth=512"),
+      ]);
+      expect(commands.lastIndexOf(listing)).toBeGreaterThan(
+        commands.indexOf(historyFetch("--depth=512")),
+      );
+      expect(commands.indexOf(`-C /tmp/test checkout --detach ${SHA}`)).toBeGreaterThan(
+        commands.lastIndexOf(listing),
+      );
+      // The commit is never fetched by id, nor looked up while the history is
+      // shallow, which git before 2.45 would turn into a fetch on demand.
+      expect(commands.some((command) => command.includes(`origin ${SHA}`))).toBe(false);
+      expect(commands.some((command) => command.includes("merge-base"))).toBe(false);
+      for (const call of mockExecFileAsync.mock.calls) {
+        if ((call[1] as string[]).includes("fetch")) {
+          expect(call[2]).toMatchObject({ timeout: 300_000 });
+        }
+      }
+    });
+
+    it("tests ancestry with merge-base, never fetching on demand, once the whole history is fetched", async () => {
+      mockHistory({ tip: "b".repeat(40), foundAfterFetches: 4 });
+
+      await fetchSkillFiles({
+        url: "https://example.com/repo.git",
+        ref: "main",
+        resolvedRef: SHA,
+        skillsPath: "skills",
+      });
+
+      const commands = gitCommands();
+      const ancestryCheck = `-C /tmp/test merge-base --is-ancestor ${SHA} HEAD`;
+      expect(commands.indexOf(ancestryCheck)).toBeGreaterThan(
+        commands.indexOf(historyFetch("--unshallow")),
+      );
+      expect(commands.indexOf(`-C /tmp/test checkout --detach ${SHA}`)).toBeGreaterThan(
+        commands.indexOf(ancestryCheck),
+      );
+      const ancestryCall = mockExecFileAsync.mock.calls.find((call) =>
+        (call[1] as string[]).includes("merge-base"),
+      );
+      expect(ancestryCall?.[2]).toMatchObject({ env: { GIT_NO_LAZY_FETCH: "1" } });
+    });
+
+    it("asks for commits and trees again when the server refuses the tree filter", async () => {
+      mockHistory({
+        tip: "b".repeat(40),
+        foundAfterFetches: 1,
+        refusedFilters: ["--filter=tree:0"],
+      });
+
+      await fetchSkillFiles({
+        url: "https://example.com/repo.git",
+        ref: "main",
+        resolvedRef: SHA,
+        skillsPath: "skills",
+      });
+
+      expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual([
+        historyFetch("--depth=64"),
+        "-C /tmp/test fetch --no-tags --filter=blob:none --depth=64 origin",
+      ]);
+      expect(gitCommands()).toContain(`-C /tmp/test checkout --detach ${SHA}`);
+    });
+
+    it("fails once the server refuses the clone's own filter too", async () => {
+      mockHistory({
+        tip: "b".repeat(40),
+        foundAfterFetches: 1,
+        refusedFilters: ["--filter=tree:0", "--filter=blob:none"],
+      });
+
+      await expect(
+        fetchSkillFiles({
+          url: "https://example.com/repo.git",
+          ref: "main",
+          resolvedRef: SHA,
+          skillsPath: "skills",
+        }),
+      ).rejects.toThrow(GitClientError);
+      expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual([
+        historyFetch("--depth=64"),
+        "-C /tmp/test fetch --no-tags --filter=blob:none --depth=64 origin",
+      ]);
+    });
+
+    // A server that ignores filters makes every filtered fetch print this warning.
+    const IGNORED_FILTER_WARNING = "warning: filtering not recognized by server, ignoring\n";
+
+    it.each([
+      {
+        name: "a dropped connection after the server ignored the filter",
+        failure: { code: 128, stderr: `${IGNORED_FILTER_WARNING}fatal: early EOF\n` },
+      },
+      {
+        name: "a timeout after the server ignored the filter",
+        failure: { killed: true, signal: "SIGTERM", stderr: IGNORED_FILTER_WARNING },
+      },
+      {
+        name: "a timeout, whatever was printed before it",
+        failure: {
+          killed: true,
+          signal: "SIGTERM",
+          stderr: "fatal: filter 'tree' not supported\n",
+        },
+      },
+    ])(
+      "does not retry a history fetch that failed for another reason: $name",
+      async ({ failure }) => {
+        mockHistory({ tip: "b".repeat(40), foundAfterFetches: 1 });
+        const answer = mockExecFileAsync.getMockImplementation();
+        mockExecFileAsync.mockImplementation(async (file: string, args: string[]) => {
+          if (args.includes("fetch")) {
+            throw Object.assign(new Error("Command failed: git fetch"), failure);
+          }
+          return answer?.(file, args);
+        });
+
+        await expect(
+          fetchSkillFiles({
+            url: "https://example.com/repo.git",
+            ref: "main",
+            resolvedRef: SHA,
+            skillsPath: "skills",
+          }),
+        ).rejects.toThrow(GitClientError);
+        expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual([
+          historyFetch("--depth=64"),
+        ]);
+      },
+    );
+
+    it("goes straight to the depth that held the commit when the same commit is checked again", async () => {
+      const fetch = () =>
+        fetchSkillFiles({
+          url: "https://example.com/repo.git",
+          ref: "main",
+          resolvedRef: SHA,
+          skillsPath: "skills",
+        });
+      mockHistory({ tip: "b".repeat(40), foundAfterFetches: 3 });
+      await fetch();
+      mockExecFileAsync.mockClear();
+      mockHistory({ tip: "b".repeat(40), foundAfterFetches: 1 });
+
+      await fetch();
+
+      expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual([
+        historyFetch("--depth=4096"),
+      ]);
+    });
+
+    it("refuses a locked commit the ref's whole history does not hold, before checking it out", async () => {
+      mockHistory({ tip: "b".repeat(40), foundAfterFetches: undefined });
+
+      const fetching = fetchSkillFiles({
+        url: "https://example.com/repo.git",
+        ref: "main",
+        resolvedRef: SHA,
+        skillsPath: "skills",
+      });
+
+      await expect(fetching).rejects.toThrow(GitCommitNotInHistoryError);
+      await expect(fetching).rejects.toThrow(
+        `Commit ${SHA} is not in the history of "main" in https://example.com/repo.git`,
+      );
+      expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual([
+        historyFetch("--depth=64"),
+        historyFetch("--depth=512"),
+        historyFetch("--depth=4096"),
+        historyFetch("--unshallow"),
+      ]);
+      expect(mockExecFileAsync).not.toHaveBeenCalledWith(
+        "git",
+        expect.arrayContaining(["checkout"]),
+        expect.any(Object),
+      );
+      expect(removeTempDirectory).toHaveBeenCalledWith("/tmp/test");
+    });
+
+    it("refuses a clone that does not start at the commit its ref was resolved to", async () => {
+      mockHistory({ tip: "b".repeat(40), foundAfterFetches: 0 });
+
+      await expect(
+        fetchSkillFiles({
+          url: "https://example.com/repo.git",
+          ref: "v1",
+          resolvedRef: SHA,
+          refTip: "c".repeat(40),
+          skillsPath: "skills",
+        }),
+      ).rejects.toThrow(
+        `Cloned "v1" of https://example.com/repo.git at ${"b".repeat(40)}, but it was resolved to ${"c".repeat(40)}`,
+      );
+      expect(mockExecFileAsync).not.toHaveBeenCalledWith(
+        "git",
+        expect.arrayContaining(["checkout"]),
+        expect.any(Object),
+      );
+    });
+
+    it("checks out a locked commit from a clone that starts at the commit its ref was resolved to", async () => {
+      mockHistory({ tip: "b".repeat(40), foundAfterFetches: 1 });
+
+      await fetchSkillFiles({
+        url: "https://example.com/repo.git",
+        ref: "v1",
+        resolvedRef: SHA,
+        refTip: "b".repeat(40),
+        skillsPath: "skills",
+      });
+
+      expect(gitCommands()).toContain(`-C /tmp/test checkout --detach ${SHA}`);
     });
 
     it("rejects a checkout that does not match the locked commit", async () => {
@@ -518,6 +836,80 @@ describe("git-client", () => {
       expect(files).toHaveLength(1);
       expect(files[0]?.relativePath).toBe("file.md");
       expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.stringContaining("symlink"));
+    });
+
+    describe("control characters in the names of a fetched repository", () => {
+      // ESC sequences that erase the line and recolor it, an OSC window title
+      // ended by BEL, and the 8-bit CSI introducer U+009B.
+      const NAME = "v3\u001b[2K\u001b]0;TITLE\u0007\u001b[32mFORGED\u009b0m";
+      // oxlint-disable-next-line no-control-regex
+      const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
+
+      beforeEach(() => {
+        mockExecFileAsync.mockResolvedValue({ stdout: "", stderr: "" });
+        vi.mocked(createTempDirectory).mockResolvedValue("/tmp/test");
+        vi.mocked(removeTempDirectory).mockResolvedValue(undefined);
+        vi.mocked(readFileContent).mockResolvedValue("content");
+      });
+
+      const warnings = () => vi.mocked(logger.warn).mock.calls.map(([message]) => message);
+
+      it("keeps them out of the warning for a skipped symlink", async () => {
+        vi.mocked(directoryExists).mockImplementation(
+          async (p: string) => p.endsWith("skills") || p.endsWith("alpha"),
+        );
+        vi.mocked(listDirectoryEntryNames).mockImplementation(async (d: string) =>
+          d.endsWith("skills") ? ["alpha"] : [NAME, "SKILL.md"],
+        );
+        vi.mocked(isSymlink).mockImplementation(async (p: string) => p.endsWith(NAME));
+        vi.mocked(getFileSizeAndExecutableBit).mockResolvedValue({ size: 10, executable: false });
+
+        await fetchSkillFiles({
+          url: "https://example.com/repo.git",
+          ref: "main",
+          skillsPath: "skills",
+          logger,
+        });
+
+        expect(warnings()).toEqual(['Skipping symlink "alpha/v3[2K]0;TITLE[32mFORGED0m".']);
+      });
+
+      it("keeps them out of the warning for a skipped oversized file", async () => {
+        vi.mocked(directoryExists).mockImplementation(async (p: string) => p.endsWith("skills"));
+        vi.mocked(listDirectoryEntryNames).mockResolvedValue([NAME, "SKILL.md"]);
+        vi.mocked(getFileSizeAndExecutableBit).mockImplementation(async (p: string) => ({
+          size: p.endsWith(NAME) ? 11 * 1024 * 1024 : 10,
+          executable: false,
+        }));
+
+        const files = await fetchSkillFiles({
+          url: "https://example.com/repo.git",
+          ref: "main",
+          skillsPath: "skills",
+          logger,
+        });
+
+        expect(files.map((file) => file.relativePath)).toEqual(["SKILL.md"]);
+        expect(warnings()).toHaveLength(1);
+        expect(warnings()[0]).toMatch(/^Skipping file "v3\[2K\]0;TITLE\[32mFORGED0m" \(/);
+        expect(warnings()[0]).not.toMatch(CONTROL_CHARACTER);
+      });
+
+      it("keeps the C1 controls of skillsPath out of the warning for an unsafe start directory", async () => {
+        vi.mocked(directoryExists).mockResolvedValue(true);
+        vi.mocked(resolvedRelativePath).mockResolvedValue("../outside");
+
+        await fetchSkillFiles({
+          url: "https://example.com/repo.git",
+          ref: "main",
+          skillsPath: "skills\u009b31m",
+          logger,
+        });
+
+        expect(warnings()).toEqual([
+          'Skipping "skills31m" from https://example.com/repo.git: it resolves outside the repository through a symlink.',
+        ]);
+      });
     });
 
     it("returns no files and warns when skillsPath resolves outside the clone through a symlink", async () => {
@@ -808,6 +1200,161 @@ describe("git-client", () => {
       expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
         expect.stringContaining("resolves outside the repository"),
       );
+    });
+
+    describe("a locked commit", () => {
+      /** Commits `content` as skills/demo/SKILL.md on the checked-out branch and returns the commit. */
+      const commitSkill = async (repoDir: string, content: string): Promise<string> => {
+        await mkdir(join(repoDir, "skills", "demo"), { recursive: true });
+        await writeFile(join(repoDir, "skills", "demo", "SKILL.md"), content);
+        await git(repoDir, ["add", "-A"]);
+        await git(repoDir, ["commit", "-q", "-m", content.trim()]);
+        const { stdout } = await git(repoDir, ["rev-parse", "HEAD"]);
+        return stdout.trim();
+      };
+
+      /** Adds `count` commits that change nothing on top of `main`, in one `git fast-import`. */
+      const appendEmptyCommits = async (repoDir: string, count: number): Promise<void> => {
+        const { stdout: head } = await git(repoDir, ["rev-parse", "HEAD"]);
+        const stream = Array.from({ length: count }, (_, index) =>
+          [
+            "commit refs/heads/main",
+            "committer test <t@example.com> 1700000000 +0000",
+            "data 4",
+            "pad",
+            ...(index === 0 ? [`from ${head.trim()}`] : []),
+            "",
+          ].join("\n"),
+        ).join("\n");
+        const { execFileSync } =
+          await vi.importActual<typeof import("node:child_process")>("node:child_process");
+        execFileSync("git", ["-C", repoDir, "fast-import", "--quiet"], { input: `${stream}\n` });
+      };
+
+      /**
+       * A repository whose `main` holds `trusted v1` and then `trusted v2`
+       * (tagged `v2`) and `trusted v3`, followed by `laterCommits` commits that
+       * change nothing, plus a commit `untrusted` branched off v1 that only
+       * `refs/pull/7/head` holds, or no ref at all. With `allowFilter`, it
+       * serves partial clones, which leave out what is not asked for; with
+       * `"blob:none"`, only those that leave out file contents.
+       */
+      const createRepoWithSideCommit = async (params: {
+        pullRef: boolean;
+        allowFilter?: boolean | "blob:none";
+        laterCommits?: number;
+      }) => {
+        const { pullRef, allowFilter = false, laterCommits = 0 } = params;
+        const repoDir = join(testDir, "src");
+        await mkdir(repoDir, { recursive: true });
+        await git(repoDir, ["init", "-q", "-b", "main"]);
+        if (allowFilter) {
+          await git(repoDir, ["config", "uploadpack.allowFilter", "true"]);
+        }
+        if (allowFilter === "blob:none") {
+          await git(repoDir, ["config", "uploadpackfilter.allow", "false"]);
+          await git(repoDir, ["config", "uploadpackfilter.blob:none.allow", "true"]);
+        }
+        const v1 = await commitSkill(repoDir, "trusted v1\n");
+        await git(repoDir, ["checkout", "-q", "-b", "side"]);
+        const untrusted = await commitSkill(repoDir, "untrusted\n");
+        if (pullRef) {
+          await git(repoDir, ["update-ref", "refs/pull/7/head", untrusted]);
+        }
+        await git(repoDir, ["checkout", "-q", "main"]);
+        await git(repoDir, ["branch", "-q", "-D", "side"]);
+        const v2 = await commitSkill(repoDir, "trusted v2\n");
+        await git(repoDir, ["tag", "v2"]);
+        const v3 = await commitSkill(repoDir, "trusted v3\n");
+        if (laterCommits > 0) {
+          await appendEmptyCommits(repoDir, laterCommits);
+        }
+        return { repoDir, url: `file://${repoDir}`, v1, v2, v3, untrusted };
+      };
+
+      it("checks out an older commit from the history of the ref", async () => {
+        const { url, v1 } = await createRepoWithSideCommit({ pullRef: false });
+
+        const files = await fetchSkillFiles({
+          url,
+          ref: "main",
+          resolvedRef: v1,
+          skillsPath: "skills",
+        });
+
+        expect(files.map(({ relativePath, content }) => ({ relativePath, content }))).toEqual([
+          { relativePath: join("demo", "SKILL.md"), content: "trusted v1\n" },
+        ]);
+      });
+
+      it("checks the history of a tag", async () => {
+        const { url, v1, v3 } = await createRepoWithSideCommit({ pullRef: false });
+
+        const files = await fetchSkillFiles({
+          url,
+          ref: "v2",
+          resolvedRef: v1,
+          skillsPath: "skills",
+        });
+        expect(files.map(({ content }) => content)).toEqual(["trusted v1\n"]);
+
+        await expect(
+          fetchSkillFiles({ url, ref: "v2", resolvedRef: v3, skillsPath: "skills" }),
+        ).rejects.toThrow(GitCommitNotInHistoryError);
+      });
+
+      it.each([
+        { holder: "only a pull-request ref", pullRef: true, allowFilter: false },
+        { holder: "no ref", pullRef: false, allowFilter: false },
+        { holder: "only a pull-request ref", pullRef: true, allowFilter: true },
+        { holder: "no ref", pullRef: false, allowFilter: true },
+      ])(
+        "refuses a commit that $holder holds (partial clone: $allowFilter)",
+        async ({ pullRef, allowFilter }) => {
+          const { url, untrusted } = await createRepoWithSideCommit({ pullRef, allowFilter });
+
+          await expect(
+            fetchSkillFiles({ url, ref: "main", resolvedRef: untrusted, skillsPath: "skills" }),
+          ).rejects.toThrow(`Commit ${untrusted} is not in the history of "main"`);
+        },
+      );
+
+      it.each([false, true, "blob:none"] as const)(
+        "deepens the clone past its first step to find an older commit (partial clone: %s)",
+        async (allowFilter) => {
+          const { url, v1 } = await createRepoWithSideCommit({
+            pullRef: true,
+            allowFilter,
+            laterCommits: 70,
+          });
+
+          const files = await fetchSkillFiles({
+            url,
+            ref: "main",
+            resolvedRef: v1,
+            skillsPath: "skills",
+          });
+
+          expect(files.map(({ content }) => content)).toEqual(["trusted v1\n"]);
+        },
+      );
+
+      it("refuses a branch standing in for the tag of the same name", async () => {
+        const { repoDir, url, v2, untrusted } = await createRepoWithSideCommit({ pullRef: true });
+        // `git clone --branch v2` takes this branch over the tag `v2`.
+        await git(repoDir, ["branch", "v2", untrusted]);
+
+        await expect(resolveRefTarget(url, "v2")).rejects.toThrow(/ambiguous/);
+        await expect(
+          fetchSkillFiles({
+            url,
+            ref: "v2",
+            resolvedRef: untrusted,
+            refTip: v2,
+            skillsPath: "skills",
+          }),
+        ).rejects.toThrow(`Cloned "v2" of ${url} at ${untrusted}, but it was resolved to ${v2}`);
+      });
     });
   });
 
