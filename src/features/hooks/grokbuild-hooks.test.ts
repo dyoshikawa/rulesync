@@ -804,19 +804,27 @@ describe("GrokbuildHooks failClosed (issue #2498)", () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  it("drops failClosed on import from events Grok ignores it on, and non-boolean values", () => {
+  it("drops failClosed on import from events Grok ignores it on, and keeps a non-boolean one as written", () => {
     const logger = createMockLogger();
-    const imported = fromToolFile({
+    const rulesyncHooks = fromToolFile({
       hooks: {
         PostToolUse: [{ hooks: [{ type: "command", command: "./post.sh", failClosed: true }] }],
-        PreToolUse: [{ hooks: [{ type: "command", command: "./guard.sh", failClosed: "yes" }] }],
+        PreToolUse: [
+          { hooks: [{ type: "command", command: "./guard.sh", failClosed: "yes" }] },
+          { hooks: [{ type: "command", command: "./unset.sh", failClosed: null }] },
+        ],
       },
-    })
-      .toRulesyncHooks({ logger })
-      .getJson().hooks;
+    }).toRulesyncHooks({ logger });
+    const imported = rulesyncHooks.getJson().hooks;
 
     expect(imported.postToolUse).toEqual([{ type: "command", command: "./post.sh" }]);
-    expect(imported.preToolUse).toEqual([{ type: "command", command: "./guard.sh" }]);
+    // Kept for the schema (import) and convert to refuse, not dropped to fail
+    // open; `null` reads as unset.
+    expect(imported.preToolUse).toEqual([
+      { type: "command", command: "./guard.sh", failClosed: "yes" },
+      { type: "command", command: "./unset.sh" },
+    ]);
+    expect(rulesyncHooks.validate().success).toBe(false);
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(
         'Dropping "failClosed" from an imported "command" hook on "postToolUse"',

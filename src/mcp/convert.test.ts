@@ -1,9 +1,11 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { RULESYNC_CONFIG_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../utils/file.js";
+import { ensureDir, fileExists, writeFileContent } from "../utils/file.js";
 import { convertTools, executeConvert, type McpConvertResult } from "./convert.js";
 
 describe("MCP Convert Tools", () => {
@@ -257,6 +259,37 @@ Body.
       const parsed: McpConvertResult = JSON.parse(jsonResult);
       expect(parsed.success).toBe(true);
     });
+
+    it.skipIf(process.platform === "win32")(
+      "rejects an output root inside .rulesync/ that the configuration file declares",
+      async () => {
+        const outside = await setupTestDirectory();
+        try {
+          await writeFileContent(join(outside.testDir, "secret.md"), "OUTSIDE-SECRET\n");
+          await ensureDir(join(testDir, ".rulesync", "x", ".claude", "rules"));
+          await symlink(
+            join(outside.testDir, "secret.md"),
+            join(testDir, ".rulesync", "x", ".claude", "rules", "k.md"),
+          );
+          await writeFileContent(
+            join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+            JSON.stringify({ outputRoots: [join(".rulesync", "x")] }),
+          );
+
+          const result = await executeConvert({ from: "claudecode", to: ["cursor"] });
+
+          expect(result.success).toBe(false);
+          expect(result.error).toContain(
+            "outputRoots (as resolved) must not lie inside the .rulesync source directory",
+          );
+          expect(
+            await fileExists(join(testDir, ".rulesync", "x", ".cursor", "rules", "k.mdc")),
+          ).toBe(false);
+        } finally {
+          await outside.cleanup();
+        }
+      },
+    );
 
     it("should succeed with 0 counts when no source files exist", async () => {
       const result = await executeConvert({

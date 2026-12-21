@@ -26,6 +26,7 @@ import { calculateTotalCount, pickFeatureCounts } from "../utils/result.js";
 import { truncateText } from "../utils/truncate.js";
 import { runMcpOperation } from "./command-runner.js";
 import {
+  assertConfigRootsWithinCwd,
   assertOptionalPathOptionWithinCwd,
   assertPathOptionsWithinCwd,
   assertPathOptionWithinCwd,
@@ -298,13 +299,9 @@ async function assertGeneratePathOptionsWithinCwd(options: GenerateOptions): Pro
 /**
  * When the caller chose which configuration file is loaded (`configPath`, or
  * `inputRoot`, which anchors the configuration lookup), the roots that file
- * declares are effectively caller-supplied too: a file the agent points at —
- * one inside `node_modules`, say — could otherwise carry absolute
- * `outputRoots`/`inputRoots` anywhere on the machine. Confine the resolved
- * roots the same way as the arguments. The project's own default
- * configuration is the user's, and keeps working as it does on the CLI.
- * Under `global`, the resolver replaces the output roots with the home
- * directory, which is not the caller's choice and is left alone.
+ * declares are effectively caller-supplied too, so they are confined the same
+ * way as the arguments (see `assertConfigRootsWithinCwd`). The project's own
+ * default configuration is the user's, and keeps working as it does on the CLI.
  */
 async function assertResolvedRootsWithinCwd({
   options,
@@ -316,20 +313,7 @@ async function assertResolvedRootsWithinCwd({
   if (options.configPath === undefined && options.inputRoot === undefined) {
     return;
   }
-  await assertPathOptionWithinCwd({
-    path: config.getConfigFilePath(),
-    label: "configPath (as resolved)",
-  });
-  if (!config.getGlobal()) {
-    await assertPathOptionsWithinCwd({
-      paths: config.getOutputRoots(),
-      label: "outputRoots (as resolved from the configuration file)",
-    });
-  }
-  await assertPathOptionsWithinCwd({
-    paths: config.getInputRoots(),
-    label: "inputRoots (as resolved from the configuration file)",
-  });
+  await assertConfigRootsWithinCwd({ config });
 }
 
 /**
