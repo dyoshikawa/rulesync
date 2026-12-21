@@ -180,6 +180,172 @@ Body
   });
 });
 
+describe("fileContentsEquivalent with ordered key paths", () => {
+  const generated = JSON.stringify(
+    {
+      model: "x",
+      permission: { "*": "ask", bash: { "*": "allow", "rm *": "deny" } },
+    },
+    null,
+    2,
+  );
+  const ordered = [["permission"]] as const;
+
+  it("treats the same entries in another key order inside an ordered subtree as different", () => {
+    // A key's own patterns: the deny written before the catch-all allow.
+    expect(
+      fileContentsEquivalent({
+        filePath: "opencode.jsonc",
+        expected: generated,
+        existing: JSON.stringify({
+          model: "x",
+          permission: { "*": "ask", bash: { "rm *": "deny", "*": "allow" } },
+        }),
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(false);
+    // The keys of the ordered object itself.
+    expect(
+      fileContentsEquivalent({
+        filePath: "opencode.jsonc",
+        expected: generated,
+        existing: JSON.stringify({
+          model: "x",
+          permission: { bash: { "*": "allow", "rm *": "deny" }, "*": "ask" },
+        }),
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(false);
+  });
+
+  it("reaches a nested ordered path", () => {
+    const nested = (bash: Record<string, string>) =>
+      JSON.stringify({ security: { accessPreset: "ask", permissions: { bash } } });
+
+    expect(
+      fileContentsEquivalent({
+        filePath: "deepcode_config.json",
+        expected: nested({ "*push": "ask", "git *": "deny" }),
+        existing: nested({ "git *": "deny", "*push": "ask" }),
+        orderedKeyPaths: [["security", "permissions"]],
+      }),
+    ).toBe(false);
+    // `security`'s own keys lie outside the ordered path.
+    expect(
+      fileContentsEquivalent({
+        filePath: "deepcode_config.json",
+        expected: JSON.stringify({ security: { accessPreset: "ask", sandbox: {} } }),
+        existing: JSON.stringify({ security: { sandbox: {}, accessPreset: "ask" } }),
+        orderedKeyPaths: [["security", "permissions"]],
+      }),
+    ).toBe(true);
+  });
+
+  it("still ignores key order outside the ordered subtrees and in files without them", () => {
+    const reorderedOutside = JSON.stringify({
+      permission: { "*": "ask", bash: { "*": "allow", "rm *": "deny" } },
+      model: "x",
+    });
+
+    expect(
+      fileContentsEquivalent({
+        filePath: "opencode.jsonc",
+        expected: generated,
+        existing: reorderedOutside,
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(true);
+    const reorderedInside = JSON.stringify({
+      model: "x",
+      permission: { bash: { "rm *": "deny", "*": "allow" }, "*": "ask" },
+    });
+    expect(
+      fileContentsEquivalent({
+        filePath: "opencode.jsonc",
+        expected: generated,
+        existing: reorderedInside,
+      }),
+    ).toBe(true);
+  });
+
+  it("treats comments and whitespace inside an ordered subtree as equivalent", () => {
+    const existing = [
+      "{",
+      '  "model": "x",',
+      "  // Kept by hand.",
+      '  "permission": {',
+      '    "*": "ask",',
+      '    "bash": {"*": "allow",   /* the default */ "rm *": "deny"}',
+      "  }",
+      "}",
+    ].join("\n");
+
+    expect(
+      fileContentsEquivalent({
+        filePath: "opencode.jsonc",
+        expected: generated,
+        existing,
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(true);
+  });
+
+  it("compares arrays under an ordered path element by element", () => {
+    expect(
+      fileContentsEquivalent({
+        filePath: "settings.json",
+        expected: JSON.stringify({ permission: { rules: [{ a: 1, b: 2 }] } }),
+        existing: JSON.stringify({ permission: { rules: [{ b: 2, a: 1 }] } }),
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(false);
+  });
+
+  it("compares key order under an ordered path in Markdown frontmatter", () => {
+    const agent = (permission: Record<string, unknown>, description = "Reviews") =>
+      stringifyFrontmatter("You review changes.", { description, mode: "subagent", permission });
+    const safe = agent({ bash: { "*": "allow", "rm *": "deny" } });
+    const unsafe = agent({ bash: { "rm *": "deny", "*": "allow" } });
+
+    expect(
+      fileContentsEquivalent({
+        filePath: "reviewer.md",
+        expected: safe,
+        existing: unsafe,
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(false);
+    // Frontmatter keys outside the ordered path, and files without one, still
+    // compare regardless of key order.
+    expect(
+      fileContentsEquivalent({
+        filePath: "reviewer.md",
+        expected: safe,
+        existing: stringifyFrontmatter("You review changes.", {
+          permission: { bash: { "*": "allow", "rm *": "deny" } },
+          mode: "subagent",
+          description: "Reviews",
+        }),
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(true);
+    expect(
+      fileContentsEquivalent({ filePath: "reviewer.md", expected: safe, existing: unsafe }),
+    ).toBe(true);
+  });
+
+  it("treats a path missing from both documents as equivalent", () => {
+    expect(
+      fileContentsEquivalent({
+        filePath: "opencode.jsonc",
+        expected: '{"permissions": []}',
+        existing: '{ "permissions": [] }',
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(true);
+  });
+});
+
 describe("fileContentIsNonEmptyDocument", () => {
   it("should be true only for a parseable document with content", () => {
     expect(fileContentIsNonEmptyDocument({ filePath: "a.json", content: '{"a":1}' })).toBe(true);

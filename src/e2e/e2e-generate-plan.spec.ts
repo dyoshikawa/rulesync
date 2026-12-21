@@ -344,6 +344,48 @@ describe("E2E: generate --json mutation plan", () => {
     });
   });
 
+  it("should report a permission map whose order alone changes as a key write", async () => {
+    const testDir = getTestDir();
+    const configPath = join(testDir, "opencode.json");
+    const run = (extraArgs: string[]) =>
+      runGenerateJson(extraArgs, { target: "opencodev1", feature: "permissions" });
+
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ permission: { bash: { "*": "allow", "rm *": "deny" } } }),
+    );
+    await writeFileContent(configPath, "{}\n");
+    expect((await run([])).success).toBe(true);
+    // The same rules in the order OpenCode lets the allow win in.
+    const config = JSON.parse(await readFileContent(configPath));
+    expect(Object.keys(config.permission.bash)).toEqual(["*", "rm *"]);
+    config.permission.bash = { "rm *": "deny", "*": "allow" };
+    await writeFileContent(configPath, JSON.stringify(config, null, 2));
+
+    const expectedPlan = {
+      version: 4,
+      operations: [
+        { action: "write", kind: "file", feature: "permissions", path: "opencode.json" },
+        {
+          action: "write",
+          kind: "key",
+          feature: "permissions",
+          path: "opencode.json",
+          key: "permission",
+          keyPath: ["permission"],
+        },
+      ],
+    };
+    expect((await run(["--dry-run"])).data?.plan).toEqual(expectedPlan);
+    const apply = await run([]);
+    expect(apply.success).toBe(true);
+    expect(apply.data?.plan).toEqual(expectedPlan);
+    expect(Object.keys(JSON.parse(await readFileContent(configPath)).permission.bash)).toEqual([
+      "*",
+      "rm *",
+    ]);
+  });
+
   it("should report retracting the Qwen Code mcpServers key as a key deletion", async () => {
     const testDir = getTestDir();
     const settingsPath = join(testDir, ".qwen", "settings.json");

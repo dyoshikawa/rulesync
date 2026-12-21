@@ -1124,6 +1124,16 @@ describe("DeepcodePermissions", () => {
     });
   });
 
+  it("should compare the key order of its ordered subtree when checking for changes", async () => {
+    // DeepCode breaks specificity ties by key order.
+    const permissions = await DeepcodePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissionsFrom({ permission: { bash: { "rm *": "deny" } } }),
+    });
+
+    expect(permissions.getOrderedKeyPaths()).toEqual([["security", "permissions"]]);
+  });
+
   it("should replace only security.permissions and keep every other key", async () => {
     await writeFileContent(
       join(testDir, "deepcode_config.json"),

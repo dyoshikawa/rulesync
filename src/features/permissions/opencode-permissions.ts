@@ -12,6 +12,7 @@ import type {
   PermissionAction,
   PermissionsConfig,
 } from "../../types/permissions.js";
+import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
@@ -33,10 +34,14 @@ import {
   opencodeMcpToolPermissionKey,
   sanitizeOpencodeMcpNamePart,
 } from "../shared/opencode-family-mcp-tool-keys.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  PERMISSION_MAP_ORDERED_KEYS,
+  sharedConfigFileKey,
+} from "../shared/shared-config-gateway.js";
 import {
   orderIntegerLikeRestrictionsLast,
-  restateAllToolsRestrictionsLast,
+  orderLastMatchPermission,
 } from "./last-match-restate.js";
 import {
   collapseActionOnlyPermission,
@@ -628,7 +633,7 @@ export class OpencodePermissions extends ToolPermissions {
     const overridePermission = rulesyncJson[this.layout.toolTarget]?.permission ?? {};
 
     const isV2 = this.layout.configVersion === "v2";
-    const restated = restateAllToolsRestrictionsLast({
+    const restated = orderLastMatchPermission({
       sharedPermission: toOpencodeSharedPermission({
         permission: rulesyncJson.permission ?? {},
         allToolsOverride: Object.hasOwn(overridePermission, "*")
@@ -645,6 +650,8 @@ export class OpencodePermissions extends ToolPermissions {
       actionOnlyKeys: isV2
         ? OPENCODE_V2_ACTION_ONLY_PERMISSION_KEYS
         : OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
+      // V2 matches the actions its keys are written as (`bash` as `shell`).
+      ...(isV2 && { matchedName: toOpencodeV2PermissionAction }),
       logger,
     });
 
@@ -686,6 +693,17 @@ export class OpencodePermissions extends ToolPermissions {
       }),
       validate: true,
     });
+  }
+
+  /**
+   * OpenCode 1.x and MiMo Code apply the last matching `permission` rule, in
+   * key order across keys and within each key, so a file holding the
+   * generated rules in another order is not up to date. OpenCode 2.x writes
+   * the ordered `permissions` array instead, which is compared in order
+   * anyway.
+   */
+  override getOrderedKeyPaths(): OrderedKeyPaths {
+    return PERMISSION_MAP_ORDERED_KEYS.map((key) => [key]);
   }
 
   toRulesyncPermissions(): RulesyncPermissions {

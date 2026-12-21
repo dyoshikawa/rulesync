@@ -61,6 +61,16 @@ describe("KiloPermissions", () => {
     expect(json.permission).toEqual({});
   });
 
+  it("should compare the key order of its ordered subtree when checking for changes", async () => {
+    // Kilo applies the last matching `permission` rule.
+    const permissions = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: withKiloPermission({ bash: { "rm *": "deny" } }),
+    });
+
+    expect(permissions.getOrderedKeyPaths()).toEqual([["permission"]]);
+  });
+
   it("should merge rulesync permission into existing kilo.jsonc", async () => {
     await writeFileContent(join(testDir, "kilo.jsonc"), JSON.stringify({ model: "x" }));
     const rulesyncPermissions = new RulesyncPermissions({
