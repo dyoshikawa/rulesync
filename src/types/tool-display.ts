@@ -98,8 +98,6 @@ export const TOOL_DISPLAY: ReadonlyArray<ToolDisplayEntry> = [
   { key: "gajaecode", label: "Gajae-Code", group: "ai" },
   { key: "zed", label: "Zed", group: "ai" },
   { key: "zcode", label: "ZCode (Z.ai)", group: "ai" },
-  { key: "workbuddy", label: "WorkBuddy", group: "ai" },
-  { key: "workbuddy-ai", label: "WorkBuddy AI", group: "ai" },
   { key: "zcode-plugin", label: "ZCode plugin", group: "ai" },
   { key: "zero", label: "Zero", group: "ai" },
   { key: "pool", label: "Pool (Poolside)", group: "ai" },

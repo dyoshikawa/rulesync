@@ -3656,8 +3656,6 @@ Content that would fail parsing`;
         "xum",
         "devin",
         "zcode",
-        "workbuddy",
-        "workbuddy-ai",
         "zero",
         "zed",
         "dsh",
@@ -3671,7 +3669,7 @@ Content that would fail parsing`;
       const regularTargets = RulesProcessor.getToolTargets();
 
       // All global targets but the global-only ones should be in regular targets
-      const globalOnlyTargets = ["codebuff", "freehand", "fx", "rovo", "workbuddy", "workbuddy-ai"];
+      const globalOnlyTargets = ["codebuff", "freehand", "fx", "rovo"];
       for (const target of globalTargets) {
         if (globalOnlyTargets.includes(target)) {
           expect(regularTargets).not.toContain(target);
@@ -3743,9 +3741,7 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("aiderdesk");
       expect(globalTargets).toContain("rovo");
       expect(globalTargets).toContain("traecn");
-      expect(globalTargets).toContain("workbuddy");
-      expect(globalTargets).toContain("workbuddy-ai");
-      expect(globalTargets.length).toBe(65);
+      expect(globalTargets.length).toBe(63);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
@@ -7335,8 +7331,6 @@ targets: ["factorydroid"]
         "warp",
         "xum",
         "zcode",
-        "workbuddy",
-        "workbuddy-ai",
         "zero",
         "dsh",
         "bb",

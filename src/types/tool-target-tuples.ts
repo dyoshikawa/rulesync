@@ -74,8 +74,6 @@ export const rulesProcessorToolTargetTuple = [
   "devin",
   "devin-plugin",
   "zcode",
-  "workbuddy",
-  "workbuddy-ai",
   "zero",
   "zed",
   "zoocode",

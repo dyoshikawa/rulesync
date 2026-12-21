@@ -105,8 +105,6 @@ import { TraeRule } from "./trae-rule.js";
 import { TraecnRule } from "./traecn-rule.js";
 import { VibeRule } from "./vibe-rule.js";
 import { WarpRule } from "./warp-rule.js";
-import { WorkbuddyAiRule } from "./workbuddy-ai-rule.js";
-import { WorkbuddyRule } from "./workbuddy-rule.js";
 import { XumRule } from "./xum-rule.js";
 import { ZcodeRule } from "./zcode-rule.js";
 import { ZedRule } from "./zed-rule.js";
@@ -1633,37 +1631,6 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
         // and topic rules fold into the root file (mirrors musecode).
         // https://zcode.z.ai/en/docs/agents
         extension: "md",
-        supportsGlobal: true,
-        ruleDiscoveryMode: "auto",
-        collisionPolicy: "fold",
-      },
-    },
-  ],
-  [
-    "workbuddy",
-    {
-      class: WorkbuddyRule,
-      meta: {
-        // WorkBuddy's user loader reads `~/.workbuddy/CODEBUDDY.md` and does not
-        // read `~/.workbuddy/AGENTS.md`. The project `CODEBUDDY.md` is the
-        // `codebuddy` target, so this target is global-only.
-        extension: "md",
-        supportsProject: false,
-        supportsGlobal: true,
-        ruleDiscoveryMode: "auto",
-        collisionPolicy: "fold",
-      },
-    },
-  ],
-  [
-    "workbuddy-ai",
-    {
-      class: WorkbuddyAiRule,
-      meta: {
-        // WorkBuddy AI is the English build. Same `CODEBUDDY.md` file, profile
-        // directory `~/.workbuddy-ai`.
-        extension: "md",
-        supportsProject: false,
         supportsGlobal: true,
         ruleDiscoveryMode: "auto",
         collisionPolicy: "fold",

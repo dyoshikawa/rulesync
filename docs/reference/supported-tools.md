@@ -89,8 +89,6 @@ Rulesync supports both **generation** and **import** for All of the major AI cod
 | Gajae-Code                | gajaecode          | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  |  🌏   |             |        |           |
 | Zed                       | zed                | ✅ 🌏 | ✅ 🌏  |  ✅ 🌏   |        |  ✅ 🌏   |           | ✅ 🌏  |       |     🌏      |        |           |
 | ZCode (Z.ai)              | zcode              | ✅ 🌏 |        |  ✅ 🌏   |        |  ✅ 🌏   |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |   ✅ 🌏   |
-| WorkBuddy                 | workbuddy          |  🌏   |        |          |        |          |           |        |       |             |        |           |
-| WorkBuddy AI              | workbuddy-ai       |  🌏   |        |          |        |          |           |        |       |             |        |           |
 | ZCode plugin              | zcode-plugin       |       |        |    ✅    |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Zero                      | zero               | ✅ 🌏 |        |  ✅ 🌏   |        |          |   ✅ 🌏   |   🌏   | ✅ 🌏 |             |        |           |
 | Pool (Poolside)           | pool               | ✅ 🌏 |        | ✅ 🌏 🔧 |        |          |   ✅ 🌏   | ✅ 🌏  | ✅ 🌏 |    ✅ 🌏    |        |           |

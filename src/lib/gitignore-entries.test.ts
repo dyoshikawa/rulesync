@@ -32,10 +32,6 @@ const TARGETS_WITHOUT_GITIGNORE_ENTRIES = new Set([
   "augmentcode-legacy",
   "claudecode-legacy",
   "warpcli",
-  // Global-only profile files (`~/.workbuddy/CODEBUDDY.md`,
-  // `~/.workbuddy-ai/CODEBUDDY.md`). Nothing is written into a project.
-  "workbuddy",
-  "workbuddy-ai",
   // Warp reads the factory definition from the committed repository, so
   // every warpfactory output is a committed output.
   "warpfactory",

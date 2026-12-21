@@ -171,8 +171,6 @@ The tables below show whether each tool supports a given feature (✅ = supporte
 | Gajae-Code                |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Zed                       |  ✅   |   ✅   | ✅  |        |    ✅    |           |   ✅   |       |     ✅      |        |           |
 | ZCode (Z.ai)              |  ✅   |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |     ✅      |        |    ✅     |
-| WorkBuddy                 |  ✅   |        |     |        |          |           |        |       |             |        |           |
-| WorkBuddy AI              |  ✅   |        |     |        |          |           |        |       |             |        |           |
 | ZCode plugin              |       |        | ✅  |        |    ✅    |    ✅     |   ✅   |  ✅   |             |        |           |
 | Zero                      |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |             |        |           |
 | Pool (Poolside)           |  ✅   |        | ✅  |        |          |    ✅     |   ✅   |  ✅   |     ✅      |        |           |

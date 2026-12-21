@@ -2926,8 +2926,6 @@ const rulesGlobalTargets = [
   // Trae has no root rule file; every global rule is its own file in ~/.trae/user_rules/.
   { target: "trae", outputPath: join(".trae", "user_rules", "overview.md") },
   { target: "traecn", outputPath: join(".trae-cn", "user_rules", "overview.md") },
-  { target: "workbuddy", outputPath: join(".workbuddy", "CODEBUDDY.md") },
-  { target: "workbuddy-ai", outputPath: join(".workbuddy-ai", "CODEBUDDY.md") },
   { target: "kiro-cli", outputPath: join(".kiro", "steering", "product.md") },
   { target: "kiro-ide", outputPath: join(".kiro", "steering", "product.md") },
   { target: "reasonix", outputPath: join(".reasonix", "REASONIX.md") },
