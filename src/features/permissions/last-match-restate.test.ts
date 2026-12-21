@@ -5,6 +5,86 @@ import {
   restateAllToolsRestrictionsLast,
 } from "./last-match-restate.js";
 
+describe("restateAllToolsRestrictionsLast with wildcard keys", () => {
+  const keysOf = (result: Record<string, unknown>) => Object.keys(result);
+
+  it("writes a wildcard key before the keys it matches, so its allow cannot override their deny", () => {
+    const logger = { warn: vi.fn() };
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: { read: { "**/.ssh/**": "deny" }, "read*": { "*": "allow" } },
+      toolTarget: "opencodev1",
+      logger: logger as any,
+    });
+
+    expect(keysOf(result)).toEqual(["read*", "read"]);
+    expect(result.read).toEqual({ "**/.ssh/**": "deny" });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'the permission key(s) "read*" (written after "read") were written before',
+      ),
+    );
+  });
+
+  it("restates a wildcard key's deny and ask rules, its catch-all included, at the end of the keys it matches", () => {
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: {
+        "read*": { "*": "ask", "**/.ssh/**": "deny" },
+        read: { "*": "allow" },
+        bash: { "*": "allow" },
+      },
+      toolTarget: "opencodev1",
+    });
+
+    // Canonically the stricter rule wins whatever its key.
+    expect(Object.entries(result.read ?? {})).toEqual([
+      ["*", "ask"],
+      ["**/.ssh/**", "deny"],
+    ]);
+    // A key the wildcard does not name is left alone.
+    expect(result.bash).toEqual({ "*": "allow" });
+  });
+
+  it("keeps the given order of keys that only partly overlap, restating the earlier one's rules into the later one", () => {
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: {
+        "github_*": { "*": "deny" },
+        "*_read": { "*": "allow" },
+      },
+      toolTarget: "opencodev1",
+    });
+
+    expect(keysOf(result)).toEqual(["github_*", "*_read"]);
+    expect(result["*_read"]).toEqual({ "*": "deny" });
+  });
+
+  it("keeps the all-tools catch-all a default the later keys override", () => {
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: {
+        "*": { "*": "ask" },
+        "mcp_*": { "*": "allow" },
+        mcp_read: { "*": "allow" },
+      },
+      toolTarget: "opencodev1",
+    });
+
+    expect(result).toEqual({
+      "*": { "*": "ask" },
+      "mcp_*": { "*": "allow" },
+      mcp_read: { "*": "allow" },
+    });
+  });
+
+  it("folds a wildcard key's restriction into a single-action key it matches", () => {
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: { "web*": { "*": "deny" }, webfetch: { "*": "allow" } },
+      toolTarget: "opencodev1",
+      actionOnlyKeys: new Set(["webfetch"]),
+    });
+
+    expect(result.webfetch).toEqual({ "*": "deny" });
+  });
+});
+
 describe("restateAllToolsRestrictionsLast", () => {
   it("puts all-tools denies after catch-all allows on last-match-wins tools", () => {
     const result = restateAllToolsRestrictionsLast({

@@ -5,7 +5,34 @@ import {
   collectAllToolsRestrictions,
   describeAllToolsKeyMove,
   orderAllToolsKeyFirst,
+  orderBroadKeysFirst,
 } from "./all-tools-key-order.js";
+
+describe("orderBroadKeysFirst", () => {
+  it("writes each key before the keys it strictly covers, keeping the given order otherwise", () => {
+    expect(orderBroadKeysFirst(["bash", "read", "read*", "*", "mcp_*"])).toEqual({
+      orderedKeys: ["*", "bash", "read*", "read", "mcp_*"],
+      movedBefore: new Map([
+        ["read*", ["read"]],
+        ["*", ["bash", "read", "read*"]],
+      ]),
+    });
+  });
+
+  it("orders a narrower wildcard key after a broader one and leaves partial overlaps as given", () => {
+    expect(orderBroadKeysFirst(["github_read", "github_*", "g*"]).orderedKeys).toEqual([
+      "g*",
+      "github_*",
+      "github_read",
+    ]);
+    expect(orderBroadKeysFirst(["*_read", "github_*"]).orderedKeys).toEqual(["*_read", "github_*"]);
+  });
+
+  it("does not claim a ? covers a run another key's * names", () => {
+    expect(orderBroadKeysFirst(["ab*", "a?*"]).orderedKeys).toEqual(["ab*", "a?*"]);
+    expect(orderBroadKeysFirst(["ab", "a?"]).orderedKeys).toEqual(["a?", "ab"]);
+  });
+});
 
 describe("orderAllToolsKeyFirst", () => {
   it("moves the `*` key first and names the keys it was written after", () => {

@@ -27,17 +27,21 @@ export const OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS: ReadonlySet<string> = 
 /**
  * A pattern as OpenCode's `Wildcard.match` reads it: `*` is any run, `?` one
  * character, a trailing ` *` is optional and every other character is
- * literal, with `\` read as `/`. Matched case-insensitively, as OpenCode does
- * on macOS and Windows, so the answer can only be "matches" more often.
+ * literal, with `\` read as `/`. Matched case-insensitively by default, as
+ * OpenCode does on macOS and Windows, so the answer can only be "matches" more
+ * often; `ignoreCase: false` matches as OpenCode does on Linux.
  */
-function toOpencodeWildcardRegExp(pattern: string): RegExp {
+export function toOpencodeWildcardRegExp(
+  pattern: string,
+  { ignoreCase = true }: { ignoreCase?: boolean } = {},
+): RegExp {
   let source = pattern
     .replaceAll("\\", "/")
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*/g, ".*")
     .replace(/\?/g, ".");
   if (source.endsWith(" .*")) source = `${source.slice(0, -3)}( .*)?`;
-  return new RegExp(`^${source}$`, "si");
+  return new RegExp(`^${source}$`, ignoreCase ? "si" : "s");
 }
 
 /**

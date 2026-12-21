@@ -1,6 +1,9 @@
 import type { PermissionAction } from "../../types/permissions.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
-import type { OpencodeFamilyPermissionValue as PermissionValue } from "./opencode-family-action-only.js";
+import {
+  type OpencodeFamilyPermissionValue as PermissionValue,
+  toOpencodeWildcardRegExp,
+} from "./opencode-family-action-only.js";
 import { ALL_TOOLS_PERMISSION_CATEGORY, CATCH_ALL_PATTERN } from "./shell-command-categories.js";
 import { isStricterAction } from "./single-action-collapse.js";
 
@@ -27,6 +30,60 @@ export function orderAllToolsKeyFirst(keys: string[]): {
     ],
     keysBeforeAllTools: keys.slice(0, allToolsIndex),
   };
+}
+
+/**
+ * Whether the permission key `broad` names every tool `narrow` names, as
+ * OpenCode's `Wildcard.match` reads keys (case-insensitively, as on macOS and
+ * Windows, so a key is moved first wherever it could match): `narrow`'s text
+ * matched against `broad`, which is exact for a tool name and holds for a
+ * wildcard `narrow` when `broad` has no `?` (a `?` could stand for one
+ * character of a run `narrow`'s `*` names). Answers "no" when unsure.
+ */
+function keyCovers(broad: string, narrow: string): boolean {
+  if (broad === narrow || broad === ALL_TOOLS_PERMISSION_CATEGORY) return true;
+  if (!/[*?]/.test(broad)) return broad.toLowerCase() === narrow.toLowerCase();
+  if (broad.includes("?") && /[*?]/.test(narrow)) return false;
+  return toOpencodeWildcardRegExp(broad).test(narrow.replaceAll("\\", "/"));
+}
+
+function strictlyCovers(broad: string, narrow: string): boolean {
+  if (broad === narrow || narrow === ALL_TOOLS_PERMISSION_CATEGORY) return false;
+  return (
+    broad === ALL_TOOLS_PERMISSION_CATEGORY ||
+    (keyCovers(broad, narrow) && !keyCovers(narrow, broad))
+  );
+}
+
+/**
+ * The keys with every key written before the keys it strictly covers — the
+ * all-tools `*` key first, a wildcard key such as `mcp_*` or `read*` before
+ * the tools it names — keeping the given order otherwise, and for each key
+ * moved, the keys it was written after that it now comes before. OpenCode
+ * applies the last matching rule across keys, so a broad key written after a
+ * narrow one would let its allow override the narrow key's deny or ask.
+ */
+export function orderBroadKeysFirst(keys: readonly string[]): {
+  orderedKeys: string[];
+  movedBefore: Map<string, string[]>;
+} {
+  const remaining = [...keys];
+  const orderedKeys: string[] = [];
+  while (remaining.length > 0) {
+    const index = remaining.findIndex(
+      (key) => !remaining.some((other) => strictlyCovers(other, key)),
+    );
+    orderedKeys.push(...remaining.splice(index === -1 ? 0 : index, 1));
+  }
+  const position = new Map(orderedKeys.map((key, index) => [key, index]));
+  const movedBefore = new Map<string, string[]>();
+  for (const [index, key] of keys.entries()) {
+    const passed = keys
+      .slice(0, index)
+      .filter((earlier) => position.get(earlier)! > position.get(key)!);
+    if (passed.length > 0) movedBefore.set(key, passed);
+  }
+  return { orderedKeys, movedBefore };
 }
 
 /** The deny or ask a `*` key's catch-all gives every input, if any. */

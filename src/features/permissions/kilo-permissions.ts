@@ -22,6 +22,7 @@ import {
   isKiloPermissionPattern,
   kiloPermissionToToolFilter,
 } from "../shared/kilo-mcp-tool-keys.js";
+import { PERMISSION_MAP_ORDERED_KEYS } from "../shared/shared-config-gateway.js";
 import { restateAllToolsRestrictionsLast } from "./last-match-restate.js";
 import {
   collapseActionOnlyPermission,
@@ -213,34 +214,31 @@ function narrowMarkdownSourceToProjectScope({
 }
 
 /**
- * Each owned key the existing `kilo.jsonc` holds before an owned `*` key,
- * moved to right after it. The per-key merge keeps the existing file's key
- * order, so a file an earlier rulesync wrote with the `*` key last would keep
- * a `*` allow overriding the owned keys' denies, while this generation writes
- * the `*` key first (see `restateAllToolsRestrictionsLast`). Keys rulesync
- * does not own keep their places relative to the `*` key.
+ * The merged `permission` with the keys rulesync owns in the order this
+ * generation writes them, each taking one of the places the owned keys hold.
+ * The per-key merge keeps the existing file's key order, so a file an earlier
+ * rulesync wrote with the `*` key, or a wildcard key such as `read*`, after
+ * the keys it matches would keep its allow overriding their denies, while
+ * this generation writes the broad key first (see
+ * `restateAllToolsRestrictionsLast`). Keys rulesync does not own keep their
+ * places.
  */
-function moveOwnedKeysAfterAllTools({
+function orderOwnedKeysAsGenerated({
   permission,
-  ownedKeys,
+  generatedOrder,
 }: {
   permission: Record<string, unknown>;
-  ownedKeys: ReadonlySet<string>;
+  generatedOrder: readonly string[];
 }): Record<string, unknown> {
   const entries = Object.entries(permission);
-  const allToolsIndex = entries.findIndex(([key]) => key === "*");
-  if (allToolsIndex <= 0 || !ownedKeys.has("*")) {
-    return permission;
-  }
-  const deferred = entries.slice(0, allToolsIndex).filter(([key]) => ownedKeys.has(key));
-  if (deferred.length === 0) {
-    return permission;
-  }
-  const deferredKeys = new Set(deferred.map(([key]) => key));
+  const owned = new Set(generatedOrder);
+  const ownedInOrder = generatedOrder.filter((key) => Object.hasOwn(permission, key));
+  let next = 0;
   return Object.fromEntries(
-    entries.flatMap((entry, index) => {
-      if (deferredKeys.has(entry[0])) return [];
-      return index === allToolsIndex ? [entry, ...deferred] : [entry];
+    entries.map(([key, value]): [string, unknown] => {
+      if (!owned.has(key)) return [key, value];
+      const ownedKey = ownedInOrder[next++]!;
+      return [ownedKey, permission[ownedKey]];
     }),
   );
 }
@@ -464,9 +462,9 @@ export class KiloPermissions extends ToolPermissions {
     const nextJson: Record<string, unknown> = {
       ...parsed,
       permission: moveKiloExactDeniesLast(
-        moveOwnedKeysAfterAllTools({
+        orderOwnedKeysAsGenerated({
           permission: mergedPermission,
-          ownedKeys: new Set(Object.keys(incomingPermission)),
+          generatedOrder: Object.keys(incomingPermission),
         }),
       ),
     };
@@ -501,7 +499,7 @@ export class KiloPermissions extends ToolPermissions {
    * another order is not up to date.
    */
   override getOrderedKeyPaths(): OrderedKeyPaths {
-    return [["permission"]];
+    return PERMISSION_MAP_ORDERED_KEYS.map((key) => [key]);
   }
 
   toRulesyncPermissions(): RulesyncPermissions {

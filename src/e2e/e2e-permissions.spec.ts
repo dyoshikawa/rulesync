@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import { load } from "js-yaml";
+import { parse as parseJsonc } from "jsonc-parser";
 import * as smolToml from "smol-toml";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -495,6 +496,99 @@ describe("E2E: permissions", () => {
       await runGenerate({ target, features: "permissions", check: true });
     },
   );
+
+  // OpenCode and its forks apply the last matching rule across keys, wildcard
+  // tool keys included, so a `read*` allow written after `read` would
+  // override its deny. A file an older Rulesync wrote that way is rewritten.
+  it.each([
+    { target: "opencodev1", file: ["opencode.jsonc"], v2: false },
+    { target: "opencode", file: ["opencode.jsonc"], v2: true },
+    { target: "mimocode", file: [".mimocode", "mimocode.jsonc"], v2: false },
+    { target: "kilo", file: ["kilo.jsonc"], v2: false },
+  ])(
+    "should write a $target wildcard category key before the keys it matches",
+    async ({ target, file, v2 }) => {
+      const testDir = getTestDir();
+      await writeFileContent(
+        join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+        JSON.stringify({
+          permission: { read: { "**/.ssh/**": "deny" }, "read*": { "*": "allow" } },
+        }),
+      );
+      const filePath = join(testDir, ...file);
+      // The order an earlier Rulesync wrote.
+      await writeFileContent(
+        filePath,
+        `${JSON.stringify(
+          v2
+            ? {
+                permissions: [
+                  { action: "read", resource: "**/.ssh/**", effect: "deny" },
+                  { action: "read*", resource: "*", effect: "allow" },
+                ],
+              }
+            : { permission: { read: { "**/.ssh/**": "deny" }, "read*": "allow" } },
+          null,
+          2,
+        )}\n`,
+      );
+
+      await expect(
+        runGenerate({ target, features: "permissions", check: true }),
+      ).rejects.toMatchObject({ code: 1 });
+
+      await runGenerate({ target, features: "permissions" });
+      const written = JSON.parse(await readFileContent(filePath));
+      if (v2) {
+        expect(written.permissions).toEqual([
+          { action: "read*", resource: "*", effect: "allow" },
+          { action: "read", resource: "**/.ssh/**", effect: "deny" },
+        ]);
+      } else {
+        expect(Object.keys(written.permission)).toEqual(["read*", "read"]);
+        expect(written.permission.read).toEqual({ "**/.ssh/**": "deny" });
+      }
+
+      await runGenerate({ target, features: "permissions", check: true });
+    },
+  );
+
+  it("should rewrite copilot URL auto-approvals held in an unsafe order", async () => {
+    const testDir = getTestDir();
+    // VS Code applies the first matching URL pattern, so the `false` entry
+    // has to come before the broader `true` one.
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: { webfetch: { "https://*": "allow", "https://evil.example/*": "deny" } },
+      }),
+    );
+    const filePath = join(testDir, ".vscode", "settings.json");
+    await writeFileContent(
+      filePath,
+      [
+        "{",
+        "  // Kept.",
+        '  "editor.tabSize": 2,',
+        '  "chat.tools.urls.autoApprove": { "https://*": true, "https://evil.example/*": false }',
+        "}",
+      ].join("\n"),
+    );
+
+    await expect(
+      runGenerate({ target: "copilot", features: "permissions", check: true }),
+    ).rejects.toMatchObject({ code: 1 });
+
+    await runGenerate({ target: "copilot", features: "permissions" });
+    const written = await readFileContent(filePath);
+    expect(written).toContain("// Kept.");
+    expect(Object.entries(parseJsonc(written)["chat.tools.urls.autoApprove"])).toEqual([
+      ["https://evil.example/*", false],
+      ["https://*", true],
+    ]);
+
+    await runGenerate({ target: "copilot", features: "permissions", check: true });
+  });
 
   it("should rewrite a deepcode file holding equally specific rules in an unsafe order", async () => {
     const testDir = getTestDir();

@@ -14,6 +14,7 @@ import { isRecord } from "../../utils/type-guards.js";
 import {
   applySharedConfigPatch,
   parseSharedConfig,
+  PERMISSION_MAP_ORDERED_KEYS,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
 import { orderIntegerLikeRestrictionsLast } from "./last-match-restate.js";
@@ -1041,7 +1042,7 @@ export class FxPermissions extends ToolPermissions {
    * so a file holding the generated rules in another order is not up to date.
    */
   override getOrderedKeyPaths(): OrderedKeyPaths {
-    return [["permission"]];
+    return PERMISSION_MAP_ORDERED_KEYS.map((key) => [key]);
   }
 
   /** fx keeps `~/.fx` private to its owner; the settings file is written 0600 as fx does. */

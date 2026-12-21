@@ -301,6 +301,39 @@ describe("fileContentsEquivalent with ordered key paths", () => {
     ).toBe(false);
   });
 
+  it("compares key order under an ordered path in Markdown frontmatter", () => {
+    const agent = (permission: Record<string, unknown>, description = "Reviews") =>
+      stringifyFrontmatter("You review changes.", { description, mode: "subagent", permission });
+    const safe = agent({ bash: { "*": "allow", "rm *": "deny" } });
+    const unsafe = agent({ bash: { "rm *": "deny", "*": "allow" } });
+
+    expect(
+      fileContentsEquivalent({
+        filePath: "reviewer.md",
+        expected: safe,
+        existing: unsafe,
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(false);
+    // Frontmatter keys outside the ordered path, and files without one, still
+    // compare regardless of key order.
+    expect(
+      fileContentsEquivalent({
+        filePath: "reviewer.md",
+        expected: safe,
+        existing: stringifyFrontmatter("You review changes.", {
+          permission: { bash: { "*": "allow", "rm *": "deny" } },
+          mode: "subagent",
+          description: "Reviews",
+        }),
+        orderedKeyPaths: ordered,
+      }),
+    ).toBe(true);
+    expect(
+      fileContentsEquivalent({ filePath: "reviewer.md", expected: safe, existing: unsafe }),
+    ).toBe(true);
+  });
+
   it("treats a path missing from both documents as equivalent", () => {
     expect(
       fileContentsEquivalent({

@@ -57,34 +57,9 @@ function tryParseStructured({
 }
 
 /**
- * The parsed body often starts with extra newlines right after the closing ---; strip those so the
- * body matches across generators vs on-disk formatters. Trailing whitespace is normalized via
- * addTrailingNewline (trimEnd + single newline), same as writes.
- */
-function normalizeMarkdownBody(body: string): string {
-  return addTrailingNewline(body.replace(/^\n+/, ""));
-}
-
-function tryMarkdownEquivalent(expected: string, existing: string): boolean | undefined {
-  try {
-    const parsedExpected = parseFrontmatter(expected);
-    const parsedExisting = parseFrontmatter(existing);
-
-    if (!isDeepStrictEqual(parsedExpected.frontmatter, parsedExisting.frontmatter)) {
-      return false;
-    }
-
-    return (
-      normalizeMarkdownBody(parsedExpected.body) === normalizeMarkdownBody(parsedExisting.body)
-    );
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Key paths, from the document root, of the objects whose key order carries
- * meaning: a permission map that the tool reads first- or last-match-wins.
+ * Key paths, from the document root (a Markdown file's frontmatter), of the
+ * objects whose key order carries meaning: a permission map that the tool
+ * reads first- or last-match-wins.
  */
 export type OrderedKeyPaths = ReadonlyArray<readonly string[]>;
 
@@ -129,6 +104,71 @@ function sameKeyOrder(left: unknown, right: unknown): boolean {
 }
 
 /**
+ * Whether two parsed documents say the same thing: equal regardless of key
+ * order, except under `orderedKeyPaths`, where the key order must match too
+ * (`[[]]` compares the order of every object in the documents).
+ */
+export function structuredValuesEquivalent({
+  expected,
+  existing,
+  orderedKeyPaths,
+}: {
+  expected: unknown;
+  existing: unknown;
+  orderedKeyPaths: OrderedKeyPaths;
+}): boolean {
+  return (
+    isDeepStrictEqual(expected, existing) &&
+    orderedKeyPaths.every((path) =>
+      sameKeyOrder(
+        valueAtKeyPath({ root: expected, path }),
+        valueAtKeyPath({ root: existing, path }),
+      ),
+    )
+  );
+}
+
+/**
+ * The parsed body often starts with extra newlines right after the closing ---; strip those so the
+ * body matches across generators vs on-disk formatters. Trailing whitespace is normalized via
+ * addTrailingNewline (trimEnd + single newline), same as writes.
+ */
+function normalizeMarkdownBody(body: string): string {
+  return addTrailingNewline(body.replace(/^\n+/, ""));
+}
+
+function tryMarkdownEquivalent({
+  expected,
+  existing,
+  orderedKeyPaths,
+}: {
+  expected: string;
+  existing: string;
+  orderedKeyPaths: OrderedKeyPaths;
+}): boolean | undefined {
+  try {
+    const parsedExpected = parseFrontmatter(expected);
+    const parsedExisting = parseFrontmatter(existing);
+
+    if (
+      !structuredValuesEquivalent({
+        expected: parsedExpected.frontmatter,
+        existing: parsedExisting.frontmatter,
+        orderedKeyPaths,
+      })
+    ) {
+      return false;
+    }
+
+    return (
+      normalizeMarkdownBody(parsedExpected.body) === normalizeMarkdownBody(parsedExisting.body)
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Structured compare for known extensions. Returns `undefined` when this path should use
  * strict text comparison instead (unknown extension, or parse not applicable / failed).
  * Key order counts only under `orderedKeyPaths`.
@@ -147,7 +187,7 @@ function tryFileContentsEquivalent({
   const ext = extname(filePath).toLowerCase();
 
   if (ext === ".md" || ext === ".mdc") {
-    return tryMarkdownEquivalent(expected, existing);
+    return tryMarkdownEquivalent({ expected, existing, orderedKeyPaths });
   }
 
   const parsedExpected = tryParseStructured({ filePath, content: expected });
@@ -157,15 +197,11 @@ function tryFileContentsEquivalent({
     return undefined;
   }
 
-  return (
-    isDeepStrictEqual(parsedExpected.value, parsedExisting.value) &&
-    orderedKeyPaths.every((path) =>
-      sameKeyOrder(
-        valueAtKeyPath({ root: parsedExpected.value, path }),
-        valueAtKeyPath({ root: parsedExisting.value, path }),
-      ),
-    )
-  );
+  return structuredValuesEquivalent({
+    expected: parsedExpected.value,
+    existing: parsedExisting.value,
+    orderedKeyPaths,
+  });
 }
 
 /**
@@ -274,8 +310,9 @@ export function fileContentIsBlankDocument(content: string): boolean {
  * Uses structured comparison for JSON/JSONC (via jsonc-parser), YAML, TOML, and Markdown-like
  * frontmatter files (.md, .mdc — same frontmatter parser as elsewhere). The structured
  * comparison ignores comments, whitespace and key order, except that the objects under
- * `orderedKeyPaths` (see `AiFile.getOrderedKeyPaths`) must also list their keys in the
- * same order: there the same entries in another order decide differently.
+ * `orderedKeyPaths` (see `AiFile.getOrderedKeyPaths`; in a Markdown file, paths into its
+ * frontmatter) must also list their keys in the same order: there the same entries in
+ * another order decide differently.
  */
 export function fileContentsEquivalent({
   filePath,

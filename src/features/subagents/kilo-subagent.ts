@@ -12,7 +12,11 @@ import {
   stringifyFrontmatter,
   validateFrontmatterSchema,
 } from "../../utils/frontmatter.js";
-import { OpenCodeStyleSubagent, OpenCodeStyleSubagentParams } from "./opencode-style-subagent.js";
+import {
+  OpenCodeStyleSubagent,
+  OpenCodeStyleSubagentParams,
+  withSafeAgentPermissionOrder,
+} from "./opencode-style-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -120,10 +124,16 @@ export class KiloSubagent extends OpenCodeStyleSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const kiloSection = this.getToolSectionForTarget({
-      rulesyncSubagent,
-      logger,
+    const kiloSection = withSafeAgentPermissionOrder({
+      section: this.getToolSectionForTarget({
+        rulesyncSubagent,
+        logger,
+        toolTarget: "kilo",
+      }),
       toolTarget: "kilo",
+      relativeFilePath: rulesyncSubagent.getRelativeFilePath(),
+      raisedToV2: false,
+      logger,
     });
 
     const parseResult = KiloSubagentFrontmatterSchema.safeParse({

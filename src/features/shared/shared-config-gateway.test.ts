@@ -2061,6 +2061,45 @@ describe("diffSharedConfigOwnedKeys", () => {
     ).toEqual([{ action: "delete", key: "mcp_servers", keyPath: ["mcp_servers"] }]);
   });
 
+  it("should report a key whose order the tool reads when only its order changes", () => {
+    // OpenCode applies the last matching rule, so the same rules in another
+    // order decide differently and the write changes the key.
+    const unsafe = { $schema: "x", permission: { bash: { "rm *": "deny", "*": "allow" } } };
+    const safe = { $schema: "x", permission: { bash: { "*": "allow", "rm *": "deny" } } };
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: "opencode.json",
+        existingContent: JSON.stringify(unsafe),
+        newContent: JSON.stringify(safe),
+      }),
+    ).toEqual([{ action: "write", key: "permission", keyPath: ["permission"] }]);
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: ".vscode/settings.json",
+        existingContent: JSON.stringify({
+          "chat.tools.urls.autoApprove": { "https://*": true, "https://evil.example/*": false },
+        }),
+        newContent: JSON.stringify({
+          "chat.tools.urls.autoApprove": { "https://evil.example/*": false, "https://*": true },
+        }),
+      }),
+    ).toEqual([
+      {
+        action: "write",
+        key: "chat.tools.urls.autoApprove",
+        keyPath: ["chat.tools.urls.autoApprove"],
+      },
+    ]);
+    // Key order outside the ordered keys still does not count.
+    expect(
+      diffSharedConfigOwnedKeys({
+        fileKey: "opencode.json",
+        existingContent: JSON.stringify({ permission: safe.permission, $schema: "x" }),
+        newContent: JSON.stringify(safe),
+      }),
+    ).toEqual([]);
+  });
+
   it("should report owned JSON keys added, changed and removed, sorted by key", () => {
     expect(
       diffSharedConfigOwnedKeys({

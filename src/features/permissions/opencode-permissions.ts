@@ -33,7 +33,11 @@ import {
   opencodeMcpToolPermissionKey,
   sanitizeOpencodeMcpNamePart,
 } from "../shared/opencode-family-mcp-tool-keys.js";
-import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import {
+  applySharedConfigPatch,
+  PERMISSION_MAP_ORDERED_KEYS,
+  sharedConfigFileKey,
+} from "../shared/shared-config-gateway.js";
 import {
   orderIntegerLikeRestrictionsLast,
   restateAllToolsRestrictionsLast,
@@ -650,7 +654,7 @@ export class OpencodePermissions extends ToolPermissions {
    * anyway.
    */
   override getOrderedKeyPaths(): OrderedKeyPaths {
-    return [["permission"]];
+    return PERMISSION_MAP_ORDERED_KEYS.map((key) => [key]);
   }
 
   toRulesyncPermissions(): RulesyncPermissions {

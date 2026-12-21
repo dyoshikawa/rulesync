@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { OpenCodeSubagentFrontmatterSchema } from "./opencode-subagent.js";
 import { Opencodev1Subagent } from "./opencodev1-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
@@ -23,6 +25,96 @@ describe("Opencodev1Subagent", () => {
   afterEach(async () => {
     await cleanup();
     vi.restoreAllMocks();
+  });
+
+  describe("permission order", () => {
+    const build = (
+      permission: Readonly<Record<string, unknown>>,
+      tools?: Readonly<Record<string, boolean>>,
+    ) => {
+      const logger = createMockLogger();
+      const subagent = Opencodev1Subagent.fromRulesyncSubagent({
+        outputRoot: testDir,
+        rulesyncSubagent: new RulesyncSubagent({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+          relativeFilePath: "reviewer.md",
+          frontmatter: {
+            targets: ["*"],
+            name: "reviewer",
+            description: "Reviews changes",
+            opencodev1: { permission, ...(tools !== undefined && { tools }) },
+          },
+          body: "You review changes.",
+          validate: false,
+        }),
+        relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+        logger,
+      });
+      return { subagent, logger };
+    };
+
+    it("compares the key order of its permission and tools maps when checking for changes", () => {
+      expect(build({ bash: "ask" }).subagent.getOrderedKeyPaths()).toEqual([
+        ["permission"],
+        ["tools"],
+      ]);
+    });
+
+    const permissionOf = (subagent: { getFileContent(): string }) =>
+      parseFrontmatter(subagent.getFileContent()).frontmatter.permission as Record<
+        string,
+        Record<string, string>
+      >;
+
+    it("writes a deny or ask after the looser rule of its key that overrides it, with a warning", () => {
+      const { subagent, logger } = build({ bash: { "rm *": "deny", "*": "allow" } });
+
+      expect(Object.entries(permissionOf(subagent).bash ?? {})).toEqual([
+        ["*", "allow"],
+        ["rm *", "deny"],
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('subagent "reviewer.md": '));
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("bash: rm * were moved after the looser rules of their key"),
+      );
+    });
+
+    it("writes a broad key before the narrower keys it matches", () => {
+      const { subagent } = build({ read: { "**/.ssh/**": "deny" }, "read*": "allow" });
+
+      expect(Object.keys(permissionOf(subagent))).toEqual(["read*", "read"]);
+    });
+
+    it("writes the tools toggles a later permission key would override into permission", () => {
+      const { subagent, logger } = build({ "*": "allow" }, { bash: false });
+      const { frontmatter } = parseFrontmatter(subagent.getFileContent());
+
+      expect(frontmatter.tools).toBeUndefined();
+      expect(Object.entries(frontmatter.permission as object)).toEqual([
+        ["*", "allow"],
+        ["bash", "deny"],
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('the "tools" toggles were written into "permission"'),
+      );
+    });
+
+    it("leaves an agent whose rules are in a safe order as written, without a warning", () => {
+      for (const [permission, tools] of [
+        [{ bash: { "*": "allow", "rm *": "deny" } }, undefined],
+        [{ bash: { "*": "deny", "git *": "allow" } }, undefined],
+        [{ bash: "allow" }, { write: false }],
+      ] as const) {
+        const { subagent, logger } = build(permission, tools);
+        const { frontmatter } = parseFrontmatter(subagent.getFileContent());
+
+        expect(frontmatter.permission).toEqual(permission);
+        expect(Object.keys(frontmatter.permission as object)).toEqual(Object.keys(permission));
+        expect(frontmatter.tools).toEqual(tools);
+        expect(logger.warn).not.toHaveBeenCalled();
+      }
+    });
   });
 
   it("should return settable paths for project and global scopes", () => {

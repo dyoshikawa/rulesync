@@ -348,9 +348,10 @@ describe("OpenCodeSubagent", () => {
       relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
     }) as OpenCodeSubagent;
 
-    // The last matching rule wins, so `edit` still asks.
+    // The last matching rule wins, so `edit` still asks. The agent's own
+    // `edit` permission replaces its `edit` toggle, so the `*` key is written
+    // first and the toggle's rule, which it overrode, is not written.
     expect(toolSubagent.getFrontmatter().permissions).toEqual([
-      { action: "edit", resource: "*", effect: "deny" },
       { action: "*", resource: "*", effect: "allow" },
       { action: "edit", resource: "*", effect: "ask" },
     ]);
