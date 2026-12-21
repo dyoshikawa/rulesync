@@ -1452,29 +1452,182 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     },
   ])("$name", ({ existingBlock, importedValue, expected }) => {
     const shared = { bash: { "rm *": "deny" }, external_directory: { "*": "ask" } };
-    const merged = RulesyncPermissions.mergeImportedJson({
+    const document = RulesyncPermissions.withoutReadBackBlockKeys({
+      document: {
+        permission: shared,
+        opencode: { permission: { external_directory: importedValue } },
+      },
       existing: {
         permission: shared,
         ...(existingBlock === undefined ? {} : { opencode: existingBlock }),
       },
-      imported: {
+      readBack: {
         permission: { bash: { "rm *": "deny" } },
-        opencode: { permission: { external_directory: importedValue } },
+        opencode: { permission: { external_directory: { "*": "ask" } } },
       },
       toolTarget: "opencode",
-      categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),
-      baseline: {
-        full: { bash: { "rm *": "deny" } },
-        shared: { bash: { "rm *": "deny" } },
-        sharedDocument: {
-          permission: { bash: { "rm *": "deny" } },
-          opencode: { permission: { external_directory: { "*": "ask" } } },
-        },
-      },
     });
 
-    expect(merged.permission).toEqual(shared);
-    expect(merged.opencode).toEqual(expected);
+    expect(document.permission).toEqual(shared);
+    expect(document.opencode).toEqual(expected);
+  });
+
+  // OpenCode restates a `*` restriction into `bash`; once the import loosens
+  // `*`, a generate no longer does, so the `bash` rule the file still has
+  // must stay.
+  it("keeps a restriction the tool has that the merged document would no longer give it", () => {
+    const logger = createMockLogger();
+    const document = RulesyncPermissions.keepToolRestrictions({
+      document: { permission: { "*": { "*": "allow" }, bash: { "*": "ask" } } },
+      imported: {
+        permission: {
+          "*": { "*": "allow" },
+          bash: { "*": "ask", "/home/u/.ssh/*": "deny" },
+          read: { "*": "allow" },
+        },
+      },
+      readBack: { permission: { "*": { "*": "allow" }, bash: { "*": "ask" } } },
+      toolTarget: "opencodev1",
+      logger,
+    });
+
+    expect(document.permission).toEqual({
+      "*": { "*": "allow" },
+      bash: { "*": "ask", "/home/u/.ssh/*": "deny" },
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('bash "/home/u/.ssh/*"'));
+  });
+
+  it("puts a kept restriction into the block key of its category", () => {
+    const document = RulesyncPermissions.keepToolRestrictions({
+      document: {
+        permission: { bash: { "*": "ask" } },
+        opencode: { permission: { bash: { "git *": "allow" } } },
+      },
+      imported: { permission: { bash: { "git *": "allow", "rm *": "deny" } } },
+      readBack: { permission: { bash: { "git *": "allow" } } },
+      toolTarget: "opencode",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),
+    });
+
+    expect(document).toEqual({
+      permission: { bash: { "*": "ask" } },
+      opencode: { permission: { bash: { "git *": "allow", "rm *": "deny" } } },
+    });
+  });
+
+  // Amp's own block key leaves out the restriction its entry enforces, and
+  // Amp's generated plugin reads back as nothing.
+  it("leaves a block key the import wrote itself alone", () => {
+    const document = {
+      permission: { "*": { "*": "ask", "**/.ssh/**": "deny" } },
+      amp: { permission: { "*": { "*": "allow" } } },
+    };
+    expect(
+      RulesyncPermissions.keepToolRestrictions({
+        document,
+        imported: {
+          permission: { "*": { "*": "ask", "**/.ssh/**": "deny" } },
+          amp: { permission: { "*": { "*": "allow" } } },
+        },
+        readBack: { permission: {} },
+        toolTarget: "amp",
+      }),
+    ).toBe(document);
+  });
+
+  it("leaves the document alone when a generate of it gives every restriction back", () => {
+    const document = {
+      permission: { "*": { "*": "allow", ".env": "deny" }, bash: { "*": "ask" } },
+    };
+    expect(
+      RulesyncPermissions.keepToolRestrictions({
+        document,
+        imported: {
+          permission: {
+            "*": { "*": "allow", ".env": "deny" },
+            bash: { "*": "ask", ".env": "deny" },
+          },
+        },
+        readBack: {
+          permission: {
+            "*": { "*": "allow", ".env": "deny" },
+            bash: { "*": "ask", ".env": "deny" },
+          },
+        },
+        toolTarget: "opencode",
+      }),
+    ).toBe(document);
+  });
+
+  // The `external_directory` ask Amp's import adds for an all-tools allow
+  // only restricts: a stricter rule the document has on that pattern stays,
+  // and so do the category's other patterns.
+  it.each([
+    { name: "a deny", existing: { "*": "deny" } },
+    { name: "a deny beside an allow", existing: { "*": "deny", "/tmp/*": "allow" } },
+    { name: "a bare deny", existing: "deny" },
+  ])("keeps $name the document has where the import adds an ask", ({ existing: rules }) => {
+    const logger = createMockLogger();
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: { permission: { external_directory: rules, bash: { "*": "ask" } } },
+      imported: {
+        permission: {
+          Grep: { "**/.ssh/**": "deny" },
+          grep: { "**/.ssh/**": "deny" },
+          "*": { "*": "allow" },
+          external_directory: { "*": "ask" },
+        },
+      },
+      toolTarget: "amp",
+      baseline: { full: {}, shared: {} },
+      addedRestrictions: {
+        Grep: { "**/.ssh/**": "deny" },
+        grep: { "**/.ssh/**": "deny" },
+        external_directory: { "*": "ask" },
+      },
+      logger,
+    });
+
+    expect((merged.permission as Record<string, unknown>).external_directory).toEqual(rules);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("external_directory"));
+  });
+
+  // Amp's settings never hold the shared restrictions an import copied into
+  // `amp.permission`; a repeated import must keep them, and add a shared
+  // restriction added since.
+  it("keeps the shared restrictions in Amp's own block key on a repeated import", () => {
+    const ampImport = {
+      permission: { "*": { "*": "ask", "**/.ssh/**": "deny" } },
+      amp: { permission: { "*": { "*": "allow" } } },
+    };
+    // The `*` ask caps Amp's own allow and the `.ssh` deny is its reject.
+    const addedRestrictions = { "*": { "*": "ask" as const, "**/.ssh/**": "deny" as const } };
+    const first = RulesyncPermissions.mergeImportedJson({
+      existing: { permission: { "*": { "curl *": "deny" }, bash: { "*": "ask" } } },
+      imported: ampImport,
+      toolTarget: "amp",
+      baseline: { full: {}, shared: {} },
+      addedRestrictions,
+    });
+    expect(first.amp).toEqual({ permission: { "*": { "*": "allow", "curl *": "deny" } } });
+
+    const firstPermission = first.permission as Record<string, Record<string, unknown>>;
+    const withWget = {
+      ...first,
+      permission: { ...firstPermission, "*": { ...firstPermission["*"], "wget *": "deny" } },
+    };
+    const second = RulesyncPermissions.mergeImportedJson({
+      existing: withWget,
+      imported: ampImport,
+      toolTarget: "amp",
+      baseline: { full: {}, shared: {} },
+      addedRestrictions,
+    });
+
+    expect(second.amp).toEqual({
+      permission: { "*": { "*": "allow", "curl *": "deny", "wget *": "deny" } },
+    });
   });
 
   it("finds the block key of a shared category through the tool's key names", () => {

@@ -5,6 +5,15 @@ import type { PermissionAction } from "../../types/permissions.js";
 import { protectFilesOutsideProject } from "./amp-outside-project.js";
 
 type Rules = Record<string, PermissionAction>;
+type Case = {
+  name: string;
+  tool: string;
+  permission: Record<string, Rules>;
+  expected: Record<string, Rules>;
+  ampOwn: string[];
+};
+
+const sshDeny: Rules = { "**/.ssh/**": "deny" };
 
 describe("protectFilesOutsideProject", () => {
   // Each case is an import whose `tool` entry has a `path` deny on
@@ -180,6 +189,38 @@ describe("protectFilesOutsideProject", () => {
         external_directory: { "*": "ask" },
       },
       ampOwn: ["e*", "*_*"],
+    },
+    // OpenCode reads `?` as any one character, so these reach
+    // `external_directory` and `read` there.
+    ...[
+      { tool: "Grep", glob: `?${"external_directory".slice(1)}`, copy: "grep" },
+      { tool: "Grep", glob: "?".repeat("external_directory".length), copy: "grep" },
+      { tool: "Read", glob: "?ead", copy: "read" },
+      { tool: "Read", glob: "[rR]ead", copy: "read" },
+    ].map(({ tool, glob, copy }): Case => ({
+      name: `caps an allow on the glob ${glob}`,
+      tool,
+      permission: { [tool]: sshDeny, [glob]: { "*": "allow" } },
+      expected: { [tool]: sshDeny, [glob]: { "*": "ask" }, [copy]: sshDeny },
+      ampOwn: [glob],
+    })),
+    {
+      name: "takes a glob with braces to reach every tool",
+      tool: "Read",
+      permission: { Read: { "**/.ssh/**": "deny" }, "{Grep,Task}": { "*": "allow" } },
+      expected: {
+        Read: { "**/.ssh/**": "deny" },
+        "{Grep,Task}": { "*": "ask" },
+        read: { "**/.ssh/**": "deny" },
+      },
+      ampOwn: ["{Grep,Task}"],
+    },
+    {
+      name: "copies a restriction on a ? glob to the category of the tool it matches",
+      tool: "Gre?",
+      permission: { "Gre?": { "**/.ssh/**": "deny" } },
+      expected: { "Gre?": { "**/.ssh/**": "deny" }, grep: { "**/.ssh/**": "deny" } },
+      ampOwn: [],
     },
     {
       name: "caps a glob on external_directory without an all-tools allow",

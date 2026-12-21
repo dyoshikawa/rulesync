@@ -2075,6 +2075,51 @@ describe("AmpPermissions", () => {
       });
     });
 
+    // An entry of `amp.tools.disable` is a name glob, so `*` or `builtin:Read`
+    // still disables `Read`, and its whole-tool deny stays.
+    it.each([["*"], ["builtin:Read"], ["Re?d"], ["R*"]])(
+      "keeps a whole-tool deny while amp.tools.disable holds %s",
+      async (entry) => {
+        await writeFileContent(
+          join(testDir, ".amp", "settings.json"),
+          JSON.stringify({ "amp.tools.disable": [entry] }),
+        );
+        const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+
+        expect(
+          instance.getOverrideValuesNotRead({
+            existingBlock: { permission: { Read: { "*": "deny" } } },
+          }),
+        ).toEqual({ permission: { Read: { "*": "deny" } } });
+      },
+    );
+
+    // The merge keeps a stricter document rule on these patterns, so they
+    // must be exactly the rules the import adds beyond Amp's own entries.
+    it("reports the restrictions it adds beyond Amp's canonical entries", async () => {
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "Grep", action: "reject", matches: { path: "*/.ssh/*" } },
+            { tool: "Bash", action: "reject", matches: { cmd: "rm *" }, message: "no" },
+            { tool: "Bash", action: "allow", matches: { cmd: "git *" } },
+            { tool: "e*", action: "allow" },
+            { tool: "*", action: "allow" },
+          ],
+        }),
+      );
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+
+      expect(instance.getAddedRestrictions()).toEqual({
+        Grep: { "**/.ssh/**": "deny" },
+        grep: { "**/.ssh/**": "deny" },
+        Bash: { "rm *": "deny" },
+        "e*": { "*": "ask" },
+        external_directory: { "*": "ask" },
+      });
+    });
+
     it("keeps no amp block values when the settings file has a legacy list", async () => {
       await writeFileContent(
         join(testDir, ".amp", "settings.json"),

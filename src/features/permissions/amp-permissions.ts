@@ -12,7 +12,7 @@ import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import type { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
-import { type Logger, warnWithFallback } from "../../utils/logger.js";
+import { ConsoleLogger, type Logger, warnWithFallback } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
@@ -21,6 +21,7 @@ import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-co
 import {
   type OutsideReachingRestriction,
   protectFilesOutsideProject,
+  toolsOverlap,
 } from "./amp-outside-project.js";
 import {
   AMP_SHELL_TOOL_NAMES,
@@ -677,6 +678,36 @@ export class AmpPermissions extends ToolPermissions {
   }
 
   toRulesyncPermissions({ logger }: { logger?: Logger } = {}): RulesyncPermissions {
+    return this.toRulesyncPermissionsDefault({
+      fileContent: JSON.stringify(this.convertSettings({ logger }).result, null, 2),
+    });
+  }
+
+  /**
+   * The rules the import writes to the shared block that Amp's canonical
+   * entries alone do not give: the fail-closed restrictions of the entries
+   * the `amp` override keeps, and what `protectFilesOutsideProject` adds.
+   */
+  override getAddedRestrictions(): Record<string, Record<string, PermissionAction>> {
+    const { shared, own } = this.convertSettings({ logger: new ConsoleLogger({ silent: true }) });
+    const added: Record<string, Record<string, PermissionAction>> = {};
+    for (const [category, rules] of Object.entries(shared)) {
+      const ownRules = lookupOwn({ record: own, key: category });
+      for (const [pattern, action] of Object.entries(rules)) {
+        if (action === "allow" || lookupOwn({ record: ownRules ?? {}, key: pattern }) === action) {
+          continue;
+        }
+        getOrCreateOwn({ record: added, key: category, create: () => ({}) })[pattern] = action;
+      }
+    }
+    return added;
+  }
+
+  private convertSettings({ logger }: { logger?: Logger }): {
+    result: Record<string, unknown>;
+    shared: PermissionsConfig["permission"];
+    own: PermissionsConfig["permission"];
+  } {
     const json = parseAmpSettings({ fileContent: this.getFileContent() });
     const allPermissions = toPermissionsList(json[AMP_PERMISSIONS_KEY]);
 
@@ -728,10 +759,11 @@ export class AmpPermissions extends ToolPermissions {
     if (overrideEntries.length > 0) {
       ampOverride.permissions = overrideEntries;
     }
+    const own = convertAmpToRulesync({ disable, permissions: canonicalEntries }).permission;
     const ampOwnPermission = ampOwnCategories({
       tools: ampOwnTools,
       shared: config.permission,
-      own: convertAmpToRulesync({ disable, permissions: canonicalEntries }).permission,
+      own,
     });
     if (Object.keys(ampOwnPermission).length > 0) {
       ampOverride.permission = ampOwnPermission;
@@ -752,10 +784,7 @@ export class AmpPermissions extends ToolPermissions {
     if (Object.keys(ampOverride).length > 0) {
       result.amp = ampOverride;
     }
-
-    return this.toRulesyncPermissionsDefault({
-      fileContent: JSON.stringify(result, null, 2),
-    });
+    return { result, shared: config.permission, own };
   }
 
   /**
@@ -765,6 +794,8 @@ export class AmpPermissions extends ToolPermissions {
    * the Amp rules in `amp.permission`, so an import keeps both, except a
    * whole-tool `deny` in `amp.permission` for a tool `amp.tools.disable` no
    * longer lists: generate writes it there, so the tool was enabled in Amp.
+   * An entry of the list is a name glob (`*`, `builtin:<tool>`), so the deny
+   * is kept while any entry can still match the tool.
    */
   override getOverrideValuesNotRead({
     existingBlock,
@@ -777,10 +808,16 @@ export class AmpPermissions extends ToolPermissions {
     if (Object.hasOwn(existingBlock, "permissions")) kept.permissions = existingBlock.permissions;
     const permission = existingBlock.permission;
     if (isPlainObject(permission)) {
-      const disabled = new Set(toDisableList(json[AMP_TOOLS_DISABLE_KEY]));
+      const disabled = toDisableList(json[AMP_TOOLS_DISABLE_KEY]).map((entry) =>
+        entry.replace(/^builtin:/, ""),
+      );
       kept.permission = Object.fromEntries(
         Object.entries(permission).map(([tool, rules]) => {
-          if (!isPlainObject(rules) || rules["*"] !== "deny" || disabled.has(tool)) {
+          if (
+            !isPlainObject(rules) ||
+            rules["*"] !== "deny" ||
+            disabled.some((entry) => toolsOverlap(entry, tool))
+          ) {
             return [tool, rules];
           }
           const { "*": _enabled, ...rest } = rules;

@@ -1,4 +1,5 @@
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
+import { globsIntersect, matchesGlob } from "../../utils/glob.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { AMP_SHELL_TOOL_NAMES, isRegexPattern } from "./amp-permissions-plugin.js";
@@ -46,20 +47,43 @@ function isShellToolName(name: string): boolean {
   return AMP_SHELL_TOOL_NAMES.has(name.toLowerCase());
 }
 
-/** Amp's plugin glob: `*` matches any run of characters, the rest is literal. */
-function starGlobToRegExp({ glob, ignoreCase }: { glob: string; ignoreCase: boolean }): RegExp {
-  const source = glob
-    .split("*")
-    .map((part) => part.replace(/[.*+?^$()|{}[\]\\]/g, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${source}$`, ignoreCase ? "is" : "s");
+/**
+ * Glob syntax `matchesGlob` does not read the way a target's tool matcher
+ * might: braces and `\`. A name glob holding one is taken to match every
+ * name, which only adds restrictions.
+ */
+const UNMODELED_NAME_GLOB_SYNTAX = /[{}\\]/;
+
+/** Whether a name glob has any wildcard: `*`, `?`, a `[...]` class, or syntax not modelled. */
+function hasNameWildcard(glob: string): boolean {
+  return /[*?[\]]/.test(glob) || UNMODELED_NAME_GLOB_SYNTAX.test(glob);
+}
+
+/**
+ * Whether the tool-name glob `glob` matches `name`, read as widely as any
+ * target reads it: `*` is any run of characters, `?` one character (OpenCode
+ * reads it so, while Amp's plugin takes it literally) and `[...]` a class,
+ * as `matchesGlob` has them.
+ */
+function nameGlobMatches({
+  glob,
+  name,
+  ignoreCase,
+}: {
+  glob: string;
+  name: string;
+  ignoreCase: boolean;
+}): boolean {
+  if (UNMODELED_NAME_GLOB_SYNTAX.test(glob)) return true;
+  return ignoreCase ? matchesGlob(glob.toLowerCase(), name.toLowerCase()) : matchesGlob(glob, name);
 }
 
 /**
  * Whether Amp's rule `tool` (a glob, or a `/regex/` in an entry the `amp`
  * override keeps) matches the tool `name`, as Amp's plugin decides it: a
  * shell tool name matches every shell tool. A regex that does not compile
- * matches every tool, as a restriction does in the plugin.
+ * matches every tool, as a restriction does in the plugin. A glob is read as
+ * {@link nameGlobMatches} reads it.
  */
 function ampToolMatches({
   tool,
@@ -78,47 +102,28 @@ function ampToolMatches({
       return true;
     }
   }
-  return starGlobToRegExp({ glob: tool, ignoreCase }).test(name);
-}
-
-/** Whether two `*` globs match a common string. */
-function starGlobsIntersect(first: string, second: string): boolean {
-  const known = new Map<number, boolean>();
-  const visit = (i: number, j: number): boolean => {
-    const key = i * (second.length + 1) + j;
-    const cached = known.get(key);
-    if (cached !== undefined) return cached;
-    let result: boolean;
-    if (i === first.length && j === second.length) {
-      result = true;
-    } else if (first[i] === "*") {
-      result = visit(i + 1, j) || (j < second.length && visit(i, j + 1));
-    } else if (second[j] === "*") {
-      result = visit(i, j + 1) || (i < first.length && visit(i + 1, j));
-    } else {
-      result =
-        i < first.length && j < second.length && first[i] === second[j] && visit(i + 1, j + 1);
-    }
-    known.set(key, result);
-    return result;
-  };
-  return visit(0, 0);
+  return nameGlobMatches({ glob: tool, name, ignoreCase });
 }
 
 /**
  * Whether two rule tools can match the same tool, in any case: a category
  * names an Amp tool (`Read`) and, for the other tools, a canonical category
- * (`read`), so `read*` reaches both. A regex beside anything but a plain name
- * is taken to overlap it.
+ * (`read`), so `read*` reaches both. Globs are compared as
+ * {@link nameGlobMatches} reads them (`?ead` reaches `read`), with
+ * `globsIntersect`; a regex beside anything but a plain name, or a glob with
+ * syntax that is not modelled, is taken to overlap it.
  */
-function toolsOverlap(first: string, second: string): boolean {
+export function toolsOverlap(first: string, second: string): boolean {
   if (isShellToolName(first) && isShellToolName(second)) return true;
   if (isRegexPattern(first) || isRegexPattern(second)) {
     const [regex, other] = isRegexPattern(first) ? [first, second] : [second, first];
-    if (isRegexPattern(other) || other.includes("*")) return true;
+    if (isRegexPattern(other) || hasNameWildcard(other)) return true;
     return ampToolMatches({ tool: regex, name: other, ignoreCase: true });
   }
-  return starGlobsIntersect(first.toLowerCase(), second.toLowerCase());
+  if (UNMODELED_NAME_GLOB_SYNTAX.test(first) || UNMODELED_NAME_GLOB_SYNTAX.test(second)) {
+    return true;
+  }
+  return globsIntersect(first.toLowerCase(), second.toLowerCase());
 }
 
 /** Whether `tool` is a glob of nothing but `*`, which matches every tool. */

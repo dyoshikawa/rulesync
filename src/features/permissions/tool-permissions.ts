@@ -1,5 +1,5 @@
 import type { AiFileFromFileParams, AiFileParams, ValidationResult } from "../../types/ai-file.js";
-import type { PermissionsConfig } from "../../types/permissions.js";
+import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import { ToolFile } from "../../types/tool-file.js";
 import type { Logger } from "../../utils/logger.js";
 import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
@@ -104,6 +104,20 @@ export abstract class ToolPermissions extends ToolFile {
   getOverrideValuesNotRead(_params: {
     existingBlock: Record<string, unknown>;
   }): Record<string, unknown> {
+    return {};
+  }
+
+  /**
+   * The `deny` and `ask` rules `toRulesyncPermissions` writes to the shared
+   * block beyond what the tool's own rules say there, by category and
+   * pattern: restrictions the import adds so that the other tools do not get
+   * what the tool kept from itself (Amp's fail-closed reading of an entry the
+   * canonical model cannot carry, and its copies, counters and `ask` caps for
+   * files outside the project). The merge never lets one replace a stricter
+   * rule the document has on that pattern, nor counts it as a loosening.
+   * None by default.
+   */
+  getAddedRestrictions(): Record<string, Record<string, PermissionAction>> {
     return {};
   }
 

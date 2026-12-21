@@ -163,10 +163,10 @@ export class RulesyncPermissions extends RulesyncFile {
    * to `full` changed nothing in the tool, so the document is kept as it is;
    * otherwise a category is compared with `shared`, so that what the tool's
    * format cannot carry is not mistaken for a change the user made there.
-   * `sharedDocument`, the whole read-back of the latter, holds the tool's
-   * block as such a generate gives it: a key the import writes into the block
-   * with that same value is only the shared rules read back (OpenCode's
-   * `external_directory`), so it is not written into the block.
+   * `addedRestrictions` are the rules the import added to the shared block
+   * itself (see `ToolPermissions.getAddedRestrictions`): on a pattern the
+   * document has a stricter rule for, the document's rule is kept, and a
+   * category of nothing but added rules keeps the document's other patterns.
    *
    * A target listed in {@link IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS}
    * reads an override block another target also reads from a *different* file
@@ -184,6 +184,7 @@ export class RulesyncPermissions extends RulesyncFile {
     categoryScope = canonicalCategoryScope,
     keptBlock,
     baseline,
+    addedRestrictions = {},
     logger,
   }: {
     existing: Record<string, unknown>;
@@ -201,7 +202,8 @@ export class RulesyncPermissions extends RulesyncFile {
      * they are kept rather than dropped with the rest of the block.
      */
     keptBlock?: (existingBlock: Record<string, unknown>) => Record<string, unknown>;
-    baseline?: { full: unknown; shared: unknown; sharedDocument?: unknown };
+    baseline?: { full: unknown; shared: unknown };
+    addedRestrictions?: Record<string, Record<string, PermissionAction>>;
     logger?: Logger;
   }): Record<string, unknown> {
     const ownOverrideKey = PERMISSION_OVERRIDE_KEY_ALIASES[toolTarget] ?? toolTarget;
@@ -212,7 +214,15 @@ export class RulesyncPermissions extends RulesyncFile {
       delete merged[ownOverrideKey];
     }
     let scopedImported: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(imported)) {
+    const importedJson = {
+      ...imported,
+      permission: withStricterExistingRules({
+        permission: imported.permission,
+        existingShared: existing.permission,
+        added: addedRestrictions,
+      }),
+    };
+    for (const [key, value] of Object.entries(importedJson)) {
       const current = merged[key];
       if (key === "permission") {
         const { shared, scoped } =
@@ -237,14 +247,13 @@ export class RulesyncPermissions extends RulesyncFile {
           logger,
         });
       } else if (key === ownOverrideKey) {
-        assignImportedOwnBlock({
-          merged,
-          blockKey: key,
+        merged[key] = withSharedRestrictions({
           block: value,
-          existing,
-          imported,
-          existingBlock: blockPermission,
-          baseline,
+          existingShared: existing.permission,
+          // What the import wrote itself, before the document's patterns were
+          // filled in around its added rules.
+          importedShared: imported.permission,
+          baselineShared: baseline?.shared,
           categoryScope,
         });
       } else {
@@ -337,6 +346,133 @@ export class RulesyncPermissions extends RulesyncFile {
    * `baseline` of {@link mergeImportedJson}). A block that holds no categories
    * (Vibe's) is kept, since it shapes the shared ones.
    */
+  /**
+   * The merged document without the keys the import wrote into the tool's
+   * block with the value a generate of the merged shared rules alone reads
+   * back there (`readBack`, the read-back of the document without the
+   * tool's `permission` block): such a key (the shared `external_directory`
+   * OpenCode reads back as its own key, DeepCode's `apply_patch` derived from
+   * `edit`) is the shared rule seen through the tool, and keeping it would
+   * freeze that rule in the block. The read-back is of the document *after*
+   * the import, so a key whose source the import changed (DeepCode's
+   * `apply_patch` when `edit` was loosened) differs from it and stays. A key
+   * the existing document's block held stays too. A block left empty is
+   * removed.
+   */
+  static withoutReadBackBlockKeys({
+    document,
+    existing,
+    readBack,
+    toolTarget,
+  }: {
+    document: Record<string, unknown>;
+    existing: Record<string, unknown>;
+    readBack: Record<string, unknown>;
+    toolTarget: ToolTarget;
+  }): Record<string, unknown> {
+    const blockKey = PERMISSION_OVERRIDE_KEY_ALIASES[toolTarget] ?? toolTarget;
+    const block = document[blockKey];
+    const readBackBlock = readBack[blockKey];
+    if (
+      IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS.has(toolTarget) ||
+      !isRecord(block) ||
+      !isRecord(block.permission) ||
+      !isRecord(readBackBlock) ||
+      !isRecord(readBackBlock.permission)
+    ) {
+      return document;
+    }
+    const existingBlock = existingToolBlockPermission({ existing, ownOverrideKey: blockKey });
+    const readBackPermission = readBackBlock.permission;
+    const permission = Object.fromEntries(
+      Object.entries(block.permission).filter(
+        ([key, value]) =>
+          Object.hasOwn(existingBlock, key) ||
+          !Object.hasOwn(readBackPermission, key) ||
+          !isDeepStrictEqual(value, readBackPermission[key]),
+      ),
+    );
+    const { permission: _readBack, ...rest } = block;
+    const kept = Object.keys(permission).length > 0 ? { ...rest, permission } : rest;
+    const { [blockKey]: _block, ...others } = document;
+    return Object.keys(kept).length > 0 ? { ...document, [blockKey]: kept } : others;
+  }
+
+  /**
+   * Put back each `deny` and `ask` the tool's files have (`imported`, the
+   * imported document) that a generate of the merged document would no
+   * longer give the tool (`readBack`, the read-back of that document) and
+   * that the document does not carry itself: a rule generate derived from
+   * another one the import changed, such as the `*` restriction OpenCode
+   * restates into `bash`, which a loosened `*` no longer restates. It goes to
+   * the tool's block key for the category if the block has one, else to the
+   * shared category, with a warning naming it. A block key the import wrote
+   * itself is the tool's own value and is left alone (Amp's own rules leave
+   * out, on purpose, the restriction its entry enforces).
+   */
+  static keepToolRestrictions({
+    document,
+    imported,
+    readBack,
+    toolTarget,
+    categoryScope = canonicalCategoryScope,
+    logger,
+  }: {
+    document: Record<string, unknown>;
+    imported: unknown;
+    readBack: Record<string, unknown>;
+    toolTarget: ToolTarget;
+    categoryScope?: (category: string) => PermissionCategoryScope;
+    logger?: Logger;
+  }): Record<string, unknown> {
+    const blockKey = PERMISSION_OVERRIDE_KEY_ALIASES[toolTarget] ?? toolTarget;
+    if (
+      IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS.has(toolTarget) ||
+      !isRecord(imported) ||
+      !isRecord(imported.permission)
+    ) {
+      return document;
+    }
+    const importedBlockPermission = blockPermissionOf({ json: imported, blockKey });
+    const readBackPermission = isRecord(readBack.permission) ? readBack.permission : {};
+    const result: Record<string, unknown> = { ...document };
+    const shared: Record<string, unknown> = isRecord(document.permission)
+      ? { ...document.permission }
+      : {};
+    const blockPermission = { ...blockPermissionOf({ json: document, blockKey }) };
+    const kept: string[] = [];
+    for (const [category, value] of Object.entries(imported.permission)) {
+      const rules = asPatternRules(value);
+      const key = categoryScope(category).overrideKey;
+      if (rules === undefined || Object.hasOwn(importedBlockPermission, key)) continue;
+      const inBlock = asPatternRules(blockPermission[key]) !== undefined;
+      const targetKey = inBlock ? key : category;
+      const label = inBlock ? `${blockKey}.permission.${key}` : category;
+      const patterns = putBackRestrictions({
+        rules,
+        readBackRules: asPatternRules(readBackPermission[category]) ?? {},
+        target: inBlock ? blockPermission : shared,
+        targetKey,
+      });
+      kept.push(...patterns.map((pattern) => `${label} ${JSON.stringify(pattern)}`));
+    }
+    if (kept.length === 0) {
+      return document;
+    }
+    result.permission = shared;
+    if (Object.keys(blockPermission).length > 0) {
+      result[blockKey] = {
+        ...(document[blockKey] as Record<string, unknown>),
+        permission: blockPermission,
+      };
+    }
+    warnWithFallback(
+      logger,
+      `Import from ${toolTarget}: kept ${kept.join(", ")}, restrictions the tool's files have that a generate of the merged .rulesync/permissions.jsonc would no longer give it, since the import changed the rule generate derived them from.`,
+    );
+    return result;
+  }
+
   static withoutToolScopedPermission({
     json,
     toolTarget,
@@ -1072,87 +1208,114 @@ function keepUnreadBlockValues({
 }
 
 /**
- * Write the tool's imported block into `merged`: without the keys that only
- * read back the shared rules (see {@link withoutReadBackKeys}), and with the
- * shared restrictions its own keys would keep from the tool (see
- * {@link withSharedRestrictions}). Nothing is written when no key is left.
+ * The pattern-map `permission` block of `json[blockKey]`, or none for a
+ * block of another shape (Vibe's).
  */
-function assignImportedOwnBlock({
-  merged,
+function blockPermissionOf({
+  json,
   blockKey,
-  block,
-  existing,
-  imported,
-  existingBlock,
-  baseline,
-  categoryScope,
 }: {
-  merged: Record<string, unknown>;
+  json: Record<string, unknown>;
   blockKey: string;
-  block: unknown;
-  existing: Record<string, unknown>;
-  imported: Record<string, unknown>;
-  existingBlock: Record<string, unknown>;
-  baseline: { full: unknown; shared: unknown; sharedDocument?: unknown } | undefined;
-  categoryScope: (category: string) => PermissionCategoryScope;
-}): void {
-  const kept = withoutReadBackKeys({
-    block,
-    existingBlock,
-    readBack: isRecord(baseline?.sharedDocument) ? baseline.sharedDocument[blockKey] : undefined,
-  });
-  if (kept === undefined) {
-    return;
-  }
-  merged[blockKey] = withSharedRestrictions({
-    block: kept,
-    existingBlock,
-    existingShared: existing.permission,
-    importedShared: imported.permission,
-    baselineShared: baseline?.shared,
-    categoryScope,
-  });
+}): Record<string, unknown> {
+  const block = json[blockKey];
+  return !NON_PATTERN_MAP_PERMISSION_OVERRIDE_KEYS.has(blockKey as ToolTarget) &&
+    isRecord(block) &&
+    isRecord(block.permission)
+    ? block.permission
+    : {};
+}
+
+/** Whether `action` is stricter than `other`, which counts as none unless it is an action. */
+function isStricterThan(action: PermissionAction, other: unknown): boolean {
+  return isStricterAction({ action, existing: isPermissionAction(other) ? other : undefined });
 }
 
 /**
- * The tool's imported block without the keys the import wrote with the value
- * a generate of the shared rules alone gives back (`readBack`, the block of
- * that read-back), unless the document's block holds them. Such a key (the
- * shared `external_directory` OpenCode reads back as its own key) is the
- * shared rule seen through the tool, and keeping it would freeze that rule in
- * the block. Returns `undefined` when nothing is left.
+ * Write into `target[targetKey]` each `deny` and `ask` of `rules` that is
+ * stricter than the read-back (`readBackRules`) and than what the target
+ * has on the pattern; returns the patterns written.
  */
-function withoutReadBackKeys({
-  block,
-  existingBlock,
-  readBack,
+function putBackRestrictions({
+  rules,
+  readBackRules,
+  target,
+  targetKey,
 }: {
-  block: unknown;
-  existingBlock: Record<string, unknown>;
-  readBack: unknown;
+  rules: Record<string, unknown>;
+  readBackRules: Record<string, unknown>;
+  target: Record<string, unknown>;
+  targetKey: string;
+}): string[] {
+  const written: string[] = [];
+  for (const [pattern, action] of Object.entries(rules)) {
+    if (!isPermissionAction(action) || action === "allow") continue;
+    const targetRules = asPatternRules(target[targetKey]) ?? {};
+    if (
+      !isStricterThan(action, readBackRules[pattern]) ||
+      !isStricterThan(action, targetRules[pattern])
+    ) {
+      continue;
+    }
+    target[targetKey] = { ...targetRules, [pattern]: action };
+    written.push(pattern);
+  }
+  return written;
+}
+
+/**
+ * The imported `permission` block with the rules the import added itself
+ * (`added`, see `ToolPermissions.getAddedRestrictions`) merged into the
+ * document's shared rules pattern by pattern: where the document has a
+ * stricter rule on the pattern, it is kept, so an added `ask` never replaces
+ * a `deny`; and a category holding nothing but added rules keeps the
+ * document's other patterns, since the tool said nothing about them. The
+ * result is then judged like any other import, so an added rule is never a
+ * loosening.
+ */
+function withStricterExistingRules({
+  permission,
+  existingShared,
+  added,
+}: {
+  permission: unknown;
+  existingShared: unknown;
+  added: Record<string, Record<string, PermissionAction>>;
 }): unknown {
-  if (
-    !isRecord(block) ||
-    !isRecord(block.permission) ||
-    !isRecord(readBack) ||
-    !isRecord(readBack.permission)
-  ) {
-    return block;
+  if (!isRecord(permission) || !isRecord(existingShared)) {
+    return permission;
   }
-  const readBackPermission = readBack.permission;
-  const permission = Object.fromEntries(
-    Object.entries(block.permission).filter(
-      ([key, value]) =>
-        Object.hasOwn(existingBlock, key) ||
-        !Object.hasOwn(readBackPermission, key) ||
-        !isDeepStrictEqual(value, readBackPermission[key]),
-    ),
-  );
-  const { permission: _readBack, ...rest } = block;
-  if (Object.keys(permission).length > 0) {
-    return { ...rest, permission };
+  const result: Record<string, unknown> = { ...permission };
+  for (const [category, addedRules] of Object.entries(added)) {
+    const importedRules = result[category];
+    const existingRules = asPatternRules(existingShared[category]);
+    if (!isRecord(importedRules) || existingRules === undefined) {
+      continue;
+    }
+    const rules: Record<string, unknown> = { ...importedRules };
+    for (const pattern of Object.keys(addedRules)) {
+      const existingAction = existingRules[pattern];
+      const action = rules[pattern];
+      if (
+        isPermissionAction(existingAction) &&
+        isPermissionAction(action) &&
+        isStricterAction({ action: existingAction, existing: action })
+      ) {
+        rules[pattern] = existingAction;
+      }
+    }
+    const onlyAdded = Object.keys(importedRules).every((pattern) =>
+      Object.hasOwn(addedRules, pattern),
+    );
+    if (!onlyAdded) {
+      result[category] = rules;
+      continue;
+    }
+    const filled = { ...existingRules, ...rules };
+    // Nothing changed: keep the document's own spelling (a bare action).
+    result[category] = isDeepStrictEqual(filled, existingRules) ? existingShared[category] : filled;
   }
-  return Object.keys(rest).length > 0 ? rest : undefined;
+  return result;
 }
 
 /**
@@ -1162,10 +1325,10 @@ function withoutReadBackKeys({
  * the tool, while the import writes the category's value for the other
  * tools to the shared block beside it, so a `deny` or `ask` the user or
  * another tool's import put in that shared category would no longer reach
- * the tool. Each one goes into the key too, except:
+ * the tool. Each one goes into the key too, on every import, so a copy an
+ * earlier import made stays and a restriction added to the shared category
+ * since reaches the key, except:
  *
- * - a key the document's block already holds, which is the user's (or an
- *   earlier import's) and stays as it is;
  * - a key for a category the import does not write to the shared block (a
  *   tool-only key such as OpenCode's `skill`), whose value is the tool's
  *   own setting;
@@ -1181,14 +1344,12 @@ function withoutReadBackKeys({
  */
 function withSharedRestrictions({
   block,
-  existingBlock,
   existingShared,
   importedShared,
   baselineShared,
   categoryScope,
 }: {
   block: unknown;
-  existingBlock: Record<string, unknown>;
   existingShared: unknown;
   importedShared: unknown;
   baselineShared: unknown;
@@ -1209,7 +1370,6 @@ function withSharedRestrictions({
     // Only a pattern map takes rules: Vibe's block holds `sensitive_patterns`.
     if (
       !Object.hasOwn(importedShared, category) ||
-      Object.hasOwn(existingBlock, key) ||
       !isRecord(rules) ||
       !isRecord(blockRules) ||
       !Object.values(blockRules).every((action) => isPermissionAction(action))
