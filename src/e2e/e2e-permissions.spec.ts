@@ -553,6 +553,35 @@ describe("E2E: permissions", () => {
     },
   );
 
+  // A key written before the `*` key yielded to its catch-all deny, so its
+  // ask decides nothing there: restated into a key written after `*` as an
+  // ask, it would override that deny for `~/.ssh` instead.
+  it.each([
+    { target: "opencodev1", file: ["opencode.jsonc"] },
+    { target: "mimocode", file: [".mimocode", "mimocode.jsonc"] },
+    { target: "kilo", file: ["kilo.jsonc"] },
+  ])(
+    "should restate a $target ask of a key written before the all-tools deny as a deny",
+    async ({ target, file }) => {
+      const testDir = getTestDir();
+      await writeFileContent(
+        join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+        JSON.stringify({
+          permission: {
+            "read*": { "**/.ssh/**": "ask" },
+            "*": { "*": "deny" },
+            read: { "src/**": "allow" },
+          },
+        }),
+      );
+
+      await runGenerate({ target, features: "permissions" });
+
+      const written = JSON.parse(await readFileContent(join(testDir, ...file)));
+      expect(written.permission.read).toEqual({ "src/**": "allow", "**/.ssh/**": "deny" });
+    },
+  );
+
   it("should rewrite copilot URL auto-approvals held in an unsafe order", async () => {
     const testDir = getTestDir();
     // VS Code applies the first matching URL pattern, so the `false` entry

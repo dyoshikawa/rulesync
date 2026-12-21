@@ -32,6 +32,20 @@ describe("orderBroadKeysFirst", () => {
     expect(orderBroadKeysFirst(["ab*", "a?*"]).orderedKeys).toEqual(["ab*", "a?*"]);
     expect(orderBroadKeysFirst(["ab", "a?"]).orderedKeys).toEqual(["a?", "ab"]);
   });
+
+  it("lists only the keys a moved key strictly covers among those it passed", () => {
+    expect(orderBroadKeysFirst(["mcp_a_b", "bash", "mcp_*", "edit"])).toEqual({
+      orderedKeys: ["bash", "mcp_*", "mcp_a_b", "edit"],
+      movedBefore: new Map([["mcp_*", ["mcp_a_b"]]]),
+    });
+  });
+
+  it("may move a key before one it only partly overlaps, when a key covering that one waits for it", () => {
+    expect(orderBroadKeysFirst(["ab*", "*c", "a*"])).toEqual({
+      orderedKeys: ["*c", "a*", "ab*"],
+      movedBefore: new Map([["a*", ["ab*"]]]),
+    });
+  });
 });
 
 describe("orderAllToolsKeyFirst", () => {

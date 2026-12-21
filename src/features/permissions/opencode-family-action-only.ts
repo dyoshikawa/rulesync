@@ -45,6 +45,29 @@ export function toOpencodeWildcardRegExp(
 }
 
 /**
+ * Whether the wildcard `broad` names everything `narrow` names, as OpenCode's
+ * `Wildcard.match` reads both: `narrow`'s text matched against `broad`, which
+ * is exact for a literal `narrow` and holds for a wildcard one when `broad`
+ * has no `?` (a `?` could stand for one character of a run `narrow`'s `*`
+ * names). Answers "no" when unsure. With `ignoreCase` it is matched as on
+ * macOS and Windows, so the answer is whether `broad` covers `narrow` on some
+ * platform; without it, as on Linux, whether it covers it on every platform.
+ */
+export function opencodeWildcardCovers({
+  broad,
+  narrow,
+  ignoreCase,
+}: {
+  broad: string;
+  narrow: string;
+  ignoreCase: boolean;
+}): boolean {
+  if (broad === narrow) return true;
+  if (broad.includes("?") && /[*?]/.test(narrow)) return false;
+  return toOpencodeWildcardRegExp(broad, { ignoreCase }).test(narrow.replaceAll("\\", "/"));
+}
+
+/**
  * A tool name as the model providers accept it: letters, digits, `_` and `-`,
  * plus `.` and `:` after the first character (Gemini). OpenCode sanitizes MCP
  * tool names to the first four.

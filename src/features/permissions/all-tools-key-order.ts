@@ -1,8 +1,8 @@
 import type { PermissionAction } from "../../types/permissions.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import {
+  opencodeWildcardCovers,
   type OpencodeFamilyPermissionValue as PermissionValue,
-  toOpencodeWildcardRegExp,
 } from "./opencode-family-action-only.js";
 import { ALL_TOOLS_PERMISSION_CATEGORY, CATCH_ALL_PATTERN } from "./shell-command-categories.js";
 import { isStricterAction } from "./single-action-collapse.js";
@@ -11,7 +11,7 @@ import { isStricterAction } from "./single-action-collapse.js";
  * The all-tools `*` key in OpenCode and its forks (Kilo, MiMo Code), which
  * apply the last matching rule across keys: where it is written, the
  * restrictions it gives every other key, and what moving it says. See
- * `restateAllToolsRestrictionsLast`.
+ * `orderLastMatchPermission`.
  */
 
 /** The keys with the `*` key first, and the keys it was written after. */
@@ -33,18 +33,12 @@ export function orderAllToolsKeyFirst(keys: string[]): {
 }
 
 /**
- * Whether the permission key `broad` names every tool `narrow` names, as
- * OpenCode's `Wildcard.match` reads keys (case-insensitively, as on macOS and
- * Windows, so a key is moved first wherever it could match): `narrow`'s text
- * matched against `broad`, which is exact for a tool name and holds for a
- * wildcard `narrow` when `broad` has no `?` (a `?` could stand for one
- * character of a run `narrow`'s `*` names). Answers "no" when unsure.
+ * Whether the permission key `broad` names every tool `narrow` names on some
+ * platform (case-insensitively, as on macOS and Windows), so a key is moved
+ * before every key it could match.
  */
-function keyCovers(broad: string, narrow: string): boolean {
-  if (broad === narrow || broad === ALL_TOOLS_PERMISSION_CATEGORY) return true;
-  if (!/[*?]/.test(broad)) return broad.toLowerCase() === narrow.toLowerCase();
-  if (broad.includes("?") && /[*?]/.test(narrow)) return false;
-  return toOpencodeWildcardRegExp(broad).test(narrow.replaceAll("\\", "/"));
+export function keyCovers(broad: string, narrow: string): boolean {
+  return opencodeWildcardCovers({ broad, narrow, ignoreCase: true });
 }
 
 function strictlyCovers(broad: string, narrow: string): boolean {
@@ -58,21 +52,34 @@ function strictlyCovers(broad: string, narrow: string): boolean {
 /**
  * The keys with every key written before the keys it strictly covers — the
  * all-tools `*` key first, a wildcard key such as `mcp_*` or `read*` before
- * the tools it names — keeping the given order otherwise, and for each key
- * moved, the keys it was written after that it now comes before. OpenCode
- * applies the last matching rule across keys, so a broad key written after a
- * narrow one would let its allow override the narrow key's deny or ask.
+ * the tools it names — and for each key moved, the keys it strictly covers
+ * that it was written after. OpenCode applies the last matching rule across
+ * keys, so a broad key written after a narrow one would let its allow
+ * override the narrow key's deny or ask.
+ *
+ * Each step writes the first remaining key no remaining key strictly covers,
+ * so the given order is kept between keys neither of which covers the other
+ * unless one of them waits for a key that covers it: `["ab*", "*c", "a*"]`
+ * is written `["*c", "a*", "ab*"]`, moving `*c` before `ab*`, which it only
+ * partly overlaps. No order keeps every such pair (`a*` must come before
+ * `ab*`, and moving either one past `*c` changes their order with it), so
+ * the caller restates the deny and ask rules of a key moved before another it
+ * partly overlaps into that key; see `orderLastMatchPermission`.
  */
-export function orderBroadKeysFirst(keys: readonly string[]): {
+export function orderBroadKeysFirst(
+  keys: readonly string[],
+  /** The name the tool matches a key's tools by (OpenCode 2.x renames some keys). */
+  matchedName: (key: string) => string = (key) => key,
+): {
   orderedKeys: string[];
   movedBefore: Map<string, string[]>;
 } {
+  const covers = (broad: string, narrow: string): boolean =>
+    broad !== narrow && strictlyCovers(matchedName(broad), matchedName(narrow));
   const remaining = [...keys];
   const orderedKeys: string[] = [];
   while (remaining.length > 0) {
-    const index = remaining.findIndex(
-      (key) => !remaining.some((other) => strictlyCovers(other, key)),
-    );
+    const index = remaining.findIndex((key) => !remaining.some((other) => covers(other, key)));
     orderedKeys.push(...remaining.splice(index === -1 ? 0 : index, 1));
   }
   const position = new Map(orderedKeys.map((key, index) => [key, index]));
@@ -80,7 +87,7 @@ export function orderBroadKeysFirst(keys: readonly string[]): {
   for (const [index, key] of keys.entries()) {
     const passed = keys
       .slice(0, index)
-      .filter((earlier) => position.get(earlier)! > position.get(key)!);
+      .filter((earlier) => position.get(earlier)! > position.get(key)! && covers(key, earlier));
     if (passed.length > 0) movedBefore.set(key, passed);
   }
   return { orderedKeys, movedBefore };

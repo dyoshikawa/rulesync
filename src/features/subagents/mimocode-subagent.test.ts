@@ -57,59 +57,22 @@ describe("MimocodeSubagent", () => {
       ]);
     });
 
-    const permissionOf = (subagent: { getFileContent(): string }) =>
-      parseFrontmatter(subagent.getFileContent()).frontmatter.permission as Record<
-        string,
-        Record<string, string>
-      >;
-
-    it("writes a deny or ask after the looser rule of its key that overrides it, with a warning", () => {
-      const { subagent, logger } = build({ bash: { "rm *": "deny", "*": "allow" } });
-
-      expect(Object.entries(permissionOf(subagent).bash ?? {})).toEqual([
-        ["*", "allow"],
-        ["rm *", "deny"],
-      ]);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('subagent "reviewer.md": '));
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("bash: rm * were moved after the looser rules of their key"),
-      );
-    });
-
-    it("writes a broad key before the narrower keys it matches", () => {
-      const { subagent } = build({ read: { "**/.ssh/**": "deny" }, "read*": "allow" });
-
-      expect(Object.keys(permissionOf(subagent))).toEqual(["read*", "read"]);
-    });
-
-    it("writes the tools toggles a later permission key would override into permission", () => {
-      const { subagent, logger } = build({ "*": "allow" }, { bash: false });
+    // Like a tool-native override block in the config file, the agent's block
+    // is written as authored: reordering it could also move a rule past one
+    // the tool maps differently (a toggle, a renamed or single-action key).
+    it("writes its permission and tools maps as authored, in their authored order", () => {
+      const permission = {
+        bash: { "rm *": "deny", "*": "allow" },
+        read: { "**/.ssh/**": "deny" },
+        "read*": "allow",
+      };
+      const tools = { task: false };
+      const { subagent, logger } = build(permission, tools);
       const { frontmatter } = parseFrontmatter(subagent.getFileContent());
 
-      expect(frontmatter.tools).toBeUndefined();
-      expect(Object.entries(frontmatter.permission as object)).toEqual([
-        ["*", "allow"],
-        ["bash", "deny"],
-      ]);
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('the "tools" toggles were written into "permission"'),
-      );
-    });
-
-    it("leaves an agent whose rules are in a safe order as written, without a warning", () => {
-      for (const [permission, tools] of [
-        [{ bash: { "*": "allow", "rm *": "deny" } }, undefined],
-        [{ bash: { "*": "deny", "git *": "allow" } }, undefined],
-        [{ bash: "allow" }, { write: false }],
-      ] as const) {
-        const { subagent, logger } = build(permission, tools);
-        const { frontmatter } = parseFrontmatter(subagent.getFileContent());
-
-        expect(frontmatter.permission).toEqual(permission);
-        expect(Object.keys(frontmatter.permission as object)).toEqual(Object.keys(permission));
-        expect(frontmatter.tools).toEqual(tools);
-        expect(logger.warn).not.toHaveBeenCalled();
-      }
+      expect(JSON.stringify(frontmatter.permission)).toBe(JSON.stringify(permission));
+      expect(frontmatter.tools).toEqual(tools);
+      expect(logger.warn).not.toHaveBeenCalled();
     });
   });
 

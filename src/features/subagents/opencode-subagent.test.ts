@@ -348,12 +348,49 @@ describe("OpenCodeSubagent", () => {
       relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
     }) as OpenCodeSubagent;
 
-    // The last matching rule wins, so `edit` still asks. The agent's own
-    // `edit` permission replaces its `edit` toggle, so the `*` key is written
-    // first and the toggle's rule, which it overrode, is not written.
+    // The last matching rule wins, so `edit` still asks.
     expect(toolSubagent.getFrontmatter().permissions).toEqual([
+      { action: "edit", resource: "*", effect: "deny" },
       { action: "*", resource: "*", effect: "allow" },
       { action: "edit", resource: "*", effect: "ask" },
+    ]);
+  });
+
+  it("writes the agent's permission rules in their authored order after its tool toggles", () => {
+    const rulesyncSubagent = new RulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      relativeFilePath: "fetcher.md",
+      frontmatter: {
+        targets: ["*"],
+        name: "fetcher",
+        description: "Fetches",
+        opencode: {
+          tools: { "*": false },
+          permission: {
+            "*": "allow",
+            bash: { "rm *": "deny", "*": "allow" },
+            webfetch: { "*": "allow", "https://example.com/*": "deny" },
+          },
+        },
+      },
+      body: "Fetch",
+      validate: false,
+    });
+
+    const toolSubagent = OpenCodeSubagent.fromRulesyncSubagent({
+      rulesyncSubagent,
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+    }) as OpenCodeSubagent;
+
+    expect(toolSubagent.getFrontmatter().permissions).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "shell", resource: "rm *", effect: "deny" },
+      { action: "shell", resource: "*", effect: "allow" },
+      { action: "webfetch", resource: "*", effect: "allow" },
+      { action: "webfetch", resource: "https://example.com/*", effect: "deny" },
     ]);
   });
 

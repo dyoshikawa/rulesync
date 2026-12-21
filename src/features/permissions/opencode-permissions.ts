@@ -40,7 +40,7 @@ import {
 } from "../shared/shared-config-gateway.js";
 import {
   orderIntegerLikeRestrictionsLast,
-  restateAllToolsRestrictionsLast,
+  orderLastMatchPermission,
 } from "./last-match-restate.js";
 import {
   collapseActionOnlyPermission,
@@ -586,7 +586,7 @@ export class OpencodePermissions extends ToolPermissions {
     const overridePermission = rulesyncJson[this.layout.toolTarget]?.permission ?? {};
 
     const isV2 = this.layout.configVersion === "v2";
-    const restated = restateAllToolsRestrictionsLast({
+    const restated = orderLastMatchPermission({
       sharedPermission: toOpencodeSharedPermission({
         permission: rulesyncJson.permission ?? {},
         allToolsOverride: Object.hasOwn(overridePermission, "*")
@@ -603,6 +603,8 @@ export class OpencodePermissions extends ToolPermissions {
       actionOnlyKeys: isV2
         ? OPENCODE_V2_ACTION_ONLY_PERMISSION_KEYS
         : OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
+      // V2 matches the actions its keys are written as (`bash` as `shell`).
+      ...(isV2 && { matchedName: toOpencodeV2PermissionAction }),
       logger,
     });
 

@@ -4,7 +4,6 @@ import { z } from "zod/mini";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import { ValidationResult } from "../../types/ai-file.js";
-import { isPermissionAction } from "../../types/permissions.js";
 import { ToolTarget } from "../../types/tool-targets.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
@@ -25,13 +24,7 @@ import {
   readOpencodeConfigLayers,
   resolveOpencodeFileTemplate,
 } from "../opencode-config.js";
-import { type OpencodeRule } from "../permissions/opencode-overridden-rules.js";
-import {
-  OpenCodeStyleSubagent,
-  OpenCodeStyleSubagentParams,
-  warnAboutOverriddenAgentRules,
-  withSafeAgentPermissionOrder,
-} from "./opencode-style-subagent.js";
+import { OpenCodeStyleSubagent, OpenCodeStyleSubagentParams } from "./opencode-style-subagent.js";
 import { RulesyncSubagent } from "./rulesync-subagent.js";
 import {
   ToolSubagent,
@@ -186,18 +179,6 @@ function getOpencodeV2AgentNameOverride({
   return name === pathDerivedId ? undefined : name;
 }
 
-/** An OpenCode 2.x agent's ordered `permissions` array as rules, invalid entries skipped. */
-function opencodeV2AgentRules(permissions: unknown): OpencodeRule[] {
-  if (!Array.isArray(permissions)) return [];
-  return permissions.flatMap((entry: unknown): OpencodeRule[] => {
-    if (typeof entry !== "object" || entry === null) return [];
-    const { action, resource, effect } = entry as Record<string, unknown>;
-    return typeof action === "string" && typeof resource === "string" && isPermissionAction(effect)
-      ? [{ key: action, pattern: resource, action: effect }]
-      : [];
-  });
-}
-
 export class OpenCodeSubagent extends OpenCodeStyleSubagent {
   /** Directory layout; OpenCode forks (MiMo Code) override it. */
   protected static readonly layout: OpencodeLayout = OPENCODE_LAYOUT;
@@ -298,15 +279,9 @@ export class OpenCodeSubagent extends OpenCodeStyleSubagent {
     logger,
   }: ToolSubagentFromRulesyncSubagentParams): ToolSubagent {
     const rulesyncFrontmatter = rulesyncSubagent.getFrontmatter();
-    const opencodeSection = withSafeAgentPermissionOrder({
-      section: this.getToolSectionForTarget({
-        rulesyncSubagent,
-        toolTarget: this.layout.toolTarget,
-        logger,
-      }),
+    const opencodeSection = this.getToolSectionForTarget({
+      rulesyncSubagent,
       toolTarget: this.layout.toolTarget,
-      relativeFilePath: rulesyncSubagent.getRelativeFilePath(),
-      raisedToV2: this.layout.configVersion === "v2",
       logger,
     });
 
@@ -345,14 +320,6 @@ export class OpenCodeSubagent extends OpenCodeStyleSubagent {
       );
     }
     const opencodeFrontmatter: OpenCodeSubagentFrontmatter = parseResult.data;
-    if (this.layout.configVersion === "v2") {
-      warnAboutOverriddenAgentRules({
-        rules: opencodeV2AgentRules(opencodeFrontmatter.permissions),
-        toolTarget: this.layout.toolTarget,
-        relativeFilePath: rulesyncSubagent.getRelativeFilePath(),
-        logger,
-      });
-    }
     if (this.layout.configVersion === "v2" && opencodeFrontmatter.request !== undefined) {
       // https://opencode.ai/v2/docs/agents/: "The V2 session runner preserves
       // these values but does not yet send them with model requests."

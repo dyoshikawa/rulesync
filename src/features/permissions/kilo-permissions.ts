@@ -23,7 +23,7 @@ import {
   kiloPermissionToToolFilter,
 } from "../shared/kilo-mcp-tool-keys.js";
 import { PERMISSION_MAP_ORDERED_KEYS } from "../shared/shared-config-gateway.js";
-import { restateAllToolsRestrictionsLast } from "./last-match-restate.js";
+import { orderLastMatchPermission } from "./last-match-restate.js";
 import {
   collapseActionOnlyPermission,
   OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
@@ -220,7 +220,7 @@ function narrowMarkdownSourceToProjectScope({
  * rulesync wrote with the `*` key, or a wildcard key such as `read*`, after
  * the keys it matches would keep its allow overriding their denies, while
  * this generation writes the broad key first (see
- * `restateAllToolsRestrictionsLast`). Keys rulesync does not own keep their
+ * `orderLastMatchPermission`). Keys rulesync does not own keep their
  * places.
  */
 function orderOwnedKeysAsGenerated({
@@ -401,7 +401,7 @@ export class KiloPermissions extends ToolPermissions {
     const overridePermission = kiloOverride?.permission ?? {};
     const incomingPermission: Record<string, unknown> = Object.fromEntries(
       Object.entries(
-        restateAllToolsRestrictionsLast({
+        orderLastMatchPermission({
           sharedPermission: honorAllToolsOnBash(rulesyncJson.permission, {
             allToolsOverride: Object.hasOwn(overridePermission, "*")
               ? overridePermission["*"]

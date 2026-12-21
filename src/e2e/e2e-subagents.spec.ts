@@ -496,7 +496,8 @@ You are the planner. Analyze files and create a plan.
 
   // OpenCode 1.x, MiMo Code and Kilo apply an agent's last matching
   // permission rule, so the same frontmatter in another key order lets the
-  // catch-all allow win over the deny.
+  // catch-all allow win over the deny: the file on disk is rewritten in the
+  // authored order.
   it.each([
     { target: "opencodev1", agentsDir: [".opencode", "agents"] },
     { target: "mimocode", agentsDir: [".mimocode", "agents"] },
@@ -540,55 +541,6 @@ You review changes.
       await runGenerate({ target, features: "subagents" });
       expect(await readFileContent(agentPath)).toBe(generated);
       await runGenerate({ target, features: "subagents", check: true });
-    },
-  );
-
-  // Canonically the stricter rule wins whatever its order, so an agent
-  // authored with a deny before the catch-all allow that would override it in
-  // OpenCode is written with the deny last, as the permissions feature writes
-  // OpenCode's `permission`.
-  it.each([
-    { target: "opencodev1", agentsDir: [".opencode", "agents"] },
-    { target: "mimocode", agentsDir: [".mimocode", "agents"] },
-    { target: "kilo", agentsDir: [".kilo", "agents"] },
-    { target: "opencode", agentsDir: [".opencode", "agents"] },
-  ])(
-    "should write a $target agent authored in an unsafe permission order in the safe order",
-    async ({ target, agentsDir }) => {
-      const testDir = getTestDir();
-      await writeFileContent(
-        join(testDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "reviewer.md"),
-        `---
-name: reviewer
-targets: ["*"]
-description: "Reviews changes"
-${target}:
-  permission:
-    bash:
-      "rm *": deny
-      "*": allow
----
-You review changes.
-`,
-      );
-
-      await runGenerate({ target, features: "subagents" });
-
-      const { frontmatter } = parseFrontmatter(
-        await readFileContent(join(testDir, ...agentsDir, "reviewer.md")),
-      );
-      if (target === "opencode") {
-        expect(frontmatter.permissions).toEqual([
-          { action: "shell", resource: "*", effect: "allow" },
-          { action: "shell", resource: "rm *", effect: "deny" },
-        ]);
-      } else {
-        const permission = frontmatter.permission as { bash: Record<string, string> };
-        expect(Object.entries(permission.bash)).toEqual([
-          ["*", "allow"],
-          ["rm *", "deny"],
-        ]);
-      }
     },
   );
 
