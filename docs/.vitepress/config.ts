@@ -39,6 +39,23 @@ export default defineConfig({
     ];
   },
 
+  markdown: {
+    // VitePress compiles each page as a Vue template, and unlike fenced code
+    // blocks, inline code is not marked `v-pre`. A code span such as
+    // `{{SECRET_NAME}}` was then evaluated as a Vue interpolation (rendering
+    // empty), and `{{...}}` failed the build. Mark every inline code span
+    // `v-pre` so code spans always show their text verbatim.
+    config: (md) => {
+      const renderInlineCode = md.renderer.rules.code_inline;
+      md.renderer.rules.code_inline = (tokens, idx, options, env, self) => {
+        const html = renderInlineCode
+          ? renderInlineCode(tokens, idx, options, env, self)
+          : `<code>${md.utils.escapeHtml(tokens[idx]?.content ?? "")}</code>`;
+        return html.replace(/^<code/, "<code v-pre");
+      };
+    },
+  },
+
   head: [
     ["link", { rel: "icon", href: "/logo.jpg" }],
     ["meta", { property: "og:type", content: "website" }],
