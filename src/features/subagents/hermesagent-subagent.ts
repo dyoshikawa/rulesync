@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import {
@@ -12,6 +11,7 @@ import {
 import { RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import type { SharedWritePath } from "../../lib/shared-file-derive.js";
 import { type ValidationResult } from "../../types/ai-file.js";
+import { readFileContent } from "../../utils/file.js";
 import {
   getHermesagentRelativeDirPath,
   getHermesagentRulesyncOutputRoot,
@@ -213,9 +213,8 @@ export class HermesagentSubagent extends ToolSubagent {
     const resolvedRelativeDirPath =
       relativeDirPath ?? this.getSettablePaths({ global }).relativeDirPath;
     return new HermesagentSubagent({
-      fileContent: await readFile(
+      fileContent: await readFileContent(
         join(outputRoot, resolvedRelativeDirPath, relativeFilePath),
-        "utf8",
       ),
       global,
       outputRoot,

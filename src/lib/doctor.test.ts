@@ -517,6 +517,52 @@ describe("doctorCommand", () => {
     expect(mockLogger.success).toHaveBeenCalledWith(expect.stringContaining("No problems found"));
   });
 
+  describe("pathGuard", () => {
+    const createGuard = () => ({
+      checkLocalConfigFile: vi.fn().mockResolvedValue(undefined),
+      checkInputRoots: vi.fn().mockResolvedValue(undefined),
+      checkConfig: vi.fn().mockResolvedValue(undefined),
+    });
+
+    it("checks the very values doctor goes on to read", async () => {
+      await ensureDir(join(testDir, "src", RULESYNC_RELATIVE_DIR_PATH));
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], features: ["rules"], inputRoot: "src" }),
+      );
+      const pathGuard = createGuard();
+
+      await doctorCommand(mockLogger, { pathGuard });
+
+      expect(pathGuard.checkLocalConfigFile).toHaveBeenCalledExactlyOnceWith(
+        join(testDir, "rulesync.local.jsonc"),
+      );
+      expect(pathGuard.checkInputRoots).toHaveBeenCalledExactlyOnceWith({
+        paths: [join(testDir, "src", RULESYNC_RELATIVE_DIR_PATH)],
+        field: "inputRoot",
+      });
+      expect(pathGuard.checkConfig).toHaveBeenCalledOnce();
+      expect(pathGuard.checkConfig.mock.calls[0]?.[0].getInputRoots()).toEqual([
+        join(testDir, "src", RULESYNC_RELATIVE_DIR_PATH),
+      ]);
+    });
+
+    it("stops before the input roots are looked at when the guard refuses them", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], features: ["rules"], inputRoots: ["elsewhere"] }),
+      );
+      const pathGuard = createGuard();
+      pathGuard.checkInputRoots.mockRejectedValue(new Error("refused by the guard"));
+
+      await expect(doctorCommand(mockLogger, { pathGuard })).rejects.toThrow(
+        "refused by the guard",
+      );
+      expect(pathGuard.checkConfig).not.toHaveBeenCalled();
+      expect(mockLogger.error).not.toHaveBeenCalled();
+    });
+  });
+
   it("reports defaults info when no config file exists and still succeeds", async () => {
     await doctorCommand(mockLogger, {});
 

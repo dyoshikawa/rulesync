@@ -1,6 +1,8 @@
 import { lstat, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import type { Config } from "../config/config.js";
+import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { redactSourceForLog } from "../lib/source-credentials.js";
 
 /**
@@ -71,6 +73,66 @@ export async function assertPathOptionsWithinCwd({
 }): Promise<void> {
   for (const path of paths ?? []) {
     await assertPathOptionWithinCwd({ path, label });
+  }
+}
+
+/**
+ * Confines the roots a configuration file the MCP caller chose (through
+ * `configPath`, or an `inputRoot` that anchors the lookup) resolved to: the
+ * file itself, its `outputRoots` and its `inputRoots`, with the
+ * `rulesync.local.jsonc` beside it merged in. Such a file is effectively
+ * caller-supplied, and one the agent points at (inside `node_modules`, say,
+ * or written through `skill put`) could otherwise carry absolute roots
+ * anywhere on the machine. The project's own default configuration is the
+ * user's, so callers skip this when the caller did not choose the file. Under
+ * `global` the resolver replaces the output roots with the home directory,
+ * which is not the caller's choice and is left alone.
+ */
+export async function assertConfigRootsWithinCwd({ config }: { config: Config }): Promise<void> {
+  await assertPathOptionWithinCwd({
+    path: config.getConfigFilePath(),
+    label: "configPath (as resolved)",
+  });
+  if (!config.getGlobal()) {
+    await assertPathOptionsWithinCwd({
+      paths: config.getOutputRoots(),
+      label: "outputRoots (as resolved from the configuration file)",
+    });
+  }
+  await assertPathOptionsWithinCwd({
+    paths: config.getInputRoots(),
+    label: "inputRoots (as resolved from the configuration file)",
+  });
+}
+
+/**
+ * Rejects an output root that lies inside the project's `.rulesync/` source
+ * directory, spelled so or through a symbolic link, for an MCP `import` or
+ * `convert`. Both read a tool's files under the output root and copy what
+ * they read into `.rulesync/` or into other tools' files; a root inside the
+ * sources is never a tool's own tree, and an agent pointed at one could have
+ * the sources' links read as tool files.
+ */
+export async function assertOutputRootsOutsideRulesyncDir({
+  paths,
+  label,
+}: {
+  paths: readonly string[];
+  label: string;
+}): Promise<void> {
+  const cwd = resolve(process.cwd());
+  const rulesyncDir = join(cwd, RULESYNC_RELATIVE_DIR_PATH);
+  const realRulesyncDir = await realpathOfLongestExistingPrefix(rulesyncDir);
+  for (const path of paths) {
+    const target = resolve(cwd, path);
+    if (
+      isWithin({ root: rulesyncDir, path: target }) ||
+      isWithin({ root: realRulesyncDir, path: await realpathOfLongestExistingPrefix(target) })
+    ) {
+      throw new Error(
+        `${label} must not lie inside the ${RULESYNC_RELATIVE_DIR_PATH} source directory.`,
+      );
+    }
   }
 }
 

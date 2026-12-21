@@ -1,9 +1,14 @@
 import { z } from "zod/mini";
 
-import { doctorCommand } from "../lib/doctor.js";
+import { type DoctorPathGuard, doctorCommand } from "../lib/doctor.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
-import { assertOptionalPathOptionWithinCwd } from "./path-options.js";
+import {
+  assertConfigRootsWithinCwd,
+  assertOptionalPathOptionWithinCwd,
+  assertPathOptionsWithinCwd,
+  assertPathOptionWithinCwd,
+} from "./path-options.js";
 
 /**
  * Schema for doctor options
@@ -32,6 +37,9 @@ export async function executeDoctor(options: DoctorOptions = {}): Promise<McpCom
         strict: options.strict,
         verbose: false,
         silent: true,
+        // The project's own default configuration is the user's, and is left
+        // alone as on the CLI.
+        ...(options.configPath !== undefined && { pathGuard: CHOSEN_CONFIG_PATH_GUARD }),
       });
     },
     recover: ({ error }) => {
@@ -52,6 +60,33 @@ export async function executeDoctor(options: DoctorOptions = {}): Promise<McpCom
     extraResult: { passed: true },
   });
 }
+
+/**
+ * When the caller chose the configuration file, what it and the
+ * `rulesync.local.jsonc` beside it point `doctor` at is caller-supplied too,
+ * and is held inside the project the way MCP `generate` holds it (see
+ * `assertConfigRootsWithinCwd`): the file beside the chosen one, the input
+ * roots both declare (which `doctor` stats even when the configuration does
+ * not resolve), and the resolved roots its generated-output checks read.
+ * `doctor` runs each check on the value it goes on to use, before using it.
+ */
+const CHOSEN_CONFIG_PATH_GUARD: DoctorPathGuard = {
+  checkLocalConfigFile: async (filePath) => {
+    await assertPathOptionWithinCwd({
+      path: filePath,
+      label: "The rulesync.local.jsonc beside configPath",
+    });
+  },
+  checkInputRoots: async ({ paths, field }) => {
+    await assertPathOptionsWithinCwd({
+      paths,
+      label: `${field} (as declared in the configuration file)`,
+    });
+  },
+  checkConfig: async (config) => {
+    await assertConfigRootsWithinCwd({ config });
+  },
+};
 
 export const doctorTools = {
   executeDoctor: {
