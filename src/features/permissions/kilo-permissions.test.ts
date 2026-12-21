@@ -323,6 +323,102 @@ describe("KiloPermissions", () => {
     expect(JSON.parse(instance.getFileContent()).permission.webfetch).toBe("deny");
   });
 
+  it("should move a category's own deny after a later looser rule it overlaps, with a warning", async () => {
+    const logger = createMockLogger();
+    const rulesyncPermissions = new RulesyncPermissions({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+      fileContent: JSON.stringify({
+        permission: {
+          bash: { "rm *": "deny", "*": "allow" },
+          read: { ".env": "deny", "*": "allow" },
+          edit: { "*": "ask", "src/**": "allow" },
+        },
+      }),
+    });
+
+    const instance = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions,
+      logger,
+    });
+    const json = JSON.parse(instance.getFileContent());
+
+    expect(Object.entries(json.permission.bash)).toEqual([
+      ["*", "allow"],
+      ["rm *", "deny"],
+    ]);
+    expect(Object.entries(json.permission.read)).toEqual([
+      ["*", "allow"],
+      [".env", "deny"],
+    ]);
+    expect(Object.entries(json.permission.edit)).toEqual([
+      ["*", "ask"],
+      ["src/**", "allow"],
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("bash: rm *, read: .env"));
+  });
+
+  it("should restate an all-tools restriction at the end of a kilo override key", async () => {
+    const logger = createMockLogger();
+    const rulesyncPermissions = new RulesyncPermissions({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+      fileContent: JSON.stringify({
+        permission: { "*": { ".env": "deny" }, read: { "*": "ask" } },
+        kilo: {
+          permission: { read: { "*": "allow" }, doom_loop: "allow", external_directory: "deny" },
+        },
+      }),
+    });
+
+    const instance = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions,
+      logger,
+    });
+    const json = JSON.parse(instance.getFileContent());
+
+    expect(Object.entries(json.permission.read)).toEqual([
+      ["*", "allow"],
+      [".env", "deny"],
+    ]);
+    // Kilo's `doom_loop` takes a single action, so the restated deny collapses it.
+    expect(json.permission.doom_loop).toBe("deny");
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"doom_loop"'));
+    expect(json.permission.external_directory).toBe("deny");
+  });
+
+  it("should restate the restrictions of an overriding all-tools key in later keys", async () => {
+    const rulesyncPermissions = new RulesyncPermissions({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+      fileContent: JSON.stringify({
+        permission: { "*": { "*": "ask" }, read: { "*": "allow" } },
+        kilo: { permission: { "*": { "*": "ask", ".env": "deny" } } },
+      }),
+    });
+
+    const instance = await KiloPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions,
+    });
+    const json = JSON.parse(instance.getFileContent());
+
+    expect(Object.keys(json.permission)).toEqual(["*", "read"]);
+    expect(Object.entries(json.permission["*"])).toEqual([
+      ["*", "ask"],
+      [".env", "deny"],
+    ]);
+    expect(Object.entries(json.permission.read)).toEqual([
+      ["*", "allow"],
+      [".env", "deny"],
+    ]);
+  });
+
   it("should warn when a kilo override key drops an existing deny", async () => {
     await writeFileContent(
       join(testDir, "kilo.jsonc"),

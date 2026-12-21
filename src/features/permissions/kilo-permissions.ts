@@ -11,7 +11,11 @@ import {
 } from "../../constants/kilo-paths.js";
 import type { AiFileParams } from "../../types/ai-file.js";
 import { type ValidationResult } from "../../types/ai-file.js";
-import type { KiloPermissionsOverride, PermissionsConfig } from "../../types/permissions.js";
+import type {
+  KiloPermissionsOverride,
+  PermissionAction,
+  PermissionsConfig,
+} from "../../types/permissions.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -24,6 +28,7 @@ import {
 import { restateAllToolsRestrictionsLast } from "./last-match-restate.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
+import { collapseRulesToSingleAction } from "./single-action-collapse.js";
 import {
   ToolPermissions,
   type ToolPermissionsFromFileParams,
@@ -208,6 +213,59 @@ function narrowMarkdownSourceToProjectScope({
 }
 
 /**
+ * Kilo permission keys whose schema accepts a single action only, not a
+ * pattern map (`ConfigPermissionV1` in Kilo's `packages/core/src/v1/config/permission.ts`).
+ */
+const KILO_ACTION_ONLY_PERMISSION_KEYS: ReadonlySet<string> = new Set([
+  "todowrite",
+  "question",
+  "webfetch",
+  "websearch",
+  "doom_loop",
+]);
+
+type KiloPermissionValue = PermissionAction | Record<string, PermissionAction>;
+
+/**
+ * A bare action string under `kilo.permission` for a key Kilo accepts only an
+ * action for cannot carry a `*` restriction restated into it, and the pattern
+ * map the restatement made would not be valid Kilo config. Such a key is
+ * collapsed to its strictest action (`deny` > `ask` > `allow`) instead, as
+ * OpenCode 1.x does for the same keys, with a warning.
+ */
+function collapseRestatedKiloActionOnlyKeys({
+  permission,
+  overridePermission,
+  logger,
+}: {
+  permission: Record<string, KiloPermissionValue>;
+  overridePermission: Record<string, KiloPermissionValue>;
+  logger?: Logger | undefined;
+}): Record<string, KiloPermissionValue> {
+  const result = { ...permission };
+  for (const [key, authored] of Object.entries(overridePermission)) {
+    const written = result[key];
+    if (
+      typeof authored !== "string" ||
+      typeof written !== "object" ||
+      !KILO_ACTION_ONLY_PERMISSION_KEYS.has(key)
+    ) {
+      continue;
+    }
+    const action = collapseRulesToSingleAction({ rules: written }) ?? authored;
+    logger?.warn(
+      `Kilo's "${key}" permission accepts only a single action, so the all-tools "*" restriction(s) ${Object.keys(
+        written,
+      )
+        .filter((pattern) => pattern !== "*")
+        .join(", ")} restated into kilo.permission.${key} were folded into it as "${action}".`,
+    );
+    result[key] = action;
+  }
+  return result;
+}
+
+/**
  * Move every exact (non-wildcard) key whose action is a plain `"deny"` to the
  * end of a Kilo `permission` block, keeping every other key where it is. Kilo
  * evaluates the block last-match-wins in key order and matches each key as a
@@ -357,16 +415,19 @@ export class KiloPermissions extends ToolPermissions {
     // notebook_edit, ...) authorable from rulesync rather than only pass-through.
     const kiloOverride = rulesyncJson.kilo;
     // Kilo is last-match-wins by key order like OpenCode, so a `*` deny/ask
-    // is restated after the later keys' looser rules it overlaps.
-    const incomingPermission: Record<string, unknown> = {
-      ...restateAllToolsRestrictionsLast({
+    // is restated after the later keys' looser rules it overlaps, override
+    // keys included.
+    const overridePermission = kiloOverride?.permission ?? {};
+    const incomingPermission: Record<string, unknown> = collapseRestatedKiloActionOnlyKeys({
+      permission: restateAllToolsRestrictionsLast({
         sharedPermission: honorAllToolsOnBash(rulesyncJson.permission),
+        overridePermission,
         toolTarget: "kilo",
-        allToolsOverridden: Object.hasOwn(kiloOverride?.permission ?? {}, "*"),
         logger,
       }),
-      ...kiloOverride?.permission,
-    };
+      overridePermission,
+      logger,
+    });
     if (!global && Object.hasOwn(incomingPermission, KILO_MARKDOWN_SOURCE_KEY)) {
       const narrowed = narrowMarkdownSourceToProjectScope({
         authored: incomingPermission[KILO_MARKDOWN_SOURCE_KEY],

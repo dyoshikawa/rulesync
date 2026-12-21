@@ -403,14 +403,10 @@ function toOrderedV2PermissionRules(
 function toOpencodeSharedPermission({
   permission,
   toolTarget,
-  allToolsOverridden,
-  respellIntegerLikeKeys,
   logger,
 }: {
   permission: PermissionsConfig["permission"];
   toolTarget: string;
-  allToolsOverridden: boolean;
-  respellIntegerLikeKeys: boolean;
   logger?: Logger;
 }): Record<string, Record<string, PermissionAction>> {
   const sharedPermission: Record<string, Record<string, PermissionAction>> = {};
@@ -452,13 +448,7 @@ function toOpencodeSharedPermission({
       sharedPermission[key] = value;
     }
   }
-  return restateAllToolsRestrictionsLast({
-    sharedPermission,
-    toolTarget,
-    allToolsOverridden,
-    respellIntegerLikeKeys,
-    logger,
-  });
+  return sharedPermission;
 }
 
 const OpencodePermissionsConfigSchema = z.looseObject({
@@ -621,14 +611,20 @@ export class OpencodePermissions extends ToolPermissions {
     // Merge the shared canonical block with the OpenCode-only override. The
     // override wins per category, so an OpenCode-specific value (e.g. an
     // `external_directory` deny, or a `webfetch` value tuned only for OpenCode)
-    // replaces the shared entry without affecting other tools' outputs.
+    // replaces the shared entry without affecting other tools' outputs. The
+    // merge happens before the `*` restrictions are restated, so an override
+    // category gets them at its end too.
     const overridePermission = rulesyncJson[this.layout.toolTarget]?.permission ?? {};
 
     const isV2 = this.layout.configVersion === "v2";
-    const sharedPermission = toOpencodeSharedPermission({
-      permission: rulesyncJson.permission ?? {},
+    const restated = restateAllToolsRestrictionsLast({
+      sharedPermission: toOpencodeSharedPermission({
+        permission: rulesyncJson.permission ?? {},
+        toolTarget: this.layout.toolTarget,
+        logger,
+      }),
+      overridePermission,
       toolTarget: this.layout.toolTarget,
-      allToolsOverridden: Object.hasOwn(overridePermission, "*"),
       // V2's `permissions` array keeps any order, so integer-like keys are
       // moved there as written instead (see `toOrderedV2PermissionRules`).
       respellIntegerLikeKeys: !isV2,
@@ -636,10 +632,7 @@ export class OpencodePermissions extends ToolPermissions {
     });
 
     const permission: Record<string, OpencodePermission> = {};
-    for (const [category, value] of Object.entries({
-      ...sharedPermission,
-      ...overridePermission,
-    })) {
+    for (const [category, value] of Object.entries(restated)) {
       permission[category] =
         isV2 && !collapsesInOpencodeV2({ category, value })
           ? value

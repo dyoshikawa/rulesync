@@ -65,6 +65,54 @@ describe("MimocodePermissions", () => {
     expect(json.permission.doom_loop).toBe("deny");
   });
 
+  it("should move a category's own deny after a later looser rule it overlaps, with a warning", async () => {
+    const logger = { warn: vi.fn() } as any;
+    const rulesyncPermissions = new RulesyncPermissions({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+      fileContent: JSON.stringify({
+        permission: { bash: { "rm *": "deny", "*": "allow" } },
+      }),
+    });
+
+    const instance = await MimocodePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions,
+      logger,
+    });
+    const json = JSON.parse(instance.getFileContent());
+
+    expect(Object.entries(json.permission.bash)).toEqual([
+      ["*", "allow"],
+      ["rm *", "deny"],
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("mimocode.permission.<key>"));
+  });
+
+  it("should restate an all-tools restriction at the end of a mimocode override category", async () => {
+    const rulesyncPermissions = new RulesyncPermissions({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+      relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+      fileContent: JSON.stringify({
+        permission: { "*": { ".env": "deny" }, read: { "*": "ask" } },
+        mimocode: { permission: { read: "allow" } },
+      }),
+    });
+
+    const instance = await MimocodePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions,
+    });
+    const json = JSON.parse(instance.getFileContent());
+
+    expect(Object.entries(json.permission.read)).toEqual([
+      ["*", "allow"],
+      [".env", "deny"],
+    ]);
+  });
+
   it("should import tool-only permission keys under the mimocode block", async () => {
     await writeFileContent(
       join(testDir, ".mimocode", "mimocode.jsonc"),

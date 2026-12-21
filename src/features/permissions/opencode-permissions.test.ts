@@ -410,6 +410,61 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it("moves a category's own deny after a later looser rule it overlaps, with a warning", async () => {
+    const logger = { warn: vi.fn() };
+    const instance = await generate(
+      {
+        permission: {
+          bash: { "rm *": "deny", "*": "allow" },
+          read: { ".env": "deny", "*": "allow" },
+        },
+      },
+      logger,
+    );
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "shell", resource: "*", effect: "allow" },
+      { action: "shell", resource: "rm *", effect: "deny" },
+      { action: "read", resource: "*", effect: "allow" },
+      { action: "read", resource: ".env", effect: "deny" },
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("bash: rm *, read: .env"));
+  });
+
+  it("keeps a category's catch-all default and its exceptions in their authored order", async () => {
+    const logger = { warn: vi.fn() };
+    const instance = await generate(
+      {
+        permission: {
+          bash: { "*": "deny", "git *": "allow" },
+          edit: { "src/**": "allow", "*": "deny" },
+        },
+      },
+      logger,
+    );
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "shell", resource: "*", effect: "deny" },
+      { action: "shell", resource: "git *", effect: "allow" },
+      { action: "edit", resource: "src/**", effect: "allow" },
+      { action: "edit", resource: "*", effect: "deny" },
+    ]);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("restates an all-tools restriction at the end of an opencode.permission category", async () => {
+    const instance = await generate({
+      permission: { "*": { ".env": "deny" }, read: { "*": "ask" } },
+      opencode: { permission: { read: { "*": "allow" } } },
+    });
+
+    expect(instance.getJson().permissions).toEqual([
+      { action: "*", resource: ".env", effect: "deny" },
+      { action: "read", resource: "*", effect: "allow" },
+      { action: "read", resource: ".env", effect: "deny" },
+    ]);
+  });
+
   it("writes an opencode.permission.apply_patch key as the V2 edit action", async () => {
     const instance = await generate({ opencode: { permission: { apply_patch: "deny" } } });
 
