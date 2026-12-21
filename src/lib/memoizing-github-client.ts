@@ -44,6 +44,7 @@ export class MemoizingGitHubClient extends GitHubClient {
     Promise<{ paths: Set<string>; truncated: boolean }>
   >();
   private readonly directories = new Map<string, Promise<ListedDirectory>>();
+  private readonly comparisons = new Map<string, Promise<string>>();
 
   override getDefaultBranch(owner: string, repo: string): Promise<string> {
     return memoize({
@@ -58,6 +59,20 @@ export class MemoizingGitHubClient extends GitHubClient {
       answers: this.resolvedShas,
       key: [owner, repo, ref],
       request: () => super.resolveRefToSha(owner, repo, ref),
+    });
+  }
+
+  override compareCommits(params: {
+    owner: string;
+    repo: string;
+    base: string;
+    head: string;
+  }): Promise<string> {
+    const { owner, repo, base, head } = params;
+    return memoize({
+      answers: this.comparisons,
+      key: [owner, repo, base, head],
+      request: () => super.compareCommits(params),
     });
   }
 

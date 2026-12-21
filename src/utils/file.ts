@@ -2275,7 +2275,8 @@ export async function removeFileOrThrow(filePath: string): Promise<void> {
   }
 }
 
-function isNotDirectoryError(error: unknown): boolean {
+/** Whether the failure is `ENOTDIR`: a component of the path that should be a directory is not one. */
+export function isNotDirectoryError(error: unknown): boolean {
   return someErrorInChain(
     error,
     (candidate) => "code" in candidate && candidate.code === "ENOTDIR",

@@ -21,7 +21,7 @@ import {
   runWithDirectoryRollback,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
-import { GitClientError } from "./git-client.js";
+import { GitClientError, GitRefError } from "./git-client.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "./github-client.js";
 import { MemoizingGitHubClient } from "./memoizing-github-client.js";
 import { logNpmAuthHints, NpmClientError } from "./npm-client.js";
@@ -55,6 +55,7 @@ import {
   resolveFileFeaturePath,
   resolveSkillsPath,
   type SourceSelectionField,
+  type VerifiedSha,
 } from "./sources-artifacts.js";
 import { fetchFilesViaGit, fetchSourceViaGit } from "./sources-git.js";
 import { fetchFilesViaGithub, fetchSource, prefetchGithubSources } from "./sources-github.js";
@@ -77,7 +78,11 @@ import {
   toFileFeatureLockFields,
   writeLockFile,
 } from "./sources-lock.js";
-import { fetchSourceViaNpm } from "./sources-npm.js";
+import {
+  fetchSourceViaNpm,
+  getDeclaredNpmVersion,
+  npmLockedVersionMatchesDeclared,
+} from "./sources-npm.js";
 
 export type ResolveAndFetchSourcesOptions = {
   /** Force re-resolve all refs, ignoring the lockfile. */
@@ -813,6 +818,9 @@ async function fetchSingleSource(params: {
   // its ref. Later features reuse that exact ref, so one source cannot mix
   // artifacts from two SHAs, and re-fetch on `--update` at it.
   let refResolved = false;
+  // The commit an earlier feature resolved, or checked against the ref's
+  // history: a later one fetching it needs no second check.
+  let verifiedSha: VerifiedSha;
   if (filters.skills !== undefined) {
     const result = await fetchSourceByTransport({
       sourceEntry: { ...sourceEntry, skills: filters.skills },
@@ -824,9 +832,11 @@ async function fetchSingleSource(params: {
       alreadyFetchedSkillNames: params.alreadyFetchedSkillNames,
       updateSources: params.updateSources,
       frozen: params.frozen,
+      verifiedSha,
       logger: params.logger,
     });
     updatedLock = result.updatedLock;
+    verifiedSha = result.verifiedSha;
     skillCount = result.skillCount;
     fetchedSkillNames = result.fetchedSkillNames;
     refResolved = true;
@@ -859,9 +869,11 @@ async function fetchSingleSource(params: {
       updateSources: refResolved ? false : params.updateSources,
       forceRefetch: refResolved && params.updateSources,
       frozen: params.frozen,
+      verifiedSha,
       logger: params.logger,
     });
     updatedLock = result.updatedLock;
+    verifiedSha = result.verifiedSha;
     fileCounts[feature] = result.count;
     fetchedFileNames[feature] = result.fetchedNames;
     refResolved = true;
@@ -958,6 +970,10 @@ async function writeLockFilesIfChanged(params: {
  */
 function logGitClientHints(params: { error: GitClientError; logger: Logger }): void {
   const { error, logger } = params;
+  if (error instanceof GitRefError) {
+    // The remote answered: its refs, not the credentials, are the problem.
+    return;
+  }
   if (error.message.includes("not installed")) {
     logger.info("Hint: Install git and ensure it is available on your PATH.");
   } else {
@@ -977,16 +993,27 @@ function getDeclaredSourceRef(sourceEntry: SourceEntry): string | undefined {
   return parseSource(sourceEntry.source).ref;
 }
 
-/** The git and GitHub sources whose declared ref differs from the locked one. */
+/** The sources whose declared ref differs from the one their lock entry was written for. */
 function describeDriftedSourceRefs(params: {
   lock: SourcesLock;
+  npmLock: NpmSourcesLock;
   sources: SourceEntry[];
 }): string[] {
-  const { lock, sources } = params;
+  const { lock, npmLock, sources } = params;
   const lockKeys = resolveSourceLockKeys(sources);
   const drifted: string[] = [];
   for (const [index, source] of sources.entries()) {
-    if (source.transport === "npm" || hasEmptySelection(source)) continue;
+    if (hasEmptySelection(source)) continue;
+    if (getSourceTransport(source) === "npm") {
+      const lockedNpm = getNpmLockedSource(npmLock, source.source);
+      const declaredVersion = getDeclaredNpmVersion(source);
+      if (lockedNpm && !npmLockedVersionMatchesDeclared({ locked: lockedNpm, declaredVersion })) {
+        drifted.push(
+          `${redactSourceForLog(source.source)} (declared=${declaredVersion}, lock=${lockedNpm.requestedVersion ?? "(none)"}, resolved=${lockedNpm.resolvedVersion})`,
+        );
+      }
+      continue;
+    }
     const locked = getLockedSource(lock, lockKeys[index] ?? source.source);
     const declaredRef = getDeclaredSourceRef(source);
     if (locked && !lockedRefMatchesDeclared({ locked, declaredRef })) {
@@ -1040,7 +1067,7 @@ function assertFrozenLockCoversSources(params: {
       `Frozen install failed: lockfile is missing entries or does not cover the declared selection for: ${missingKeys.join(", ")}. Run 'rulesync install' to update the lockfile.`,
     );
   }
-  const driftedRefs = describeDriftedSourceRefs({ lock, sources });
+  const driftedRefs = describeDriftedSourceRefs({ lock, npmLock, sources });
   if (driftedRefs.length > 0) {
     throw new Error(
       `Frozen install failed: declared ref does not match the lockfile for: ${driftedRefs.join(", ")}. Run 'rulesync install' to update the lockfile.`,
@@ -1062,8 +1089,14 @@ async function fetchSourceByTransport(params: {
   alreadyFetchedSkillNames: Set<string>;
   updateSources: boolean;
   frozen: boolean;
+  verifiedSha: VerifiedSha;
   logger: Logger;
-}): Promise<{ skillCount: number; fetchedSkillNames: string[]; updatedLock: SourcesLock }> {
+}): Promise<{
+  skillCount: number;
+  fetchedSkillNames: string[];
+  updatedLock: SourcesLock;
+  verifiedSha: VerifiedSha;
+}> {
   const {
     sourceEntry,
     lockKey,
@@ -1074,6 +1107,7 @@ async function fetchSourceByTransport(params: {
     alreadyFetchedSkillNames,
     updateSources,
     frozen,
+    verifiedSha,
     logger,
   } = params;
   const transport = getSourceTransport(sourceEntry);
@@ -1087,6 +1121,7 @@ async function fetchSourceByTransport(params: {
       alreadyFetchedSkillNames,
       updateSources,
       frozen,
+      verifiedSha,
       logger,
     });
   }
@@ -1100,6 +1135,7 @@ async function fetchSourceByTransport(params: {
     alreadyFetchedSkillNames,
     updateSources,
     frozen,
+    verifiedSha,
     logger,
   });
 }
@@ -1231,8 +1267,14 @@ async function fetchFilesByTransport(params: {
   updateSources: boolean;
   forceRefetch: boolean;
   frozen: boolean;
+  verifiedSha: VerifiedSha;
   logger: Logger;
-}): Promise<{ count: number; fetchedNames: string[]; updatedLock: SourcesLock }> {
+}): Promise<{
+  count: number;
+  fetchedNames: string[];
+  updatedLock: SourcesLock;
+  verifiedSha: VerifiedSha;
+}> {
   if (getSourceTransport(params.sourceEntry) === "git") {
     return fetchFilesViaGit(params);
   }
