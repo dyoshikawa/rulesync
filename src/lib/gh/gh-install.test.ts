@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, rm, symlink } from "node:fs/promises";
+import { link, lstat, mkdir, readdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -1047,6 +1047,96 @@ describe("installGh", () => {
       expect(warnMessages.some((m) => m.includes("symbolic link"))).toBe(false);
     },
   );
+
+  it.skipIf(process.platform === "win32")(
+    "refuses to remove a stale file inside a .git directory or named through a data stream",
+    async () => {
+      const gitHead = ".agents/skills/s/.git/HEAD";
+      const stream = ".agents/skills/s/notes.md:stream";
+      await writeFileContent(join(testDir, gitHead), "ref: refs/heads/main\n");
+      await writeFileContent(join(testDir, stream), "notes\n");
+      await installWithExtraLockedFiles([gitHead, stream]);
+
+      const localLogger = createMockLogger();
+      await installGh({
+        projectRoot: testDir,
+        sources: [source({ source: "owner/repo" })],
+        options: { update: true },
+        logger: localLogger,
+      });
+
+      expect(await readFileContent(join(testDir, gitHead))).toBe("ref: refs/heads/main\n");
+      expect(await readFileContent(join(testDir, stream))).toBe("notes\n");
+      const warnMessages = localLogger.warn.mock.calls.map((args) => String(args[0]));
+      expect(warnMessages).toContain(
+        `Refusing to remove stale gh file inside a .git directory, which no GitHub repository ships: "${gitHead}".`,
+      );
+      expect(warnMessages).toContain(
+        `Refusing to remove stale gh file not spelled the way rulesync records the files it deploys: "${stream}".`,
+      );
+    },
+  );
+
+  it("does not take a ./ spelling of a file this run deployed for a stale file", async () => {
+    await installWithExtraLockedFiles([".agents/skills/s/./SKILL.md"]);
+
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: testDir,
+      sources: [source({ source: "owner/repo" })],
+      options: { update: true },
+      logger: localLogger,
+    });
+
+    expect(await fileExists(join(testDir, ".agents/skills/s/SKILL.md"))).toBe(true);
+    expect(localLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps a stale file that is another name of a file this run deployed", async () => {
+    // A hard link stands in for the other names a deployed file can have: its
+    // letter case on a case-insensitive file system, or a Windows short name.
+    // This machine may have neither.
+    const alias = join(testDir, ".agents/skills/s/alias.md");
+    await installWithExtraLockedFiles([".agents/skills/s/alias.md"]);
+    await link(join(testDir, ".agents/skills/s/SKILL.md"), alias);
+
+    await installGh({
+      projectRoot: testDir,
+      sources: [source({ source: "owner/repo" })],
+      options: { update: true },
+      logger,
+    });
+
+    expect(await fileExists(alias)).toBe(true);
+    expect(await readFileContent(join(testDir, ".agents/skills/s/SKILL.md"))).toContain("# s");
+  });
+
+  it("removes the old skill after an upstream rename that only changes letter case", async () => {
+    setupSingleSkill("PDF");
+    await installGh({ projectRoot: testDir, sources: [source({ source: "owner/repo" })], logger });
+    setupSingleSkill("pdf");
+
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: testDir,
+      sources: [source({ source: "owner/repo" })],
+      options: { update: true },
+      logger: localLogger,
+    });
+
+    const skillsDir = join(testDir, ".agents/skills");
+    expect(await readFileContent(join(skillsDir, "pdf/SKILL.md"))).toContain("# pdf");
+    // A case-sensitive file system keeps PDF/ and pdf/ apart, and PDF/SKILL.md
+    // must go; a case-insensitive one has one directory, which stays.
+    const withSkillFile: string[] = [];
+    for (const name of await readdir(skillsDir)) {
+      if (await fileExists(join(skillsDir, name, "SKILL.md"))) {
+        withSkillFile.push(name);
+      }
+    }
+    expect(withSkillFile).toHaveLength(1);
+    expect(localLogger.warn).not.toHaveBeenCalled();
+  });
 
   describe("credentials in a source URL", () => {
     const SECRET = "s3cr3t-t0ken";

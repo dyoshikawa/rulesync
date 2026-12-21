@@ -1,3 +1,4 @@
+import type { BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
 
@@ -35,7 +36,11 @@ import {
   stripSourceCredentials,
 } from "../source-credentials.js";
 import { parseSource } from "../source-parser.js";
-import { injectSourceMetadata, readSkillFrontmatter } from "./gh-frontmatter.js";
+import {
+  injectSourceMetadata,
+  prependSourceMetadata,
+  readSkillFrontmatter,
+} from "./gh-frontmatter.js";
 import {
   createEmptyGhLock,
   findGhLockInstallation,
@@ -588,11 +593,27 @@ async function removeStaleGhFiles(params: {
 }): Promise<void> {
   const { existingLock, newLock, projectRoot, unchangedUserEntries, logger } = params;
   const newDeployed = new Set<string>();
+  const newDeployedPaths: Record<GhScope, string[]> = { project: [], user: [] };
   for (const inst of newLock.installations) {
     for (const file of inst.deployed_files) {
       newDeployed.add(deployedFileKey({ scope: inst.scope, path: file }));
+      newDeployedPaths[inst.scope].push(file);
     }
   }
+  // Looked up once per scope, and only when a stale file is about to go.
+  const identities = new Map<GhScope, Promise<DeployedFileIdentities>>();
+  const deployedIdentities = (scope: GhScope): Promise<DeployedFileIdentities> => {
+    const known = identities.get(scope);
+    if (known !== undefined) {
+      return known;
+    }
+    const pending = identifyDeployedFiles({
+      scopeRoot: scope === "user" ? getHomeDirectory() : projectRoot,
+      paths: newDeployedPaths[scope],
+    });
+    identities.set(scope, pending);
+    return pending;
+  };
   for (const prev of existingLock.installations) {
     const scope: GhScope = prev.scope === "user" ? "user" : "project";
     const target = staleRemovalTarget({ installation: prev, scope });
@@ -608,95 +629,196 @@ async function removeStaleGhFiles(params: {
     if (stale.length === 0) {
       continue;
     }
-    if (scope === "user") {
-      const refusal = userScopeCleanupRefusal({ prev, newLock, unchangedUserEntries });
-      if (refusal !== undefined) {
-        const present = await presentUserScopeFiles({ paths: stale, target });
-        if (present.length > 0) {
-          logger.warn(
-            `Not removing stale user-scope gh files of "${redactSourceForLog(prev.source)}" (skill ${quoteForLog(prev.skill)}): ${refusal}. Remove them by hand if they are no longer wanted: ${present.map((path) => quoteForLog(path)).join(", ")}.`,
-          );
-        }
-        continue;
-      }
+    if (
+      scope === "user" &&
+      !(await mayCleanUpUserScopeEntry({
+        prev,
+        newLock,
+        unchangedUserEntries,
+        stale,
+        target,
+        logger,
+      }))
+    ) {
+      continue;
     }
     for (const deployed of stale) {
-      await removeStaleFile({ relativePath: deployed, scope, target, projectRoot, logger });
+      await removeStaleFile({
+        relativePath: deployed,
+        scope,
+        target,
+        projectRoot,
+        deployedIdentities: () => deployedIdentities(scope),
+        logger,
+      });
     }
   }
 }
 
 /**
  * The key a deployed file is compared under when looking for stale files: its
- * scope, and its path normalized and lower-cased. A file at
- * `<home>/.claude/skills/foo` and one at `<base>/.claude/skills/foo` are not
- * conflated, and another spelling of a file this run deployed (`./`, `//`, a
- * backslash, or its letter case on a case-insensitive file system) is never
- * taken for a stale file and removed.
+ * scope and its normalized path, so a file at `<home>/.claude/skills/foo` and
+ * one at `<base>/.claude/skills/foo` are not conflated, and a `./` or `//`
+ * spelling of a file this run deployed is not taken for a stale one. Other
+ * names of a deployed file (another letter case on a case-insensitive file
+ * system, say) are caught by `isOtherNameOfDeployedFile` instead, since on a
+ * case-sensitive file system they name a separate file.
  */
 function deployedFileKey(params: { scope: string; path: string }): string {
-  return `${params.scope}::${posix.normalize(toPosixPath(params.path)).toLowerCase()}`;
+  return `${params.scope}::${posix.normalize(toPosixPath(params.path))}`;
+}
+
+function foldDeployedPath(path: string): string {
+  return posix.normalize(toPosixPath(path)).toLowerCase();
+}
+
+/** What tells the files this run deployed in one scope apart from other files. */
+type DeployedFileIdentities = {
+  /** `<dev>:<ino>` of each deployed file the file system gives an inode number. */
+  ids: Set<string>;
+  /** Each deployed path, normalized and lower-cased. */
+  foldedPaths: Set<string>;
+  /** The folded paths of deployed files that could not be identified that way. */
+  unidentified: Set<string>;
+};
+
+async function identifyDeployedFiles(params: {
+  scopeRoot: string;
+  paths: string[];
+}): Promise<DeployedFileIdentities> {
+  const ids = new Set<string>();
+  const unidentified = new Set<string>();
+  for (const path of params.paths) {
+    try {
+      const stats = await lstat(join(params.scopeRoot, path), { bigint: true });
+      if (stats.ino === 0n) {
+        unidentified.add(foldDeployedPath(path));
+      } else {
+        ids.add(`${stats.dev}:${stats.ino}`);
+      }
+    } catch (error) {
+      // A deployed file that is not there has no other name to protect.
+      if (!isFileNotFoundError(error) && !isNotDirectoryError(error)) {
+        unidentified.add(foldDeployedPath(path));
+      }
+    }
+  }
+  return { ids, foldedPaths: new Set(params.paths.map(foldDeployedPath)), unidentified };
 }
 
 /**
- * Why the stale user-scope files of `prev` must stay, or `undefined` when
- * they may be removed.
+ * Whether the stale file at `absolutePath` is a file this run deployed under
+ * another name: another letter case on a case-insensitive file system, or a
+ * Windows short name, whose removal would remove the deployed file (or a hard
+ * link, a name rulesync never gives it). Compared by device and inode number;
+ * where the file system gives none, or a file cannot be looked up, by its path
+ * folded to lower case, keeping the file when in doubt. A file with a name of
+ * its own is not, whatever its spelling, so a case-only rename upstream still
+ * removes the old file on a case-sensitive file system.
  */
-function userScopeCleanupRefusal(params: {
+async function isOtherNameOfDeployedFile(params: {
+  absolutePath: string;
+  relativePath: string;
+  deployed: DeployedFileIdentities;
+}): Promise<boolean> {
+  const { absolutePath, relativePath, deployed } = params;
+  const folded = foldDeployedPath(relativePath);
+  if (deployed.unidentified.has(folded)) {
+    return true;
+  }
+  let stats: BigIntStats;
+  try {
+    stats = await lstat(absolutePath, { bigint: true });
+  } catch (error) {
+    if (isFileNotFoundError(error) || isNotDirectoryError(error)) {
+      return false;
+    }
+    return deployed.foldedPaths.has(folded);
+  }
+  if (stats.ino === 0n) {
+    return deployed.foldedPaths.has(folded);
+  }
+  return deployed.ids.has(`${stats.dev}:${stats.ino}`);
+}
+
+/**
+ * Whether the stale files of the user-scope entry `prev` may be removed. When
+ * they may not, warns with the files left behind, unless there are none.
+ */
+async function mayCleanUpUserScopeEntry(params: {
   prev: GhLockInstallation;
   newLock: GhLock;
   unchangedUserEntries: ReadonlySet<GhLockInstallation>;
-}): string | undefined {
-  const { prev, newLock, unchangedUserEntries } = params;
+  stale: string[];
+  target: StaleRemovalTarget;
+  logger: Logger;
+}): Promise<boolean> {
+  const { prev, newLock, unchangedUserEntries, stale, target, logger } = params;
+  const candidates = stale.filter(
+    (relativePath) =>
+      skillDirPathProblem({ relativePath, skillDir: target.skillDir }) === undefined,
+  );
+  const warnLeft = (reason: string, paths: string[]) => {
+    if (paths.length > 0) {
+      logger.warn(
+        `Not removing stale user-scope gh files of "${redactSourceForLog(prev.source)}" (skill ${quoteForLog(prev.skill)}): ${reason}. Remove them by hand if they are no longer wanted: ${paths.map((path) => quoteForLog(path)).join(", ")}.`,
+      );
+    }
+  };
   // The lockfile is committed with the project, so a user-scope entry alone
   // must not be enough to delete files under the home directory: only clean
-  // up after a source the current config still installs at user scope.
+  // up after a source the current config still installs at user scope. The
+  // home directory is not looked at for such an entry, so the warning lists
+  // the paths the entry names.
   if (
     !newLock.installations.some(
       (inst) => inst.scope === "user" && inst.source === prev.source && inst.agent === prev.agent,
     )
   ) {
-    return "the source is no longer installed at user scope";
+    warnLeft("the source is no longer installed at user scope", candidates);
+    return false;
   }
   // Even for a declared source, the entry itself names the skill directory
   // and the files, and the config may be trusted where the lockfile is not
   // (a reviewed rulesync.jsonc, or the user's own rulesync.local.jsonc). So
   // the files must also still be the ones a previous run deployed for it.
   if (!unchangedUserEntries.has(prev)) {
-    return "rulesync cannot confirm that they are the files it deployed for that skill, unchanged since (run with --verbose to see why)";
+    warnLeft(
+      "rulesync cannot confirm that they are the files it deployed for that skill, unchanged since (run with --verbose to see why)",
+      await presentUserScopeFiles({ paths: candidates, target }),
+    );
+    return false;
   }
-  return undefined;
+  return true;
 }
 
 /**
- * The paths among `paths` that name a file of the skill directory that is
- * there, for a warning that lists what is left behind.
+ * The paths among `paths`, files of a declared source's skill directory, that
+ * are there, looked up without passing a symbolic link below the agent's
+ * install directory: a path reached through one is the user's own and is not
+ * reported.
  */
 async function presentUserScopeFiles(params: {
   paths: string[];
   target: StaleRemovalTarget;
 }): Promise<string[]> {
-  const candidates = params.paths.filter(
-    (relativePath) =>
-      skillDirPathProblem({ relativePath, skillDir: params.target.skillDir }) === undefined,
-  );
-  let homeDir: string;
-  try {
-    homeDir = getHomeDirectory();
-  } catch {
-    // Without a home directory nothing can be looked up, so every candidate
-    // is listed.
-    return candidates;
-  }
+  const homeDir = getHomeDirectory();
+  const installDir = join(homeDir, params.target.installDir);
   const present: string[] = [];
-  for (const relativePath of candidates) {
+  for (const relativePath of params.paths) {
+    const filePath = join(homeDir, relativePath);
     try {
-      await lstat(join(homeDir, relativePath));
+      await assertNoSymlinkBelowRoot({ rootPath: installDir, targetPath: filePath });
+      await lstat(filePath);
       present.push(relativePath);
     } catch (error) {
-      // Anything but a missing file (a permission error, say) may still
-      // leave the file there.
-      if (!isFileNotFoundError(error) && !isNotDirectoryError(error)) {
+      // Anything but a link or a missing file (a permission error, say) may
+      // still leave the file there.
+      if (
+        !(error instanceof SymlinkRefusedError) &&
+        !isFileNotFoundError(error) &&
+        !isNotDirectoryError(error)
+      ) {
         present.push(relativePath);
       }
     }
@@ -752,8 +874,8 @@ function isGitDirName(segment: string): boolean {
  * have deployed into the skill directory `skillDir`, or `undefined` when it
  * could have. rulesync records each deployed file once, relative to the scope
  * root, with forward slashes and normalized; any other spelling (`./`, `//`,
- * `..`, a backslash) could name a file outside the directory, or another name
- * of a file the run deploys. A `.git` segment is refused for the same reason
+ * `..`, a backslash, a `:` that names a Windows data stream) could name a file
+ * outside the directory, or another name of a file the run deploys. A `.git` segment is refused for the same reason
  * as a `.git` skill name.
  */
 function skillDirPathProblem(params: {
@@ -770,6 +892,8 @@ function skillDirPathProblem(params: {
   }
   if (
     relativePath.includes("\\") ||
+    // On Windows, `file:stream` names an alternate data stream of `file`.
+    relativePath.includes(":") ||
     relativePath.endsWith("/") ||
     posix.normalize(relativePath) !== relativePath ||
     relativePath.split("/").includes("..")
@@ -789,12 +913,14 @@ function skillDirPathProblem(params: {
  *
  * - The current config declares its source and agent at user scope. Nothing is
  *   read for any other entry, nor for a config without user-scope sources.
- * - It has a content_hash in rulesync's format, and every file it lists is in
- *   its own skill directory, spelled once and the way rulesync records it.
+ * - It has a content_hash in rulesync's format, it is pinned to the same
+ *   requested ref, resolved ref and commit as every other entry of its source
+ *   and agent, and every file it lists is in its own skill directory, spelled
+ *   once and the way rulesync records it.
  * - Its `SKILL.md` is among them and carries the provenance rulesync injects
- *   for that declared source: its repository, and the ref or commit the entry
- *   records. A skill written by hand or installed from another repository
- *   does not, whatever hash the lockfile gives.
+ *   for that declared source: its repository, and the ref or commit of that
+ *   pin. A skill written by hand, installed from another repository, or from
+ *   this one at another ref does not, whatever hash the lockfile gives.
  * - No component below the install directory is a symbolic link (rulesync
  *   never creates one), every file is a regular file no larger than rulesync
  *   deploys, and the files, read back in lock order, hash to the content_hash
@@ -829,7 +955,13 @@ async function collectUnchangedUserScopeEntries(params: {
   }
   const homeDir = getHomeDirectory();
   for (const { installation, rs } of candidates) {
-    const problem = await userScopeDeploymentProblem({ installation, rs, homeDir });
+    const siblings = lock.installations.filter(
+      (other) =>
+        other.scope === "user" &&
+        other.agent === installation.agent &&
+        other.source.toLowerCase() === installation.source.toLowerCase(),
+    );
+    const problem = await userScopeDeploymentProblem({ installation, siblings, rs, homeDir });
     if (problem === undefined) {
       unchanged.add(installation);
     } else {
@@ -848,13 +980,28 @@ async function collectUnchangedUserScopeEntries(params: {
  */
 async function userScopeDeploymentProblem(params: {
   installation: GhLockInstallation;
+  /** The lock entries of the same source and agent at user scope, `installation` included. */
+  siblings: GhLockInstallation[];
   rs: ResolvedSource;
   homeDir: string;
 }): Promise<string | undefined> {
-  const { installation, rs, homeDir } = params;
+  const { installation, siblings, rs, homeDir } = params;
   const contentHash = installation.content_hash;
   if (contentHash === undefined || !RULESYNC_CONTENT_HASH_REGEX.test(contentHash)) {
     return "the lock entry has no content_hash in rulesync's format";
+  }
+  // Every skill of a source is installed from one commit, so its entries share
+  // one pin. An entry pinned otherwise was not written by rulesync, and would
+  // let the lockfile vouch for a SKILL.md of any ref of the repository.
+  if (
+    siblings.some(
+      (other) =>
+        other.requested_ref !== installation.requested_ref ||
+        other.resolved_ref !== installation.resolved_ref ||
+        other.resolved_commit !== installation.resolved_commit,
+    )
+  ) {
+    return "the lock entries of its source are not pinned to one ref and commit";
   }
   const target = staleRemovalTarget({ installation, scope: "user" });
   if (target === undefined) {
@@ -1473,7 +1620,12 @@ async function buildSkillDeployment(params: {
         logger.warn(
           `Frontmatter in ${file.path} (${redactSourceForLog(sourceKey)}) is invalid. Prepending a fresh provenance block.`,
         );
-        content = `---\nsource: ${sourceUrl}\nrepository: ${repository}\nref: ${provenanceRef}\n---\n${content}`;
+        content = prependSourceMetadata({
+          content,
+          source: sourceUrl,
+          repository,
+          ref: provenanceRef,
+        });
       }
     }
 
@@ -1537,9 +1689,10 @@ async function removeStaleFile(params: {
   scope: GhScope;
   target: StaleRemovalTarget;
   projectRoot: string;
+  deployedIdentities: () => Promise<DeployedFileIdentities>;
   logger: Logger;
 }): Promise<void> {
-  const { relativePath, scope, target, projectRoot, logger } = params;
+  const { relativePath, scope, target, projectRoot, deployedIdentities, logger } = params;
   const problem = skillDirPathProblem({ relativePath, skillDir: target.skillDir });
   if (problem !== undefined) {
     logger.warn(`Refusing to remove stale gh file ${problem}: ${quoteForLog(relativePath)}.`);
@@ -1555,6 +1708,18 @@ async function removeStaleFile(params: {
     return;
   }
   const absolute = join(scopeRoot, relativePath);
+  if (
+    await isOtherNameOfDeployedFile({
+      absolutePath: absolute,
+      relativePath,
+      deployed: await deployedIdentities(),
+    })
+  ) {
+    logger.debug(
+      `Keeping stale gh file ${quoteForLog(relativePath)}: it is a file this run deployed, under another name.`,
+    );
+    return;
+  }
   // No parent component below the link-free root may be a link; a stale file
   // that is itself a link is unlinked without following it. At project scope
   // that root is the project root. At user scope it is the agent's install

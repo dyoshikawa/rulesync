@@ -1,4 +1,4 @@
-import { chmod, mkdir, symlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -150,11 +150,14 @@ describe("installGh — user scope", () => {
     );
   }
 
-  /** Upstream skills, by name, whose files (flat, by name) hold the given contents. */
+  /**
+   * Upstream skills, by name, whose files (by path under the skill directory,
+   * such as `refs/old.md`) hold the given contents.
+   */
   function setupSkills(skills: Record<string, Record<string, string>>) {
-    const filesOf = (path: string) => {
-      const [, skill, file] = path.split("/");
-      return { files: skill === undefined ? undefined : skills[skill], file };
+    const locate = (path: string) => {
+      const [, skill, ...rest] = path.split("/");
+      return { files: skill === undefined ? undefined : skills[skill], rest: rest.join("/") };
     };
     mockClientInstance.listDirectory.mockImplementation(
       async (_o: string, _r: string, p: string) => {
@@ -166,33 +169,41 @@ describe("installGh — user scope", () => {
             size: 0,
           }));
         }
-        const { files, file } = filesOf(p);
-        if (files !== undefined && file === undefined) {
-          return Object.keys(files).map((name) => ({
-            name,
-            path: `${p}/${name}`,
-            type: "file",
-            size: 10,
-          }));
+        const { files, rest } = locate(p);
+        const prefix = rest === "" ? "" : `${rest}/`;
+        const entries = new Map<string, "file" | "dir">();
+        for (const key of Object.keys(files ?? {})) {
+          if (key.startsWith(prefix)) {
+            const [head = "", ...tail] = key.slice(prefix.length).split("/");
+            entries.set(head, tail.length > 0 ? "dir" : "file");
+          }
         }
-        throw makeNotFound();
+        if (entries.size === 0) {
+          throw makeNotFound();
+        }
+        return [...entries].map(([name, type]) => ({
+          name,
+          path: `${p}/${name}`,
+          type,
+          size: type === "dir" ? 0 : 10,
+        }));
       },
     );
     mockClientInstance.getFileInfo.mockImplementation(async (_o: string, _r: string, p: string) => {
-      const { files, file } = filesOf(p);
-      return file === "SKILL.md" && files?.[file] !== undefined
-        ? { name: file, path: p, type: "file", size: 10 }
+      const { files, rest } = locate(p);
+      return rest === "SKILL.md" && files?.[rest] !== undefined
+        ? { name: rest, path: p, type: "file", size: 10 }
         : null;
     });
     mockClientInstance.getFileContent.mockImplementation(
       async (_o: string, _r: string, p: string) => {
-        const { files, file } = filesOf(p);
-        return (file === undefined ? undefined : files?.[file]) ?? "";
+        const { files, rest } = locate(p);
+        return files?.[rest] ?? "";
       },
     );
   }
 
-  /** One upstream skill whose files (flat, by name) hold the given contents. */
+  /** One upstream skill whose files (by path under the skill directory) hold the given contents. */
   function setupSkillTree(skillName: string, files: Record<string, string>) {
     setupSkills({ [skillName]: files });
   }
@@ -241,6 +252,7 @@ describe("installGh — user scope", () => {
     skill: string;
     files: Record<string, string>;
     entryPaths?: string[];
+    entryOverrides?: Partial<GhLockInstallation>;
     options?: GhInstallOptions;
     beforeForging?: () => Promise<void>;
   }): Promise<ReturnType<typeof createMockLogger>> {
@@ -255,7 +267,7 @@ describe("installGh — user scope", () => {
     if (!lock || !declared) throw new Error("expected a lock entry");
     lock.installations.push(
       await forgeEntry({
-        base: declared,
+        base: { ...declared, ...params.entryOverrides },
         skill: params.skill,
         paths: params.entryPaths ?? Object.keys(params.files),
       }),
@@ -539,6 +551,27 @@ describe("installGh — user scope", () => {
       );
     });
 
+    it("keeps a copy of a skill from the declared repository at another ref", async () => {
+      // An older release of the declared repository's skill, installed by
+      // another tool, carries that repository's provenance at its own ref.
+      const files = {
+        ".claude/skills/old-copy/SKILL.md":
+          "---\nsource: https://github.com/owner/repo\nrepository: owner/repo\nref: v0.9.0\n---\n# old\n",
+      };
+      const localLogger = await installWithForgedEntry({
+        skill: "old-copy",
+        files,
+        entryOverrides: { requested_ref: "v0.9.0", resolved_ref: "v0.9.0" },
+      });
+
+      await expectHomeFiles(files);
+      expect(messages(localLogger.debug)).toContainEqual(
+        expect.stringContaining(
+          "the lock entries of its source are not pinned to one ref and commit",
+        ),
+      );
+    });
+
     it.skipIf(process.platform === "win32")(
       "neither reads nor removes files through a skill directory that is a symbolic link",
       async () => {
@@ -564,11 +597,8 @@ describe("installGh — user scope", () => {
             '".claude/skills/mine/SKILL.md" is reached through a symbolic link below the install directory',
           ),
         );
-        expect(messages(localLogger.warn)).toContainEqual(
-          expect.stringContaining(
-            '".claude/skills/mine/SKILL.md", ".claude/skills/mine/notes.md".',
-          ),
-        );
+        // Nothing behind the link is looked up, so nothing is reported either.
+        expect(messages(localLogger.warn).filter((m) => m.includes("mine"))).toEqual([]);
       },
     );
 
@@ -801,5 +831,89 @@ describe("installGh — user scope", () => {
     expect(messages(localLogger.warn)).toContainEqual(
       expect.stringContaining("the source is no longer installed at user scope"),
     );
+  });
+
+  it("removes the old file after an upstream rename that only changes letter case", async () => {
+    setupSkillTree("s", { "SKILL.md": "# s\n", "Guide.md": "old guide\n" });
+    await installGh({ projectRoot: projectDir, sources: [claudeUserSource], logger });
+    setupSkillTree("s", { "SKILL.md": "# s\n", "guide.md": "new guide\n" });
+
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: projectDir,
+      sources: [claudeUserSource],
+      options: { update: true },
+      logger: localLogger,
+    });
+
+    const skillDir = join(homeDir, ".claude/skills/s");
+    expect(await readFileContent(join(skillDir, "guide.md"))).toBe("new guide\n");
+    // A case-sensitive file system keeps Guide.md and guide.md apart, and
+    // Guide.md must go; a case-insensitive one has one file, which stays.
+    const guides = (await readdir(skillDir)).filter((name) => name.toLowerCase() === "guide.md");
+    expect(guides).toHaveLength(1);
+    expect(localLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "does not remove a stale file through a directory linked into the skill after the check",
+    async () => {
+      setupSkillTree("s", { "SKILL.md": "# s\n", "refs/old.md": "old\n" });
+      await installGh({ projectRoot: projectDir, sources: [claudeUserSource], logger });
+      const outside = join(homeDir, "outside");
+      await writeFileContent(join(outside, "old.md"), "the user's own\n");
+
+      // The entry passes the check made before the update; while the update
+      // is fetched, the skill's refs directory becomes a link to a directory
+      // the user keeps elsewhere.
+      setupSkillTree("s", { "SKILL.md": "# s\n" });
+      const fetchContent = mockClientInstance.getFileContent.getMockImplementation();
+      mockClientInstance.getFileContent.mockImplementation(async (...args: unknown[]) => {
+        const refs = join(homeDir, ".claude/skills/s/refs");
+        if (!(await lstat(refs)).isSymbolicLink()) {
+          await rm(refs, { recursive: true });
+          await symlink(outside, refs);
+        }
+        return fetchContent(...args);
+      });
+
+      const localLogger = createMockLogger();
+      await installGh({
+        projectRoot: projectDir,
+        sources: [claudeUserSource],
+        options: { update: true },
+        logger: localLogger,
+      });
+
+      expect(await readFileContent(join(outside, "old.md"))).toBe("the user's own\n");
+      expect(messages(localLogger.warn)).toContainEqual(
+        expect.stringMatching(
+          /^Refusing to remove stale gh file "\.claude\/skills\/s\/refs\/old\.md": Refusing to follow a symbolic link/,
+        ),
+      );
+    },
+  );
+
+  it("reads back the ref of a provenance block prepended to invalid frontmatter (tag 1.0)", async () => {
+    const release = { tag_name: "1.0", name: "1.0", prerelease: false, draft: false, assets: [] };
+    mockClientInstance.getLatestRelease.mockResolvedValue(release);
+    mockClientInstance.getReleaseByTag.mockResolvedValue(release);
+    // A list is not a frontmatter mapping, so a fresh provenance block is
+    // prepended to it.
+    const skillMd = "---\n- not a mapping\n---\n# s\n";
+    setupSkillTree("s", { "SKILL.md": skillMd, "extra.md": "extra\n" });
+    await installGh({ projectRoot: projectDir, sources: [claudeUserSource], logger });
+    const deployed = await readFileContent(join(homeDir, ".claude/skills/s/SKILL.md"));
+    expect(deployed).toContain("ref: '1.0'");
+
+    setupSkillTree("s", { "SKILL.md": skillMd });
+    await installGh({
+      projectRoot: projectDir,
+      sources: [claudeUserSource],
+      options: { update: true },
+      logger,
+    });
+
+    expect(await fileExists(join(homeDir, ".claude/skills/s/extra.md"))).toBe(false);
   });
 });

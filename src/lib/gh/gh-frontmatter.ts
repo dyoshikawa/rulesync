@@ -32,8 +32,7 @@ export function injectSourceMetadata(params: {
   const block = splitFrontmatterBlock(content);
   if (block === undefined) {
     // No frontmatter block. Prepend a fresh one with just the provenance keys.
-    const yaml = dump(provenance, { noRefs: true, lineWidth: -1, sortKeys: false });
-    return `${FRONTMATTER_FENCE}\n${yaml}${FRONTMATTER_FENCE}\n${content}`;
+    return prependSourceMetadata(params);
   }
   const { fmBody, rest } = block;
 
@@ -61,6 +60,22 @@ export function injectSourceMetadata(params: {
   };
   const yaml = dump(merged, { noRefs: true, lineWidth: -1, sortKeys: false });
   return `${FRONTMATTER_FENCE}\n${yaml}${FRONTMATTER_FENCE}\n${rest}`;
+}
+
+/**
+ * Prepends a fresh frontmatter block holding only the provenance keys to
+ * `content`, whatever it starts with. Serialized like every other provenance
+ * block, so a value such as the tag `1.0` stays a string when read back.
+ */
+export function prependSourceMetadata(params: {
+  content: string;
+  source: string;
+  repository: string;
+  ref: string;
+}): string {
+  const { content, source, repository, ref } = params;
+  const yaml = dump({ source, repository, ref }, { noRefs: true, lineWidth: -1, sortKeys: false });
+  return `${FRONTMATTER_FENCE}\n${yaml}${FRONTMATTER_FENCE}\n${content}`;
 }
 
 /**
