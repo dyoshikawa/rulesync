@@ -235,6 +235,147 @@ describe("restateAllToolsRestrictionsLast", () => {
     ]);
   });
 
+  it("restates a pattern both all-tools keys restrict with the stricter action", () => {
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: { "*": { ".env": "deny" }, read: { "*": "allow" } },
+      overridePermission: { "*": { ".env": "ask" } },
+      toolTarget: "opencode",
+    });
+
+    expect(result.read).toEqual({ "*": "allow", ".env": "deny" });
+  });
+
+  it("restates a `*` ask as a deny where the `*` key's own catch-all denies it", () => {
+    type Rules = Record<string, "allow" | "ask" | "deny">;
+    const restate = ({ override, shared }: { override?: Rules | "deny"; shared?: Rules }) =>
+      restateAllToolsRestrictionsLast({
+        sharedPermission: { "*": shared ?? { "*.pem": "ask" }, read: { "**": "allow" } },
+        overridePermission: override === undefined ? {} : { "*": override },
+        toolTarget: "opencode",
+      }).read;
+
+    // The override `*` key's catch-all deny comes after its ask, so it decides.
+    expect(restate({ override: { "secrets/**": "ask", "*": "deny" } })).toEqual({
+      "**": "allow",
+      "*.pem": "deny",
+      "secrets/**": "deny",
+    });
+    // An ask written after the catch-all deny is the `*` key's own exception.
+    expect(restate({ override: { "*": "deny", "secrets/**": "ask" } })).toEqual({
+      "**": "allow",
+      "*.pem": "deny",
+      "secrets/**": "ask",
+    });
+    expect(restate({ override: "deny" })).toEqual({ "**": "allow", "*.pem": "deny" });
+    expect(restate({ override: { "*": "ask", "secrets/**": "ask" } })).toEqual({
+      "**": "allow",
+      "*.pem": "ask",
+      "secrets/**": "ask",
+    });
+    // The shared `*` key is sorted, so its catch-all deny always comes last.
+    expect(restate({ shared: { "*": "deny", "secrets/**": "ask" } })).toEqual({
+      "**": "allow",
+      "secrets/**": "deny",
+    });
+  });
+
+  it("writes the `*` key first and restates its catch-all in the keys written before it", () => {
+    const logger = { warn: vi.fn() };
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: {
+        bash: { "git *": "allow", "rm *": "deny" },
+        "*": { "*": "ask", ".env": "deny" },
+        read: { "*": "allow" },
+      },
+      toolTarget: "opencode",
+      logger: logger as any,
+    });
+
+    expect(Object.keys(result)).toEqual(["*", "bash", "read"]);
+    // bash yielded to the `*` catch-all where it was written, so it still does.
+    expect(Object.entries(result.bash as Record<string, string>)).toEqual([
+      ["git *", "allow"],
+      ["*", "ask"],
+      ["rm *", "deny"],
+      [".env", "deny"],
+    ]);
+    // read came after the `*` key already, so its allow still overrides the catch-all.
+    expect(result.read).toEqual({ "*": "allow", ".env": "deny" });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'The all-tools "*" permission key was written after bash. opencode applies the last matching rule across keys',
+      ),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('its catch-all "ask"'));
+  });
+
+  it("writes an override `*` key first without restating a catch-all allow", () => {
+    const logger = { warn: vi.fn() };
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: { bash: { "rm *": "deny" } },
+      overridePermission: { "*": "allow" },
+      toolTarget: "opencode",
+      logger: logger as any,
+    });
+
+    expect(Object.entries(result)).toEqual([
+      ["*", "allow"],
+      ["bash", { "rm *": "deny" }],
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("catch-all"));
+  });
+
+  it("restates into a single-action key only the restrictions that can match its input", () => {
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: {
+        "*": { ".env": "deny", "src/**": "ask", "https://*.example/**": "deny", "?*": "ask" },
+      },
+      overridePermission: {
+        todowrite: "allow",
+        doom_loop: "allow",
+        webfetch: "allow",
+        websearch: "allow",
+        bash: "allow",
+      },
+      toolTarget: "opencodev1",
+      actionOnlyKeys: new Set(["todowrite", "doom_loop", "webfetch", "websearch"]),
+    });
+
+    expect(result.todowrite).toEqual({ "*": "allow", "?*": "ask" });
+    expect(result.doom_loop).toEqual({ "*": "allow", "?*": "ask" });
+    expect(result.webfetch).toEqual({ "*": "allow", "?*": "ask", "https://*.example/**": "deny" });
+    // A free-text query can be anything, and other keys take every restriction.
+    for (const key of ["websearch", "bash"]) {
+      expect(Object.keys(result[key] as Record<string, string>)).toEqual([
+        "*",
+        "src/**",
+        "?*",
+        ".env",
+        "https://*.example/**",
+      ]);
+    }
+  });
+
+  it("compares patterns as OpenCode matches them when moving a key's own deny", () => {
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: {
+        // `\` is `/` to OpenCode, brackets are literal, and Windows ignores case.
+        read: { "secrets\\key": "deny", "secrets/*": "allow" },
+        edit: { "a[1]": "deny", "a[*": "allow" },
+        grep: { SECRET: "deny", "secret*": "allow" },
+      },
+      toolTarget: "opencode",
+    });
+
+    expect(Object.keys(result.read as Record<string, string>)).toEqual([
+      "secrets/*",
+      "secrets\\key",
+    ]);
+    expect(Object.keys(result.edit as Record<string, string>)).toEqual(["a[*", "a[1]"]);
+    expect(Object.keys(result.grep as Record<string, string>)).toEqual(["secret*", "SECRET"]);
+  });
+
   it("respells an integer-like deny a later looser rule overlaps and moves it to the key's end", () => {
     const logger = { warn: vi.fn() };
     const result = restateAllToolsRestrictionsLast({
@@ -325,6 +466,27 @@ describe("restateAllToolsRestrictionsLast", () => {
         ["8080", "deny"],
       ],
       moved: ["80", "8080"],
+    });
+  });
+
+  it("moves a deny written before a respelled ask after it when the respelling reaches it", () => {
+    // `8080*` reaches `8080x`, which the `80*` deny decided before the move.
+    expect(
+      orderIntegerLikeRestrictionsLast({
+        entries: [
+          ["80*", "deny"],
+          ["8080", "ask"],
+          ["*", "allow"],
+        ],
+        respell: true,
+      }),
+    ).toEqual({
+      entries: [
+        ["*", "allow"],
+        ["8080*", "ask"],
+        ["80*", "deny"],
+      ],
+      moved: ["8080"],
     });
   });
 

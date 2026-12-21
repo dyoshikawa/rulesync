@@ -246,10 +246,159 @@ describe("Opencodev1Permissions", () => {
       ["*", "allow"],
       [".env", "deny"],
     ]);
-    // `doom_loop` takes a single action, so the restated deny collapses it.
-    expect(json.permission.doom_loop).toBe("deny");
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"doom_loop"'));
+    // `doom_loop` is checked against a tool name, which `.env` cannot be.
+    expect(json.permission.doom_loop).toBe("allow");
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('"doom_loop"'));
     expect(json.permission.external_directory).toBe("deny");
+  });
+
+  it("should keep the action of a single-action key no restated restriction can match", async () => {
+    const generate = async (config: unknown) => {
+      const logger = { warn: vi.fn() } as any;
+      const instance = await Opencodev1Permissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: new RulesyncPermissions({
+          outputRoot: testDir,
+          relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+          relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+          fileContent: JSON.stringify(config),
+        }),
+        logger,
+      });
+      return { permission: JSON.parse(instance.getFileContent()).permission, logger };
+    };
+    const actionOnly = {
+      todowrite: "allow",
+      question: "allow",
+      webfetch: "allow",
+      doom_loop: "allow",
+    };
+
+    const unrelated = await generate({
+      permission: { "*": { "src/**": "ask", ".env": "deny" }, read: { "*": "allow" } },
+      opencodev1: { permission: actionOnly },
+    });
+    expect(unrelated.permission).toMatchObject(actionOnly);
+    expect(unrelated.logger.warn).not.toHaveBeenCalled();
+
+    // A pattern that can name a URL, or match the `*` todowrite is checked
+    // against, still restricts those keys, which collapse to one action.
+    const related = await generate({
+      permission: { "*": { "https://*": "deny", "**": "ask" } },
+      opencodev1: { permission: actionOnly },
+    });
+    expect(related.permission).toMatchObject({
+      todowrite: "ask",
+      question: "ask",
+      webfetch: "deny",
+      doom_loop: "ask",
+    });
+  });
+
+  it("should regenerate an imported config's single-action keys unchanged", async () => {
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        permission: {
+          "*": { ".env": "deny" },
+          read: { "*": "allow" },
+          question: "allow",
+          todowrite: "allow",
+          doom_loop: "ask",
+          webfetch: "allow",
+        },
+      }),
+    );
+    const imported = await Opencodev1Permissions.fromFile({ outputRoot: testDir });
+    const regenerated = await Opencodev1Permissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: imported.toRulesyncPermissions().getFileContent(),
+      }),
+    });
+
+    expect(JSON.parse(regenerated.getFileContent()).permission).toEqual({
+      "*": { ".env": "deny" },
+      read: { "*": "allow", ".env": "deny" },
+      webfetch: "allow",
+      question: "allow",
+      todowrite: "allow",
+      doom_loop: "ask",
+    });
+  });
+
+  it("should restate a `*` ask as a deny where the `*` key's own catch-all denies it", async () => {
+    const generate = async (config: unknown) =>
+      JSON.parse(
+        (
+          await Opencodev1Permissions.fromRulesyncPermissions({
+            outputRoot: testDir,
+            rulesyncPermissions: new RulesyncPermissions({
+              outputRoot: testDir,
+              relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+              relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+              fileContent: JSON.stringify(config),
+            }),
+          })
+        ).getFileContent(),
+      ).permission;
+
+    expect(
+      await generate({
+        permission: { "*": { "*": "ask" }, read: { "**/*.md": "allow" } },
+        opencodev1: { permission: { "*": { "secrets/**": "ask", "*": "deny" } } },
+      }),
+    ).toEqual({
+      "*": { "secrets/**": "ask", "*": "deny" },
+      read: { "**/*.md": "allow", "secrets/**": "deny" },
+    });
+    expect(
+      await generate({
+        permission: { "*": { "*.pem": "ask" } },
+        opencodev1: { permission: { "*": "deny", edit: { "src/**": "allow" } } },
+      }),
+    ).toEqual({ "*": "deny", edit: { "src/**": "allow", "*.pem": "deny" } });
+    // `bash` takes the `*` rules before they are restated, under the same rule.
+    expect(
+      await generate({ permission: { "*": { "*.env": "ask" }, bash: { "*": "deny" } } }),
+    ).toEqual({ "*": { "*.env": "ask" }, bash: { "*": "deny", "*.env": "deny" } });
+    expect(
+      await generate({
+        permission: { "*": { "*": "ask" }, bash: { "git *": "allow" } },
+        opencodev1: { permission: { "*": "deny" } },
+      }),
+    ).toEqual({ "*": "deny", bash: { "*": "deny" } });
+  });
+
+  it("should write the `*` key first when it is written after another key", async () => {
+    const logger = { warn: vi.fn() } as any;
+    const instance = await Opencodev1Permissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: JSON.stringify({
+          permission: { bash: { "rm *": "deny" }, read: { "*": "allow" } },
+          opencodev1: { permission: { "*": { "*": "allow", ".env": "deny" } } },
+        }),
+      }),
+      logger,
+    });
+    const json = JSON.parse(instance.getFileContent());
+
+    expect(Object.keys(json.permission)).toEqual(["*", "bash", "read"]);
+    expect(json.permission.bash).toEqual({ "rm *": "deny" });
+    expect(Object.entries(json.permission.read)).toEqual([
+      ["*", "allow"],
+      [".env", "deny"],
+    ]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('The all-tools "*" permission key was written after bash, read.'),
+    );
   });
 
   it("should restate the restrictions of an overriding all-tools key in later categories", async () => {
@@ -583,12 +732,14 @@ describe("Opencodev1Permissions", () => {
     expect(Object.keys(editLast)).toEqual(["*", "edit"]);
     expect(editLast.edit).toEqual({ "*": "deny" });
 
+    // The `*` key is written first wherever it was authored, so its allow
+    // never overrides the edit deny.
     const editFirst = await build({
       edit: { "*": "deny" },
       "*": { "*": "allow" },
       write: { "*": "ask" },
     });
-    expect(Object.keys(editFirst)).toEqual(["edit", "*"]);
+    expect(Object.keys(editFirst)).toEqual(["*", "edit"]);
     expect(editFirst.edit).toEqual({ "*": "deny" });
   });
 

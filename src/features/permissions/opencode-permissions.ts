@@ -37,14 +37,13 @@ import {
   orderIntegerLikeRestrictionsLast,
   restateAllToolsRestrictionsLast,
 } from "./last-match-restate.js";
+import {
+  collapseActionOnlyPermission,
+  OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
+} from "./opencode-family-action-only.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
-import {
-  collapseRulesToSingleAction,
-  hasPatternSpecificRules,
-  isStricterAction,
-  sortRulesByActionPriority,
-} from "./single-action-collapse.js";
+import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 import {
   ToolPermissions,
   type ToolPermissionsFromFileParams,
@@ -59,53 +58,6 @@ const OpencodePermissionSchema = z.union([
 type OpencodePermission = z.infer<typeof OpencodePermissionSchema>;
 
 /**
- * OpenCode permission keys whose schema accepts only a single action. Unlike
- * path/command-aware keys such as `bash` and `read`, these keys cannot express
- * per-pattern rules.
- *
- * @see https://opencode.ai/docs/agents/#permissions
- */
-const OPENCODE_ACTION_ONLY_PERMISSION_KEYS = new Set([
-  "webfetch",
-  "websearch",
-  "todowrite",
-  "question",
-  "doom_loop",
-]);
-
-function toOpencodePermission({
-  category,
-  value,
-  logger,
-}: {
-  category: string;
-  value: OpencodePermission;
-  logger?: Logger;
-}): OpencodePermission {
-  if (typeof value === "string" || !OPENCODE_ACTION_ONLY_PERMISSION_KEYS.has(category)) {
-    return value;
-  }
-
-  // The implicit `ask` for a map without a catch-all keeps a narrow allowlist
-  // from expanding into blanket `allow` under OpenCode's scalar-only shape.
-  const action = collapseRulesToSingleAction({ rules: value });
-  if (action === undefined) {
-    logger?.warn(
-      `OpenCode's "${category}" permission accepts only a single action. Collapsed its empty pattern map to "deny" to avoid falling back to OpenCode's default allow behavior.`,
-    );
-    return "deny";
-  }
-
-  if (hasPatternSpecificRules(value)) {
-    logger?.warn(
-      `OpenCode's "${category}" permission accepts only a single action. Collapsed its pattern rules to "${action}" using deny > ask > allow precedence.`,
-    );
-  }
-
-  return action;
-}
-
-/**
  * OpenCode V2 matches `webfetch` / `websearch` against the URL / query, so
  * their pattern maps are kept as V2 rules; only an empty map still collapses
  * (to `deny`, rather than emitting no rule and falling through to OpenCode's
@@ -114,6 +66,13 @@ function toOpencodePermission({
  */
 const OPENCODE_V2_PATTERN_ACTION_KEYS = new Set(["webfetch", "websearch"]);
 
+/** The keys OpenCode V2 still collapses to a single action. */
+const OPENCODE_V2_ACTION_ONLY_PERMISSION_KEYS: ReadonlySet<string> = new Set(
+  [...OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS].filter(
+    (key) => !OPENCODE_V2_PATTERN_ACTION_KEYS.has(key),
+  ),
+);
+
 function collapsesInOpencodeV2({
   category,
   value,
@@ -121,7 +80,7 @@ function collapsesInOpencodeV2({
   category: string;
   value: OpencodePermission;
 }): boolean {
-  if (typeof value === "string" || !OPENCODE_ACTION_ONLY_PERMISSION_KEYS.has(category)) {
+  if (typeof value === "string" || !OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS.has(category)) {
     return false;
   }
   return !OPENCODE_V2_PATTERN_ACTION_KEYS.has(category) || Object.keys(value).length === 0;
@@ -402,15 +361,20 @@ function toOrderedV2PermissionRules(
  */
 function toOpencodeSharedPermission({
   permission,
+  allToolsOverride,
   toolTarget,
   logger,
 }: {
   permission: PermissionsConfig["permission"];
+  /** `<target>.permission["*"]`, which `bash` honors too; see `honorAllToolsOnBash`. */
+  allToolsOverride: OpencodePermission | undefined;
   toolTarget: string;
   logger?: Logger;
 }): Record<string, Record<string, PermissionAction>> {
   const sharedPermission: Record<string, Record<string, PermissionAction>> = {};
-  for (const [category, value] of Object.entries(honorAllToolsOnBash(permission))) {
+  for (const [category, value] of Object.entries(
+    honorAllToolsOnBash(permission, { allToolsOverride }),
+  )) {
     if (OPENCODE_UNSUPPORTED_PERMISSION_CATEGORIES.has(category)) {
       logger?.warn(
         `OpenCode has no permission key for the "${category}" category; its rules were skipped.`,
@@ -620,6 +584,9 @@ export class OpencodePermissions extends ToolPermissions {
     const restated = restateAllToolsRestrictionsLast({
       sharedPermission: toOpencodeSharedPermission({
         permission: rulesyncJson.permission ?? {},
+        allToolsOverride: Object.hasOwn(overridePermission, "*")
+          ? overridePermission["*"]
+          : undefined,
         toolTarget: this.layout.toolTarget,
         logger,
       }),
@@ -628,6 +595,9 @@ export class OpencodePermissions extends ToolPermissions {
       // V2's `permissions` array keeps any order, so integer-like keys are
       // moved there as written instead (see `toOrderedV2PermissionRules`).
       respellIntegerLikeKeys: !isV2,
+      actionOnlyKeys: isV2
+        ? OPENCODE_V2_ACTION_ONLY_PERMISSION_KEYS
+        : OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
       logger,
     });
 
@@ -636,7 +606,7 @@ export class OpencodePermissions extends ToolPermissions {
       permission[category] =
         isV2 && !collapsesInOpencodeV2({ category, value })
           ? value
-          : toOpencodePermission({ category, value, logger });
+          : collapseActionOnlyPermission({ toolName: "OpenCode", category, value, logger });
     }
 
     // OpenCode V2 reads the V1 `permission` map too and applies it before the

@@ -9,6 +9,7 @@ import {
 } from "../../utils/glob.js";
 import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
+import { isStricterAction } from "./single-action-collapse.js";
 
 /** The canonical category that names a shell command's permissions. */
 export const SHELL_PERMISSION_CATEGORY = "bash";
@@ -590,7 +591,10 @@ export function resolveShellCommandLists({
  * most-restrictive-first (`deny` > `ask` > `allow`): a `*` deny overrides any
  * bash entry there, while a `*` ask never downgrades one (a bash `allow` was
  * already dropped above, and a bash `deny`/`ask` is at least as strict as an
- * ask).
+ * ask). Nor does it downgrade the category's catch-all: when the resolved
+ * `bash` denies `*` (its own catch-all, or a `*` catch-all deny copied in), a
+ * `*` ask is copied in as a deny, since a tool that applies the last matching
+ * pattern would otherwise prompt for the commands that catch-all denies.
  */
 export function bashRulesHonoringAllTools(
   permission: PermissionsConfig["permission"],
@@ -604,6 +608,11 @@ export function bashRulesHonoringAllTools(
       delete bash[pattern];
     }
   }
+  const catchAllDenies =
+    (Object.hasOwn(bash, CATCH_ALL_PATTERN) && bash[CATCH_ALL_PATTERN] === "deny") ||
+    allToolsRestrictions.some(
+      ({ pattern, action }) => pattern === CATCH_ALL_PATTERN && action === "deny",
+    );
   for (const { pattern, action } of allToolsRestrictions) {
     if (isPrototypePollutionKey(pattern)) {
       continue;
@@ -613,7 +622,7 @@ export function bashRulesHonoringAllTools(
       continue;
     }
     if (bash[pattern] === undefined) {
-      bash[pattern] = "ask";
+      bash[pattern] = catchAllDenies ? "deny" : "ask";
     }
   }
   return bash;
@@ -623,9 +632,18 @@ export function bashRulesHonoringAllTools(
  * Return a permission block whose `bash` category honors all-tools `*`
  * restrictions. Other categories are unchanged, so adapters that already model
  * `*` keep doing so.
+ *
+ * `allToolsOverride` is a target's own `*` key (`<target>.permission["*"]`),
+ * which replaces the shared one in that target's output. The shared `*` key's
+ * catch-all is copied into `bash`, where it overrides the `*` key written, so
+ * a stricter catch-all of the override is copied instead: a shared `*` ask
+ * must not prompt for the commands an override `*` deny blocks.
  */
 export function honorAllToolsOnBash(
   permission: PermissionsConfig["permission"],
+  {
+    allToolsOverride,
+  }: { allToolsOverride?: PermissionAction | Record<string, PermissionAction> | undefined } = {},
 ): PermissionsConfig["permission"] {
   // Do not invent a `bash` category. Adapters that already model `*` as a
   // tool-wide default (Zed, Rovo, OpenCode) would otherwise grow a redundant
@@ -633,5 +651,27 @@ export function honorAllToolsOnBash(
   if (permission.bash === undefined) {
     return permission;
   }
-  return { ...permission, bash: bashRulesHonoringAllTools(permission) };
+  const allTools = Object.hasOwn(permission, ALL_TOOLS_PERMISSION_CATEGORY)
+    ? permission[ALL_TOOLS_PERMISSION_CATEGORY]
+    : undefined;
+  const catchAll =
+    allTools !== undefined && Object.hasOwn(allTools, CATCH_ALL_PATTERN)
+      ? allTools[CATCH_ALL_PATTERN]
+      : undefined;
+  const overrideCatchAll =
+    typeof allToolsOverride === "string"
+      ? allToolsOverride
+      : allToolsOverride !== undefined && Object.hasOwn(allToolsOverride, CATCH_ALL_PATTERN)
+        ? allToolsOverride[CATCH_ALL_PATTERN]
+        : undefined;
+  const honored =
+    catchAll !== undefined &&
+    overrideCatchAll !== undefined &&
+    isStricterAction({ action: overrideCatchAll, existing: catchAll })
+      ? {
+          ...permission,
+          [ALL_TOOLS_PERMISSION_CATEGORY]: { ...allTools, [CATCH_ALL_PATTERN]: overrideCatchAll },
+        }
+      : permission;
+  return { ...permission, bash: bashRulesHonoringAllTools(honored) };
 }

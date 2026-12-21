@@ -113,6 +113,64 @@ describe("MimocodePermissions", () => {
     ]);
   });
 
+  describe("all-tools key order", () => {
+    const generate = async (config: unknown) =>
+      JSON.parse(
+        (
+          await MimocodePermissions.fromRulesyncPermissions({
+            outputRoot: testDir,
+            rulesyncPermissions: new RulesyncPermissions({
+              outputRoot: testDir,
+              relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+              relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+              fileContent: JSON.stringify(config),
+            }),
+          })
+        ).getFileContent(),
+      ).permission;
+
+    it("should keep the action of a single-action key no restated restriction can match", async () => {
+      const actionOnly = {
+        todowrite: "allow",
+        question: "allow",
+        webfetch: "allow",
+        doom_loop: "allow",
+      };
+
+      expect(
+        await generate({
+          permission: { "*": { ".env": "deny" }, read: { "*": "allow" } },
+          mimocode: { permission: actionOnly },
+        }),
+      ).toMatchObject(actionOnly);
+    });
+
+    it("should restate a `*` ask as a deny where the `*` key's own catch-all denies it", async () => {
+      expect(
+        await generate({
+          permission: { "*": { "*": "ask" }, read: { "**/*.md": "allow" } },
+          mimocode: { permission: { "*": { "secrets/**": "ask", "*": "deny" } } },
+        }),
+      ).toEqual({
+        "*": { "secrets/**": "ask", "*": "deny" },
+        read: { "**/*.md": "allow", "secrets/**": "deny" },
+      });
+      expect(
+        await generate({ permission: { "*": { "*.env": "ask" }, bash: { "*": "deny" } } }),
+      ).toEqual({ "*": { "*.env": "ask" }, bash: { "*": "deny", "*.env": "deny" } });
+    });
+
+    it("should write the `*` key first when it is written after another key", async () => {
+      const permission = await generate({
+        permission: { bash: { "rm *": "deny" } },
+        mimocode: { permission: { "*": "allow" } },
+      });
+
+      expect(Object.keys(permission)).toEqual(["*", "bash"]);
+      expect(permission.bash).toEqual({ "rm *": "deny" });
+    });
+  });
+
   it("should import tool-only permission keys under the mimocode block", async () => {
     await writeFileContent(
       join(testDir, ".mimocode", "mimocode.jsonc"),
