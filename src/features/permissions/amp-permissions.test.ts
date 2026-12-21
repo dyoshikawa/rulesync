@@ -1819,9 +1819,9 @@ describe("AmpPermissions", () => {
       const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
       const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
 
-      // The path matcher becomes the path pattern and the anchored regex the
-      // glob it spells; only the `context` limit is lost.
-      expect(config.permission.Read).toEqual({ "*": "allow", "*.env": "deny" });
+      // The path matcher becomes the project-relative pattern covering it and
+      // the anchored regex the glob it spells; only the `context` limit is lost.
+      expect(config.permission.Read).toEqual({ "*": "allow", "**/*.env": "deny" });
       expect(config.permission.Bash).toEqual({
         "git *": "allow",
         "git push *": "ask",
@@ -1836,9 +1836,13 @@ describe("AmpPermissions", () => {
         Bash: { "git *": "allow" },
       });
       const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain('"context"');
-      expect(warnings[0]).toContain('Amp itself keeps the entry in the "permissions" list');
+      expect(warnings).toHaveLength(3);
+      expect(warnings[0]).toContain('read as the project-relative "**/*.env"');
+      expect(warnings[1]).toContain('"context"');
+      expect(warnings[1]).toContain('Amp itself keeps the entry in the "permissions" list');
+      expect(warnings[2]).toContain(
+        'wrote Amp\'s own rules for "Read", "Bash" into "amp.permission"',
+      );
     });
 
     it.each([
@@ -1848,6 +1852,11 @@ describe("AmpPermissions", () => {
       { cmd: "/^npm .*publish/", rules: { "npm *publish*": "deny" }, exact: true },
       { cmd: "/^git\\s+push/", rules: { "git*": "deny" }, exact: false },
       { cmd: "/^(rm|del) /", rules: { "*": "deny" }, exact: false },
+      // An escaped `|`, or one inside a class, is no alternation.
+      { cmd: "/^a\\|b /", rules: { "a|b *": "deny" }, exact: true },
+      { cmd: "/^rm [|]/", rules: { "rm *": "deny" }, exact: false },
+      // Claude Code would read a trailing `:*` as ` *`, missing `deploy:prod`.
+      { cmd: "/^npm run deploy:/", rules: { "npm run deploy*": "deny" }, exact: false },
     ])("reads the regex cmd $cmd as the glob covering it", async ({ cmd, rules, exact }) => {
       const logger = createMockLogger();
       await writeFileContent(
@@ -1869,6 +1878,42 @@ describe("AmpPermissions", () => {
         expect(config.amp.permission).toEqual({ Bash: {} });
       }
     });
+
+    // Amp matches a path glob against the absolute path, its `*` crossing `/`;
+    // the other tools read project-relative, gitignore-style patterns.
+    it.each([
+      { path: "*/.env", rules: { "**/.env": "deny" } },
+      { path: "*.env", rules: { "**/*.env": "deny" } },
+      { path: "*/secrets/*", rules: { "**/secrets/**": "deny" } },
+      { path: "config/*.pem", rules: { "config/**/*.pem": "deny" } },
+      { path: "*secret*", rules: { "**/*secret*": "deny", "**/*secret*/**": "deny" } },
+      { path: "keys/id*rsa", rules: { "keys/id*rsa": "deny", "keys/id*/**/*rsa": "deny" } },
+      { path: "/secrets\\//", rules: { "**/*secrets/**": "deny" } },
+      { path: "/etc/*", rules: { "*": "deny" } },
+      { path: "/^\\/etc\\//", rules: { "*": "deny" } },
+      { path: "*", rules: { "*": "deny" } },
+    ])(
+      "reads the path pattern $path as the project-relative patterns covering it",
+      async ({ path, rules }) => {
+        const logger = createMockLogger();
+        const reject = { tool: "Read", action: "reject", matches: { path } };
+        await writeFileContent(
+          join(testDir, ".amp", "settings.json"),
+          JSON.stringify({ "amp.permissions": [reject, { tool: "Read", action: "allow" }] }),
+        );
+
+        const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+        const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+        expect(config.permission.Read).toEqual({ "*": "allow", ...rules });
+        // Amp keeps its own entry and rules, whatever the other tools get.
+        expect(config.amp).toEqual({
+          permissions: [reject],
+          permission: { Read: { "*": "allow" } },
+        });
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify(path)));
+      },
+    );
 
     it("keeps the globs of a cmd list that mixes globs and regexes", async () => {
       const logger = createMockLogger();

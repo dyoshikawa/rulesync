@@ -2087,6 +2087,49 @@ describe("E2E: permissions (import)", () => {
     expect(content.permission["*"]["*"]).toBe("deny");
   });
 
+  // Generate removes the legacy `amp.permissions` and writes the rules into a
+  // plugin that cannot be read back, so an import after it must keep the
+  // entries and Amp's own rules the first import put in the `amp` block.
+  it("should keep Amp's own entries and rules through generate, import and generate", async () => {
+    const testDir = getTestDir();
+    const settingsPath = join(testDir, ".amp", "settings.json");
+    const pluginPath = join(testDir, ".amp", "plugins", "rulesync-permissions.ts");
+    const permissionsPath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    const reject = {
+      tool: "Read",
+      action: "reject",
+      matches: { path: "*/.env" },
+      message: "Do not read .env files.",
+    };
+
+    await writeFileContent(
+      settingsPath,
+      JSON.stringify({ "amp.permissions": [reject, { tool: "Read", action: "allow" }] }),
+    );
+    await runImport({ target: "amp", features: "permissions" });
+    const first = JSON.parse(await readFileContent(permissionsPath));
+    // The other tools get the project-relative pattern covering Amp's glob;
+    // Amp keeps its entry and its own rules.
+    expect(first.permission.Read).toEqual({ "*": "allow", "**/.env": "deny" });
+    expect(first.amp).toEqual({ permissions: [reject], permission: { Read: { "*": "allow" } } });
+
+    await runGenerate({ target: "amp", features: "permissions" });
+    expect(JSON.parse(await readFileContent(settingsPath))["amp.permissions"]).toBeUndefined();
+
+    await runImport({ target: "amp", features: "permissions" });
+    const second = JSON.parse(await readFileContent(permissionsPath));
+    expect(second.permission).toEqual(first.permission);
+    expect(second.amp).toEqual(first.amp);
+
+    await runGenerate({ target: "amp", features: "permissions" });
+    const plugin = await readFileContent(pluginPath);
+    expect(plugin).toContain('"*/.env"');
+    expect(plugin).toContain("Do not read .env files.");
+    expect(
+      JSON.parse(await readFileContent(settingsPath))["amp.tools.disable"] ?? [],
+    ).not.toContain("Read");
+  });
+
   it("should import codexcli permissions into .rulesync/permissions.jsonc", async () => {
     const testDir = getTestDir();
 

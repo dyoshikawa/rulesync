@@ -159,6 +159,30 @@ function readRegexLiteral(body: string, index: number): { literal?: string; next
 }
 
 /**
+ * Whether a regular expression `body` has an alternation: a `|` that is not
+ * escaped and not inside a `[...]` class.
+ */
+function hasAlternation(body: string): boolean {
+  let inClass = false;
+  for (let index = 0; index < body.length; index += 1) {
+    const character = body[index];
+    if (character === "\\") {
+      index += 1;
+    } else if (inClass) {
+      inClass = character !== "]";
+    } else if (character === "[") {
+      inClass = true;
+      // A `]` right after `[` or `[^` is a member, not the end of the class.
+      if (body[index + 1] === "^") index += 1;
+      if (body[index + 1] === "]") index += 1;
+    } else if (character === "|") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * A canonical glob covering every value an Amp `/regex/` pattern matches, and
  * whether it covers exactly those. The plugin tests the expression anywhere in
  * the value, so the glob starts and ends with `*` unless `^` or `$` pins that
@@ -170,7 +194,7 @@ function readRegexLiteral(body: string, index: number): { literal?: string; next
  */
 function regexToCoveringGlob(pattern: string): { glob: string; exact: boolean } | undefined {
   const body = pattern.slice(1, -1);
-  if (body.includes("|")) return undefined;
+  if (hasAlternation(body)) return undefined;
   let index = body.startsWith("^") ? 1 : 0;
   let glob = index === 1 ? "" : "*";
   let exact = true;
@@ -198,7 +222,110 @@ function regexToCoveringGlob(pattern: string): { glob: string; exact: boolean } 
   }
   if (!endPinned) glob += "*";
   glob = glob.replace(/\*{2,}/g, "*");
+  // Claude Code reads a trailing `:*` as its legacy spelling of ` *`, which
+  // would not cover `npm run deploy:prod`; `*` alone covers it.
+  if (glob.endsWith(":*")) {
+    glob = `${glob.slice(0, -2)}*`;
+    exact = false;
+  }
   return /^\**$/.test(glob) ? undefined : { glob, exact };
+}
+
+/** The most patterns one Amp `path` glob is read as before it counts as the whole tool. */
+const MAX_PATH_PATTERNS = 4;
+
+/**
+ * Project-relative, gitignore-style patterns covering every file of the
+ * project an Amp `path` glob matches, or `undefined` when no pattern narrower
+ * than the whole tool does. Amp matches the glob against the whole path a
+ * file tool is called with, which is absolute, and its `*` runs across `/`:
+ *
+ * - an absolute glob (`/etc/*`) is `undefined`: rulesync cannot place it
+ *   relative to the project;
+ * - a leading `*` stands for the directories above the file: `**` before a
+ *   `/` (`*\/.env` is `**\/.env`), else `**\/*` (`*.env` is `**\/*.env`);
+ * - a `*` that is a whole segment is `**` (`secrets/*` is `secrets/**`), and
+ *   one that opens a segment is `**\/*`; one that closes a segment before a
+ *   `/` is `*\/**`;
+ * - a `*` inside a segment, or closing the last one, may stay in it or cross
+ *   `/`, so it gives one pattern for each (`a*b` is `a*b` and `a*\/**\/*b`);
+ * - a character a canonical glob reads as syntax (`?`, `[`, `]`, `\`, a brace)
+ *   is `?`, any one character.
+ *
+ * A glob with no leading `*` is read from the project root; Amp may never
+ * match it against an absolute path, so this covers more, not less.
+ */
+function ampPathGlobToGitignore(glob: string): string[] | undefined {
+  if (glob.startsWith("/")) return undefined;
+  const parts = glob.replace(/[?[\]\\{}]/g, "?").split(/\*+/);
+  if (parts.every((part) => part === "")) return undefined;
+  let patterns = [parts[0] ?? ""];
+  for (let index = 1; index < parts.length; index += 1) {
+    const before = parts[index - 1] ?? "";
+    const after = parts[index] ?? "";
+    const opens = before === "" || before.endsWith("/");
+    const closes = after.startsWith("/") || (index === parts.length - 1 && after === "");
+    const choices =
+      index === 1 && before === ""
+        ? [after.startsWith("/") ? "**" : "**/*"]
+        : opens
+          ? [closes ? "**" : "**/*"]
+          : after.startsWith("/")
+            ? ["*/**"]
+            : after === ""
+              ? ["*", "*/**"]
+              : ["*", "*/**/*"];
+    patterns = patterns.flatMap((pattern) => choices.map((choice) => pattern + choice + after));
+    if (patterns.length > MAX_PATH_PATTERNS) return undefined;
+  }
+  return uniq(patterns.map((pattern) => pattern.replace(/\*\*(?:\/\*\*)+/g, "**")));
+}
+
+/**
+ * The canonical patterns one pattern of a restricting entry's `key` matcher
+ * comes to (`undefined` for the whole tool), and why they cover more calls
+ * than it did. A `/regex/` is read as the glob that covers it (see
+ * {@link regexToCoveringGlob}); a `path` glob as the project-relative
+ * patterns that cover it (see {@link ampPathGlobToGitignore}), which is
+ * always reported, since Amp and the other tools match paths differently.
+ */
+function toCanonicalPatterns({ key, pattern }: { key: string; pattern: string }): {
+  patterns?: string[];
+  widenedBecause: string[];
+} {
+  const quoted = `its "${key}" pattern ${JSON.stringify(pattern)}`;
+  let glob = pattern;
+  const widenedBecause: string[] = [];
+  if (isRegexPattern(pattern)) {
+    const covering = regexToCoveringGlob(pattern);
+    if (covering === undefined) {
+      return {
+        widenedBecause: [
+          `${quoted} is a regular expression no rulesync pattern narrower than the whole tool covers`,
+        ],
+      };
+    }
+    glob = covering.glob;
+    if (!covering.exact) {
+      widenedBecause.push(
+        `${quoted} is a regular expression, read as the wider ${JSON.stringify(glob)}`,
+      );
+    }
+  }
+  if (key !== "path") return { patterns: [glob], widenedBecause };
+  const paths = ampPathGlobToGitignore(glob);
+  if (paths === undefined) {
+    widenedBecause.push(
+      glob.startsWith("/")
+        ? `${quoted} names absolute paths, which no rulesync path pattern (relative to the project) can`
+        : `${quoted} is a path glob no rulesync path pattern narrower than the whole tool covers`,
+    );
+    return { widenedBecause };
+  }
+  widenedBecause.push(
+    `Amp matches ${quoted} against the absolute path, its "*" crossing "/", so it is read as the project-relative ${paths.map((path) => JSON.stringify(path)).join(", ")}`,
+  );
+  return { patterns: paths, widenedBecause };
 }
 
 /**
@@ -209,9 +336,9 @@ function regexToCoveringGlob(pattern: string): { glob: string; exact: boolean } 
  * `cmd` glob does; a pattern from a `path` matcher becomes a `cmd` matcher
  * there, which never fires for a file tool).
  *
- * A `cmd` matcher gives its globs, and a `path` matcher (on a file tool) its
- * path globs; a `/regex/` among them is read as the glob that covers it (see
- * {@link regexToCoveringGlob}). Amp requires every matcher key to match, so
+ * A `cmd` matcher gives its globs, and a `path` matcher (on a file tool) the
+ * project-relative patterns covering its globs (see
+ * {@link toCanonicalPatterns}). Amp requires every matcher key to match, so
  * the other keys are left out, which covers more. A matcher with no usable
  * patterns, or a regex no glob narrower than the whole tool covers, gives the
  * whole tool, as Amp's plugin does with an unusable matcher.
@@ -250,23 +377,10 @@ function restrictionPatterns(matches: unknown): {
   }
   const globs: string[] = [];
   for (const pattern of list) {
-    if (!isRegexPattern(pattern)) {
-      globs.push(pattern);
-      continue;
-    }
-    const covering = regexToCoveringGlob(pattern);
-    if (covering === undefined) {
-      widenedBecause.push(
-        `its "${key}" pattern ${JSON.stringify(pattern)} is a regular expression no rulesync pattern narrower than the whole tool covers`,
-      );
-      return { widenedBecause, reproducedForAmp: false };
-    }
-    if (!covering.exact) {
-      widenedBecause.push(
-        `its "${key}" pattern ${JSON.stringify(pattern)} is a regular expression, read as the wider ${JSON.stringify(covering.glob)}`,
-      );
-    }
-    globs.push(covering.glob);
+    const read = toCanonicalPatterns({ key, pattern });
+    widenedBecause.push(...read.widenedBecause);
+    if (read.patterns === undefined) return { widenedBecause, reproducedForAmp: false };
+    globs.push(...read.patterns);
   }
   return {
     patterns: uniq(globs),
@@ -564,6 +678,7 @@ export class AmpPermissions extends ToolPermissions {
     });
     if (Object.keys(ampOwnPermission).length > 0) {
       ampOverride.permission = ampOwnPermission;
+      warnAmpOwnCategories({ categories: Object.keys(ampOwnPermission), logger });
     }
     if (Array.isArray(json[AMP_MCP_PERMISSIONS_KEY])) {
       ampOverride.mcpPermissions = json[AMP_MCP_PERMISSIONS_KEY];
@@ -584,6 +699,17 @@ export class AmpPermissions extends ToolPermissions {
     return this.toRulesyncPermissionsDefault({
       fileContent: JSON.stringify(result, null, 2),
     });
+  }
+
+  /**
+   * Generate removes the legacy `amp.permissions` from the settings file and
+   * writes the rules into a plugin that cannot be read back. A file without
+   * the list says nothing about the entries kept in the `amp` override or
+   * the Amp rules in `amp.permission`, so an import keeps both.
+   */
+  override getOverrideKeysNotRead(): string[] {
+    const json = parseAmpSettings({ fileContent: this.getFileContent() });
+    return Object.hasOwn(json, AMP_PERMISSIONS_KEY) ? [] : ["permissions", "permission"];
   }
 
   validate(): ValidationResult {
@@ -701,6 +827,23 @@ function warnWidenedRestriction({
   warnWithFallback(
     logger,
     `Amp: the "${AMP_PERMISSIONS_KEY}" entry ${formatEntry(entry)} is imported into the shared "permission" block as "${action}" for ${scope}, which covers more than the entry did because ${widenedBecause.join(" and ")}. Amp applied the entry before the allows that follow it, so the other tools get the wider rule rather than none. Amp itself keeps the entry in the "permissions" list of the "amp" block and its own rules for "${entry.tool}" in "amp.permission", so its behavior does not change. Narrow the shared rule in .rulesync/permissions.jsonc if it is wider than you want for the other tools.`,
+  );
+}
+
+/**
+ * Warn that the import gave Amp its own rules for `categories` in
+ * `amp.permission`, which the shared block no longer reaches.
+ */
+function warnAmpOwnCategories({
+  categories,
+  logger,
+}: {
+  categories: string[];
+  logger?: Logger;
+}): void {
+  warnWithFallback(
+    logger,
+    `Amp: the import wrote Amp's own rules for ${categories.map((category) => JSON.stringify(category)).join(", ")} into "amp.permission": Amp's generate would not rebuild what its "${AMP_PERMISSIONS_KEY}" entries did from the shared rules imported for the other tools. Amp keeps those entries and these rules, and while a category is there, changes to the shared category do not reach Amp. Delete it from "amp.permission" to have Amp follow the shared rules again.`,
   );
 }
 

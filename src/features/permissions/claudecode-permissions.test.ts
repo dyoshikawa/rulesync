@@ -294,6 +294,30 @@ describe("ClaudecodePermissions", () => {
         );
       });
 
+      // Claude Code reads `npm run deploy:*` as `npm run deploy *`, which does
+      // not match `npm run deploy:prod`.
+      it("warns about a Bash pattern ending in ':*'", async () => {
+        const mockLogger = createMockLogger();
+        const warnSpy = vi.spyOn(mockLogger, "warn");
+
+        await ClaudecodePermissions.fromRulesyncPermissions({
+          outputRoot: testDir,
+          rulesyncPermissions: new RulesyncPermissions({
+            relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+            relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+            fileContent: JSON.stringify({
+              permission: { bash: { "npm run deploy:*": "deny", "git *": "allow" } },
+            }),
+          }),
+          logger: mockLogger,
+        });
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("'Bash(npm run deploy:*)' match the command followed by a space"),
+        );
+      });
+
       it("drops Skill(mcp__...) allow rules at project scope with a warning, keeping deny and ask", async () => {
         const mockLogger = createMockLogger();
         const warnSpy = vi.spyOn(mockLogger, "warn");

@@ -631,6 +631,11 @@ describe("RooPermissions", () => {
       // A bracket in the native prefix is literal text there; canonically it
       // would open a character class, so the added glob matches it with `?`.
       expect(bash["? -f x ]*"]).toBe("deny");
+      // As written, `[ -f x ]*` would be a class spanning ` ` to `f` and so
+      // deny every command starting with one of those characters.
+      expect(bash["[ -f x ]*"]).toBeUndefined();
+      expect(isDenied("cat x")).toBe(false);
+      expect(isDenied("echo y")).toBe(false);
     });
 
     // `?` is a wildcard in rulesync's glob but literal in some targets'

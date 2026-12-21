@@ -1799,6 +1799,37 @@ export class ClaudecodePermissions extends ToolPermissions {
 /**
  * Convert rulesync permissions config to Claude Code allow/ask/deny arrays.
  */
+/**
+ * Whether Claude Code reads `pattern` as its legacy prefix syntax: a `Bash`
+ * pattern ending in `:*`, which it treats as ending in ` *`.
+ */
+function isLegacyPrefixPattern({
+  toolName,
+  pattern,
+}: {
+  toolName: string;
+  pattern: string;
+}): boolean {
+  return toolName === "Bash" && /\S:\*$/.test(pattern);
+}
+
+/**
+ * Warn that Claude Code reads the trailing `:*` of `entries` as ` *`, so they
+ * do not match the command followed by a colon.
+ */
+function warnColonStarPatterns({ entries, logger }: { entries: string[]; logger?: Logger }): void {
+  if (entries.length === 0) {
+    return;
+  }
+  logger?.warn(
+    `Claude Code permissions: Claude Code reads a trailing ':*' as its legacy spelling of ` +
+      `' *', so ${entries.map((entry) => `'${entry}'`).join(", ")} match the command ` +
+      `followed by a space and arguments, not by a colon ('npm run deploy:*' matches ` +
+      `'npm run deploy prod', not 'npm run deploy:prod'). Write the pattern without the ` +
+      `colon ('npm run deploy*') to cover both.`,
+  );
+}
+
 function convertRulesyncToClaudePermissions({
   config,
   logger,
@@ -1820,6 +1851,7 @@ function convertRulesyncToClaudePermissions({
   const actionByEntry = new Map<string, PermissionAction>();
 
   const allToolsPatterns: string[] = [];
+  const colonStarPatterns: string[] = [];
 
   const categories = Object.keys(config.permission);
   if (categories.includes("skill") && categories.includes("Skill")) {
@@ -1842,6 +1874,9 @@ function convertRulesyncToClaudePermissions({
     }
     for (const [pattern, action] of Object.entries(rules)) {
       const entry = buildClaudePermissionEntry(claudeToolName, pattern);
+      if (isLegacyPrefixPattern({ toolName: claudeToolName, pattern })) {
+        colonStarPatterns.push(entry);
+      }
       if (claudeToolName === "Skill" && !isDocumentedClaudeSkillPattern(pattern)) {
         logger?.warn(
           `Claude Code permissions: '${displayKey(entry)}' is written as authored, but ` +
@@ -1872,6 +1907,8 @@ function convertRulesyncToClaudePermissions({
       }
     }
   }
+
+  warnColonStarPatterns({ entries: colonStarPatterns, logger });
 
   if (allToolsPatterns.length > 0) {
     logger?.warn(

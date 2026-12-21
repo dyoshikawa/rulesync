@@ -1,5 +1,5 @@
 import type { PermissionAction } from "../../types/permissions.js";
-import { matchesGlob } from "../../utils/glob.js";
+import { parseGlobPattern } from "../../utils/glob.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnWithFallback } from "../../utils/logger.js";
 
@@ -120,9 +120,11 @@ function prefixDenyGlob(pattern: string): string {
  * The deny globs an import adds for the literal prefix deny `pattern`:
  * `<deny> *` for targets that read a pattern word by word, the
  * {@link prefixDenyGlob}, and, when that one had to rewrite a `[`, the prefix
- * followed by `*` as written too, provided a canonical glob reads its brackets
- * literally (no closed class): where `?` is not a wildcard, the rewritten glob
- * names only the prefix spelled with a literal `?`.
+ * followed by `*` as written too, provided a canonical glob reads every one of
+ * its brackets literally (no closed class): where `?` is not a wildcard, the
+ * rewritten glob names only the prefix spelled with a literal `?`. A closed
+ * class could stand for any character (`[ -f x ]*` would deny `cat` and
+ * `echo`), so the raw glob is left out then.
  */
 function prefixDenyGlobs(pattern: string): string[] {
   const stem = pattern.trimEnd();
@@ -131,7 +133,8 @@ function prefixDenyGlobs(pattern: string): string[] {
   }
   const raw = `${pattern}*`;
   const rewritten = prefixDenyGlob(pattern);
-  return [`${stem} *`, rewritten, ...(raw !== rewritten && matchesGlob(raw, pattern) ? [raw] : [])];
+  const readsBracketsLiterally = parseGlobPattern(raw).steps.every((step) => step.kind !== "class");
+  return [`${stem} *`, rewritten, ...(raw !== rewritten && readsBracketsLiterally ? [raw] : [])];
 }
 
 /**

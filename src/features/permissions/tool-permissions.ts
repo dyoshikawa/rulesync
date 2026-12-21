@@ -84,6 +84,16 @@ export abstract class ToolPermissions extends ToolFile {
    */
   abstract toRulesyncPermissions(params?: { logger?: Logger }): RulesyncPermissions;
 
+  /**
+   * Keys of the tool's own block in `.rulesync/permissions.jsonc` this file
+   * gives no reading of, because what they are generated into cannot be read
+   * back. An import keeps their existing values instead of dropping them with
+   * the rest of the block. None by default.
+   */
+  getOverrideKeysNotRead(): string[] {
+    return [];
+  }
+
   protected toRulesyncPermissionsDefault({
     fileContent,
     outputRoot = this.outputRoot,

@@ -170,6 +170,7 @@ export class RulesyncPermissions extends RulesyncFile {
     imported,
     toolTarget,
     categoryScope = canonicalCategoryScope,
+    keptBlockKeys = [],
     logger,
   }: {
     existing: Record<string, unknown>;
@@ -181,6 +182,12 @@ export class RulesyncPermissions extends RulesyncFile {
      * taken to be the canonical category name.
      */
     categoryScope?: (category: string) => PermissionCategoryScope;
+    /**
+     * Keys of the tool's own block the tool's files gave no reading of (the
+     * translator's `getOverrideKeysNotRead`): their existing values are kept
+     * rather than dropped with the rest of the block.
+     */
+    keptBlockKeys?: readonly string[];
     logger?: Logger;
   }): Record<string, unknown> {
     const ownOverrideKey = PERMISSION_OVERRIDE_KEY_ALIASES[toolTarget] ?? toolTarget;
@@ -230,6 +237,9 @@ export class RulesyncPermissions extends RulesyncFile {
           categories: scopedImported,
         });
       }
+    }
+    if (!skipsSharedBlock) {
+      keepUnreadBlockKeys({ merged, existing, blockKey: ownOverrideKey, keys: keptBlockKeys });
     }
     return merged;
   }
@@ -445,21 +455,35 @@ type RouteContext = {
 };
 
 /**
+ * A block value as pattern rules: OpenCode-family blocks may hold a bare
+ * action (`shell: "allow"`), which applies to every pattern.
+ */
+function asPatternRules(value: unknown): Record<string, unknown> | undefined {
+  if (isPermissionAction(value)) {
+    return { "*": value };
+  }
+  return isRecord(value) ? value : undefined;
+}
+
+/**
  * Split an imported `permission` block between the shared block and the
  * importing tool's own block (`blockPermission` is that block as the existing
  * document has it):
  *
  * - A category whose {@link PermissionCategoryScope.overrideKey} the block
  *   scopes is the tool's own value and goes back under that key whole.
- * - A category a scoped block key folds into is split by pattern: a pattern
- *   that key carried goes back to it, the rest to the shared category (a
- *   pattern both carried, to both).
- * - Any other category goes to the shared block. When it would loosen a
- *   shared deny or ask there (see {@link loosenedRules}), the change is
- *   reported, and if a scoped block key is left that no imported category
- *   accounts for (its rules may have come back under a name this mapping
- *   does not know), the shared category is kept and the imported value goes
- *   to the tool's own block instead.
+ * - A category a scoped block key folds into is split by pattern (see
+ *   {@link splitFoldedRules}).
+ * - A category the import itself put in the tool's block (Amp does) keeps
+ *   that value there, and its shared value goes to the shared block.
+ * - Any other category goes to the shared block, unless it is looser there
+ *   (see {@link loosenedRules}) while the tool has a block: generate shaped
+ *   the tool's files with that block, and a block key can come back under
+ *   another category's name in ways no mapping lists, so the looser value
+ *   is the tool's own as far as rulesync can tell. The shared category is
+ *   then kept, and the imported value goes to the block, with a warning. A
+ *   tool with no block loosens the shared category, as the import of a
+ *   category always did, with a warning.
  */
 function routeImportedPermission({
   permission,
@@ -483,16 +507,9 @@ function routeImportedPermission({
   const scoped: Record<string, unknown> = {};
   const importedBlockPermission =
     isRecord(importedBlock) && isRecord(importedBlock.permission) ? importedBlock.permission : {};
-  const accounted = new Set(Object.keys(importedBlockPermission));
   const sharedScopes = new Map<string, PermissionCategoryScope>();
   for (const [category, rules] of Object.entries(permission)) {
     const scope = categoryScope(category);
-    for (const key of [scope.overrideKey, ...scope.foldedKeys]) {
-      accounted.add(key);
-    }
-    // The import gave the tool its own value for this category (Amp does
-    // when the shared rule is wider than its own), so the shared value it
-    // imported beside it is the one for the other tools.
     if (Object.hasOwn(importedBlockPermission, scope.overrideKey)) {
       shared[category] = rules;
       sharedScopes.set(category, scope);
@@ -503,7 +520,8 @@ function routeImportedPermission({
       continue;
     }
     const owners = scope.foldedKeys.filter(
-      (key) => Object.hasOwn(blockPermission, key) && isRecord(blockPermission[key]),
+      (key) =>
+        Object.hasOwn(blockPermission, key) && asPatternRules(blockPermission[key]) !== undefined,
     );
     if (owners.length > 0 && isRecord(rules)) {
       const sharedRules = splitFoldedRules({
@@ -526,32 +544,36 @@ function routeImportedPermission({
     sharedScopes.set(category, scope);
   }
 
-  const unaccounted = Object.keys(blockPermission).filter((key) => !accounted.has(key));
+  const hasBlock = Object.keys(blockPermission).length > 0;
   for (const [category, scope] of sharedScopes) {
     const loosened = loosenedRules({
       existing: existingShared[category],
       imported: shared[category],
+      absentIsDefault: hasBlock,
     });
     if (loosened.length === 0) {
       continue;
     }
-    if (unaccounted.length === 0) {
-      warnLoosenedSharedCategory({ category, loosened, context });
+    if (!hasBlock) {
+      warnLoosenedSharedCategory({ category, overrideKey: scope.overrideKey, loosened, context });
       continue;
     }
     if (!context.skipsSharedBlock) {
       addScopedRules({ scoped, key: scope.overrideKey, rules: shared[category] });
     }
     delete shared[category];
-    warnKeptSharedCategory({ category, overrideKey: scope.overrideKey, unaccounted, context });
+    warnKeptSharedCategory({ category, overrideKey: scope.overrideKey, loosened, context });
   }
-  return { shared, scoped };
+  return { shared, scoped: restoreBareActions({ scoped, blockPermission }) };
 }
 
 /**
- * The shared part of a category scoped block keys (`owners`) fold into: each
- * pattern one of them carried is added to that key in `scoped`, and the
- * patterns none carried, or the shared category carried too, are returned.
+ * The shared part of a category scoped block keys (`owners`) fold into. Each
+ * pattern one of them carried goes back to that key with its imported action,
+ * which is the tool's own; a pattern the existing shared category carried
+ * too keeps the existing shared action there, since the import cannot tell
+ * which of the two the tool's file still reflects. The patterns no owner
+ * carried go to the shared category as imported.
  */
 function splitFoldedRules({
   rules,
@@ -569,20 +591,46 @@ function splitFoldedRules({
   const sharedRules: Record<string, unknown> = {};
   for (const [pattern, action] of Object.entries(rules)) {
     const patternOwners = owners.filter((key) => {
-      const ownerRules = blockPermission[key];
-      return isRecord(ownerRules) && Object.hasOwn(ownerRules, pattern);
+      const ownerRules = asPatternRules(blockPermission[key]);
+      return ownerRules !== undefined && Object.hasOwn(ownerRules, pattern);
     });
     for (const key of patternOwners) {
       addScopedRules({ scoped, key, rules: { [pattern]: action } });
     }
-    if (
-      patternOwners.length === 0 ||
-      (isRecord(existingRules) && Object.hasOwn(existingRules, pattern))
-    ) {
+    if (patternOwners.length === 0) {
       sharedRules[pattern] = action;
+    } else if (isRecord(existingRules) && Object.hasOwn(existingRules, pattern)) {
+      sharedRules[pattern] = existingRules[pattern];
     }
   }
   return sharedRules;
+}
+
+/**
+ * The rebuilt block keys with a key the existing block held as a bare action
+ * (`task: "allow"`) written back that way when its rules are still that one
+ * action on `*`.
+ */
+function restoreBareActions({
+  scoped,
+  blockPermission,
+}: {
+  scoped: Record<string, unknown>;
+  blockPermission: Record<string, unknown>;
+}): Record<string, unknown> {
+  const restored: Record<string, unknown> = { ...scoped };
+  for (const [key, rules] of Object.entries(scoped)) {
+    const original = Object.hasOwn(blockPermission, key) ? blockPermission[key] : undefined;
+    if (
+      isPermissionAction(original) &&
+      isRecord(rules) &&
+      Object.keys(rules).length === 1 &&
+      isPermissionAction(rules["*"])
+    ) {
+      restored[key] = rules["*"];
+    }
+  }
+  return restored;
 }
 
 /**
@@ -621,23 +669,39 @@ function addScopedRules({
 }
 
 /**
- * The rules of `imported` that loosen the `existing` shared category, spelled
- * `"<pattern>": <action>`: an existing `deny` or `ask` no imported rule at
- * least as strict keeps (by the same pattern, or one whose glob covers it), or
- * a new imported rule inside an existing stricter one's glob (an `allow`
- * carved out of a `*` ask). A pattern-level reading, not an evaluation of
- * either tool's matching: it is used to report, and to keep a shared
- * category, never to change a rule.
+ * The rules of `imported` that loosen the `existing` shared category (absent
+ * counts as no rules), spelled for a warning:
+ *
+ * - an existing `deny` or `ask` no imported rule at least as strict keeps, by
+ *   the same pattern or one whose glob covers it;
+ * - a new imported pattern that a stricter existing glob covers (an `allow`
+ *   for `git *` inside an `ask` for `*`);
+ * - with `absentIsDefault`, also a new imported `allow` no existing rule
+ *   covers: the shared block gave it the default, which no tool reads as
+ *   `allow`.
+ *
+ * A pattern-level reading, not an evaluation of either tool's matching: it is
+ * used to report and to keep the shared category, never to change a rule.
  */
-function loosenedRules({ existing, imported }: { existing: unknown; imported: unknown }): string[] {
-  if (!isRecord(existing) || !isRecord(imported) || Object.keys(imported).length === 0) {
+function loosenedRules({
+  existing,
+  imported,
+  absentIsDefault,
+}: {
+  existing: unknown;
+  imported: unknown;
+  absentIsDefault: boolean;
+}): string[] {
+  if (!isRecord(imported) || Object.keys(imported).length === 0) {
     return [];
   }
+  const existingRules = isRecord(existing) ? existing : {};
   const actionsOf = (rules: Record<string, unknown>): Array<[string, PermissionAction]> =>
     Object.entries(rules).filter((entry): entry is [string, PermissionAction] =>
       isPermissionAction(entry[1]),
     );
-  const restrictions = actionsOf(existing).filter(([, action]) => action !== "allow");
+  const existingActions = actionsOf(existingRules);
+  const restrictions = existingActions.filter(([, action]) => action !== "allow");
   const importedRules = actionsOf(imported);
   const loosened: string[] = [];
   for (const [pattern, action] of restrictions) {
@@ -652,7 +716,7 @@ function loosenedRules({ existing, imported }: { existing: unknown; imported: un
     }
   }
   for (const [pattern, action] of importedRules) {
-    if (Object.hasOwn(existing, pattern)) {
+    if (Object.hasOwn(existingRules, pattern)) {
       continue;
     }
     const carved = restrictions.find(
@@ -664,6 +728,14 @@ function loosenedRules({ existing, imported }: { existing: unknown; imported: un
       loosened.push(
         `${JSON.stringify(pattern)}: ${action} inside ${JSON.stringify(carved[0])}: ${carved[1]}`,
       );
+    } else if (
+      absentIsDefault &&
+      action === "allow" &&
+      !existingActions.some(
+        ([rule, ruleAction]) => ruleAction === "allow" && matchesGlob(rule, pattern),
+      )
+    ) {
+      loosened.push(`${JSON.stringify(pattern)}: no rule -> allow`);
     }
   }
   return loosened;
@@ -672,16 +744,18 @@ function loosenedRules({ existing, imported }: { existing: unknown; imported: un
 /** Report an import that loosened a shared category every tool reads. */
 function warnLoosenedSharedCategory({
   category,
+  overrideKey,
   loosened,
   context,
 }: {
   category: string;
+  overrideKey: string;
   loosened: readonly string[];
   context: RouteContext;
 }): void {
   warnWithFallback(
     context.logger,
-    `Importing ${context.toolTarget} loosened the shared "permission.${category}" rules every tool is generated from (${loosened.join(", ")}). If the looser rules are meant for ${context.toolTarget} alone, move them to "${context.blockKey}.permission.${category}" and restore the shared rules.`,
+    `Importing ${context.toolTarget} loosened the shared "permission.${category}" rules every tool is generated from (${loosened.join(", ")}). If the looser rules are meant for ${context.toolTarget} alone, move them to "${context.blockKey}.permission.${overrideKey}" and restore the shared rules.`,
   );
 }
 
@@ -692,24 +766,63 @@ function warnLoosenedSharedCategory({
 function warnKeptSharedCategory({
   category,
   overrideKey,
-  unaccounted,
+  loosened,
   context,
 }: {
   category: string;
   overrideKey: string;
-  unaccounted: readonly string[];
+  loosened: readonly string[];
   context: RouteContext;
 }): void {
-  const blockKeys = unaccounted
-    .map((key) => JSON.stringify(`${context.blockKey}.permission.${key}`))
-    .join(", ");
+  const target = `${context.blockKey}.permission.${overrideKey}`;
   const destination = context.skipsSharedBlock
-    ? `was not imported (the "${context.blockKey}" block is shared with the ${context.blockKey} target, which reads its own settings file)`
-    : `went to "${context.blockKey}.permission.${overrideKey}"`;
+    ? `was not imported: the "${context.blockKey}" block is shared with the ${context.blockKey} target, which reads its own settings file`
+    : `went to "${target}" instead, where it stays: while it is there, ${context.toolTarget} keeps this copy, which can be lossy where ${context.toolTarget} merges categories, and changes to the shared "permission.${category}" no longer reach ${context.toolTarget}`;
   warnWithFallback(
     context.logger,
-    `Importing ${context.toolTarget} kept the shared "permission.${category}" rules: the imported ones would loosen them for every tool, and they may carry the rules of ${blockKeys}, which ${context.toolTarget} reads back under another name. The imported value ${destination}. Change "permission.${category}" by hand if every tool should get it.`,
+    `Importing ${context.toolTarget} kept the shared "permission.${category}" rules: the imported ones are looser (${loosened.join(", ")}), and the "${context.blockKey}" block shapes what rulesync generates for ${context.toolTarget}, so they may be its own rules read back under this name. The imported value ${destination}. Move the rules to "permission.${category}" by hand if every tool should get them, or delete "${target}" if ${context.toolTarget} should follow the shared rules.`,
   );
+}
+
+/**
+ * Put back into the rebuilt block what the existing block held under `keys`
+ * and the import did not give: the tool's files no longer hold what those
+ * keys were generated into (Amp's generate removes the legacy
+ * `amp.permissions`), so the existing values are the only record of them. An
+ * object value is filled in entry by entry, so a category the import routed
+ * into the block keeps the imported value.
+ */
+function keepUnreadBlockKeys({
+  merged,
+  existing,
+  blockKey,
+  keys,
+}: {
+  merged: Record<string, unknown>;
+  existing: Record<string, unknown>;
+  blockKey: string;
+  keys: readonly string[];
+}): void {
+  const existingBlock = existing[blockKey];
+  if (keys.length === 0 || !isRecord(existingBlock)) {
+    return;
+  }
+  const block: Record<string, unknown> = isRecord(merged[blockKey]) ? { ...merged[blockKey] } : {};
+  for (const key of keys) {
+    if (!Object.hasOwn(existingBlock, key)) {
+      continue;
+    }
+    const kept = existingBlock[key];
+    const current = Object.hasOwn(block, key) ? block[key] : undefined;
+    if (current === undefined) {
+      block[key] = kept;
+    } else if (isRecord(current) && isRecord(kept)) {
+      block[key] = { ...kept, ...current };
+    }
+  }
+  if (Object.keys(block).length > 0) {
+    merged[blockKey] = block;
+  }
 }
 
 /**

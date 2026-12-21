@@ -11,6 +11,7 @@ import { RulesyncMcp } from "../features/mcp/rulesync-mcp.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
+import { ToolPermissions } from "../features/permissions/tool-permissions.js";
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { serializeSharedConfig } from "../features/shared/shared-config-gateway.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
@@ -19,6 +20,7 @@ import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js
 import type { FeatureProcessor } from "../types/feature-processor.js";
 import type { Feature } from "../types/features.js";
 import type { RulesyncFile, RulesyncFileParams } from "../types/rulesync-file.js";
+import type { ToolFile } from "../types/tool-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
 import { formatError } from "../utils/error.js";
 import { fileExists, readFileContent } from "../utils/file.js";
@@ -342,10 +344,12 @@ async function importSkillsCore(params: {
  */
 async function mergeIntoExistingPermissions({
   files,
+  keptBlockKeys,
   tool,
   logger,
 }: {
   files: RulesyncFile[];
+  keptBlockKeys: readonly string[];
   tool: ToolTarget;
   logger: Logger;
 }): Promise<RulesyncFile[]> {
@@ -382,6 +386,7 @@ async function mergeIntoExistingPermissions({
             imported: file.getJson(),
             toolTarget: tool,
             categoryScope: PermissionsProcessor.getImportedCategoryScope(tool),
+            keptBlockKeys,
             logger,
           })
         : document,
@@ -417,6 +422,7 @@ type ImportStrategy = {
   /** Rewrites the converted rulesync files before they are written. */
   postConvert?: (params: {
     files: RulesyncFile[];
+    toolFiles: ToolFile[];
     tool: ToolTarget;
     logger: Logger;
   }) => Promise<RulesyncFile[]>;
@@ -472,7 +478,7 @@ async function runFeatureImport({
     tool,
   });
   const rulesyncFiles = strategy.postConvert
-    ? await strategy.postConvert({ files: convertedFiles, tool, logger })
+    ? await strategy.postConvert({ files: convertedFiles, toolFiles, tool, logger })
     : convertedFiles;
   const { count: writtenCount } = await processor.writeAiFiles(rulesyncFiles);
 
@@ -612,13 +618,16 @@ const PERMISSIONS_IMPORT_STRATEGY: ImportStrategy = {
       logger,
     }),
   missingLabel: "permissions files",
-  postConvert: async ({ files, tool, logger }) =>
+  postConvert: async ({ files, toolFiles, tool, logger }) =>
     mergeIntoExistingPermissions({
       files: await applyRulesyncSourcePath({
         files,
         paths: RulesyncPermissions.getSettablePaths(),
         sourceClass: RulesyncPermissions,
       }),
+      keptBlockKeys: toolFiles.flatMap((file) =>
+        file instanceof ToolPermissions ? file.getOverrideKeysNotRead() : [],
+      ),
       tool,
       logger,
     }),
