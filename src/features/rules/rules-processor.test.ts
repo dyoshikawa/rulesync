@@ -3650,6 +3650,7 @@ Content that would fail parsing`;
         "tabnine",
         "takt",
         "trae",
+        "traecn",
         "vibe",
         "warp",
         "xum",
@@ -3739,7 +3740,8 @@ Content that would fail parsing`;
       expect(globalTargets).toContain("trae");
       expect(globalTargets).toContain("aiderdesk");
       expect(globalTargets).toContain("rovo");
-      expect(globalTargets.length).toBe(62);
+      expect(globalTargets).toContain("traecn");
+      expect(globalTargets.length).toBe(63);
 
       // These targets should NOT be in global mode
       expect(globalTargets).not.toContain("cursor");
