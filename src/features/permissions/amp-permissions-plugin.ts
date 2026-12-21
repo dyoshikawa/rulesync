@@ -39,7 +39,8 @@ export type AmpPluginRule = {
 /** Tool names (lowercased) that stand for "any shell command call". */
 export const AMP_SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(["bash", "shell_command"]);
 
-function isRegexPattern(pattern: string): boolean {
+/** Whether an authored pattern is a `/…/` regular expression rather than a glob. */
+export function isRegexPattern(pattern: string): boolean {
   return pattern.length > 2 && pattern.startsWith("/") && pattern.endsWith("/");
 }
 

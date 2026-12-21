@@ -41,6 +41,7 @@ import {
   type ToolPermissionsFromRulesyncPermissionsParams,
   type ToolPermissionsSettablePaths,
 } from "./tool-permissions.js";
+import { isPrefixGlobBesideWords } from "./vscode-command-lists.js";
 
 /**
  * A run of `*` (`**`, `***`) is the catch-all spelled another way: Crush has no
@@ -840,6 +841,14 @@ function convertBashCommandRules({
     const pattern = normalizeCatchAllPattern(rawPattern);
     if (pattern === CATCH_ALL_PATTERN) continue;
     const quoted = quoteValueForWarning(pattern);
+    // A `<words>*` glob an import added beside a `<words>` rule, which is
+    // handled (and reported) on its own.
+    if (isPrefixGlobBesideWords({ pattern, action, rules: bashRules })) {
+      logger?.debug(
+        `Crush: the "${action}" rule for "bash" (pattern ${quoted}) is covered by the rule for the words before "*" as far as Crush can express it, so it is not reported separately.`,
+      );
+      continue;
+    }
 
     if (action === "allow") {
       if (!isExactCrushCommandLine(pattern)) {

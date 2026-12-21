@@ -1,4 +1,5 @@
 import type { PermissionAction } from "../../types/permissions.js";
+import { parseGlobPattern } from "../../utils/glob.js";
 import type { Logger } from "../../utils/logger.js";
 import { warnWithFallback } from "../../utils/logger.js";
 
@@ -102,39 +103,114 @@ function classifyPattern(pattern: string, bareStarIsWildcard: boolean): PatternS
   return { kind: "literal" };
 }
 
-/** The trimmed spellings of the literal (prefix) deny entries, minus the bare wildcard. */
-function collectLiteralDenyStems({
+/**
+ * The canonical glob naming every command that starts with the literal native
+ * prefix `pattern`, as the Roo Code lineage and Bob match it (`startsWith`).
+ * Only `*`, `?` and a closed `[...]` class carry meaning in a canonical glob.
+ * `*` and `?` in the prefix only make the glob match more, but a `[` would open
+ * a class where the native entry has a literal bracket, so the glob would miss
+ * the very commands the entry names; it is written as `?`, which matches the
+ * bracket and anything else in its place, so the glob never matches less.
+ */
+function prefixDenyGlob(pattern: string): string {
+  return `${pattern.replaceAll("[", "?")}*`;
+}
+
+/**
+ * The deny globs an import adds for the literal prefix deny `pattern`:
+ * `<deny> *` for targets that read a pattern word by word, the
+ * {@link prefixDenyGlob}, and, when that one had to rewrite a `[`, the prefix
+ * followed by `*` as written too, provided a canonical glob reads every one of
+ * its brackets literally (no closed class): where `?` is not a wildcard, the
+ * rewritten glob names only the prefix spelled with a literal `?`. A closed
+ * class could stand for any character (`[ -f x ]*` would deny `cat` and
+ * `echo`), so the raw glob is left out then.
+ */
+function prefixDenyGlobs(pattern: string): string[] {
+  const stem = pattern.trimEnd();
+  if (pattern.endsWith("*") || stem.length === 0) {
+    return [];
+  }
+  const raw = `${pattern}*`;
+  const rewritten = prefixDenyGlob(pattern);
+  const readsBracketsLiterally = parseGlobPattern(raw).steps.every((step) => step.kind !== "class");
+  return [`${stem} *`, rewritten, ...(raw !== rewritten && readsBracketsLiterally ? [raw] : [])];
+}
+
+/**
+ * Whether `pattern` is a `<words>*` glob an import added beside a `<words>` or
+ * `<words> *` rule at least as strict (see {@link importVscodeCommandLists}).
+ * A target that cannot write the glob still enforces those words, and loses
+ * only the commands that merely start with the same letters (`rmdir` for
+ * `rm*`), so it can skip the glob without the warning a rule it drops gets.
+ */
+export function isPrefixGlobBesideWords({
+  pattern,
+  action,
+  rules,
+}: {
+  pattern: string;
+  action: PermissionAction;
+  rules: Record<string, PermissionAction>;
+}): boolean {
+  if (action === "allow" || !pattern.endsWith("*") || pattern.endsWith(" *")) {
+    return false;
+  }
+  const words = pattern.slice(0, -1);
+  if (words.trim().length === 0 || /[*?[]/.test(words)) {
+    return false;
+  }
+  return [words, `${words} *`].some((rule) => {
+    const ruleAction = Object.hasOwn(rules, rule) ? rules[rule] : undefined;
+    return ruleAction === "deny" || (ruleAction === "ask" && action === "ask");
+  });
+}
+
+/** The literal (prefix) deny entries, minus the bare wildcard. */
+function collectLiteralDenies({
   rules,
   bareStarIsWildcard,
 }: {
   rules: Record<string, PermissionAction>;
   bareStarIsWildcard: boolean;
-}): Set<string> {
-  const stems = new Set<string>();
-  for (const [pattern, action] of Object.entries(rules)) {
-    if (action !== "deny" || pattern === "*") {
-      continue;
-    }
-    const stem = pattern.trimEnd();
-    if (stem.length > 0 && classifyPattern(pattern, bareStarIsWildcard).kind === "literal") {
-      stems.add(stem);
-    }
-  }
-  return stems;
+}): string[] {
+  return Object.entries(rules)
+    .filter(
+      ([pattern, action]) =>
+        action === "deny" &&
+        pattern !== "*" &&
+        pattern.trimEnd().length > 0 &&
+        classifyPattern(pattern, bareStarIsWildcard).kind === "literal",
+    )
+    .map(([pattern]) => pattern);
 }
 
+/**
+ * Whether a deny glob is one an import added beside a literal prefix deny (see
+ * {@link importVscodeCommandLists}): `<deny> *`, or {@link prefixDenyGlob}'s
+ * `<deny>*`. The literal deny already blocks every command the glob was added
+ * for, so the glob is folded into it rather than written (it would only be
+ * widened back to the same prefix, with a warning). For a deny holding a `[`,
+ * the glob's `?` also names other characters in that place, which a native
+ * prefix cannot say either way: written, the glob would add only the prefix
+ * spelled with a literal `?`.
+ */
 function isCoveredByLiteralDeny({
   pattern,
-  literalDenyStems,
+  literalDenies,
 }: {
   pattern: string;
-  literalDenyStems: Set<string>;
+  literalDenies: readonly string[];
 }): boolean {
-  if (!pattern.endsWith(" *")) {
+  if (!pattern.endsWith("*")) {
     return false;
   }
-  const stem = pattern.slice(0, -2).trimEnd();
-  return stem.length > 0 && literalDenyStems.has(stem);
+  return literalDenies.some(
+    (deny) =>
+      pattern === prefixDenyGlob(deny) ||
+      pattern === `${deny}*` ||
+      (pattern.endsWith(" *") && pattern.slice(0, -2).trimEnd() === deny.trimEnd()),
+  );
 }
 
 /**
@@ -144,10 +220,17 @@ function isCoveredByLiteralDeny({
  * The native entries are compared as literal command prefixes, while canonical
  * patterns are globs, so a verbatim copy changes their meaning:
  *
- * - A prefix deny such as `curl` blocks `curl https://…` natively but would
- *   only block the exact command `curl` canonically, so a broad allow beside
- *   it would auto-approve what the native config blocked. Each deny that does
- *   not already end in `*` is imported as itself plus `<deny> *`.
+ * - A prefix deny such as `python` blocks `python x.py` and `python3 x.py`
+ *   natively but would only block the exact command `python` canonically, so a
+ *   broad allow beside it would auto-approve what the native config blocked.
+ *   Each deny that does not already end in `*` is imported as itself, plus
+ *   the {@link prefixDenyGlobs}: `<deny>*`, which names every command the
+ *   native entry matched, and `<deny> *` for targets that read a pattern word
+ *   by word (Codex CLI turns `python *` into a `python` prefix rule but reads
+ *   `python*` as one literal word). The Roo Code lineage also ignores letter
+ *   case, which a canonical glob does not, so a command spelled with other
+ *   capitals (`PYTHON x.py`) is covered only by targets that match
+ *   case-insensitively themselves; the import says so.
  * - An allow holding glob syntax (`npm *`) is literal prefix text natively and
  *   approves almost nothing, but canonically it is a wildcard. Such an allow is
  *   not imported (with a warning) rather than imported wider than it matched.
@@ -182,10 +265,23 @@ export function importVscodeCommandLists({
   }
   for (const pattern of denied) {
     rules[pattern] = "deny";
-    const stem = pattern.trimEnd();
-    if (!pattern.endsWith("*") && stem.length > 0) {
-      rules[`${stem} *`] = "deny";
+    for (const glob of prefixDenyGlobs(pattern)) {
+      rules[glob] = "deny";
     }
+  }
+  const caseFolded = isRooLineage
+    ? denied.filter((pattern) => pattern.toLowerCase() !== pattern.toUpperCase())
+    : [];
+  if (caseFolded.length > 0) {
+    const count = caseFolded.length;
+    warnWithFallback(
+      logger,
+      `${toolLabel}: ${toolLabel} ignores letter case when it matches commands, so the deny ` +
+        `${pluralize(count, "pattern", "patterns")} ${formatPatterns(caseFolded)} also ` +
+        `${pluralize(count, "blocks", "block")} the same commands spelled with other capitals. ` +
+        `The imported rulesync patterns keep the letters as written, so a target that compares ` +
+        `case-sensitively does not block those spellings.`,
+    );
   }
   if (skippedAllows.length > 0) {
     const count = skippedAllows.length;
@@ -351,16 +447,17 @@ export function buildVscodeCommandLists({
   const matcherAllows: string[] = [];
   const widenedDenies: { from: string; prefix: string }[] = [];
   const inertDenies: string[] = [];
-  const literalDenyStems = collectLiteralDenyStems({ rules, bareStarIsWildcard: isRooLineage });
+  const literalDenies = collectLiteralDenies({ rules, bareStarIsWildcard: isRooLineage });
   for (const [pattern, action] of Object.entries(rules)) {
     if (action !== "allow" && action !== "deny") {
       continue;
     }
-    if (action === "deny" && isCoveredByLiteralDeny({ pattern, literalDenyStems })) {
-      // `curl *` beside a literal `curl` deny: the prefix `curl` already denies
-      // every command the glob names, so the glob is not written (it would only
-      // be widened back to `curl ` with a warning). This is the shape the
-      // importer gives a native prefix deny, so it round-trips unchanged.
+    if (action === "deny" && isCoveredByLiteralDeny({ pattern, literalDenies })) {
+      // `curl *` or `curl*` beside a literal `curl` deny: the prefix `curl`
+      // already denies every command the glob names, so the glob is not
+      // written (it would only be widened back to `curl` with a warning). These
+      // are the globs the importer gives a native prefix deny, so it
+      // round-trips unchanged.
       continue;
     }
     const shape = classifyPattern(pattern, isRooLineage);

@@ -22,6 +22,7 @@ import { isRecord, toRecord } from "../../utils/type-guards.js";
 import {
   lowerOpencodeV2Mcp,
   mergeOpencodeConfigValues,
+  opencodeV2PermissionKeysSharingAction,
   setOwnEntry,
   toOpencodeV2PermissionAction,
   toOpencodeV2PermissionRules,
@@ -46,7 +47,7 @@ import {
   collapseActionOnlyPermission,
   OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
 } from "./opencode-family-action-only.js";
-import { RulesyncPermissions } from "./rulesync-permissions.js";
+import { type PermissionCategoryScope, RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
 import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 import {
@@ -438,6 +439,27 @@ export class OpencodePermissions extends ToolPermissions {
   /** Directory layout; OpenCode forks (MiMo Code) override it. */
   protected static readonly layout: OpencodeLayout = OPENCODE_LAYOUT;
 
+  /**
+   * The block names a category by the OpenCode key generate writes it under
+   * (`task` for `agent`, `<server>_<tool>` for an MCP tool), and its value
+   * replaces that key's. In the V2 layout the other keys OpenCode V2 reads as
+   * the same action (`subagent` beside `task`, `write` beside `edit`) are
+   * written beside it and come back with it.
+   */
+  static override importedCategoryScope(category: string): PermissionCategoryScope {
+    const overrideKey =
+      toOpencodeMcpPermissionKey(category) ??
+      lookupOwn({ record: CANONICAL_TO_OPENCODE_PERMISSION_KEYS, key: category }) ??
+      category;
+    return {
+      overrideKey,
+      foldedKeys:
+        this.layout.configVersion === "v2"
+          ? opencodeV2PermissionKeysSharingAction(overrideKey)
+          : [],
+    };
+  }
+
   private readonly json: OpencodePermissionsConfig;
 
   constructor(params: AiFileParams) {
@@ -489,6 +511,20 @@ export class OpencodePermissions extends ToolPermissions {
     const parsed = overlays
       .map(({ config }): unknown => config)
       .reduce(mergeOpencodeConfigValues, parseJsonc(fileContent ?? "{}"));
+    return new this({
+      outputRoot,
+      relativeDirPath: basePaths.relativeDirPath,
+      relativeFilePath,
+      fileContent: JSON.stringify(this.toImportedJson(parsed), null, 2),
+      validate,
+    });
+  }
+
+  /**
+   * A config as `fromFile` loads it: for a V2 layout, the `permissions` array
+   * folded into the `permission` map (see `mergeV2PermissionRules`).
+   */
+  private static toImportedJson(parsed: unknown): Record<string, unknown> {
     const record = toRecord(parsed);
     // Read as an own property rather than through the prototype chain:
     // `jsonc-parser` assigns keys with `obj[key] = value`, so a literal
@@ -497,18 +533,29 @@ export class OpencodePermissions extends ToolPermissions {
     // block that the word "permission" never appears next to in the file.
     const v1Permission = Object.hasOwn(record, "permission") ? (record.permission ?? {}) : {};
     const { permissions: v2Rules, ...rest } = record;
-    const nextJson = {
+    return {
       ...rest,
       permission: this.mergeV2PermissionRules({ v1Permission, v2Rules }),
     };
+  }
 
-    return new this({
-      outputRoot,
-      relativeDirPath: basePaths.relativeDirPath,
-      relativeFilePath,
-      fileContent: JSON.stringify(nextJson, null, 2),
-      validate,
-    });
+  /**
+   * A generated config keeps OpenCode V2's `permissions` array, which only
+   * `fromFile` folds into the map `toRulesyncPermissions` reads.
+   */
+  override toImportedRulesyncPermissions(): RulesyncPermissions {
+    const ctor = this.constructor as typeof OpencodePermissions;
+    return new ctor({
+      outputRoot: this.getOutputRoot(),
+      relativeDirPath: this.getRelativeDirPath(),
+      relativeFilePath: this.getRelativeFilePath(),
+      fileContent: JSON.stringify(
+        ctor.toImportedJson(parseJsonc(this.getFileContent() || "{}")),
+        null,
+        2,
+      ),
+      validate: false,
+    }).toRulesyncPermissions();
   }
 
   /**

@@ -818,6 +818,24 @@ export function toOpencodeV2PermissionAction(v1Key: string): string {
 }
 
 /**
+ * The other V1 permission keys and V2 actions OpenCode V2 reads as the same
+ * action as `v1Key` (`subagent` for `task`, `write`, `patch` and
+ * `apply_patch` for `edit`), so rules written under them are read back
+ * together.
+ */
+export function opencodeV2PermissionKeysSharingAction(v1Key: string): string[] {
+  const action = toOpencodeV2PermissionAction(v1Key);
+  const keys = new Set([
+    action,
+    ...Object.keys(OPENCODE_V1_TO_V2_PERMISSION_ACTIONS).filter(
+      (key) => OPENCODE_V1_TO_V2_PERMISSION_ACTIONS[key] === action,
+    ),
+  ]);
+  keys.delete(v1Key);
+  return [...keys];
+}
+
+/**
  * Flattens an OpenCode V1 `permission` map into OpenCode V2's ordered
  * `permissions` array the way OpenCode V2 reads a V1 map itself: keys in
  * object order, each key's patterns in order, a bare action applying to `*`.

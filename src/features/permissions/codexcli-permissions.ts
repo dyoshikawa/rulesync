@@ -45,6 +45,7 @@ import {
   type ToolPermissionsFromRulesyncPermissionsParams,
   type ToolPermissionsSettablePaths,
 } from "./tool-permissions.js";
+import { isPrefixGlobBesideWords } from "./vscode-command-lists.js";
 
 const RULESYNC_PROFILE_NAME = "rulesync";
 const CODEX_WORKSPACE_ROOTS_KEY = ":workspace_roots";
@@ -2136,6 +2137,14 @@ function buildCodexBashRulesContent({
 
   const ruleBlocks = entries
     .map(([pattern, action]) => {
+      // A `<words>*` glob an import added beside the `<words>` rule Codex
+      // writes: Codex has no prefix rule for the rest of its reach.
+      if (isPrefixGlobBesideWords({ pattern, action, rules: bashRules })) {
+        logger?.debug(
+          `Codex CLI: bash rule ${quoteValueForWarning(pattern)} (${action}) is not written: the rule for the words before "*" covers those commands, and a Codex prefix_rule cannot name the commands that merely start with the same letters.`,
+        );
+        return null;
+      }
       const tokens = toCodexPrefixRuleTokens({ commandPattern: pattern, action, logger });
       if (tokens === null) {
         return null;
