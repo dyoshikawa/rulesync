@@ -37,6 +37,21 @@ describe("MimocodePermissions", () => {
     });
   });
 
+  it("should compare the key order of its permission map when checking for changes", async () => {
+    // The last matching rule applies, in key order across keys and within each.
+    const permissions = await MimocodePermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: new RulesyncPermissions({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+        fileContent: JSON.stringify({ permission: { bash: { "rm *": "deny" } } }),
+      }),
+    });
+
+    expect(permissions.getOrderedKeyPaths()).toEqual([["permission"]]);
+  });
+
   it("should apply the mimocode override block and ignore the opencode one", async () => {
     await writeFileContent(
       join(testDir, ".mimocode", "mimocode.jsonc"),

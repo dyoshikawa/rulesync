@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { FX_DIR, FX_SETTINGS_FILE_NAME } from "../../constants/fx-paths.js";
 import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import { isPermissionAction, type PermissionAction } from "../../types/permissions.js";
+import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull, toPosixPath } from "../../utils/file.js";
 import { globsIntersect } from "../../utils/glob.js";
@@ -1033,6 +1034,14 @@ export class FxPermissions extends ToolPermissions {
     } catch (error) {
       return { success: false, error: error instanceof Error ? error : new Error(String(error)) };
     }
+  }
+
+  /**
+   * fx flattens `permission` in key order and applies the last matching rule,
+   * so a file holding the generated rules in another order is not up to date.
+   */
+  override getOrderedKeyPaths(): OrderedKeyPaths {
+    return [["permission"]];
   }
 
   /** fx keeps `~/.fx` private to its owner; the settings file is written 0600 as fx does. */

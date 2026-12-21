@@ -1,6 +1,7 @@
 import path, { relative, resolve } from "node:path";
 
 import { isSharedUserManagedConfigPath } from "../constants/shared-config-paths.js";
+import type { OrderedKeyPaths } from "../utils/content-equivalence.js";
 import { pathEscapesRoot, toPosixPath } from "../utils/file.js";
 
 export type ValidationResult =
@@ -244,6 +245,19 @@ export abstract class AiFile {
    */
   getFileMode(): number | undefined {
     return undefined;
+  }
+
+  /**
+   * Key paths, from the document root, of the objects in this file whose key
+   * order carries meaning: a permission map the tool reads first- or
+   * last-match-wins, where the same entries in another order decide
+   * differently. The up-to-date check (`generate`, `--check`, `--dry-run`)
+   * compares key order under them, so a file holding the generated entries in
+   * another order is rewritten. Empty by default: elsewhere a structured file
+   * that differs only in key order, comments or whitespace is up to date.
+   */
+  getOrderedKeyPaths(): OrderedKeyPaths {
+    return [];
   }
 
   /**

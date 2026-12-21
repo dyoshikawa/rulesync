@@ -83,14 +83,67 @@ function tryMarkdownEquivalent(expected: string, existing: string): boolean | un
 }
 
 /**
+ * Key paths, from the document root, of the objects whose key order carries
+ * meaning: a permission map that the tool reads first- or last-match-wins.
+ */
+export type OrderedKeyPaths = ReadonlyArray<readonly string[]>;
+
+/** The value at `path` under `root`, or `undefined` where the path leaves the objects. */
+function valueAtKeyPath({ root, path }: { root: unknown; path: readonly string[] }): unknown {
+  let value = root;
+  for (const key of path) {
+    if (typeof value !== "object" || value === null || !Object.hasOwn(value, key)) {
+      return undefined;
+    }
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value;
+}
+
+/**
+ * Whether two values that are already deep-equal list the keys of every object
+ * under them in the same order (array elements compared pairwise).
+ * `isDeepStrictEqual` ignores key order, which is right for most files and
+ * wrong for a map the tool evaluates in order.
+ */
+function sameKeyOrder(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.every((item, index) => sameKeyOrder(item, right[index]));
+  }
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
+    return true;
+  }
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every(
+      (key, index) =>
+        key === rightKeys[index] &&
+        sameKeyOrder(
+          (left as Record<string, unknown>)[key],
+          (right as Record<string, unknown>)[key],
+        ),
+    )
+  );
+}
+
+/**
  * Structured compare for known extensions. Returns `undefined` when this path should use
  * strict text comparison instead (unknown extension, or parse not applicable / failed).
+ * Key order counts only under `orderedKeyPaths`.
  */
-function tryFileContentsEquivalent(
-  filePath: string,
-  expected: string,
-  existing: string,
-): boolean | undefined {
+function tryFileContentsEquivalent({
+  filePath,
+  expected,
+  existing,
+  orderedKeyPaths,
+}: {
+  filePath: string;
+  expected: string;
+  existing: string;
+  orderedKeyPaths: OrderedKeyPaths;
+}): boolean | undefined {
   const ext = extname(filePath).toLowerCase();
 
   if (ext === ".md" || ext === ".mdc") {
@@ -104,7 +157,15 @@ function tryFileContentsEquivalent(
     return undefined;
   }
 
-  return isDeepStrictEqual(parsedExpected.value, parsedExisting.value);
+  return (
+    isDeepStrictEqual(parsedExpected.value, parsedExisting.value) &&
+    orderedKeyPaths.every((path) =>
+      sameKeyOrder(
+        valueAtKeyPath({ root: parsedExpected.value, path }),
+        valueAtKeyPath({ root: parsedExisting.value, path }),
+      ),
+    )
+  );
 }
 
 /**
@@ -211,22 +272,27 @@ export function fileContentIsBlankDocument(content: string): boolean {
  * Whether on-disk content is equivalent to generated content for --check / dry-run.
  *
  * Uses structured comparison for JSON/JSONC (via jsonc-parser), YAML, TOML, and Markdown-like
- * frontmatter files (.md, .mdc — same frontmatter parser as elsewhere).
+ * frontmatter files (.md, .mdc — same frontmatter parser as elsewhere). The structured
+ * comparison ignores comments, whitespace and key order, except that the objects under
+ * `orderedKeyPaths` (see `AiFile.getOrderedKeyPaths`) must also list their keys in the
+ * same order: there the same entries in another order decide differently.
  */
 export function fileContentsEquivalent({
   filePath,
   expected,
   existing,
+  orderedKeyPaths = [],
 }: {
   filePath: string;
   expected: string;
   existing: string | null;
+  orderedKeyPaths?: OrderedKeyPaths;
 }): boolean {
   if (existing === null) {
     return false;
   }
 
-  const structured = tryFileContentsEquivalent(filePath, expected, existing);
+  const structured = tryFileContentsEquivalent({ filePath, expected, existing, orderedKeyPaths });
 
   if (structured !== undefined) {
     return structured;
@@ -283,5 +349,12 @@ export function companionFileContentsEquivalent({
     return false;
   }
 
-  return tryFileContentsEquivalent(filePath, expectedText, existingText) ?? false;
+  return (
+    tryFileContentsEquivalent({
+      filePath,
+      expected: expectedText,
+      existing: existingText,
+      orderedKeyPaths: [],
+    }) ?? false
+  );
 }

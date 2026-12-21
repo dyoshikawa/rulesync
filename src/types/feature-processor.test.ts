@@ -1066,6 +1066,43 @@ describe("FeatureProcessor", () => {
       expect(writeFileContent).not.toHaveBeenCalled();
     });
 
+    describe("a file whose key order carries meaning", () => {
+      const generated = '{"permission":{"bash":{"*":"allow","rm *":"deny"}}}';
+      const stale = '{"permission":{"bash":{"rm *":"deny","*":"allow"}}}\n';
+      const fileWith = (orderedKeyPaths: string[][] | undefined): AiFile => {
+        const file = createMockFile(join(testDir, "opencode.jsonc"), {
+          fileContent: generated,
+          outputRoot: testDir,
+        });
+        return orderedKeyPaths === undefined
+          ? file
+          : Object.assign(file, { getOrderedKeyPaths: () => orderedKeyPaths });
+      };
+
+      it("rewrites the same entries in another order under an ordered path", async () => {
+        vi.mocked(readFileContentOrNull).mockResolvedValue(stale);
+        const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: testDir });
+
+        const result = await processor.writeAiFiles([fileWith([["permission"]])]);
+
+        expect(result.count).toBe(1);
+        expect(writeFileContent).toHaveBeenCalledWith(
+          join(testDir, "opencode.jsonc"),
+          `${generated}\n`,
+        );
+      });
+
+      it("still skips the same entries in another order without one", async () => {
+        vi.mocked(readFileContentOrNull).mockResolvedValue(stale);
+        const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: testDir });
+
+        const result = await processor.writeAiFiles([fileWith(undefined)]);
+
+        expect(result).toEqual({ count: 0, paths: [] });
+        expect(writeFileContent).not.toHaveBeenCalled();
+      });
+    });
+
     describe("the mode of an unchanged file", () => {
       const skipOnWindows = it.skipIf(process.platform === "win32");
 

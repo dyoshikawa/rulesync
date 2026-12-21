@@ -12,6 +12,7 @@ import type {
   PermissionAction,
   PermissionsConfig,
 } from "../../types/permissions.js";
+import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc as parseJsoncStrict } from "../../utils/jsonc.js";
@@ -639,6 +640,17 @@ export class OpencodePermissions extends ToolPermissions {
       }),
       validate: true,
     });
+  }
+
+  /**
+   * OpenCode 1.x and MiMo Code apply the last matching `permission` rule, in
+   * key order across keys and within each key, so a file holding the
+   * generated rules in another order is not up to date. OpenCode 2.x writes
+   * the ordered `permissions` array instead, which is compared in order
+   * anyway.
+   */
+  override getOrderedKeyPaths(): OrderedKeyPaths {
+    return [["permission"]];
   }
 
   toRulesyncPermissions(): RulesyncPermissions {

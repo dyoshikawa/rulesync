@@ -462,6 +462,88 @@ describe("E2E: permissions", () => {
     expect(content.permission.doom_loop).toBe("deny");
   });
 
+  // OpenCode 1.x, MiMo Code and Kilo apply the last matching rule, so a file
+  // an older Rulesync wrote with a key's deny before its catch-all allow lets
+  // the allow win. The same entries in the safe order are a different file.
+  it.each([
+    { target: "opencodev1", file: ["opencode.jsonc"] },
+    { target: "mimocode", file: [".mimocode", "mimocode.jsonc"] },
+    { target: "kilo", file: ["kilo.jsonc"] },
+  ])(
+    "should rewrite a $target file holding the generated rules in an unsafe order",
+    async ({ target, file }) => {
+      const testDir = getTestDir();
+      const permission = { bash: { "rm *": "deny", "*": "allow" } };
+      await writeFileContent(
+        join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+        JSON.stringify({ permission }, null, 2),
+      );
+      const filePath = join(testDir, ...file);
+      await writeFileContent(filePath, `${JSON.stringify({ permission }, null, 2)}\n`);
+
+      await expect(
+        runGenerate({ target, features: "permissions", check: true }),
+      ).rejects.toMatchObject({ code: 1 });
+
+      await runGenerate({ target, features: "permissions" });
+      const written = JSON.parse(await readFileContent(filePath));
+      expect(Object.entries(written.permission.bash)).toEqual([
+        ["*", "allow"],
+        ["rm *", "deny"],
+      ]);
+
+      await runGenerate({ target, features: "permissions", check: true });
+    },
+  );
+
+  it("should rewrite a deepcode file holding equally specific rules in an unsafe order", async () => {
+    const testDir = getTestDir();
+    // `git *` and `*push` are equally specific to DeepCode, so their order in
+    // the file decides `git push`: the deny has to come last.
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ permission: { bash: { "git *": "deny", "*push": "ask" } } }),
+    );
+    const filePath = join(testDir, "deepcode_config.json");
+    await writeFileContent(
+      filePath,
+      JSON.stringify({ security: { permissions: { bash: { "git *": "deny", "*push": "ask" } } } }),
+    );
+
+    await expect(
+      runGenerate({ target: "deepcode", features: "permissions", check: true }),
+    ).rejects.toMatchObject({ code: 1 });
+
+    await runGenerate({ target: "deepcode", features: "permissions" });
+    const written = JSON.parse(await readFileContent(filePath));
+    expect(Object.entries(written.security.permissions.bash)).toEqual([
+      ["*push", "ask"],
+      ["git *", "deny"],
+    ]);
+
+    await runGenerate({ target: "deepcode", features: "permissions", check: true });
+  });
+
+  it("should keep a permissions file whose order carries no meaning up to date in any key order", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ permission: { bash: { "*": "ask", "git *": "allow" } } }),
+    );
+    await runGenerate({ target: "opencode", features: "permissions" });
+    const filePath = join(testDir, "opencode.jsonc");
+    const generated = JSON.parse(await readFileContent(filePath));
+    // OpenCode 2.x reads the ordered `permissions` array, not object key order.
+    const reordered = {
+      permissions: generated.permissions.map((rule: Record<string, string>) =>
+        Object.fromEntries(Object.entries(rule).toReversed()),
+      ),
+    };
+    await writeFileContent(filePath, `// A comment.\n${JSON.stringify(reordered)}\n`);
+
+    await runGenerate({ target: "opencode", features: "permissions", check: true });
+  });
+
   it("should apply a tool-scoped {toolname}.permission block only to that tool", async () => {
     const testDir = getTestDir();
 
@@ -4385,6 +4467,40 @@ describe("E2E: permissions (global mode)", () => {
         { action: "run_command", resource: "npm run *", effect: "allow" },
       ],
     });
+  });
+
+  it("should rewrite an fx settings file holding the generated rules in an unsafe order", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({ permission: { bash: { "rm *": "deny", "*": "allow" } } }),
+    );
+    const generate = (check: boolean) =>
+      runGenerate({
+        target: "fx",
+        features: "permissions",
+        global: true,
+        check,
+        env: { HOME_DIR: homeDir },
+      });
+    const filePath = join(homeDir, ".fx", "settings.json");
+    await generate(false);
+    const generated = await readFileContent(filePath);
+    // fx applies the last matching rule: the catch-all allow last lets `rm` run.
+    const bash = JSON.parse(generated).permission.bash;
+    await writeFileContent(
+      filePath,
+      JSON.stringify({
+        permission: { bash: Object.fromEntries(Object.entries(bash).toReversed()) },
+      }),
+    );
+
+    await expect(generate(true)).rejects.toMatchObject({ code: 1 });
+
+    await generate(false);
+    expect(await readFileContent(filePath)).toBe(generated);
+    await generate(true);
   });
 
   it("should generate and import fx permissions in ~/.fx/settings.json with --global", async () => {

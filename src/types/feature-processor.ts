@@ -12,6 +12,7 @@ import {
   fileContentIsEmptyPayload,
   fileContentIsNonEmptyDocument,
   fileContentsEquivalent,
+  type OrderedKeyPaths,
 } from "../utils/content-equivalence.js";
 import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
@@ -44,6 +45,14 @@ import { RulesyncFile } from "./rulesync-file.js";
 import { RulesyncSourceConsumer } from "./rulesync-source-consumer.js";
 import { ToolFile } from "./tool-file.js";
 import { ToolTarget } from "./tool-targets.js";
+
+/**
+ * The key paths whose order `aiFile` says carries meaning (see
+ * `AiFile.getOrderedKeyPaths`); none for a test double that leaves it out.
+ */
+function orderedKeyPathsOf(aiFile: AiFile): OrderedKeyPaths {
+  return aiFile.getOrderedKeyPaths?.() ?? [];
+}
 
 export abstract class FeatureProcessor extends RulesyncSourceConsumer {
   /**
@@ -143,17 +152,20 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     filePath,
     content,
     existingContent,
+    orderedKeyPaths,
   }: {
     advisoryLockPath: string | undefined;
     filePath: string;
     content: string;
     existingContent: string | null;
+    orderedKeyPaths: OrderedKeyPaths;
   }): string | undefined {
     if (advisoryLockPath === undefined || this.dryRun) return undefined;
     const upToDate = fileContentsEquivalent({
       filePath,
       expected: content,
       existing: existingContent,
+      orderedKeyPaths,
     });
     return upToDate ? undefined : advisoryLockPath;
   }
@@ -287,11 +299,13 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       // The lock is taken only for a file that is about to change, so an
       // up-to-date file (or a dry run) never needs it: a host that cannot
       // lock is not stopped from running when there is nothing to write.
+      const orderedKeyPaths = orderedKeyPathsOf(aiFile);
       const lockPath = this.lockNeededForWrite({
         advisoryLockPath,
         filePath,
         content: contentWithNewline,
         existingContent,
+        orderedKeyPaths,
       });
       if (lockPath !== undefined) {
         const locked = await this.writeUnderAdvisoryLock({ aiFile, lockPath });
@@ -331,6 +345,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
           filePath,
           expected: contentWithNewline,
           existing: existingContent,
+          orderedKeyPaths,
         })
       ) {
         if (fileMode !== undefined && !this.dryRun) {

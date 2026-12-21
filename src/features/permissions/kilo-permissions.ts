@@ -12,6 +12,7 @@ import {
 import type { AiFileParams } from "../../types/ai-file.js";
 import { type ValidationResult } from "../../types/ai-file.js";
 import type { KiloPermissionsOverride, PermissionsConfig } from "../../types/permissions.js";
+import type { OrderedKeyPaths } from "../../utils/content-equivalence.js";
 import { formatError } from "../../utils/error.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
@@ -492,6 +493,15 @@ export class KiloPermissions extends ToolPermissions {
       fileContent: JSON.stringify(nextJson, null, 2),
       validate: true,
     });
+  }
+
+  /**
+   * Kilo applies the last matching `permission` rule, in key order across
+   * keys and within each key, so a file holding the generated rules in
+   * another order is not up to date.
+   */
+  override getOrderedKeyPaths(): OrderedKeyPaths {
+    return [["permission"]];
   }
 
   toRulesyncPermissions(): RulesyncPermissions {
