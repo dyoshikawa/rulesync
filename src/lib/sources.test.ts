@@ -54,6 +54,9 @@ vi.mock("./github-client.js", () => ({
     listExecutablePaths(...args: any[]) {
       return mockClientInstance.listExecutablePaths(...args);
     }
+    compareCommits(...args: any[]) {
+      return mockClientInstance.compareCommits(...args);
+    }
   },
   GitHubClientError: class GitHubClientError extends Error {
     statusCode?: number;
@@ -127,22 +130,31 @@ async function writeLocalRule(params: { projectRoot: string; name: string }): Pr
   await writeFile(join(rulesDir, `${name}.md`), `# ${name}\n`, "utf8");
 }
 
-vi.mock("./git-client.js", () => ({
-  GitClientError: class GitClientError extends Error {
+vi.mock("./git-client.js", () => {
+  class GitClientError extends Error {
     constructor(message: string, cause?: unknown) {
       super(message);
       this.name = "GitClientError";
       this.cause = cause;
     }
-  },
-  validateGitUrl: vi.fn(),
-  validateRef: vi.fn(),
-  checkGitAvailable: vi.fn(),
-  resetGitCheck: vi.fn(),
-  resolveDefaultRef: vi.fn(),
-  resolveRefToSha: vi.fn(),
-  fetchSkillFiles: vi.fn(),
-}));
+  }
+  return {
+    GitClientError,
+    GitCommitNotInHistoryError: class GitCommitNotInHistoryError extends GitClientError {
+      constructor(message: string, cause?: unknown) {
+        super(message, cause);
+        this.name = "GitCommitNotInHistoryError";
+      }
+    },
+    validateGitUrl: vi.fn(),
+    validateRef: vi.fn(),
+    checkGitAvailable: vi.fn(),
+    resetGitCheck: vi.fn(),
+    resolveDefaultRef: vi.fn(),
+    resolveRefToSha: vi.fn(),
+    fetchSkillFiles: vi.fn(),
+  };
+});
 
 vi.mock("./npm-client.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./npm-client.js")>();
@@ -197,6 +209,7 @@ describe("resolveAndFetchSources", () => {
       listDirectory: vi.fn().mockResolvedValue([]),
       getFileContent: vi.fn().mockResolvedValue("file content"),
       listExecutablePaths: vi.fn().mockResolvedValue({ paths: new Set(), truncated: false }),
+      compareCommits: vi.fn().mockResolvedValue("identical"),
     };
 
     // Default: no curated dir, no local skills
@@ -3770,8 +3783,16 @@ describe("resolveAndFetchSources", () => {
       sourcesProcessed: 1,
       failedSourceCount: 0,
     });
-    expect(mockClientInstance.getDefaultBranch).not.toHaveBeenCalled();
+    // The locked commit is not re-resolved, but before anything is fetched at
+    // it, it is checked against the default branch of a source that declares
+    // no ref.
     expect(mockClientInstance.resolveRefToSha).not.toHaveBeenCalled();
+    expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
+      owner: "org",
+      repo: "repo",
+      base: "sha-123",
+      head: "main",
+    });
     expect(writeLockFile).not.toHaveBeenCalled();
   });
 
@@ -4028,6 +4049,411 @@ describe("resolveAndFetchSources", () => {
     expect(resolveRefToSha).toHaveBeenCalledWith(source, "release");
     expect(fetchSkillFiles).toHaveBeenCalledWith(
       expect.objectContaining({ url: source, ref: "release", resolvedRef: newSha }),
+    );
+  });
+
+  describe("a locked commit and the history of the declared ref", () => {
+    const LOCKED_SHA = "e".repeat(40);
+    const SOURCE = "trusted-org/skills";
+    const LOCKED_CONTENT = "# demo\nfrom the locked commit\n";
+
+    async function lockDemoSkill(params: {
+      source?: string;
+      requestedRef?: string;
+      integrity?: string;
+    }): Promise<void> {
+      const { readLockFile } = await import("./sources-lock.js");
+      const { source = SOURCE, requestedRef, integrity = "" } = params;
+      vi.mocked(readLockFile).mockResolvedValue({
+        lockfileVersion: 1,
+        sources: {
+          [source]: {
+            ...(requestedRef === undefined ? {} : { requestedRef }),
+            resolvedRef: LOCKED_SHA,
+            skills: { demo: { integrity } },
+            skillSelection: ["demo"],
+            skillsPath: "skills",
+          },
+        },
+      });
+    }
+
+    beforeEach(() => {
+      mockClientInstance.listDirectory.mockImplementation(
+        async (_owner: string, _repo: string, path: string) => {
+          if (path === "skills") {
+            return [{ name: "demo", path: "skills/demo", type: "dir" }];
+          }
+          if (path === "skills/demo") {
+            return [{ name: "SKILL.md", path: "skills/demo/SKILL.md", type: "file", size: 30 }];
+          }
+          if (path === "rules") {
+            return [{ name: "guide.md", path: "rules/guide.md", type: "file", size: 30 }];
+          }
+          return [];
+        },
+      );
+      mockClientInstance.getFileContent.mockResolvedValue(LOCKED_CONTENT);
+    });
+
+    it.each([
+      { requestedRef: "main", frozen: false },
+      { requestedRef: "main", frozen: true },
+      { requestedRef: undefined, frozen: false },
+      { requestedRef: undefined, frozen: true },
+    ])(
+      "refuses a GitHub commit outside it and fetches nothing at it (requestedRef=$requestedRef, frozen=$frozen)",
+      async ({ requestedRef, frozen }) => {
+        await lockDemoSkill({ requestedRef });
+        mockClientInstance.compareCommits.mockResolvedValue("diverged");
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [{ source: SOURCE, ref: "main", skills: ["demo"] }],
+          projectRoot: testDir,
+          options: { frozen },
+        });
+
+        expect(result.failedSourceCount).toBe(1);
+        expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
+          owner: "trusted-org",
+          repo: "skills",
+          base: LOCKED_SHA,
+          head: "main",
+        });
+        // Neither the prefetch nor the serial pass lists or downloads anything at it.
+        expect(mockClientInstance.listDirectory).not.toHaveBeenCalled();
+        expect(mockClientInstance.getFileContent).not.toHaveBeenCalled();
+        expect(writeFileContent).not.toHaveBeenCalled();
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `rulesync.lock pins ${SOURCE} to ${LOCKED_SHA}, but that commit is not in the history of "main" (diverged). Run 'rulesync install --update' to re-resolve it.`,
+          ),
+        );
+      },
+    );
+
+    it.each([
+      { requestedRef: LOCKED_SHA },
+      { requestedRef: "attacker:main" },
+      { requestedRef: "main" },
+    ])(
+      "checks a GitHub commit against the default branch, never the locked requestedRef $requestedRef, when no ref is declared",
+      async ({ requestedRef }) => {
+        await lockDemoSkill({ requestedRef });
+        mockClientInstance.getDefaultBranch.mockResolvedValue("trunk");
+        mockClientInstance.compareCommits.mockResolvedValue("diverged");
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [{ source: SOURCE, skills: ["demo"] }],
+          projectRoot: testDir,
+          options: { frozen: true },
+        });
+
+        expect(result.failedSourceCount).toBe(1);
+        // The prefetch and the serial pass share one request.
+        expect(mockClientInstance.compareCommits).toHaveBeenCalledTimes(1);
+        expect(mockClientInstance.compareCommits).toHaveBeenCalledWith({
+          owner: "trusted-org",
+          repo: "skills",
+          base: LOCKED_SHA,
+          head: "trunk",
+        });
+        expect(mockClientInstance.getFileContent).not.toHaveBeenCalled();
+        expect(writeFileContent).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["identical", "ahead"])(
+      "fetches at a GitHub commit the history holds (%s)",
+      async (status) => {
+        await lockDemoSkill({ requestedRef: "main" });
+        mockClientInstance.compareCommits.mockResolvedValue(status);
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [{ source: SOURCE, ref: "main", skills: ["demo"] }],
+          projectRoot: testDir,
+          options: { frozen: true },
+        });
+
+        expect(result.failedSourceCount).toBe(0);
+        expect(result.fetchedSkillCount).toBe(1);
+        expect(mockClientInstance.listDirectory).toHaveBeenCalledWith(
+          "trusted-org",
+          "skills",
+          "skills",
+          LOCKED_SHA,
+        );
+        expect(mockClientInstance.resolveRefToSha).not.toHaveBeenCalled();
+        expect(writeFileContent).toHaveBeenCalledWith(
+          join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH, "demo", "SKILL.md"),
+          LOCKED_CONTENT,
+        );
+      },
+    );
+
+    it("does not ask the remote about a locked commit whose curated skills are reused", async () => {
+      const curatedDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH);
+      const integrity = seedCuratedSkill({ curatedDir, name: "demo" });
+      await lockDemoSkill({ integrity });
+      vi.mocked(directoryExists).mockImplementation(
+        async (path: string) => path === join(curatedDir, "demo"),
+      );
+
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: [{ source: SOURCE, skills: ["demo"] }],
+        projectRoot: testDir,
+        options: { frozen: true },
+      });
+
+      expect(result.failedSourceCount).toBe(0);
+      expect(mockClientInstance.compareCommits).not.toHaveBeenCalled();
+      expect(mockClientInstance.getDefaultBranch).not.toHaveBeenCalled();
+      expect(mockClientInstance.listDirectory).not.toHaveBeenCalled();
+    });
+
+    it("refuses locked GitHub rules outside it", async () => {
+      const { readLockFile } = await import("./sources-lock.js");
+      vi.mocked(readLockFile).mockResolvedValue({
+        lockfileVersion: 1,
+        sources: {
+          [SOURCE]: {
+            requestedRef: "main",
+            resolvedRef: LOCKED_SHA,
+            skills: {},
+            rules: { guide: { integrity: "" } },
+            ruleSelection: ["guide"],
+            rulesPath: "rules",
+            resolvedRuleNames: ["guide"],
+          },
+        },
+      });
+      mockClientInstance.compareCommits.mockResolvedValue("behind");
+
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: [{ source: SOURCE, ref: "main", rules: ["guide"] }],
+        projectRoot: testDir,
+      });
+
+      expect(result.failedSourceCount).toBe(1);
+      expect(mockClientInstance.listDirectory).not.toHaveBeenCalled();
+      expect(mockClientInstance.getFileContent).not.toHaveBeenCalled();
+      expect(writeFileContent).not.toHaveBeenCalled();
+    });
+
+    it("clones the default branch, never the locked requestedRef, to check a locked git commit", async () => {
+      const { fetchSkillFiles, resolveDefaultRef } = await import("./git-client.js");
+      const source = "https://example.com/team/skills.git";
+      await lockDemoSkill({ source, requestedRef: "pr-branch" });
+      vi.mocked(resolveDefaultRef).mockResolvedValueOnce({ ref: "main", sha: "f".repeat(40) });
+      vi.mocked(fetchSkillFiles).mockResolvedValueOnce([
+        { relativePath: join("demo", "SKILL.md"), content: LOCKED_CONTENT, size: 30 },
+      ]);
+
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: [{ source, transport: "git", skills: ["demo"] }],
+        projectRoot: testDir,
+        options: { frozen: true },
+      });
+
+      expect(result.failedSourceCount).toBe(0);
+      expect(fetchSkillFiles).toHaveBeenCalledTimes(1);
+      expect(fetchSkillFiles).toHaveBeenCalledWith(
+        expect.objectContaining({ url: source, ref: "main", resolvedRef: LOCKED_SHA }),
+      );
+    });
+
+    it("clones the declared ref to check a locked git commit", async () => {
+      const { fetchSkillFiles, resolveDefaultRef } = await import("./git-client.js");
+      const source = "https://example.com/team/skills.git";
+      await lockDemoSkill({ source });
+      vi.mocked(fetchSkillFiles).mockResolvedValueOnce([
+        { relativePath: join("demo", "SKILL.md"), content: LOCKED_CONTENT, size: 30 },
+      ]);
+
+      await resolveAndFetchSources({
+        logger,
+        sources: [{ source, transport: "git", ref: "release", skills: ["demo"] }],
+        projectRoot: testDir,
+        options: { frozen: true },
+      });
+
+      expect(resolveDefaultRef).not.toHaveBeenCalled();
+      expect(fetchSkillFiles).toHaveBeenCalledWith(
+        expect.objectContaining({ url: source, ref: "release", resolvedRef: LOCKED_SHA }),
+      );
+    });
+
+    it.each([false, true])(
+      "points to --update when a locked git commit is not in the history of the ref (frozen=%s)",
+      async (frozen) => {
+        const { fetchSkillFiles, GitCommitNotInHistoryError } = await import("./git-client.js");
+        const source = "https://example.com/team/skills.git";
+        await lockDemoSkill({ source, requestedRef: "main" });
+        vi.mocked(fetchSkillFiles).mockRejectedValueOnce(
+          new GitCommitNotInHistoryError(
+            `Commit ${LOCKED_SHA} is not in the history of "main" in ${source}`,
+          ),
+        );
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [{ source, transport: "git", ref: "main", skills: ["demo"] }],
+          projectRoot: testDir,
+          options: { frozen },
+        });
+
+        expect(result.failedSourceCount).toBe(1);
+        expect(writeFileContent).not.toHaveBeenCalled();
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `rulesync.lock pins ${source} to ${LOCKED_SHA}, but that commit is not in the history of "main". Run 'rulesync install --update' to re-resolve it.`,
+          ),
+        );
+      },
+    );
+  });
+
+  describe("an npm lock entry and the declared ref", () => {
+    async function mockNpmPackage(params: {
+      locked: { requestedVersion?: string; resolvedVersion: string };
+      integrity?: string;
+    }): Promise<void> {
+      const {
+        fetchPackument,
+        fetchTarball,
+        getPackumentVersionDist,
+        resolveNpmToken,
+        resolvePackumentVersion,
+      } = await import("./npm-client.js");
+      const { extractPackageTarball } = await import("./npm-tar.js");
+      const { readNpmLockFile } = await import("./npm-sources-lock.js");
+      vi.mocked(readNpmLockFile).mockResolvedValue({
+        lockfileVersion: 1,
+        sources: {
+          "acme-skills": {
+            ...params.locked,
+            skills: { demo: { integrity: params.integrity ?? "sha256-old" } },
+            skillSelection: ["demo"],
+            skillsPath: "skills",
+          },
+        },
+      });
+      vi.mocked(resolveNpmToken).mockReturnValue(undefined);
+      vi.mocked(fetchPackument).mockResolvedValue({});
+      vi.mocked(resolvePackumentVersion).mockReturnValue("2.0.0");
+      vi.mocked(getPackumentVersionDist).mockReturnValue({
+        tarball: "https://registry.npmjs.org/acme-skills/-/acme-skills-2.0.0.tgz",
+        integrity: "sha512-acme",
+      });
+      vi.mocked(fetchTarball).mockResolvedValue(Buffer.from("tarball"));
+      vi.mocked(extractPackageTarball).mockReturnValue([
+        { relativePath: "skills/demo/SKILL.md", content: Buffer.from("# demo 2.0.0\n") },
+      ]);
+    }
+
+    const DRIFTED_LOCKS = [
+      {
+        name: "resolved for another version",
+        locked: { requestedVersion: "1.0.0", resolvedVersion: "1.0.0" },
+        lock: "1.0.0",
+      },
+      {
+        name: "resolved to another version than the one it records",
+        locked: { requestedVersion: "2.0.0", resolvedVersion: "1.0.0" },
+        lock: "2.0.0",
+      },
+    ];
+
+    it.each(DRIFTED_LOCKS)(
+      "resolves the declared version again when the lock was $name",
+      async ({ locked }) => {
+        const { fetchTarball, resolvePackumentVersion } = await import("./npm-client.js");
+        const { writeNpmLockFile } = await import("./npm-sources-lock.js");
+        const curatedDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH);
+        // The locked skill is on disk with its locked content, so only the ref
+        // can force the fetch.
+        const integrity = seedCuratedSkill({ curatedDir, name: "demo" });
+        await mockNpmPackage({ locked, integrity });
+        vi.mocked(directoryExists).mockImplementation(
+          async (path: string) => path === join(curatedDir, "demo"),
+        );
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [{ source: "acme-skills", transport: "npm", ref: "2.0.0", skills: ["demo"] }],
+          projectRoot: testDir,
+        });
+
+        expect(result.failedSourceCount).toBe(0);
+        expect(resolvePackumentVersion).toHaveBeenCalledWith(
+          expect.objectContaining({ requested: "2.0.0" }),
+        );
+        expect(fetchTarball).toHaveBeenCalledWith(
+          expect.objectContaining({
+            tarballUrl: "https://registry.npmjs.org/acme-skills/-/acme-skills-2.0.0.tgz",
+          }),
+        );
+        expect(writeFileContent).toHaveBeenCalledWith(
+          join(curatedDir, "demo", "SKILL.md"),
+          "# demo 2.0.0\n",
+        );
+        expect(
+          vi.mocked(writeNpmLockFile).mock.calls.at(-1)?.[0].lock.sources["acme-skills"],
+        ).toMatchObject({ requestedVersion: "2.0.0", resolvedVersion: "2.0.0" });
+      },
+    );
+
+    it.each(DRIFTED_LOCKS)("fails --frozen when the lock was $name", async ({ locked, lock }) => {
+      const { fetchPackument } = await import("./npm-client.js");
+      await mockNpmPackage({ locked });
+
+      await expect(
+        resolveAndFetchSources({
+          logger,
+          sources: [{ source: "acme-skills", transport: "npm", ref: "2.0.0", skills: ["demo"] }],
+          projectRoot: testDir,
+          options: { frozen: true },
+        }),
+      ).rejects.toThrow(
+        `Frozen install failed: declared ref does not match the lockfile for: acme-skills (declared=2.0.0, lock=${lock}, resolved=1.0.0).`,
+      );
+      expect(fetchPackument).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { ref: undefined, locked: { requestedVersion: "latest", resolvedVersion: "1.0.0" } },
+      { ref: "beta", locked: { requestedVersion: "beta", resolvedVersion: "1.1.0-beta.1" } },
+      { ref: "1.0.0", locked: { requestedVersion: "1.0.0", resolvedVersion: "1.0.0" } },
+      { ref: undefined, locked: { resolvedVersion: "1.0.0" } },
+    ])(
+      "keeps reusing a lock written for the declared ref $ref under --frozen ($locked.resolvedVersion)",
+      async ({ ref, locked }) => {
+        const { fetchPackument } = await import("./npm-client.js");
+        const curatedDir = join(testDir, RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH);
+        const integrity = seedCuratedSkill({ curatedDir, name: "demo" });
+        await mockNpmPackage({ locked, integrity });
+        vi.mocked(directoryExists).mockImplementation(
+          async (path: string) => path === join(curatedDir, "demo"),
+        );
+
+        const result = await resolveAndFetchSources({
+          logger,
+          sources: [
+            { source: "acme-skills", transport: "npm", skills: ["demo"], ...(ref && { ref }) },
+          ],
+          projectRoot: testDir,
+          options: { frozen: true },
+        });
+
+        expect(result.failedSourceCount).toBe(0);
+        expect(fetchPackument).not.toHaveBeenCalled();
+      },
     );
   });
 
@@ -6156,6 +6582,7 @@ describe("resolveAndFetchSources commands and subagents", () => {
       listDirectory: vi.fn().mockResolvedValue([]),
       getFileContent: vi.fn().mockResolvedValue("file content"),
       listExecutablePaths: vi.fn().mockResolvedValue({ paths: new Set(), truncated: false }),
+      compareCommits: vi.fn().mockResolvedValue("identical"),
     };
     vi.mocked(directoryExists).mockResolvedValue(false);
     vi.mocked(fileExists).mockImplementation(async (path: string) => writtenFiles.has(path));

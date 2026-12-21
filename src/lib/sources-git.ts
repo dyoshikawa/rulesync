@@ -1,9 +1,20 @@
 import { join } from "node:path";
 
 import type { SourceEntry } from "../config/config.js";
-import { RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
+import {
+  RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
+  RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH,
+} from "../constants/rulesync-paths.js";
+import { quoteForLog } from "../utils/control-characters.js";
 import type { Logger } from "../utils/logger.js";
-import { fetchSkillFiles, resolveDefaultRef, resolveRefToSha, validateRef } from "./git-client.js";
+import {
+  fetchSkillFiles,
+  GitCommitNotInHistoryError,
+  type GitSkillFile,
+  resolveDefaultRef,
+  resolveRefToSha,
+  validateRef,
+} from "./git-client.js";
 import { redactSourceForLog } from "./source-credentials.js";
 import {
   assertMatchingFilesFound,
@@ -57,6 +68,22 @@ export async function resolveGitSourceRef(
   return { requestedRef: defaultRef.ref, resolvedSha: defaultRef.sha };
 }
 
+/** The commit a git source is fetched at, and the ref whose history must hold it. */
+type GitFetchRef = {
+  requestedRef: string | undefined;
+  resolvedSha: string;
+  /**
+   * The ref `resolvedSha` must be the tip of, or an ancestor of: the declared
+   * `ref`, or the remote's default branch. It comes from the manifest or the
+   * remote, never from the lock, which is as easy to edit as the commit it
+   * pins. `undefined` for a locked commit of a source that declares no ref:
+   * the default branch is only asked for once the source has to be fetched.
+   */
+  historyRef: string | undefined;
+  /** Whether `resolvedSha` was read from the lockfile rather than resolved now. */
+  fromLock: boolean;
+};
+
 /**
  * Resolve a git-transport source's ref to a commit SHA, preferring the locked
  * SHA for deterministic fetches. The locked path may leave `requestedRef`
@@ -67,7 +94,7 @@ async function resolveGitFetchRef(params: {
   sourceEntry: SourceEntry;
   locked: LockedSource | undefined;
   updateSources: boolean;
-}): Promise<{ requestedRef: string | undefined; resolvedSha: string }> {
+}): Promise<GitFetchRef> {
   const { sourceEntry, locked, updateSources } = params;
   if (
     locked &&
@@ -75,13 +102,20 @@ async function resolveGitFetchRef(params: {
     lockedRefMatchesDeclared({ locked, declaredRef: sourceEntry.ref })
   ) {
     const requestedRef = locked.requestedRef ?? sourceEntry.ref;
-    // Validate locked ref before passing to git commands
+    // The clone uses `historyRef`, but a malformed locked ref is still refused
+    // rather than written back to the lockfile.
     if (requestedRef) {
       validateRef(requestedRef);
     }
-    return { requestedRef, resolvedSha: locked.resolvedRef };
+    return {
+      requestedRef,
+      resolvedSha: locked.resolvedRef,
+      historyRef: sourceEntry.ref,
+      fromLock: true,
+    };
   }
-  return resolveGitSourceRef(sourceEntry);
+  const resolved = await resolveGitSourceRef(sourceEntry);
+  return { ...resolved, historyRef: resolved.requestedRef, fromLock: false };
 }
 
 /**
@@ -91,13 +125,13 @@ async function resolveGitFetchRef(params: {
  */
 async function ensureGitRequestedRef(params: {
   url: string;
-  requestedRef: string | undefined;
-  resolvedSha: string;
+  fetchRef: GitFetchRef;
   frozen: boolean;
-}): Promise<{ requestedRef: string; resolvedSha: string }> {
-  const { url, requestedRef, resolvedSha, frozen } = params;
+}): Promise<GitFetchRef & { requestedRef: string }> {
+  const { url, fetchRef, frozen } = params;
+  const { requestedRef } = fetchRef;
   if (requestedRef) {
-    return { requestedRef, resolvedSha };
+    return { ...fetchRef, requestedRef };
   }
   if (frozen) {
     throw new Error(
@@ -105,7 +139,47 @@ async function ensureGitRequestedRef(params: {
     );
   }
   const defaultRef = await resolveDefaultRef(url);
-  return { requestedRef: defaultRef.ref, resolvedSha: defaultRef.sha };
+  return {
+    requestedRef: defaultRef.ref,
+    resolvedSha: defaultRef.sha,
+    historyRef: defaultRef.ref,
+    fromLock: false,
+  };
+}
+
+/**
+ * Fetch the files under `path` of a git source at the commit it resolved to.
+ * The clone is made at the ref the manifest declares, or at the remote's
+ * default branch when it declares none, and {@link fetchSkillFiles} refuses a
+ * commit that is neither its tip nor one of its ancestors. A lockfile edited to
+ * pin a commit that only a pull-request ref, or no ref, holds therefore
+ * installs nothing, under `--frozen` too.
+ */
+async function fetchGitFilesAtRef(params: {
+  url: string;
+  fetchRef: GitFetchRef;
+  path: string;
+  logger: Logger;
+}): Promise<GitSkillFile[]> {
+  const { url, fetchRef, path, logger } = params;
+  const historyRef = fetchRef.historyRef ?? (await resolveDefaultRef(url)).ref;
+  try {
+    return await fetchSkillFiles({
+      url,
+      ref: historyRef,
+      resolvedRef: fetchRef.resolvedSha,
+      skillsPath: path,
+      logger,
+    });
+  } catch (error) {
+    if (fetchRef.fromLock && error instanceof GitCommitNotInHistoryError) {
+      throw new Error(
+        `${RULESYNC_SOURCES_LOCK_RELATIVE_FILE_PATH} pins ${redactSourceForLog(url)} to ${fetchRef.resolvedSha}, but that commit is not in the history of ${quoteForLog(historyRef)}. Run 'rulesync install --update' to re-resolve it.`,
+        { cause: error },
+      );
+    }
+    throw error;
+  }
 }
 
 /**
@@ -162,16 +236,12 @@ export async function fetchFilesViaGit(params: {
   ) {
     return { count: 0, fetchedNames: lockedNames, updatedLock: lock };
   }
-  const { requestedRef, resolvedSha: resolvedRef } = await ensureGitRequestedRef({
+  const fetchRef = await ensureGitRequestedRef({ url, fetchRef: lockedOrResolved, frozen });
+  const { requestedRef, resolvedSha: resolvedRef } = fetchRef;
+  const files = await fetchGitFilesAtRef({
     url,
-    ...lockedOrResolved,
-    frozen,
-  });
-  const files = await fetchSkillFiles({
-    url,
-    ref: requestedRef,
-    resolvedRef,
-    skillsPath: resolveFileFeatureSourcePath(sourceEntry, feature),
+    fetchRef,
+    path: resolveFileFeatureSourcePath(sourceEntry, feature),
     logger,
   });
   const remoteFiles = selectDeclaredFiles({
@@ -264,19 +334,15 @@ export async function fetchSourceViaGit(params: {
     return { skillCount: 0, fetchedSkillNames: lockedSkillNames, updatedLock: lock };
   }
 
-  const { requestedRef, resolvedSha } = await ensureGitRequestedRef({
-    url,
-    ...lockedOrResolved,
-    frozen,
-  });
+  const fetchRef = await ensureGitRequestedRef({ url, fetchRef: lockedOrResolved, frozen });
+  const { requestedRef, resolvedSha } = fetchRef;
 
   const skillFilter = sourceEntry.skills ?? ["*"];
   const isWildcard = isWildcardSelection(skillFilter);
-  const remoteFiles = await fetchSkillFiles({
+  const remoteFiles = await fetchGitFilesAtRef({
     url,
-    ref: requestedRef,
-    resolvedRef: resolvedSha,
-    skillsPath: resolveSkillsSourcePath(sourceEntry),
+    fetchRef,
+    path: resolveSkillsSourcePath(sourceEntry),
     logger,
   });
 

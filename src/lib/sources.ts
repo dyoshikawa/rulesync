@@ -77,7 +77,11 @@ import {
   toFileFeatureLockFields,
   writeLockFile,
 } from "./sources-lock.js";
-import { fetchSourceViaNpm } from "./sources-npm.js";
+import {
+  fetchSourceViaNpm,
+  getDeclaredNpmVersion,
+  npmLockedVersionMatchesDeclared,
+} from "./sources-npm.js";
 
 export type ResolveAndFetchSourcesOptions = {
   /** Force re-resolve all refs, ignoring the lockfile. */
@@ -977,16 +981,27 @@ function getDeclaredSourceRef(sourceEntry: SourceEntry): string | undefined {
   return parseSource(sourceEntry.source).ref;
 }
 
-/** The git and GitHub sources whose declared ref differs from the locked one. */
+/** The sources whose declared ref differs from the one their lock entry was written for. */
 function describeDriftedSourceRefs(params: {
   lock: SourcesLock;
+  npmLock: NpmSourcesLock;
   sources: SourceEntry[];
 }): string[] {
-  const { lock, sources } = params;
+  const { lock, npmLock, sources } = params;
   const lockKeys = resolveSourceLockKeys(sources);
   const drifted: string[] = [];
   for (const [index, source] of sources.entries()) {
-    if (source.transport === "npm" || hasEmptySelection(source)) continue;
+    if (hasEmptySelection(source)) continue;
+    if (getSourceTransport(source) === "npm") {
+      const lockedNpm = getNpmLockedSource(npmLock, source.source);
+      const declaredVersion = getDeclaredNpmVersion(source);
+      if (lockedNpm && !npmLockedVersionMatchesDeclared({ locked: lockedNpm, declaredVersion })) {
+        drifted.push(
+          `${redactSourceForLog(source.source)} (declared=${declaredVersion}, lock=${lockedNpm.requestedVersion ?? "(none)"}, resolved=${lockedNpm.resolvedVersion})`,
+        );
+      }
+      continue;
+    }
     const locked = getLockedSource(lock, lockKeys[index] ?? source.source);
     const declaredRef = getDeclaredSourceRef(source);
     if (locked && !lockedRefMatchesDeclared({ locked, declaredRef })) {
@@ -1040,7 +1055,7 @@ function assertFrozenLockCoversSources(params: {
       `Frozen install failed: lockfile is missing entries or does not cover the declared selection for: ${missingKeys.join(", ")}. Run 'rulesync install' to update the lockfile.`,
     );
   }
-  const driftedRefs = describeDriftedSourceRefs({ lock, sources });
+  const driftedRefs = describeDriftedSourceRefs({ lock, npmLock, sources });
   if (driftedRefs.length > 0) {
     throw new Error(
       `Frozen install failed: declared ref does not match the lockfile for: ${driftedRefs.join(", ")}. Run 'rulesync install' to update the lockfile.`,

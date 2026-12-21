@@ -3,6 +3,7 @@ import { isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
 
 import { formatMegabytes, MAX_FILE_SIZE, MAX_FILE_SIZE_MB } from "../constants/rulesync-paths.js";
+import { quoteForLog } from "../utils/control-characters.js";
 import {
   createTempDirectory,
   directoryExists,
@@ -15,6 +16,7 @@ import {
   readFileContent,
   removeTempDirectory,
   resolvedRelativePath,
+  toPosixPath,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { findControlCharacter } from "../utils/validation.js";
@@ -34,6 +36,14 @@ export class GitClientError extends Error {
   constructor(message: string, cause?: unknown) {
     super(message, { cause });
     this.name = "GitClientError";
+  }
+}
+
+/** The commit asked for is neither the tip of the cloned ref nor one of its ancestors. */
+export class GitCommitNotInHistoryError extends GitClientError {
+  constructor(message: string, cause?: unknown) {
+    super(message, cause);
+    this.name = "GitCommitNotInHistoryError";
   }
 }
 
@@ -246,8 +256,15 @@ export type GitSkillFile = {
 
 /**
  * Clone a repo at the given branch or tag and return all files under skillsPath.
- * When `resolvedRef` is provided, fetch and check out that exact commit before
- * reading files so a mutable branch cannot drift from its lockfile SHA.
+ * When `resolvedRef` is provided, check out that exact commit before reading
+ * files so a mutable branch cannot drift from its lockfile SHA.
+ *
+ * `resolvedRef` must be the tip of `ref` or one of its ancestors, and it is
+ * never fetched by id: a remote also serves commits that no branch or tag
+ * holds (a pull-request ref, an unreferenced object, on GitHub any commit of
+ * the fork network), and a lockfile pinning one of them would otherwise
+ * install its files under the source's name. So `ref` must come from the
+ * manifest or the remote, never from a lockfile.
  */
 export async function fetchSkillFiles(params: {
   url: string;
@@ -302,9 +319,7 @@ export async function fetchSkillFiles(params: {
       { timeout: GIT_TIMEOUT_MS },
     );
     if (resolvedRef !== undefined) {
-      await execFileAsync("git", ["-C", tmpDir, "fetch", "--depth", "1", "origin", resolvedRef], {
-        timeout: GIT_TIMEOUT_MS,
-      });
+      await assertCommitInClonedHistory({ cloneDir: tmpDir, commit: resolvedRef, ref, url });
     }
     if (isRootPath) {
       // Disable sparse-checkout and restore the full tree.
@@ -345,7 +360,9 @@ export async function fetchSkillFiles(params: {
       targetPath: skillsDir,
     });
     if (unsafeReason !== undefined) {
-      logger?.warn(`Skipping "${skillsPath}" from ${redactSourceForLog(url)}: ${unsafeReason}.`);
+      logger?.warn(
+        `Skipping ${quoteForLog(skillsPath)} from ${redactSourceForLog(url)}: ${unsafeReason}.`,
+      );
       return [];
     }
     return await walkDirectory(skillsDir, skillsDir, 0, { totalFiles: 0, totalSize: 0 }, logger);
@@ -357,6 +374,48 @@ export async function fetchSkillFiles(params: {
     );
   } finally {
     await removeTempDirectory(tmpDir);
+  }
+}
+
+/**
+ * Check that `commit` is the tip of the shallow clone in `cloneDir`, made at
+ * `ref`, or one of its ancestors. Only when it is not the tip is the rest of the
+ * ref's history fetched to test ancestry: commits and trees only, since the
+ * clone filters out file contents.
+ */
+async function assertCommitInClonedHistory(params: {
+  cloneDir: string;
+  commit: string;
+  ref: string;
+  url: string;
+}): Promise<void> {
+  const { cloneDir, commit, ref, url } = params;
+  const git = (args: string[], env?: NodeJS.ProcessEnv) =>
+    execFileAsync("git", ["-C", cloneDir, ...args], { timeout: GIT_TIMEOUT_MS, env });
+  const { stdout: tip } = await git(["rev-parse", "HEAD"]);
+  if (tip.trim() === commit) {
+    return;
+  }
+  const { stdout: shallow } = await git(["rev-parse", "--is-shallow-repository"]);
+  if (shallow.trim() === "true") {
+    await git(["fetch", "--unshallow", "origin"]);
+  }
+  try {
+    // A commit the fetched history lacks is not part of it, so it must not be
+    // fetched by id on demand from the partial clone's remote either.
+    await git(["merge-base", "--is-ancestor", commit, "HEAD"], {
+      ...process.env,
+      GIT_NO_LAZY_FETCH: "1",
+    });
+  } catch (error) {
+    // Exit code 1: not an ancestor. 128: not in the clone at all.
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code === 1 || code === 128) {
+      throw new GitCommitNotInHistoryError(
+        `Commit ${commit} is not in the history of ${quoteForLog(ref)} in ${redactSourceForLog(url)}`,
+      );
+    }
+    throw error;
   }
 }
 
@@ -399,9 +458,13 @@ async function walkDirectory(
   ctx: WalkContext = { totalFiles: 0, totalSize: 0 },
   logger?: Logger,
 ): Promise<GitSkillFile[]> {
+  // Names in the walked tree come from the fetched repository, so they reach a
+  // log line only stripped of control characters, and relative to the walk's
+  // root rather than as a temporary directory path.
+  const quotePath = (path: string) => quoteForLog(toPosixPath(relative(outputRoot, path)));
   if (depth > MAX_WALK_DEPTH) {
     throw new GitClientError(
-      `Directory tree exceeds max depth of ${MAX_WALK_DEPTH}: "${dir}". Aborting to prevent resource exhaustion.`,
+      `Directory tree exceeds max depth of ${MAX_WALK_DEPTH}: ${quotePath(dir)}. Aborting to prevent resource exhaustion.`,
     );
   }
   const results: GitSkillFile[] = [];
@@ -411,7 +474,7 @@ async function walkDirectory(
     if (name.toLowerCase() === ".git") continue;
     const fullPath = join(dir, name);
     if (await isSymlink(fullPath)) {
-      logger?.warn(`Skipping symlink "${fullPath}".`);
+      logger?.warn(`Skipping symlink ${quotePath(fullPath)}.`);
       continue;
     }
     if (await directoryExists(fullPath)) {
@@ -420,7 +483,7 @@ async function walkDirectory(
       const { size, executable } = await getFileSizeAndExecutableBit(fullPath);
       if (size > MAX_FILE_SIZE) {
         logger?.warn(
-          `Skipping file "${fullPath}" (${formatMegabytes(size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit).`,
+          `Skipping file ${quotePath(fullPath)} (${formatMegabytes(size)}MB exceeds ${MAX_FILE_SIZE_MB}MB limit).`,
         );
         continue;
       }
