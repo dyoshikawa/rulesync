@@ -22,6 +22,10 @@ import {
   kiloPermissionToToolFilter,
 } from "../shared/kilo-mcp-tool-keys.js";
 import { restateAllToolsRestrictionsLast } from "./last-match-restate.js";
+import {
+  collapseActionOnlyPermission,
+  OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
+} from "./opencode-family-action-only.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 import { honorAllToolsOnBash, MCP_CATEGORY_PREFIX } from "./shell-command-categories.js";
 import {
@@ -208,6 +212,39 @@ function narrowMarkdownSourceToProjectScope({
 }
 
 /**
+ * Each owned key the existing `kilo.jsonc` holds before an owned `*` key,
+ * moved to right after it. The per-key merge keeps the existing file's key
+ * order, so a file an earlier rulesync wrote with the `*` key last would keep
+ * a `*` allow overriding the owned keys' denies, while this generation writes
+ * the `*` key first (see `restateAllToolsRestrictionsLast`). Keys rulesync
+ * does not own keep their places relative to the `*` key.
+ */
+function moveOwnedKeysAfterAllTools({
+  permission,
+  ownedKeys,
+}: {
+  permission: Record<string, unknown>;
+  ownedKeys: ReadonlySet<string>;
+}): Record<string, unknown> {
+  const entries = Object.entries(permission);
+  const allToolsIndex = entries.findIndex(([key]) => key === "*");
+  if (allToolsIndex <= 0 || !ownedKeys.has("*")) {
+    return permission;
+  }
+  const deferred = entries.slice(0, allToolsIndex).filter(([key]) => ownedKeys.has(key));
+  if (deferred.length === 0) {
+    return permission;
+  }
+  const deferredKeys = new Set(deferred.map(([key]) => key));
+  return Object.fromEntries(
+    entries.flatMap((entry, index) => {
+      if (deferredKeys.has(entry[0])) return [];
+      return index === allToolsIndex ? [entry, ...deferred] : [entry];
+    }),
+  );
+}
+
+/**
  * Move every exact (non-wildcard) key whose action is a plain `"deny"` to the
  * end of a Kilo `permission` block, keeping every other key where it is. Kilo
  * evaluates the block last-match-wins in key order and matches each key as a
@@ -356,17 +393,31 @@ export class KiloPermissions extends ToolPermissions {
     // override here is what makes Kilo-only keys (external_directory, doom_loop,
     // notebook_edit, ...) authorable from rulesync rather than only pass-through.
     const kiloOverride = rulesyncJson.kilo;
-    // Kilo is last-match-wins by key order like OpenCode, so a `*` deny/ask
-    // is restated after the later keys' looser rules it overlaps.
-    const incomingPermission: Record<string, unknown> = {
-      ...restateAllToolsRestrictionsLast({
-        sharedPermission: honorAllToolsOnBash(rulesyncJson.permission),
-        toolTarget: "kilo",
-        allToolsOverridden: Object.hasOwn(kiloOverride?.permission ?? {}, "*"),
-        logger,
-      }),
-      ...kiloOverride?.permission,
-    };
+    // Kilo is last-match-wins by key order like OpenCode, so the `*` key is
+    // written first and a `*` deny/ask is restated after the later keys'
+    // looser rules it overlaps, override keys included. Kilo's schema takes a
+    // single action for the action-only keys, so a pattern map there (shared,
+    // or restated into an override action) is collapsed to its strictest
+    // action, as OpenCode 1.x does.
+    const overridePermission = kiloOverride?.permission ?? {};
+    const incomingPermission: Record<string, unknown> = Object.fromEntries(
+      Object.entries(
+        restateAllToolsRestrictionsLast({
+          sharedPermission: honorAllToolsOnBash(rulesyncJson.permission, {
+            allToolsOverride: Object.hasOwn(overridePermission, "*")
+              ? overridePermission["*"]
+              : undefined,
+          }),
+          overridePermission,
+          toolTarget: "kilo",
+          actionOnlyKeys: OPENCODE_FAMILY_ACTION_ONLY_PERMISSION_KEYS,
+          logger,
+        }),
+      ).map(([category, value]) => [
+        category,
+        collapseActionOnlyPermission({ toolName: "Kilo", category, value, logger }),
+      ]),
+    );
     if (!global && Object.hasOwn(incomingPermission, KILO_MARKDOWN_SOURCE_KEY)) {
       const narrowed = narrowMarkdownSourceToProjectScope({
         authored: incomingPermission[KILO_MARKDOWN_SOURCE_KEY],
@@ -411,7 +462,12 @@ export class KiloPermissions extends ToolPermissions {
 
     const nextJson: Record<string, unknown> = {
       ...parsed,
-      permission: moveKiloExactDeniesLast(mergedPermission),
+      permission: moveKiloExactDeniesLast(
+        moveOwnedKeysAfterAllTools({
+          permission: mergedPermission,
+          ownedKeys: new Set(Object.keys(incomingPermission)),
+        }),
+      ),
     };
 
     // Overlay the Kilo-scoped override's `sandbox` block. Shallow merged at the
