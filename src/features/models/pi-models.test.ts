@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
-import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import {
+  CREDENTIAL_BASE_URLS,
+  expectRefusedBaseUrlWarnings,
+  MODELS_SOURCE,
+  rulesyncModelsFixture,
+  warnedMessages,
+} from "../../test-utils/models-fixtures.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { readFileContent, writeFileContent } from "../../utils/file.js";
 import { ModelsProcessor } from "./models-processor.js";
@@ -219,6 +225,37 @@ describe("Pi models mapping", () => {
     const empty = await PiModels.fromFile({ outputRoot: join(testDir, "none"), global: true });
     expect(empty.hasModelsContent()).toBe(false);
   });
+
+  it.each(Object.entries(CREDENTIAL_BASE_URLS))(
+    "does not import a provider whose baseUrl has %s, which may hold a key",
+    async (_, baseUrl) => {
+      await writeFileContent(
+        join(testDir, ".pi", "agent", "models.json"),
+        JSON.stringify({
+          providers: {
+            corp: {
+              baseUrl,
+              api: "openai-completions",
+              apiKey: "$CORP_KEY",
+              models: [{ id: "m1" }],
+            },
+            local: { baseUrl: "http://localhost:11434/v1", apiKey: "$LOCAL_KEY" },
+          },
+        }),
+      );
+      const logger = createMockLogger();
+
+      const json = (await PiModels.fromFile({ outputRoot: testDir, global: true, logger }))
+        .toRulesyncModels()
+        .getJson();
+
+      expect(json.providers).toEqual({
+        local: { api: "http://localhost:11434/v1", env: ["LOCAL_KEY"] },
+      });
+      expect(JSON.stringify(json)).not.toContain("LITERAL");
+      expectRefusedBaseUrlWarnings({ messages: warnedMessages(logger), providerIds: ["corp"] });
+    },
+  );
 
   it("is global-only", () => {
     expect(ModelsProcessor.getToolTargets()).not.toContain("pi");

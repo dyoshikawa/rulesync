@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
+import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
 import { CursorHooks } from "./cursor-hooks.js";
@@ -288,6 +289,48 @@ describe("CursorHooks", () => {
       expect(json.hooks.sessionStart).toHaveLength(1);
       expect(json.hooks.afterFileEdit).toHaveLength(1);
       expect(json.version).toBe(1);
+    });
+
+    it("should drop a failClosed that is not a boolean, with a warning", () => {
+      const cursorHooks = new CursorHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".cursor",
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: {
+            preToolUse: [
+              { command: "guard.sh", failClosed: 'true); console.log("INJECTED"); (0' },
+              { command: "closed.sh", failClosed: true },
+              { command: "open.sh", failClosed: false },
+            ],
+            beforeShellExecution: [{ command: "shell.sh", failClosed: null }],
+          },
+        }),
+        validate: false,
+      });
+      const logger = createMockLogger();
+
+      const rulesyncHooks = cursorHooks.toRulesyncHooks({ logger });
+
+      expect(rulesyncHooks.validate().success).toBe(true);
+      expect(rulesyncHooks.getJson().hooks).toEqual({
+        preToolUse: [
+          { command: "guard.sh" },
+          { command: "closed.sh", failClosed: true },
+          { command: "open.sh", failClosed: false },
+        ],
+        beforeShellExecution: [{ command: "shell.sh" }],
+      });
+      const messages = logger.warn.mock.calls.map(([message]) => String(message));
+      expect(messages).toHaveLength(2);
+      expect(messages[0]).toContain('"preToolUse"');
+      expect(messages[1]).toContain('"beforeShellExecution"');
+      for (const message of messages) {
+        expect(message).toContain('the "failClosed" of a');
+        expect(message).toContain("is not a boolean, so it is not imported");
+        expect(message).not.toContain("INJECTED");
+      }
     });
 
     it("should carry an event named toString through as a plain string key (#2757)", () => {

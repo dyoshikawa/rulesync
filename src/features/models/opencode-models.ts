@@ -25,6 +25,7 @@ import {
   sharedConfigFileKey,
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
+import { isImportableBaseUrl } from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type ModelsDefault,
@@ -797,14 +798,31 @@ function fromOpencodeV2Model(modelKey: string, model: OpencodeV2Model): Rulesync
   };
 }
 
-function fromOpencodeV1Providers(
-  providers: Record<string, OpencodeV1Provider>,
-): Record<string, RulesyncModelProvider> {
+function fromOpencodeV1Providers({
+  providers,
+  logger,
+}: {
+  providers: Record<string, OpencodeV1Provider>;
+  logger?: Logger;
+}): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
   for (const [id, provider] of Object.entries(providers)) {
     // Tool files are untrusted input: `out[id] = ...` on `__proto__` would
     // set the prototype instead of an entry.
     if (isPrototypePollutionKey(id)) continue;
+    const baseURL = provider.options?.baseURL ?? provider.api;
+    if (
+      baseURL !== undefined &&
+      !isImportableBaseUrl({
+        label: "OpenCode models",
+        providerId: id,
+        field: provider.options?.baseURL === undefined ? "api" : "options.baseURL",
+        baseUrl: baseURL,
+        logger,
+      })
+    ) {
+      continue;
+    }
     const models: Record<string, RulesyncModel> = {};
     for (const [modelKey, model] of Object.entries(provider.models ?? {})) {
       if (isPrototypePollutionKey(modelKey)) continue;
@@ -814,9 +832,7 @@ function fromOpencodeV1Providers(
     const env = pickEnvNames(provider.env) ?? fromOpencodeV1ApiKey(provider.options?.apiKey);
     out[id] = {
       ...(provider.name !== undefined && { name: provider.name }),
-      ...((provider.options?.baseURL ?? provider.api) !== undefined && {
-        api: provider.options?.baseURL ?? provider.api,
-      }),
+      ...(baseURL !== undefined && { api: baseURL }),
       ...(env !== undefined && { env }),
       ...(provider.npm !== undefined && { npm: provider.npm }),
       ...(Object.keys(models).length > 0 && { models }),
@@ -825,12 +841,29 @@ function fromOpencodeV1Providers(
   return out;
 }
 
-function fromOpencodeV2Providers(
-  providers: Record<string, OpencodeV2Provider>,
-): Record<string, RulesyncModelProvider> {
+function fromOpencodeV2Providers({
+  providers,
+  logger,
+}: {
+  providers: Record<string, OpencodeV2Provider>;
+  logger?: Logger;
+}): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
   for (const [id, provider] of Object.entries(providers)) {
     if (isPrototypePollutionKey(id)) continue;
+    const baseURL = provider.settings?.baseURL;
+    if (
+      baseURL !== undefined &&
+      !isImportableBaseUrl({
+        label: "OpenCode models",
+        providerId: id,
+        field: "settings.baseURL",
+        baseUrl: baseURL,
+        logger,
+      })
+    ) {
+      continue;
+    }
     const models: Record<string, RulesyncModel> = {};
     for (const [modelKey, model] of Object.entries(provider.models ?? {})) {
       if (isPrototypePollutionKey(modelKey)) continue;
@@ -842,7 +875,7 @@ function fromOpencodeV2Providers(
     const env = pickEnvNames(provider.env) ?? fromOpencodeV1ApiKey(provider.settings?.apiKey);
     out[id] = {
       ...(provider.name !== undefined && { name: provider.name }),
-      ...(provider.settings?.baseURL !== undefined && { api: provider.settings.baseURL }),
+      ...(baseURL !== undefined && { api: baseURL }),
       ...(env !== undefined && { env }),
       ...(npm !== undefined && { npm }),
       ...(Object.keys(models).length > 0 && { models }),
@@ -1105,8 +1138,8 @@ export class OpencodeModels extends ToolModels {
   toRulesyncModels(): RulesyncModels {
     const defaultValue = fromOpencodeDefault(this.json.model);
     const providers = {
-      ...fromOpencodeV1Providers(this.json.provider ?? {}),
-      ...fromOpencodeV2Providers(this.json.providers ?? {}),
+      ...fromOpencodeV1Providers({ providers: this.json.provider ?? {}, logger: this.logger }),
+      ...fromOpencodeV2Providers({ providers: this.json.providers ?? {}, logger: this.logger }),
     };
     const blockProviders =
       (this.constructor as typeof OpencodeModels).layout.configVersion === "v2"

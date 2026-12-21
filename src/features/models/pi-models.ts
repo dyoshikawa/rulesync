@@ -26,6 +26,7 @@ import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
+import { isImportableBaseUrl } from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type ModelsDefault,
@@ -308,6 +309,18 @@ function fromPiProvider({
   provider: PiProvider;
   logger?: Logger;
 }): RulesyncModelProvider | undefined {
+  if (
+    provider.baseUrl !== undefined &&
+    !isImportableBaseUrl({
+      label: "Pi models",
+      providerId: id,
+      field: "baseUrl",
+      baseUrl: provider.baseUrl,
+      logger,
+    })
+  ) {
+    return undefined;
+  }
   const models = fromPiModels(provider.models);
   // A literal `apiKey` or a `!command` is never imported; only a `$VAR` or
   // `${VAR}` reference is.

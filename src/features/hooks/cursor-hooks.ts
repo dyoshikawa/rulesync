@@ -10,6 +10,8 @@ import {
 import { readFileContent, readFileContentOrNull } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
 import { lookupOwn } from "../../utils/own-lookup.js";
+import { quoteValueForWarning } from "../../utils/quote-value.js";
+import { isPlainObject } from "../../utils/type-guards.js";
 import { readPreviouslyOwnedHooks } from "./hooks-ownership-lock.js";
 import { mergeGeneratedHookLists } from "./preserve-unowned-hook-commands.js";
 import type { RulesyncHooks } from "./rulesync-hooks.js";
@@ -26,6 +28,30 @@ import {
 type CursorHooksConstructorParams = ToolHooksParams & {
   rulesyncHooks?: RulesyncHooks;
 };
+
+/**
+ * An imported hook definition with a `failClosed` that is not a boolean
+ * removed, and a warning that does not quote the value. Cursor documents a
+ * boolean there, and another type would otherwise reach the targets that write
+ * the field into generated plugin code.
+ */
+function withBooleanFailClosed<T>({
+  def,
+  eventName,
+  logger,
+}: {
+  def: T;
+  eventName: string;
+  logger?: Logger;
+}): T {
+  if (!isPlainObject(def) || !Object.hasOwn(def, "failClosed")) return def;
+  if (typeof def.failClosed === "boolean") return def;
+  logger?.warn(
+    `Cursor hooks: the "failClosed" of a ${quoteValueForWarning(eventName)} hook is not a boolean, so it is not imported.`,
+  );
+  const { failClosed: _dropped, ...rest } = def;
+  return rest as T;
+}
 
 export class CursorHooks extends ToolHooks {
   constructor(params: CursorHooksConstructorParams) {
@@ -163,7 +189,9 @@ export class CursorHooks extends ToolHooks {
       const eventName =
         lookupOwn({ record: CURSOR_TO_CANONICAL_EVENT_NAMES, key: cursorEventName }) ??
         cursorEventName;
-      canonicalHooks[eventName] = defs;
+      canonicalHooks[eventName] = Array.isArray(defs)
+        ? defs.map((def) => withBooleanFailClosed({ def, eventName, logger }))
+        : defs;
     }
     const version = parsed.version ?? 1;
     return this.toRulesyncHooksDefault({

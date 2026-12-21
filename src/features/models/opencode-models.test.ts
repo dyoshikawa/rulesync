@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
-import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import {
+  CREDENTIAL_BASE_URLS,
+  expectRefusedBaseUrlWarnings,
+  MODELS_SOURCE,
+  rulesyncModelsFixture,
+  warnedMessages,
+} from "../../test-utils/models-fixtures.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import {
@@ -233,6 +239,49 @@ describe("OpenCode V2 mapping", () => {
       npm: "@opencode/ai/providers/openai-compatible",
     });
   });
+
+  it.each(Object.entries(CREDENTIAL_BASE_URLS))(
+    "does not import a provider whose base URL has %s, which may hold a key",
+    async (_, baseURL) => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          providers: {
+            corp: {
+              package: "aisdk:@ai-sdk/openai-compatible",
+              env: ["CORP_KEY"],
+              settings: { baseURL },
+              models: { m1: { name: "M1" } },
+            },
+            local: {
+              package: "aisdk:@ai-sdk/openai-compatible",
+              settings: { baseURL: "http://127.0.0.1:5678/v1" },
+            },
+          },
+          provider: {
+            legacy: {
+              npm: "@ai-sdk/openai-compatible",
+              options: { baseURL, apiKey: "{env:CORP_KEY}" },
+            },
+            "legacy-api": { api: baseURL },
+          },
+          model: "corp/m1",
+        }),
+      );
+      const logger = createMockLogger();
+
+      const json = (await OpencodeModels.fromFile({ outputRoot: testDir, logger }))
+        .toRulesyncModels()
+        .getJson();
+
+      expect(Object.keys(json.providers)).toEqual(["local"]);
+      expect(JSON.stringify(json)).not.toContain("LITERAL");
+      expectRefusedBaseUrlWarnings({
+        messages: warnedMessages(logger),
+        providerIds: ["legacy", "legacy-api", "corp"],
+      });
+    },
+  );
 
   it("warns when a .opencode overlay overrides a generated provider or the default", async () => {
     await writeFileContent(

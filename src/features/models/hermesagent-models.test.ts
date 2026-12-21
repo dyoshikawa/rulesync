@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
-import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import {
+  CREDENTIAL_BASE_URLS,
+  expectRefusedBaseUrlWarnings,
+  MODELS_SOURCE,
+  rulesyncModelsFixture,
+  warnedMessages,
+} from "../../test-utils/models-fixtures.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import {
@@ -312,6 +318,51 @@ describe.skipIf(process.platform === "win32")("Hermes Agent models mapping", () 
     expect(JSON.stringify(json)).not.toContain("sk-literal");
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"keyed"'));
   });
+
+  it.each(Object.entries(CREDENTIAL_BASE_URLS))(
+    "does not import a provider whose endpoint has %s, which may hold a key",
+    async (_, url) => {
+      await writeFileContent(
+        join(testDir, CONFIG_PATH),
+        [
+          "model:",
+          "  provider: custom:corp",
+          "  default: m1",
+          "providers:",
+          "  corp:",
+          `    base_url: ${JSON.stringify(url)}`,
+          "    key_env: CORP_KEY",
+          "    models:",
+          "      m1: {}",
+          "  corp-api:",
+          `    api: ${JSON.stringify(url)}`,
+          "  corp-url:",
+          `    url: ${JSON.stringify(url)}`,
+          "  local:",
+          "    api: http://local/v1",
+          "",
+        ].join("\n"),
+      );
+      const logger = createMockLogger();
+      const hermes = await HermesagentModels.fromFile({
+        outputRoot: testDir,
+        global: true,
+        logger,
+      });
+
+      // Import asks for content first, then converts: each provider is still
+      // reported once.
+      expect(hermes.hasModelsContent()).toBe(true);
+      const json = hermes.toRulesyncModels().getJson();
+
+      expect(json.providers).toEqual({ local: { api: "http://local/v1" } });
+      expect(JSON.stringify(json)).not.toContain("LITERAL");
+      expectRefusedBaseUrlWarnings({
+        messages: warnedMessages(logger),
+        providerIds: ["corp", "corp-api", "corp-url"],
+      });
+    },
+  );
 
   it("imports nothing from a config without providers or a default", async () => {
     await writeFileContent(join(testDir, CONFIG_PATH), "model: some-model\nterminal: {}\n");

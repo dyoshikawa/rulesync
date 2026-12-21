@@ -793,6 +793,8 @@ This is useful when you want to translate a one-shot tool-to-tool conversion (e.
 
 `convert` reads `rulesync.jsonc` for the options that shape the destination files: `preserveUnmanagedRuleContent`, `preserveUnownedMcpServers` and `preserveUnownedHooks` apply as they do for `generate`. With `preserveUnownedHooks` on, the destination's `.rulesync-hooks-lock.json` ownership record is written or updated too.
 
+The hooks read from the source tool are checked against the `.rulesync/hooks.jsonc` schema before any destination hooks file is written, as `import` checks them before writing that file: hooks the schema rejects (a `timeout` that is not a number, say) stop the conversion with an error that names the source file.
+
 ### Options
 
 | Option                      | Description                                                                                                                                  | Default   |

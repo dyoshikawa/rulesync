@@ -1437,6 +1437,27 @@ describe("HooksProcessor", () => {
       expect(json.hooks.sessionStart).toHaveLength(1);
     });
 
+    it("should reject converted hooks the canonical schema rejects, naming the tool file", async () => {
+      // `rulesync convert` hands these straight to another tool's generator,
+      // so they are checked here, as `rulesync import` checks them before writing.
+      const cursorHooks = new CursorHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".cursor",
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: { preToolUse: [{ command: "guard.sh", timeout: "5" }] },
+        }),
+        validate: false,
+      });
+
+      const processor = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "cursor" });
+
+      await expect(processor.convertToolFilesToRulesyncFiles([cursorHooks])).rejects.toThrow(
+        `Invalid hooks in ${join(".cursor", "hooks.json")}`,
+      );
+    });
+
     it("should filter out non-ToolHooks files", async () => {
       const processor = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "cursor" });
       const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles([

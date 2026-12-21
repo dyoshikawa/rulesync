@@ -40,6 +40,12 @@ import {
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
 import {
+  baseUrlImportRefusal,
+  describeUrlRest,
+  isAzureApiVersionParameter,
+  URL_AUTHORITY_PATTERN,
+} from "./import-url-guard.js";
+import {
   forTargetModelConfig,
   type ModelsDefault,
   ModelsDefaultSchema,
@@ -215,10 +221,6 @@ function toEarlierJunieBaseUrl({
   const trimmed = trimTrailingSlashes(api);
   return trimmed.endsWith(suffix) ? trimmed : `${trimmed}${suffix}`;
 }
-
-/** What follows the path of a URL, named for a message. */
-const describeJunieUrlRest = (rest: string): string =>
-  rest.startsWith("#") ? "fragment" : "query string";
 
 /**
  * The models.dev base URL of a Junie endpoint, or `undefined` when the path of
@@ -526,8 +528,6 @@ const URL_REWRITTEN_CHARACTER = /[\s\\]/;
 // A `.` or `..` path segment, plain or percent-encoded, which the parser
 // resolves away.
 const URL_DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i;
-// The authority of a URL written with `//`.
-const URL_AUTHORITY = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/;
 
 /**
  * Whether a `baseUrl` is written so that its parsed form, which the endpoint
@@ -538,7 +538,7 @@ const URL_AUTHORITY = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/;
  * endpoint of another URL.
  */
 function isAmbiguousJunieEndpoint(url: string): boolean {
-  const authority = URL_AUTHORITY.exec(url)?.[1];
+  const authority = URL_AUTHORITY_PATTERN.exec(url)?.[1];
   if (
     URL_REWRITTEN_CHARACTER.test(url) ||
     stripControlCharacters(url) !== url ||
@@ -651,7 +651,7 @@ const URL_IN_QUERY_PATTERN = /:\/\/|%3A%2F%2F/i;
 
 /**
  * The query string of a `baseUrl` without its `api-version` parameters of an
- * Azure-shaped value (see {@link JUNIE_API_VERSION_VALUE_PATTERN}), the one
+ * Azure-shaped value (see {@link isAzureApiVersionParameter}), the one
  * setting known not to say where requests go. Every other parameter is kept
  * as written, a `${VAR}` reference included: it names a variable, not a
  * secret, and a changed or added one may point a proxy elsewhere. What is
@@ -667,16 +667,6 @@ function untrustedJunieQuery(baseUrl: string): string {
       .split("&")
       .filter((parameter) => !isAzureApiVersionParameter(parameter))
       .join("&"),
-  );
-}
-
-/** Whether one query parameter is `api-version` with an Azure-shaped value. */
-function isAzureApiVersionParameter(parameter: string): boolean {
-  const separator = parameter.indexOf("=");
-  return (
-    separator > 0 &&
-    JUNIE_NON_SECRET_QUERY_PARAMETERS.has(parameter.slice(0, separator)) &&
-    JUNIE_API_VERSION_VALUE_PATTERN.test(parameter.slice(separator + 1))
   );
 }
 
@@ -890,7 +880,7 @@ function warnOnEarlierJunieBaseUrl({
 }): void {
   const suffix = generatedJunieSuffix(generated);
   if (!logger || api === undefined || suffix === undefined) return;
-  const part = describeJunieUrlRest(splitJunieUrl({ url: api, suffix }).rest);
+  const part = describeUrlRest(splitJunieUrl({ url: api, suffix }).rest);
   const azureNote = part === "query string" ? " (as an Azure OpenAI deployment does)" : "";
   const proxyHint =
     part === "query string"
@@ -1192,80 +1182,6 @@ function fromJunieApiKey({
   return [name];
 }
 
-// Query parameters a provider documents as plain settings, never as a key.
-// Azure OpenAI versions its REST API with `api-version` and takes the key in
-// the `api-key` header.
-// @see https://learn.microsoft.com/en-us/azure/ai-foundry/openai/reference#rest-api-versioning
-const JUNIE_NON_SECRET_QUERY_PARAMETERS: ReadonlySet<string> = new Set(["api-version"]);
-
-// The values Azure OpenAI documents for `api-version`: a date (`2024-10-21`),
-// a dated preview (`2025-04-01-preview`), and the v1 API's `v1` and `preview`.
-// Some other Azure services capitalize the dated preview
-// (`2023-07-01-Preview`, as Azure AI Search did), which is accepted too. A
-// value of any other shape (`sk-…`, say) may be a key put in the wrong
-// parameter, so it is not imported.
-// @see https://learn.microsoft.com/en-us/azure/ai-foundry/openai/reference#rest-api-versioning
-// @see https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle
-// @see https://github.com/Azure/azure-rest-api-specs/blob/main/specification/ai/data-plane/OpenAI.v1/azure-v1-v1-generated.json (`AzureAIFoundryModelsApiVersion`)
-const JUNIE_API_VERSION_VALUE_PATTERN = /^(?:\d{4}-\d{2}-\d{2}(?:-[Pp]review)?|v1|preview)$/;
-
-// `@`, and the fullwidth and small forms a URL can hold (see `url-for-log.ts`).
-const AT_SIGN_PATTERN = /[@\uFF20\uFE6B]/u;
-
-// A percent-encoded `?` or `#`, which a server or proxy may decode into the
-// start of a query string or fragment.
-const ENCODED_QUERY_OR_FRAGMENT_PATTERN = /%3F|%23/i;
-
-/**
- * Whether a URL holds user information: an `@` (or its fullwidth or small
- * form) in the authority as written, or a user name or password as parsed
- * (which also catches `https:\\user:pass@host` and `https:user:pass@host`).
- */
-function hasJunieUserInfo(url: string): boolean {
-  const authority = URL_AUTHORITY.exec(url)?.[1];
-  if (authority !== undefined && AT_SIGN_PATTERN.test(authority)) return true;
-  if (!URL.canParse(url)) return false;
-  const parsed = new URL(url);
-  return parsed.username !== "" || parsed.password !== "";
-}
-
-/**
- * Whether what follows the path of an imported `api` may go into
- * `.rulesync/models.jsonc`, which holds no literal keys. A query string can
- * carry a key under any name (`api-key`, `code`, `sig`, a bare token), so it
- * is imported only when every parameter is `name=value` with either a value
- * that is exactly a `${VAR}` reference or `api-version` with a value of a
- * documented shape (see {@link JUNIE_API_VERSION_VALUE_PATTERN}). A fragment,
- * a `;` (a separator some servers split on) or an `@` in the path beside a
- * query string is never imported. The query string is what follows the first
- * `?` before any `#`.
- */
-function isImportableJunieUrlRest({ path, rest }: { path: string; rest: string }): boolean {
-  if (rest === "") return true;
-  if (!rest.startsWith("?") || rest.includes("#") || rest.includes(";")) return false;
-  if (AT_SIGN_PATTERN.test(path)) return false;
-  return rest
-    .slice(1)
-    .split("&")
-    .every((parameter) => isTrustedJunieQueryParameter(parameter));
-}
-
-/**
- * Whether one `name=value` query parameter is a setting the import allow list
- * trusts: a value that is exactly a `${VAR}` reference, or a name from
- * {@link JUNIE_NON_SECRET_QUERY_PARAMETERS} with a documented value shape.
- */
-function isTrustedJunieQueryParameter(parameter: string): boolean {
-  const separator = parameter.indexOf("=");
-  if (separator <= 0) return false;
-  const name = parameter.slice(0, separator);
-  const value = parameter.slice(separator + 1);
-  return (
-    ENV_REFERENCE_PATTERN.test(value) ||
-    (JUNIE_NON_SECRET_QUERY_PARAMETERS.has(name) && JUNIE_API_VERSION_VALUE_PATTERN.test(value))
-  );
-}
-
 // The way out every refused `baseUrl` shares, and the form a refused query
 // string gets, which adds that generate accepts any query string.
 const JUNIE_HAND_WRITTEN_API_HINT =
@@ -1276,10 +1192,10 @@ const JUNIE_HAND_WRITTEN_QUERY_HINT =
 /**
  * Why an imported `baseUrl`, whose models.dev base URL is `api`, may hold a
  * key and is not imported, as a message clause, or `undefined` when it is
- * imported. `api` is checked rather than `baseUrl`, so the endpoint path a
- * model `id` with a `?` or `#` adds is not taken for a query string, and a
- * query string such an `id` hides (`…/v1?key=…/models/a?b:generateContent`)
- * is still checked.
+ * imported (see {@link baseUrlImportRefusal}). `api` is checked rather than
+ * `baseUrl`, so the endpoint path a model `id` with a `?` or `#` adds is not
+ * taken for a query string, and a query string such an `id` hides
+ * (`…/v1?key=…/models/a?b:generateContent`) is still checked.
  */
 function junieImportRefusal({
   baseUrl,
@@ -1288,25 +1204,12 @@ function junieImportRefusal({
   baseUrl: string;
   api: string;
 }): { reason: string; hint: string } | undefined {
-  if (hasJunieUserInfo(baseUrl)) {
-    return {
-      reason: "with user information, which may hold a key",
-      hint: JUNIE_HAND_WRITTEN_API_HINT,
-    };
-  }
-  const split = splitJunieUrl({ url: api, suffix: "" });
-  if (ENCODED_QUERY_OR_FRAGMENT_PATTERN.test(split.path)) {
-    return {
-      reason:
-        'with a percent-encoded "?" or "#" ("%3F", "%23") in its path, which may stand for a query string or fragment that holds a key',
-      hint: JUNIE_HAND_WRITTEN_API_HINT,
-    };
-  }
-  if (!isImportableJunieUrlRest(split)) {
-    const reason = `with a ${describeJunieUrlRest(split.rest)} that Rulesync does not import, since it may hold a key: only \`api-version\` parameters with a value of the shape Azure OpenAI documents (a \`YYYY-MM-DD\` date, optionally followed by \`-preview\` or \`-Preview\`, or \`v1\` or \`preview\`) and parameters whose value is a \`\${VAR}\` reference are imported, and never beside a fragment, a ";" or an "@"`;
-    return { reason, hint: JUNIE_HAND_WRITTEN_QUERY_HINT };
-  }
-  return undefined;
+  const refusal = baseUrlImportRefusal({ baseUrl, api });
+  if (refusal === undefined) return undefined;
+  return {
+    reason: refusal.reason,
+    hint: refusal.queryString ? JUNIE_HAND_WRITTEN_QUERY_HINT : JUNIE_HAND_WRITTEN_API_HINT,
+  };
 }
 
 /**
@@ -1332,7 +1235,7 @@ function importJunieApi({
   const split = splitJunieUrl({ url: baseUrl, suffix });
   const api = fromJunieBaseUrl({ apiType, baseUrl, modelId });
   if (api === undefined && split.rest !== "" && isCompleteJunieEndpoint({ api: baseUrl, suffix })) {
-    const part = describeJunieUrlRest(split.rest);
+    const part = describeUrlRest(split.rest);
     const azureHint =
       part === "query string"
         ? " If the endpoint takes that path before the query string instead (as an Azure OpenAI deployment does; Rulesync up to 48.0.0 wrote such a URL with the path after it), move the path there by hand and import again."

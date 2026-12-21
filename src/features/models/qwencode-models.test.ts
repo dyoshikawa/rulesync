@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
-import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import {
+  CREDENTIAL_BASE_URLS,
+  expectRefusedBaseUrlWarnings,
+  MODELS_SOURCE,
+  rulesyncModelsFixture,
+  warnedMessages,
+} from "../../test-utils/models-fixtures.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { readFileContent, writeFileContent } from "../../utils/file.js";
 import { ModelsProcessor } from "./models-processor.js";
@@ -262,6 +268,34 @@ describe("Qwen Code models mapping", () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("not an environment"));
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"mystery"'));
   });
+
+  it.each(Object.entries(CREDENTIAL_BASE_URLS))(
+    "does not import a provider whose baseUrl has %s, which may hold a key",
+    async (_, baseUrl) => {
+      await writeFileContent(
+        join(testDir, SETTINGS_PATH),
+        JSON.stringify({
+          modelProviders: {
+            corp: [{ id: "m1", envKey: "CORP_KEY", baseUrl }],
+            local: [{ id: "qwen3-coder", baseUrl: "http://127.0.0.1:5678/v1" }],
+          },
+          providerProtocol: { corp: "openai", local: "openai" },
+          model: { name: "m1", baseUrl },
+          security: { auth: { selectedType: "openai" } },
+        }),
+      );
+      const logger = createMockLogger();
+
+      const json = (await QwencodeModels.fromFile({ outputRoot: testDir, logger }))
+        .toRulesyncModels()
+        .getJson();
+
+      expect(Object.keys(json.providers)).toEqual(["local"]);
+      expect(json.default).toBeUndefined();
+      expect(JSON.stringify(json)).not.toContain("LITERAL");
+      expectRefusedBaseUrlWarnings({ messages: warnedMessages(logger), providerIds: ["corp"] });
+    },
+  );
 
   it("imports an all-Responses OpenAI provider as @ai-sdk/openai and skips a default it does not serve", async () => {
     await writeFileContent(

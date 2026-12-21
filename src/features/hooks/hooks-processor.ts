@@ -2257,7 +2257,21 @@ export class HooksProcessor extends FeatureProcessor {
     // Prefixed for the same reason as the generate direction: `rulesync import`
     // walks several targets, and the converter's warnings do not name one.
     const logger = withToolTargetPrefix({ logger: this.logger, toolTarget: this.toolTarget });
-    return hooks.map((h) => h.toRulesyncHooks({ logger }));
+    return hooks.map((h) => {
+      const rulesyncHooks = h.toRulesyncHooks({ logger });
+      // Checked here, where the tool file can be named: `rulesync convert`
+      // hands these hooks straight to another tool's generator, which writes
+      // their fields into generated plugin code, and `rulesync import` would
+      // only check them later, when writing the source file.
+      const result = rulesyncHooks.validate();
+      if (!result.success) {
+        throw new Error(
+          `Invalid hooks in ${h.getRelativePathFromCwd()}: ${formatError(result.error)}`,
+          { cause: result.error },
+        );
+      }
+      return rulesyncHooks;
+    });
   }
 
   static getToolTargets({

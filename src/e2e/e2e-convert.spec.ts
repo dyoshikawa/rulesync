@@ -340,6 +340,60 @@ This rule is converted to multiple tools.
     expect(rulesyncDirExists).toBe(false);
   });
 
+  it.each([
+    { to: "opencodev1", plugin: join(".opencode", "plugins", "rulesync-hooks.js") },
+    { to: "opencode", plugin: join(".opencode", "plugins", "rulesync-hooks.js") },
+    { to: "kilo", plugin: join(".kilo", "plugins", "rulesync-hooks.js") },
+    { to: "mimocode", plugin: join(".mimocode", "plugins", "rulesync-hooks.js") },
+  ])(
+    "should not write a Cursor hook's non-boolean failClosed into the $to plugin",
+    async ({ to, plugin }) => {
+      const testDir = getTestDir();
+      await writeFileContent(
+        join(testDir, ".cursor", "hooks.json"),
+        JSON.stringify({
+          version: 1,
+          hooks: {
+            preToolUse: [
+              { command: "echo guard", failClosed: 'true); console.log("INJECTED"); (0' },
+            ],
+          },
+        }),
+      );
+
+      await runConvert({ from: "cursor", to, features: "hooks" });
+
+      const content = await readFileContent(join(testDir, plugin));
+      expect(content).toContain('command: "echo guard"');
+      expect(content).not.toContain("INJECTED");
+      expect(await fileExists(join(testDir, ".rulesync"))).toBe(false);
+    },
+  );
+
+  it("should fail without writing a plugin when the converted hooks are invalid", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, ".cursor", "hooks.json"),
+      JSON.stringify({
+        version: 1,
+        hooks: { preToolUse: [{ command: "echo guard", timeout: "5" }] },
+      }),
+    );
+
+    await expect(
+      runConvert({
+        from: "cursor",
+        to: "opencodev1",
+        features: "hooks",
+        env: { NODE_ENV: "e2e" },
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(`Invalid hooks in ${join(".cursor", "hooks.json")}`),
+    });
+    expect(await fileExists(join(testDir, ".opencode"))).toBe(false);
+  });
+
   it("should fail when --to contains the source tool", async () => {
     const testDir = getTestDir();
     await writeFileContent(join(testDir, ".cursor", "rules", "overview.mdc"), cursorRule);

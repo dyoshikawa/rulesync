@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
-import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import {
+  CREDENTIAL_BASE_URLS,
+  expectRefusedBaseUrlWarnings,
+  MODELS_SOURCE,
+  rulesyncModelsFixture,
+  warnedMessages,
+} from "../../test-utils/models-fixtures.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { fileExists, readFileContent, writeFileContent } from "../../utils/file.js";
 import {
@@ -464,6 +470,43 @@ describe("Goose models mapping", () => {
     expect(logger.warn).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain("sk-secret");
   });
+
+  it.each(Object.entries(CREDENTIAL_BASE_URLS))(
+    "does not import a provider whose base_url has %s, which may hold a key",
+    async (_, baseUrl) => {
+      for (const [name, engine] of [
+        ["corp", "openai"],
+        ["corp_anthropic", "anthropic"],
+      ] as const) {
+        await writeFileContent(
+          join(testDir, PROVIDERS_DIR, `${name}.json`),
+          JSON.stringify({
+            name,
+            engine,
+            api_key_env: "CORP_KEY",
+            base_url: baseUrl,
+            models: [{ name: "m1", context_limit: 8000 }],
+          }),
+        );
+      }
+      await writeFileContent(
+        join(testDir, PROVIDERS_DIR, "work.json"),
+        JSON.stringify({ name: "work", engine: "openai", base_url: "https://work.example/v1" }),
+      );
+      const logger = createMockLogger();
+
+      const json = (await GooseModels.fromFile({ outputRoot: testDir, global: true, logger }))
+        .toRulesyncModels()
+        .getJson();
+
+      expect(Object.keys(json.providers)).toEqual(["work"]);
+      expect(JSON.stringify(json)).not.toContain("LITERAL");
+      expectRefusedBaseUrlWarnings({
+        messages: warnedMessages(logger),
+        providerIds: ["corp", "corp_anthropic"],
+      });
+    },
+  );
 
   it("imports a dynamic_models generate would not write into the goose block", async () => {
     const model = { name: "m1", context_limit: 128000 };

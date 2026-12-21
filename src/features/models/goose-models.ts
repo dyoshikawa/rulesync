@@ -34,6 +34,7 @@ import {
   parseSharedConfigFile,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
+import { isImportableBaseUrl } from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type GooseModelProvider,
@@ -452,6 +453,17 @@ function fromGooseProvider({
   }
   if (provider.base_url === undefined || provider.base_url === "") {
     logger?.warn(`Goose models: provider "${id}" has no \`base_url\`, so it is not imported.`);
+    return undefined;
+  }
+  if (
+    !isImportableBaseUrl({
+      label: "Goose models",
+      providerId: id,
+      field: "base_url",
+      baseUrl: provider.base_url,
+      logger,
+    })
+  ) {
     return undefined;
   }
   const env = fromGooseApiKeyEnv({ id, provider, logger });
