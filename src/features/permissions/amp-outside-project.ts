@@ -25,8 +25,12 @@ const AMP_TOOLS_BY_CATEGORY: ReadonlyArray<readonly [string, readonly string[]]>
 
 const ALL_TOOLS_CATEGORY = "*";
 
-/** The canonical categories whose rules name paths, which a `path` restriction is about. */
-const PATH_CATEGORIES: ReadonlySet<string> = new Set(["read", "edit", "write", "grep", "glob"]);
+/**
+ * The canonical categories whose rules name paths, which a `path` restriction
+ * is about, and which name no Amp tool, so Amp's plugin never applies a copy
+ * there to Amp. `glob` is left out: it is also Amp's own tool name.
+ */
+const PATH_CATEGORIES: ReadonlySet<string> = new Set(["read", "edit", "write", "grep"]);
 
 /**
  * An imported Amp restriction with a `path` pattern that also matches files
@@ -123,26 +127,17 @@ function matchesEveryTool(tool: string): boolean {
 }
 
 /**
- * Whether Amp's plugin reads a category of this name itself: a shell tool
- * name (any case), or the name of an Amp tool (`glob`).
- */
-function ampReadsCategory(category: string): boolean {
-  return (
-    isShellToolName(category) || AMP_TOOLS_BY_CATEGORY.some(([, names]) => names.includes(category))
-  );
-}
-
-/**
  * The canonical path categories a `path` restriction on `tool` is copied to:
- * those of the Amp tools it matches (`read` for `Read`), other than its own
- * category and the ones Amp's plugin reads itself (`glob`), which Amp would
- * then get as well. A restriction on every tool is not copied: its rules sit
- * under the all-tools `*` key, which every tool reads.
+ * those of the Amp tools it matches (`read` for `Read`, all four for a
+ * restriction on every tool), other than its own category. They name no Amp
+ * tool, so Amp's plugin never applies the copies to Amp; the copies matter
+ * where a target drops or never matches a rule under the all-tools `*` key
+ * (Codex CLI skips it, Claude Code writes `*(...)`, which names no tool) or
+ * keys its tools by these names (OpenCode's `read`).
  */
 function copyCategoriesOf(tool: string): string[] {
-  if (matchesEveryTool(tool)) return [];
   return canonicalCategoriesOf(tool).filter(
-    (category) => category !== tool && PATH_CATEGORIES.has(category) && !ampReadsCategory(category),
+    (category) => category !== tool && PATH_CATEGORIES.has(category),
   );
 }
 
@@ -185,7 +180,8 @@ function quoteList(items: string[]): string {
  *   which the targets keying their rules by those names read;
  * - every allow of a category that can name a tool it applies to, in any
  *   case (that category, a glob such as `Re*` or `read*`, or a canonical
- *   one such as `read`), is imported as `ask`;
+ *   one such as `read`), or `external_directory` (a glob such as `e*`), is
+ *   imported as `ask`;
  * - each allow of the all-tools `*` category gets an `ask` on the same
  *   pattern under `external_directory`, the permission the tools that read
  *   the `*` allow as covering files outside the project (OpenCode and its
@@ -223,12 +219,14 @@ export function protectFilesOutsideProject({
       }
     }
 
-    const named = [tool, ...canonicalCategoriesOf(tool)];
+    // `external_directory` too: OpenCode asks it before a tool touches a file
+    // outside the project, and it is the only check there for a tool whose
+    // permission resource is not the path (`grep` matches the search
+    // pattern), so an allow on a glob such as `e*` must not grant it.
+    const named = [tool, ...canonicalCategoriesOf(tool), OUTSIDE_PROJECT_CATEGORY];
     const reached = Object.keys(permission).filter(
       (category) =>
-        category !== ALL_TOOLS_CATEGORY &&
-        category !== OUTSIDE_PROJECT_CATEGORY &&
-        named.some((name) => toolsOverlap(category, name)),
+        category !== ALL_TOOLS_CATEGORY && named.some((name) => toolsOverlap(category, name)),
     );
     const asked: string[] = [];
     for (const category of reached) {

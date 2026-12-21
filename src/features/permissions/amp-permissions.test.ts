@@ -2028,9 +2028,17 @@ describe("AmpPermissions", () => {
       const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
       const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
 
-      // The rules sit under the all-tools key, which every tool reads, so they
-      // are copied to no category.
-      expect(config.permission).toEqual({ "*": { "*": "ask", "**/.ssh/**": "deny" } });
+      // Codex CLI skips the all-tools key and Claude Code's `*(...)` names no
+      // tool, so the rules are copied to the path categories too, which name
+      // no Amp tool and so need no rules of Amp's own.
+      const copy = { "**/.ssh/**": "deny" };
+      expect(config.permission).toEqual({
+        "*": { "*": "ask", "**/.ssh/**": "deny" },
+        read: copy,
+        edit: copy,
+        write: copy,
+        grep: copy,
+      });
       expect(config.amp.permission).toEqual({ "*": { "*": "allow" } });
     });
 

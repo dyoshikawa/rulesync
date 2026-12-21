@@ -149,11 +149,48 @@ describe("protectFilesOutsideProject", () => {
       ampOwn: ["wr*"],
     },
     {
-      name: "copies a restriction on every tool nowhere and caps the all-tools allow",
+      name: "copies a restriction on every tool to the path categories and caps the all-tools allow",
       tool: "*",
       permission: { "*": { "*": "allow", "**/.ssh/**": "deny" }, Bash: { "git *": "allow" } },
-      expected: { "*": { "*": "ask", "**/.ssh/**": "deny" }, Bash: { "git *": "ask" } },
+      expected: {
+        "*": { "*": "ask", "**/.ssh/**": "deny" },
+        Bash: { "git *": "ask" },
+        read: { "**/.ssh/**": "deny" },
+        edit: { "**/.ssh/**": "deny" },
+        write: { "**/.ssh/**": "deny" },
+        grep: { "**/.ssh/**": "deny" },
+      },
       ampOwn: ["*", "Bash"],
+    },
+    {
+      name: "caps an allow on a glob that matches external_directory",
+      tool: "Grep",
+      permission: {
+        Grep: { "**/.ssh/**": "deny" },
+        "e*": { "*": "allow" },
+        "*_*": { "*": "allow" },
+        "*": { "*": "allow" },
+      },
+      expected: {
+        Grep: { "**/.ssh/**": "deny" },
+        "e*": { "*": "ask" },
+        "*_*": { "*": "ask" },
+        "*": { "*": "allow" },
+        grep: { "**/.ssh/**": "deny" },
+        external_directory: { "*": "ask" },
+      },
+      ampOwn: ["e*", "*_*"],
+    },
+    {
+      name: "caps a glob on external_directory without an all-tools allow",
+      tool: "Read",
+      permission: { Read: { "**/.ssh/**": "deny" }, "Ext*": { "*": "allow" } },
+      expected: {
+        Read: { "**/.ssh/**": "deny" },
+        "Ext*": { "*": "ask" },
+        read: { "**/.ssh/**": "deny" },
+      },
+      ampOwn: ["Ext*"],
     },
   ])("$name", ({ tool, permission, expected, ampOwn }) => {
     const logger = createMockLogger();

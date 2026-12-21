@@ -372,18 +372,18 @@ async function readBackPermissionsBaseline({
   existing: Record<string, unknown>;
   withContent: (fileContent: string) => RulesyncPermissions;
   tool: ToolTarget;
-}): Promise<{ full: unknown; shared: unknown } | undefined> {
+}): Promise<{ full: unknown; shared: unknown; sharedDocument: unknown } | undefined> {
   if (processor === undefined) {
     return undefined;
   }
-  const readBack = async (json: Record<string, unknown>) =>
-    (await processor.readBackGenerated({ rulesyncPermissions: withContent(JSON.stringify(json)) }))
-      ?.permission;
-  const full = await readBack(existing);
-  const shared = await readBack(
+  const readBack = (json: Record<string, unknown>) =>
+    processor.readBackGenerated({ rulesyncPermissions: withContent(JSON.stringify(json)) });
+  const full = (await readBack(existing))?.permission;
+  const sharedDocument = await readBack(
     RulesyncPermissions.withoutToolScopedPermission({ json: existing, toolTarget: tool }),
   );
-  return full === undefined || shared === undefined ? undefined : { full, shared };
+  const shared = sharedDocument?.permission;
+  return full === undefined || shared === undefined ? undefined : { full, shared, sharedDocument };
 }
 
 async function mergeIntoExistingPermissions({

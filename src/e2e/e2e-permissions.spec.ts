@@ -1877,10 +1877,10 @@ web_search_request = true
     expect(imported.permission.bash).toEqual({ "*": "ask", "git *": "allow", "git push*": "deny" });
     expect(imported.permission.webfetch).toEqual({ "*": "ask" });
     expect(imported.permission.edit).toEqual({ "secrets/**": "deny" });
-    expect(imported.deepcode.permission).toEqual({
-      apply_patch: { "secrets/**": "deny" },
-      code: { "*": "ask" },
-    });
+    // The `apply_patch` and `code` rules are what a generate of the shared
+    // rules writes, so they stay out of a `deepcode` block rather than freeze
+    // a copy of them there.
+    expect(imported.deepcode).toBeUndefined();
   });
 
   it("should generate maki permissions into .maki/permissions.toml and import them back", async () => {
@@ -2147,6 +2147,14 @@ describe("E2E: permissions (import)", () => {
       ],
     },
     {
+      name: "a reject on every tool",
+      existing: undefined,
+      permissions: [
+        { tool: "*", action: "reject", matches: { path: "*/.ssh/*" } },
+        { tool: "*", action: "allow" },
+      ],
+    },
+    {
       name: "an allow on a glob of the canonical name",
       existing: { permission: { "*": { "*": "allow" }, read: { ".env": "deny" } } },
       permissions: [
@@ -2204,10 +2212,48 @@ describe("E2E: permissions (import)", () => {
 
       // Codex CLI does not read the all-tools key, so the import must not
       // turn into a deny of every read in the project there.
+      // It still keeps Codex CLI from the files the reject names in the project.
       const codex = await readFileContent(join(testDir, ".codex", "config.toml"));
       expect(codex).not.toMatch(/^"\*" = "deny"$/m);
+      expect(codex).toMatch(/^"\*\*\/\.ssh\/\*\*" = "deny"$/m);
     },
   );
+
+  // OpenCode checks `external_directory` before a tool touches a file outside
+  // the project; for `grep`, whose resource is the search pattern, it is the
+  // only check. An allow on a glob matching it, imported later, must not
+  // override the ask the first import wrote.
+  it("should not let a later Amp tool-glob allow pre-approve files outside the project in OpenCode", async () => {
+    const testDir = getTestDir();
+    const settingsPath = join(testDir, ".amp", "settings.json");
+    const reject = { tool: "Grep", action: "reject", matches: { path: "*/.ssh/*" } };
+    await writeFileContent(
+      settingsPath,
+      JSON.stringify({ "amp.permissions": [reject, { tool: "*", action: "allow" }] }),
+    );
+    await runImport({ target: "amp", features: "permissions" });
+    await writeFileContent(
+      settingsPath,
+      JSON.stringify({
+        "amp.permissions": [
+          reject,
+          { tool: "e*", action: "allow" },
+          { tool: "*_*", action: "allow" },
+          { tool: "*", action: "allow" },
+        ],
+      }),
+    );
+    await runImport({ target: "amp", features: "permissions" });
+    await runGenerate({ target: "opencode", features: "permissions" });
+
+    const rules: Array<{ action: string; resource: string; effect: string }> = JSON.parse(
+      await readFileContent(join(testDir, "opencode.jsonc")),
+    ).permissions;
+    const lastForOutside = rules.findLast(({ action }) =>
+      new RegExp(`^${action.split("*").join(".*")}$`).test("external_directory"),
+    );
+    expect(lastForOutside?.effect).toBe("ask");
+  });
 
   // Generate removes the legacy `amp.permissions` and writes the rules into a
   // plugin that cannot be read back, so an import after it must keep the
@@ -2306,6 +2352,68 @@ describe("E2E: permissions (import)", () => {
       permission: { bash: { "git *": "allow", "rm *": "deny" } },
       opencode: { permission: { skill: { "*": "allow" } } },
     });
+  });
+
+  // A tool-only key such as `external_directory` reads back from the shared
+  // rule as the tool's own key; keeping it in the block would freeze it there.
+  it.each(["opencode", "opencodev1", "kilo", "mimocode", "deepcode"])(
+    "should leave a shared external_directory rule unchanged on a %s generate and import",
+    async (target) => {
+      const testDir = getTestDir();
+      const permissionsPath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+      const document = {
+        permission: { bash: { "rm *": "deny" }, external_directory: { "*": "ask" } },
+      };
+      await writeFileContent(permissionsPath, JSON.stringify(document));
+
+      await runGenerate({ target, features: "permissions" });
+      await runImport({ target, features: "permissions" });
+
+      expect(JSON.parse(await readFileContent(permissionsPath))).toEqual(document);
+    },
+  );
+
+  // A block key loosens a shared restriction for one tool on purpose, and a
+  // shared restriction must not override it on the way back.
+  it.each(["opencode", "opencodev1", "kilo", "mimocode", "deepcode"])(
+    "should leave a skill block key of %s that loosens a shared restriction unchanged on a generate and import",
+    async (target) => {
+      const testDir = getTestDir();
+      const permissionsPath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+      const document = {
+        permission: { bash: { "rm *": "deny" }, skill: { "*": "ask", "internal-*": "deny" } },
+        [target]: { permission: { skill: { "*": "allow" } } },
+      };
+      await writeFileContent(permissionsPath, JSON.stringify(document));
+
+      await runGenerate({ target, features: "permissions" });
+      await runImport({ target, features: "permissions" });
+
+      expect(JSON.parse(await readFileContent(permissionsPath))).toEqual(document);
+    },
+  );
+
+  it("should keep a native OpenCode loosening of a shared skill restriction", async () => {
+    const testDir = getTestDir();
+    const permissionsPath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    await writeFileContent(
+      permissionsPath,
+      JSON.stringify({ permission: { bash: { "rm *": "deny" }, skill: { "*": "deny" } } }),
+    );
+    await runGenerate({ target: "opencode", features: "permissions" });
+    const configPath = join(testDir, "opencode.jsonc");
+    const config = JSON.parse(await readFileContent(configPath));
+    // OpenCode V2 reads the ordered `permissions` list.
+    config.permissions = config.permissions.map((rule: { action: string }) =>
+      rule.action === "skill" ? { ...rule, effect: "allow" } : rule,
+    );
+    await writeFileContent(configPath, JSON.stringify(config, null, 2));
+
+    await runImport({ target: "opencode", features: "permissions" });
+
+    const content = JSON.parse(await readFileContent(permissionsPath));
+    expect(content.permission.skill).toEqual({ "*": "deny" });
+    expect(content.opencode.permission.skill).toEqual({ "*": "allow" });
   });
 
   it("should keep a native change to an OpenCode-scoped category in the opencode block", async () => {

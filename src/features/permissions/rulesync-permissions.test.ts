@@ -1374,6 +1374,126 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     });
   });
 
+  // The block key is the tool's own value where the import does not write the
+  // category to the shared block (OpenCode's `skill`) or where the document's
+  // block already holds it: a shared restriction must not override it.
+  it.each([
+    {
+      name: "a block key the document already holds",
+      existing: {
+        permission: { bash: { "rm *": "deny" }, skill: { "*": "ask", "internal-*": "deny" } },
+        opencode: { permission: { skill: { "*": "allow" } } },
+      },
+      importedJson: {
+        permission: { bash: { "rm *": "deny" } },
+        opencode: { permission: { skill: { "*": "allow" } } },
+      },
+    },
+    {
+      name: "a tool-only key the import writes to the block only",
+      existing: { permission: { skill: { "*": "deny" } } },
+      importedJson: { permission: {}, opencode: { permission: { skill: { "*": "allow" } } } },
+    },
+  ])("leaves $name as the tool has it", ({ existing, importedJson }) => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing,
+      imported: importedJson,
+      toolTarget: "opencode",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),
+      baseline: { full: {}, shared: {} },
+    });
+
+    expect((merged.opencode as { permission: unknown }).permission).toEqual(
+      importedJson.opencode.permission,
+    );
+  });
+
+  it("adds no shared restriction the key names, the import carries or the tool removed", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: {
+          "*": { "curl *": "deny", "wget *": "ask", "rm *": "deny", "ssh *": "ask", "*": "allow" },
+        },
+      },
+      imported: {
+        permission: { "*": { "rm *": "deny", "*": "allow" } },
+        amp: { permission: { "*": { "curl *": "allow", "wget *": "deny" } } },
+      },
+      toolTarget: "amp",
+      baseline: { full: { "*": { "ssh *": "ask" } }, shared: { "*": { "ssh *": "ask" } } },
+    });
+
+    // `curl *` and `wget *` are Amp's own rules, `rm *` is the restriction
+    // the import wrote for the other tools, and `ssh *` was in what Amp read
+    // back after a generate and is gone from its files now.
+    expect(merged.amp).toEqual({ permission: { "*": { "curl *": "allow", "wget *": "deny" } } });
+  });
+
+  // OpenCode reads a shared `external_directory` back as its own block key;
+  // the import must not freeze that copy of the shared rule into the block.
+  it.each([
+    {
+      name: "leaves out a block key that only reads back the shared rule",
+      existingBlock: undefined,
+      importedValue: { "*": "ask" },
+      expected: undefined,
+    },
+    {
+      name: "keeps a block key the tool changed",
+      existingBlock: undefined,
+      importedValue: { "*": "allow" },
+      expected: { permission: { external_directory: { "*": "allow" } } },
+    },
+    {
+      name: "keeps a block key the document holds",
+      existingBlock: { permission: { external_directory: { "*": "ask" } } },
+      importedValue: { "*": "ask" },
+      expected: { permission: { external_directory: { "*": "ask" } } },
+    },
+  ])("$name", ({ existingBlock, importedValue, expected }) => {
+    const shared = { bash: { "rm *": "deny" }, external_directory: { "*": "ask" } };
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: shared,
+        ...(existingBlock === undefined ? {} : { opencode: existingBlock }),
+      },
+      imported: {
+        permission: { bash: { "rm *": "deny" } },
+        opencode: { permission: { external_directory: importedValue } },
+      },
+      toolTarget: "opencode",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),
+      baseline: {
+        full: { bash: { "rm *": "deny" } },
+        shared: { bash: { "rm *": "deny" } },
+        sharedDocument: {
+          permission: { bash: { "rm *": "deny" } },
+          opencode: { permission: { external_directory: { "*": "ask" } } },
+        },
+      },
+    });
+
+    expect(merged.permission).toEqual(shared);
+    expect(merged.opencode).toEqual(expected);
+  });
+
+  it("finds the block key of a shared category through the tool's key names", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: { permission: { agent: { "*": "allow", "reviewer-*": "deny" } } },
+      imported: {
+        permission: { agent: { "*": "allow" } },
+        opencode: { permission: { task: { "*": "ask" } } },
+      },
+      toolTarget: "opencode",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),
+      baseline: { full: {}, shared: {} },
+    });
+
+    expect(merged.opencode).toEqual({
+      permission: { task: { "*": "ask", "reviewer-*": "deny" } },
+    });
+  });
+
   it("does not route categories through Vibe's sensitive_patterns block", () => {
     const vibe = { permission: { bash: { sensitive_patterns: ["rm"] } } };
     const merged = RulesyncPermissions.mergeImportedJson({
