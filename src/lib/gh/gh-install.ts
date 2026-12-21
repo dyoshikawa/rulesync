@@ -1,3 +1,5 @@
+import type { BigIntStats } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
 
 import { Semaphore } from "es-toolkit/promise";
@@ -15,9 +17,12 @@ import {
   assertNoSymlinkBelowRoot,
   checkPathTraversal,
   getHomeDirectory,
+  isFileNotFoundError,
+  isNotDirectoryError,
   PathOutsideRootError,
+  readFileContent,
   removeFileWithoutFollowingSymlinks,
-  tryRemoveFile,
+  SymlinkRefusedError,
   toPosixPath,
   writeFileContent,
 } from "../../utils/file.js";
@@ -31,7 +36,11 @@ import {
   stripSourceCredentials,
 } from "../source-credentials.js";
 import { parseSource } from "../source-parser.js";
-import { injectSourceMetadata } from "./gh-frontmatter.js";
+import {
+  injectSourceMetadata,
+  prependSourceMetadata,
+  readSkillFrontmatter,
+} from "./gh-frontmatter.js";
 import {
   createEmptyGhLock,
   findGhLockInstallation,
@@ -162,6 +171,19 @@ export async function installGh(params: {
 
   const newLock: GhLock = createEmptyGhLock({ existingLock });
 
+  // Decided before any source is installed: the deployment overwrites the
+  // files a release still ships, so only now do the files in the home
+  // directory still show what the previous run wrote.
+  const unchangedUserEntries = existingLock
+    ? await collectUnchangedUserScopeEntries({
+        lock: existingLock,
+        resolvedSources,
+        client,
+        update,
+        logger,
+      })
+    : new Map<GhLockInstallation, ConfirmUserScopePin>();
+
   const runOne = async (rs: ResolvedSource): Promise<SourceResult> => {
     const installations = await installSource({
       rs,
@@ -209,7 +231,13 @@ export async function installGh(params: {
 
   // Stale-file cleanup. Same hardening shape as apm-install.
   if (existingLock) {
-    await removeStaleGhFiles({ existingLock, newLock, projectRoot, logger });
+    await removeStaleGhFiles({
+      existingLock,
+      newLock,
+      projectRoot,
+      unchangedUserEntries,
+      logger,
+    });
   }
 
   if (!frozen) {
@@ -558,65 +586,288 @@ function aggregateSourceResults(params: { results: SourceResult[]; newLock: GhLo
 /**
  * Remove files deployed by a previous install that are no longer part of any
  * current installation, keyed by (scope, path) so identically-named files under
- * different scope roots are not conflated.
+ * different scope roots are not conflated. A user-scope entry's files are only
+ * removed when it is in `unchangedUserEntries` and the repository confirms its
+ * pin (see `collectUnchangedUserScopeEntries`).
  */
 async function removeStaleGhFiles(params: {
   existingLock: GhLock;
   newLock: GhLock;
   projectRoot: string;
+  unchangedUserEntries: ReadonlyMap<GhLockInstallation, ConfirmUserScopePin>;
   logger: Logger;
 }): Promise<void> {
-  const { existingLock, newLock, projectRoot, logger } = params;
+  const { existingLock, newLock, projectRoot, unchangedUserEntries, logger } = params;
   const newDeployed = new Set<string>();
+  const newDeployedPaths: Record<GhScope, string[]> = { project: [], user: [] };
   for (const inst of newLock.installations) {
     for (const file of inst.deployed_files) {
-      // Key by (scope, path) so a file in `<home>/.claude/skills/foo` and a
-      // file at `<base>/.claude/skills/foo` are not conflated.
-      newDeployed.add(`${inst.scope}::${file}`);
+      newDeployed.add(deployedFileKey({ scope: inst.scope, path: file }));
+      newDeployedPaths[inst.scope].push(file);
     }
   }
+  // Looked up once per scope, and only when a stale file is about to go.
+  const identities = new Map<GhScope, Promise<DeployedFileIdentities>>();
+  const deployedIdentities = (scope: GhScope): Promise<DeployedFileIdentities> => {
+    const known = identities.get(scope);
+    if (known !== undefined) {
+      return known;
+    }
+    const pending = identifyDeployedFiles({
+      scopeRoot: scope === "user" ? getHomeDirectory() : projectRoot,
+      paths: newDeployedPaths[scope],
+    });
+    identities.set(scope, pending);
+    return pending;
+  };
   for (const prev of existingLock.installations) {
     const scope: GhScope = prev.scope === "user" ? "user" : "project";
-    const allowedPrefix = staleRemovalPrefix({ installation: prev, scope });
-    if (allowedPrefix === undefined) {
+    const target = staleRemovalTarget({ installation: prev, scope });
+    if (target === undefined) {
       logger.warn(
-        `Refusing to remove stale gh files for an unrecognized lock entry (agent "${prev.agent}", skill "${prev.skill}").`,
+        `Refusing to remove stale gh files for an unrecognized lock entry (agent ${quoteForLog(prev.agent)}, skill ${quoteForLog(prev.skill)}).`,
       );
       continue;
     }
-    // The lockfile is committed with the project, so a user-scope entry alone
-    // must not be enough to delete files under the home directory: only clean
-    // up after a source the current config still installs at user scope.
-    // rulesync.jsonc is committed too, so this does not stop a repository that
-    // declares a user-scope source on purpose; what bounds the damage is the
-    // install-directory prefix below (such a repository could overwrite the
-    // same skill directory anyway).
-    if (
-      scope === "user" &&
-      !newLock.installations.some(
-        (inst) => inst.scope === "user" && inst.source === prev.source && inst.agent === prev.agent,
-      )
-    ) {
-      if (prev.deployed_files.some((deployed) => !newDeployed.has(`${prev.scope}::${deployed}`))) {
-        logger.warn(
-          `Not removing stale user-scope gh files of "${redactSourceForLog(prev.source)}" (skill "${prev.skill}"): the source is no longer installed at user scope. Remove them by hand if they are no longer wanted.`,
-        );
-      }
+    const stale = prev.deployed_files.filter(
+      (deployed) => !newDeployed.has(deployedFileKey({ scope: prev.scope, path: deployed })),
+    );
+    if (stale.length === 0) {
       continue;
     }
-    for (const deployed of prev.deployed_files) {
-      const key = `${prev.scope}::${deployed}`;
-      if (newDeployed.has(key)) continue;
-      if (!toPosixPath(deployed).startsWith(allowedPrefix)) {
-        logger.warn(
-          `Refusing to remove stale gh file outside the skill's install directory: "${deployed}".`,
-        );
-        continue;
-      }
-      await removeStaleFile({ relativePath: deployed, scope, projectRoot, logger });
+    if (
+      scope === "user" &&
+      !(await mayCleanUpUserScopeEntry({
+        prev,
+        newLock,
+        unchangedUserEntries,
+        stale,
+        target,
+        logger,
+      }))
+    ) {
+      continue;
+    }
+    for (const deployed of stale) {
+      await removeStaleFile({
+        relativePath: deployed,
+        scope,
+        target,
+        projectRoot,
+        deployedIdentities: () => deployedIdentities(scope),
+        logger,
+      });
     }
   }
 }
+
+/**
+ * The key a deployed file is compared under when looking for stale files: its
+ * scope and its normalized path, so a file at `<home>/.claude/skills/foo` and
+ * one at `<base>/.claude/skills/foo` are not conflated, and a `./` or `//`
+ * spelling of a file this run deployed is not taken for a stale one. Other
+ * names of a deployed file (another letter case on a case-insensitive file
+ * system, say) are caught by `isOtherNameOfDeployedFile` instead, since on a
+ * case-sensitive file system they name a separate file.
+ */
+function deployedFileKey(params: { scope: string; path: string }): string {
+  return `${params.scope}::${posix.normalize(toPosixPath(params.path))}`;
+}
+
+function foldDeployedPath(path: string): string {
+  return posix.normalize(toPosixPath(path)).toLowerCase();
+}
+
+/** What tells the files this run deployed in one scope apart from other files. */
+type DeployedFileIdentities = {
+  /** `<dev>:<ino>` of each deployed file the file system gives an inode number. */
+  ids: Set<string>;
+  /** Each deployed path, normalized and lower-cased. */
+  foldedPaths: Set<string>;
+  /** The folded paths of deployed files that could not be identified that way. */
+  unidentified: Set<string>;
+};
+
+async function identifyDeployedFiles(params: {
+  scopeRoot: string;
+  paths: string[];
+}): Promise<DeployedFileIdentities> {
+  const ids = new Set<string>();
+  const unidentified = new Set<string>();
+  for (const path of params.paths) {
+    try {
+      const stats = await lstat(join(params.scopeRoot, path), { bigint: true });
+      if (stats.ino === 0n) {
+        unidentified.add(foldDeployedPath(path));
+      } else {
+        ids.add(`${stats.dev}:${stats.ino}`);
+      }
+    } catch (error) {
+      // A deployed file that is not there has no other name to protect.
+      if (!isFileNotFoundError(error) && !isNotDirectoryError(error)) {
+        unidentified.add(foldDeployedPath(path));
+      }
+    }
+  }
+  return { ids, foldedPaths: new Set(params.paths.map(foldDeployedPath)), unidentified };
+}
+
+/**
+ * Whether the stale file at `absolutePath` is a file this run deployed under
+ * another name: another letter case on a case-insensitive file system, or a
+ * Windows short name, whose removal would remove the deployed file (or a hard
+ * link, a name rulesync never gives it). Compared by device and inode number;
+ * where the file system gives none, or a file cannot be looked up, by its path
+ * folded to lower case, keeping the file when in doubt. A file with a name of
+ * its own is not, whatever its spelling, so a case-only rename upstream still
+ * removes the old file on a case-sensitive file system.
+ */
+async function isOtherNameOfDeployedFile(params: {
+  absolutePath: string;
+  relativePath: string;
+  deployed: DeployedFileIdentities;
+}): Promise<boolean> {
+  const { absolutePath, relativePath, deployed } = params;
+  const folded = foldDeployedPath(relativePath);
+  if (deployed.unidentified.has(folded)) {
+    return true;
+  }
+  let stats: BigIntStats;
+  try {
+    stats = await lstat(absolutePath, { bigint: true });
+  } catch (error) {
+    if (isFileNotFoundError(error) || isNotDirectoryError(error)) {
+      return false;
+    }
+    return deployed.foldedPaths.has(folded);
+  }
+  if (stats.ino === 0n) {
+    return deployed.foldedPaths.has(folded);
+  }
+  return deployed.ids.has(`${stats.dev}:${stats.ino}`);
+}
+
+/**
+ * Whether the stale files of the user-scope entry `prev` may be removed. When
+ * they may not, warns with the files left behind, and with the paths the entry
+ * lists that rulesync would never remove, unless there are neither.
+ */
+async function mayCleanUpUserScopeEntry(params: {
+  prev: GhLockInstallation;
+  newLock: GhLock;
+  unchangedUserEntries: ReadonlyMap<GhLockInstallation, ConfirmUserScopePin>;
+  stale: string[];
+  target: StaleRemovalTarget;
+  logger: Logger;
+}): Promise<boolean> {
+  const { prev, newLock, unchangedUserEntries, stale, target, logger } = params;
+  const candidates: string[] = [];
+  const refused: string[] = [];
+  for (const relativePath of stale) {
+    (skillDirPathProblem({ relativePath, skillDir: target.skillDir }) === undefined
+      ? candidates
+      : refused
+    ).push(relativePath);
+  }
+  const list = (paths: string[]) => paths.map((path) => quoteForLog(path)).join(", ");
+  const warnLeft = (reason: string, paths: string[]) => {
+    if (paths.length === 0 && refused.length === 0) {
+      return;
+    }
+    // Refused paths are not looked up, and not offered for removal by hand:
+    // the lockfile may name anything there.
+    logger.warn(
+      [
+        `Not removing stale user-scope gh files of "${redactSourceForLog(prev.source)}" (skill ${quoteForLog(prev.skill)}): ${reason}.`,
+        ...(paths.length > 0
+          ? [`Remove them by hand if they are no longer wanted: ${list(paths)}.`]
+          : []),
+        ...(refused.length > 0
+          ? [`The lock entry also lists paths rulesync does not write there: ${list(refused)}.`]
+          : []),
+      ].join(" "),
+    );
+  };
+  // The lockfile is committed with the project, so a user-scope entry alone
+  // must not be enough to delete files under the home directory: only clean
+  // up after a source the current config still installs at user scope. The
+  // home directory is not looked at for such an entry, so the warning lists
+  // the paths the entry names.
+  if (
+    !newLock.installations.some(
+      (inst) => inst.scope === "user" && inst.source === prev.source && inst.agent === prev.agent,
+    )
+  ) {
+    warnLeft("the source is no longer installed at user scope", candidates);
+    return false;
+  }
+  // Even for a declared source, the entry itself names the skill directory
+  // and the files, and the config may be trusted where the lockfile is not
+  // (a reviewed rulesync.jsonc, or the user's own rulesync.local.jsonc). So
+  // the files must also still be the ones a previous run deployed for it.
+  const confirmPin = unchangedUserEntries.get(prev);
+  if (confirmPin === undefined) {
+    warnLeft(
+      "rulesync cannot confirm that they are the files it deployed for that skill, unchanged since (run with --verbose to see why)",
+      await presentUserScopeFiles({ paths: candidates, target }),
+    );
+    return false;
+  }
+  const pinProblem = await confirmPin();
+  if (pinProblem !== undefined) {
+    logger.debug(
+      `The repository did not confirm the pin of the user-scope gh files of "${redactSourceForLog(prev.source)}" (skill ${quoteForLog(prev.skill)}): ${pinProblem}.`,
+    );
+    warnLeft(
+      "the repository did not confirm the pin these files were installed from (run with --verbose to see why)",
+      await presentUserScopeFiles({ paths: candidates, target }),
+    );
+    return false;
+  }
+  return true;
+}
+
+/**
+ * The paths among `paths`, files of a declared source's skill directory, that
+ * are there, looked up without passing a symbolic link below the agent's
+ * install directory: a path reached through one is the user's own and is not
+ * reported.
+ */
+async function presentUserScopeFiles(params: {
+  paths: string[];
+  target: StaleRemovalTarget;
+}): Promise<string[]> {
+  const homeDir = getHomeDirectory();
+  const installDir = join(homeDir, params.target.installDir);
+  const present: string[] = [];
+  for (const relativePath of params.paths) {
+    const filePath = join(homeDir, relativePath);
+    try {
+      await assertNoSymlinkBelowRoot({ rootPath: installDir, targetPath: filePath });
+      await lstat(filePath);
+      present.push(relativePath);
+    } catch (error) {
+      // Anything but a link or a missing file (a permission error, say) may
+      // still leave the file there.
+      if (
+        !(error instanceof SymlinkRefusedError) &&
+        !isFileNotFoundError(error) &&
+        !isNotDirectoryError(error)
+      ) {
+        present.push(relativePath);
+      }
+    }
+  }
+  return present;
+}
+
+/** Where a lock entry's deployed files may be removed from. */
+type StaleRemovalTarget = {
+  /** The install directory of the entry's agent and scope, relative to the scope root. */
+  installDir: string;
+  /** `<install dir>/<skill>/`, the POSIX prefix every deployed path of the entry has. */
+  skillDir: string;
+};
 
 /**
  * The only directory a lock entry's deployed files may be removed from: the
@@ -625,10 +876,10 @@ async function removeStaleGhFiles(params: {
  * list `.ssh/authorized_keys` as a "stale" file. Returns `undefined` for an
  * entry whose agent or skill name rulesync would never have written.
  */
-function staleRemovalPrefix(params: {
-  installation: GhLock["installations"][number];
+function staleRemovalTarget(params: {
+  installation: GhLockInstallation;
   scope: GhScope;
-}): string | undefined {
+}): StaleRemovalTarget | undefined {
   const { installation, scope } = params;
   const agent = GH_AGENTS.find((candidate) => candidate === installation.agent);
   const skill = installation.skill;
@@ -638,11 +889,398 @@ function staleRemovalPrefix(params: {
     // normalization, which would move the prefix up a directory.
     /^\.*$/.test(skill) ||
     /[. ]$/.test(skill) ||
-    /[/\\]/.test(skill)
+    /[/\\]/.test(skill) ||
+    // Git refuses a `.git` entry in a tree, so no GitHub repository has a
+    // skill by that name, while a skills directory kept as a repository does.
+    isGitDirName(skill)
   ) {
     return undefined;
   }
-  return `${toPosixPath(join(relativeInstallDirFor({ agent, scope }), skill))}/`;
+  const installDir = relativeInstallDirFor({ agent, scope });
+  return { installDir, skillDir: `${toPosixPath(join(installDir, skill))}/` };
+}
+
+function isGitDirName(segment: string): boolean {
+  return segment.toLowerCase() === ".git";
+}
+
+/**
+ * Why `relativePath`, a path a lock entry lists, is not a file rulesync could
+ * have deployed into the skill directory `skillDir`, or `undefined` when it
+ * could have. rulesync records each deployed file once, relative to the scope
+ * root, with forward slashes and normalized; any other spelling (`./`, `//`,
+ * `..`, a backslash, a `:` on Windows, where it names a data stream) could name a file
+ * outside the directory, or another name of a file the run deploys. A `.git` segment is refused for the same reason
+ * as a `.git` skill name.
+ */
+function skillDirPathProblem(params: {
+  relativePath: string;
+  skillDir: string;
+}): string | undefined {
+  const { relativePath, skillDir } = params;
+  if (
+    !relativePath.startsWith(skillDir) ||
+    relativePath.length === skillDir.length ||
+    posix.isAbsolute(relativePath)
+  ) {
+    return "outside the skill's install directory";
+  }
+  if (
+    relativePath.includes("\\") ||
+    // On Windows, `file:stream` names an alternate data stream of `file`;
+    // elsewhere a colon is an ordinary character of a file name.
+    (process.platform === "win32" && relativePath.includes(":")) ||
+    relativePath.endsWith("/") ||
+    posix.normalize(relativePath) !== relativePath ||
+    relativePath.split("/").includes("..")
+  ) {
+    return "not spelled the way rulesync records the files it deploys";
+  }
+  if (relativePath.split("/").some(isGitDirName)) {
+    return "inside a .git directory, which no GitHub repository ships";
+  }
+  return undefined;
+}
+
+/**
+ * Why the repository does not confirm the pin of a user-scope lock entry, or
+ * `undefined` when it does; see `collectUnchangedUserScopeEntries`.
+ */
+type ConfirmUserScopePin = () => Promise<string | undefined>;
+
+/**
+ * The user-scope entries of `lock` whose files in the home directory are still
+ * exactly what rulesync deployed for them, each with the check of its pin;
+ * only these may have stale files removed from the home directory, once the
+ * check passes. An entry qualifies when all of these hold:
+ *
+ * - The current config declares its source and agent at user scope. Nothing is
+ *   read for any other entry, nor for a config without user-scope sources.
+ * - It has a content_hash in rulesync's format, it is pinned to the same
+ *   resolved ref and commit as every other entry of its source and agent
+ *   recorded for the same requested ref (as resolveLockedGhRef requires), and
+ *   every file it lists is in its own skill directory, spelled once and the
+ *   way rulesync records it.
+ * - Its `SKILL.md` is among them and carries the provenance rulesync injects
+ *   for that declared source at that pin: its repository, and the commit (the
+ *   release tag instead, when no ref was requested and a release was used).
+ *   A skill written by hand or installed from another repository does not,
+ *   whatever hash the lockfile gives.
+ * - No component below the install directory is a symbolic link (rulesync
+ *   never creates one), every file is a regular file no larger than rulesync
+ *   deploys, and the files, read back in lock order, hash to the content_hash
+ *   (which covers the bytes rulesync wrote, the injected metadata included).
+ * - Its commit is in the history of the declared repository. When the ref
+ *   it was recorded for is still the declared one, resolveLockedGhRef checks
+ *   the pin before the source is installed (a pin that fails it fails the
+ *   source, which then keeps its entries, so nothing of it is stale); with
+ *   `--update` the same check (`checkLockedGhPin`) is asked of the
+ *   repository before the pin is trusted, and so it is for an entry recorded
+ *   without a ref. An entry recorded for a ref no longer declared names that
+ *   ref only in the lockfile, so `lockOnlyPinProblem` checks it instead. That
+ *   check is what each entry maps to: it asks nothing of the disk, so it only
+ *   runs for an entry with stale files, once per pin.
+ *
+ * This has to run before the install writes anything: the deployment
+ * overwrites the files a new release still ships, and the ref injected into
+ * SKILL.md changes with every release, so a check made afterwards would refuse
+ * the cleanup of every update that both changes and drops files.
+ */
+async function collectUnchangedUserScopeEntries(params: {
+  lock: GhLock;
+  resolvedSources: ResolvedSource[];
+  client: GitHubClient;
+  update: boolean;
+  logger: Logger;
+}): Promise<Map<GhLockInstallation, ConfirmUserScopePin>> {
+  const { lock, resolvedSources, client, update, logger } = params;
+  const unchanged = new Map<GhLockInstallation, ConfirmUserScopePin>();
+  const candidates = lock.installations.flatMap((installation) => {
+    if (installation.scope !== "user") {
+      return [];
+    }
+    const declared = resolvedSources.filter(
+      (candidate) =>
+        candidate.scope === "user" &&
+        candidate.agent === installation.agent &&
+        candidate.entry.source === installation.source,
+    );
+    // The declaration the entry was recorded for, if its ref is unchanged.
+    const recordedFor = declared.find((candidate) => candidate.ref === installation.requested_ref);
+    const rs = recordedFor ?? declared[0];
+    return rs === undefined ? [] : [{ installation, rs, refDeclared: recordedFor !== undefined }];
+  });
+  if (candidates.length === 0) {
+    return unchanged;
+  }
+  const homeDir = getHomeDirectory();
+  // One check per pin, whichever agents and skills share it.
+  const pinChecks = new Map<string, Promise<string | undefined>>();
+  for (const { installation, rs, refDeclared } of candidates) {
+    const siblings = lock.installations.filter(
+      (other) =>
+        other.scope === "user" &&
+        other.agent === installation.agent &&
+        other.source.toLowerCase() === installation.source.toLowerCase() &&
+        other.requested_ref === installation.requested_ref,
+    );
+    const problem = await userScopeDeploymentProblem({ installation, siblings, rs, homeDir });
+    if (problem !== undefined) {
+      logger.debug(
+        `The user-scope gh files of "${redactSourceForLog(installation.source)}" (skill ${quoteForLog(installation.skill)}) are not left as rulesync deployed them: ${problem}.`,
+      );
+      continue;
+    }
+    unchanged.set(installation, async () => {
+      if (refDeclared && !update) {
+        return undefined;
+      }
+      const ref = installation.requested_ref;
+      const refOnlyInLock = !refDeclared && ref !== undefined;
+      const key = JSON.stringify([
+        rs.owner.toLowerCase(),
+        rs.repo.toLowerCase(),
+        ref ?? null,
+        installation.resolved_ref,
+        installation.resolved_commit,
+        refOnlyInLock,
+      ]);
+      const pending =
+        pinChecks.get(key) ??
+        (refOnlyInLock
+          ? lockOnlyPinProblem({ installation, ref, rs, client })
+          : lockedPinProblem({ installation, rs, client }));
+      pinChecks.set(key, pending);
+      return pending;
+    });
+  }
+  return unchanged;
+}
+
+/**
+ * Why the pin of a user-scope lock entry recorded for `ref`, a ref the config
+ * no longer declares, is not in the declared repository's history, or
+ * `undefined` when it is. GitHub's compare resolves far more than branch and
+ * tag names (commit SHAs, abbreviated or in `git describe` output, pull request
+ * refs, another repository's `owner:branch`), so a name taken from the
+ * lockfile alone could make it vouch for any commit of the fork network.
+ * Instead, the name is looked up exactly as a branch, then as a tag, of the
+ * repository, and the commit must be in the history of what it points to.
+ * A name that is not one (a commit SHA that was declared, a branch deleted
+ * since) falls back to the repository's default branch, which commits that
+ * only a fork or a pull request has are not in either.
+ */
+async function lockOnlyPinProblem(params: {
+  installation: GhLockInstallation;
+  ref: string;
+  rs: ResolvedSource;
+  client: GitHubClient;
+}): Promise<string | undefined> {
+  const { installation, ref, rs, client } = params;
+  const { owner, repo } = rs;
+  const pinned = `the lockfile pins it to ${installation.resolved_commit} (ref ${quoteForLog(ref)})`;
+  // rulesync records a requested ref as the resolved one.
+  if (installation.resolved_ref !== ref) {
+    return `${pinned}, but resolved as ${quoteForLog(installation.resolved_ref)}`;
+  }
+  try {
+    const refCommit =
+      (await client.getRefCommitSha({ owner, repo, ref: `heads/${ref}` })) ??
+      (await client.getRefCommitSha({ owner, repo, ref: `tags/${ref}` }));
+    let head: string;
+    let what: string;
+    if (refCommit !== undefined) {
+      head = refCommit;
+      what = `${quoteForLog(ref)} (${refCommit})`;
+    } else {
+      head = await client.getDefaultBranch(owner, repo);
+      what = `the default branch ${quoteForLog(head)}, as the repository has no branch or tag by that name`;
+    }
+    const status = await client.compareCommits({
+      owner,
+      repo,
+      base: installation.resolved_commit,
+      head,
+    });
+    if (status !== "identical" && status !== "ahead") {
+      return stripControlCharacters(
+        `${pinned}, but that commit is not in the history of ${what} (${status})`,
+      );
+    }
+    return undefined;
+  } catch (error) {
+    return stripControlCharacters(
+      `${pinned}, but the repository could not be asked: ${formatError(error)}`,
+    );
+  }
+}
+
+/**
+ * Why the pin of a user-scope lock entry is not one rulesync could have
+ * resolved in the declared repository for the ref it was recorded for, or
+ * `undefined` when it is (see `checkLockedGhPin`).
+ */
+async function lockedPinProblem(params: {
+  installation: GhLockInstallation;
+  rs: ResolvedSource;
+  client: GitHubClient;
+}): Promise<string | undefined> {
+  const { installation, rs, client } = params;
+  try {
+    await checkLockedGhPin({
+      owner: rs.owner,
+      repo: rs.repo,
+      ref: installation.requested_ref,
+      pin: installation,
+      client,
+      sourceKey: installation.source,
+    });
+    return undefined;
+  } catch (error) {
+    const detail = error instanceof LockedPinError ? error.detail : formatError(error);
+    return stripControlCharacters(
+      `the lockfile pins it to ${installation.resolved_commit} (ref ${installation.resolved_ref}), but ${detail}`,
+    );
+  }
+}
+
+/**
+ * Why the files of a user-scope lock entry are not the ones rulesync deployed
+ * for the declared source `rs`, unchanged; `undefined` when they are. See
+ * `collectUnchangedUserScopeEntries`.
+ */
+async function userScopeDeploymentProblem(params: {
+  installation: GhLockInstallation;
+  /**
+   * The user-scope lock entries of the same source and agent recorded for the
+   * same requested ref, `installation` included.
+   */
+  siblings: GhLockInstallation[];
+  rs: ResolvedSource;
+  homeDir: string;
+}): Promise<string | undefined> {
+  const { installation, siblings, rs, homeDir } = params;
+  const contentHash = installation.content_hash;
+  if (contentHash === undefined || !RULESYNC_CONTENT_HASH_REGEX.test(contentHash)) {
+    return "the lock entry has no content_hash in rulesync's format";
+  }
+  // Every skill of a source is installed from one commit, so its entries for
+  // one requested ref share one pin. An entry pinned otherwise was not written
+  // by rulesync.
+  if (
+    siblings.some(
+      (other) =>
+        other.resolved_ref !== installation.resolved_ref ||
+        other.resolved_commit !== installation.resolved_commit,
+    )
+  ) {
+    return "the lock entries of its source and ref are not pinned to one ref and commit";
+  }
+  const target = staleRemovalTarget({ installation, scope: "user" });
+  if (target === undefined) {
+    return "rulesync does not deploy a skill by that name";
+  }
+  const deployedFiles = installation.deployed_files;
+  for (const relativePath of deployedFiles) {
+    const problem = skillDirPathProblem({ relativePath, skillDir: target.skillDir });
+    if (problem !== undefined) {
+      return `${quoteForLog(relativePath)} is ${problem}`;
+    }
+  }
+  if (new Set(deployedFiles).size !== deployedFiles.length) {
+    return "the lock entry lists a file more than once";
+  }
+  const skillFile = `${target.skillDir}${SKILL_FILE_NAME}`;
+  if (!deployedFiles.includes(skillFile)) {
+    return `the lock entry does not list ${quoteForLog(skillFile)}`;
+  }
+
+  const installDir = join(homeDir, target.installDir);
+  const read = (relativePath: string) =>
+    readUserScopeDeployedFile({ installDir, filePath: join(homeDir, relativePath) });
+  const skillRead = await read(skillFile);
+  if ("problem" in skillRead) {
+    return `${quoteForLog(skillFile)} ${skillRead.problem}`;
+  }
+  const repository = `${rs.owner}/${rs.repo}`;
+  if (!carriesInjectedProvenance({ content: skillRead.content, repository, installation })) {
+    return `${quoteForLog(skillFile)} does not carry the provenance rulesync injects for ${repository} at the locked ref`;
+  }
+  const files: Array<{ path: string; content: string }> = [];
+  for (const relativePath of deployedFiles) {
+    const fileRead = relativePath === skillFile ? skillRead : await read(relativePath);
+    if ("problem" in fileRead) {
+      return `${quoteForLog(relativePath)} ${fileRead.problem}`;
+    }
+    files.push({ path: relativePath, content: fileRead.content });
+  }
+  if (computeInstallContentHash(files) !== contentHash) {
+    return "the files changed since rulesync deployed them";
+  }
+  return undefined;
+}
+
+/**
+ * Read a file a user-scope lock entry lists, refusing anything rulesync would
+ * not have left there: a symbolic link at or below the agent's install
+ * directory (links above it, such as `~/.claude` linked into a dotfiles
+ * checkout, are the user's own setup and are followed), something other than
+ * a regular file (a FIFO would block the read), or a file larger than
+ * rulesync deploys.
+ */
+async function readUserScopeDeployedFile(params: {
+  installDir: string;
+  filePath: string;
+}): Promise<{ content: string } | { problem: string }> {
+  const { installDir, filePath } = params;
+  try {
+    await assertNoSymlinkBelowRoot({ rootPath: installDir, targetPath: filePath });
+    const stats = await lstat(filePath);
+    if (!stats.isFile()) {
+      return { problem: "is not a regular file" };
+    }
+    if (stats.size > MAX_FILE_SIZE) {
+      return { problem: `is larger than the ${MAX_FILE_SIZE_MB}MB rulesync deploys at most` };
+    }
+    return { content: await readFileContent(filePath) };
+  } catch (error) {
+    if (error instanceof SymlinkRefusedError) {
+      return { problem: "is reached through a symbolic link below the install directory" };
+    }
+    if (isFileNotFoundError(error) || isNotDirectoryError(error)) {
+      return { problem: "is missing" };
+    }
+    return { problem: `could not be read: ${stripControlCharacters(formatError(error))}` };
+  }
+}
+
+/**
+ * Whether a SKILL.md carries the provenance block `buildSkillDeployment`
+ * injects for `repository`, with the ref it records for the lock entry's
+ * pin: the commit when a ref was requested; otherwise the release tag when one
+ * was used, the commit when the default branch was.
+ */
+function carriesInjectedProvenance(params: {
+  content: string;
+  repository: string;
+  installation: GhLockInstallation;
+}): boolean {
+  const { content, repository, installation } = params;
+  const frontmatter = readSkillFrontmatter(content);
+  if (frontmatter === undefined) {
+    return false;
+  }
+  const { source, repository: recordedRepository, ref } = frontmatter;
+  // GitHub routes owner and repository names case-insensitively.
+  return (
+    typeof recordedRepository === "string" &&
+    recordedRepository.toLowerCase() === repository.toLowerCase() &&
+    typeof source === "string" &&
+    source.toLowerCase() === `https://github.com/${repository}`.toLowerCase() &&
+    typeof ref === "string" &&
+    (ref === installation.resolved_commit ||
+      (installation.requested_ref === undefined && ref === installation.resolved_ref))
+  );
 }
 
 async function installSource(params: {
@@ -844,11 +1482,53 @@ async function resolveLockedGhRef(params: {
       `rulesync-gh.lock.yaml pins ${redactSourceForLog(sourceKey)} (agent=${rs.agent}, scope=${rs.scope}) to more than one commit. Run 'rulesync install --mode gh --update' to re-resolve it.`,
     );
   }
+  const { usedTag } = await checkLockedGhPin({
+    owner: rs.owner,
+    repo: rs.repo,
+    ref: rs.ref,
+    pin: first,
+    client,
+    sourceKey,
+  });
+  logger.debug(
+    `Using locked commit for ${redactSourceForLog(sourceKey)}: ref=${first.resolved_ref} sha=${first.resolved_commit}`,
+  );
+  return { resolvedRef: first.resolved_ref, resolvedSha: first.resolved_commit, usedTag };
+}
+
+/** A pin of the lockfile the repository does not confirm; `detail` says why. */
+class LockedPinError extends Error {
+  readonly detail: string;
+
+  constructor(params: { detail: string; message: string; cause: unknown }) {
+    super(params.message, params.cause === undefined ? undefined : { cause: params.cause });
+    this.name = "LockedPinError";
+    this.detail = params.detail;
+  }
+}
+
+/**
+ * Check a pin of the lockfile against the repository, for the `ref` it was
+ * recorded for (the ref declared then, or none): the pin must be one
+ * resolveGhRef could have produced there, and its commit must still be in that
+ * ref's history. Returns whether the pin uses a release tag, which decides the
+ * `ref` recorded in the deployed SKILL.md; throws otherwise.
+ */
+async function checkLockedGhPin(params: {
+  owner: string;
+  repo: string;
+  ref: string | undefined;
+  pin: { resolved_ref: string; resolved_commit: string };
+  client: GitHubClient;
+  sourceKey: string;
+}): Promise<{ usedTag: boolean }> {
+  const { owner, repo, ref, pin, client, sourceKey } = params;
   const pinError = (detail: string, cause?: unknown): Error =>
-    new Error(
-      `rulesync-gh.lock.yaml pins ${redactSourceForLog(sourceKey)} to ${first.resolved_commit} (ref ${first.resolved_ref}), but ${detail}. Run 'rulesync install --mode gh --update' to re-resolve it.`,
-      cause === undefined ? undefined : { cause },
-    );
+    new LockedPinError({
+      detail,
+      message: `rulesync-gh.lock.yaml pins ${redactSourceForLog(sourceKey)} to ${pin.resolved_commit} (ref ${pin.resolved_ref}), but ${detail}. Run 'rulesync install --mode gh --update' to re-resolve it.`,
+      cause,
+    });
   // The ref the locked commit is checked against must not come from the lock
   // alone, since the lock is as easy to edit as the commit it pins: a
   // `resolved_ref` equal to the commit, or a cross-repository `fork:branch`,
@@ -858,32 +1538,31 @@ async function resolveLockedGhRef(params: {
   // two refs resolveGhRef falls back to. Which of the two it is also decides
   // the `ref` recorded in the deployed SKILL.md.
   let usedTag: boolean;
-  if (rs.ref !== undefined) {
-    if (first.resolved_ref !== rs.ref) {
-      throw pinError(`the declared ref is ${rs.ref}`);
+  if (ref !== undefined) {
+    if (pin.resolved_ref !== ref) {
+      throw pinError(`the declared ref is ${ref}`);
     }
     usedTag = false;
   } else {
     let defaultBranch: string;
     try {
-      defaultBranch = await client.getDefaultBranch(rs.owner, rs.repo);
+      defaultBranch = await client.getDefaultBranch(owner, repo);
     } catch (error) {
       throw pinError(`the repository could not be read: ${formatError(error)}`, error);
     }
-    usedTag = first.resolved_ref !== defaultBranch;
+    usedTag = pin.resolved_ref !== defaultBranch;
     if (usedTag) {
       let releaseTag: string;
       try {
-        releaseTag = (
-          await client.getReleaseByTag({ owner: rs.owner, repo: rs.repo, tag: first.resolved_ref })
-        ).tag_name;
+        releaseTag = (await client.getReleaseByTag({ owner, repo, tag: pin.resolved_ref }))
+          .tag_name;
       } catch (error) {
         throw pinError(
-          `${first.resolved_ref} is neither the default branch nor a release of the repository: ${formatError(error)}`,
+          `${pin.resolved_ref} is neither the default branch nor a release of the repository: ${formatError(error)}`,
           error,
         );
       }
-      if (releaseTag !== first.resolved_ref) {
+      if (releaseTag !== pin.resolved_ref) {
         throw pinError(`the repository's release for it is tagged ${releaseTag}`);
       }
     }
@@ -899,10 +1578,10 @@ async function resolveLockedGhRef(params: {
   let status: string;
   try {
     status = await client.compareCommits({
-      owner: rs.owner,
-      repo: rs.repo,
-      base: first.resolved_commit,
-      head: first.resolved_ref,
+      owner,
+      repo,
+      base: pin.resolved_commit,
+      head: pin.resolved_ref,
     });
   } catch (error) {
     throw pinError(`it could not be checked against the ref: ${formatError(error)}`, error);
@@ -910,10 +1589,7 @@ async function resolveLockedGhRef(params: {
   if (status !== "identical" && status !== "ahead") {
     throw pinError(`that commit is not in the ref's history (${status})`);
   }
-  logger.debug(
-    `Using locked commit for ${redactSourceForLog(sourceKey)}: ref=${first.resolved_ref} sha=${first.resolved_commit}`,
-  );
-  return { resolvedRef: first.resolved_ref, resolvedSha: first.resolved_commit, usedTag };
+  return { usedTag };
 }
 
 /**
@@ -1157,7 +1833,12 @@ async function buildSkillDeployment(params: {
         logger.warn(
           `Frontmatter in ${file.path} (${redactSourceForLog(sourceKey)}) is invalid. Prepending a fresh provenance block.`,
         );
-        content = `---\nsource: ${sourceUrl}\nrepository: ${repository}\nref: ${provenanceRef}\n---\n${content}`;
+        content = prependSourceMetadata({
+          content,
+          source: sourceUrl,
+          repository,
+          ref: provenanceRef,
+        });
       }
     }
 
@@ -1219,48 +1900,57 @@ function assertFrozenSkillIntegrity(params: {
 async function removeStaleFile(params: {
   relativePath: string;
   scope: GhScope;
+  target: StaleRemovalTarget;
   projectRoot: string;
+  deployedIdentities: () => Promise<DeployedFileIdentities>;
   logger: Logger;
 }): Promise<void> {
-  const { relativePath, scope, projectRoot, logger } = params;
-  if (posix.isAbsolute(relativePath) || relativePath.split(/[/\\]/).includes("..")) {
-    logger.warn(`Refusing to remove stale gh file with suspicious path: "${relativePath}".`);
+  const { relativePath, scope, target, projectRoot, deployedIdentities, logger } = params;
+  const problem = skillDirPathProblem({ relativePath, skillDir: target.skillDir });
+  if (problem !== undefined) {
+    logger.warn(`Refusing to remove stale gh file ${problem}: ${quoteForLog(relativePath)}.`);
     return;
   }
   const scopeRoot = scope === "user" ? getHomeDirectory() : projectRoot;
   try {
     checkPathTraversal({ relativePath, intendedRootDir: scopeRoot });
   } catch {
-    logger.warn(`Refusing to remove stale gh file outside ${scope} root: "${relativePath}".`);
+    logger.warn(
+      `Refusing to remove stale gh file outside ${scope} root: ${quoteForLog(relativePath)}.`,
+    );
     return;
   }
   const absolute = join(scopeRoot, relativePath);
-  if (scope === "project") {
-    try {
-      // No parent component may be a link; a stale file that is itself a link
-      // is unlinked without following it.
-      await removeFileWithoutFollowingSymlinks({ rootPath: scopeRoot, targetPath: absolute });
-    } catch (error) {
-      logger.warn(
-        error instanceof PathOutsideRootError
-          ? `Refusing to remove stale gh file "${relativePath}": ${error.message}`
-          : `Skipping removal of stale gh file "${relativePath}": ${formatError(error)}`,
-      );
-      return;
-    }
-  } else {
-    // User scope follows links on purpose, as the deploy write does (see
-    // `symlinkFreeRoot`): linking `~/.claude` or a skills directory into a
-    // dotfiles checkout is the user's own setup, and refusing it here would
-    // leave every stale file there behind. `checkPathTraversal` above still
-    // keeps the path textually inside the home directory.
-    const error = await tryRemoveFile(absolute);
-    if (error !== undefined) {
-      logger.warn(
-        `Skipping removal of stale gh file ${quoteForLog(relativePath)}: ${stripControlCharacters(formatError(error))}`,
-      );
-      return;
-    }
+  if (
+    await isOtherNameOfDeployedFile({
+      absolutePath: absolute,
+      relativePath,
+      deployed: await deployedIdentities(),
+    })
+  ) {
+    logger.debug(
+      `Keeping stale gh file ${quoteForLog(relativePath)}: it is a file this run deployed, under another name.`,
+    );
+    return;
   }
-  logger.debug(`Removed stale gh file: ${relativePath}`);
+  // No parent component below the link-free root may be a link; a stale file
+  // that is itself a link is unlinked without following it. At project scope
+  // that root is the project root. At user scope it is the agent's install
+  // directory: linking `~/.claude` or the skills directory into a dotfiles
+  // checkout is the user's own setup, as the deploy write assumes (see
+  // `symlinkFreeRoot`), but rulesync never links a skill directory or
+  // anything in it, so a link there leads to something the user keeps
+  // elsewhere.
+  const linkFreeRoot = scope === "user" ? join(scopeRoot, target.installDir) : scopeRoot;
+  try {
+    await removeFileWithoutFollowingSymlinks({ rootPath: linkFreeRoot, targetPath: absolute });
+  } catch (error) {
+    logger.warn(
+      error instanceof PathOutsideRootError
+        ? `Refusing to remove stale gh file ${quoteForLog(relativePath)}: ${stripControlCharacters(error.message)}`
+        : `Skipping removal of stale gh file ${quoteForLog(relativePath)}: ${stripControlCharacters(formatError(error))}`,
+    );
+    return;
+  }
+  logger.debug(`Removed stale gh file: ${quoteForLog(relativePath)}`);
 }

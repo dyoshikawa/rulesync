@@ -1,7 +1,7 @@
 import { load } from "js-yaml";
 import { describe, expect, it } from "vite-plus/test";
 
-import { injectSourceMetadata } from "./gh-frontmatter.js";
+import { injectSourceMetadata, readSkillFrontmatter } from "./gh-frontmatter.js";
 
 const PROVENANCE = {
   source: "https://github.com/owner/repo",
@@ -115,5 +115,33 @@ name: my-skill
     expect(result).toContain("# body\r\n");
     // Crucially: there must be exactly one frontmatter block, not two.
     expect(result.match(/^---$/gm)?.length ?? 0).toBe(2);
+  });
+});
+
+describe("readSkillFrontmatter", () => {
+  it.each([
+    ["a file without frontmatter", "# heading\n"],
+    ["frontmatter with CRLF line endings", "---\r\nname: s\r\n---\r\n# body\r\n"],
+    ["an empty frontmatter block", "---\n---\n# body\n"],
+  ])("reads back the provenance injected into %s", (_case, content) => {
+    const frontmatter = readSkillFrontmatter(injectSourceMetadata({ content, ...PROVENANCE }));
+    expect(frontmatter).toMatchObject(PROVENANCE);
+  });
+
+  it("reads a commit SHA back as the string that was injected", () => {
+    const ref = "1234567890123456789012345678901234567890";
+    const frontmatter = readSkillFrontmatter(
+      injectSourceMetadata({ content: "# body\n", ...PROVENANCE, ref }),
+    );
+    expect(frontmatter?.ref).toBe(ref);
+  });
+
+  it.each([
+    ["no frontmatter", "# heading\n"],
+    ["an unclosed fence", "---\nname: s\n# body\n"],
+    ["malformed YAML", "---\nname: [unclosed\n---\n# body\n"],
+    ["a list instead of a mapping", "---\n- a\n- b\n---\n# body\n"],
+  ])("returns undefined for %s", (_case, content) => {
+    expect(readSkillFrontmatter(content)).toBeUndefined();
   });
 });
