@@ -67,6 +67,7 @@ export const rulesProcessorToolTargetTuple = [
   "takt",
   "theia",
   "trae",
+  "traecn",
   "vibe",
   "warp",
   "xum",

@@ -62,6 +62,7 @@ export const TOOL_DISPLAY: ReadonlyArray<ToolDisplayEntry> = [
   { key: "takt", label: "Takt", group: "ai" },
   { key: "theia", label: "Theia AI", group: "ai" },
   { key: "trae", label: "Trae", group: "ai" },
+  { key: "traecn", label: "Trae CN", group: "ai" },
   { key: "tabnine", label: "Tabnine CLI ⚠️", group: "ai" },
   { key: "continue", label: "Continue ⚠️", group: "ai" },
   { key: "cortexcode", label: "Snowflake Cortex Code", group: "ai" },

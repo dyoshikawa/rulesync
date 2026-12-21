@@ -102,6 +102,7 @@ import {
   ToolRuleSettablePathsGlobal,
 } from "./tool-rule.js";
 import { TraeRule } from "./trae-rule.js";
+import { TraecnRule } from "./traecn-rule.js";
 import { VibeRule } from "./vibe-rule.js";
 import { WarpRule } from "./warp-rule.js";
 import { XumRule } from "./xum-rule.js";
@@ -389,6 +390,23 @@ export type ToolRuleFactory = {
  * Factory Map mapping tool targets to their rule factories.
  * Using Map to preserve insertion order for consistent iteration.
  */
+/**
+ * Shared by `trae` and `traecn`, which differ only in the user rules directory.
+ */
+const TRAE_RULE_FACTORY_META: ToolRuleFactory["meta"] = {
+  extension: "md",
+  supportsGlobal: true,
+  ruleDiscoveryMode: "auto",
+  // `~/.trae/user_rules/` (`~/.trae-cn/user_rules/` for TRAE CN) also holds
+  // rules from Trae's settings UI, so a global import skips an unreadable file
+  // with a warning instead of failing. Trae's loader reads `.trae/rules/` and
+  // the user rules directory down to three subfolder levels, which the import
+  // glob mirrors (it also overrides the top-level-only scan of a shared
+  // directory).
+  sharedGlobalNonRootDir: true,
+  nonRootImportGlob: "{*,*/*,*/*/*,*/*/*/*}.md",
+};
+
 export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFactory>([
   [
     "agentsmd",
@@ -1482,18 +1500,19 @@ export const toolRuleFactories = new Map<RulesProcessorToolTarget, ToolRuleFacto
       // frontmatter; the docs give only the path.
       // https://docs.trae.ai/ide/rules?_lang=en
       class: TraeRule,
-      meta: {
-        extension: "md",
-        supportsGlobal: true,
-        ruleDiscoveryMode: "auto",
-        // `~/.trae/user_rules/` also holds rules from Trae's settings UI, so a
-        // global import skips an unreadable file with a warning instead of
-        // failing. Trae's loader reads `.trae/rules/` and `~/.trae/user_rules/`
-        // down to three subfolder levels, which the import glob mirrors (it
-        // also overrides the top-level-only scan of a shared directory).
-        sharedGlobalNonRootDir: true,
-        nonRootImportGlob: "{*,*/*,*/*/*,*/*/*/*}.md",
-      },
+      meta: TRAE_RULE_FACTORY_META,
+    },
+  ],
+  [
+    "traecn",
+    {
+      // TRAE CN reads the same project `.trae/rules/` tree as Trae, with the
+      // same frontmatter and loader. User rules live under
+      // `~/.trae-cn/user_rules/` because the CN build's dataFolderName is
+      // `.trae-cn`.
+      // https://docs.trae.cn/ide_rules
+      class: TraecnRule,
+      meta: TRAE_RULE_FACTORY_META,
     },
   ],
   [
