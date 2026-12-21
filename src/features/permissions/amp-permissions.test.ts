@@ -346,6 +346,32 @@ describe("AmpPermissions", () => {
       expect(warnings.some((warning) => warning.includes('"path" matcher'))).toBe(true);
     });
 
+    // An import gives a reject with a message both a canonical deny and the
+    // authored entry. Within one action the order only picks the message
+    // shown, so the authored entry leads and its message is the one shown.
+    it("puts authored rules ahead of the generated rules of the same action", () => {
+      const content = generatePlugin(testDir, {
+        permission: { Bash: { "rm *": "deny", "*": "allow" } },
+        amp: {
+          permissions: [
+            { tool: "Bash", action: "reject", matches: { cmd: "rm *" }, message: "rm is blocked" },
+          ],
+        },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        {
+          tool: "Bash",
+          action: "reject",
+          matches: { cmd: ["rm *"] },
+          message: "rm is blocked",
+          regex: true,
+        },
+        { tool: "Bash", action: "reject", matches: { cmd: ["rm *"] } },
+        { tool: "Bash", action: "allow" },
+      ]);
+    });
+
     it("fails generation when a restrictive rule's regular expression does not compile", () => {
       expect(() =>
         generatePlugin(testDir, {
@@ -1701,7 +1727,7 @@ describe("AmpPermissions", () => {
       expect(Object.prototype).not.toHaveProperty("tool");
     });
 
-    it("routes delegate entries into the amp override on import (no canonical equivalent)", async () => {
+    it("routes delegate entries into the amp override on import and asks for them in the shared block", async () => {
       await writeFileContent(
         join(testDir, ".amp", "settings.json"),
         JSON.stringify({
@@ -1715,12 +1741,98 @@ describe("AmpPermissions", () => {
       const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
       const config = JSON.parse(instance.toRulesyncPermissions().getFileContent());
 
-      // Canonical entry drives the shared permission block.
-      expect(config.permission.bash).toEqual({ "git *": "allow" });
+      // The canonical entry drives the shared permission block, and the
+      // delegate adds the `ask` the plugin enforces it as.
+      expect(config.permission.bash).toEqual({ "deploy *": "ask", "git *": "allow" });
       // The delegate entry is preserved verbatim in the amp override, not dropped.
       expect(config.amp.permissions).toEqual([
         { tool: "bash", action: "delegate", matches: { cmd: "deploy *" }, to: "approve.sh" },
       ]);
+    });
+
+    // Amp's list is first-match-wins, so a restriction placed before a broader
+    // allow is what blocked the command natively. Kept only in the `amp`
+    // override, it would leave the allow to reach every other tool without it.
+    it("keeps a reject with a message in the shared block ahead of the allow it shadowed", async () => {
+      const logger = createMockLogger();
+      const reject = {
+        tool: "Bash",
+        action: "reject",
+        matches: { cmd: "rm *" },
+        message: "rm is blocked",
+      };
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.permissions": [reject, { tool: "Bash", action: "allow" }] }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission.Bash).toEqual({ "rm *": "deny", "*": "allow" });
+      // The entry itself still round-trips through the override, message included.
+      expect(config.amp.permissions).toEqual([reject]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("imports a delegate and an ask with a list of commands as shared asks", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "Bash", action: "delegate", to: "approve.sh", matches: { cmd: "deploy *" } },
+            { tool: "Bash", action: "ask", matches: { cmd: ["git push *", "npm publish *"] } },
+            { tool: "Bash", action: "allow" },
+          ],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission.Bash).toEqual({
+        "deploy *": "ask",
+        "git push *": "ask",
+        "npm publish *": "ask",
+        "*": "allow",
+      });
+      expect(config.amp.permissions).toHaveLength(2);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("widens a restriction it cannot narrow to a command pattern and warns", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "Read", action: "reject", matches: { path: "*.env" } },
+            { tool: "Bash", action: "reject", matches: { cmd: "/^rm /" } },
+            { tool: "Bash", action: "ask", matches: { cmd: "git push *" }, context: "subagent" },
+            { tool: "Read", action: "allow" },
+            { tool: "Bash", action: "allow", matches: { cmd: "git *" } },
+          ],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      // The whole tool is restricted rather than nothing: deny wins over the
+      // catch-all allow on the same key.
+      expect(config.permission.Read).toEqual({ "*": "deny" });
+      expect(config.permission.Bash).toEqual({
+        "*": "deny",
+        "git push *": "ask",
+        "git *": "allow",
+      });
+      const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+      expect(warnings).toHaveLength(3);
+      expect(warnings[0]).toContain('"path"');
+      expect(warnings[0]).toContain('"Read"');
+      expect(warnings[1]).toContain("regular expression");
+      expect(warnings[2]).toContain('"context"');
     });
 
     it("merges both sources and lets deny/reject win on conflict (fail-closed)", async () => {
@@ -1848,8 +1960,10 @@ describe("AmpPermissions", () => {
       const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
       const config = JSON.parse(instance.toRulesyncPermissions().getFileContent());
 
-      // The cmd entry is canonical; the message/context entry goes to the override.
+      // The cmd entry is canonical; the message/context entry goes to the
+      // override, and its restriction to the shared block too.
       expect(config.permission.bash).toEqual({ "git *": "allow" });
+      expect(config.permission.Read).toEqual({ "*": "deny" });
       expect(config.amp).toEqual({
         permissions: [{ tool: "Read", action: "reject", message: "blocked", context: "subagent" }],
         mcpPermissions: [{ matches: { url: "https://x" }, action: "reject" }],

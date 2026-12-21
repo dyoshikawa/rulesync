@@ -12,7 +12,7 @@ import type { AiFileParams, ValidationResult } from "../../types/ai-file.js";
 import type { PermissionAction, PermissionsConfig } from "../../types/permissions.js";
 import type { ToolFile } from "../../types/tool-file.js";
 import { formatError } from "../../utils/error.js";
-import type { Logger } from "../../utils/logger.js";
+import { type Logger, warnWithFallback } from "../../utils/logger.js";
 import { getOrCreateOwn, lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isPlainObject } from "../../utils/type-guards.js";
@@ -22,6 +22,7 @@ import {
   AMP_SHELL_TOOL_NAMES,
   createAmpPermissionsPluginFile,
   formatEntry,
+  isRegexPattern,
 } from "./amp-permissions-plugin.js";
 import { skipsReservedPermissionName } from "./reserved-permission-name.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
@@ -105,9 +106,11 @@ function ampMatchesCmd(entry: AmpPermissionEntry): string | undefined {
  * Whether an `amp.permissions` entry is fully expressible in the canonical
  * per-command allow/ask/deny model: a plain `allow`/`ask`/`reject` action with
  * no `context`/`message`/`to` and a matcher that is either absent or exactly a
- * single string `cmd`. Everything else (non-`cmd` matchers, regex/array match
- * values, `delegate`, `reject`+`message`, `context`) is routed to the `amp`
- * override verbatim instead of being flattened with loss or dropped.
+ * single string `cmd` glob. Everything else (non-`cmd` matchers, regex/array
+ * match values, `delegate`, `reject`+`message`, `context`) is routed to the
+ * `amp` override verbatim instead of being flattened with loss or dropped. A
+ * `/regex/` `cmd` is one of them: as a canonical pattern it would be a literal
+ * glob that matches no command, for Amp's own plugin as well.
  */
 function isCanonicalAmpEntry(entry: AmpPermissionEntry): boolean {
   if (entry.action === "delegate") return false;
@@ -117,7 +120,80 @@ function isCanonicalAmpEntry(entry: AmpPermissionEntry): boolean {
   const matches = entry.matches;
   if (matches === undefined) return true;
   const keys = Object.keys(matches);
-  return keys.length === 0 || (keys.length === 1 && typeof matches.cmd === "string");
+  return (
+    keys.length === 0 ||
+    (keys.length === 1 && typeof matches.cmd === "string" && !isRegexPattern(matches.cmd))
+  );
+}
+
+/**
+ * The `cmd` globs a restricting entry's `matches` names, or `undefined` for the
+ * whole tool, with the reason the result covers more calls than the matcher
+ * did, if it does. A `/regex/` has no glob form and other matcher keys have no
+ * canonical pattern, so both widen the restriction rather than drop it.
+ */
+function restrictionCmdPatterns(matches: unknown): {
+  patterns?: string[];
+  widenedBecause?: string;
+} {
+  if (matches === undefined) return {};
+  if (!isPlainObject(matches)) return { widenedBecause: 'its "matches" is not an object' };
+  const others = Object.keys(matches).filter((key) => key !== "cmd");
+  const othersReason =
+    others.length > 0
+      ? `rulesync patterns cannot express its ${others.map((key) => JSON.stringify(key)).join(", ")} matcher`
+      : undefined;
+  const cmd = matches.cmd;
+  if (cmd === undefined) {
+    return othersReason === undefined ? {} : { widenedBecause: othersReason };
+  }
+  const patterns = typeof cmd === "string" ? [cmd] : cmd;
+  if (
+    !Array.isArray(patterns) ||
+    patterns.length === 0 ||
+    !patterns.every((pattern): pattern is string => typeof pattern === "string")
+  ) {
+    return { widenedBecause: 'its "cmd" matcher is not a string or a list of strings' };
+  }
+  if (patterns.some(isRegexPattern)) {
+    return {
+      widenedBecause:
+        'its "cmd" matcher is a regular expression, which a rulesync pattern cannot express',
+    };
+  }
+  return { patterns, ...(othersReason !== undefined && { widenedBecause: othersReason }) };
+}
+
+/**
+ * The canonical rules a restricting entry the `amp` override keeps verbatim
+ * (`reject` with a `message`, `delegate`, a non-`cmd` matcher, a `context`
+ * limit, ...) still adds to the shared block, so they enter the same
+ * fail-closed merge as the canonical entries. Amp's list is first-match-wins:
+ * such an entry may be what kept a later, broader allow off a command, and that
+ * allow does reach the shared block, which every other tool reads. `reject`
+ * becomes `deny`, and `ask` and `delegate` (which the plugin enforces as `ask`)
+ * become `ask`, on each `cmd` glob of the entry, or on the whole tool when it
+ * names none. An `allow` adds nothing: it is left out rather than widened.
+ */
+function toCanonicalRestriction(entry: AmpPermissionEntry):
+  | {
+      entries: AmpPermissionEntry[];
+      widenedBecause: string[];
+    }
+  | undefined {
+  if (entry.action === "allow") return undefined;
+  const action: AmpManagedAction = entry.action === "reject" ? "reject" : "ask";
+  const widenedBecause: string[] = [];
+  const { patterns, widenedBecause: matcherReason } = restrictionCmdPatterns(entry.matches);
+  if (matcherReason !== undefined) widenedBecause.push(matcherReason);
+  if (entry.context !== undefined) widenedBecause.push('its "context" limit is not kept');
+  return {
+    entries:
+      patterns === undefined
+        ? [{ tool: entry.tool, action }]
+        : patterns.map((cmd) => ({ tool: entry.tool, action, matches: { cmd } })),
+    widenedBecause,
+  };
 }
 
 function toDisableList(value: unknown): string[] {
@@ -189,7 +265,7 @@ function toPermissionsList(value: unknown): AmpPermissionEntry[] {
  *
  * Amp shapes with no canonical category are authored and round-tripped through
  * the `amp` permissions override (see `AmpPermissionsOverrideSchema`): extra
- * rules with non-`cmd` matchers or `reject`+`message` (placed after the
+ * rules with non-`cmd` matchers or `reject`+`message` (placed before the
  * generated canonical rules within each action class), plus the sibling
  * `amp.mcpPermissions` setting, written only in global mode because Amp
  * ignores it in workspace settings (https://ampcode.com/docs/cli/settings).
@@ -313,19 +389,27 @@ export class AmpPermissions extends ToolPermissions {
     });
   }
 
-  toRulesyncPermissions(): RulesyncPermissions {
+  toRulesyncPermissions({ logger }: { logger?: Logger } = {}): RulesyncPermissions {
     const json = parseAmpSettings({ fileContent: this.getFileContent() });
     const allPermissions = toPermissionsList(json[AMP_PERMISSIONS_KEY]);
 
     // Canonical-expressible entries drive the shared `permission` block; the rest
     // (non-`cmd` matchers, `delegate`, `reject`+`message`, `context`) round-trip
-    // verbatim through the `amp` override so they are not lost.
+    // verbatim through the `amp` override so they are not lost. A restricting
+    // one also adds its fail-closed canonical restriction to the shared block
+    // (see `toCanonicalRestriction`).
     const canonicalEntries = allPermissions.filter(isCanonicalAmpEntry);
     const overrideEntries = allPermissions.filter((entry) => !isCanonicalAmpEntry(entry));
+    const restrictions = overrideEntries.flatMap((entry) => {
+      const restriction = toCanonicalRestriction(entry);
+      if (restriction === undefined) return [];
+      warnWidenedRestriction({ entry, ...restriction, logger });
+      return restriction.entries;
+    });
 
     const config = convertAmpToRulesync({
       disable: toDisableList(json[AMP_TOOLS_DISABLE_KEY]),
-      permissions: canonicalEntries,
+      permissions: [...restrictions, ...canonicalEntries],
     });
 
     const ampOverride: Record<string, unknown> = {};
@@ -382,7 +466,7 @@ export class AmpPermissions extends ToolPermissions {
 
 /**
  * The ordered rule candidates of the generated plugin: the canonical rules
- * (whole-tool denials included) followed by the entries authored in the `amp`
+ * (whole-tool denials included) and the entries authored in the `amp`
  * override, each flagged with whether it may use `/regex/` patterns (authored
  * entries only).
  *
@@ -390,9 +474,13 @@ export class AmpPermissions extends ToolPermissions {
  * matches Amp's exact tool names, while the plugin also maps a `bash` category
  * onto whichever shell tool the running Amp uses. The merge is fail-closed:
  * every `reject` leads, then `ask`, then `allow`, so an authored `reject`
- * cannot sit behind a generated catch-all `allow` under first-match-wins. The
- * sort is stable, so generated entries keep their order and authored entries
- * keep author order within each action class.
+ * cannot sit behind a generated catch-all `allow` under first-match-wins.
+ * Within one action the authored entries come first: there the order decides
+ * only which `reject` message is shown, and an import gives a `reject` with a
+ * `message` a canonical `deny` as well (see `toCanonicalRestriction`), whose
+ * generic message would otherwise hide the authored one. The sort is stable, so
+ * authored entries keep author order and generated entries keep their order
+ * within each action class.
  */
 function buildAmpPluginEntries(
   config: PermissionsConfig,
@@ -406,7 +494,7 @@ function buildAmpPluginEntries(
   // Only entries authored in the `amp` override may use `/regex/` patterns;
   // canonical patterns are always globs.
   const authoredSet = new Set<AmpPermissionEntry>(authored);
-  return mergeAmpPermissions([...generated, ...authored]).map((entry) => ({
+  return mergeAmpPermissions([...authored, ...generated]).map((entry) => ({
     entry,
     regex: authoredSet.has(entry),
   }));
@@ -432,6 +520,39 @@ function warnPatternsOutsideShell({
       `Amp only matches command patterns against shell commands, so the ${patterns.map((pattern) => JSON.stringify(pattern)).join(", ")} rule(s) of "${category}" never fire. Use "*" for the whole tool, or an entry with a matcher on the tool's own argument (e.g. "path") in the "permissions" list of the "amp" block.`,
     );
   }
+}
+
+/**
+ * Warn that a restriction imported from the `amp` override covers more than
+ * its entry did, so the shared rule can be narrowed by hand.
+ */
+function warnWidenedRestriction({
+  entry,
+  entries,
+  widenedBecause,
+  logger,
+}: {
+  entry: AmpPermissionEntry;
+  entries: AmpPermissionEntry[];
+  widenedBecause: string[];
+  logger?: Logger;
+}): void {
+  if (widenedBecause.length === 0) return;
+  const first = entries[0];
+  if (first === undefined) return;
+  const action = first.action === "reject" ? "deny" : first.action;
+  const patterns = entries.flatMap((restriction) => {
+    const cmd = ampMatchesCmd(restriction);
+    return cmd === undefined ? [] : [JSON.stringify(cmd)];
+  });
+  const scope =
+    patterns.length > 0
+      ? `${patterns.join(", ")} on "${entry.tool}"`
+      : `every "${entry.tool}" call`;
+  warnWithFallback(
+    logger,
+    `Amp: the "${AMP_PERMISSIONS_KEY}" entry ${formatEntry(entry)} is imported into the shared "permission" block as "${action}" for ${scope}, which covers more than the entry did because ${widenedBecause.join(" and ")}. Amp applied the entry before the allows that follow it, and every tool reads the shared block, so the restriction is widened there rather than dropped; the entry itself stays in the "permissions" list of the "amp" block for Amp. Narrow the shared rule in .rulesync/permissions.jsonc if it is wider than you want.`,
+  );
 }
 
 /** Identity of a legacy entry, for telling which ones the plugin reproduces. */
@@ -669,8 +790,9 @@ function sortAmpPermissions(entries: AmpPermissionEntry[]): AmpPermissionEntry[]
  * - `amp.tools.disable[tool]` → `{ tool: { "*": "deny" } }`.
  * - `amp.permissions` entry `{ tool, action, matches }` →
  *   `{ tool: { (matches?.cmd ?? "*"): mapped } }` where `reject → deny`,
- *   `allow → allow`, `ask → ask`. `delegate` is skipped (no canonical
- *   equivalent).
+ *   `allow → allow`, `ask → ask`. `delegate` is skipped: a `delegate` entry is
+ *   never canonical, and its restriction arrives here as an `ask` (see
+ *   `toCanonicalRestriction`).
  *
  * When both sources target the same `(tool, pattern)`, the more restrictive
  * action wins (fail-closed): `deny` > `ask` > `allow`.

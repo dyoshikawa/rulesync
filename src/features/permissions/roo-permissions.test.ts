@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { matchesGlob } from "../../utils/glob.js";
 import { RooPermissions } from "./roo-permissions.js";
 import { RulesyncPermissions } from "./rulesync-permissions.js";
 
@@ -566,6 +567,7 @@ describe("RooPermissions", () => {
             "npm run ": "allow",
             "rm -rf": "deny",
             "rm -rf *": "deny",
+            "rm -rf*": "deny",
           },
         },
       });
@@ -587,12 +589,48 @@ describe("RooPermissions", () => {
             "*": "allow",
             curl: "deny",
             "curl *": "deny",
+            "curl*": "deny",
             "git reset": "deny",
             "git reset *": "deny",
+            "git reset*": "deny",
             "npm *": "deny",
           },
         },
       });
+    });
+
+    // Roo Code compares a deny with a lowercased `startsWith`, so `python` also
+    // blocks `python3 x.py`. The canonical rules must deny every command the
+    // native entry did, or a broad allow beside them approves it elsewhere.
+    it("imports a prefix deny that also covers commands continuing without a space", async () => {
+      await writeSettings(testDir, {
+        [ALLOWED_KEY]: ["*"],
+        [DENIED_KEY]: ["python", "rm", "git push", "[ -f x ]"],
+      });
+
+      const permissions = await RooPermissions.fromFile({ outputRoot: testDir });
+      const bash = JSON.parse(permissions.toRulesyncPermissions().getFileContent()).permission
+        .bash as Record<string, string>;
+      const isDenied = (command: string) =>
+        Object.entries(bash).some(
+          ([pattern, action]) => action === "deny" && matchesGlob(pattern, command),
+        );
+
+      for (const command of [
+        "python3 x.py",
+        "python x.py",
+        "rmdir x",
+        "rm -rf x",
+        "git push-mirror x",
+        "git push origin",
+        "[ -f x ] && echo y",
+      ]) {
+        expect(isDenied(command), command).toBe(true);
+      }
+      expect(isDenied("git status")).toBe(false);
+      // A bracket in the native prefix is literal text there; canonically it
+      // would open a character class, so the added glob matches it with `?`.
+      expect(bash["? -f x ]*"]).toBe("deny");
     });
 
     it("does not import an allow holding glob syntax wider than it matched", async () => {
@@ -661,7 +699,9 @@ describe("RooPermissions", () => {
 
       const reimportedRulesync = reimported.toRulesyncPermissions();
       expect(JSON.parse(reimportedRulesync.getFileContent())).toEqual({
-        permission: { bash: { "git ": "allow", "rm -rf": "deny", "rm -rf *": "deny" } },
+        permission: {
+          bash: { "git ": "allow", "rm -rf": "deny", "rm -rf *": "deny", "rm -rf*": "deny" },
+        },
       });
 
       // Regenerating from the import gives back the same native lists.
@@ -672,6 +712,27 @@ describe("RooPermissions", () => {
       expect(JSON.parse(regenerated.getFileContent())).toEqual(
         JSON.parse(generated.getFileContent()),
       );
+    });
+
+    it("folds the globs an imported prefix deny gains back into it without a warning", async () => {
+      const settings = {
+        [ALLOWED_KEY]: ["*"],
+        [DENIED_KEY]: ["python", "git push", "git ", "[ -f x ]"],
+      };
+      await writeSettings(testDir, settings);
+      const imported = (
+        await RooPermissions.fromFile({ outputRoot: testDir })
+      ).toRulesyncPermissions();
+
+      const logger = createMockLogger();
+      const regenerated = await RooPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: imported,
+        logger,
+      });
+
+      expect(JSON.parse(regenerated.getFileContent())).toEqual(settings);
+      expect(logger.warn).not.toHaveBeenCalled();
     });
   });
 });

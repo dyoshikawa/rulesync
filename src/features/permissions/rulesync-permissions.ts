@@ -142,13 +142,20 @@ export class RulesyncPermissions extends RulesyncFile {
    * names it, in which case the imported value replaces it. No importer emits
    * another tool's override block, so those blocks are never touched here.
    *
+   * The one exception to the per-category rule is a category that block
+   * scoped (`{toolname}.permission[category]`): generate overlaid it on the
+   * shared category for that tool alone, so the imported value is the tool's
+   * own and goes back into the block rather than replacing the shared
+   * category every other tool reads (see {@link toolScopedCategories}).
+   *
    * A target listed in {@link IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS}
    * reads an override block another target also reads from a *different* file
    * (Qoder CN shares the `qoder` block but keeps its user settings in
    * `~/.qoder-cn/`). Its import leaves that block untouched — present or
    * absent — and imports only the canonical rules, so it never puts its values
-   * into the other target's output. The override keys it skipped are reported
-   * with a warning.
+   * into the other target's output. The override keys it skipped, and the
+   * categories the block scoped (which it imports into neither block), are
+   * reported with a warning.
    */
   static mergeImportedJson({
     existing,
@@ -163,14 +170,18 @@ export class RulesyncPermissions extends RulesyncFile {
   }): Record<string, unknown> {
     const ownOverrideKey = PERMISSION_OVERRIDE_KEY_ALIASES[toolTarget] ?? toolTarget;
     const skipsSharedBlock = IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS.has(toolTarget);
+    const scopedCategories = toolScopedCategories({ existing, ownOverrideKey });
     const merged: Record<string, unknown> = { ...existing };
     if (!skipsSharedBlock) {
       delete merged[ownOverrideKey];
     }
+    let scopedImported: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(imported)) {
       const current = merged[key];
       if (key === "permission") {
-        merged[key] = mergePermissionCategories({ existing: current, imported: value });
+        const { shared, scoped } = splitScopedCategories({ permission: value, scopedCategories });
+        scopedImported = scoped;
+        merged[key] = mergePermissionCategories({ existing: current, imported: shared });
       } else if (skipsSharedBlock && key === ownOverrideKey) {
         warnSkippedSharedOverrideKeys({
           block: value,
@@ -180,6 +191,21 @@ export class RulesyncPermissions extends RulesyncFile {
         });
       } else {
         merged[key] = value;
+      }
+    }
+    if (Object.keys(scopedImported).length > 0) {
+      if (skipsSharedBlock) {
+        warnSkippedScopedCategories({
+          categories: scopedImported,
+          blockKey: ownOverrideKey,
+          toolTarget,
+          logger,
+        });
+      } else {
+        merged[ownOverrideKey] = withScopedPermission({
+          block: merged[ownOverrideKey],
+          categories: scopedImported,
+        });
       }
     }
     return merged;
@@ -334,6 +360,103 @@ function warnSkippedSharedOverrideKeys({
   warnWithFallback(
     logger,
     `Importing ${toolTarget} did not import ${keys.join(", ")}: the "${blockKey}" block is shared with the ${blockKey} target, which reads its own settings file, so ${toolTarget}'s values are not written there. Add them under "${blockKey}" by hand if you want them for both targets.`,
+  );
+}
+
+/**
+ * The categories the existing document scopes to the importing tool through
+ * its `{toolname}.permission` block. Generate overlays each one on the shared
+ * category for that tool alone (in `forTarget`, and in the same per-category
+ * overlay the OpenCode, MiMo Code and Kilo translators apply), so what the
+ * import reads back for it is the tool's own value, not the shared one. Vibe's
+ * block maps categories to `sensitive_patterns` objects rather than overlaying
+ * rules (see {@link NON_PATTERN_MAP_PERMISSION_OVERRIDE_KEYS}), so it scopes
+ * none.
+ */
+function toolScopedCategories({
+  existing,
+  ownOverrideKey,
+}: {
+  existing: Record<string, unknown>;
+  ownOverrideKey: string;
+}): ReadonlySet<string> {
+  if (NON_PATTERN_MAP_PERMISSION_OVERRIDE_KEYS.has(ownOverrideKey as ToolTarget)) {
+    return new Set();
+  }
+  const block = existing[ownOverrideKey];
+  return isRecord(block) && isRecord(block.permission)
+    ? new Set(Object.keys(block.permission))
+    : new Set();
+}
+
+/**
+ * Split an imported `permission` block into the categories the importing
+ * tool's own block scoped (see {@link toolScopedCategories}) and the rest. The
+ * scoped ones go back into that block: merged into the shared block, a
+ * tool-only value (say an `rm *` allow given to one tool) would replace the
+ * shared category every other tool generates from.
+ */
+function splitScopedCategories({
+  permission,
+  scopedCategories,
+}: {
+  permission: unknown;
+  scopedCategories: ReadonlySet<string>;
+}): { shared: unknown; scoped: Record<string, unknown> } {
+  if (!isRecord(permission) || scopedCategories.size === 0) {
+    return { shared: permission, scoped: {} };
+  }
+  const shared: Record<string, unknown> = {};
+  const scoped: Record<string, unknown> = {};
+  for (const [category, rules] of Object.entries(permission)) {
+    if (scopedCategories.has(category)) {
+      scoped[category] = rules;
+    } else {
+      shared[category] = rules;
+    }
+  }
+  return { shared, scoped };
+}
+
+/**
+ * The importing tool's own block with the scoped categories put back into its
+ * `permission` block, beside any tool-only categories the import itself
+ * routed there (OpenCode and Kilo do).
+ */
+function withScopedPermission({
+  block,
+  categories,
+}: {
+  block: unknown;
+  categories: Record<string, unknown>;
+}): Record<string, unknown> {
+  const base = isRecord(block) ? block : {};
+  const permission = isRecord(base.permission) ? base.permission : {};
+  return { ...base, permission: { ...permission, ...categories } };
+}
+
+/**
+ * Report the scoped categories a shared-block import (Qoder CN) left out: the
+ * block that scopes them is not its own to write, and the shared block would
+ * give them to every tool.
+ */
+function warnSkippedScopedCategories({
+  categories,
+  blockKey,
+  toolTarget,
+  logger,
+}: {
+  categories: Record<string, unknown>;
+  blockKey: string;
+  toolTarget: ToolTarget;
+  logger?: Logger;
+}): void {
+  const keys = Object.keys(categories).map((category) =>
+    JSON.stringify(`${blockKey}.permission.${category}`),
+  );
+  warnWithFallback(
+    logger,
+    `Importing ${toolTarget} did not import ${keys.join(", ")}: the "${blockKey}" block scopes ${keys.length === 1 ? "that category" : "those categories"} to the ${blockKey} target too, which reads its own settings file, and the shared "permission" block would give ${toolTarget}'s values to every tool. Change them under "${blockKey}.permission" by hand if you want them.`,
   );
 }
 

@@ -1110,13 +1110,35 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
       logger,
     });
 
+    // `qoder.permission` scopes `bash`, so Qoder CN's value for it is written
+    // to neither block.
     expect(merged).toEqual({
-      permission: { read: { ".env": "deny" }, bash: { "git *": "allow" } },
+      permission: { read: { ".env": "deny" } },
       qoder: existing.qoder,
     });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.stringContaining("did not import qoder.autoMode, qoder.security"),
     );
+  });
+
+  it("imports a category the shared qoder block scopes nowhere on a qodercn import and warns", () => {
+    const logger = createMockLogger();
+    const existing = {
+      permission: { bash: { "rm *": "deny" } },
+      qoder: { permission: { bash: { "rm *": "allow" } } },
+    };
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing,
+      imported: { permission: { bash: { "rm *": "allow" }, read: { ".env": "deny" } } },
+      toolTarget: "qodercn",
+      logger,
+    });
+
+    expect(merged).toEqual({
+      permission: { bash: { "rm *": "deny" }, read: { ".env": "deny" } },
+      qoder: existing.qoder,
+    });
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("qoder.permission.bash"));
   });
 
   it("does not create the shared qoder block on a qodercn import", () => {
@@ -1216,7 +1238,101 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
       toolTarget: "kiro-cli",
     });
 
-    expect(merged).toEqual({ permission: { bash: { "git *": "allow" } } });
+    // `kiro.permission` scoped `bash` to Kiro, so the imported `bash` goes back there.
+    expect(merged).toEqual({
+      permission: {},
+      kiro: { permission: { bash: { "git *": "allow" } } },
+    });
+  });
+
+  // Generate overlays a tool-scoped category on the shared one for that tool
+  // only, so what the import reads back for it is the tool's own value. Put in
+  // the shared block, a tool-only allow would replace the deny every other tool
+  // gets.
+  it("sends a category the importing tool's own block scopes back into that block", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: {
+          bash: { "git *": "allow", "rm *": "deny", "*": "ask" },
+          read: { ".env": "deny" },
+        },
+        claudecode: {
+          permission: { bash: { "git *": "allow", "rm *": "allow", "*": "ask" } },
+          permissions: { defaultMode: "default" },
+        },
+      },
+      imported: {
+        permission: {
+          bash: { "git *": "allow", "rm *": "allow", "*": "ask" },
+          read: { ".env": "deny" },
+          webfetch: { "*": "ask" },
+        },
+        claudecode: { permissions: { defaultMode: "plan" } },
+      },
+      toolTarget: "claudecode",
+    });
+
+    expect(merged).toEqual({
+      permission: {
+        bash: { "git *": "allow", "rm *": "deny", "*": "ask" },
+        read: { ".env": "deny" },
+        webfetch: { "*": "ask" },
+      },
+      claudecode: {
+        permissions: { defaultMode: "plan" },
+        permission: { bash: { "git *": "allow", "rm *": "allow", "*": "ask" } },
+      },
+    });
+  });
+
+  it("keeps a scoped category beside the tool-only categories OpenCode's import routes into its block", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: { bash: { "rm *": "deny" } },
+        opencode: { permission: { bash: { "rm *": "allow" }, external_directory: "deny" } },
+      },
+      imported: {
+        permission: { bash: { "rm *": "allow" } },
+        opencode: { permission: { doom_loop: "ask" } },
+      },
+      toolTarget: "opencode",
+    });
+
+    // `external_directory` is gone from OpenCode's config, so it goes here too.
+    expect(merged).toEqual({
+      permission: { bash: { "rm *": "deny" } },
+      opencode: { permission: { doom_loop: "ask", bash: { "rm *": "allow" } } },
+    });
+  });
+
+  it("sends Hermes's scoped categories back into the hermes block", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: { bash: { "rm *": "deny" } },
+        hermes: { permission: { bash: { "rm *": "allow" } }, approvals: { mode: "manual" } },
+      },
+      imported: {
+        permission: { bash: { "rm *": "allow" } },
+        hermes: { approvals: { mode: "smart" } },
+      },
+      toolTarget: "hermesagent",
+    });
+
+    expect(merged).toEqual({
+      permission: { bash: { "rm *": "deny" } },
+      hermes: { approvals: { mode: "smart" }, permission: { bash: { "rm *": "allow" } } },
+    });
+  });
+
+  it("does not route categories through Vibe's sensitive_patterns block", () => {
+    const vibe = { permission: { bash: { sensitive_patterns: ["rm"] } } };
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: { permission: { bash: { "rm *": "deny" } }, vibe },
+      imported: { permission: { bash: { "git *": "allow" } }, vibe },
+      toolTarget: "vibe",
+    });
+
+    expect(merged).toEqual({ permission: { bash: { "git *": "allow" } }, vibe });
   });
 
   it("is idempotent when the same document is imported twice", () => {

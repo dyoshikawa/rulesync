@@ -143,7 +143,20 @@ describe("ZoocodePermissions", () => {
             "npm run ": "allow",
             "rm -rf": "deny",
             "rm -rf *": "deny",
+            "rm -rf*": "deny",
           },
+        },
+      });
+    });
+
+    it("imports a prefix deny that also covers commands continuing without a space", async () => {
+      await writeSettings(testDir, { [ALLOWED_KEY]: ["*"], [DENIED_KEY]: ["python"] });
+
+      const permissions = await ZoocodePermissions.fromFile({ outputRoot: testDir });
+
+      expect(JSON.parse(permissions.toRulesyncPermissions().getFileContent())).toEqual({
+        permission: {
+          bash: { "*": "allow", python: "deny", "python *": "deny", "python*": "deny" },
         },
       });
     });
@@ -241,7 +254,9 @@ describe("ZoocodePermissions", () => {
       const reimported = await ZoocodePermissions.fromFile({ outputRoot: testDir });
 
       expect(JSON.parse(reimported.toRulesyncPermissions().getFileContent())).toEqual({
-        permission: { bash: { "git ": "allow", "rm -rf": "deny", "rm -rf *": "deny" } },
+        permission: {
+          bash: { "git ": "allow", "rm -rf": "deny", "rm -rf *": "deny", "rm -rf*": "deny" },
+        },
       });
     });
   });
