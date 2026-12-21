@@ -1,4 +1,4 @@
-import { symlink } from "node:fs/promises";
+import { open, symlink, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -118,5 +118,111 @@ describe.skipIf(process.platform === "win32")("withReadConfinement", () => {
     expect(result.globbed).toEqual([join(rootDir, "plain.md")]);
     expect(result.linkedDirExists).toBe(false);
     expect(result.linkedDirEntries).toEqual([]);
+  });
+  it.skipIf(process.platform !== "linux")(
+    "refuses a path that exists but cannot be resolved to a real path",
+    async () => {
+      // `/proc/self/fd/<n>` for a deleted file: `stat` and a read reach it,
+      // `realpath` cannot name it. A link to `/dev/stdin` on a pipe is the same.
+      const deletedPath = join(outsideDir, "deleted.md");
+      const handle = await open(deletedPath, "w+");
+      try {
+        await handle.write("DELETED\n");
+        await unlink(deletedPath);
+        await symlink(`/proc/self/fd/${handle.fd}`, join(rootDir, "fd.md"));
+
+        const { result, onRefused } = await confined(
+          async () => await readFileContentOrNull(join(rootDir, "fd.md")),
+        );
+
+        expect(result).toBeNull();
+        expect(onRefused).toHaveBeenCalledExactlyOnceWith({
+          filePath: join(rootDir, "fd.md"),
+          realPath: undefined,
+          rootPath: rootDir,
+        });
+      } finally {
+        await handle.close();
+      }
+    },
+  );
+
+  it("does not walk a directory linked out of the root, and reports it once", async () => {
+    await writeFileContent(join(outsideDir, "a.md"), "A\n");
+    await writeFileContent(join(outsideDir, "nested", "b.md"), "B\n");
+
+    const { result, onRefused } = await confined(
+      async () => await findFilesByGlobs(join(rootDir, "**", "*.md")),
+    );
+
+    expect(result).toEqual([join(rootDir, "plain.md")]);
+    expect(onRefused.mock.calls.map(([{ filePath }]) => filePath).toSorted()).toEqual([
+      join(rootDir, "out-dir"),
+      join(rootDir, "out.md"),
+    ]);
+  });
+
+  it("does not walk a glob cwd linked out of the root", async () => {
+    const { result, onRefused } = await confined(
+      async () => await findFilesByGlobs("**/*.md", { cwd: join(rootDir, "out-dir") }),
+    );
+
+    expect(result).toEqual([]);
+    expect(onRefused).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ filePath: join(rootDir, "out-dir") }),
+    );
+  });
+
+  it("stays on for a root inside an exempt path", async () => {
+    const innerRoot = join(rootDir, "inner");
+    await writeFileContent(join(innerRoot, "plain.md"), "INNER\n");
+    await symlink(join(outsideDir, "secret.md"), join(innerRoot, "out.md"));
+    const onRefused = vi.fn();
+
+    const { result } = await withReadConfinement({
+      rootPath: innerRoot,
+      exemptPaths: [rootDir],
+      onRefused,
+      operation: async () => await readFileContentOrNull(join(innerRoot, "out.md")),
+    });
+
+    expect(result).toBeNull();
+    expect(onRefused).toHaveBeenCalledOnce();
+  });
+
+  it("ends with the operation, whether it resolves or rejects", async () => {
+    await confined(async () => await readFileContentOrNull(join(rootDir, "out.md")));
+    expect(await readFileContent(join(rootDir, "out.md"))).toBe("OUTSIDE\n");
+
+    await expect(
+      withReadConfinement({
+        rootPath: rootDir,
+        onRefused: vi.fn(),
+        operation: async () => {
+          throw new Error("load failed");
+        },
+      }),
+    ).rejects.toThrow("load failed");
+    expect(await isReadRefused(join(rootDir, "out.md"))).toBe(false);
+    expect(await readFileContent(join(rootDir, "out.md"))).toBe("OUTSIDE\n");
+  });
+
+  it("does not reach work that started outside the scope and runs alongside it", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate;
+    });
+    // Started before the scope, so it runs in the caller's context even when
+    // the scope is what lets it go on.
+    const outsideRead = gate.then(async () => await readFileContent(join(rootDir, "out.md")));
+
+    const { result, onRefused } = await confined(async () => {
+      const insideRead = readFileContentOrNull(join(rootDir, "out.md"));
+      release();
+      return { outside: await outsideRead, inside: await insideRead };
+    });
+
+    expect(result).toEqual({ outside: "OUTSIDE\n", inside: null });
+    expect(onRefused).toHaveBeenCalledOnce();
   });
 });

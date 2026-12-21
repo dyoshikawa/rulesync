@@ -102,6 +102,8 @@ When invoking `feature: "convert"` with `operation: "run"`, pass `convertOptions
 | `global`   | `boolean`  | No       | Convert global (user-scope) configurations. Defaults to `false`.                   |
 | `dryRun`   | `boolean`  | No       | Preview changes without writing files. Defaults to `false`.                        |
 
+Both `import` and `convert` reject an output root inside the `.rulesync/` source directory, spelled so or reached through a symbolic link: the `outputRoot` option of `import`, and the output roots the configuration file declares for either (the home directory used under `global` is exempt). Each reads the tool files under the output root and copies them into `.rulesync/` or into other tools' files, and the sources are no tool's own tree.
+
 ### CLI commands
 
 The CLI commands below run through `operation: "run"` with the same behavior as on the command line, reusing the same implementations. Each takes its options in its own object, named after the feature (`gitignoreOptions`, `addOptions`, ...), with the CLI flags in camelCase. Every result is a JSON object with `success`, an optional `message` (the command's own summary), `result` (the data the command reports under `--json`), `error` on failure, and `warnings` as described above. Nothing is written to stdout.

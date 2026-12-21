@@ -8,7 +8,10 @@ import { type RulesyncTargets, type ToolTarget } from "../types/tool-targets.js"
 import { WarningCollectingLogger } from "../utils/logger.js";
 import { calculateTotalCount, pickFeatureCounts } from "../utils/result.js";
 import { runMcpOperation } from "./command-runner.js";
-import { assertOptionalPathOptionWithinCwd } from "./path-options.js";
+import {
+  assertOptionalPathOptionWithinCwd,
+  assertOutputRootsOutsideRulesyncDir,
+} from "./path-options.js";
 import { type McpResultCounts, type McpWarnings, warningsField } from "./types.js";
 
 /**
@@ -66,6 +69,12 @@ export async function executeImport(options: ImportOptions): Promise<McpImportRe
       }
 
       await assertOptionalPathOptionWithinCwd({ path: options.outputRoot, label: "outputRoot" });
+      if (options.outputRoot !== undefined) {
+        await assertOutputRootsOutsideRulesyncDir({
+          paths: [options.outputRoot],
+          label: "outputRoot",
+        });
+      }
 
       // Resolve config with MCP parameters taking precedence
       // ConfigResolver handles: CLI options > rulesync.local.jsonc > rulesync.jsonc > defaults
@@ -81,6 +90,14 @@ export async function executeImport(options: ImportOptions): Promise<McpImportRe
       });
 
       const tool = config.getTargets()[0] as ToolTarget;
+      // Under `global` the resolver replaces the output roots with the home
+      // directory, which is not the caller's choice.
+      if (!config.getGlobal()) {
+        await assertOutputRootsOutsideRulesyncDir({
+          paths: config.getOutputRoots(),
+          label: "outputRoots (as resolved)",
+        });
+      }
 
       const importResult = await importFromTool({ config, tool, logger });
 

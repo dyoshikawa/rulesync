@@ -49,7 +49,7 @@ import { quoteForLog, stripControlCharacters } from "./control-characters.js";
 import { formatError } from "./error.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { getPreviewWrite } from "./preview-write-overlay.js";
-import { hasReadConfinement, isReadRefused } from "./read-confinement.js";
+import { hasReadConfinement, isReadRefused, isReadRefusedSync } from "./read-confinement.js";
 import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
 
@@ -1749,8 +1749,19 @@ export async function findFilesByGlobs(
     ignore,
     dot = false,
     suppressErrors = false,
-    skipDirectory,
   } = options;
+  // Under a read confinement (see `read-confinement.ts`), a directory that
+  // resolves out of the confined root is not walked at all, and is reported
+  // once rather than once for every file below it.
+  const confined = hasReadConfinement();
+  if (confined && cwd !== undefined && (await isReadRefused(cwd))) {
+    return [];
+  }
+  const callerSkipDirectory = options.skipDirectory;
+  const skipDirectory = confined
+    ? (dirPath: string): boolean =>
+        isReadRefusedSync(dirPath) || (callerSkipDirectory?.(dirPath) ?? false)
+    : callerSkipDirectory;
   const globbyOptions =
     type === "file"
       ? { onlyFiles: true, onlyDirectories: false }
@@ -1811,11 +1822,11 @@ export async function findFilesByGlobs(
   const representatives = [...candidatesByFile.entries()].map(([identity, candidates]) =>
     chooseRepresentative(candidates, identity),
   );
-  if (!hasReadConfinement()) {
+  if (!confined) {
     return representatives.toSorted();
   }
-  // Under a read confinement a result that resolves out of the confined root
-  // is not reported, so a loader never sees a file it would be refused.
+  // Nor is a result that resolves out of it, so a loader never sees a file it
+  // would be refused.
   const refused = await mapWithConcurrency({
     items: representatives,
     limit: ENTRY_CLASSIFY_CONCURRENCY,

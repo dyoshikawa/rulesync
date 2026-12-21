@@ -122,7 +122,9 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
       );
     });
 
-    it("does not copy a rule reached through a rules directory linked outside the project", async () => {
+    it("does not walk a rules directory linked outside the project, and reports it once", async () => {
+      await writeFileContent(join(outsideDir, "second.md"), `${SECRET}\n`);
+      await writeFileContent(join(outsideDir, "nested", "third.md"), `${SECRET}\n`);
       await ensureDir(join(projectDir, ".claude"));
       await symlink(outsideDir, join(projectDir, ".claude", "rules"), "dir");
       const logger = createMockLogger();
@@ -131,11 +133,73 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
 
       expect(result.rulesCount).toBe(0);
       expect(await fileExists(join(projectDir, ".rulesync", "rules", "secret.md"))).toBe(false);
-      expect(warnings(logger)).toEqual(
-        expect.arrayContaining([
-          expect.stringMatching(/Not reading "\.claude\/rules\/secret\.md" on import/),
-        ]),
-      );
+      expect(warnings(logger).filter((message) => message.startsWith("Not reading"))).toEqual([
+        expect.stringMatching(/^Not reading "\.claude\/rules" on import: .*symbolic link/),
+      ]);
+    });
+
+    describe("an output root inside .rulesync/", () => {
+      const nestedRoot = (): string => join(projectDir, ".rulesync", "x");
+
+      /** Every file under `.rulesync/rules/` holding the outside content. */
+      const importedRulesHoldingSecret = async (): Promise<string[]> => {
+        const rulesDir = join(projectDir, ".rulesync", "rules");
+        if (!(await directoryExists(rulesDir))) {
+          return [];
+        }
+        const holding: string[] = [];
+        for (const path of await listFilePathsRecursively(rulesDir)) {
+          if ((await readFileContent(join(rulesDir, path))).includes(SECRET)) {
+            holding.push(path);
+          }
+        }
+        return holding;
+      };
+
+      beforeEach(async () => {
+        await ensureDir(join(nestedRoot(), ".claude", "rules"));
+        await symlink(join(outsideDir, "secret.md"), join(nestedRoot(), "CLAUDE.md"));
+        await symlink(
+          join(outsideDir, "secret.md"),
+          join(nestedRoot(), ".claude", "rules", "k.md"),
+        );
+      });
+
+      it("is still confined on import", async () => {
+        const logger = createMockLogger();
+
+        await importFromTool({
+          config: createConfig({ outputRoots: [nestedRoot()] }),
+          tool: "claudecode",
+          logger,
+        });
+
+        expect(await importedRulesHoldingSecret()).toEqual([]);
+        expect(warnings(logger)).toEqual(
+          expect.arrayContaining([
+            expect.stringMatching(/Not reading "\.rulesync\/x\/CLAUDE\.md" on import/),
+            expect.stringMatching(/Not reading "\.rulesync\/x\/\.claude\/rules\/k\.md" on import/),
+          ]),
+        );
+      });
+
+      it("is still confined on convert", async () => {
+        const logger = createMockLogger();
+
+        await convertFromTool({
+          config: createConfig({ outputRoots: [nestedRoot()], targets: ["claudecode", "cursor"] }),
+          fromTool: "claudecode",
+          toTools: ["cursor"],
+          logger,
+        });
+
+        expect(await fileExists(join(nestedRoot(), ".cursor", "rules", "k.mdc"))).toBe(false);
+        expect(warnings(logger)).toEqual(
+          expect.arrayContaining([
+            expect.stringMatching(/Not reading "\.rulesync\/x\/\.claude\/rules\/k\.md" on convert/),
+          ]),
+        );
+      });
     });
 
     it("does not copy a command, an MCP config or an ignore file linked outside the project", async () => {
@@ -427,6 +491,50 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
           expect.stringMatching(/Not reading "\.claude\/skills\/linked" on import/),
           expect.stringMatching(/Not reading "\.claude\/skills\/main\/SKILL\.md" on import/),
         ]),
+      );
+    });
+
+    it("keeps reading a shared skill linked into .rulesync/skills while it imports", async () => {
+      // The documented shared-skill setup: the rulesync source is a link to a
+      // tree outside the project. Antigravity's import consults it to tell a
+      // skill from a command's output, so a confinement that reached into
+      // `.rulesync/` would refuse it.
+      const sharedSkillMd = [
+        "---",
+        "name: deploy",
+        "description: Shared",
+        'targets: ["*"]',
+        "---",
+        "Shared.",
+      ].join("\n");
+      await writeFileContent(join(outsideDir, "shared", "deploy", "SKILL.md"), sharedSkillMd);
+      await ensureDir(join(projectDir, ".rulesync", "skills"));
+      await symlink(
+        join(outsideDir, "shared", "deploy"),
+        join(projectDir, ".rulesync", "skills", "deploy"),
+        "dir",
+      );
+      await writeFileContent(
+        join(projectDir, ".rulesync", "commands", "deploy.md"),
+        ["---", "description: Deploy", 'targets: ["*"]', "---", "Deploy it."].join("\n"),
+      );
+      await writeFileContent(
+        join(projectDir, ".agents", "skills", "deploy", "SKILL.md"),
+        skillMd("deploy"),
+      );
+      const logger = createMockLogger();
+
+      await importFromTool({
+        config: createConfig({ targets: ["antigravity-ide"], features: ["skills"] }),
+        tool: "antigravity-ide",
+        logger,
+      });
+
+      expect(warnings(logger)).not.toEqual(
+        expect.arrayContaining([expect.stringContaining("Not reading")]),
+      );
+      expect(await readFileContent(join(outsideDir, "shared", "deploy", "SKILL.md"))).toBe(
+        sharedSkillMd,
       );
     });
 

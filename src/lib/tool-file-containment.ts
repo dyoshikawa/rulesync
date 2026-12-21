@@ -47,11 +47,16 @@ export async function loadInsideOutputRoot<T>({
   const { result, refusedPaths } = await withReadConfinement({
     rootPath: outputRoot,
     // The processors `import` and `convert` create are given no input roots,
-    // so the sources they consult are the ones in the working directory.
+    // so the sources they consult are the ones in the working directory. An
+    // output root inside that tree stays confined (see `withReadConfinement`).
     exemptPaths: [join(process.cwd(), RULESYNC_RELATIVE_DIR_PATH)],
-    onRefused: ({ filePath, rootPath }) => {
+    onRefused: ({ filePath, realPath, rootPath }) => {
+      const reason =
+        realPath === undefined
+          ? "it cannot be resolved to a real path"
+          : `it resolves outside ${quoteForLog(displayPath({ filePath: rootPath }))} through a symbolic link`;
       logger.warn(
-        `Not reading ${quoteForLog(displayPath({ filePath }))} on ${operation}: it resolves outside ${quoteForLog(displayPath({ filePath: rootPath }))} through a symbolic link, so its content is not ${operation === "import" ? "imported" : "converted"}.`,
+        `Not reading ${quoteForLog(displayPath({ filePath }))} on ${operation}: ${reason}, so its content is not ${operation === "import" ? "imported" : "converted"}.`,
       );
     },
     operation: load,

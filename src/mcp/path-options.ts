@@ -2,6 +2,7 @@ import { lstat, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { Config } from "../config/config.js";
+import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import { redactSourceForLog } from "../lib/source-credentials.js";
 
 /**
@@ -102,6 +103,37 @@ export async function assertConfigRootsWithinCwd({ config }: { config: Config })
     paths: config.getInputRoots(),
     label: "inputRoots (as resolved from the configuration file)",
   });
+}
+
+/**
+ * Rejects an output root that lies inside the project's `.rulesync/` source
+ * directory, spelled so or through a symbolic link, for an MCP `import` or
+ * `convert`. Both read a tool's files under the output root and copy what
+ * they read into `.rulesync/` or into other tools' files; a root inside the
+ * sources is never a tool's own tree, and an agent pointed at one could have
+ * the sources' links read as tool files.
+ */
+export async function assertOutputRootsOutsideRulesyncDir({
+  paths,
+  label,
+}: {
+  paths: readonly string[];
+  label: string;
+}): Promise<void> {
+  const cwd = resolve(process.cwd());
+  const rulesyncDir = join(cwd, RULESYNC_RELATIVE_DIR_PATH);
+  const realRulesyncDir = await realpathOfLongestExistingPrefix(rulesyncDir);
+  for (const path of paths) {
+    const target = resolve(cwd, path);
+    if (
+      isWithin({ root: rulesyncDir, path: target }) ||
+      isWithin({ root: realRulesyncDir, path: await realpathOfLongestExistingPrefix(target) })
+    ) {
+      throw new Error(
+        `${label} must not lie inside the ${RULESYNC_RELATIVE_DIR_PATH} source directory.`,
+      );
+    }
+  }
 }
 
 function isWithin({ root, path }: { root: string; path: string }): boolean {
