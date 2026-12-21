@@ -85,13 +85,26 @@ export abstract class ToolPermissions extends ToolFile {
   abstract toRulesyncPermissions(params?: { logger?: Logger }): RulesyncPermissions;
 
   /**
-   * Keys of the tool's own block in `.rulesync/permissions.jsonc` this file
-   * gives no reading of, because what they are generated into cannot be read
-   * back. An import keeps their existing values instead of dropping them with
-   * the rest of the block. None by default.
+   * What an import reads from this file once written: `toRulesyncPermissions`
+   * of the file as `fromFile` would load it. A translator whose `fromFile`
+   * reshapes the file before reading it (OpenCode V2) overrides this, so a
+   * generated file can be read back in memory (see
+   * `PermissionsProcessor.readBackGenerated`).
    */
-  getOverrideKeysNotRead(): string[] {
-    return [];
+  toImportedRulesyncPermissions(params?: { logger?: Logger }): RulesyncPermissions {
+    return this.toRulesyncPermissions(params);
+  }
+
+  /**
+   * The values of the tool's own block in `.rulesync/permissions.jsonc`
+   * (`existingBlock`) this file gives no reading of, because what they are
+   * generated into cannot be read back. An import keeps them instead of
+   * dropping them with the rest of the block. None by default.
+   */
+  getOverrideValuesNotRead(_params: {
+    existingBlock: Record<string, unknown>;
+  }): Record<string, unknown> {
+    return {};
   }
 
   protected toRulesyncPermissionsDefault({

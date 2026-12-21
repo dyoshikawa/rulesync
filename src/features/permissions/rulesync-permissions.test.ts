@@ -1629,10 +1629,130 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
       existing: { permission: { Read: { "*": "allow", "**/.env": "deny" } }, amp },
       imported: { permission: {} },
       toolTarget: "amp",
-      keptBlockKeys: ["permissions", "permission"],
+      keptBlock: (existingBlock) => existingBlock,
     });
 
     expect(merged).toEqual({ permission: { Read: { "*": "allow", "**/.env": "deny" } }, amp });
+  });
+
+  // `baseline` is what the import reads back from a generate: `full` of the
+  // document as it is, `shared` of the shared block alone.
+  describe("with the read-back baseline", () => {
+    it("keeps the document as it is when the import reads back what generate wrote", () => {
+      const logger = createMockLogger();
+      const existing = {
+        permission: { edit: { "*": "ask" }, write: { ".env": "deny" } },
+        claudecode: { permission: { webfetch: { "*": "deny" } } },
+      };
+      // Claude Code writes the `write` path rule as `Edit(.env)`.
+      const readBack = { edit: { "*": "ask", ".env": "deny" }, webfetch: { "*": "deny" } };
+      const merged = RulesyncPermissions.mergeImportedJson({
+        existing,
+        imported: { permission: readBack },
+        toolTarget: "claudecode",
+        categoryScope: PermissionsProcessor.getImportedCategoryScope("claudecode"),
+        baseline: { full: readBack, shared: { edit: { "*": "ask", ".env": "deny" } } },
+        logger,
+      });
+
+      expect(merged).toEqual(existing);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    // Cursor cannot write `*: ask`: what it lost is no change of the user's.
+    it("keeps a shared category the tool's format could not carry", () => {
+      const logger = createMockLogger();
+      const merged = RulesyncPermissions.mergeImportedJson({
+        existing: {
+          permission: { bash: { "*": "ask", "rm *": "deny" } },
+          cursor: { permission: { webfetch: { "*": "deny" } } },
+        },
+        imported: {
+          permission: {
+            bash: { "rm *": "deny" },
+            read: { "**/.env": "deny" },
+            webfetch: { "*": "deny" },
+          },
+        },
+        toolTarget: "cursor",
+        baseline: {
+          full: { bash: { "rm *": "deny" }, webfetch: { "*": "deny" } },
+          shared: { bash: { "rm *": "deny" } },
+        },
+        logger,
+      });
+
+      expect(merged).toEqual({
+        permission: { bash: { "*": "ask", "rm *": "deny" }, read: { "**/.env": "deny" } },
+        cursor: { permission: { webfetch: { "*": "deny" } } },
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    // Only the user's changes count: the stricter one reaches the shared
+    // block, and the looser one keeps the tool's value in its block.
+    it("splits a tool's changes between the shared block and its own block", () => {
+      const logger = createMockLogger();
+      const merged = RulesyncPermissions.mergeImportedJson({
+        existing: {
+          permission: { bash: { "*": "ask", "rm *": "deny" } },
+          cursor: { permission: { webfetch: { "*": "deny" } } },
+        },
+        imported: {
+          permission: {
+            bash: { "rm *": "deny", "git *": "allow", "curl *": "deny" },
+            webfetch: { "*": "deny" },
+          },
+        },
+        toolTarget: "cursor",
+        baseline: {
+          full: { bash: { "rm *": "deny" }, webfetch: { "*": "deny" } },
+          shared: { bash: { "rm *": "deny" } },
+        },
+        logger,
+      });
+
+      expect(merged).toEqual({
+        permission: { bash: { "*": "ask", "rm *": "deny", "curl *": "deny" } },
+        cursor: {
+          permission: {
+            webfetch: { "*": "deny" },
+            bash: { "git *": "allow", "*": "ask", "rm *": "deny", "curl *": "deny" },
+          },
+        },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('went to "cursor.permission.bash" instead'),
+      );
+    });
+
+    // OpenCode's import writes its tool-only `skill` key into the block; that
+    // is no block the user shaped the tool with, so a new native allow is
+    // shared, and reported, since every tool gets it.
+    it("shares a looser change beside a block key the import created itself", () => {
+      const logger = createMockLogger();
+      const opencode = { permission: { skill: { "*": "allow" } } };
+      const merged = RulesyncPermissions.mergeImportedJson({
+        existing: { permission: { bash: { "rm *": "deny" } }, opencode },
+        imported: { permission: { bash: { "rm *": "deny", "git *": "allow" } }, opencode },
+        toolTarget: "opencode",
+        categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),
+        baseline: { full: { bash: { "rm *": "deny" } }, shared: { bash: { "rm *": "deny" } } },
+        logger,
+      });
+
+      expect(merged).toEqual({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+        opencode,
+      });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('loosened the shared "permission.bash"'),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"git *": no rule -> allow'),
+      );
+    });
   });
 
   it("adds no empty shared category when every folded rule was the block's", () => {
@@ -1779,5 +1899,39 @@ describe("RulesyncPermissions deprecated target aliases", () => {
       permission: { bash: { "git *": "allow" } },
       grokbuild: { permission: { bash: { "rm *": "deny" } } },
     });
+  });
+});
+
+describe("RulesyncPermissions.warnHiddenSharedRestrictions", () => {
+  it("warns about the shared restrictions a block key keeps from the tool", () => {
+    const logger = createMockLogger();
+    makeInstance({
+      permission: {
+        write: { "*": "ask", ".env": "deny", "dist/**": "allow" },
+        read: { ".env": "deny" },
+      },
+      cursor: { permission: { write: { "src/**": "allow" } } },
+    }).warnHiddenSharedRestrictions({ toolTarget: "cursor", logger });
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'The "cursor.permission.write" rules replace the shared "permission.write" rules for cursor, so cursor does not get the shared "*": ask, ".env": deny',
+      ),
+    );
+  });
+
+  it("does not warn about a restriction the block names or covers as strictly", () => {
+    const logger = createMockLogger();
+    makeInstance({
+      permission: { bash: { "rm *": "deny", "git push *": "ask" } },
+      opencode: { permission: { bash: { "rm *": "allow", "git *": "ask" } } },
+    }).warnHiddenSharedRestrictions({
+      toolTarget: "opencode",
+      categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),
+      logger,
+    });
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 });

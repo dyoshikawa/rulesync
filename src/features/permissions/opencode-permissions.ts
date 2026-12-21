@@ -552,6 +552,20 @@ export class OpencodePermissions extends ToolPermissions {
     const parsed = overlays
       .map(({ config }): unknown => config)
       .reduce(mergeOpencodeConfigValues, parseJsonc(fileContent ?? "{}"));
+    return new this({
+      outputRoot,
+      relativeDirPath: basePaths.relativeDirPath,
+      relativeFilePath,
+      fileContent: JSON.stringify(this.toImportedJson(parsed), null, 2),
+      validate,
+    });
+  }
+
+  /**
+   * A config as `fromFile` loads it: for a V2 layout, the `permissions` array
+   * folded into the `permission` map (see `mergeV2PermissionRules`).
+   */
+  private static toImportedJson(parsed: unknown): Record<string, unknown> {
     const record = toRecord(parsed);
     // Read as an own property rather than through the prototype chain:
     // `jsonc-parser` assigns keys with `obj[key] = value`, so a literal
@@ -560,18 +574,29 @@ export class OpencodePermissions extends ToolPermissions {
     // block that the word "permission" never appears next to in the file.
     const v1Permission = Object.hasOwn(record, "permission") ? (record.permission ?? {}) : {};
     const { permissions: v2Rules, ...rest } = record;
-    const nextJson = {
+    return {
       ...rest,
       permission: this.mergeV2PermissionRules({ v1Permission, v2Rules }),
     };
+  }
 
-    return new this({
-      outputRoot,
-      relativeDirPath: basePaths.relativeDirPath,
-      relativeFilePath,
-      fileContent: JSON.stringify(nextJson, null, 2),
-      validate,
-    });
+  /**
+   * A generated config keeps OpenCode V2's `permissions` array, which only
+   * `fromFile` folds into the map `toRulesyncPermissions` reads.
+   */
+  override toImportedRulesyncPermissions(): RulesyncPermissions {
+    const ctor = this.constructor as typeof OpencodePermissions;
+    return new ctor({
+      outputRoot: this.getOutputRoot(),
+      relativeDirPath: this.getRelativeDirPath(),
+      relativeFilePath: this.getRelativeFilePath(),
+      fileContent: JSON.stringify(
+        ctor.toImportedJson(parseJsonc(this.getFileContent() || "{}")),
+        null,
+        2,
+      ),
+      validate: false,
+    }).toRulesyncPermissions();
   }
 
   /**

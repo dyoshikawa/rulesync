@@ -279,11 +279,12 @@ describe("E2E: permissions", () => {
     const imported = JSON.parse(
       await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
     );
-    // The import merges into the existing canonical file, so `bash` is kept.
-    const expected = { "CHANGELOG.md": "ask", "crates/protocol/**": "deny" };
+    // The constitution reads back as what a generate of the canonical file
+    // gives, so the import changes nothing: CodeWhale cannot carry the
+    // `src/**` allow, which is no change made in CodeWhale.
     expect(imported.permission).toEqual({
-      write: expected,
-      edit: expected,
+      write: { "crates/protocol/**": "deny", "src/**": "allow" },
+      edit: { "CHANGELOG.md": "ask" },
       bash: { "rm *": "deny" },
     });
   });
@@ -2108,9 +2109,10 @@ describe("E2E: permissions (import)", () => {
     );
     await runImport({ target: "amp", features: "permissions" });
     const first = JSON.parse(await readFileContent(permissionsPath));
-    // The other tools get the project-relative pattern covering Amp's glob;
+    // The other tools get the project-relative pattern covering Amp's glob,
+    // and no allow, since that glob also matched files outside the project;
     // Amp keeps its entry and its own rules.
-    expect(first.permission.Read).toEqual({ "*": "allow", "**/.env": "deny" });
+    expect(first.permission.Read).toEqual({ "*": "ask", "**/.env": "deny" });
     expect(first.amp).toEqual({ permissions: [reject], permission: { Read: { "*": "allow" } } });
 
     await runGenerate({ target: "amp", features: "permissions" });
@@ -2128,6 +2130,81 @@ describe("E2E: permissions (import)", () => {
     expect(
       JSON.parse(await readFileContent(settingsPath))["amp.tools.disable"] ?? [],
     ).not.toContain("Read");
+  });
+
+  // A tool's format can lose shared rules (Claude Code reads a `write` path
+  // rule back as `edit`, Cursor and Roo Code cannot write `*: ask`): an import
+  // right after a generate must not take that loss for a change.
+  it.each(["claudecode", "cursor", "roo"])(
+    "should leave .rulesync/permissions.jsonc unchanged on a %s generate and import",
+    async (target) => {
+      const testDir = getTestDir();
+      const permissionsPath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+      const document = {
+        permission: {
+          bash: { "*": "ask", "git *": "allow", "rm *": "deny" },
+          read: { "*": "allow", "**/.env": "deny" },
+          edit: { "*": "ask" },
+          write: { ".env": "deny" },
+        },
+        [target]: { permission: { webfetch: { "*": "deny" } } },
+      };
+      await writeFileContent(permissionsPath, JSON.stringify(document, null, 2));
+
+      await runGenerate({ target, features: "permissions" });
+      await runImport({ target, features: "permissions" });
+
+      expect(JSON.parse(await readFileContent(permissionsPath))).toEqual(document);
+    },
+  );
+
+  // A key the import writes into the block itself (OpenCode-only `skill`) is
+  // not one the user shaped the tool with: a new native allow is shared.
+  it("should share a new OpenCode allow beside a skill key its import created", async () => {
+    const testDir = getTestDir();
+    const permissionsPath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    await writeFileContent(
+      permissionsPath,
+      JSON.stringify({
+        permission: { bash: { "rm *": "deny" } },
+        opencode: { permission: { skill: { "*": "allow" } } },
+      }),
+    );
+    await runGenerate({ target: "opencode", features: "permissions" });
+    const configPath = join(testDir, "opencode.jsonc");
+    const config = JSON.parse(await readFileContent(configPath));
+    config.permissions.push({ action: "bash", resource: "git *", effect: "allow" });
+    await writeFileContent(configPath, JSON.stringify(config, null, 2));
+
+    await runImport({ target: "opencode", features: "permissions" });
+
+    expect(JSON.parse(await readFileContent(permissionsPath))).toEqual({
+      permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      opencode: { permission: { skill: { "*": "allow" } } },
+    });
+  });
+
+  it("should keep a native change to an OpenCode-scoped category in the opencode block", async () => {
+    const testDir = getTestDir();
+    const permissionsPath = join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    await writeFileContent(
+      permissionsPath,
+      JSON.stringify({
+        permission: { bash: { "rm *": "deny" } },
+        opencode: { permission: { bash: { "git *": "allow" } } },
+      }),
+    );
+    await runGenerate({ target: "opencode", features: "permissions" });
+    const configPath = join(testDir, "opencode.jsonc");
+    const config = JSON.parse(await readFileContent(configPath));
+    config.permissions.push({ action: "bash", resource: "npm *", effect: "allow" });
+    await writeFileContent(configPath, JSON.stringify(config, null, 2));
+
+    await runImport({ target: "opencode", features: "permissions" });
+
+    const content = JSON.parse(await readFileContent(permissionsPath));
+    expect(content.permission).toEqual({ bash: { "rm *": "deny" } });
+    expect(content.opencode.permission.bash).toMatchObject({ "git *": "allow", "npm *": "allow" });
   });
 
   it("should import codexcli permissions into .rulesync/permissions.jsonc", async () => {
@@ -2722,9 +2799,11 @@ enabled = true
     const content = JSON.parse(
       await readFileContent(join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH)),
     );
-    // Roo Code maps only shell commands, so it replaces the `bash` category and
-    // leaves the categories the Claude Code import produced in place.
-    expect(content.permission.bash).toEqual({ "npm ": "allow" });
+    // Roo Code maps only shell commands, so the categories the Claude Code
+    // import produced stay in place. Its `bash` adds `npm `; a generate would
+    // not have written the `git *` glob allow (literal text in Roo Code), so
+    // its absence there is no change made in Roo Code, and it stays.
+    expect(content.permission.bash).toEqual({ "npm ": "allow", "git *": "allow" });
     expect(content.permission.edit).toEqual({ "src/**": "allow" });
     expect(content.permission.read).toEqual({ ".env": "deny" });
   });
@@ -2779,6 +2858,42 @@ describe("E2E: permissions (global mode)", () => {
       expect(generated).toContain("rm *");
     },
   );
+
+  // Junie has no `deny` (it writes `ask`) and no `webfetch`: an import right
+  // after a generate must not take that for a change.
+  it("should leave ~/.rulesync/permissions.jsonc unchanged on a junie generate and import", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const document = {
+      permission: {
+        bash: { "git *": "allow", "rm *": "deny" },
+        read: { "**/.env": "deny" },
+        edit: { "*": "ask" },
+      },
+      junie: { permission: { webfetch: { "*": "deny" } } },
+    };
+    await writeFileContent(
+      join(projectDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify(document, null, 2),
+    );
+    const homePermissionsPath = join(homeDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH);
+    await writeFileContent(homePermissionsPath, JSON.stringify(document, null, 2));
+
+    await runGenerate({
+      target: "junie",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+    await runImport({
+      target: "junie",
+      features: "permissions",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    expect(JSON.parse(await readFileContent(homePermissionsPath))).toEqual(document);
+  });
 
   it("should generate and import bob permissions in ~/.bob/settings/settings.json (global-only)", async () => {
     const projectDir = getProjectDir();

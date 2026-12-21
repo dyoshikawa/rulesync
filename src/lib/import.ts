@@ -342,14 +342,46 @@ async function importSkillsCore(params: {
  * than something to overwrite. Comments in a JSONC source are kept wherever
  * the edit allows.
  */
+/**
+ * What the import reads back from a generate of the existing document, as it
+ * is (`full`) and without the tool's own `permission` block (`shared`), for
+ * `RulesyncPermissions.mergeImportedJson`; `undefined` when either cannot be
+ * worked out, which leaves the merge to compare with the shared block itself.
+ */
+async function readBackPermissionsBaseline({
+  processor,
+  existing,
+  withContent,
+  tool,
+}: {
+  processor: PermissionsProcessor | undefined;
+  existing: Record<string, unknown>;
+  withContent: (fileContent: string) => RulesyncPermissions;
+  tool: ToolTarget;
+}): Promise<{ full: unknown; shared: unknown } | undefined> {
+  if (processor === undefined) {
+    return undefined;
+  }
+  const readBack = async (json: Record<string, unknown>) =>
+    (await processor.readBackGenerated({ rulesyncPermissions: withContent(JSON.stringify(json)) }))
+      ?.permission;
+  const full = await readBack(existing);
+  const shared = await readBack(
+    RulesyncPermissions.withoutToolScopedPermission({ json: existing, toolTarget: tool }),
+  );
+  return full === undefined || shared === undefined ? undefined : { full, shared };
+}
+
 async function mergeIntoExistingPermissions({
   files,
-  keptBlockKeys,
+  keptBlock,
+  processor,
   tool,
   logger,
 }: {
   files: RulesyncFile[];
-  keptBlockKeys: readonly string[];
+  keptBlock: (existingBlock: Record<string, unknown>) => Record<string, unknown>;
+  processor: PermissionsProcessor | undefined;
   tool: ToolTarget;
   logger: Logger;
 }): Promise<RulesyncFile[]> {
@@ -378,6 +410,12 @@ async function mergeIntoExistingPermissions({
     );
   }
 
+  const baseline = await readBackPermissionsBaseline({
+    processor,
+    existing,
+    withContent,
+    tool,
+  });
   const merged = files.reduce(
     (document, file) =>
       file instanceof RulesyncPermissions
@@ -386,7 +424,8 @@ async function mergeIntoExistingPermissions({
             imported: file.getJson(),
             toolTarget: tool,
             categoryScope: PermissionsProcessor.getImportedCategoryScope(tool),
-            keptBlockKeys,
+            keptBlock,
+            baseline,
             logger,
           })
         : document,
@@ -423,6 +462,7 @@ type ImportStrategy = {
   postConvert?: (params: {
     files: RulesyncFile[];
     toolFiles: ToolFile[];
+    processor: FeatureProcessor;
     tool: ToolTarget;
     logger: Logger;
   }) => Promise<RulesyncFile[]>;
@@ -478,7 +518,7 @@ async function runFeatureImport({
     tool,
   });
   const rulesyncFiles = strategy.postConvert
-    ? await strategy.postConvert({ files: convertedFiles, toolFiles, tool, logger })
+    ? await strategy.postConvert({ files: convertedFiles, toolFiles, processor, tool, logger })
     : convertedFiles;
   const { count: writtenCount } = await processor.writeAiFiles(rulesyncFiles);
 
@@ -618,16 +658,21 @@ const PERMISSIONS_IMPORT_STRATEGY: ImportStrategy = {
       logger,
     }),
   missingLabel: "permissions files",
-  postConvert: async ({ files, toolFiles, tool, logger }) =>
+  postConvert: async ({ files, toolFiles, processor, tool, logger }) =>
     mergeIntoExistingPermissions({
       files: await applyRulesyncSourcePath({
         files,
         paths: RulesyncPermissions.getSettablePaths(),
         sourceClass: RulesyncPermissions,
       }),
-      keptBlockKeys: toolFiles.flatMap((file) =>
-        file instanceof ToolPermissions ? file.getOverrideKeysNotRead() : [],
-      ),
+      keptBlock: (existingBlock) =>
+        Object.assign(
+          {},
+          ...toolFiles.map((file) =>
+            file instanceof ToolPermissions ? file.getOverrideValuesNotRead({ existingBlock }) : {},
+          ),
+        ),
+      processor: processor instanceof PermissionsProcessor ? processor : undefined,
       tool,
       logger,
     }),

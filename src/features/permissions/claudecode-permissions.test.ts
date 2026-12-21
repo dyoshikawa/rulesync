@@ -306,15 +306,23 @@ describe("ClaudecodePermissions", () => {
             relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
             relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
             fileContent: JSON.stringify({
-              permission: { bash: { "npm run deploy:*": "deny", "git *": "allow" } },
+              permission: {
+                bash: { "npm run deploy:*": "deny", "npm run build:*": "allow", "git *": "allow" },
+              },
             }),
           }),
           logger: mockLogger,
         });
 
         expect(warnSpy).toHaveBeenCalledTimes(1);
-        expect(warnSpy).toHaveBeenCalledWith(
-          expect.stringContaining("'Bash(npm run deploy:*)' match the command followed by a space"),
+        const [message] = warnSpy.mock.calls[0] ?? [];
+        expect(message).toContain("match the command followed by a space");
+        // Dropping the colon widens a deny safely, but an allow it would widen.
+        expect(message).toContain(
+          "For the deny or ask rule(s) 'Bash(npm run deploy:*)', write the pattern without the colon",
+        );
+        expect(message).toContain(
+          "For the allow rule(s) 'Bash(npm run build:*)', dropping the colon would allow more",
         );
       });
 

@@ -1815,18 +1815,38 @@ function isLegacyPrefixPattern({
 
 /**
  * Warn that Claude Code reads the trailing `:*` of `entries` as ` *`, so they
- * do not match the command followed by a colon.
+ * do not match the command followed by a colon. The advice depends on the
+ * action: dropping the colon covers both readings, which a `deny` or `ask`
+ * can afford and an `allow` cannot.
  */
-function warnColonStarPatterns({ entries, logger }: { entries: string[]; logger?: Logger }): void {
+function warnColonStarPatterns({
+  entries,
+  logger,
+}: {
+  entries: Array<{ entry: string; action: PermissionAction }>;
+  logger?: Logger;
+}): void {
   if (entries.length === 0) {
     return;
   }
+  const quote = (list: typeof entries) => list.map(({ entry }) => `'${entry}'`).join(", ");
+  const restricting = entries.filter(({ action }) => action !== "allow");
+  const allowing = entries.filter(({ action }) => action === "allow");
+  const advice = [
+    restricting.length > 0
+      ? `For the deny or ask rule(s) ${quote(restricting)}, write the pattern without the ` +
+        `colon ('npm run deploy*') to cover both.`
+      : "",
+    allowing.length > 0
+      ? `For the allow rule(s) ${quote(allowing)}, dropping the colon would allow more ` +
+        `commands; name the commands to allow instead ('npm run deploy:prod').`
+      : "",
+  ].filter((part) => part !== "");
   logger?.warn(
     `Claude Code permissions: Claude Code reads a trailing ':*' as its legacy spelling of ` +
-      `' *', so ${entries.map((entry) => `'${entry}'`).join(", ")} match the command ` +
-      `followed by a space and arguments, not by a colon ('npm run deploy:*' matches ` +
-      `'npm run deploy prod', not 'npm run deploy:prod'). Write the pattern without the ` +
-      `colon ('npm run deploy*') to cover both.`,
+      `' *', so ${quote(entries)} match the command followed by a space and arguments, ` +
+      `not by a colon ('npm run deploy:*' matches 'npm run deploy prod', not ` +
+      `'npm run deploy:prod'). ${advice.join(" ")}`,
   );
 }
 
@@ -1851,7 +1871,7 @@ function convertRulesyncToClaudePermissions({
   const actionByEntry = new Map<string, PermissionAction>();
 
   const allToolsPatterns: string[] = [];
-  const colonStarPatterns: string[] = [];
+  const colonStarPatterns: Array<{ entry: string; action: PermissionAction }> = [];
 
   const categories = Object.keys(config.permission);
   if (categories.includes("skill") && categories.includes("Skill")) {
@@ -1875,7 +1895,7 @@ function convertRulesyncToClaudePermissions({
     for (const [pattern, action] of Object.entries(rules)) {
       const entry = buildClaudePermissionEntry(claudeToolName, pattern);
       if (isLegacyPrefixPattern({ toolName: claudeToolName, pattern })) {
-        colonStarPatterns.push(entry);
+        colonStarPatterns.push({ entry, action });
       }
       if (claudeToolName === "Skill" && !isDocumentedClaudeSkillPattern(pattern)) {
         logger?.warn(

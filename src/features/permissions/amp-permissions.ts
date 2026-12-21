@@ -281,25 +281,46 @@ function ampPathGlobToGitignore(glob: string): string[] | undefined {
   return uniq(patterns.map((pattern) => pattern.replace(/\*\*(?:\/\*\*)+/g, "**")));
 }
 
+/** How a restricting entry's matcher, or one of its patterns, is imported. */
+type RestrictionReading = {
+  /** The canonical patterns, or `undefined` for the whole tool. */
+  patterns?: string[];
+  /** Why the patterns cover more calls than the matcher did. */
+  widenedBecause: string[];
+  /** How each `path` pattern was read as project-relative ones. */
+  pathReadings: string[];
+  /**
+   * Whether a `path` pattern also matches files outside the project, which
+   * no project-relative pattern covers.
+   */
+  reachesOutside: boolean;
+};
+
 /**
  * The canonical patterns one pattern of a restricting entry's `key` matcher
- * comes to (`undefined` for the whole tool), and why they cover more calls
- * than it did. A `/regex/` is read as the glob that covers it (see
+ * comes to. A `/regex/` is read as the glob that covers it (see
  * {@link regexToCoveringGlob}); a `path` glob as the project-relative
- * patterns that cover it (see {@link ampPathGlobToGitignore}), which is
- * always reported, since Amp and the other tools match paths differently.
+ * patterns that cover the project's files it matches (see
+ * {@link ampPathGlobToGitignore}). Amp matches it against the absolute path,
+ * so one that starts with `*` matches files outside the project too, which
+ * those patterns do not cover.
  */
-function toCanonicalPatterns({ key, pattern }: { key: string; pattern: string }): {
-  patterns?: string[];
-  widenedBecause: string[];
-} {
+function toCanonicalPatterns({
+  key,
+  pattern,
+}: {
+  key: string;
+  pattern: string;
+}): RestrictionReading {
   const quoted = `its "${key}" pattern ${JSON.stringify(pattern)}`;
   let glob = pattern;
   const widenedBecause: string[] = [];
+  const reading = { pathReadings: [], reachesOutside: false };
   if (isRegexPattern(pattern)) {
     const covering = regexToCoveringGlob(pattern);
     if (covering === undefined) {
       return {
+        ...reading,
         widenedBecause: [
           `${quoted} is a regular expression no rulesync pattern narrower than the whole tool covers`,
         ],
@@ -312,7 +333,7 @@ function toCanonicalPatterns({ key, pattern }: { key: string; pattern: string })
       );
     }
   }
-  if (key !== "path") return { patterns: [glob], widenedBecause };
+  if (key !== "path") return { ...reading, patterns: [glob], widenedBecause };
   const paths = ampPathGlobToGitignore(glob);
   if (paths === undefined) {
     widenedBecause.push(
@@ -320,12 +341,17 @@ function toCanonicalPatterns({ key, pattern }: { key: string; pattern: string })
         ? `${quoted} names absolute paths, which no rulesync path pattern (relative to the project) can`
         : `${quoted} is a path glob no rulesync path pattern narrower than the whole tool covers`,
     );
-    return { widenedBecause };
+    return { ...reading, widenedBecause };
   }
-  widenedBecause.push(
-    `Amp matches ${quoted} against the absolute path, its "*" crossing "/", so it is read as the project-relative ${paths.map((path) => JSON.stringify(path)).join(", ")}`,
-  );
-  return { patterns: paths, widenedBecause };
+  const reachesOutside = glob.startsWith("*");
+  return {
+    patterns: paths,
+    widenedBecause,
+    pathReadings: [
+      `${JSON.stringify(pattern)} as ${paths.map((path) => JSON.stringify(path)).join(", ")}, which ${reachesOutside ? "cover the files of the project it matches but not those outside it (in the home directory, say)" : "cover the files of the project it matches"}`,
+    ],
+    reachesOutside,
+  };
 }
 
 /**
@@ -343,17 +369,14 @@ function toCanonicalPatterns({ key, pattern }: { key: string; pattern: string })
  * patterns, or a regex no glob narrower than the whole tool covers, gives the
  * whole tool, as Amp's plugin does with an unusable matcher.
  */
-function restrictionPatterns(matches: unknown): {
-  patterns?: string[];
-  widenedBecause: string[];
-  reproducedForAmp: boolean;
-} {
-  if (matches === undefined) return { widenedBecause: [], reproducedForAmp: true };
+function restrictionPatterns(matches: unknown): RestrictionReading & { reproducedForAmp: boolean } {
+  const none = { pathReadings: [], reachesOutside: false };
+  if (matches === undefined) return { ...none, widenedBecause: [], reproducedForAmp: true };
   if (!isPlainObject(matches)) {
-    return { widenedBecause: ['its "matches" is not an object'], reproducedForAmp: false };
+    return { ...none, widenedBecause: ['its "matches" is not an object'], reproducedForAmp: false };
   }
   const keys = Object.keys(matches);
-  if (keys.length === 0) return { widenedBecause: [], reproducedForAmp: true };
+  if (keys.length === 0) return { ...none, widenedBecause: [], reproducedForAmp: true };
   const key = keys.includes("cmd") ? "cmd" : keys.includes("path") ? "path" : undefined;
   const widenedBecause: string[] = [];
   const others = keys.filter((other) => other !== key);
@@ -362,29 +385,37 @@ function restrictionPatterns(matches: unknown): {
       `rulesync patterns cannot express its ${others.map((other) => JSON.stringify(other)).join(", ")} matcher`,
     );
   }
-  if (key === undefined) return { widenedBecause, reproducedForAmp: false };
+  if (key === undefined) return { ...none, widenedBecause, reproducedForAmp: false };
   const value = matches[key];
   const list = typeof value === "string" ? [value] : value;
   if (!Array.isArray(list) || !list.every((pattern) => typeof pattern === "string")) {
     widenedBecause.push(`its "${key}" matcher is not a string or a list of strings`);
-    return { widenedBecause, reproducedForAmp: false };
+    return { ...none, widenedBecause, reproducedForAmp: false };
   }
   if (list.length === 0) {
     widenedBecause.push(
       `its "${key}" matcher is an empty list, which Amp's plugin applies to every call`,
     );
-    return { widenedBecause, reproducedForAmp: false };
+    return { ...none, widenedBecause, reproducedForAmp: false };
   }
   const globs: string[] = [];
+  const pathReadings: string[] = [];
+  let reachesOutside = false;
   for (const pattern of list) {
     const read = toCanonicalPatterns({ key, pattern });
     widenedBecause.push(...read.widenedBecause);
-    if (read.patterns === undefined) return { widenedBecause, reproducedForAmp: false };
+    if (read.patterns === undefined) {
+      return { pathReadings, reachesOutside, widenedBecause, reproducedForAmp: false };
+    }
     globs.push(...read.patterns);
+    pathReadings.push(...read.pathReadings);
+    reachesOutside ||= read.reachesOutside;
   }
   return {
     patterns: uniq(globs),
     widenedBecause,
+    pathReadings,
+    reachesOutside,
     reproducedForAmp: key === "cmd" && widenedBecause.length === 0,
   };
 }
@@ -402,22 +433,21 @@ function restrictionPatterns(matches: unknown): {
  * out rather than widened.
  */
 function toCanonicalRestriction(entry: AmpPermissionEntry):
-  | {
+  | (Omit<RestrictionReading, "patterns"> & {
       entries: AmpPermissionEntry[];
-      widenedBecause: string[];
       reproducedForAmp: boolean;
-    }
+    })
   | undefined {
   if (entry.action === "allow") return undefined;
   const action: AmpManagedAction = entry.action === "reject" ? "reject" : "ask";
-  const { patterns, widenedBecause, reproducedForAmp } = restrictionPatterns(entry.matches);
-  if (entry.context !== undefined) widenedBecause.push('its "context" limit is not kept');
+  const { patterns, reproducedForAmp, ...reading } = restrictionPatterns(entry.matches);
+  if (entry.context !== undefined) reading.widenedBecause.push('its "context" limit is not kept');
   return {
+    ...reading,
     entries:
       patterns === undefined
         ? [{ tool: entry.tool, action }]
         : patterns.map((cmd) => ({ tool: entry.tool, action, matches: { cmd } })),
-    widenedBecause,
     reproducedForAmp: reproducedForAmp && entry.context === undefined,
   };
 }
@@ -653,11 +683,16 @@ export class AmpPermissions extends ToolPermissions {
     // shared rule (a widened one would even disable the tool through
     // `amp.tools.disable`): Amp gets its own rules for them in `amp.permission`.
     const ampOwnTools = new Set<string>();
+    // Tools a `path` restriction of which also matches files outside the
+    // project: the project-relative patterns do not keep the other tools from
+    // those files, so the tool's allows must not reach them either.
+    const outsideTools = new Set<string>();
     const restrictions = overrideEntries.flatMap((entry) => {
       const restriction = toCanonicalRestriction(entry);
       if (restriction === undefined) return [];
       if (!restriction.reproducedForAmp) ampOwnTools.add(entry.tool);
-      warnWidenedRestriction({ entry, ...restriction, logger });
+      if (restriction.reachesOutside) outsideTools.add(entry.tool);
+      warnImportedRestriction({ entry, ...restriction, logger });
       return restriction.entries;
     });
 
@@ -666,6 +701,7 @@ export class AmpPermissions extends ToolPermissions {
       disable,
       permissions: [...restrictions, ...canonicalEntries],
     });
+    capAllowsAtAsk({ permission: config.permission, tools: outsideTools, logger });
 
     const ampOverride: Record<string, unknown> = {};
     if (overrideEntries.length > 0) {
@@ -705,11 +741,33 @@ export class AmpPermissions extends ToolPermissions {
    * Generate removes the legacy `amp.permissions` from the settings file and
    * writes the rules into a plugin that cannot be read back. A file without
    * the list says nothing about the entries kept in the `amp` override or
-   * the Amp rules in `amp.permission`, so an import keeps both.
+   * the Amp rules in `amp.permission`, so an import keeps both, except a
+   * whole-tool `deny` in `amp.permission` for a tool `amp.tools.disable` no
+   * longer lists: generate writes it there, so the tool was enabled in Amp.
    */
-  override getOverrideKeysNotRead(): string[] {
+  override getOverrideValuesNotRead({
+    existingBlock,
+  }: {
+    existingBlock: Record<string, unknown>;
+  }): Record<string, unknown> {
     const json = parseAmpSettings({ fileContent: this.getFileContent() });
-    return Object.hasOwn(json, AMP_PERMISSIONS_KEY) ? [] : ["permissions", "permission"];
+    if (Object.hasOwn(json, AMP_PERMISSIONS_KEY)) return {};
+    const kept: Record<string, unknown> = {};
+    if (Object.hasOwn(existingBlock, "permissions")) kept.permissions = existingBlock.permissions;
+    const permission = existingBlock.permission;
+    if (isPlainObject(permission)) {
+      const disabled = new Set(toDisableList(json[AMP_TOOLS_DISABLE_KEY]));
+      kept.permission = Object.fromEntries(
+        Object.entries(permission).map(([tool, rules]) => {
+          if (!isPlainObject(rules) || rules["*"] !== "deny" || disabled.has(tool)) {
+            return [tool, rules];
+          }
+          const { "*": _enabled, ...rest } = rules;
+          return [tool, rest];
+        }),
+      );
+    }
+    return kept;
   }
 
   validate(): ValidationResult {
@@ -799,20 +857,23 @@ function warnPatternsOutsideShell({
 
 /**
  * Warn that a restriction imported from the `amp` override covers more than
- * its entry did, so the shared rule can be narrowed by hand.
+ * its entry did, so the shared rule can be narrowed by hand, or reads its
+ * `path` patterns as project-relative ones.
  */
-function warnWidenedRestriction({
+function warnImportedRestriction({
   entry,
   entries,
   widenedBecause,
+  pathReadings,
   logger,
 }: {
   entry: AmpPermissionEntry;
   entries: AmpPermissionEntry[];
   widenedBecause: string[];
+  pathReadings: string[];
   logger?: Logger;
 }): void {
-  if (widenedBecause.length === 0) return;
+  if (widenedBecause.length === 0 && pathReadings.length === 0) return;
   const first = entries[0];
   if (first === undefined) return;
   const action = first.action === "reject" ? "deny" : first.action;
@@ -824,10 +885,47 @@ function warnWidenedRestriction({
     patterns.length > 0
       ? `${patterns.join(", ")} on "${entry.tool}"`
       : `every "${entry.tool}" call`;
+  const widened =
+    widenedBecause.length > 0
+      ? `, which covers more than the entry did because ${widenedBecause.join(" and ")}`
+      : "";
+  const paths =
+    pathReadings.length > 0
+      ? ` Amp matches a "path" pattern against the absolute path, its "*" crossing "/", while the other tools read paths relative to the project, so it reads ${pathReadings.join("; ")}.`
+      : "";
   warnWithFallback(
     logger,
-    `Amp: the "${AMP_PERMISSIONS_KEY}" entry ${formatEntry(entry)} is imported into the shared "permission" block as "${action}" for ${scope}, which covers more than the entry did because ${widenedBecause.join(" and ")}. Amp applied the entry before the allows that follow it, so the other tools get the wider rule rather than none. Amp itself keeps the entry in the "permissions" list of the "amp" block and its own rules for "${entry.tool}" in "amp.permission", so its behavior does not change. Narrow the shared rule in .rulesync/permissions.jsonc if it is wider than you want for the other tools.`,
+    `Amp: the "${AMP_PERMISSIONS_KEY}" entry ${formatEntry(entry)} is imported into the shared "permission" block as "${action}" for ${scope}${widened}.${paths} Amp applied the entry before the allows that follow it, so the other tools get this rule rather than none. Amp itself keeps the entry in the "permissions" list of the "amp" block and its own rules for "${entry.tool}" in "amp.permission", so its behavior does not change. Adjust the shared rule in .rulesync/permissions.jsonc if it is not what you want for the other tools.`,
   );
+}
+
+/**
+ * Cap at `ask` the shared allows of `tools`, each of which has a `path`
+ * restriction that also matches files outside the project: the
+ * project-relative patterns imported for it keep the other tools from none of
+ * those files, and an allow would let them read or change them unasked (a
+ * Claude Code `Read` allow reaches files outside the project).
+ */
+function capAllowsAtAsk({
+  permission,
+  tools,
+  logger,
+}: {
+  permission: PermissionsConfig["permission"];
+  tools: ReadonlySet<string>;
+  logger?: Logger;
+}): void {
+  for (const tool of tools) {
+    const rules = lookupOwn({ record: permission, key: tool });
+    if (rules === undefined) continue;
+    const allows = Object.keys(rules).filter((pattern) => rules[pattern] === "allow");
+    if (allows.length === 0) continue;
+    for (const pattern of allows) rules[pattern] = "ask";
+    warnWithFallback(
+      logger,
+      `Amp: a "path" pattern of a "${tool}" entry in "${AMP_PERMISSIONS_KEY}" also matches files outside the project, which the project-relative patterns the other tools get do not cover, so the "${tool}" ${allows.map((pattern) => JSON.stringify(pattern)).join(", ")} allow(s) are imported into the shared "permission" block as "ask": as an allow, another tool could reach those files without asking. Amp keeps its own rules in "amp.permission".`,
+    );
+  }
 }
 
 /**

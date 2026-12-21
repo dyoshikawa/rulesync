@@ -10,9 +10,10 @@ import type { ToolFile } from "../../types/tool-file.js";
 import { permissionsProcessorToolTargetTuple } from "../../types/tool-target-tuples.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
-import { isFileNotFoundError } from "../../utils/file.js";
-import type { Logger } from "../../utils/logger.js";
+import { createTempDirectory, isFileNotFoundError, removeTempDirectory } from "../../utils/file.js";
+import { ConsoleLogger, type Logger, withFallbackLoggerTarget } from "../../utils/logger.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
+import { isRecord } from "../../utils/type-guards.js";
 import { AmpPermissions } from "./amp-permissions.js";
 import { AntigravityCliPermissions } from "./antigravity-cli-permissions.js";
 import { AntigravityIdePermissions } from "./antigravity-ide-permissions.js";
@@ -919,6 +920,11 @@ export class PermissionsProcessor extends FeatureProcessor {
     const factory = toolPermissionsFactories.get(this.toolTarget);
     if (!factory) throw new Error(`Unsupported tool target: ${this.toolTarget}`);
 
+    rulesyncPermissions.warnHiddenSharedRestrictions({
+      toolTarget: this.toolTarget,
+      categoryScope: PermissionsProcessor.getImportedCategoryScope(this.toolTarget),
+      logger: this.logger,
+    });
     // Apply the tool-scoped `{toolname}.permission` block (if any) so the
     // translator only ever sees the effective shared `permission` record.
     const effectivePermissions = rulesyncPermissions.forTarget({
@@ -945,6 +951,51 @@ export class PermissionsProcessor extends FeatureProcessor {
   async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
     const permissions = toolFiles.filter((f): f is ToolPermissions => f instanceof ToolPermissions);
     return permissions.map((p) => p.toRulesyncPermissions({ logger: this.logger }));
+  }
+
+  /**
+   * What an import of this tool would read back right after a generate of
+   * `rulesyncPermissions` into a tool that had no files yet, worked out in
+   * memory: the tool's file is built as generate builds it, under an empty
+   * temporary root, so rules written natively in the tool's current files are
+   * not part of it, and converted back, with every warning of both steps
+   * silenced. `undefined` when either step fails.
+   */
+  async readBackGenerated({
+    rulesyncPermissions,
+  }: {
+    rulesyncPermissions: RulesyncPermissions;
+  }): Promise<Record<string, unknown> | undefined> {
+    const factory = toolPermissionsFactories.get(this.toolTarget);
+    if (!factory) return undefined;
+    const silent = new ConsoleLogger({ silent: true });
+    let emptyRoot: string | undefined;
+    try {
+      emptyRoot = await createTempDirectory("rulesync-permissions-baseline-");
+      const outputRoot = emptyRoot;
+      return await withFallbackLoggerTarget({
+        logger: silent,
+        operation: async () => {
+          const generated = await factory.class.fromRulesyncPermissions({
+            outputRoot,
+            rulesyncPermissions: rulesyncPermissions.forTarget({
+              toolTarget: this.toolTarget,
+              logger: silent,
+            }),
+            logger: silent,
+            global: this.global,
+          });
+          const json: unknown = JSON.parse(
+            generated.toImportedRulesyncPermissions({ logger: silent }).getFileContent(),
+          );
+          return isRecord(json) ? json : undefined;
+        },
+      });
+    } catch {
+      return undefined;
+    } finally {
+      if (emptyRoot !== undefined) await removeTempDirectory(emptyRoot);
+    }
   }
 
   /**
