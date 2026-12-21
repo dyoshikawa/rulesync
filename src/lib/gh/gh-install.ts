@@ -970,16 +970,16 @@ type ConfirmUserScopePin = () => Promise<string | undefined>;
  *   never creates one), every file is a regular file no larger than rulesync
  *   deploys, and the files, read back in lock order, hash to the content_hash
  *   (which covers the bytes rulesync wrote, the injected metadata included).
- * - Its pin is one rulesync could have resolved in the declared repository,
- *   and its commit is in the history of the ref it was recorded for. When
- *   that ref is still the declared one, resolveLockedGhRef checks this before
- *   the source is installed (a pin that fails it fails the source, which then
- *   keeps its entries, so nothing of it is stale); with `--update`, or after
- *   the declared ref changed, the same check is asked of the repository
- *   before the pin is trusted. A ref that only the lockfile names must also
- *   be a plain branch or tag name. That check is what each entry maps to: it
- *   asks nothing of the disk, so it only runs for an entry with stale files,
- *   once per pin.
+ * - Its commit is in the history of the declared repository. When the ref
+ *   it was recorded for is still the declared one, resolveLockedGhRef checks
+ *   the pin before the source is installed (a pin that fails it fails the
+ *   source, which then keeps its entries, so nothing of it is stale); with
+ *   `--update` the same check (`checkLockedGhPin`) is asked of the
+ *   repository before the pin is trusted, and so it is for an entry recorded
+ *   without a ref. An entry recorded for a ref no longer declared names that
+ *   ref only in the lockfile, so `lockOnlyPinProblem` checks it instead. That
+ *   check is what each entry maps to: it asks nothing of the disk, so it only
+ *   runs for an entry with stale files, once per pin.
  *
  * This has to run before the install writes anything: the deployment
  * overwrites the files a new release still ships, and the ref injected into
@@ -1036,17 +1036,20 @@ async function collectUnchangedUserScopeEntries(params: {
         return undefined;
       }
       const ref = installation.requested_ref;
-      if (!refDeclared && ref !== undefined && !isPlainBranchOrTagName(ref)) {
-        return `the lockfile records it for ${quoteForLog(ref)}, which is not a plain branch or tag name`;
-      }
+      const refOnlyInLock = !refDeclared && ref !== undefined;
       const key = JSON.stringify([
         rs.owner.toLowerCase(),
         rs.repo.toLowerCase(),
         ref ?? null,
         installation.resolved_ref,
         installation.resolved_commit,
+        refOnlyInLock,
       ]);
-      const pending = pinChecks.get(key) ?? lockedPinProblem({ installation, rs, client });
+      const pending =
+        pinChecks.get(key) ??
+        (refOnlyInLock
+          ? lockOnlyPinProblem({ installation, ref, rs, client })
+          : lockedPinProblem({ installation, rs, client }));
       pinChecks.set(key, pending);
       return pending;
     });
@@ -1055,28 +1058,61 @@ async function collectUnchangedUserScopeEntries(params: {
 }
 
 /**
- * Whether `ref`, a ref only the lockfile names, is a plain branch or tag name.
- * GitHub's compare also takes, as its head, a commit SHA (abbreviated too), a
- * pull request ref (`refs/pull/1/head`, or `pull/1/head`) or a branch of
- * another repository of the fork network (`owner:branch`), any of which would
- * let the lockfile vouch for a commit only a fork has. The rest are characters
- * Git refuses in a ref name.
+ * Why the pin of a user-scope lock entry recorded for `ref`, a ref the config
+ * no longer declares, is not in the declared repository's history, or
+ * `undefined` when it is. GitHub's compare resolves far more than branch and
+ * tag names (commit SHAs, abbreviated or in `git describe` output, pull request
+ * refs, another repository's `owner:branch`), so a name taken from the
+ * lockfile alone could make it vouch for any commit of the fork network.
+ * Instead, the name is looked up exactly as a branch, then as a tag, of the
+ * repository, and the commit must be in the history of what it points to.
+ * A name that is not one (a commit SHA that was declared, a branch deleted
+ * since) falls back to the repository's default branch, which commits that
+ * only a fork or a pull request has are not in either.
  */
-function isPlainBranchOrTagName(ref: string): boolean {
-  return !(
-    ref === "" ||
-    ref.includes(":") ||
-    ref.includes("..") ||
-    ref.includes("//") ||
-    ref.includes("@{") ||
-    /^(refs|pull)\//i.test(ref) ||
-    /^[0-9a-f]{4,}$/i.test(ref) ||
-    /[\s~^?*[\\]/.test(ref) ||
-    stripControlCharacters(ref) !== ref ||
-    ref.startsWith("/") ||
-    ref.startsWith("-") ||
-    ref.endsWith("/")
-  );
+async function lockOnlyPinProblem(params: {
+  installation: GhLockInstallation;
+  ref: string;
+  rs: ResolvedSource;
+  client: GitHubClient;
+}): Promise<string | undefined> {
+  const { installation, ref, rs, client } = params;
+  const { owner, repo } = rs;
+  const pinned = `the lockfile pins it to ${installation.resolved_commit} (ref ${quoteForLog(ref)})`;
+  // rulesync records a requested ref as the resolved one.
+  if (installation.resolved_ref !== ref) {
+    return `${pinned}, but resolved as ${quoteForLog(installation.resolved_ref)}`;
+  }
+  try {
+    const refCommit =
+      (await client.getRefCommitSha({ owner, repo, ref: `heads/${ref}` })) ??
+      (await client.getRefCommitSha({ owner, repo, ref: `tags/${ref}` }));
+    let head: string;
+    let what: string;
+    if (refCommit !== undefined) {
+      head = refCommit;
+      what = `${quoteForLog(ref)} (${refCommit})`;
+    } else {
+      head = await client.getDefaultBranch(owner, repo);
+      what = `the default branch ${quoteForLog(head)}, as the repository has no branch or tag by that name`;
+    }
+    const status = await client.compareCommits({
+      owner,
+      repo,
+      base: installation.resolved_commit,
+      head,
+    });
+    if (status !== "identical" && status !== "ahead") {
+      return stripControlCharacters(
+        `${pinned}, but that commit is not in the history of ${what} (${status})`,
+      );
+    }
+    return undefined;
+  } catch (error) {
+    return stripControlCharacters(
+      `${pinned}, but the repository could not be asked: ${formatError(error)}`,
+    );
+  }
 }
 
 /**

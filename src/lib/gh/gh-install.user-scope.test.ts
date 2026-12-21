@@ -41,6 +41,9 @@ vi.mock("../github-client.js", () => ({
     getReleaseByTag(...args: any[]) {
       return mockClientInstance.getReleaseByTag(...args);
     }
+    getRefCommitSha(...args: any[]) {
+      return mockClientInstance.getRefCommitSha(...args);
+    }
   },
   GitHubClientError: class GitHubClientError extends Error {
     statusCode?: number;
@@ -104,6 +107,7 @@ describe("installGh — user scope", () => {
       getFileContent: vi.fn(),
       getFileInfo: vi.fn(),
       compareCommits: vi.fn().mockResolvedValue("identical"),
+      getRefCommitSha: vi.fn().mockResolvedValue(undefined),
       getReleaseByTag: vi.fn().mockResolvedValue({
         tag_name: "v1.0.0",
         name: "v1.0.0",
@@ -582,26 +586,23 @@ describe("installGh — user scope", () => {
       { run: "plain", options: {} },
       { run: "--update", options: { update: true } },
     ];
-    it.each([
-      // A ref the repository does not have.
-      ...runsWithUpdate.map((run) => ({
-        ...run,
-        ref: "anything-else",
-        reason: "it could not be checked against the ref",
-      })),
-      // Refs that GitHub's compare would resolve to a commit of a fork; the
-      // mock vouches for any of them, as GitHub would for that commit.
-      ...["attacker:evil", "refs/pull/1/head", "pull/1/head", "c".repeat(40), "ccccccc"].flatMap(
-        (ref) =>
-          runsWithUpdate.map((run) => ({
-            ...run,
-            ref,
-            reason: "which is not a plain branch or tag name",
-          })),
-      ),
-    ])(
+    // A name the repository does not have, names GitHub's compare would
+    // resolve to a commit only a fork has (a cross-repository branch, a
+    // `git describe` form, pull request refs, the commit itself), and a branch
+    // of the repository whose history does not hold that commit.
+    it.each(
+      [
+        "anything-else",
+        "attacker:evil",
+        `x-1-g${"c".repeat(8)}`,
+        "refs/pull/1/head",
+        "pull/1/head",
+        "c".repeat(40),
+        "feature",
+      ].flatMap((ref) => runsWithUpdate.map((run) => ({ ...run, ref }))),
+    )(
       "keeps a skill when the lockfile re-pins its whole source to $ref ($run)",
-      async ({ options, ref, reason }) => {
+      async ({ options, ref }) => {
         setupSkillTree("legit", { "SKILL.md": "# legit\n" });
         await installGh({ projectRoot: projectDir, sources: [claudeUserSource], logger });
         // A copy of a skill carrying the declared repository's provenance at
@@ -628,12 +629,18 @@ describe("installGh — user scope", () => {
           }),
         ];
         await writeGhLock({ projectRoot: projectDir, lock });
-        mockClientInstance.compareCommits.mockImplementation(async ({ head }: { head: string }) => {
-          if (head === "anything-else") {
-            throw makeNotFound();
-          }
-          return "identical";
-        });
+        const featureTip = "f".repeat(40);
+        mockClientInstance.getRefCommitSha.mockImplementation(async (lookup: { ref: string }) =>
+          lookup.ref === "heads/feature" ? featureTip : undefined,
+        );
+        // Neither the default branch nor `feature` holds the forged commit;
+        // GitHub's compare resolves any other head the test names to it.
+        mockClientInstance.compareCommits.mockImplementation(
+          async ({ base, head }: { base: string; head: string }) =>
+            base === forgedCommit && (head === "main" || head === featureTip)
+              ? "diverged"
+              : "identical",
+        );
 
         const localLogger = createMockLogger();
         await installGh({
@@ -647,7 +654,7 @@ describe("installGh — user scope", () => {
         expect(messages(localLogger.debug)).toContainEqual(
           expect.stringMatching(
             new RegExp(
-              `^The repository did not confirm the pin of the user-scope gh files of "owner/repo" \\(skill "old-copy"\\): .*${reason}[^.]*\\.$`,
+              `^The repository did not confirm the pin of the user-scope gh files of "owner/repo" \\(skill "old-copy"\\): .*, but that commit is not in the history of .*\\(diverged\\)\\.$`,
             ),
           ),
         );
@@ -1035,11 +1042,35 @@ describe("installGh — user scope", () => {
     const userSource = (overrides: Partial<SourceEntry>) =>
       source({ source: "owner/repo", agent: "claude-code", scope: "user", ...overrides });
 
+    // A commit SHA resolves to itself, v1 and v2 to commits of their own.
+    const commitOf = (ref: string) =>
+      ref === "v1"
+        ? "1".repeat(40)
+        : ref === "v2"
+          ? "2".repeat(40)
+          : /^[0-9a-f]{40}$/.test(ref)
+            ? ref
+            : VALID_SHA;
+    // The tags of the repository; `old-branch` and the SHAs are not refs.
+    const tagCommits: Record<string, string> = {
+      "tags/v1": "1".repeat(40),
+      "tags/2024": "4".repeat(40),
+    };
+
     beforeEach(() => {
       mockClientInstance.resolveRefToSha.mockImplementation(
-        async (_o: string, _r: string, ref: string) =>
-          ref === "v1" ? "1".repeat(40) : ref === "v2" ? "2".repeat(40) : VALID_SHA,
+        async (_o: string, _r: string, ref: string) => commitOf(ref),
       );
+      mockClientInstance.getRefCommitSha.mockImplementation(
+        async ({ ref }: { ref: string }) => tagCommits[ref],
+      );
+      // `old-branch` was deleted since it was installed.
+      mockClientInstance.compareCommits.mockImplementation(async ({ head }: { head: string }) => {
+        if (head === "old-branch") {
+          throw makeNotFound();
+        }
+        return "identical";
+      });
     });
 
     it.each([
@@ -1064,10 +1095,18 @@ describe("installGh — user scope", () => {
       },
     );
 
+    const sha1 = "a1".repeat(20);
+    const sha2 = "b2".repeat(20);
     it.each([
-      { change: "none -> main", from: undefined, to: "main" },
-      { change: "v1 -> v2", from: "v1", to: "v2" },
-    ])("still cleans up after the declared ref changed ($change)", async ({ from, to }) => {
+      // Checked as rulesync resolved it: against the release it used.
+      { change: "none -> main", from: undefined, to: "main", head: "v1.0.0" },
+      // Tags of the repository: against the commit each tag points to.
+      { change: "v1 -> v2", from: "v1", to: "v2", head: "1".repeat(40) },
+      { change: "2024 -> 2025", from: "2024", to: "2025", head: "4".repeat(40) },
+      // Not refs of the repository: against its default branch.
+      { change: "<sha1> -> <sha2>", from: sha1, to: sha2, head: "main" },
+      { change: "deleted old-branch -> main", from: "old-branch", to: "main", head: "main" },
+    ])("still cleans up after the declared ref changed ($change)", async ({ from, to, head }) => {
       const localLogger = await updateDroppingExtraFiles({
         skills: ["s"],
         sources: [userSource(from === undefined ? {} : { ref: from })],
@@ -1077,9 +1116,9 @@ describe("installGh — user scope", () => {
 
       expect(await fileExists(join(homeDir, ".claude/skills/s/extra.md"))).toBe(false);
       expect(localLogger.warn).not.toHaveBeenCalled();
-      // The old pin was checked against the ref it was recorded for.
+      // The old pin was checked against the repository.
       expect(mockClientInstance.compareCommits).toHaveBeenCalledWith(
-        expect.objectContaining({ head: from ?? "v1.0.0" }),
+        expect.objectContaining({ base: from === undefined ? VALID_SHA : commitOf(from), head }),
       );
     });
   });

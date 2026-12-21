@@ -26,6 +26,9 @@ import type { Logger } from "../utils/logger.js";
  */
 const GITHUB_CONTENTS_DIRECTORY_LIMIT = 1000;
 
+/** How many annotated tags `getRefCommitSha` follows before giving up. */
+const MAX_TAG_PEEL_DEPTH = 8;
+
 /**
  * Error class for GitHub API errors
  */
@@ -302,6 +305,41 @@ export class GitHubClient {
       return data.sha;
     } catch (error) {
       throw this.handleError(error);
+    }
+  }
+
+  /**
+   * The commit a branch or tag of the repository points to, looked up by its
+   * exact name: `ref` is `heads/<branch>` or `tags/<tag>`, and nothing else
+   * resolves (no shorthand, no commit SHA, no other repository of the fork
+   * network). An annotated tag is peeled to its commit. `undefined` when the
+   * repository has no such ref.
+   */
+  async getRefCommitSha(params: {
+    owner: string;
+    repo: string;
+    ref: string;
+  }): Promise<string | undefined> {
+    const { owner, repo, ref } = params;
+    try {
+      let { type, sha } = (await this.octokit.git.getRef({ owner, repo, ref })).data.object;
+      // A tag object may point to another tag object; Git does not bound the
+      // chain, but rulesync does.
+      for (let depth = 0; type === "tag" && depth < MAX_TAG_PEEL_DEPTH; depth++) {
+        ({ type, sha } = (
+          await this.octokit.git.getTag({ owner, repo, tag_sha: sha })
+        ).data.object);
+      }
+      if (type !== "commit") {
+        throw new GitHubClientError(`${ref} does not point to a commit (${type})`);
+      }
+      return sha;
+    } catch (error) {
+      const handled = this.handleError(error);
+      if (handled.statusCode === 404) {
+        return undefined;
+      }
+      throw handled;
     }
   }
 
