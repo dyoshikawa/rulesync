@@ -30,7 +30,11 @@ describe("baseUrlImportRefusal", () => {
     "https://h.example.com/gateway/v1/accounts/a1/providers/openai",
     "https://h.example.com/v1/deployments/my%20model",
     "https://h.example.com/v1/%2540scope",
-  ])("imports %s", (url) => {
+    "${GATEWAY_URL}/v1",
+    "{env:GATEWAY_URL}/v1",
+    "https://h.example.com/v1//models",
+    "https://h.example.com/a//me@x/v1",
+  ])("imports %j", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toBeUndefined();
   });
 
@@ -52,6 +56,26 @@ describe("baseUrlImportRefusal", () => {
     `https:/\\CORP\\${credentials}@h.example.com/v1`,
     `CORP\\${credentials}@h.example.com/v1`,
   ])("refuses user information in %s", (url) => {
+    expect(baseUrlImportRefusal({ baseUrl: url })).toEqual({
+      reason: "with user information, which may hold a key",
+      queryString: false,
+    });
+  });
+
+  it.each([
+    // Stripped by URL parsers before they read the URL, as they are here.
+    `https:/\t/CORP\\${credentials}@h.example.com/v1`,
+    `https:/\r\n/CORP\\${credentials}@h.example.com/v1`,
+    // cspell:disable-next-line -- a scheme with a tab in it
+    `ht\ttps://CORP\\${credentials}@h.example.com/v1`,
+    ` https://CORP\\${credentials}@h.example.com/v1`,
+    `\u0001https://CORP\\${credentials}@h.example.com/v1`,
+    // A variable that stands for the scheme, or for part of it.
+    `{env:SCHEME}://${credentials}@h.example.com/v1`,
+    `\${SCHEME}://${credentials}@h.example.com/v1`,
+    `http\${S}://${credentials}@h.example.com/v1`,
+    `$SCHEME://${credentials}@h.example.com/v1`,
+  ])("refuses user information behind what a URL parser strips or a variable in %j", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toEqual({
       reason: "with user information, which may hold a key",
       queryString: false,

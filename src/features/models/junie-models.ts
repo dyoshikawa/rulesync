@@ -41,6 +41,7 @@ import {
 } from "../shared/shared-config-gateway.js";
 import {
   baseUrlImportRefusal,
+  defaultUnlessSkipped,
   describeUrlRest,
   isAzureApiVersionParameter,
   URL_AUTHORITY_PATTERN,
@@ -1261,12 +1262,16 @@ function importJunieApi({
   return api;
 }
 
-/** The provider fields a profile implies, or `undefined` when it is skipped. */
+/**
+ * The provider fields a profile implies, or `undefined` when it is skipped. A
+ * profile skipped for its `baseUrl` is added to `skippedForBaseUrl`.
+ */
 function fromJunieProfile({
   profileId,
   profile,
+  skippedForBaseUrl,
   logger,
-}: ImportedProfile & { logger?: Logger }):
+}: ImportedProfile & { skippedForBaseUrl?: Set<string>; logger?: Logger }):
   | { provider: Omit<RulesyncModelProvider, "models">; modelId: string; model: RulesyncModel }
   | undefined {
   const { id, baseUrl, apiType } = profile;
@@ -1284,7 +1289,10 @@ function fromJunieProfile({
     return undefined;
   }
   const api = importJunieApi({ profileId, apiType, baseUrl, modelId: id, logger });
-  if (api === undefined) return undefined;
+  if (api === undefined) {
+    skippedForBaseUrl?.add(profileId);
+    return undefined;
+  }
   const unmapped = JUNIE_UNMAPPED_PROFILE_FIELDS.filter((field) => Object.hasOwn(profile, field));
   if (unmapped.length > 0) {
     logger?.warn(
@@ -1313,19 +1321,23 @@ function fromJunieProfile({
 /**
  * Profiles grouped back into providers by the provider ID their profile ID
  * names. Profiles of one provider that disagree on a provider field keep the
- * first profile's value.
+ * first profile's value. A provider none of whose profiles is imported, for a
+ * profile skipped for its `baseUrl`, is added to `skippedProviderIds`.
  */
 function fromJunieProfiles({
   profiles,
+  skippedProviderIds,
   logger,
 }: {
   profiles: ImportedProfile[];
+  skippedProviderIds?: Set<string>;
   logger?: Logger;
 }): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
   const converted = new Map<string, NonNullable<ReturnType<typeof fromJunieProfile>>>();
+  const skippedForBaseUrl = new Set<string>();
   const convert = (imported: ImportedProfile): void => {
-    const entry = fromJunieProfile({ ...imported, logger });
+    const entry = fromJunieProfile({ ...imported, skippedForBaseUrl, logger });
     if (entry) converted.set(imported.profileId, entry);
   };
   // `<p>--<p>` stands for the same model as `<p>`, the name Rulesync writes.
@@ -1368,6 +1380,10 @@ function fromJunieProfiles({
       );
     }
     out[providerId] = { ...existing, models: { ...models, [modelKey]: entry.model } };
+  }
+  for (const profileId of skippedForBaseUrl) {
+    const { providerId } = fromJunieProfileId(profileId);
+    if (!Object.hasOwn(out, providerId)) skippedProviderIds?.add(providerId);
   }
   return out;
 }
@@ -1639,11 +1655,20 @@ export class JunieModels extends ToolModels {
   }
 
   toRulesyncModels(): RulesyncModels {
+    const skippedProviderIds = new Set<string>();
+    const providers = fromJunieProfiles({
+      profiles: this.profiles,
+      skippedProviderIds,
+      logger: this.logger,
+    });
+    const defaultValue = defaultUnlessSkipped({
+      label: "Junie models",
+      defaultValue: this.defaultValue,
+      skippedProviderIds,
+      logger: this.logger,
+    });
     return this.toRulesyncModelsDefault({
-      json: {
-        providers: fromJunieProfiles({ profiles: this.profiles, logger: this.logger }),
-        ...(this.defaultValue !== undefined && { default: this.defaultValue }),
-      },
+      json: { providers, ...(defaultValue !== undefined && { default: defaultValue }) },
     });
   }
 

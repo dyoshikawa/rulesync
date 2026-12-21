@@ -60,6 +60,27 @@ const AUTHORITY_PATTERN = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?[/\\]{2}([^/?#]*)/;
 // information and a host.
 const LEADING_SEGMENT_PATTERN = /^[^/?#]*/;
 
+// What follows the first `//` or `\\` before the query string or fragment, up
+// to the next `/`, `?` or `#`: the authority of a URL whose scheme is written
+// as a variable (`${SCHEME}://`, `{env:SCHEME}://`, `http${S}://`), which
+// `AUTHORITY_PATTERN` does not take for a scheme.
+const UNANCHORED_AUTHORITY_PATTERN = /^[^?#]*?[/\\]{2}([^/?#]*)/;
+
+const URL_TAB_OR_NEWLINE_PATTERN = /[\t\n\r]/g;
+
+/**
+ * `url` without what WHATWG URL parsers strip before they read it: C0 controls
+ * and spaces at either end, and every tab, line feed and carriage return.
+ * Scanned rather than matched, so a long run of spaces costs linear time.
+ */
+function stripUrlParserIgnoredCharacters(url: string): string {
+  let start = 0;
+  let end = url.length;
+  while (start < end && url.charCodeAt(start) <= 0x20) start += 1;
+  while (end > start && url.charCodeAt(end - 1) <= 0x20) end -= 1;
+  return url.slice(start, end).replace(URL_TAB_OR_NEWLINE_PATTERN, "");
+}
+
 // A percent-encoded ASCII character. Only these are decoded: every character
 // the screen looks for is ASCII.
 const ASCII_ESCAPE_PATTERN = /%([0-7][0-9A-Fa-f])/g;
@@ -100,14 +121,21 @@ export const describeUrlRest = (rest: string): string =>
 /**
  * Whether a URL holds user information: an `@` (or its fullwidth or small
  * form), as written or percent-encoded once or more, in what may be read as
- * its authority (see `AUTHORITY_PATTERN` and `LEADING_SEGMENT_PATTERN`), or a
- * user name or password as parsed.
+ * its authority (see `AUTHORITY_PATTERN`, `LEADING_SEGMENT_PATTERN` and
+ * `UNANCHORED_AUTHORITY_PATTERN`), or a user name or password as parsed. The
+ * URL is screened as a URL parser reads it, without the characters it strips
+ * (`https:/<TAB>/DOMAIN\user:pass@host` is `https://DOMAIN\user:pass@host`).
  */
 function hasUserInfo(url: string): boolean {
-  const authority = decodeRepeatedly(
-    AUTHORITY_PATTERN.exec(url)?.[1] ?? LEADING_SEGMENT_PATTERN.exec(url)?.[0] ?? "",
-  );
-  if (authority === undefined || AT_SIGN_PATTERN.test(authority)) return true;
+  const stripped = stripUrlParserIgnoredCharacters(url);
+  const authorities = [
+    AUTHORITY_PATTERN.exec(stripped)?.[1] ?? LEADING_SEGMENT_PATTERN.exec(stripped)?.[0] ?? "",
+    UNANCHORED_AUTHORITY_PATTERN.exec(stripped)?.[1] ?? "",
+  ];
+  for (const authority of authorities) {
+    const decoded = decodeRepeatedly(authority);
+    if (decoded === undefined || AT_SIGN_PATTERN.test(decoded)) return true;
+  }
   if (!URL.canParse(url)) return false;
   const parsed = new URL(url);
   return parsed.username !== "" || parsed.password !== "";

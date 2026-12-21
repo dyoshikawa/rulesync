@@ -34,6 +34,10 @@ export const CREDENTIAL_BASE_URLS = {
   "user information": `https://${["svc", "LITERAL"].join(":")}@gw.example.com/v1`,
   // Python's URL parser (Hermes Agent) reads `CORP\svc` as the user name.
   "a domain user name": `https://CORP\\${["svc", "LITERAL"].join(":")}@gw.example.com/v1`,
+  // A URL parser drops the tab before it reads the URL.
+  "a tab in the scheme separator": `https:/\t/CORP\\${["svc", "LITERAL"].join(":")}@gw.example.com/v1`,
+  // The variable stands for the scheme.
+  "a scheme variable": `\${SCHEME}://${["svc", "LITERAL"].join(":")}@gw.example.com/v1`,
   "a query string": "https://gw.example.com/v1?api_key=LITERAL",
   "path parameters": "https://gw.example.com/v1;api_key=LITERAL",
 } as const;

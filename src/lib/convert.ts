@@ -452,10 +452,10 @@ function buildHooksStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
         preserveUnownedHooks: config.getPreserveUnownedHooks(),
+        refuseNonBooleanFailClosed: true,
       }),
     loadSource: (p) => p.loadToolFiles(),
-    toRulesync: (p, files) =>
-      p.convertToolFilesToRulesyncFiles(files, { refuseNonBooleanFailClosed: true }),
+    toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
   } satisfies ConvertStrategy<

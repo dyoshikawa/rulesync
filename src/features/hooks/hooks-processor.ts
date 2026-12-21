@@ -1850,7 +1850,18 @@ export class HooksProcessor extends FeatureProcessor {
     return this.global;
   }
   private readonly preserveUnownedHooks: boolean | undefined;
+  private readonly refuseNonBooleanFailClosed: boolean;
 
+  /**
+   * `refuseNonBooleanFailClosed` is for `rulesync import` and `rulesync
+   * convert`: a converted hook whose `failClosed` is not a boolean stops them
+   * with an error naming the tool file. `convert` hands the hooks straight to
+   * another tool's generator, without the schema check, and a generator drops
+   * such a `failClosed`, leaving the hook to the destination's default on a
+   * failure; `import` would be stopped by that check, but with an error that
+   * names neither the file nor the fix. `fetch` leaves it off: it writes what it
+   * read, for `generate` to refuse.
+   */
   constructor({
     outputRoot = process.cwd(),
     inputRoots,
@@ -1858,6 +1869,7 @@ export class HooksProcessor extends FeatureProcessor {
     global = false,
     dryRun = false,
     preserveUnownedHooks,
+    refuseNonBooleanFailClosed = false,
     logger,
   }: {
     outputRoot?: string;
@@ -1866,6 +1878,7 @@ export class HooksProcessor extends FeatureProcessor {
     global?: boolean;
     dryRun?: boolean;
     preserveUnownedHooks?: boolean;
+    refuseNonBooleanFailClosed?: boolean;
     logger: Logger;
   }) {
     super({ outputRoot, inputRoots, dryRun, logger });
@@ -1878,6 +1891,7 @@ export class HooksProcessor extends FeatureProcessor {
     this.toolTarget = result.data;
     this.global = global;
     this.preserveUnownedHooks = preserveUnownedHooks;
+    this.refuseNonBooleanFailClosed = refuseNonBooleanFailClosed;
   }
 
   async loadRulesyncFiles(): Promise<RulesyncFile[]> {
@@ -2276,30 +2290,19 @@ export class HooksProcessor extends FeatureProcessor {
     }
   }
 
-  /**
-   * `refuseNonBooleanFailClosed` is for `rulesync convert`, which hands the
-   * hooks straight to another tool's generator, without the schema check that
-   * `import` and `generate` run on `.rulesync/hooks.jsonc`. A generator drops
-   * a `failClosed` that is not a boolean, so the hook would quietly be left to
-   * the destination's default on a failure, which for most tools is to fail
-   * open.
-   */
-  async convertToolFilesToRulesyncFiles(
-    toolFiles: ToolFile[],
-    { refuseNonBooleanFailClosed = false }: { refuseNonBooleanFailClosed?: boolean } = {},
-  ): Promise<RulesyncFile[]> {
+  async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
     const hooks = toolFiles.filter((f): f is ToolHooks => f instanceof ToolHooks);
     // Prefixed for the same reason as the generate direction: `rulesync import`
     // walks several targets, and the converter's warnings do not name one.
     const logger = withToolTargetPrefix({ logger: this.logger, toolTarget: this.toolTarget });
     return hooks.map((h) => {
       const rulesyncHooks = h.toRulesyncHooks({ logger });
-      const eventName = refuseNonBooleanFailClosed
+      const eventName = this.refuseNonBooleanFailClosed
         ? eventWithNonBooleanFailClosed(rulesyncHooks.getJson())
         : undefined;
       if (eventName !== undefined) {
         throw new Error(
-          `Invalid hooks in ${h.getRelativePathFromCwd()}: the "failClosed" of a ${quoteValueForWarning(eventName)} hook is not a boolean. Set it to true or false: convert would otherwise drop it, leaving the hook to the destination's default on a failure.`,
+          `Invalid hooks in ${h.getRelativePathFromCwd()}: the "failClosed" of a ${quoteValueForWarning(eventName)} hook is not a boolean. Set it to true or false: dropped, it would leave the hook to the tool's default on a failure, which for most tools is to fail open.`,
         );
       }
       return rulesyncHooks;

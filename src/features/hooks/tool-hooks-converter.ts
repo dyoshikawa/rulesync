@@ -2087,7 +2087,7 @@ function importTypePayloadFields({
  * than a boolean or `null` (which reads as unset), kept as written where the
  * field applies. Dropped, the hook would quietly be
  * left to the destination's default on a failure, so, as with a Cursor hook,
- * the value stays for `import` (through the schema) and `convert` to refuse.
+ * the value stays for `import` and `convert` to refuse.
  */
 function importMalformedFailClosed({
   h,

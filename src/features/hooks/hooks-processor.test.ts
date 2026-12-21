@@ -1453,7 +1453,7 @@ describe("HooksProcessor", () => {
         failClosed: true,
       };
 
-      it("is converted as written, for import to check when it writes the source file", async () => {
+      it("is converted as written without the refusal, for fetch, which writes what it read", async () => {
         const processor = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "cursor" });
 
         const [rulesyncHooks] = await processor.convertToolFilesToRulesyncFiles([
@@ -1466,13 +1466,17 @@ describe("HooksProcessor", () => {
         ]);
       });
 
-      it("keeps its multi-line command and prompt and its string timeout for convert", async () => {
-        const processor = new HooksProcessor({ logger, outputRoot: testDir, toolTarget: "cursor" });
+      it("keeps its multi-line command and prompt and its string timeout for import and convert", async () => {
+        const processor = new HooksProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "cursor",
+          refuseNonBooleanFailClosed: true,
+        });
 
-        const [rulesyncHooks] = await processor.convertToolFilesToRulesyncFiles(
-          [cursorHooksWith({ preToolUse: [multiLineHook] })],
-          { refuseNonBooleanFailClosed: true },
-        );
+        const [rulesyncHooks] = await processor.convertToolFilesToRulesyncFiles([
+          cursorHooksWith({ preToolUse: [multiLineHook] }),
+        ]);
 
         expect((rulesyncHooks as RulesyncHooks).getJson().hooks.preToolUse).toEqual([
           multiLineHook,
@@ -1483,12 +1487,13 @@ describe("HooksProcessor", () => {
         { block: "shared hooks", event: "preToolUse" },
         { block: "Cursor override", event: "cursorOnlyEvent" },
       ])(
-        "is refused for convert when its failClosed is not a boolean, in the $block block",
+        "is refused for import and convert when its failClosed is not a boolean, in the $block block",
         async ({ event }) => {
           const processor = new HooksProcessor({
             logger,
             outputRoot: testDir,
             toolTarget: "cursor",
+            refuseNonBooleanFailClosed: true,
           });
           const hooks = {
             [event]: [
@@ -1497,12 +1502,10 @@ describe("HooksProcessor", () => {
             ],
           };
 
-          const conversion = processor.convertToolFilesToRulesyncFiles([cursorHooksWith(hooks)], {
-            refuseNonBooleanFailClosed: true,
-          });
+          const conversion = processor.convertToolFilesToRulesyncFiles([cursorHooksWith(hooks)]);
 
           await expect(conversion).rejects.toThrow(
-            `Invalid hooks in ${join(".cursor", "hooks.json")}: the "failClosed" of a "${event}" hook is not a boolean. Set it to true or false: convert would otherwise drop it, leaving the hook to the destination's default on a failure.`,
+            `Invalid hooks in ${join(".cursor", "hooks.json")}: the "failClosed" of a "${event}" hook is not a boolean. Set it to true or false: dropped, it would leave the hook to the tool's default on a failure, which for most tools is to fail open.`,
           );
         },
       );

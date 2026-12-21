@@ -742,7 +742,7 @@ hooks:
     - command: guard.sh
       fail_closed: "true"
     - command: audit.sh
-      fail_closed: "no"
+      fail_closed: "always"
       failClosed: true
     - command: unset.sh
       fail_closed:
@@ -757,6 +757,93 @@ hooks:
         { type: "command", command: "unset.sh" },
       ]);
       expect(rulesyncHooks.validate().success).toBe(false);
+    });
+
+    it.each([
+      { spelling: "y", expected: true },
+      { spelling: "Y", expected: true },
+      { spelling: "yes", expected: true },
+      { spelling: "Yes", expected: true },
+      { spelling: "YES", expected: true },
+      { spelling: "on", expected: true },
+      { spelling: "On", expected: true },
+      { spelling: "ON", expected: true },
+      { spelling: "n", expected: false },
+      { spelling: "N", expected: false },
+      { spelling: "no", expected: false },
+      { spelling: "No", expected: false },
+      { spelling: "NO", expected: false },
+      { spelling: "off", expected: false },
+      { spelling: "Off", expected: false },
+      { spelling: "OFF", expected: false },
+    ])(
+      "reads the YAML 1.1 boolean $spelling, which Hermes' loader reads as $expected, as a boolean",
+      ({ spelling, expected }) => {
+        const hooks = new HermesagentHooks({
+          outputRoot: ".",
+          fileContent: `hooks:
+  pre_tool_call:
+    - command: guard.sh
+      fail_closed: ${spelling}
+    - command: audit.sh
+      failClosed: ${spelling}
+`,
+        });
+
+        const rulesyncHooks = hooks.toRulesyncHooks();
+
+        expect(rulesyncHooks.getJson().hooks.preToolUse).toEqual([
+          { type: "command", command: "guard.sh", failClosed: expected },
+          { type: "command", command: "audit.sh", failClosed: expected },
+        ]);
+        expect(rulesyncHooks.validate().success).toBe(true);
+      },
+    );
+
+    it("prefers a YAML 1.1 fail_closed over the other spelling, as it does a boolean", () => {
+      const hooks = new HermesagentHooks({
+        outputRoot: ".",
+        fileContent: `hooks:
+  pre_tool_call:
+    - command: guard.sh
+      fail_closed: no
+      failClosed: true
+    - command: audit.sh
+      fail_closed: "maybe"
+      failClosed: yes
+`,
+      });
+
+      expect(hooks.toRulesyncHooks().getJson().hooks.preToolUse).toEqual([
+        { type: "command", command: "guard.sh", failClosed: false },
+        { type: "command", command: "audit.sh", failClosed: true },
+      ]);
+    });
+
+    it("reads a null fail-closed flag under either spelling as unset", () => {
+      const hooks = new HermesagentHooks({
+        outputRoot: ".",
+        fileContent: `hooks:
+  pre_tool_call:
+    - command: guard.sh
+      failClosed: null
+    - command: audit.sh
+      fail_closed: ~
+      failClosed: null
+    - command: format.sh
+      fail_closed: null
+      failClosed: true
+`,
+      });
+
+      const rulesyncHooks = hooks.toRulesyncHooks();
+
+      expect(rulesyncHooks.getJson().hooks.preToolUse).toEqual([
+        { type: "command", command: "guard.sh" },
+        { type: "command", command: "audit.sh" },
+        { type: "command", command: "format.sh", failClosed: true },
+      ]);
+      expect(rulesyncHooks.validate().success).toBe(true);
     });
 
     it("returns an empty canonical hooks map when no hooks key is present", () => {
