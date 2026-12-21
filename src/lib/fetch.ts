@@ -145,12 +145,9 @@ async function processFeatureConversion(params: {
   const rulesyncFiles = await processor.convertToolFilesToRulesyncFiles(toolFiles);
   const outputs = await Promise.all(
     rulesyncFiles.map(async (file) => {
-      const relativePath = await resolveConvertedSingleFileDestination({
-        relativePath: join(file.getRelativeDirPath(), file.getRelativeFilePath()),
-        outputDir,
-        logger,
-      });
-      return { file, relativePath, outputPath: join(outputDir, relativePath) };
+      const convertedPath = join(file.getRelativeDirPath(), file.getRelativeFilePath());
+      const relativePath = await resolveConvertedSingleFileDestination({ file, outputDir });
+      return { file, convertedPath, relativePath, outputPath: join(outputDir, relativePath) };
     }),
   );
   // As in fetchFiles: refuse, before anything is written, an output whose
@@ -163,12 +160,17 @@ async function processFeatureConversion(params: {
     await assertPathResolvesInsideRoot({ rootPath: outputRoot, targetPath: outputPath });
     await assertLandingOutsideVcsMetadata({ rootPath: outputRoot, targetPath: outputPath });
   }
-  for (const { file, relativePath, outputPath } of outputs) {
+  for (const { file, convertedPath, relativePath, outputPath } of outputs) {
     const exists = await fileExists(outputPath);
     if (exists && conflictStrategy === "skip") {
       logger.debug(`Skipping existing file: ${quoteForLog(relativePath)}`);
       results.push({ relativePath, status: "skipped" });
       continue;
+    }
+    if (relativePath !== convertedPath) {
+      logger.info(
+        `Writing converted ${quoteForLog(convertedPath)} to ${quoteForLog(relativePath)}, the local source in effect.`,
+      );
     }
     await writeFileContent(outputPath, file.getFileContent());
     results.push({ relativePath, status: exists ? "overwritten" : "created" });
@@ -592,50 +594,52 @@ const SINGLE_FILE_FEATURE_CANDIDATES: readonly (readonly string[])[] = [
 );
 
 /**
- * The same candidates as {@link SINGLE_FILE_FEATURE_CANDIDATES}, spelled
- * relative to the project root (`.rulesync/mcp.jsonc`, ...), which is how a
- * tool-format conversion names the source it produces.
+ * The first of a feature's source `candidates` that exists in `dirPath`: the
+ * one its loader reads.
  */
-const SINGLE_FILE_FEATURE_SOURCE_PATHS: readonly (readonly string[])[] = [
-  RulesyncMcp.getSettablePaths(),
-  RulesyncHooks.getSettablePaths(),
-  RulesyncPermissions.getSettablePaths(),
-].map((paths) =>
-  getRulesyncSourceCandidates({ paths }).map((candidate) =>
-    join(candidate.relativeDirPath, candidate.relativeFilePath),
-  ),
-);
-
-/**
- * Where a converted single-file feature source (mcp, hooks) is written: over
- * the local candidate its loader reads, when one exists, as
- * {@link resolveSingleFileFeatureDestinations} does for a rulesync-format
- * fetch. A conversion always names its output with the recommended spelling
- * (`.rulesync/mcp.jsonc`), so writing it under that name would put it beside a
- * local legacy `mcp.json` and take over from it — under `--conflict skip` too,
- * whose existence check only looked at the converted name.
- */
-async function resolveConvertedSingleFileDestination(params: {
-  relativePath: string;
-  outputDir: string;
-  logger: Logger;
-}): Promise<string> {
-  const { relativePath, outputDir, logger } = params;
-  const candidates = SINGLE_FILE_FEATURE_SOURCE_PATHS.find((paths) => paths.includes(relativePath));
-  if (candidates === undefined) {
-    return relativePath;
-  }
-  for (const candidate of candidates) {
-    if (await fileExists(join(outputDir, candidate))) {
-      if (candidate !== relativePath) {
-        logger.info(
-          `Writing converted ${quoteForLog(relativePath)} to ${quoteForLog(candidate)}, the local source in effect.`,
-        );
-      }
-      return candidate;
+async function findSourceInEffect({
+  candidates,
+  dirPath,
+}: {
+  candidates: readonly string[];
+  dirPath: string;
+}): Promise<string | undefined> {
+  for (const name of candidates) {
+    if (await fileExists(join(dirPath, name))) {
+      return name;
     }
   }
-  return relativePath;
+  return undefined;
+}
+
+/**
+ * Where a converted single-file feature source (mcp, hooks) is written,
+ * relative to `outputDir`: over the local source its loader reads, when one
+ * exists, as {@link resolveSingleFileFeatureDestinations} does for a
+ * rulesync-format fetch. A conversion always names its output with the
+ * recommended spelling (`.rulesync/mcp.jsonc`), so writing it under that name
+ * would put it beside a local legacy `mcp.json` and take over from it — under
+ * `--conflict skip` too, whose existence check only looked at the converted
+ * name.
+ */
+async function resolveConvertedSingleFileDestination({
+  file,
+  outputDir,
+}: {
+  file: { getRelativeDirPath(): string; getRelativeFilePath(): string };
+  outputDir: string;
+}): Promise<string> {
+  const relativeDirPath = file.getRelativeDirPath();
+  const fileName = file.getRelativeFilePath();
+  const candidates =
+    relativeDirPath === RULESYNC_RELATIVE_DIR_PATH
+      ? SINGLE_FILE_FEATURE_CANDIDATES.find((names) => names.includes(fileName))
+      : undefined;
+  const inEffect =
+    candidates === undefined
+      ? undefined
+      : await findSourceInEffect({ candidates, dirPath: join(outputDir, relativeDirPath) });
+  return join(relativeDirPath, inEffect ?? fileName);
 }
 
 /**
@@ -666,13 +670,8 @@ async function resolveSingleFileFeatureDestinations(params: {
       .find((file) => file !== undefined);
     if (chosen === undefined) continue;
 
-    let destination = chosen.relativePath;
-    for (const name of candidates) {
-      if (await fileExists(join(outputBasePath, name))) {
-        destination = name;
-        break;
-      }
-    }
+    const destination =
+      (await findSourceInEffect({ candidates, dirPath: outputBasePath })) ?? chosen.relativePath;
 
     for (const file of remote) {
       if (file !== chosen) {

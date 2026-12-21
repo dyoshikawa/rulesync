@@ -92,10 +92,14 @@ describe("executeDoctor", () => {
     });
 
     it.each([
-      ["inputRoots", (root: string) => ({ inputRoots: [join(root, ".rulesync")] })],
-      ["inputRoot", (root: string) => ({ inputRoot: root })],
-      ["a missing inputRoots entry", (root: string) => ({ inputRoots: [join(root, "missing")] })],
-    ])("refuses %s outside the project before reading it", async (_label, declare) => {
+      ["inputRoots", "inputRoots", (root: string) => ({ inputRoots: [join(root, ".rulesync")] })],
+      ["inputRoot", "inputRoot", (root: string) => ({ inputRoot: root })],
+      [
+        "a missing inputRoots entry",
+        "inputRoots",
+        (root: string) => ({ inputRoots: [join(root, "missing")] }),
+      ],
+    ])("refuses %s outside the project before reading it", async (_label, field, declare) => {
       await writeFileContent(
         join(testDir, "nested", "rulesync.jsonc"),
         JSON.stringify({
@@ -108,7 +112,9 @@ describe("executeDoctor", () => {
       const result = await executeDoctor({ configPath: join("nested", "rulesync.jsonc") });
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("must stay inside the project directory");
+      expect(result.error).toContain(
+        `${field} (as declared in the configuration file) must stay inside the project directory`,
+      );
       expect(JSON.stringify(result)).not.toContain(outsideDir);
     });
 

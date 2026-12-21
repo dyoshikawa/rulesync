@@ -587,28 +587,35 @@ describe("FeatureProcessor", () => {
         },
       );
 
-      it.skipIf(process.platform === "win32")(
-        "should not rewrite an orphan that is a link inside the output root in project scope",
-        async () => {
+      it.skipIf(process.platform === "win32").each([
+        { dryRun: false, written: 1, report: "Removed the generated block from" },
+        { dryRun: true, written: 0, report: "[DRY RUN] Would rewrite" },
+      ])(
+        "should rewrite an orphan that is a link inside the output root in project scope, naming the file it changes (dryRun: $dryRun)",
+        async ({ dryRun, written, report }) => {
           const logger = createMockLogger();
           const root = join(testDir, "root");
-          await mkdir(join(root, ".claude"), { recursive: true });
-          await writeFile(join(root, ".claude", "CLAUDE.md"), "block\nrest\n");
+          await mkdir(join(root, "docs"), { recursive: true });
+          await writeFile(join(root, "docs", "AGENTS.md"), "block\nrest\n");
           const linkPath = join(root, "AGENTS.md");
-          await symlink(join(".claude", "CLAUDE.md"), linkPath);
-          const processor = new TestProcessor({ logger, outputRoot: root });
+          await symlink(join("docs", "AGENTS.md"), linkPath);
+          const processor = new TestProcessor({ logger, outputRoot: root, dryRun });
 
           const count = await processor.removeOrphanAiFiles(
             [createRewrittenOrphan(linkPath, root)],
             [],
           );
 
-          expect(count).toBe(0);
-          expect(readFileContentOrNull).not.toHaveBeenCalled();
-          expect(writeFileContent).not.toHaveBeenCalled();
+          // Written through as generate writes through an in-root link, with
+          // the warning generate gives, in a dry run too.
+          expect(count).toBe(1);
+          expect(vi.mocked(writeFileContent).mock.calls).toEqual(
+            Array.from({ length: written }, () => [linkPath, "rest\n"]),
+          );
           expect(tryRemoveFile).not.toHaveBeenCalled();
+          expect(logger.info).toHaveBeenCalledWith(expect.stringContaining(report));
           expect(logger.warn).toHaveBeenCalledWith(
-            `Refusing to rewrite ${JSON.stringify(linkPath)}: it is a symbolic link`,
+            expect.stringContaining(`${JSON.stringify(linkPath)} is a symbolic link to `),
           );
         },
       );

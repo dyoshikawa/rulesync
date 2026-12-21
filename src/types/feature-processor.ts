@@ -630,12 +630,12 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       if (aiFile.keepsContentOnRemoval()) {
         // Unlike `rm`, the rewrite below reads and writes through a link at
         // the file itself, so the file is judged the way a write is: not
-        // through a link out of the root or into version-control metadata,
-        // and in project scope not through a link at all (a committed
-        // `AGENTS.md -> .claude/CLAUDE.md` would have the sweep strip
-        // another file). Asked before the read and the dry-run branch so
-        // `--check` and a real run agree.
-        if (await this.refusesSweepRewrite({ rootPath, filePath })) {
+        // through a link out of the root or into version-control metadata.
+        // Asked before the read and the dry-run branch so `--check` and a
+        // real run agree.
+        if (
+          await refusesWriteOutsideRoot({ logger: this.logger, rootPath, targetPath: filePath })
+        ) {
           continue;
         }
         const existingContent = await readFileContentOrNull(filePath);
@@ -648,7 +648,10 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
           continue;
         }
         if (outcome.action === "rewrite") {
-          // Only rulesync's part goes; the file stays with the rest.
+          // Only rulesync's part goes; the file stays with the rest. An
+          // in-root link is written through as generate writes through it,
+          // with the same warning naming the file that really changes.
+          await warnIfWriteFollowsLink({ logger: this.logger, rootPath, targetPath: filePath });
           if (this.dryRun) {
             this.logger.info(`[DRY RUN] Would rewrite: ${loggedPath}`);
           } else {
@@ -683,27 +686,6 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     }
 
     return removedCount;
-  }
-
-  /**
-   * Whether the orphan sweep has to leave `filePath` as it is rather than
-   * rewrite it without rulesync's block, warning about the refusal.
-   */
-  private async refusesSweepRewrite({
-    rootPath,
-    filePath,
-  }: {
-    rootPath: string;
-    filePath: string;
-  }): Promise<boolean> {
-    if (await refusesWriteOutsideRoot({ logger: this.logger, rootPath, targetPath: filePath })) {
-      return true;
-    }
-    if (!this.sweepsThroughInRootLinks() && (await isSymlink(filePath))) {
-      this.logger.warn(`Refusing to rewrite ${quoteForLog(filePath)}: it is a symbolic link`);
-      return true;
-    }
-    return false;
   }
 }
 

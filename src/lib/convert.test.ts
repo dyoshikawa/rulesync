@@ -9,14 +9,13 @@ import { PermissionsProcessor } from "../features/permissions/permissions-proces
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
-import { createStubToolFile } from "../test-utils/mock-feature-processor.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { convertFromTool } from "./convert.js";
 
 const logger = createMockLogger();
 
 const createMockProcessor = () => ({
-  loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("tool")]),
+  loadToolFiles: vi.fn().mockResolvedValue([{ file: "tool" }]),
   convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([{ file: "rulesync" }]),
   convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([{ file: "dest-tool" }]),
   writeAiFiles: vi.fn().mockResolvedValue({ count: 1, paths: [] }),

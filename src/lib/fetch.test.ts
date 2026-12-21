@@ -3004,6 +3004,69 @@ describe("fetchFiles with target option", () => {
     });
   });
 
+  describe("a converted hooks source beside a local legacy spelling", () => {
+    const localHooks = JSON.stringify({ version: 1, hooks: {} });
+
+    beforeEach(() => {
+      // A Devin plugin keeps its hooks in a root-level `hooks.json`, which is
+      // where a fetched `hooks.json` lands for conversion.
+      mockClientInstance.listDirectory.mockImplementation(
+        (_owner: string, _repo: string, path: string) => {
+          if (path === ".") {
+            return Promise.resolve([
+              {
+                name: "hooks.json",
+                path: "hooks.json",
+                type: "file",
+                sha: "abc",
+                size: 100,
+                download_url: "https://example.com",
+              },
+            ]);
+          }
+          const error = new Error("Not found");
+          Object.assign(error, { statusCode: 404 });
+          return Promise.reject(error);
+        },
+      );
+      mockClientInstance.getFileContent.mockResolvedValue(
+        JSON.stringify({
+          PreToolUse: [
+            { matcher: "exec", hooks: [{ type: "command", command: "echo REMOTE-HOOK" }] },
+          ],
+        }),
+      );
+    });
+
+    it.each([
+      { conflict: "skip" as const, status: "skipped", holdsRemote: false },
+      { conflict: "overwrite" as const, status: "overwritten", holdsRemote: true },
+    ])(
+      "uses the local hooks.json, the source in effect, under --conflict $conflict",
+      async ({ conflict, status, holdsRemote }) => {
+        const localPath = join(testDir, ".rulesync", "hooks.json");
+        await writeFileContent(localPath, localHooks);
+
+        const summary = await fetchFiles({
+          logger,
+          source: "owner/repo",
+          options: { features: ["hooks"], target: "devin-plugin", output: ".", conflict },
+          outputRoot: testDir,
+        });
+
+        expect(summary.files).toEqual([{ relativePath: join(".rulesync", "hooks.json"), status }]);
+        expect(await fileExists(join(testDir, ".rulesync", "hooks.jsonc"))).toBe(false);
+        expect((await readFileContent(localPath)).includes("REMOTE-HOOK")).toBe(holdsRemote);
+        // The change of destination is reported only for a file that is written.
+        expect(
+          vi
+            .mocked(logger.info)
+            .mock.calls.some(([message]) => String(message).includes("Writing converted")),
+        ).toBe(holdsRemote);
+      },
+    );
+  });
+
   it("should fetch workflows for zcode through the .dwf.ts mapping without warnings", async () => {
     const script = "export const meta = { name: 'audit', description: 'Audit' }\nreturn 1\n";
     mockClientInstance.listDirectory.mockImplementation(

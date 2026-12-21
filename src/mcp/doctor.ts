@@ -1,11 +1,6 @@
 import { z } from "zod/mini";
 
-import {
-  doctorCommand,
-  listDeclaredInputRootPaths,
-  resolveConfigQuietly,
-  resolveDoctorConfigFilePaths,
-} from "../lib/doctor.js";
+import { type DoctorPathGuard, doctorCommand } from "../lib/doctor.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
 import {
@@ -37,14 +32,14 @@ export async function executeDoctor(options: DoctorOptions = {}): Promise<McpCom
   return await runCommandForMcp({
     run: async (logger) => {
       await assertOptionalPathOptionWithinCwd({ path: options.configPath, label: "configPath" });
-      if (options.configPath !== undefined) {
-        await assertChosenConfigWithinCwd(options.configPath);
-      }
       await doctorCommand(logger, {
         configPath: options.configPath,
         strict: options.strict,
         verbose: false,
         silent: true,
+        // The project's own default configuration is the user's, and is left
+        // alone as on the CLI.
+        ...(options.configPath !== undefined && { pathGuard: CHOSEN_CONFIG_PATH_GUARD }),
       });
     },
     recover: ({ error }) => {
@@ -70,29 +65,28 @@ export async function executeDoctor(options: DoctorOptions = {}): Promise<McpCom
  * When the caller chose the configuration file, what it and the
  * `rulesync.local.jsonc` beside it point `doctor` at is caller-supplied too,
  * and is held inside the project the way MCP `generate` holds it (see
- * `assertConfigRootsWithinCwd`). Checked before `doctor` reads anything, in
- * the order it would: the file beside the chosen one, then the input roots
- * both declare, which `doctor` stats even when the configuration does not
- * resolve, then the resolved roots its generated-output checks read. The
- * project's own default configuration is the user's, and is left alone as on
- * the CLI.
+ * `assertConfigRootsWithinCwd`): the file beside the chosen one, the input
+ * roots both declare (which `doctor` stats even when the configuration does
+ * not resolve), and the resolved roots its generated-output checks read.
+ * `doctor` runs each check on the value it goes on to use, before using it.
  */
-async function assertChosenConfigWithinCwd(configPath: string): Promise<void> {
-  await assertPathOptionWithinCwd({
-    path: resolveDoctorConfigFilePaths(configPath).localConfigFilePath,
-    label: "The rulesync.local.jsonc beside configPath",
-  });
-  await assertPathOptionsWithinCwd({
-    paths: await listDeclaredInputRootPaths(configPath),
-    label: "inputRoots (as declared in the configuration file)",
-  });
-  const resolution = await resolveConfigQuietly(configPath);
-  // A configuration that does not resolve is reported by `doctor` itself,
-  // which then skips every check that reads a resolved root.
-  if ("config" in resolution) {
-    await assertConfigRootsWithinCwd({ config: resolution.config });
-  }
-}
+const CHOSEN_CONFIG_PATH_GUARD: DoctorPathGuard = {
+  checkLocalConfigFile: async (filePath) => {
+    await assertPathOptionWithinCwd({
+      path: filePath,
+      label: "The rulesync.local.jsonc beside configPath",
+    });
+  },
+  checkInputRoots: async ({ paths, field }) => {
+    await assertPathOptionsWithinCwd({
+      paths,
+      label: `${field} (as declared in the configuration file)`,
+    });
+  },
+  checkConfig: async (config) => {
+    await assertConfigRootsWithinCwd({ config });
+  },
+};
 
 export const doctorTools = {
   executeDoctor: {

@@ -351,6 +351,18 @@ describe.skipIf(process.platform === "win32")(
       expect(await readFileContent(outsideFile)).toBe(agentsMdWithChecks);
     });
 
+    it("removes the Codex review section from the file an in-project AGENTS.md links to", async () => {
+      const linkedFile = join(projectDir, "docs", "AGENTS.md");
+      await writeFileContent(linkedFile, agentsMdWithChecks);
+      await symlink(join("docs", "AGENTS.md"), join(projectDir, "AGENTS.md"));
+
+      expect(await sweep(true)).toBe(1);
+      expect(await readFileContent(linkedFile)).toContain("Check it.");
+      expect(await sweep(false)).toBe(1);
+      expect(await readFileContent(linkedFile)).not.toContain("Check it.");
+      expect(await readFileContent(linkedFile)).toContain("# Outside notes");
+    });
+
     it("still removes the Codex review section from a plain AGENTS.md", async () => {
       const agentsMd = join(projectDir, "AGENTS.md");
       await writeFileContent(agentsMd, agentsMdWithChecks);

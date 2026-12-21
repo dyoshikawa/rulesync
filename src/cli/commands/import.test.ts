@@ -7,7 +7,6 @@ import { McpProcessor } from "../../features/mcp/mcp-processor.js";
 import { RulesyncMcp } from "../../features/mcp/rulesync-mcp.js";
 import { RulesProcessor } from "../../features/rules/rules-processor.js";
 import { SubagentsProcessor } from "../../features/subagents/subagents-processor.js";
-import { createStubToolFile } from "../../test-utils/mock-feature-processor.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import type { ImportOptions } from "./import.js";
 import { importCommand } from "./import.js";
@@ -132,7 +131,7 @@ describe("importCommand", () => {
   describe("successful import", () => {
     it("should import rules when feature is enabled and tool is supported", async () => {
       const mockRulesProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("rule1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "rule1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
           {
             rule: "converted",
@@ -168,7 +167,7 @@ describe("importCommand", () => {
 
     it("should import ignore files when feature is enabled and tool is supported", async () => {
       const mockIgnoreProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("ignore1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "ignore1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
           {
             ignore: "converted",
@@ -202,7 +201,7 @@ describe("importCommand", () => {
 
     it("should import MCP files when feature is enabled and tool is supported", async () => {
       const mockMcpProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("mcp1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "mcp1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([createConvertedMcp()]),
         writeAiFiles: vi.fn().mockResolvedValue({ count: 1, paths: [] }),
       };
@@ -230,7 +229,7 @@ describe("importCommand", () => {
 
     it("should import subagents with includeSimulated flag", async () => {
       const mockSubagentsProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("subagent1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "subagent1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
           {
             subagent: "converted",
@@ -271,7 +270,7 @@ describe("importCommand", () => {
 
     it("should import commands with includeSimulated flag", async () => {
       const mockCommandsProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("command1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "command1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
           {
             command: "converted",
@@ -356,7 +355,7 @@ describe("importCommand", () => {
 
     it("should log success messages in verbose mode", async () => {
       const mockRulesProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("rule1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "rule1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
           {
             rule: "converted",
@@ -373,7 +372,7 @@ describe("importCommand", () => {
       });
 
       const mockIgnoreProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("ignore1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "ignore1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
           {
             ignore: "converted",
@@ -389,7 +388,7 @@ describe("importCommand", () => {
       });
 
       const mockMcpProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("mcp1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "mcp1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([createConvertedMcp()]),
         writeAiFiles: vi.fn().mockResolvedValue({ count: 3, paths: [] }),
       };
@@ -398,7 +397,7 @@ describe("importCommand", () => {
       });
 
       const mockSubagentsProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("subagent1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "subagent1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
           {
             subagent: "converted",
@@ -414,7 +413,7 @@ describe("importCommand", () => {
       });
 
       const mockCommandsProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("command1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "command1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
           {
             command: "converted",
@@ -498,7 +497,7 @@ describe("importCommand", () => {
 
     it("should pass global flag to SubagentsProcessor when importing in global mode", async () => {
       const mockSubagentsProcessor = {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("subagent1")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "subagent1" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
           {
             subagent: "converted",
@@ -532,7 +531,7 @@ describe("importCommand", () => {
     it("should pass global flag to other processors when importing in global mode", async () => {
       vi.mocked(RulesProcessor).mockImplementation(function () {
         return {
-          loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("test1")]),
+          loadToolFiles: vi.fn().mockResolvedValue([{ file: "test1" }]),
           convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
             {
               test: "converted",
@@ -554,14 +553,14 @@ describe("importCommand", () => {
       });
       vi.mocked(McpProcessor).mockImplementation(function () {
         return {
-          loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("test1")]),
+          loadToolFiles: vi.fn().mockResolvedValue([{ file: "test1" }]),
           convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([createConvertedMcp()]),
           writeAiFiles: vi.fn().mockResolvedValue({ count: 1, paths: [] }),
         } as any;
       });
       vi.mocked(CommandsProcessor).mockImplementation(function () {
         return {
-          loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("test1")]),
+          loadToolFiles: vi.fn().mockResolvedValue([{ file: "test1" }]),
           convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
             {
               test: "converted",
@@ -575,7 +574,7 @@ describe("importCommand", () => {
       });
       vi.mocked(SubagentsProcessor).mockImplementation(function () {
         return {
-          loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("test1")]),
+          loadToolFiles: vi.fn().mockResolvedValue([{ file: "test1" }]),
           convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([
             {
               test: "converted",

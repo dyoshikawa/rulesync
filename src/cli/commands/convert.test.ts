@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { ConfigResolver } from "../../config/config-resolver.js";
 import { RulesProcessor } from "../../features/rules/rules-processor.js";
-import { createStubToolFile } from "../../test-utils/mock-feature-processor.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import type { ConvertOptions } from "./convert.js";
 import { convertCommand } from "./convert.js";
@@ -56,7 +55,7 @@ describe("convertCommand", () => {
     vi.mocked(RulesProcessor.getToolTargets).mockReturnValue(["cursor", "claudecode", "copilot"]);
     vi.mocked(RulesProcessor).mockImplementation(function () {
       return {
-        loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("source")]),
+        loadToolFiles: vi.fn().mockResolvedValue([{ file: "source" }]),
         convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue([{ file: "rulesync" }]),
         convertRulesyncFilesToToolFiles: vi.fn().mockResolvedValue([{ file: "dest" }]),
         writeAiFiles: vi.fn().mockResolvedValue({ count: 1, paths: [] }),

@@ -6,7 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { Config, type ConfigParams } from "../config/config.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
-import { ensureDir, fileExists, readFileContent, writeFileContent } from "../utils/file.js";
+import {
+  directoryExists,
+  ensureDir,
+  fileExists,
+  listFilePathsRecursively,
+  readFileContent,
+  writeFileContent,
+} from "../utils/file.js";
 import { convertFromTool } from "./convert.js";
 import { importFromTool } from "./import.js";
 
@@ -75,6 +82,23 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
     return holding;
   };
 
+  /** Whether any file under `.rulesync/` holds `text`. */
+  const anyRulesyncFileHoldsText = async (text: string): Promise<boolean> => {
+    const rulesyncDir = join(projectDir, ".rulesync");
+    if (!(await directoryExists(rulesyncDir))) {
+      return false;
+    }
+    for (const path of await listFilePathsRecursively(rulesyncDir, { includeHidden: true })) {
+      if ((await readFileContent(join(rulesyncDir, path))).includes(text)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const anyRulesyncFileHoldsSecret = async (): Promise<boolean> =>
+    await anyRulesyncFileHoldsText(SECRET);
+
   describe("import", () => {
     it("does not copy a root or non-root rule linked outside the project", async () => {
       await writeFileContent(join(projectDir, ".claude", "rules", "kept.md"), "# Kept\n");
@@ -90,8 +114,10 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
       expect(await rulesyncFilesHoldingSecret(["rules/CLAUDE.md", "rules/key.md"])).toEqual([]);
       expect(warnings(logger)).toEqual(
         expect.arrayContaining([
-          expect.stringMatching(/Skipping "CLAUDE\.md" on import: .*symbolic link/),
-          expect.stringMatching(/Skipping "\.claude\/rules\/key\.md" on import: .*symbolic link/),
+          expect.stringMatching(/Not reading "CLAUDE\.md" on import: .*symbolic link/),
+          expect.stringMatching(
+            /Not reading "\.claude\/rules\/key\.md" on import: .*symbolic link/,
+          ),
         ]),
       );
     });
@@ -107,7 +133,7 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
       expect(await fileExists(join(projectDir, ".rulesync", "rules", "secret.md"))).toBe(false);
       expect(warnings(logger)).toEqual(
         expect.arrayContaining([
-          expect.stringMatching(/Skipping "\.claude\/rules\/secret\.md" on import/),
+          expect.stringMatching(/Not reading "\.claude\/rules\/secret\.md" on import/),
         ]),
       );
     });
@@ -143,10 +169,139 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
       ).toEqual([]);
       expect(warnings(logger)).toEqual(
         expect.arrayContaining([
-          expect.stringMatching(/Skipping "\.claude\/commands\/c\.md" on import/),
-          expect.stringMatching(/Skipping "\.mcp\.json" on import/),
-          expect.stringMatching(/Skipping "\.cursorignore" on import/),
+          expect.stringMatching(/Not reading "\.claude\/commands\/c\.md" on import/),
+          expect.stringMatching(/Not reading "\.mcp\.json" on import/),
+          expect.stringMatching(/Not reading "\.cursorignore" on import/),
         ]),
+      );
+    });
+
+    it("does not read a Vibe agent's prompt file linked outside the project", async () => {
+      await writeFileContent(
+        join(projectDir, ".vibe", "agents", "research.toml"),
+        [
+          'agent_type = "subagent"',
+          'description = "Research"',
+          'system_prompt_id = "research"',
+        ].join("\n"),
+      );
+      await ensureDir(join(projectDir, ".vibe", "prompts"));
+      await symlink(
+        join(outsideDir, "secret.md"),
+        join(projectDir, ".vibe", "prompts", "research.md"),
+      );
+      const logger = createMockLogger();
+
+      await importFromTool({
+        config: createConfig({ targets: ["vibe"], features: ["subagents"] }),
+        tool: "vibe",
+        logger,
+      });
+
+      expect(await anyRulesyncFileHoldsSecret()).toBe(false);
+      expect(warnings(logger)).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/Not reading "\.vibe\/prompts\/research\.md" on import/),
+        ]),
+      );
+    });
+
+    it("does not read an fx agent's prompt file linked outside the project", async () => {
+      await writeFileContent(
+        join(projectDir, ".fx", "agents", "research", "profile.json"),
+        JSON.stringify({ description: "Research" }),
+      );
+      await symlink(
+        join(outsideDir, "secret.md"),
+        join(projectDir, ".fx", "agents", "research", "prompt.md"),
+      );
+      const logger = createMockLogger();
+
+      await importFromTool({
+        config: createConfig({ targets: ["fx"], features: ["subagents"] }),
+        tool: "fx",
+        logger,
+      });
+
+      expect(await anyRulesyncFileHoldsSecret()).toBe(false);
+      expect(warnings(logger)).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/Not reading "\.fx\/agents\/research\/prompt\.md" on import/),
+        ]),
+      );
+    });
+
+    it.each([
+      ["the legacy hooks file", join(".factory", "hooks", "hooks.json")],
+      ["the settings file", join(".factory", "settings.json")],
+    ])(
+      "does not read Factory Droid hooks from %s linked outside the project when hooks.json is missing",
+      async (_label, linkedPath) => {
+        await writeFileContent(
+          join(outsideDir, "hooks.json"),
+          JSON.stringify({
+            hooks: {
+              PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: SECRET }] }],
+            },
+          }),
+        );
+        await ensureDir(join(projectDir, ".factory", "hooks"));
+        await symlink(join(outsideDir, "hooks.json"), join(projectDir, linkedPath));
+        const logger = createMockLogger();
+
+        await importFromTool({
+          config: createConfig({ targets: ["factorydroid"], features: ["hooks"] }),
+          tool: "factorydroid",
+          logger,
+        });
+
+        expect(await anyRulesyncFileHoldsSecret()).toBe(false);
+        expect(warnings(logger)).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining(`Not reading "${linkedPath}" on import`),
+          ]),
+        );
+      },
+    );
+
+    it("still imports the default content of a missing tool file when the project is reached through a link", async () => {
+      const linkedProjectDir = join(testDir, "linked-project");
+      await symlink(projectDir, linkedProjectDir, "dir");
+      vi.mocked(process.cwd).mockReturnValue(linkedProjectDir);
+      const logger = createMockLogger();
+
+      const result = await importFromTool({
+        config: createConfig({
+          targets: ["factorydroid"],
+          features: ["hooks"],
+          outputRoots: [linkedProjectDir],
+          inputRoots: [join(linkedProjectDir, ".rulesync")],
+        }),
+        tool: "factorydroid",
+        logger,
+      });
+
+      expect(result.hooksCount).toBe(1);
+      expect(warnings(logger)).not.toEqual(
+        expect.arrayContaining([expect.stringContaining("on import")]),
+      );
+    });
+
+    it("still imports a root rule file linked to another root rule file inside the project", async () => {
+      await writeFileContent(join(projectDir, "CLAUDE.md"), "# Root\n\nSHARED-ROOT\n");
+      await symlink("CLAUDE.md", join(projectDir, "AGENTS.md"));
+      const logger = createMockLogger();
+
+      const result = await importFromTool({
+        config: createConfig({ targets: ["codexcli"] }),
+        tool: "codexcli",
+        logger,
+      });
+
+      expect(result.rulesCount).toBe(1);
+      expect(await anyRulesyncFileHoldsText("SHARED-ROOT")).toBe(true);
+      expect(warnings(logger)).not.toEqual(
+        expect.arrayContaining([expect.stringContaining("on import")]),
       );
     });
 
@@ -193,6 +348,139 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
     });
   });
 
+  describe("skills", () => {
+    const skillMd = (name: string): string =>
+      ["---", `name: ${name}`, "description: A skill", "---", "Body."].join("\n");
+
+    it("does not carry a supporting file linked outside the project, and keeps one linked inside", async () => {
+      await writeFileContent(
+        join(projectDir, ".claude", "skills", "ok", "SKILL.md"),
+        skillMd("ok"),
+      );
+      await writeFileContent(join(projectDir, "shared", "inside.md"), "LINKED-INSIDE\n");
+      await symlink(
+        join(outsideDir, "secret.md"),
+        join(projectDir, ".claude", "skills", "ok", "notes.md"),
+      );
+      await symlink(
+        join("..", "..", "..", "shared", "inside.md"),
+        join(projectDir, ".claude", "skills", "ok", "inside.md"),
+      );
+      const logger = createMockLogger();
+
+      const result = await importFromTool({
+        config: createConfig({ features: ["skills"] }),
+        tool: "claudecode",
+        logger,
+      });
+
+      expect(result.skillsCount).toBe(1);
+      expect(await fileExists(join(projectDir, ".rulesync", "skills", "ok", "SKILL.md"))).toBe(
+        true,
+      );
+      expect(await fileExists(join(projectDir, ".rulesync", "skills", "ok", "notes.md"))).toBe(
+        false,
+      );
+      expect(
+        await readFileContent(join(projectDir, ".rulesync", "skills", "ok", "inside.md")),
+      ).toContain("LINKED-INSIDE");
+      expect(await anyRulesyncFileHoldsSecret()).toBe(false);
+      expect(warnings(logger)).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/Not reading "\.claude\/skills\/ok\/notes\.md" on import/),
+        ]),
+      );
+    });
+
+    it("does not import a skill directory or a SKILL.md linked outside the project", async () => {
+      await writeFileContent(join(outsideDir, "skill-dir", "SKILL.md"), skillMd("linked"));
+      await writeFileContent(join(outsideDir, "skill-dir", "notes.md"), `${SECRET}\n`);
+      await writeFileContent(join(outsideDir, "main.md"), `${skillMd("main")}\n${SECRET}\n`);
+      await writeFileContent(
+        join(projectDir, ".claude", "skills", "ok", "SKILL.md"),
+        skillMd("ok"),
+      );
+      await symlink(
+        join(outsideDir, "skill-dir"),
+        join(projectDir, ".claude", "skills", "linked"),
+        "dir",
+      );
+      await ensureDir(join(projectDir, ".claude", "skills", "main"));
+      await symlink(
+        join(outsideDir, "main.md"),
+        join(projectDir, ".claude", "skills", "main", "SKILL.md"),
+      );
+      const logger = createMockLogger();
+
+      const result = await importFromTool({
+        config: createConfig({ features: ["skills"] }),
+        tool: "claudecode",
+        logger,
+      });
+
+      expect(result.skillsCount).toBe(1);
+      expect(await directoryExists(join(projectDir, ".rulesync", "skills", "linked"))).toBe(false);
+      expect(await directoryExists(join(projectDir, ".rulesync", "skills", "main"))).toBe(false);
+      expect(await anyRulesyncFileHoldsSecret()).toBe(false);
+      expect(warnings(logger)).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/Not reading "\.claude\/skills\/linked" on import/),
+          expect.stringMatching(/Not reading "\.claude\/skills\/main\/SKILL\.md" on import/),
+        ]),
+      );
+    });
+
+    it("does not convert a supporting file linked outside the project into another tool's skill", async () => {
+      await writeFileContent(
+        join(projectDir, ".claude", "skills", "ok", "SKILL.md"),
+        skillMd("ok"),
+      );
+      await symlink(
+        join(outsideDir, "secret.md"),
+        join(projectDir, ".claude", "skills", "ok", "notes.md"),
+      );
+      const logger = createMockLogger();
+
+      const result = await convertFromTool({
+        config: createConfig({ targets: ["claudecode", "cursor"], features: ["skills"] }),
+        fromTool: "claudecode",
+        toTools: ["cursor"],
+        logger,
+      });
+
+      expect(result.skillsCount).toBe(1);
+      expect(await fileExists(join(projectDir, ".cursor", "skills", "ok", "SKILL.md"))).toBe(true);
+      expect(await fileExists(join(projectDir, ".cursor", "skills", "ok", "notes.md"))).toBe(false);
+      expect(warnings(logger)).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/Not reading "\.claude\/skills\/ok\/notes\.md" on convert/),
+        ]),
+      );
+    });
+
+    it("still carries a supporting file linked out of the home directory in global mode", async () => {
+      const homeDir = join(testDir, "home");
+      await writeFileContent(join(homeDir, ".claude", "skills", "ok", "SKILL.md"), skillMd("ok"));
+      await symlink(
+        join(outsideDir, "secret.md"),
+        join(homeDir, ".claude", "skills", "ok", "notes.md"),
+      );
+      getHomeDirectoryMock.mockReturnValue(homeDir);
+      const logger = createMockLogger();
+
+      const result = await importFromTool({
+        config: createConfig({ global: true, outputRoots: [homeDir], features: ["skills"] }),
+        tool: "claudecode",
+        logger,
+      });
+
+      expect(result.skillsCount).toBe(1);
+      expect(warnings(logger)).not.toEqual(
+        expect.arrayContaining([expect.stringContaining("on import")]),
+      );
+    });
+  });
+
   describe("convert", () => {
     it("does not convert a rule linked outside the project into another tool's files", async () => {
       await writeFileContent(join(projectDir, ".claude", "rules", "kept.md"), "# Kept\n");
@@ -211,8 +499,59 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
       expect(await fileExists(join(projectDir, ".cursor", "rules", "key.mdc"))).toBe(false);
       expect(warnings(logger)).toEqual(
         expect.arrayContaining([
-          expect.stringMatching(/Skipping "\.claude\/rules\/key\.md" on convert: .*symbolic link/),
+          expect.stringMatching(
+            /Not reading "\.claude\/rules\/key\.md" on convert: .*symbolic link/,
+          ),
         ]),
+      );
+    });
+
+    it("still converts a rule linked to a file inside the project", async () => {
+      await writeFileContent(join(projectDir, "shared", "linked-inside.md"), "# In root\n");
+      await ensureDir(join(projectDir, ".claude", "rules"));
+      await symlink(
+        join("..", "..", "shared", "linked-inside.md"),
+        join(projectDir, ".claude", "rules", "linked-inside.md"),
+      );
+      const logger = createMockLogger();
+
+      const result = await convertFromTool({
+        config: createConfig({ targets: ["claudecode", "cursor"] }),
+        fromTool: "claudecode",
+        toTools: ["cursor"],
+        logger,
+      });
+
+      expect(result.rulesCount).toBe(1);
+      expect(await fileExists(join(projectDir, ".cursor", "rules", "linked-inside.mdc"))).toBe(
+        true,
+      );
+      expect(warnings(logger)).not.toEqual(
+        expect.arrayContaining([expect.stringContaining("on convert")]),
+      );
+    });
+
+    it("still follows a link out of the home directory in global mode", async () => {
+      const homeDir = join(testDir, "home");
+      await ensureDir(join(homeDir, ".claude"));
+      await symlink(join(outsideDir, "secret.md"), join(homeDir, ".claude", "CLAUDE.md"));
+      getHomeDirectoryMock.mockReturnValue(homeDir);
+      const logger = createMockLogger();
+
+      const result = await convertFromTool({
+        config: createConfig({
+          global: true,
+          outputRoots: [homeDir],
+          targets: ["claudecode", "codexcli"],
+        }),
+        fromTool: "claudecode",
+        toTools: ["codexcli"],
+        logger,
+      });
+
+      expect(result.rulesCount).toBe(1);
+      expect(warnings(logger)).not.toEqual(
+        expect.arrayContaining([expect.stringContaining("on convert")]),
       );
     });
   });

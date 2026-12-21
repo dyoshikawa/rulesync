@@ -8,6 +8,7 @@ import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { ensureDir, fileExists, writeFileContent } from "../utils/file.js";
 import { executeImport, type McpImportResult } from "./import.js";
 import { ruleTools } from "./rules.js";
+import { skillTools } from "./skills.js";
 
 const { getHomeDirectoryMock } = vi.hoisted(() => {
   return {
@@ -224,13 +225,50 @@ This is a test rule file.
 
           expect(result.success).toBe(true);
           expect(result.result?.rulesCount).toBe(0);
-          expect(result.warnings).toEqual([
-            expect.stringContaining('Skipping ".claude/rules/k.md" on import'),
-          ]);
+          expect(result.warnings).toEqual(
+            expect.arrayContaining([
+              expect.stringContaining('Not reading ".claude/rules/k.md" on import'),
+            ]),
+          );
           expect(await fileExists(join(testDir, ".rulesync", "rules", "k.md"))).toBe(false);
           await expect(
             ruleTools.getRule.execute({ relativePathFromCwd: ".rulesync/rules/k.md" }),
           ).rejects.toThrow();
+        } finally {
+          await outside.cleanup();
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "does not import a skill's supporting file linked outside the project, so a later get cannot return it",
+      async () => {
+        const outside = await setupTestDirectory();
+        try {
+          await writeFileContent(join(outside.testDir, "notes.md"), "OUTSIDE-SECRET\n");
+          await writeFileContent(
+            join(testDir, ".claude", "skills", "ok", "SKILL.md"),
+            ["---", "name: ok", "description: A skill", "---", "Body."].join("\n"),
+          );
+          await symlink(
+            join(outside.testDir, "notes.md"),
+            join(testDir, ".claude", "skills", "ok", "notes.md"),
+          );
+
+          const result = await executeImport({ target: "claudecode", features: ["skills"] });
+
+          expect(result.success).toBe(true);
+          expect(result.result?.skillsCount).toBe(1);
+          expect(result.warnings).toEqual(
+            expect.arrayContaining([
+              expect.stringContaining('Not reading ".claude/skills/ok/notes.md" on import'),
+            ]),
+          );
+          const skill = await skillTools.getSkill.execute({
+            relativeDirPathFromCwd: join(".rulesync", "skills", "ok"),
+          });
+          expect(skill).toContain("Body.");
+          expect(skill).not.toContain("OUTSIDE-SECRET");
         } finally {
           await outside.cleanup();
         }
