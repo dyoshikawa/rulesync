@@ -16,6 +16,7 @@ import {
   checkPathTraversal,
   getHomeDirectory,
   PathOutsideRootError,
+  readFileContentOrNull,
   removeFileWithoutFollowingSymlinks,
   tryRemoveFile,
   toPosixPath,
@@ -162,6 +163,13 @@ export async function installGh(params: {
 
   const newLock: GhLock = createEmptyGhLock({ existingLock });
 
+  // Decided before any source is installed: the deployment overwrites the
+  // files a release still ships, so only now do the files in the home
+  // directory still show what the previous run wrote.
+  const unchangedUserEntries = existingLock
+    ? await collectUnchangedUserScopeEntries({ lock: existingLock })
+    : new Set<GhLockInstallation>();
+
   const runOne = async (rs: ResolvedSource): Promise<SourceResult> => {
     const installations = await installSource({
       rs,
@@ -209,7 +217,13 @@ export async function installGh(params: {
 
   // Stale-file cleanup. Same hardening shape as apm-install.
   if (existingLock) {
-    await removeStaleGhFiles({ existingLock, newLock, projectRoot, logger });
+    await removeStaleGhFiles({
+      existingLock,
+      newLock,
+      projectRoot,
+      unchangedUserEntries,
+      logger,
+    });
   }
 
   if (!frozen) {
@@ -558,15 +572,18 @@ function aggregateSourceResults(params: { results: SourceResult[]; newLock: GhLo
 /**
  * Remove files deployed by a previous install that are no longer part of any
  * current installation, keyed by (scope, path) so identically-named files under
- * different scope roots are not conflated.
+ * different scope roots are not conflated. A user-scope entry's files are only
+ * removed when it is in `unchangedUserEntries` (see
+ * `collectUnchangedUserScopeEntries`).
  */
 async function removeStaleGhFiles(params: {
   existingLock: GhLock;
   newLock: GhLock;
   projectRoot: string;
+  unchangedUserEntries: ReadonlySet<GhLockInstallation>;
   logger: Logger;
 }): Promise<void> {
-  const { existingLock, newLock, projectRoot, logger } = params;
+  const { existingLock, newLock, projectRoot, unchangedUserEntries, logger } = params;
   const newDeployed = new Set<string>();
   for (const inst of newLock.installations) {
     for (const file of inst.deployed_files) {
@@ -584,6 +601,9 @@ async function removeStaleGhFiles(params: {
       );
       continue;
     }
+    const hasStaleFiles = prev.deployed_files.some(
+      (deployed) => !newDeployed.has(`${prev.scope}::${deployed}`),
+    );
     // The lockfile is committed with the project, so a user-scope entry alone
     // must not be enough to delete files under the home directory: only clean
     // up after a source the current config still installs at user scope.
@@ -597,9 +617,23 @@ async function removeStaleGhFiles(params: {
         (inst) => inst.scope === "user" && inst.source === prev.source && inst.agent === prev.agent,
       )
     ) {
-      if (prev.deployed_files.some((deployed) => !newDeployed.has(`${prev.scope}::${deployed}`))) {
+      if (hasStaleFiles) {
         logger.warn(
           `Not removing stale user-scope gh files of "${redactSourceForLog(prev.source)}" (skill "${prev.skill}"): the source is no longer installed at user scope. Remove them by hand if they are no longer wanted.`,
+        );
+      }
+      continue;
+    }
+    // Even for a declared source, the entry itself names the skill directory
+    // and the files, and the config may be trusted where the lockfile is not
+    // (a reviewed rulesync.jsonc, or the user's own rulesync.local.jsonc). So
+    // the files must also still be the ones a previous run deployed for it;
+    // otherwise a lockfile-only change could pick a skill the user wrote by
+    // hand, and an update would delete a file the user changed.
+    if (scope === "user" && !unchangedUserEntries.has(prev)) {
+      if (hasStaleFiles) {
+        logger.warn(
+          `Not removing stale user-scope gh files of "${redactSourceForLog(prev.source)}" (skill ${quoteForLog(prev.skill)}): they are not the files rulesync-gh.lock.yaml records for it, so they were changed or removed since, or rulesync did not deploy them. Remove them by hand if they are no longer wanted.`,
         );
       }
       continue;
@@ -643,6 +677,76 @@ function staleRemovalPrefix(params: {
     return undefined;
   }
   return `${toPosixPath(join(relativeInstallDirFor({ agent, scope }), skill))}/`;
+}
+
+/**
+ * The user-scope entries of `lock` whose files in the home directory are still
+ * exactly what rulesync deployed for them: the entry has a content_hash in
+ * rulesync's format, every file it lists lies in its own skill directory, and
+ * those files, read back in lock order, hash to that content_hash (which
+ * covers the bytes rulesync wrote, the metadata injected into SKILL.md
+ * included). Only these entries may have stale files removed from the home
+ * directory.
+ *
+ * This has to run before the install writes anything: the deployment
+ * overwrites the files a new release still ships, and the ref injected into
+ * SKILL.md changes with every release, so a check made afterwards would refuse
+ * the cleanup of every update that both changes and drops files.
+ */
+async function collectUnchangedUserScopeEntries(params: {
+  lock: GhLock;
+}): Promise<Set<GhLockInstallation>> {
+  const unchanged = new Set<GhLockInstallation>();
+  const userEntries = params.lock.installations.filter((i) => i.scope === "user");
+  if (userEntries.length === 0) {
+    return unchanged;
+  }
+  const homeDir = getHomeDirectory();
+  for (const installation of userEntries) {
+    if (await isUnchangedDeployment({ installation, homeDir })) {
+      unchanged.add(installation);
+    }
+  }
+  return unchanged;
+}
+
+async function isUnchangedDeployment(params: {
+  installation: GhLockInstallation;
+  homeDir: string;
+}): Promise<boolean> {
+  const { installation, homeDir } = params;
+  const contentHash = installation.content_hash;
+  const prefix = staleRemovalPrefix({ installation, scope: "user" });
+  if (
+    contentHash === undefined ||
+    !RULESYNC_CONTENT_HASH_REGEX.test(contentHash) ||
+    prefix === undefined
+  ) {
+    return false;
+  }
+  const files: Array<{ path: string; content: string }> = [];
+  for (const relativePath of installation.deployed_files) {
+    // rulesync deploys a skill only into its own directory, so an entry that
+    // lists anything else was not written by it, and nothing else is read.
+    if (
+      posix.isAbsolute(relativePath) ||
+      relativePath.split(/[/\\]/).includes("..") ||
+      !toPosixPath(relativePath).startsWith(prefix)
+    ) {
+      return false;
+    }
+    let content: string | null;
+    try {
+      content = await readFileContentOrNull(join(homeDir, relativePath));
+    } catch {
+      return false;
+    }
+    if (content === null) {
+      return false;
+    }
+    files.push({ path: relativePath, content });
+  }
+  return computeInstallContentHash(files) === contentHash;
 }
 
 async function installSource(params: {

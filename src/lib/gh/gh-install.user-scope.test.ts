@@ -33,6 +33,12 @@ vi.mock("../github-client.js", () => ({
     getFileInfo(...args: any[]) {
       return mockClientInstance.getFileInfo(...args);
     }
+    compareCommits(...args: any[]) {
+      return mockClientInstance.compareCommits(...args);
+    }
+    getReleaseByTag(...args: any[]) {
+      return mockClientInstance.getReleaseByTag(...args);
+    }
   },
   GitHubClientError: class GitHubClientError extends Error {
     statusCode?: number;
@@ -95,6 +101,14 @@ describe("installGh — user scope", () => {
       listDirectory: vi.fn(),
       getFileContent: vi.fn(),
       getFileInfo: vi.fn(),
+      compareCommits: vi.fn().mockResolvedValue("identical"),
+      getReleaseByTag: vi.fn().mockResolvedValue({
+        tag_name: "v1.0.0",
+        name: "v1.0.0",
+        prerelease: false,
+        draft: false,
+        assets: [],
+      }),
     };
   });
 
@@ -131,6 +145,18 @@ describe("installGh — user scope", () => {
     );
     mockClientInstance.getFileContent.mockImplementation(
       async (_o: string, _r: string, p: string) => `# ${skillName}\nfrom ${p}\n`,
+    );
+  }
+
+  /** One upstream skill whose files (flat, by name) hold the given contents. */
+  function setupSkillTree(skillName: string, files: Record<string, string>) {
+    setupSingleSkill(
+      skillName,
+      Object.keys(files).map((name) => ({ name })),
+    );
+    mockClientInstance.getFileContent.mockImplementation(
+      async (_o: string, _r: string, p: string) =>
+        files[p.slice(`skills/${skillName}/`.length)] ?? "",
     );
   }
 
@@ -328,5 +354,117 @@ describe("installGh — user scope", () => {
     expect(await readFileContent(join(homeDir, ".bashrc"))).toBe("keep");
     expect(await readFileContent(join(homeDir, ".ssh/authorized_keys"))).toBe("keep");
     expect(await fileExists(join(homeDir, ".claude/skills/s/SKILL.md"))).toBe(true);
+  });
+
+  it.each([
+    { run: "plain", options: {} },
+    { run: "--frozen", options: { frozen: true } },
+  ])(
+    "does not let a lock entry of a declared source delete a skill rulesync did not deploy ($run)",
+    async ({ options }) => {
+      setupSkillTree("legit", { "SKILL.md": "# legit\n" });
+      const userSource = source({ source: "owner/repo", agent: "claude-code", scope: "user" });
+      await installGh({ projectRoot: projectDir, sources: [userSource], logger });
+
+      // A skill the user keeps in the same agent directory, written by hand or
+      // installed with another tool.
+      const handMade = join(homeDir, ".claude/skills/hand-made/SKILL.md");
+      const handMadeNested = join(homeDir, ".claude/skills/hand-made/refs/private.md");
+      await writeFileContent(handMade, "mine");
+      await writeFileContent(handMadeNested, "mine too");
+
+      // A lockfile-only change: an entry for the declared source and agent that
+      // names that skill. Its content_hash has rulesync's format but does not
+      // describe the files it lists.
+      const lock = await readGhLock(projectDir);
+      const declared = lock?.installations[0];
+      if (!lock || !declared) throw new Error("expected a lock entry");
+      lock.installations.push({
+        ...declared,
+        skill: "hand-made",
+        deployed_files: [
+          ".claude/skills/hand-made/SKILL.md",
+          ".claude/skills/hand-made/refs/private.md",
+        ],
+      });
+      await writeGhLock({ projectRoot: projectDir, lock });
+
+      const localLogger = createMockLogger();
+      await installGh({
+        projectRoot: projectDir,
+        sources: [userSource],
+        options,
+        logger: localLogger,
+      });
+
+      expect(await readFileContent(handMade)).toBe("mine");
+      expect(await readFileContent(handMadeNested)).toBe("mine too");
+      expect(await fileExists(join(homeDir, ".claude/skills/legit/SKILL.md"))).toBe(true);
+      const warnMessages = localLogger.warn.mock.calls.map((args) => String(args[0]));
+      expect(
+        warnMessages.some(
+          (m) => m.includes("Not removing stale user-scope gh files") && m.includes("hand-made"),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("removes a file an update drops even when the update also changes the files it keeps", async () => {
+    setupSkillTree("s", { "SKILL.md": "# s v1\n", "extra.md": "extra v1\n" });
+    const userSource = source({ source: "owner/repo", agent: "claude-code", scope: "user" });
+    await installGh({ projectRoot: projectDir, sources: [userSource], logger });
+    const extra = join(homeDir, ".claude/skills/s/extra.md");
+    expect(await fileExists(extra)).toBe(true);
+
+    // The next release changes SKILL.md, and with it the ref injected into it,
+    // and drops extra.md.
+    mockClientInstance.getLatestRelease.mockResolvedValue({
+      tag_name: "v2.0.0",
+      name: "v2.0.0",
+      prerelease: false,
+      draft: false,
+      assets: [],
+    });
+    mockClientInstance.resolveRefToSha.mockResolvedValue("b".repeat(40));
+    setupSkillTree("s", { "SKILL.md": "# s v2\n" });
+
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: projectDir,
+      sources: [userSource],
+      options: { update: true },
+      logger: localLogger,
+    });
+
+    const skillMd = await readFileContent(join(homeDir, ".claude/skills/s/SKILL.md"));
+    expect(skillMd).toContain("# s v2");
+    expect(skillMd).toContain("ref: v2.0.0");
+    expect(await fileExists(extra)).toBe(false);
+    expect(localLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps a dropped user-scope file the user changed since rulesync deployed it", async () => {
+    setupSkillTree("s", { "SKILL.md": "# s\n", "extra.md": "extra\n" });
+    const userSource = source({ source: "owner/repo", agent: "claude-code", scope: "user" });
+    await installGh({ projectRoot: projectDir, sources: [userSource], logger });
+    const extra = join(homeDir, ".claude/skills/s/extra.md");
+    await writeFileContent(extra, "my notes\n");
+
+    setupSkillTree("s", { "SKILL.md": "# s\n" });
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: projectDir,
+      sources: [userSource],
+      options: { update: true },
+      logger: localLogger,
+    });
+
+    expect(await readFileContent(extra)).toBe("my notes\n");
+    const warnMessages = localLogger.warn.mock.calls.map((args) => String(args[0]));
+    expect(
+      warnMessages.some(
+        (m) => m.includes("Not removing stale user-scope gh files") && m.includes('"s"'),
+      ),
+    ).toBe(true);
   });
 });
