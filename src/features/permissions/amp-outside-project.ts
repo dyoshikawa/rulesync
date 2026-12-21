@@ -25,6 +25,9 @@ const AMP_TOOLS_BY_CATEGORY: ReadonlyArray<readonly [string, readonly string[]]>
 
 const ALL_TOOLS_CATEGORY = "*";
 
+/** The canonical categories whose rules name paths, which a `path` restriction is about. */
+const PATH_CATEGORIES: ReadonlySet<string> = new Set(["read", "edit", "write", "grep", "glob"]);
+
 /**
  * An imported Amp restriction with a `path` pattern that also matches files
  * outside the project: `tool` is the entry's Amp tool name or glob, and
@@ -99,29 +102,67 @@ function starGlobsIntersect(first: string, second: string): boolean {
 }
 
 /**
- * Whether two Amp rule tools can match the same tool. A regex beside
- * anything but a plain name is taken to overlap it.
+ * Whether two rule tools can match the same tool, in any case: a category
+ * names an Amp tool (`Read`) and, for the other tools, a canonical category
+ * (`read`), so `read*` reaches both. A regex beside anything but a plain name
+ * is taken to overlap it.
  */
-function ampToolsOverlap(first: string, second: string): boolean {
+function toolsOverlap(first: string, second: string): boolean {
   if (isShellToolName(first) && isShellToolName(second)) return true;
   if (isRegexPattern(first) || isRegexPattern(second)) {
     const [regex, other] = isRegexPattern(first) ? [first, second] : [second, first];
     if (isRegexPattern(other) || other.includes("*")) return true;
-    return ampToolMatches({ tool: regex, name: other });
+    return ampToolMatches({ tool: regex, name: other, ignoreCase: true });
   }
-  return starGlobsIntersect(first, second);
+  return starGlobsIntersect(first.toLowerCase(), second.toLowerCase());
 }
 
-/** The canonical categories of the Amp tools `tool` matches. */
+/** Whether `tool` is a glob of nothing but `*`, which matches every tool. */
+function matchesEveryTool(tool: string): boolean {
+  return !isRegexPattern(tool) && /^\*+$/.test(tool);
+}
+
+/**
+ * Whether Amp's plugin reads a category of this name itself: a shell tool
+ * name (any case), or the name of an Amp tool (`glob`).
+ */
+function ampReadsCategory(category: string): boolean {
+  return (
+    isShellToolName(category) || AMP_TOOLS_BY_CATEGORY.some(([, names]) => names.includes(category))
+  );
+}
+
+/**
+ * The canonical path categories a `path` restriction on `tool` is copied to:
+ * those of the Amp tools it matches (`read` for `Read`), other than its own
+ * category and the ones Amp's plugin reads itself (`glob`), which Amp would
+ * then get as well. A restriction on every tool is not copied: its rules sit
+ * under the all-tools `*` key, which every tool reads.
+ */
+function copyCategoriesOf(tool: string): string[] {
+  if (matchesEveryTool(tool)) return [];
+  return canonicalCategoriesOf(tool).filter(
+    (category) => category !== tool && PATH_CATEGORIES.has(category) && !ampReadsCategory(category),
+  );
+}
+
+/**
+ * The canonical categories of the Amp tools `tool` matches: those it matches
+ * by an Amp tool name (`Read`), or by the category's own name in any case.
+ */
 function canonicalCategoriesOf(tool: string): string[] {
   return AMP_TOOLS_BY_CATEGORY.filter(
     ([category, names]) =>
       ampToolMatches({ tool, name: category, ignoreCase: true }) ||
       names.some((name) => ampToolMatches({ tool, name })),
-  )
-    .map(([category]) => category)
-    .filter((category) => category !== tool);
+  ).map(([category]) => category);
 }
+
+/**
+ * The category every tool with a permission for files outside the project
+ * reads it from (OpenCode's `external_directory`, Vibe's `outside_workdir`).
+ */
+const OUTSIDE_PROJECT_CATEGORY = "external_directory";
 
 function allowPatterns(rules: Record<string, PermissionAction> | undefined): string[] {
   return rules === undefined
@@ -139,19 +180,25 @@ function quoteList(items: string[]): string {
  * not cover those files (`*\/.ssh/*` matches `~/.ssh/id_rsa` in Amp), so for
  * each `restriction`:
  *
- * - its rules are also written under the canonical categories of the Amp
- *   tools it applies to (`read` for `Read`), which the targets keying their
- *   rules by those names read;
- * - every allow of a category naming a tool it applies to (that category, a
- *   glob such as `Re*` or `Read` beside the other, or a canonical one) is
- *   imported as `ask`;
- * - each allow of the all-tools `*` category becomes an `ask` on the same
- *   pattern in those categories, which overrides it for them, unless they
- *   already have a rule there; when the restriction applies to every tool,
- *   the `*` allows themselves become `ask`.
+ * - its rules are also written under the canonical path categories of the
+ *   Amp tools it applies to (`read` for `Read`; see {@link copyCategoriesOf}),
+ *   which the targets keying their rules by those names read;
+ * - every allow of a category that can name a tool it applies to, in any
+ *   case (that category, a glob such as `Re*` or `read*`, or a canonical
+ *   one such as `read`), is imported as `ask`;
+ * - each allow of the all-tools `*` category gets an `ask` on the same
+ *   pattern under `external_directory`, the permission the tools that read
+ *   the `*` allow as covering files outside the project (OpenCode and its
+ *   forks) ask it for; the other tools ignore or skip that category, as
+ *   they do the `*` allow, so their reads in the project stay as they were.
+ *   When the restriction applies to every tool, the `*` allows themselves
+ *   become `ask`.
  *
- * Returns the categories it changed, which Amp keeps its own rules for: Amp
- * itself still has the entry.
+ * Returns the categories of `permission` (Amp's tools) whose rules it
+ * changed, which Amp keeps its own rules for: Amp itself still has the
+ * entry. A category it created is one Amp's plugin does not read, so Amp
+ * needs no rules of its own there, and giving it some would keep the shared
+ * rules of that category from Amp.
  */
 export function protectFilesOutsideProject({
   permission,
@@ -162,9 +209,10 @@ export function protectFilesOutsideProject({
   restrictions: readonly OutsideReachingRestriction[];
   logger?: Logger;
 }): Set<string> {
+  const ampCategories = new Set(Object.keys(permission));
   const changed = new Set<string>();
   for (const { tool, rules } of restrictions) {
-    const canonical = canonicalCategoriesOf(tool);
+    const canonical = copyCategoriesOf(tool);
     for (const category of canonical) {
       const bucket = getOrCreateOwn({ record: permission, key: category, create: () => ({}) });
       for (const [pattern, action] of Object.entries(rules)) {
@@ -175,13 +223,12 @@ export function protectFilesOutsideProject({
       }
     }
 
-    const allToolsAllows = allowPatterns(
-      lookupOwn({ record: permission, key: ALL_TOOLS_CATEGORY }),
-    );
+    const named = [tool, ...canonicalCategoriesOf(tool)];
     const reached = Object.keys(permission).filter(
       (category) =>
         category !== ALL_TOOLS_CATEGORY &&
-        (canonical.includes(category) || ampToolsOverlap(category, tool)),
+        category !== OUTSIDE_PROJECT_CATEGORY &&
+        named.some((name) => toolsOverlap(category, name)),
     );
     const asked: string[] = [];
     for (const category of reached) {
@@ -192,20 +239,36 @@ export function protectFilesOutsideProject({
         asked.push(`"${category}" ${JSON.stringify(pattern)}`);
         changed.add(category);
       }
-      for (const pattern of allToolsAllows) {
-        if (Object.hasOwn(bucket, pattern)) continue;
-        bucket[pattern] = "ask";
-        asked.push(`"${category}" ${JSON.stringify(pattern)} (for the "*" allow)`);
-        changed.add(category);
-      }
     }
-    if (!isRegexPattern(tool) && /^\*+$/.test(tool)) {
+    const allToolsAllows = allowPatterns(
+      lookupOwn({ record: permission, key: ALL_TOOLS_CATEGORY }),
+    );
+    if (matchesEveryTool(tool)) {
       const allTools = lookupOwn({ record: permission, key: ALL_TOOLS_CATEGORY });
       for (const pattern of allToolsAllows) {
         if (allTools === undefined) break;
         allTools[pattern] = "ask";
         asked.push(`"*" ${JSON.stringify(pattern)}`);
         changed.add(ALL_TOOLS_CATEGORY);
+      }
+    } else if (allToolsAllows.length > 0) {
+      const outside = getOrCreateOwn({
+        record: permission,
+        key: OUTSIDE_PROJECT_CATEGORY,
+        create: () => ({}),
+      });
+      for (const pattern of allToolsAllows) {
+        if (
+          !isStricterAction({
+            action: "ask",
+            existing: lookupOwn({ record: outside, key: pattern }),
+          })
+        ) {
+          continue;
+        }
+        outside[pattern] = "ask";
+        asked.push(`"${OUTSIDE_PROJECT_CATEGORY}" ${JSON.stringify(pattern)} (for the "*" allow)`);
+        changed.add(OUTSIDE_PROJECT_CATEGORY);
       }
     }
 
@@ -224,5 +287,5 @@ export function protectFilesOutsideProject({
     const rules = lookupOwn({ record: permission, key: category });
     if (rules !== undefined) permission[category] = sortRulesByActionPriority(rules);
   }
-  return changed;
+  return new Set([...changed].filter((category) => ampCategories.has(category)));
 }

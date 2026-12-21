@@ -2088,12 +2088,51 @@ describe("E2E: permissions (import)", () => {
     expect(content.permission["*"]["*"]).toBe("deny");
   });
 
+  // An Amp import must not take from Amp the shared restrictions it already
+  // got: a `path` reject on every tool keeps its rule under the all-tools key
+  // and leaves `bash`, `glob` and the shared `*` rules to Amp.
+  it("should keep the shared restrictions in Amp's plugin after an Amp import of a path reject on every tool", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        permission: {
+          bash: { "rm *": "deny" },
+          glob: { "**/secret/**": "deny" },
+          "*": { "curl *": "deny" },
+        },
+      }),
+    );
+    await writeFileContent(
+      join(testDir, ".amp", "settings.json"),
+      JSON.stringify({
+        "amp.permissions": [
+          { tool: "*", action: "reject", matches: { path: "*/.env" } },
+          { tool: "Bash", action: "allow", matches: { cmd: "git *" } },
+        ],
+      }),
+    );
+
+    await runImport({ target: "amp", features: "permissions" });
+    await runGenerate({ target: "amp", features: "permissions" });
+
+    const plugin = await readFileContent(
+      join(testDir, ".amp", "plugins", "rulesync-permissions.ts"),
+    );
+    expect(plugin).toContain('"rm *"');
+    expect(plugin).toContain('"**/secret/**"');
+    expect(plugin).toContain('"curl *"');
+    expect(plugin).toContain('"*/.env"');
+  });
+
   // Amp kept itself from `~/.ssh/id_rsa` with the `*/.ssh/*` reject. The
-  // allow beside it, on every tool or on the tool a tool glob restricts,
-  // must not let Claude Code or OpenCode read those files unasked.
+  // allow beside it, on every tool, on the tool a tool glob restricts, or on
+  // a glob of the tool's canonical name, must not let Claude Code or OpenCode
+  // read that file unasked, nor make Codex CLI deny the reads in the project.
   it.each([
     {
       name: "an all-tools allow",
+      existing: undefined,
       permissions: [
         { tool: "Read", action: "reject", matches: { path: "*/.ssh/*" } },
         { tool: "*", action: "allow" },
@@ -2101,15 +2140,30 @@ describe("E2E: permissions (import)", () => {
     },
     {
       name: "a reject on a tool glob",
+      existing: undefined,
       permissions: [
         { tool: "Re*", action: "reject", matches: { path: "*/.ssh/*" } },
         { tool: "Read", action: "allow" },
       ],
     },
+    {
+      name: "an allow on a glob of the canonical name",
+      existing: { permission: { "*": { "*": "allow" }, read: { ".env": "deny" } } },
+      permissions: [
+        { tool: "Read", action: "reject", matches: { path: "*/.ssh/*" } },
+        { tool: "read*", action: "allow" },
+      ],
+    },
   ])(
     "should not pre-approve reading outside the project after an Amp import with $name",
-    async ({ permissions }) => {
+    async ({ existing, permissions }) => {
       const testDir = getTestDir();
+      if (existing !== undefined) {
+        await writeFileContent(
+          join(testDir, RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH),
+          JSON.stringify(existing),
+        );
+      }
       await writeFileContent(
         join(testDir, ".amp", "settings.json"),
         JSON.stringify({ "amp.permissions": permissions }),
@@ -2118,21 +2172,40 @@ describe("E2E: permissions (import)", () => {
       await runImport({ target: "amp", features: "permissions" });
       await runGenerate({ target: "claudecode", features: "permissions" });
       await runGenerate({ target: "opencode", features: "permissions" });
+      await runGenerate({ target: "codexcli", features: "permissions" });
 
       const claude = JSON.parse(await readFileContent(join(testDir, ".claude", "settings.json")));
-      expect(claude.permissions.ask).toContain("Read");
       expect(claude.permissions.allow ?? []).not.toContain("Read");
+      expect(claude.permissions.allow ?? []).not.toContain("read*");
       expect(claude.permissions.deny).toContain("Read(**/.ssh/**)");
 
-      // OpenCode V2 applies the last matching rule, and keys its tool `read`.
+      // OpenCode V2 applies the last rule whose action and resource globs
+      // match; reading a file outside the project asks `external_directory`
+      // (default ask) and `read` (default allow).
       const rules: Array<{ action: string; resource: string; effect: string }> = JSON.parse(
         await readFileContent(join(testDir, "opencode.jsonc")),
       ).permissions;
-      const lastForRead = rules.findLast(
-        ({ action, resource }) => (action === "*" || action === "read") && resource === "*",
-      );
-      expect(lastForRead?.effect ?? "ask").toBe("ask");
-      expect(rules).toContainEqual({ action: "read", resource: "**/.ssh/**", effect: "deny" });
+      const glob = (pattern: string) =>
+        new RegExp(
+          `^${pattern
+            .split("*")
+            .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+            .join(".*")}$`,
+        );
+      const effectFor = (action: string, resource: string, fallback: string) =>
+        rules.findLast(
+          (rule) => glob(rule.action).test(action) && glob(rule.resource).test(resource),
+        )?.effect ?? fallback;
+      const outsideFile = "/home/user/.ssh/id_rsa";
+      const preApproved =
+        effectFor("external_directory", "/home/user/.ssh", "ask") === "allow" &&
+        effectFor("read", outsideFile, "allow") === "allow";
+      expect(preApproved).toBe(false);
+
+      // Codex CLI does not read the all-tools key, so the import must not
+      // turn into a deny of every read in the project there.
+      const codex = await readFileContent(join(testDir, ".codex", "config.toml"));
+      expect(codex).not.toMatch(/^"\*" = "deny"$/m);
     },
   );
 
@@ -2164,10 +2237,7 @@ describe("E2E: permissions (import)", () => {
       Read: { "*": "ask", "**/.env": "deny" },
       read: { "**/.env": "deny" },
     });
-    expect(first.amp).toEqual({
-      permissions: [reject],
-      permission: { Read: { "*": "allow" }, read: {} },
-    });
+    expect(first.amp).toEqual({ permissions: [reject], permission: { Read: { "*": "allow" } } });
 
     await runGenerate({ target: "amp", features: "permissions" });
     expect(JSON.parse(await readFileContent(settingsPath))["amp.permissions"]).toBeUndefined();

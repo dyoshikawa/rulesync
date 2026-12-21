@@ -232,6 +232,13 @@ export class RulesyncPermissions extends RulesyncFile {
           toolTarget,
           logger,
         });
+      } else if (key === ownOverrideKey) {
+        merged[key] = withSharedRestrictions({
+          block: value,
+          existingShared: isRecord(existing.permission) ? existing.permission : {},
+          importedShared: isRecord(imported.permission) ? imported.permission : {},
+          categoryScope,
+        });
       } else {
         merged[key] = value;
       }
@@ -1061,6 +1068,63 @@ function keepUnreadBlockValues({
  * `permission` block, beside any tool-only categories the import itself
  * routed there (OpenCode and Kilo do).
  */
+/**
+ * The tool's imported block, with the shared restrictions each category the
+ * import wrote into it would otherwise keep from the tool. Such a block key
+ * (Amp's `amp.permission["*"]`, say) replaces the shared category for the
+ * tool, so a `deny` or `ask` the user or another tool's import put in that
+ * shared category would no longer reach it. Each one goes into the block
+ * key too, unless the import carries the pattern in the shared category
+ * itself (a restriction it wrote there for the other tools, which the block
+ * keeps from the tool on purpose) or the key has a rule at least as strict
+ * there. A key holding a bare action, or anything but a pattern map, is
+ * left as it is.
+ */
+function withSharedRestrictions({
+  block,
+  existingShared,
+  importedShared,
+  categoryScope,
+}: {
+  block: unknown;
+  existingShared: Record<string, unknown>;
+  importedShared: Record<string, unknown>;
+  categoryScope: (category: string) => PermissionCategoryScope;
+}): unknown {
+  if (!isRecord(block) || !isRecord(block.permission)) {
+    return block;
+  }
+  const permission: Record<string, unknown> = { ...block.permission };
+  for (const [category, rules] of Object.entries(existingShared)) {
+    const key = categoryScope(category).overrideKey;
+    const blockRules = permission[key];
+    // Only a pattern map takes rules: Vibe's block holds `sensitive_patterns`.
+    if (
+      !isRecord(rules) ||
+      !isRecord(blockRules) ||
+      !Object.values(blockRules).every((action) => isPermissionAction(action))
+    ) {
+      continue;
+    }
+    const carried = asPatternRules(importedShared[category]) ?? {};
+    const added: Record<string, unknown> = { ...blockRules };
+    for (const [pattern, action] of Object.entries(rules)) {
+      const current = blockRules[pattern];
+      if (
+        !isPermissionAction(action) ||
+        action === "allow" ||
+        Object.hasOwn(carried, pattern) ||
+        !isStricterAction({ action, existing: isPermissionAction(current) ? current : undefined })
+      ) {
+        continue;
+      }
+      added[pattern] = action;
+    }
+    permission[key] = added;
+  }
+  return { ...block, permission };
+}
+
 function withScopedPermission({
   block,
   categories,

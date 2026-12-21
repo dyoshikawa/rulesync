@@ -1349,6 +1349,31 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     });
   });
 
+  // Amp's import writes `amp.permission["*"]` to keep the restriction it
+  // imports for the other tools from Amp; the shared `*` rules the user or
+  // another tool's import put there must still reach Amp.
+  it("keeps the shared restrictions of a category the import writes into the tool's block", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: {
+        permission: { "*": { "curl *": "deny", "*": "allow" }, bash: { "rm *": "deny" } },
+      },
+      imported: {
+        permission: { "*": { "**/.env": "deny" } },
+        amp: { permission: { "*": {} } },
+      },
+      toolTarget: "amp",
+      baseline: { full: {}, shared: {} },
+    });
+
+    expect(merged).toEqual({
+      permission: {
+        "*": { "curl *": "deny", "*": "allow", "**/.env": "deny" },
+        bash: { "rm *": "deny" },
+      },
+      amp: { permission: { "*": { "curl *": "deny" } } },
+    });
+  });
+
   it("does not route categories through Vibe's sensitive_patterns block", () => {
     const vibe = { permission: { bash: { sensitive_patterns: ["rm"] } } };
     const merged = RulesyncPermissions.mergeImportedJson({

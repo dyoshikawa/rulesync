@@ -295,8 +295,8 @@ type RestrictionReading = {
   pathReadings: string[];
   /**
    * Whether a `path` pattern also matches files outside the project, which
-   * no project-relative pattern covers: one starting with `*` or `/`, or one
-   * read as the whole tool.
+   * no project-relative pattern covers: one starting with `*`, `/` or `~`, or
+   * one read as the whole tool.
    */
   reachesOutside: boolean;
 };
@@ -307,7 +307,8 @@ type RestrictionReading = {
  * {@link regexToCoveringGlob}); a `path` glob as the project-relative
  * patterns that cover the project's files it matches (see
  * {@link ampPathGlobToGitignore}). Amp matches it against the absolute path,
- * so one that starts with `*` or `/` matches files outside the project too,
+ * so one that starts with `*`, `/` or `~` (a home path, for a tool that
+ * expands it) matches files outside the project too,
  * which those patterns do not cover; a regex read as the whole tool is taken
  * to.
  */
@@ -350,7 +351,7 @@ function toCanonicalPatterns({
     );
     return { ...reading, widenedBecause };
   }
-  const reachesOutside = glob.startsWith("*") || glob.startsWith("/");
+  const reachesOutside = /^[*/~]/.test(glob);
   return {
     patterns: paths,
     widenedBecause,
