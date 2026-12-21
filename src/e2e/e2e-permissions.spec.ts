@@ -17,7 +17,6 @@ import { warpcliConfigDir } from "../constants/warp-paths.js";
 import { getZedGlobalDir } from "../constants/zed-paths.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { fileExists, readFileContent, writeFileContent } from "../utils/file.js";
-import { matchesGlob } from "../utils/glob.js";
 import { getHermesagentGlobalDir } from "../utils/hermesagent.js";
 import {
   assertGenerateMatrixCoversTargets,
@@ -26,6 +25,21 @@ import {
   useGlobalTestDirectories,
   useTestDirectory,
 } from "./e2e-helper.js";
+
+/**
+ * Whether OpenCode's `Wildcard.match` (V1 and V2, and so Kilo's and MiMo
+ * Code's) matches `input` with `pattern`: `*` is any run of characters, `?`
+ * one character, a trailing ` *` is optional and every other character is
+ * literal.
+ */
+function opencodeWildcardMatches(pattern: string, input: string): boolean {
+  let source = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".");
+  if (source.endsWith(" .*")) source = `${source.slice(0, -3)}( .*)?`;
+  return new RegExp(`^${source}$`, "s").test(input);
+}
 
 // Permissions targets exercised by the project-scope generate `it`s below. Each
 // tool has a bespoke serialization, so tests stay hand-written rather than
@@ -2254,16 +2268,11 @@ describe("E2E: permissions (import)", () => {
       const rules: Array<{ action: string; resource: string; effect: string }> = JSON.parse(
         await readFileContent(join(testDir, "opencode.jsonc")),
       ).permissions;
-      const glob = (pattern: string) =>
-        new RegExp(
-          `^${pattern
-            .split("*")
-            .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-            .join(".*")}$`,
-        );
       const effectFor = (action: string, resource: string, fallback: string) =>
         rules.findLast(
-          (rule) => glob(rule.action).test(action) && glob(rule.resource).test(resource),
+          (rule) =>
+            opencodeWildcardMatches(rule.action, action) &&
+            opencodeWildcardMatches(rule.resource, resource),
         )?.effect ?? fallback;
       const outsideFile = "/home/user/.ssh/id_rsa";
       const preApproved =
@@ -2312,12 +2321,100 @@ describe("E2E: permissions (import)", () => {
     const rules: Array<{ action: string; resource: string; effect: string }> = JSON.parse(
       await readFileContent(join(testDir, "opencode.jsonc")),
     ).permissions;
-    // OpenCode's action glob reads `*` and `?`.
     const lastForOutside = rules.findLast(({ action }) =>
-      matchesGlob(action, "external_directory"),
+      opencodeWildcardMatches(action, "external_directory"),
     );
     expect(lastForOutside?.effect).toBe("ask");
   });
+
+  // OpenCode (and Kilo and MiMo Code) reads a trailing ` *` as optional, so an
+  // allow on `external_directory *`, `e* *` or `* *` grants
+  // `external_directory` there too, and one on `?ead *` grants `read`, whether
+  // in the first import or added by a later one. Each check is an OpenCode
+  // action, the resource of a file Amp rejected, and OpenCode's default.
+  const outsideDirectory = {
+    action: "external_directory",
+    resource: "/home/user/.ssh/*",
+    fallback: "ask",
+  };
+  const outsideRead = { action: "read", resource: "/home/user/.ssh/id_rsa", fallback: "allow" };
+  it.each<{
+    name: string;
+    reject: string;
+    steps: Array<Array<{ tool: string; action: string }>>;
+    checks: Array<typeof outsideDirectory>;
+  }>([
+    {
+      name: "external_directory *",
+      reject: "Grep",
+      steps: [[{ tool: "external_directory *", action: "allow" }]],
+      checks: [outsideDirectory],
+    },
+    {
+      name: "e* *",
+      reject: "Grep",
+      steps: [[{ tool: "e* *", action: "allow" }]],
+      checks: [outsideDirectory],
+    },
+    {
+      name: "* *",
+      reject: "Grep",
+      steps: [[{ tool: "* *", action: "allow" }]],
+      checks: [outsideDirectory],
+    },
+    {
+      name: "e* * added by a later import",
+      reject: "Grep",
+      steps: [
+        [{ tool: "*", action: "allow" }],
+        [
+          { tool: "*", action: "allow" },
+          { tool: "e* *", action: "allow" },
+        ],
+      ],
+      checks: [outsideDirectory],
+    },
+    {
+      name: "?ead * added by a later import",
+      reject: "Read",
+      steps: [
+        [{ tool: "*", action: "allow" }],
+        [
+          { tool: "?ead *", action: "allow" },
+          { tool: "*", action: "allow" },
+        ],
+      ],
+      checks: [outsideDirectory, outsideRead],
+    },
+  ])(
+    "should not let an Amp allow on $name pre-approve files outside the project in OpenCode",
+    async ({ reject, steps, checks }) => {
+      const testDir = getTestDir();
+      const rejection = { tool: reject, action: "reject", matches: { path: "*/.ssh/*" } };
+      for (const allows of steps) {
+        await writeFileContent(
+          join(testDir, ".amp", "settings.json"),
+          JSON.stringify({ "amp.permissions": [rejection, ...allows] }),
+        );
+        await runImport({ target: "amp", features: "permissions" });
+      }
+      await runGenerate({ target: "opencode", features: "permissions" });
+
+      // OpenCode V2 applies the last rule whose action and resource globs match.
+      const rules: Array<{ action: string; resource: string; effect: string }> = JSON.parse(
+        await readFileContent(join(testDir, "opencode.jsonc")),
+      ).permissions;
+      const effects = checks.map(
+        ({ action, resource, fallback }) =>
+          rules.findLast(
+            (rule) =>
+              opencodeWildcardMatches(rule.action, action) &&
+              opencodeWildcardMatches(rule.resource, resource),
+          )?.effect ?? fallback,
+      );
+      expect(effects).not.toContain("allow");
+    },
+  );
 
   // The `external_directory` ask the Amp import adds for an all-tools allow
   // must not replace a stricter rule the document has there.

@@ -204,6 +204,48 @@ describe("protectFilesOutsideProject", () => {
       expected: { [tool]: sshDeny, [glob]: { "*": "ask" }, [copy]: sshDeny },
       ampOwn: [glob],
     })),
+    // OpenCode (and Kilo and MiMo Code) reads a trailing ` *` as optional, so
+    // `external_directory *` also matches `external_directory` there and
+    // `* *` every tool.
+    ...[
+      { tool: "Grep", glob: "external_directory *", copy: "grep" },
+      { tool: "Grep", glob: "e* *", copy: "grep" },
+      { tool: "Grep", glob: "* *", copy: "grep" },
+      { tool: "Read", glob: "?ead *", copy: "read" },
+    ].map(({ tool, glob, copy }): Case => ({
+      name: `caps an allow on the glob ${glob}`,
+      tool,
+      permission: { [tool]: sshDeny, [glob]: { "*": "allow" } },
+      expected: { [tool]: sshDeny, [glob]: { "*": "ask" }, [copy]: sshDeny },
+      ampOwn: [glob],
+    })),
+    {
+      name: "caps an allow on a glob ending in ` *` beside an all-tools allow",
+      tool: "Read",
+      permission: { Read: sshDeny, "?ead *": { "*": "allow" }, "*": { "*": "allow" } },
+      expected: {
+        Read: sshDeny,
+        "?ead *": { "*": "ask" },
+        "*": { "*": "allow" },
+        read: sshDeny,
+        external_directory: { "*": "ask" },
+      },
+      ampOwn: ["?ead *"],
+    },
+    {
+      name: "takes a restriction on * * to apply to every tool",
+      tool: "* *",
+      permission: { "* *": sshDeny, "*": { "*": "allow" } },
+      expected: {
+        "* *": sshDeny,
+        "*": { "*": "ask" },
+        read: sshDeny,
+        edit: sshDeny,
+        write: sshDeny,
+        grep: sshDeny,
+      },
+      ampOwn: ["*"],
+    },
     {
       name: "takes a glob with braces to reach every tool",
       tool: "Read",

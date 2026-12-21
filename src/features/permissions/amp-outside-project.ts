@@ -60,10 +60,22 @@ function hasNameWildcard(glob: string): boolean {
 }
 
 /**
+ * A name glob widened to every name OpenCode's `Wildcard.match` (and so Kilo's
+ * and MiMo Code's) matches it with: a trailing ` *` is optional there, so
+ * `external_directory *` also matches `external_directory` and `* *` every
+ * name. The ` *` becomes `*` (`X*`), which matches both spellings and only
+ * adds names.
+ */
+function withOptionalTrailingWildcard(glob: string): string {
+  return glob.endsWith(" *") ? `${glob.slice(0, -2)}*` : glob;
+}
+
+/**
  * Whether the tool-name glob `glob` matches `name`, read as widely as any
  * target reads it: `*` is any run of characters, `?` one character (OpenCode
- * reads it so, while Amp's plugin takes it literally) and `[...]` a class,
- * as `matchesGlob` has them.
+ * reads it so, while Amp's plugin takes it literally), `[...]` a class, as
+ * `matchesGlob` has them, and a trailing ` *` optional, as OpenCode reads it
+ * (see {@link withOptionalTrailingWildcard}).
  */
 function nameGlobMatches({
   glob,
@@ -75,7 +87,10 @@ function nameGlobMatches({
   ignoreCase: boolean;
 }): boolean {
   if (UNMODELED_NAME_GLOB_SYNTAX.test(glob)) return true;
-  return ignoreCase ? matchesGlob(glob.toLowerCase(), name.toLowerCase()) : matchesGlob(glob, name);
+  const widened = withOptionalTrailingWildcard(glob);
+  return ignoreCase
+    ? matchesGlob(widened.toLowerCase(), name.toLowerCase())
+    : matchesGlob(widened, name);
 }
 
 /**
@@ -109,9 +124,10 @@ function ampToolMatches({
  * Whether two rule tools can match the same tool, in any case: a category
  * names an Amp tool (`Read`) and, for the other tools, a canonical category
  * (`read`), so `read*` reaches both. Globs are compared as
- * {@link nameGlobMatches} reads them (`?ead` reaches `read`), with
- * `globsIntersect`; a regex beside anything but a plain name, or a glob with
- * syntax that is not modelled, is taken to overlap it.
+ * {@link nameGlobMatches} reads them (`?ead` reaches `read`, `e* *`
+ * reaches `external_directory`), with `globsIntersect`; a regex beside
+ * anything but a plain name, or a glob with syntax that is not modelled, is
+ * taken to overlap it.
  */
 export function toolsOverlap(first: string, second: string): boolean {
   if (isShellToolName(first) && isShellToolName(second)) return true;
@@ -123,12 +139,18 @@ export function toolsOverlap(first: string, second: string): boolean {
   if (UNMODELED_NAME_GLOB_SYNTAX.test(first) || UNMODELED_NAME_GLOB_SYNTAX.test(second)) {
     return true;
   }
-  return globsIntersect(first.toLowerCase(), second.toLowerCase());
+  return globsIntersect(
+    withOptionalTrailingWildcard(first).toLowerCase(),
+    withOptionalTrailingWildcard(second).toLowerCase(),
+  );
 }
 
-/** Whether `tool` is a glob of nothing but `*`, which matches every tool. */
+/**
+ * Whether `tool` is a glob of nothing but `*`, which matches every tool, with
+ * a trailing ` *` read as optional (`* *`, as OpenCode reads it).
+ */
 function matchesEveryTool(tool: string): boolean {
-  return !isRegexPattern(tool) && /^\*+$/.test(tool);
+  return !isRegexPattern(tool) && /^\*+$/.test(withOptionalTrailingWildcard(tool));
 }
 
 /**
@@ -185,8 +207,9 @@ function quoteList(items: string[]): string {
  *   which the targets keying their rules by those names read;
  * - every allow of a category that can name a tool it applies to, in any
  *   case (that category, a glob such as `Re*` or `read*`, or a canonical
- *   one such as `read`), or `external_directory` (a glob such as `e*`), is
- *   imported as `ask`;
+ *   one such as `read`), or `external_directory` (a glob such as `e*`, or
+ *   `e* *`, whose trailing ` *` OpenCode reads as optional), is imported as
+ *   `ask`;
  * - each allow of the all-tools `*` category gets an `ask` on the same
  *   pattern under `external_directory`, the permission the tools that read
  *   the `*` allow as covering files outside the project (OpenCode and its

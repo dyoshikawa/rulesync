@@ -341,12 +341,6 @@ export class RulesyncPermissions extends RulesyncFile {
   }
 
   /**
-   * `json` without `toolTarget`'s own `permission` block: the document a
-   * generate of the shared rules alone, for that tool, starts from (see the
-   * `baseline` of {@link mergeImportedJson}). A block that holds no categories
-   * (Vibe's) is kept, since it shapes the shared ones.
-   */
-  /**
    * The merged document without the keys the import wrote into the tool's
    * block with the value a generate of the merged shared rules alone reads
    * back there (`readBack`, the read-back of the document without the
@@ -473,6 +467,12 @@ export class RulesyncPermissions extends RulesyncFile {
     return result;
   }
 
+  /**
+   * `json` without `toolTarget`'s own `permission` block: the document a
+   * generate of the shared rules alone, for that tool, starts from (see the
+   * `baseline` of {@link mergeImportedJson}). A block that holds no categories
+   * (Vibe's) is kept, since it shapes the shared ones.
+   */
   static withoutToolScopedPermission({
     json,
     toolTarget,
