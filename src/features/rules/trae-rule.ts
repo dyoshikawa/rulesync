@@ -6,6 +6,7 @@ import { z } from "zod/mini";
 import { RULESYNC_RULES_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { TRAE_DIR, TRAE_USER_RULES_DIR_PATH } from "../../constants/trae-paths.js";
 import { AiFileParams, ValidationResult } from "../../types/ai-file.js";
+import type { ToolTarget } from "../../types/tool-targets.js";
 import { expandBraceAlternations, splitBraceAwareList } from "../../utils/brace-aware-list.js";
 import { quoteForLog } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
@@ -129,10 +130,17 @@ export class TraeRule extends ToolRule {
   private readonly frontmatter: TraeRuleFrontmatter;
   private readonly body: string;
 
+  /**
+   * User-scope rules directory. TRAE CN overrides this with
+   * `.trae-cn/user_rules`. Project rules stay under `.trae/rules` for both
+   * editions: the CN docs keep the project directory name `.trae`.
+   */
+  protected static globalUserRulesDirPath = TRAE_USER_RULES_DIR_PATH;
+
   static getSettablePaths({ global = false }: { global?: boolean } = {}): TraeRuleSettablePaths {
     return {
       nonRoot: {
-        relativeDirPath: global ? TRAE_USER_RULES_DIR_PATH : join(TRAE_DIR, "rules"),
+        relativeDirPath: global ? this.globalUserRulesDirPath : join(TRAE_DIR, "rules"),
       },
     };
   }
@@ -316,7 +324,7 @@ export class TraeRule extends ToolRule {
     const relativeDirPath = subprojectPath
       ? join(subprojectPath, TRAE_DIR, "rules")
       : this.getSettablePaths({ global }).nonRoot.relativeDirPath;
-    const rule = new TraeRule({
+    const rule = new this({
       outputRoot,
       frontmatter,
       body: rulesyncRule.getBody(),
@@ -379,7 +387,7 @@ export class TraeRule extends ToolRule {
       frontmatter: {
         ...frontmatter,
         ...(subprojectPath !== undefined && {
-          targets: ["trae"],
+          targets: [(this.constructor as typeof TraeRule).toolTarget],
           agentsmd: { subprojectPath },
         }),
         ...(Object.keys(trae).length > 0 && { trae }),
@@ -421,7 +429,7 @@ export class TraeRule extends ToolRule {
       throw new Error(`Invalid frontmatter in ${filePath}: ${formatError(result.error)}`);
     }
 
-    return new TraeRule({
+    return new this({
       outputRoot,
       relativeDirPath,
       relativeFilePath,
@@ -438,7 +446,7 @@ export class TraeRule extends ToolRule {
     relativeFilePath,
     global = false,
   }: ToolRuleForDeletionParams): TraeRule {
-    return new TraeRule({
+    return new this({
       outputRoot,
       relativeDirPath,
       relativeFilePath,
@@ -505,5 +513,5 @@ export class TraeRule extends ToolRule {
     return this.body;
   }
 
-  protected static override readonly toolTarget = "trae";
+  protected static override readonly toolTarget: ToolTarget = "trae";
 }

@@ -24,6 +24,16 @@ export const TRAE_DIR = ".trae";
  */
 export const TRAE_USER_RULES_DIR_PATH = join(TRAE_DIR, "user_rules");
 
+/**
+ * TRAE CN (the mainland China build) keeps project configuration under the same
+ * `.trae/` directory, but its user data folder (`dataFolderName`) is `~/.trae-cn/`,
+ * so global rules go to `~/.trae-cn/user_rules/`.
+ *
+ * @see https://docs.trae.cn/ide_rules
+ */
+export const TRAECN_DIR = ".trae-cn";
+export const TRAECN_USER_RULES_DIR_PATH = join(TRAECN_DIR, "user_rules");
+
 /** Project MCP servers (`mcpServers` object), project scope only. */
 export const TRAE_MCP_FILE_NAME = "mcp.json";
 
