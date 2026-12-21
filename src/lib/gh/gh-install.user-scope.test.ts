@@ -578,12 +578,30 @@ describe("installGh — user scope", () => {
 
     // --frozen refuses such a lockfile outright: its requested ref is not the
     // declared one.
-    it.each([
+    const runsWithUpdate = [
       { run: "plain", options: {} },
       { run: "--update", options: { update: true } },
+    ];
+    it.each([
+      // A ref the repository does not have.
+      ...runsWithUpdate.map((run) => ({
+        ...run,
+        ref: "anything-else",
+        reason: "it could not be checked against the ref",
+      })),
+      // Refs that GitHub's compare would resolve to a commit of a fork; the
+      // mock vouches for any of them, as GitHub would for that commit.
+      ...["attacker:evil", "refs/pull/1/head", "pull/1/head", "c".repeat(40), "ccccccc"].flatMap(
+        (ref) =>
+          runsWithUpdate.map((run) => ({
+            ...run,
+            ref,
+            reason: "which is not a plain branch or tag name",
+          })),
+      ),
     ])(
-      "keeps a skill when the lockfile re-pins its whole source to a ref the repository does not have ($run)",
-      async ({ options }) => {
+      "keeps a skill when the lockfile re-pins its whole source to $ref ($run)",
+      async ({ options, ref, reason }) => {
         setupSkillTree("legit", { "SKILL.md": "# legit\n" });
         await installGh({ projectRoot: projectDir, sources: [claudeUserSource], logger });
         // A copy of a skill carrying the declared repository's provenance at
@@ -597,11 +615,7 @@ describe("installGh — user scope", () => {
         }
         // Every entry of the source moves to a requested ref of its own, which
         // the install itself ignores and resolves afresh.
-        const pin = {
-          requested_ref: "anything-else",
-          resolved_ref: "anything-else",
-          resolved_commit: forgedCommit,
-        };
+        const pin = { requested_ref: ref, resolved_ref: ref, resolved_commit: forgedCommit };
         const lock = await readGhLock(projectDir);
         const declared = lock?.installations[0];
         if (!lock || !declared) throw new Error("expected a lock entry");
@@ -631,7 +645,15 @@ describe("installGh — user scope", () => {
 
         await expectHomeFiles(files);
         expect(messages(localLogger.debug)).toContainEqual(
-          expect.stringContaining("its pin could not be confirmed in the repository"),
+          expect.stringMatching(
+            new RegExp(
+              `^The repository did not confirm the pin of the user-scope gh files of "owner/repo" \\(skill "old-copy"\\): .*${reason}[^.]*\\.$`,
+            ),
+          ),
+        );
+        expect(messages(localLogger.debug).join("\n")).not.toContain("--update' to re-resolve");
+        expect(messages(localLogger.warn)).toContainEqual(
+          'Not removing stale user-scope gh files of "owner/repo" (skill "old-copy"): the repository did not confirm the pin these files were installed from (run with --verbose to see why). Remove them by hand if they are no longer wanted: ".claude/skills/old-copy/SKILL.md".',
         );
       },
     );
@@ -813,6 +835,30 @@ describe("installGh — user scope", () => {
     expect(messages(localLogger.warn)).toEqual([
       expect.stringContaining('".claude/skills/s/extra.md"'),
     ]);
+  });
+
+  it("asks the repository about a pin once, whichever agents share it, and only for stale files", async () => {
+    const sources = [
+      claudeUserSource,
+      source({ source: "owner/repo", agent: "gemini", scope: "user" }),
+      source({ source: "owner/repo", agent: "cursor", scope: "user" }),
+    ];
+    await updateDroppingExtraFiles({ skills: ["s"], sources });
+
+    expect(await fileExists(join(homeDir, ".claude/skills/s/extra.md"))).toBe(false);
+    expect(await fileExists(join(homeDir, ".gemini/skills/s/extra.md"))).toBe(false);
+    expect(await fileExists(join(homeDir, ".cursor/skills/s/extra.md"))).toBe(false);
+    expect(mockClientInstance.compareCommits).toHaveBeenCalledTimes(1);
+
+    // Nothing stale this time: the pin is not checked at all.
+    mockClientInstance.compareCommits.mockClear();
+    await installGh({
+      projectRoot: projectDir,
+      sources,
+      options: { update: true },
+      logger: createMockLogger(),
+    });
+    expect(mockClientInstance.compareCommits).not.toHaveBeenCalled();
   });
 
   it("keeps the dropped files of an entry without a content_hash", async () => {

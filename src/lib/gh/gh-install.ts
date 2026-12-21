@@ -182,7 +182,7 @@ export async function installGh(params: {
         update,
         logger,
       })
-    : new Set<GhLockInstallation>();
+    : new Map<GhLockInstallation, ConfirmUserScopePin>();
 
   const runOne = async (rs: ResolvedSource): Promise<SourceResult> => {
     const installations = await installSource({
@@ -587,14 +587,14 @@ function aggregateSourceResults(params: { results: SourceResult[]; newLock: GhLo
  * Remove files deployed by a previous install that are no longer part of any
  * current installation, keyed by (scope, path) so identically-named files under
  * different scope roots are not conflated. A user-scope entry's files are only
- * removed when it is in `unchangedUserEntries` (see
- * `collectUnchangedUserScopeEntries`).
+ * removed when it is in `unchangedUserEntries` and the repository confirms its
+ * pin (see `collectUnchangedUserScopeEntries`).
  */
 async function removeStaleGhFiles(params: {
   existingLock: GhLock;
   newLock: GhLock;
   projectRoot: string;
-  unchangedUserEntries: ReadonlySet<GhLockInstallation>;
+  unchangedUserEntries: ReadonlyMap<GhLockInstallation, ConfirmUserScopePin>;
   logger: Logger;
 }): Promise<void> {
   const { existingLock, newLock, projectRoot, unchangedUserEntries, logger } = params;
@@ -755,7 +755,7 @@ async function isOtherNameOfDeployedFile(params: {
 async function mayCleanUpUserScopeEntry(params: {
   prev: GhLockInstallation;
   newLock: GhLock;
-  unchangedUserEntries: ReadonlySet<GhLockInstallation>;
+  unchangedUserEntries: ReadonlyMap<GhLockInstallation, ConfirmUserScopePin>;
   stale: string[];
   target: StaleRemovalTarget;
   logger: Logger;
@@ -805,9 +805,21 @@ async function mayCleanUpUserScopeEntry(params: {
   // and the files, and the config may be trusted where the lockfile is not
   // (a reviewed rulesync.jsonc, or the user's own rulesync.local.jsonc). So
   // the files must also still be the ones a previous run deployed for it.
-  if (!unchangedUserEntries.has(prev)) {
+  const confirmPin = unchangedUserEntries.get(prev);
+  if (confirmPin === undefined) {
     warnLeft(
       "rulesync cannot confirm that they are the files it deployed for that skill, unchanged since (run with --verbose to see why)",
+      await presentUserScopeFiles({ paths: candidates, target }),
+    );
+    return false;
+  }
+  const pinProblem = await confirmPin();
+  if (pinProblem !== undefined) {
+    logger.debug(
+      `The repository did not confirm the pin of the user-scope gh files of "${redactSourceForLog(prev.source)}" (skill ${quoteForLog(prev.skill)}): ${pinProblem}.`,
+    );
+    warnLeft(
+      "the repository did not confirm the pin these files were installed from (run with --verbose to see why)",
       await presentUserScopeFiles({ paths: candidates, target }),
     );
     return false;
@@ -931,9 +943,16 @@ function skillDirPathProblem(params: {
 }
 
 /**
+ * Why the repository does not confirm the pin of a user-scope lock entry, or
+ * `undefined` when it does; see `collectUnchangedUserScopeEntries`.
+ */
+type ConfirmUserScopePin = () => Promise<string | undefined>;
+
+/**
  * The user-scope entries of `lock` whose files in the home directory are still
- * exactly what rulesync deployed for them; only these may have stale files
- * removed from the home directory. An entry qualifies when all of these hold:
+ * exactly what rulesync deployed for them, each with the check of its pin;
+ * only these may have stale files removed from the home directory, once the
+ * check passes. An entry qualifies when all of these hold:
  *
  * - The current config declares its source and agent at user scope. Nothing is
  *   read for any other entry, nor for a config without user-scope sources.
@@ -956,8 +975,11 @@ function skillDirPathProblem(params: {
  *   that ref is still the declared one, resolveLockedGhRef checks this before
  *   the source is installed (a pin that fails it fails the source, which then
  *   keeps its entries, so nothing of it is stale); with `--update`, or after
- *   the declared ref changed, the same check runs here, against the
- *   repository, before the pin is trusted.
+ *   the declared ref changed, the same check is asked of the repository
+ *   before the pin is trusted. A ref that only the lockfile names must also
+ *   be a plain branch or tag name. That check is what each entry maps to: it
+ *   asks nothing of the disk, so it only runs for an entry with stale files,
+ *   once per pin.
  *
  * This has to run before the install writes anything: the deployment
  * overwrites the files a new release still ships, and the ref injected into
@@ -970,9 +992,9 @@ async function collectUnchangedUserScopeEntries(params: {
   client: GitHubClient;
   update: boolean;
   logger: Logger;
-}): Promise<Set<GhLockInstallation>> {
+}): Promise<Map<GhLockInstallation, ConfirmUserScopePin>> {
   const { lock, resolvedSources, client, update, logger } = params;
-  const unchanged = new Set<GhLockInstallation>();
+  const unchanged = new Map<GhLockInstallation, ConfirmUserScopePin>();
   const candidates = lock.installations.flatMap((installation) => {
     if (installation.scope !== "user") {
       return [];
@@ -986,17 +1008,15 @@ async function collectUnchangedUserScopeEntries(params: {
     // The declaration the entry was recorded for, if its ref is unchanged.
     const recordedFor = declared.find((candidate) => candidate.ref === installation.requested_ref);
     const rs = recordedFor ?? declared[0];
-    return rs === undefined
-      ? []
-      : [{ installation, rs, pinCheckedOnInstall: recordedFor !== undefined && !update }];
+    return rs === undefined ? [] : [{ installation, rs, refDeclared: recordedFor !== undefined }];
   });
   if (candidates.length === 0) {
     return unchanged;
   }
   const homeDir = getHomeDirectory();
-  // One check per pin: the entries sharing one are checked to agree below.
+  // One check per pin, whichever agents and skills share it.
   const pinChecks = new Map<string, Promise<string | undefined>>();
-  for (const { installation, rs, pinCheckedOnInstall } of candidates) {
+  for (const { installation, rs, refDeclared } of candidates) {
     const siblings = lock.installations.filter(
       (other) =>
         other.scope === "user" &&
@@ -1004,39 +1024,59 @@ async function collectUnchangedUserScopeEntries(params: {
         other.source.toLowerCase() === installation.source.toLowerCase() &&
         other.requested_ref === installation.requested_ref,
     );
-    const confirmPin = (): Promise<string | undefined> => {
-      if (pinCheckedOnInstall) {
-        return Promise.resolve(undefined);
-      }
-      const key = JSON.stringify([
-        installation.source.toLowerCase(),
-        installation.agent,
-        installation.requested_ref ?? null,
-      ]);
-      const known = pinChecks.get(key);
-      if (known !== undefined) {
-        return known;
-      }
-      const pending = lockedPinProblem({ installation, rs, client });
-      pinChecks.set(key, pending);
-      return pending;
-    };
-    const problem = await userScopeDeploymentProblem({
-      installation,
-      siblings,
-      rs,
-      homeDir,
-      confirmPin,
-    });
-    if (problem === undefined) {
-      unchanged.add(installation);
-    } else {
+    const problem = await userScopeDeploymentProblem({ installation, siblings, rs, homeDir });
+    if (problem !== undefined) {
       logger.debug(
         `The user-scope gh files of "${redactSourceForLog(installation.source)}" (skill ${quoteForLog(installation.skill)}) are not left as rulesync deployed them: ${problem}.`,
       );
+      continue;
     }
+    unchanged.set(installation, async () => {
+      if (refDeclared && !update) {
+        return undefined;
+      }
+      const ref = installation.requested_ref;
+      if (!refDeclared && ref !== undefined && !isPlainBranchOrTagName(ref)) {
+        return `the lockfile records it for ${quoteForLog(ref)}, which is not a plain branch or tag name`;
+      }
+      const key = JSON.stringify([
+        rs.owner.toLowerCase(),
+        rs.repo.toLowerCase(),
+        ref ?? null,
+        installation.resolved_ref,
+        installation.resolved_commit,
+      ]);
+      const pending = pinChecks.get(key) ?? lockedPinProblem({ installation, rs, client });
+      pinChecks.set(key, pending);
+      return pending;
+    });
   }
   return unchanged;
+}
+
+/**
+ * Whether `ref`, a ref only the lockfile names, is a plain branch or tag name.
+ * GitHub's compare also takes, as its head, a commit SHA (abbreviated too), a
+ * pull request ref (`refs/pull/1/head`, or `pull/1/head`) or a branch of
+ * another repository of the fork network (`owner:branch`), any of which would
+ * let the lockfile vouch for a commit only a fork has. The rest are characters
+ * Git refuses in a ref name.
+ */
+function isPlainBranchOrTagName(ref: string): boolean {
+  return !(
+    ref === "" ||
+    ref.includes(":") ||
+    ref.includes("..") ||
+    ref.includes("//") ||
+    ref.includes("@{") ||
+    /^(refs|pull)\//i.test(ref) ||
+    /^[0-9a-f]{4,}$/i.test(ref) ||
+    /[\s~^?*[\\]/.test(ref) ||
+    stripControlCharacters(ref) !== ref ||
+    ref.startsWith("/") ||
+    ref.startsWith("-") ||
+    ref.endsWith("/")
+  );
 }
 
 /**
@@ -1061,7 +1101,10 @@ async function lockedPinProblem(params: {
     });
     return undefined;
   } catch (error) {
-    return `its pin could not be confirmed in the repository: ${stripControlCharacters(formatError(error))}`;
+    const detail = error instanceof LockedPinError ? error.detail : formatError(error);
+    return stripControlCharacters(
+      `the lockfile pins it to ${installation.resolved_commit} (ref ${installation.resolved_ref}), but ${detail}`,
+    );
   }
 }
 
@@ -1079,10 +1122,8 @@ async function userScopeDeploymentProblem(params: {
   siblings: GhLockInstallation[];
   rs: ResolvedSource;
   homeDir: string;
-  /** Checks the entry's pin against the repository; run last, as it may ask the API. */
-  confirmPin: () => Promise<string | undefined>;
 }): Promise<string | undefined> {
-  const { installation, siblings, rs, homeDir, confirmPin } = params;
+  const { installation, siblings, rs, homeDir } = params;
   const contentHash = installation.content_hash;
   if (contentHash === undefined || !RULESYNC_CONTENT_HASH_REGEX.test(contentHash)) {
     return "the lock entry has no content_hash in rulesync's format";
@@ -1140,7 +1181,7 @@ async function userScopeDeploymentProblem(params: {
   if (computeInstallContentHash(files) !== contentHash) {
     return "the files changed since rulesync deployed them";
   }
-  return confirmPin();
+  return undefined;
 }
 
 /**
@@ -1419,6 +1460,17 @@ async function resolveLockedGhRef(params: {
   return { resolvedRef: first.resolved_ref, resolvedSha: first.resolved_commit, usedTag };
 }
 
+/** A pin of the lockfile the repository does not confirm; `detail` says why. */
+class LockedPinError extends Error {
+  readonly detail: string;
+
+  constructor(params: { detail: string; message: string; cause: unknown }) {
+    super(params.message, params.cause === undefined ? undefined : { cause: params.cause });
+    this.name = "LockedPinError";
+    this.detail = params.detail;
+  }
+}
+
 /**
  * Check a pin of the lockfile against the repository, for the `ref` it was
  * recorded for (the ref declared then, or none): the pin must be one
@@ -1436,10 +1488,11 @@ async function checkLockedGhPin(params: {
 }): Promise<{ usedTag: boolean }> {
   const { owner, repo, ref, pin, client, sourceKey } = params;
   const pinError = (detail: string, cause?: unknown): Error =>
-    new Error(
-      `rulesync-gh.lock.yaml pins ${redactSourceForLog(sourceKey)} to ${pin.resolved_commit} (ref ${pin.resolved_ref}), but ${detail}. Run 'rulesync install --mode gh --update' to re-resolve it.`,
-      cause === undefined ? undefined : { cause },
-    );
+    new LockedPinError({
+      detail,
+      message: `rulesync-gh.lock.yaml pins ${redactSourceForLog(sourceKey)} to ${pin.resolved_commit} (ref ${pin.resolved_ref}), but ${detail}. Run 'rulesync install --mode gh --update' to re-resolve it.`,
+      cause,
+    });
   // The ref the locked commit is checked against must not come from the lock
   // alone, since the lock is as easy to edit as the commit it pins: a
   // `resolved_ref` equal to the commit, or a cross-repository `fork:branch`,
