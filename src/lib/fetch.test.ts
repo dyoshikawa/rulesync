@@ -3,6 +3,7 @@ import { join, posix } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
+import { RulesyncHooks } from "../features/hooks/rulesync-hooks.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import {
@@ -2907,6 +2908,51 @@ describe("fetchFiles with target option", () => {
     });
 
     expect(await readFileContent(operatorFile)).toBe("operator original");
+  });
+
+  it("should write a converted hook's non-boolean fail-closed flag as read, for generate to refuse", async () => {
+    mockClientInstance.listDirectory.mockImplementation(
+      (_owner: string, _repo: string, path: string) => {
+        if (path === ".") {
+          return Promise.resolve([
+            {
+              name: "hooks.json",
+              path: "hooks.json",
+              type: "file",
+              sha: "abc",
+              size: 100,
+              download_url: "https://example.com",
+            },
+          ]);
+        }
+        const error = new Error("Not found");
+        Object.assign(error, { statusCode: 404 });
+        return Promise.reject(error);
+      },
+    );
+    mockClientInstance.getFileContent.mockResolvedValue(
+      JSON.stringify({
+        PreToolUse: [
+          {
+            matcher: "exec",
+            hooks: [{ type: "command", command: "guard.sh", fail_closed: "yes" }],
+          },
+        ],
+      }),
+    );
+
+    await fetchFiles({
+      logger,
+      source: "owner/repo",
+      options: { features: ["hooks"], target: "devin-plugin", output: "." },
+      outputRoot: testDir,
+    });
+
+    const written = await readFileContent(join(testDir, ".rulesync", "hooks.jsonc"));
+    expect(JSON.parse(written).hooks.preToolUse).toEqual([
+      { type: "command", command: "guard.sh", matcher: "exec", failClosed: "yes" },
+    ]);
+    await expect(RulesyncHooks.fromFile({ outputRoot: testDir, validate: true })).rejects.toThrow();
   });
 
   it("should fetch workflows for zcode through the .dwf.ts mapping without warnings", async () => {
