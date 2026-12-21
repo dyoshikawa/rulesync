@@ -346,15 +346,42 @@ describe("restateAllToolsRestrictionsLast", () => {
     expect(result.doom_loop).toEqual({ "*": "allow", "?*": "ask" });
     expect(result.webfetch).toEqual({ "*": "allow", "?*": "ask", "https://*.example/**": "deny" });
     // A free-text query can be anything, and other keys take every restriction.
-    for (const key of ["websearch", "bash"]) {
-      expect(Object.keys(result[key] as Record<string, string>)).toEqual([
-        "*",
-        "src/**",
-        "?*",
-        ".env",
-        "https://*.example/**",
-      ]);
-    }
+    expect(result.websearch).toEqual({
+      "*": "allow",
+      ".env": "deny",
+      "src/**": "ask",
+      "https://*.example/**": "deny",
+      "?*": "ask",
+    });
+    expect(Object.keys(result.bash as Record<string, string>)).toEqual([
+      "*",
+      "src/**",
+      "?*",
+      ".env",
+      "https://*.example/**",
+    ]);
+  });
+
+  it("folds every `*` restriction and the `*` catch-all into a single-action key", () => {
+    const result = restateAllToolsRestrictionsLast({
+      sharedPermission: {
+        "*": { "*": "deny", "http://internal/*": "ask" },
+        webfetch: { "https://docs.example.com/*": "allow" },
+        todowrite: { "*": "allow" },
+      },
+      toolTarget: "opencodev1",
+      actionOnlyKeys: new Set(["webfetch", "todowrite"]),
+    });
+
+    // Neither restriction overlaps the docs allow, but both decide other URLs
+    // (the ask as a deny, which the `*` key's catch-all makes it).
+    expect(result.webfetch).toEqual({
+      "https://docs.example.com/*": "allow",
+      "http://internal/*": "deny",
+      "*": "deny",
+    });
+    // A catch-all of the key's own, written after the `*` key, overrides it.
+    expect(result.todowrite).toEqual({ "*": "allow" });
   });
 
   it("compares patterns as OpenCode matches them when moving a key's own deny", () => {

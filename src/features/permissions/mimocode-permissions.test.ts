@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -158,6 +159,56 @@ describe("MimocodePermissions", () => {
       expect(
         await generate({ permission: { "*": { "*.env": "ask" }, bash: { "*": "deny" } } }),
       ).toEqual({ "*": { "*.env": "ask" }, bash: { "*": "deny", "*.env": "deny" } });
+    });
+
+    it("should write the stricter order over an existing config an older rulesync wrote", async () => {
+      const regenerate = async ({ existing, source }: { existing: string; source: unknown }) => {
+        await writeFileContent(join(testDir, ".mimocode", "mimocode.jsonc"), existing);
+        return (
+          await MimocodePermissions.fromRulesyncPermissions({
+            outputRoot: testDir,
+            rulesyncPermissions: new RulesyncPermissions({
+              outputRoot: testDir,
+              relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+              relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
+              fileContent: JSON.stringify(source),
+            }),
+          })
+        ).getFileContent();
+      };
+      const entries = (text: string) =>
+        JSON.stringify(parseJsonc(text), (_key, value: unknown) =>
+          value !== null && typeof value === "object" && !Array.isArray(value)
+            ? Object.entries(value)
+            : value,
+        );
+
+      // (a) A key's own deny before its catch-all allow.
+      const inKey = await regenerate({
+        existing:
+          '{\n  // The model.\n  "model": "x",\n  "permission": { "bash": { "rm *": "deny", "*": "allow" } }\n}\n',
+        source: { permission: { bash: { "rm *": "deny", "*": "allow" } } },
+      });
+      expect(entries(inKey)).toBe(
+        entries(
+          JSON.stringify({ model: "x", permission: { bash: { "*": "allow", "rm *": "deny" } } }),
+        ),
+      );
+      expect(inKey).toContain("// The model.");
+
+      // (b) The `*` key written after another key; (c) the source now writes it first.
+      const stale = '{ "permission": { "bash": { "rm *": "deny" }, "*": { "*": "allow" } } }';
+      const expected = entries(
+        JSON.stringify({ permission: { "*": { "*": "allow" }, bash: { "rm *": "deny" } } }),
+      );
+      for (const permission of [
+        { bash: { "rm *": "deny" }, "*": { "*": "allow" } },
+        { "*": { "*": "allow" }, bash: { "rm *": "deny" } },
+      ]) {
+        expect(entries(await regenerate({ existing: stale, source: { permission } }))).toBe(
+          expected,
+        );
+      }
     });
 
     it("should write the `*` key first when it is written after another key", async () => {

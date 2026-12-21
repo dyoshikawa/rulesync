@@ -433,6 +433,21 @@ describe("KiloPermissions", () => {
     expect(related.logger.warn).toHaveBeenCalledWith(
       expect.stringContaining(`Kilo's "websearch" permission accepts only a single action.`),
     );
+
+    // A host-shaped pattern names every URL on that host.
+    const host = await generate({
+      permission: { "*": { "evil.com": "deny" }, webfetch: { "*": "allow" } },
+    });
+    expect(host.permission.webfetch).toBe("deny");
+
+    // The URLs the key's own patterns leave out fall through to the `*` catch-all.
+    const fallThrough = await generate({
+      permission: {
+        "*": { "*": "deny" },
+        webfetch: { "https://docs.example.com/*": "allow" },
+      },
+    });
+    expect(fallThrough.permission.webfetch).toBe("deny");
   });
 
   it("should regenerate an imported config's single-action keys unchanged", async () => {

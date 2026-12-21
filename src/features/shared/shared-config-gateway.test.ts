@@ -459,6 +459,85 @@ describe("serializeSharedConfig", () => {
     ).toBe(commented);
   });
 
+  it("writes an ordered key's objects in the document's key order", () => {
+    const existingContent = [
+      "{",
+      "  // Kept: outside the reordered objects.",
+      '  "model": "x",',
+      '  "permission": {',
+      '    "bash": { "rm *": "deny", "*": "allow" },',
+      "    // Lost with the reordered permission object.",
+      '    "read": { "*": "allow", ".env": "deny" },',
+      '    "*": { "*": "ask" }',
+      "  },",
+      '  "mcp": { "b": {}, "a": {} }',
+      "}",
+    ].join("\n");
+    const document = {
+      model: "x",
+      permission: {
+        "*": { "*": "ask" },
+        bash: { "*": "allow", "rm *": "deny" },
+        read: { "*": "allow", ".env": "deny" },
+      },
+      mcp: { a: {}, b: {} },
+    };
+    const keyOrder = (text: string) =>
+      JSON.stringify(parse(text), (_key, value: unknown) =>
+        value !== null && typeof value === "object" && !Array.isArray(value)
+          ? Object.entries(value)
+          : value,
+      );
+
+    const result = serializeSharedConfig({
+      format: "jsonc",
+      document,
+      existingContent,
+      orderedKeys: ["permission"],
+    });
+
+    expect(keyOrder(result)).toBe(keyOrder(JSON.stringify({ ...document, mcp: { b: {}, a: {} } })));
+    expect(result).toContain("// Kept: outside the reordered objects.");
+    expect(result).not.toContain("// Lost with the reordered permission object.");
+    // Without `orderedKeys` the same entries in another order are no change.
+    expect(serializeSharedConfig({ format: "jsonc", document, existingContent })).toBe(
+      existingContent,
+    );
+  });
+
+  it("recurses into an ordered key's object whose own key order is unchanged", () => {
+    const existingContent = [
+      "{",
+      '  "permission": {',
+      "    // Why bash is first.",
+      '    "bash": { "rm *": "deny", "*": "allow" },',
+      '    "read": { ".env": "deny", "*": "allow" }',
+      "  }",
+      "}",
+    ].join("\n");
+
+    const result = serializeSharedConfig({
+      format: "jsonc",
+      document: {
+        permission: {
+          bash: { "rm *": "deny", "*": "allow" },
+          read: { "*": "allow", ".env": "deny" },
+        },
+      },
+      existingContent,
+      orderedKeys: ["permission"],
+    });
+
+    expect(result).toContain("// Why bash is first.");
+    expect(parse(result)).toEqual({
+      permission: {
+        bash: { "rm *": "deny", "*": "allow" },
+        read: { "*": "allow", ".env": "deny" },
+      },
+    });
+    expect(result).toMatch(/"read": \{\s*"\*": "allow",\s*"\.env": "deny"\s*\}/);
+  });
+
   it("recurses into a nested object instead of replacing it wholesale", () => {
     const existingContent = [
       "{",

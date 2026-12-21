@@ -349,12 +349,17 @@ export function stringifySharedConfig({
  * when the edit path inserts them (the whole-document writer keeps the order
  * `document` states, so the caller places them there itself). A key the file
  * already has stays where the file put it.
+ *
+ * `orderedKeys` names the root keys whose objects' key order carries meaning
+ * (see {@link SharedConfigFileDeclaration.orderedKeys}): the edit path writes
+ * them in `document`'s order rather than the file's.
  */
 export function serializeSharedConfig({
   format,
   document,
   existingContent,
   leadingKeys = [],
+  orderedKeys = [],
   filePath,
   logger,
 }: {
@@ -362,6 +367,7 @@ export function serializeSharedConfig({
   document: SharedConfigDocument;
   existingContent: string;
   leadingKeys?: readonly string[];
+  orderedKeys?: readonly string[];
   filePath?: string | undefined;
   logger?: Logger | undefined;
 }): string {
@@ -434,7 +440,7 @@ export function serializeSharedConfig({
     // a large patch grows into the same quadratic cost that a large file
     // taking a small patch starts in.
     const span = Math.max(existingContent.length, whole.length);
-    const cost = countJsoncEdits({ base, next: document, depth: 0 });
+    const cost = countJsoncEdits({ base, next: document, depth: 0, orderedKeys });
     if (cost.written > JSONC_EDIT_WRITTEN_BYTES) {
       return wholeBecause("its changed keys write more new text than editing in place can afford");
     }
@@ -449,6 +455,7 @@ export function serializeSharedConfig({
       path: [],
       options: { formattingOptions: detectJsoncFormattingOptions({ text: existingContent, root }) },
       leadingKeys,
+      orderedKeys,
     });
   } catch (error) {
     if (error instanceof Json5EditRefusedError) throw error;
@@ -600,6 +607,13 @@ type SharedConfigFileDeclaration = {
    * wrote is theirs to keep.
    */
   readonly ensuredKeys?: Readonly<Record<string, unknown>>;
+  /**
+   * Top-level keys whose objects' key order carries meaning at every depth,
+   * such as a permission block the tool reads last-match-wins. Editing a JSONC
+   * file in place keeps the order the file already has, so where the written
+   * order differs, the object that differs is replaced whole instead.
+   */
+  readonly orderedKeys?: readonly string[];
   readonly features: Partial<Record<Feature, SharedConfigConflictPolicy>>;
 };
 
@@ -1031,6 +1045,8 @@ const AMP_SETTINGS_DECLARATION: SharedConfigFileDeclaration = {
  */
 const OPENCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "jsonc",
+  // OpenCode applies the last matching `permission` rule, in key order.
+  orderedKeys: ["permission"],
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp", "tools"] },
     // `provider` (OpenCode V1) and `providers` (OpenCode V2), plus the shared
@@ -1048,6 +1064,8 @@ const OPENCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
  */
 const MIMOCODE_CONFIG_DECLARATION: SharedConfigFileDeclaration = {
   format: "jsonc",
+  // MiMo Code applies the last matching `permission` rule, in key order.
+  orderedKeys: ["permission"],
   features: {
     mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp", "tools"] },
     permissions: { kind: "replace-owned-keys", ownedKeys: ["permission"] },
@@ -2025,6 +2043,7 @@ function serializeDeclaredSharedConfig({
     document: withEnsuredKeys({ document, ensuredKeys }),
     existingContent,
     leadingKeys: Object.keys(ensuredKeys),
+    orderedKeys: declaration.orderedKeys,
     filePath,
     logger,
   });

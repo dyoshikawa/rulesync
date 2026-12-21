@@ -2,16 +2,18 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { PermissionAction } from "../../types/permissions.js";
 import type { Logger } from "../../utils/logger.js";
-import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
+import {
+  allToolsCatchAllRestriction,
+  collectAllToolsRestrictions,
+  describeAllToolsKeyMove,
+  orderAllToolsKeyFirst,
+} from "./all-tools-key-order.js";
 import {
   canRestrictActionOnlyKey,
   type OpencodeFamilyPermissionValue as PermissionValue,
 } from "./opencode-family-action-only.js";
-import {
-  ALL_TOOLS_PERMISSION_CATEGORY,
-  CATCH_ALL_PATTERN,
-  createShadowingRestrictionsTest,
-} from "./shell-command-categories.js";
+import { createGlobsOverlap } from "./opencode-overlap-glob.js";
+import { ALL_TOOLS_PERMISSION_CATEGORY, CATCH_ALL_PATTERN } from "./shell-command-categories.js";
 import { isStricterAction, sortRulesByActionPriority } from "./single-action-collapse.js";
 
 /**
@@ -39,7 +41,9 @@ import { isStricterAction, sortRulesByActionPriority } from "./single-action-col
  *   collapses to its strictest action) takes only the restrictions that can
  *   match an input the tool checks it against (see
  *   `canRestrictActionOnlyKey`): restating `.env` into `todowrite` would only
- *   turn its `allow` into a `deny`.
+ *   turn its `allow` into a `deny`. It takes every one of those, overlapping
+ *   its own rules or not, and the `*` key's catch-all where that decides the
+ *   inputs its own rules leave out (see `foldIntoActionOnlyKey`).
  *
  * The `*` key's own patterns are reordered allow, then ask, then deny, so the
  * strictest matching one wins there too. This disables an allow carve-out
@@ -115,15 +119,24 @@ export function restateAllToolsRestrictionsLast({
   const catchAll = allToolsCatchAllRestriction(overrideAllTools ?? sharedAllTools);
   for (const key of orderedKeys) {
     const value = permission[key]!;
+    const writtenBeforeAllTools = keysBeforeAllTools.includes(key);
+    if (actionOnlyKeys.has(key)) {
+      result[key] = foldIntoActionOnlyKey({
+        key,
+        value,
+        restrictions,
+        catchAll,
+        writtenBeforeAllTools,
+      });
+      continue;
+    }
     const { written, moved } = orderKey({
       key,
       value,
       overridden: Object.hasOwn(overridePermission, key),
-      restrictions: restrictionsForKey({
-        key,
+      restrictions: withCatchAll({
         restrictions,
-        catchAll: keysBeforeAllTools.includes(key) ? catchAll : undefined,
-        actionOnlyKeys,
+        catchAll: writtenBeforeAllTools ? catchAll : undefined,
       }),
       globsOverlap,
       toolTarget,
@@ -146,54 +159,78 @@ export function restateAllToolsRestrictionsLast({
     for (const pattern of ordered.moved) respelled.push(`${key}: ${pattern}`);
     result[key] = Object.fromEntries(ordered.entries);
   }
-  warnAboutReordering({ toolTarget, keysBeforeAllTools, catchAll, movedInKey, respelled, logger });
+  warnAboutReordering({
+    toolTarget,
+    keysBeforeAllTools,
+    allTools: overrideAllTools ?? sharedAllTools,
+    sharedHasAllTools: sharedAllTools !== undefined,
+    catchAll,
+    movedInKey,
+    respelled,
+    logger,
+  });
   return result;
 }
 
-/** The keys with the `*` key first, and the keys it was written after. */
-function orderAllToolsKeyFirst(keys: string[]): {
-  orderedKeys: string[];
-  keysBeforeAllTools: string[];
-} {
-  const allToolsIndex = keys.indexOf(ALL_TOOLS_PERMISSION_CATEGORY);
-  if (allToolsIndex <= 0) {
-    return { orderedKeys: keys, keysBeforeAllTools: [] };
-  }
-  return {
-    orderedKeys: [
-      ALL_TOOLS_PERMISSION_CATEGORY,
-      ...keys.filter((key) => key !== ALL_TOOLS_PERMISSION_CATEGORY),
-    ],
-    keysBeforeAllTools: keys.slice(0, allToolsIndex),
-  };
+/** The `*` restrictions, with the `*` key's catch-all deny or ask when it applies. */
+function withCatchAll({
+  restrictions,
+  catchAll,
+}: {
+  restrictions: Array<[string, PermissionAction]>;
+  catchAll: PermissionAction | undefined;
+}): Array<[string, PermissionAction]> {
+  return catchAll === undefined ? restrictions : [...restrictions, [CATCH_ALL_PATTERN, catchAll]];
 }
 
 /**
- * The `*` restrictions to restate into one key: the `*` key's catch-all deny
- * or ask too when the key was written before the `*` key (`catchAll`), and
- * for a single-action key only those that can match its input.
+ * A single-action key's rules with every `*` restriction that can match its
+ * input (see `canRestrictActionOnlyKey`) folded in, each pattern keeping its
+ * strictest action. The tool collapses the key to its strictest action, so a
+ * restriction is folded in whether or not it overlaps one of the key's own
+ * rules: it still decides the inputs those rules do not name. For the same
+ * reason the `*` key's catch-all deny or ask is folded in when it decides some
+ * of the key's inputs: always when the key has no catch-all of its own (the
+ * inputs its patterns do not name fall through to it), and when the key was
+ * written before the `*` key. A value nothing is folded into is returned as
+ * it is, a bare action included.
  */
-function restrictionsForKey({
+function foldIntoActionOnlyKey({
   key,
+  value,
   restrictions,
   catchAll,
-  actionOnlyKeys,
+  writtenBeforeAllTools,
 }: {
   key: string;
+  value: PermissionValue;
   restrictions: Array<[string, PermissionAction]>;
   catchAll: PermissionAction | undefined;
-  actionOnlyKeys: ReadonlySet<string>;
-}): Array<[string, PermissionAction]> {
-  const all: Array<[string, PermissionAction]> =
-    catchAll === undefined ? restrictions : [...restrictions, [CATCH_ALL_PATTERN, catchAll]];
-  return actionOnlyKeys.has(key)
-    ? all.filter(([pattern]) => canRestrictActionOnlyKey({ key, pattern }))
-    : all;
+  writtenBeforeAllTools: boolean;
+}): PermissionValue {
+  const rules = typeof value === "string" ? { [CATCH_ALL_PATTERN]: value } : value;
+  const takesCatchAll = writtenBeforeAllTools || !Object.hasOwn(rules, CATCH_ALL_PATTERN);
+  const folded: Record<string, PermissionAction> = { ...rules };
+  let changed = false;
+  for (const [pattern, action] of withCatchAll({
+    restrictions,
+    catchAll: takesCatchAll ? catchAll : undefined,
+  })) {
+    if (!canRestrictActionOnlyKey({ key, pattern })) continue;
+    const existing = Object.hasOwn(folded, pattern) ? folded[pattern] : undefined;
+    if (isStricterAction({ action, existing })) {
+      folded[pattern] = action;
+      changed = true;
+    }
+  }
+  return changed ? folded : value;
 }
 
 function warnAboutReordering({
   toolTarget,
   keysBeforeAllTools,
+  allTools,
+  sharedHasAllTools,
   catchAll,
   movedInKey,
   respelled,
@@ -201,18 +238,23 @@ function warnAboutReordering({
 }: {
   toolTarget: string;
   keysBeforeAllTools: string[];
+  /** The `*` key written: the override one, else the shared one. */
+  allTools: PermissionValue | undefined;
+  sharedHasAllTools: boolean;
   catchAll: PermissionAction | undefined;
   movedInKey: string[];
   respelled: string[];
   logger?: Logger | undefined;
 }): void {
   if (keysBeforeAllTools.length > 0) {
-    const restatedCatchAll =
-      catchAll === undefined
-        ? ""
-        : `, and its catch-all "${catchAll}" was restated at the end of those keys, which it overrode where it was written`;
     logger?.warn(
-      `The all-tools "*" permission key was written after ${keysBeforeAllTools.join(", ")}. ${toolTarget} applies the last matching rule across keys, so the "*" key was written first instead, where it is the default the other keys override and never overrides their deny or ask rules${restatedCatchAll}.`,
+      describeAllToolsKeyMove({
+        toolTarget,
+        keysBeforeAllTools,
+        allTools,
+        sharedHasAllTools,
+        catchAll,
+      }),
     );
   }
   if (movedInKey.length > 0) {
@@ -225,19 +267,6 @@ function warnAboutReordering({
       `${toolTarget} reads permission patterns in object order, where an integer-like key always comes first, so a looser rule after it would override it. The deny/ask pattern(s) ${respelled.join(", ")} were written with a trailing "*" at the end of their key instead, which also covers the inputs that merely start with them.`,
     );
   }
-}
-
-/** The deny or ask a `*` key's catch-all gives every input, if any. */
-function allToolsCatchAllRestriction(
-  allTools: PermissionValue | undefined,
-): PermissionAction | undefined {
-  const action =
-    typeof allTools === "string"
-      ? allTools
-      : allTools !== undefined && Object.hasOwn(allTools, CATCH_ALL_PATTERN)
-        ? allTools[CATCH_ALL_PATTERN]
-        : undefined;
-  return action === "allow" ? undefined : action;
 }
 
 /**
@@ -280,107 +309,6 @@ function orderKey({
   }
   const inKey = orderKeyRestrictionsLast({ entries: Object.entries(restated), globsOverlap });
   return { written: Object.fromEntries(inKey.entries), moved: inKey.moved };
-}
-
-/**
- * The pattern-specific deny/ask rules of the shared and override `*` keys,
- * each pattern once with its strictest action, so a pattern restricted by
- * both keys is restated once. An ask is raised to a deny when the `*` key
- * written (the override one, else the shared one) denies its inputs through
- * its catch-all anyway; see `catchAllDeniesAsk`.
- */
-function collectAllToolsRestrictions({
-  shared,
-  override,
-}: {
-  shared: PermissionValue | undefined;
-  override: PermissionValue | undefined;
-}): Array<[string, PermissionAction]> {
-  const restrictions = new Map<string, PermissionAction>();
-  for (const value of [shared, override]) {
-    if (value === undefined || typeof value === "string") continue;
-    for (const [pattern, action] of Object.entries(value)) {
-      if (action === "allow" || pattern === CATCH_ALL_PATTERN || isPrototypePollutionKey(pattern)) {
-        continue;
-      }
-      if (isStricterAction({ action, existing: restrictions.get(pattern) })) {
-        restrictions.set(pattern, action);
-      }
-    }
-  }
-  const deniesAsk = catchAllDeniesAsk({ shared, override });
-  return [...restrictions].map(([pattern, action]) => [
-    pattern,
-    action === "ask" && deniesAsk(pattern) ? "deny" : action,
-  ]);
-}
-
-/**
- * Whether the `*` key written (`override`, else `shared`) decides `deny` for
- * the inputs of an ask `pattern` through its own catch-all deny, matched after
- * the ask there: always in the shared `*` key, whose patterns are sorted allow,
- * ask, deny; in an override `*` key written as a bare `"deny"`, or whose `"*":
- * "deny"` comes after the ask or the ask is not its own (a shared `*` ask the
- * override key replaced).
- */
-function catchAllDeniesAsk({
-  shared,
-  override,
-}: {
-  shared: PermissionValue | undefined;
-  override: PermissionValue | undefined;
-}): (pattern: string) => boolean {
-  const allTools = override ?? shared;
-  if (allToolsCatchAllRestriction(allTools) !== "deny") return () => false;
-  if (override === undefined || typeof override === "string") return () => true;
-  const patterns = Object.keys(override);
-  const catchAllIndex = patterns.indexOf(CATCH_ALL_PATTERN);
-  return (pattern) => {
-    const index = patterns.indexOf(pattern);
-    return index === -1 || index < catchAllIndex;
-  };
-}
-
-/**
- * Whether two globs can name one input, with the left side's parsed test
- * built once per distinct pattern rather than once per pair. Both sides are
- * first read as OpenCode's `Wildcard.match` reads them (see
- * `toOpencodeOverlapGlob`).
- */
-function createGlobsOverlap(): (left: string, right: string) => boolean {
-  const tests = new Map<string, (allowPattern: string) => string[]>();
-  return (left, right) => {
-    let test = tests.get(left);
-    if (test === undefined) {
-      test = createShadowingRestrictionsTest([
-        { pattern: toOpencodeOverlapGlob(left), fromAllToolsCategory: true },
-      ]);
-      tests.set(left, test);
-    }
-    return test(toOpencodeOverlapGlob(right)).length > 0;
-  };
-}
-
-/**
- * A pattern as the overlap test's glob, covering every input OpenCode's
- * `Wildcard.match` may match it against: a `\` is read as `/` on both sides
- * there, a bracket is a literal character rather than the start of a class
- * (so it becomes `?`, which also matches it), and on Windows letters match
- * whatever their case (so each character is compared by the canonical case
- * JavaScript's case-insensitive matching uses). Each rewrite only widens, so
- * the test can report more overlaps, never fewer.
- */
-function toOpencodeOverlapGlob(pattern: string): string {
-  return [...pattern.replaceAll("\\", "/")]
-    .map((character) => {
-      if (character === "[" || character === "]") return "?";
-      const upper = character.toUpperCase();
-      return [...upper].length === 1 &&
-        !(character.charCodeAt(0) > 127 && upper.charCodeAt(0) <= 127)
-        ? upper
-        : character;
-    })
-    .join("");
 }
 
 /** An array-index-like key, which JavaScript (and so JSON) objects list before every other key. */

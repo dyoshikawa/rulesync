@@ -50,16 +50,34 @@ const TOOL_NAME_GLOB = /^[\w\-*?][\w\-.:*?]*$/;
 const URL_SCHEMES = ["http://", "https://"];
 
 /**
+ * A pattern written as a host rather than a URL: an optional `//`, a dotted
+ * host, `localhost` or a bracketed IPv6 address (globs allowed), then an
+ * optional port and path, with no whitespace. Rulesync reads a `webfetch`
+ * pattern like this as every URL on that host for its other targets.
+ */
+const HOST_SHAPED_PATTERN =
+  /^(?:\/\/)?(?:[\w*?-]+(?:\.[\w*?-]+)+|localhost|\[[\da-f:.*?]+\])(?::[\d*?]+)?(?:\/\S*)?$/;
+
+/**
  * Whether an all-tools `*` restriction `pattern` can match an input that the
  * single-action key `key` is checked against, so restating it there can
  * change a decision. OpenCode asks `todowrite` for the input `*` (and turns
  * the `question` tool off for a deny on the pattern `*` only), `doom_loop` for
  * the name of the tool the model keeps calling, `webfetch` for a URL it has
  * checked starts with `http://` or `https://`, and `websearch` for the
- * free-text query. A pattern that cannot match such an input (`.env` for
+ * free-text query. A host-shaped `webfetch` pattern (`evil.com`,
+ * `169.254.169.254`, `localhost:8080/*`) can match too: OpenCode compares it
+ * with the whole URL, but it is written to name every URL on that host, which
+ * is how Rulesync reads it for every other target. A pattern that cannot match such an input (`.env` for
  * `todowrite`) is never consulted for the key, and restating it would only
  * collapse the key's action to the stricter one. Every answer errs towards
- * "can match".
+ * "can match", with one exception: a literal command followed by ` *`
+ * (`sudo *`) is read as the shell-command form it is written in, not as a
+ * tool name. OpenCode would match it against a tool named exactly `sudo`, but
+ * restating it would collapse `doom_loop` — a loop guard rather than an
+ * access check: the tool's own call is still checked against its own key —
+ * for every tool, which is what the common `{"*": {"sudo *": "deny"}}` would
+ * otherwise do. A ` *` after a wildcard (`* *`, `git* *`) still can match.
  *
  * @see https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/tool/todo.ts
  * @see https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/session/processor.ts
@@ -76,12 +94,18 @@ export function canRestrictActionOnlyKey({
     case "todowrite":
     case "question":
       return toOpencodeWildcardRegExp(pattern).test("*");
-    case "doom_loop":
-      return TOOL_NAME_GLOB.test(pattern.endsWith(" *") ? pattern.slice(0, -2) : pattern);
+    case "doom_loop": {
+      if (!pattern.endsWith(" *")) return TOOL_NAME_GLOB.test(pattern);
+      const command = pattern.slice(0, -2);
+      return /[*?]/.test(command) && TOOL_NAME_GLOB.test(command);
+    }
     case "webfetch": {
-      const literalPrefix = pattern.replaceAll("\\", "/").toLowerCase().split(/[*?]/, 1)[0] ?? "";
-      return URL_SCHEMES.some(
-        (scheme) => scheme.startsWith(literalPrefix) || literalPrefix.startsWith(scheme),
+      const normalized = pattern.replaceAll("\\", "/").toLowerCase();
+      const literalPrefix = normalized.split(/[*?]/, 1)[0] ?? "";
+      return (
+        URL_SCHEMES.some(
+          (scheme) => scheme.startsWith(literalPrefix) || literalPrefix.startsWith(scheme),
+        ) || HOST_SHAPED_PATTERN.test(normalized)
       );
     }
     default:
