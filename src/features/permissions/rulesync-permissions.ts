@@ -345,8 +345,8 @@ export class RulesyncPermissions extends RulesyncFile {
   /**
    * Warn about the shared `deny` and `ask` rules the tool's own block keeps
    * from it: a block key replaces a shared category for the tool wholesale,
-   * so a shared restriction the key neither names nor covers with a rule at
-   * least as strict does not reach the tool. That is how a copy an import put
+   * so a shared restriction for which the key has no rule at least as strict,
+   * on the same pattern or a glob covering it, does not reach the tool. That is how a copy an import put
    * there (see {@link mergeImportedJson}) misses a restriction added to the
    * shared block later. `categoryScope` names the block key of a category.
    */
@@ -376,10 +376,9 @@ export class RulesyncPermissions extends RulesyncFile {
           action !== "allow" &&
           !blockRules.some(
             ([rule, ruleAction]) =>
-              rule === pattern ||
-              (isPermissionAction(ruleAction) &&
-                !isStricterAction({ action, existing: ruleAction }) &&
-                matchesGlob(rule, pattern)),
+              isPermissionAction(ruleAction) &&
+              !isStricterAction({ action, existing: ruleAction }) &&
+              (rule === pattern || matchesGlob(rule, pattern)),
           ),
       );
       if (hidden.length === 0) {
@@ -779,9 +778,11 @@ function toolChanges({
 }
 
 /**
- * `rules` with `changes` applied. A changed pattern keeps its place; a new
- * `allow` goes first and any other new rule last, so on a target where the
- * last matching rule wins, a new `allow` cannot override a rule already there.
+ * `rules` with `changes` applied: a changed pattern keeps its place and a new
+ * one comes last, as the edit of the canonical JSONC file writes it anyway.
+ * Generate orders the rules for the targets where the last matching rule wins
+ * (a stricter rule after the looser ones it overlaps), so the order here does
+ * not loosen them.
  */
 function withChanges({
   rules,
@@ -790,18 +791,15 @@ function withChanges({
   rules: unknown;
   changes: readonly ToolChange[];
 }): Record<string, unknown> {
-  const before: Record<string, unknown> = {};
   const result: Record<string, unknown> = isRecord(rules) ? { ...rules } : {};
   for (const [pattern, action] of changes) {
     if (action === undefined) {
       delete result[pattern];
-    } else if (Object.hasOwn(result, pattern) || action !== "allow") {
-      result[pattern] = action;
     } else {
-      before[pattern] = action;
+      result[pattern] = action;
     }
   }
-  return { ...before, ...result };
+  return result;
 }
 
 /**

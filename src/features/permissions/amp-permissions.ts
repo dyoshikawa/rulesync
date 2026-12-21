@@ -19,6 +19,10 @@ import { isPlainObject } from "../../utils/type-guards.js";
 import { parseAmpSettings, resolveAmpSettingsFile } from "../shared/amp-settings.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
 import {
+  type OutsideReachingRestriction,
+  protectFilesOutsideProject,
+} from "./amp-outside-project.js";
+import {
   AMP_SHELL_TOOL_NAMES,
   createAmpPermissionsPluginFile,
   formatEntry,
@@ -291,7 +295,8 @@ type RestrictionReading = {
   pathReadings: string[];
   /**
    * Whether a `path` pattern also matches files outside the project, which
-   * no project-relative pattern covers.
+   * no project-relative pattern covers: one starting with `*` or `/`, or one
+   * read as the whole tool.
    */
   reachesOutside: boolean;
 };
@@ -302,8 +307,9 @@ type RestrictionReading = {
  * {@link regexToCoveringGlob}); a `path` glob as the project-relative
  * patterns that cover the project's files it matches (see
  * {@link ampPathGlobToGitignore}). Amp matches it against the absolute path,
- * so one that starts with `*` matches files outside the project too, which
- * those patterns do not cover.
+ * so one that starts with `*` or `/` matches files outside the project too,
+ * which those patterns do not cover; a regex read as the whole tool is taken
+ * to.
  */
 function toCanonicalPatterns({
   key,
@@ -315,7 +321,7 @@ function toCanonicalPatterns({
   const quoted = `its "${key}" pattern ${JSON.stringify(pattern)}`;
   let glob = pattern;
   const widenedBecause: string[] = [];
-  const reading = { pathReadings: [], reachesOutside: false };
+  const reading = { pathReadings: [], reachesOutside: key === "path" };
   if (isRegexPattern(pattern)) {
     const covering = regexToCoveringGlob(pattern);
     if (covering === undefined) {
@@ -334,6 +340,7 @@ function toCanonicalPatterns({
     }
   }
   if (key !== "path") return { ...reading, patterns: [glob], widenedBecause };
+  // An absolute glob is read as the whole tool below.
   const paths = ampPathGlobToGitignore(glob);
   if (paths === undefined) {
     widenedBecause.push(
@@ -343,7 +350,7 @@ function toCanonicalPatterns({
     );
     return { ...reading, widenedBecause };
   }
-  const reachesOutside = glob.startsWith("*");
+  const reachesOutside = glob.startsWith("*") || glob.startsWith("/");
   return {
     patterns: paths,
     widenedBecause,
@@ -404,12 +411,12 @@ function restrictionPatterns(matches: unknown): RestrictionReading & { reproduce
   for (const pattern of list) {
     const read = toCanonicalPatterns({ key, pattern });
     widenedBecause.push(...read.widenedBecause);
+    reachesOutside ||= read.reachesOutside;
     if (read.patterns === undefined) {
       return { pathReadings, reachesOutside, widenedBecause, reproducedForAmp: false };
     }
     globs.push(...read.patterns);
     pathReadings.push(...read.pathReadings);
-    reachesOutside ||= read.reachesOutside;
   }
   return {
     patterns: uniq(globs),
@@ -683,15 +690,22 @@ export class AmpPermissions extends ToolPermissions {
     // shared rule (a widened one would even disable the tool through
     // `amp.tools.disable`): Amp gets its own rules for them in `amp.permission`.
     const ampOwnTools = new Set<string>();
-    // Tools a `path` restriction of which also matches files outside the
+    // Restrictions with a `path` pattern that also matches files outside the
     // project: the project-relative patterns do not keep the other tools from
-    // those files, so the tool's allows must not reach them either.
-    const outsideTools = new Set<string>();
+    // those files, so no allow may reach the tool there either.
+    const outsideRestrictions: OutsideReachingRestriction[] = [];
     const restrictions = overrideEntries.flatMap((entry) => {
       const restriction = toCanonicalRestriction(entry);
       if (restriction === undefined) return [];
       if (!restriction.reproducedForAmp) ampOwnTools.add(entry.tool);
-      if (restriction.reachesOutside) outsideTools.add(entry.tool);
+      if (restriction.reachesOutside) {
+        outsideRestrictions.push({
+          tool: entry.tool,
+          rules: convertAmpToRulesync({ disable: [], permissions: restriction.entries }).permission[
+            entry.tool
+          ] ?? { "*": "deny" },
+        });
+      }
       warnImportedRestriction({ entry, ...restriction, logger });
       return restriction.entries;
     });
@@ -701,7 +715,13 @@ export class AmpPermissions extends ToolPermissions {
       disable,
       permissions: [...restrictions, ...canonicalEntries],
     });
-    capAllowsAtAsk({ permission: config.permission, tools: outsideTools, logger });
+    for (const category of protectFilesOutsideProject({
+      permission: config.permission,
+      restrictions: outsideRestrictions,
+      logger,
+    })) {
+      ampOwnTools.add(category);
+    }
 
     const ampOverride: Record<string, unknown> = {};
     if (overrideEntries.length > 0) {
@@ -897,35 +917,6 @@ function warnImportedRestriction({
     logger,
     `Amp: the "${AMP_PERMISSIONS_KEY}" entry ${formatEntry(entry)} is imported into the shared "permission" block as "${action}" for ${scope}${widened}.${paths} Amp applied the entry before the allows that follow it, so the other tools get this rule rather than none. Amp itself keeps the entry in the "permissions" list of the "amp" block and its own rules for "${entry.tool}" in "amp.permission", so its behavior does not change. Adjust the shared rule in .rulesync/permissions.jsonc if it is not what you want for the other tools.`,
   );
-}
-
-/**
- * Cap at `ask` the shared allows of `tools`, each of which has a `path`
- * restriction that also matches files outside the project: the
- * project-relative patterns imported for it keep the other tools from none of
- * those files, and an allow would let them read or change them unasked (a
- * Claude Code `Read` allow reaches files outside the project).
- */
-function capAllowsAtAsk({
-  permission,
-  tools,
-  logger,
-}: {
-  permission: PermissionsConfig["permission"];
-  tools: ReadonlySet<string>;
-  logger?: Logger;
-}): void {
-  for (const tool of tools) {
-    const rules = lookupOwn({ record: permission, key: tool });
-    if (rules === undefined) continue;
-    const allows = Object.keys(rules).filter((pattern) => rules[pattern] === "allow");
-    if (allows.length === 0) continue;
-    for (const pattern of allows) rules[pattern] = "ask";
-    warnWithFallback(
-      logger,
-      `Amp: a "path" pattern of a "${tool}" entry in "${AMP_PERMISSIONS_KEY}" also matches files outside the project, which the project-relative patterns the other tools get do not cover, so the "${tool}" ${allows.map((pattern) => JSON.stringify(pattern)).join(", ")} allow(s) are imported into the shared "permission" block as "ask": as an allow, another tool could reach those files without asking. Amp keeps its own rules in "amp.permission".`,
-    );
-  }
 }
 
 /**

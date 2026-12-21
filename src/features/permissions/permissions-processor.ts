@@ -991,7 +991,10 @@ export class PermissionsProcessor extends FeatureProcessor {
           return isRecord(json) ? json : undefined;
         },
       });
-    } catch {
+    } catch (error) {
+      this.logger.debug(
+        `Could not work out what a ${this.toolTarget} import reads back after a generate, so the import compares with the shared rules: ${formatError(error)}`,
+      );
       return undefined;
     } finally {
       if (emptyRoot !== undefined) await removeTempDirectory(emptyRoot);

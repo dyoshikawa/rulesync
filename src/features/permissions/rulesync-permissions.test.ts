@@ -1921,11 +1921,25 @@ describe("RulesyncPermissions.warnHiddenSharedRestrictions", () => {
     );
   });
 
+  // A rule on the same pattern hides the shared one unless it is as strict.
+  it("warns about a shared restriction the block names with a looser action", () => {
+    const logger = createMockLogger();
+    makeInstance({
+      permission: { bash: { "rm *": "deny" } },
+      cursor: { permission: { bash: { "npm *": "allow", "*": "ask", "rm *": "ask" } } },
+    }).warnHiddenSharedRestrictions({ toolTarget: "cursor", logger });
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('cursor does not get the shared "rm *": deny'),
+    );
+  });
+
   it("does not warn about a restriction the block names or covers as strictly", () => {
     const logger = createMockLogger();
     makeInstance({
       permission: { bash: { "rm *": "deny", "git push *": "ask" } },
-      opencode: { permission: { bash: { "rm *": "allow", "git *": "ask" } } },
+      opencode: { permission: { bash: { "rm *": "deny", "git *": "ask" } } },
     }).warnHiddenSharedRestrictions({
       toolTarget: "opencode",
       categoryScope: PermissionsProcessor.getImportedCategoryScope("opencode"),

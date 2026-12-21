@@ -2088,6 +2088,54 @@ describe("E2E: permissions (import)", () => {
     expect(content.permission["*"]["*"]).toBe("deny");
   });
 
+  // Amp kept itself from `~/.ssh/id_rsa` with the `*/.ssh/*` reject. The
+  // allow beside it, on every tool or on the tool a tool glob restricts,
+  // must not let Claude Code or OpenCode read those files unasked.
+  it.each([
+    {
+      name: "an all-tools allow",
+      permissions: [
+        { tool: "Read", action: "reject", matches: { path: "*/.ssh/*" } },
+        { tool: "*", action: "allow" },
+      ],
+    },
+    {
+      name: "a reject on a tool glob",
+      permissions: [
+        { tool: "Re*", action: "reject", matches: { path: "*/.ssh/*" } },
+        { tool: "Read", action: "allow" },
+      ],
+    },
+  ])(
+    "should not pre-approve reading outside the project after an Amp import with $name",
+    async ({ permissions }) => {
+      const testDir = getTestDir();
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.permissions": permissions }),
+      );
+
+      await runImport({ target: "amp", features: "permissions" });
+      await runGenerate({ target: "claudecode", features: "permissions" });
+      await runGenerate({ target: "opencode", features: "permissions" });
+
+      const claude = JSON.parse(await readFileContent(join(testDir, ".claude", "settings.json")));
+      expect(claude.permissions.ask).toContain("Read");
+      expect(claude.permissions.allow ?? []).not.toContain("Read");
+      expect(claude.permissions.deny).toContain("Read(**/.ssh/**)");
+
+      // OpenCode V2 applies the last matching rule, and keys its tool `read`.
+      const rules: Array<{ action: string; resource: string; effect: string }> = JSON.parse(
+        await readFileContent(join(testDir, "opencode.jsonc")),
+      ).permissions;
+      const lastForRead = rules.findLast(
+        ({ action, resource }) => (action === "*" || action === "read") && resource === "*",
+      );
+      expect(lastForRead?.effect ?? "ask").toBe("ask");
+      expect(rules).toContainEqual({ action: "read", resource: "**/.ssh/**", effect: "deny" });
+    },
+  );
+
   // Generate removes the legacy `amp.permissions` and writes the rules into a
   // plugin that cannot be read back, so an import after it must keep the
   // entries and Amp's own rules the first import put in the `amp` block.
@@ -2110,10 +2158,16 @@ describe("E2E: permissions (import)", () => {
     await runImport({ target: "amp", features: "permissions" });
     const first = JSON.parse(await readFileContent(permissionsPath));
     // The other tools get the project-relative pattern covering Amp's glob,
-    // and no allow, since that glob also matched files outside the project;
-    // Amp keeps its entry and its own rules.
-    expect(first.permission.Read).toEqual({ "*": "ask", "**/.env": "deny" });
-    expect(first.amp).toEqual({ permissions: [reject], permission: { Read: { "*": "allow" } } });
+    // under `read` too, and no allow, since that glob also matched files
+    // outside the project; Amp keeps its entry and its own rules.
+    expect(first.permission).toEqual({
+      Read: { "*": "ask", "**/.env": "deny" },
+      read: { "**/.env": "deny" },
+    });
+    expect(first.amp).toEqual({
+      permissions: [reject],
+      permission: { Read: { "*": "allow" }, read: {} },
+    });
 
     await runGenerate({ target: "amp", features: "permissions" });
     expect(JSON.parse(await readFileContent(settingsPath))["amp.permissions"]).toBeUndefined();

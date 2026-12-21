@@ -1822,8 +1822,10 @@ describe("AmpPermissions", () => {
       // The path matcher becomes the project-relative pattern covering it and
       // the anchored regex the glob it spells; only the `context` limit is lost.
       // `*.env` also matches files outside the project, which `**/*.env` does
-      // not cover, so the other tools get no `Read` allow.
+      // not cover, so the other tools get no `Read` allow, and the restriction
+      // under `read` too, the name they read for Amp's `Read`.
       expect(config.permission.Read).toEqual({ "*": "ask", "**/*.env": "deny" });
+      expect(config.permission.read).toEqual({ "**/*.env": "deny" });
       expect(config.permission.Bash).toEqual({
         "git *": "allow",
         "git push *": "ask",
@@ -1836,6 +1838,7 @@ describe("AmpPermissions", () => {
       expect(config.amp.permission).toEqual({
         Read: { "*": "allow" },
         Bash: { "git *": "allow" },
+        read: {},
       });
       const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
       expect(warnings).toHaveLength(4);
@@ -1843,9 +1846,10 @@ describe("AmpPermissions", () => {
       expect(warnings[0]).toContain("but not those outside it");
       expect(warnings[1]).toContain('"context"');
       expect(warnings[1]).toContain('Amp itself keeps the entry in the "permissions" list');
-      expect(warnings[2]).toContain('the "Read" "*" allow(s) are imported');
+      expect(warnings[2]).toContain('writes its rules under "read" too');
+      expect(warnings[2]).toContain('imports "Read" "*" as "ask"');
       expect(warnings[3]).toContain(
-        'wrote Amp\'s own rules for "Read", "Bash" into "amp.permission"',
+        'wrote Amp\'s own rules for "Read", "Bash", "read" into "amp.permission"',
       );
     });
 
@@ -1885,30 +1889,31 @@ describe("AmpPermissions", () => {
 
     // Amp matches a path glob against the absolute path, its `*` crossing `/`;
     // the other tools read project-relative, gitignore-style patterns.
-    // A glob starting with `*` also matches files outside the project, which
-    // no project-relative pattern covers: the `Read` allow is then an `ask`.
+    // A glob starting with `*` or `/` also matches files outside the project,
+    // which no project-relative pattern covers: the `Read` allow is then an
+    // `ask`, and the restriction is written under `read` too.
     it.each([
-      { path: "*/.env", rules: { "**/.env": "deny" }, allow: "ask" },
-      { path: "*.env", rules: { "**/*.env": "deny" }, allow: "ask" },
-      { path: "*/.ssh/*", rules: { "**/.ssh/**": "deny" }, allow: "ask" },
-      { path: "config/*.pem", rules: { "config/**/*.pem": "deny" }, allow: "allow" },
+      { path: "*/.env", rules: { "**/.env": "deny" }, outside: true },
+      { path: "*.env", rules: { "**/*.env": "deny" }, outside: true },
+      { path: "*/.ssh/*", rules: { "**/.ssh/**": "deny" }, outside: true },
+      { path: "config/*.pem", rules: { "config/**/*.pem": "deny" }, outside: false },
       {
         path: "*secret*",
         rules: { "**/*secret*": "deny", "**/*secret*/**": "deny" },
-        allow: "ask",
+        outside: true,
       },
       {
         path: "keys/id*rsa",
         rules: { "keys/id*rsa": "deny", "keys/id*/**/*rsa": "deny" },
-        allow: "allow",
+        outside: false,
       },
-      { path: "/secrets\\//", rules: { "**/*secrets/**": "deny" }, allow: "ask" },
-      { path: "/etc/*", rules: { "*": "deny" }, allow: "deny" },
-      { path: "/^\\/etc\\//", rules: { "*": "deny" }, allow: "deny" },
-      { path: "*", rules: { "*": "deny" }, allow: "deny" },
+      { path: "/secrets\\//", rules: { "**/*secrets/**": "deny" }, outside: true },
+      { path: "/etc/*", rules: { "*": "deny" }, outside: true },
+      { path: "/^\\/etc\\//", rules: { "*": "deny" }, outside: true },
+      { path: "*", rules: { "*": "deny" }, outside: true },
     ])(
       "reads the path pattern $path as the project-relative patterns covering it",
-      async ({ path, rules, allow }) => {
+      async ({ path, rules, outside }) => {
         const logger = createMockLogger();
         const reject = { tool: "Read", action: "reject", matches: { path } };
         await writeFileContent(
@@ -1919,11 +1924,12 @@ describe("AmpPermissions", () => {
         const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
         const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
 
-        expect(config.permission.Read).toEqual({ "*": allow, ...rules });
+        expect(config.permission.Read).toEqual({ "*": outside ? "ask" : "allow", ...rules });
+        expect(config.permission.read).toEqual(outside ? rules : undefined);
         // Amp keeps its own entry and rules, whatever the other tools get.
         expect(config.amp).toEqual({
           permissions: [reject],
-          permission: { Read: { "*": "allow" } },
+          permission: { Read: { "*": "allow" }, ...(outside ? { read: {} } : {}) },
         });
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify(path)));
       },
@@ -1943,11 +1949,86 @@ describe("AmpPermissions", () => {
       const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
       const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
 
-      expect(config.permission.Read).toEqual({ "*": "ask", "**/.ssh/**": "deny" });
-      expect(config.amp).toEqual({ permissions: [reject], permission: { Read: { "*": "allow" } } });
+      expect(config.permission).toEqual({
+        Read: { "*": "ask", "**/.ssh/**": "deny" },
+        read: { "**/.ssh/**": "deny" },
+      });
+      expect(config.amp).toEqual({
+        permissions: [reject],
+        permission: { Read: { "*": "allow" }, read: {} },
+      });
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("also matches files outside the project"),
       );
+    });
+
+    // An all-tools allow reaches `Read` too: OpenCode would read `~/.ssh` with
+    // it unasked, and its lowercase `read` key never sees a `Read` rule.
+    it("adds an ask for an all-tools allow under the tool a path deny keeps from outside files", async () => {
+      const logger = createMockLogger();
+      const reject = { tool: "Read", action: "reject", matches: { path: "*/.ssh/*" } };
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.permissions": [reject, { tool: "*", action: "allow" }] }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission).toEqual({
+        "*": { "*": "allow" },
+        Read: { "*": "ask", "**/.ssh/**": "deny" },
+        read: { "*": "ask", "**/.ssh/**": "deny" },
+      });
+      // Amp gets none of them: its own entries are the reject and the allow.
+      expect(config.amp.permission).toEqual({ Read: {}, read: {} });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('"read" "*" (for the "*" allow)'),
+      );
+    });
+
+    // A restriction on a tool glob applies to every tool it matches.
+    it("caps the allow of a tool a path deny on a tool glob applies to", async () => {
+      const logger = createMockLogger();
+      const reject = { tool: "Re*", action: "reject", matches: { path: "*/.ssh/*" } };
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            reject,
+            { tool: "Read", action: "allow" },
+            { tool: "edit_file", action: "allow" },
+          ],
+        }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission).toEqual({
+        "Re*": { "**/.ssh/**": "deny" },
+        Read: { "*": "ask" },
+        read: { "**/.ssh/**": "deny" },
+        edit_file: { "*": "allow" },
+      });
+      expect(config.amp.permission).toEqual({ "Re*": {}, Read: { "*": "allow" }, read: {} });
+    });
+
+    // A restriction on every tool caps the all-tools allow itself.
+    it("caps an all-tools allow beside a path deny on every tool", async () => {
+      const logger = createMockLogger();
+      const reject = { tool: "*", action: "reject", matches: { path: "*/.ssh/*" } };
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({ "amp.permissions": [reject, { tool: "*", action: "allow" }] }),
+      );
+
+      const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
+      const config = JSON.parse(instance.toRulesyncPermissions({ logger }).getFileContent());
+
+      expect(config.permission["*"]).toEqual({ "*": "ask", "**/.ssh/**": "deny" });
+      expect(config.permission.read).toEqual({ "*": "ask", "**/.ssh/**": "deny" });
+      expect(config.amp.permission["*"]).toEqual({ "*": "allow" });
     });
 
     // After a generate the settings file has no legacy list, so the import keeps
@@ -2048,9 +2129,11 @@ describe("AmpPermissions", () => {
       const instance = await AmpPermissions.fromFile({ outputRoot: testDir });
       const imported = instance.toRulesyncPermissions({ logger }).getJson();
       // Amp's `**/.env` also matches outside the project, so the shared
-      // `edit_file` allow is capped at `ask`.
+      // `edit_file` allow is capped at `ask`, and the restriction is written
+      // under `edit` too.
       expect(imported.permission).toEqual({
         edit_file: { "*": "ask", "**/.env": "deny" },
+        edit: { "**/.env": "deny" },
         Bash: { "git *": "allow", "rm*": "deny" },
       });
 
