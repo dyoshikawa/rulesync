@@ -30,6 +30,7 @@ import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, parseSharedConfigFile } from "../shared/shared-config-gateway.js";
+import { defaultUnlessSkipped, isImportableBaseUrl } from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type ModelsDefault,
@@ -141,11 +142,19 @@ export function toHermesProvider({
   };
 }
 
-/** Hermes' `_entry_url`: `api`, then its `url` / `base_url` aliases. */
-function hermesEntryUrl(entry: HermesProvider): string | undefined {
-  return [entry.api, entry.url, entry.base_url].find(
-    (value): value is string => typeof value === "string" && value.trim() !== "",
-  );
+// The fields Hermes' `_entry_url` reads an endpoint from, in its order.
+const HERMES_URL_FIELDS = ["api", "url", "base_url"] as const;
+
+/**
+ * Hermes' `_entry_url`: `api`, then its `url` / `base_url` aliases, with the
+ * field it was read from.
+ */
+function hermesEntryUrl(entry: HermesProvider): { field: string; url: string } | undefined {
+  for (const field of HERMES_URL_FIELDS) {
+    const value = entry[field];
+    if (typeof value === "string" && value.trim() !== "") return { field, url: value };
+  }
+  return undefined;
 }
 
 function fromHermesKeyEnv({
@@ -185,16 +194,30 @@ function fromHermesModels(models: unknown): Record<string, RulesyncModel> {
 function fromHermesProvider({
   id,
   entry,
+  skippedProviderIds,
   logger,
 }: {
   id: string;
   entry: HermesProvider;
+  skippedProviderIds?: Set<string>;
   logger?: Logger;
 }): RulesyncModelProvider | undefined {
-  const api = hermesEntryUrl(entry);
+  const endpoint = hermesEntryUrl(entry);
   // A block without an endpoint tunes a built-in provider, and a disabled
   // entry is hidden from Hermes; neither is a provider to import.
-  if (api === undefined || entry.enabled === false) return undefined;
+  if (endpoint === undefined || entry.enabled === false) return undefined;
+  if (
+    !isImportableBaseUrl({
+      label: "Hermes Agent models",
+      providerId: id,
+      field: endpoint.field,
+      baseUrl: endpoint.url,
+      skippedProviderIds,
+      logger,
+    })
+  ) {
+    return undefined;
+  }
   const env = fromHermesKeyEnv({ id, entry, logger });
   const transportValue = entry.transport ?? entry.api_mode;
   const npm =
@@ -202,7 +225,7 @@ function fromHermesProvider({
   const models = fromHermesModels(entry.models);
   return {
     ...(typeof entry.name === "string" && entry.name !== "" && { name: entry.name }),
-    api,
+    api: endpoint.url,
     ...(env !== undefined && { env }),
     ...(npm !== undefined && { npm }),
     ...(Object.keys(models).length > 0 && { models }),
@@ -365,6 +388,8 @@ function toHermesProviders({
 export class HermesagentModels extends ToolModels {
   private readonly config: Record<string, unknown>;
   private readonly logger: Logger | undefined;
+  private importedProviders: Record<string, RulesyncModelProvider> | undefined;
+  private readonly skippedProviderIds = new Set<string>();
 
   constructor(params: ConstructorParameters<typeof ToolModels>[0] & { logger?: Logger }) {
     super(params);
@@ -520,22 +545,39 @@ export class HermesagentModels extends ToolModels {
     );
   }
 
+  /**
+   * The imported providers, read once: import asks `hasModelsContent` before
+   * `toRulesyncModels`, and each provider's warnings are reported once.
+   */
   private readProviders(): Record<string, RulesyncModelProvider> {
+    if (this.importedProviders !== undefined) return this.importedProviders;
     const out: Record<string, RulesyncModelProvider> = {};
     const providers = isRecord(this.config.providers) ? this.config.providers : {};
     for (const [id, entry] of Object.entries(providers)) {
       if (isPrototypePollutionKey(id) || !isRecord(entry)) continue;
-      const provider = fromHermesProvider({ id, entry, logger: this.logger });
+      const provider = fromHermesProvider({
+        id,
+        entry,
+        skippedProviderIds: this.skippedProviderIds,
+        logger: this.logger,
+      });
       if (provider) out[id] = provider;
     }
+    this.importedProviders = out;
     return out;
   }
 
   toRulesyncModels(): RulesyncModels {
-    const defaultValue = readHermesDefault(this.config);
+    const providers = this.readProviders();
+    const defaultValue = defaultUnlessSkipped({
+      label: "Hermes Agent models",
+      defaultValue: readHermesDefault(this.config),
+      skippedProviderIds: this.skippedProviderIds,
+      logger: this.logger,
+    });
     return this.toRulesyncModelsDefault({
       json: {
-        providers: this.readProviders(),
+        providers,
         ...(defaultValue !== undefined && { default: defaultValue }),
       },
       // With `HERMES_HOME` the tool root is the profile, not the home directory.

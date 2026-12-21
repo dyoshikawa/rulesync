@@ -290,6 +290,26 @@ describe("CursorHooks", () => {
       expect(json.version).toBe(1);
     });
 
+    it("should keep a failClosed that is not a boolean as written, for the schema to reject", () => {
+      const cursorHooks = new CursorHooks({
+        outputRoot: testDir,
+        relativeDirPath: ".cursor",
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: { preToolUse: [{ command: "guard.sh", failClosed: "true" }] },
+        }),
+        validate: false,
+      });
+
+      const rulesyncHooks = cursorHooks.toRulesyncHooks();
+
+      expect(rulesyncHooks.getJson().hooks.preToolUse).toEqual([
+        { command: "guard.sh", failClosed: "true" },
+      ]);
+      expect(rulesyncHooks.validate().success).toBe(false);
+    });
+
     it("should carry an event named toString through as a plain string key (#2757)", () => {
       const cursorHooks = new CursorHooks({
         outputRoot: testDir,

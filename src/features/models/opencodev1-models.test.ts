@@ -3,7 +3,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
-import { MODELS_SOURCE, rulesyncModelsFixture } from "../../test-utils/models-fixtures.js";
+import {
+  CREDENTIAL_BASE_URLS,
+  expectRefusedBaseUrlWarnings,
+  MODELS_SOURCE,
+  rulesyncModelsFixture,
+  warnedMessages,
+} from "../../test-utils/models-fixtures.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
 import { toOpencodeV1ApiKey, toOpencodeV1Providers } from "./opencode-models.js";
@@ -90,6 +96,38 @@ describe("OpenCode V1 mapping", () => {
       .getJson();
     expect(json.providers.acme).toEqual({ api: "https://acme.example/v1" });
   });
+
+  it.each(Object.entries(CREDENTIAL_BASE_URLS))(
+    "does not import a provider whose base URL has %s, which may hold a key",
+    async (_, baseURL) => {
+      await writeFileContent(
+        join(testDir, "opencode.json"),
+        JSON.stringify({
+          provider: {
+            corp: {
+              npm: "@ai-sdk/openai-compatible",
+              options: { baseURL, apiKey: "{env:CORP_KEY}" },
+              models: { m1: { name: "M1" } },
+            },
+            "corp-api": { api: baseURL },
+            acme: { api: "https://acme.example/v1" },
+          },
+        }),
+      );
+      const logger = createMockLogger();
+
+      const json = (await Opencodev1Models.fromFile({ outputRoot: testDir, logger }))
+        .toRulesyncModels()
+        .getJson();
+
+      expect(json.providers).toEqual({ acme: { api: "https://acme.example/v1" } });
+      expect(JSON.stringify(json)).not.toContain("LITERAL");
+      expectRefusedBaseUrlWarnings({
+        messages: warnedMessages(logger),
+        providerIds: ["corp", "corp-api"],
+      });
+    },
+  );
 
   it("never writes a V2-native package as a V1 npm", () => {
     expect(

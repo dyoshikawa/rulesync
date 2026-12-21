@@ -16,7 +16,10 @@ import { writeFileContent } from "../../utils/file.js";
 import {
   ALWAYS_BLOCKING_EVENTS,
   BLOCKING_HOOKS,
+  buildRunStatement,
   generateOpencodeStylePluginCode,
+  hookTimingOf,
+  type RunnableHandler,
   SHELL_EVENT_TOOL_GATES,
 } from "./opencode-style-generator.js";
 import {
@@ -597,6 +600,99 @@ describe("sessionStart context", () => {
       expect(content).toContain('command: "echo stop"');
     },
   );
+});
+
+describe("a failClosed that is not a boolean", () => {
+  // Shaped to close the generated call early in each plugin, as a value that
+  // reached the generator without meeting the schema could be.
+  const payloads = [
+    'true); }, injected: (console.log("INJECTED"), 0), tail: async () => { (0',
+    'true); }), console.log("INJECTED"), (async () => { (0',
+    '(console.log("INJECTED"), true)',
+    "true",
+  ];
+  const hooksWith = (failClosed: string): HooksConfig => ({
+    version: 1,
+    hooks: {
+      preToolUse: [
+        { type: "command", command: "guard.sh", failClosed: failClosed as unknown as boolean },
+      ],
+    },
+  });
+  const targets = [
+    ...(["opencodev1", "kilo", "mimocode"] as const).map((target) => ({
+      target,
+      generate: (config: HooksConfig) =>
+        generateOpencodeStylePluginCode(
+          config,
+          OPENCODE_HOOK_EVENTS,
+          target,
+          CANONICAL_TO_OPENCODE_EVENT_NAMES,
+          target === "kilo" ? "default" : "named",
+        ),
+    })),
+    {
+      target: "opencode",
+      generate: (config: HooksConfig) =>
+        generateOpencodeV2PluginCode({
+          config,
+          supportedEvents: OPENCODE_V2_HOOK_EVENTS,
+          toolConfigKey: "opencode",
+          eventMap: CANONICAL_TO_OPENCODE_V2_EVENT_NAMES,
+        }),
+    },
+  ];
+
+  it.each(targets)("is left out of the $target plugin, never written as code", ({ generate }) => {
+    for (const payload of payloads) {
+      const content = generate(hooksWith(payload));
+
+      expect(content).not.toContain("INJECTED");
+      const runStatement = content
+        .split("\n")
+        .map((line) => line.trim())
+        .find((line) => line.includes('command: "guard.sh",'));
+      // Left out, the helper denies a timed-out call, as for an unset failClosed.
+      expect(runStatement).toMatch(
+        /^__rulesyncEnforcePreToolUseResult\(await __rulesyncRunCommand\(\{ .* \}\)\);$/,
+      );
+      execFileSync("node", ["--input-type=module", "--check"], { input: content });
+    }
+  });
+
+  it("is dropped from a hook's timing", () => {
+    expect(hookTimingOf({ failClosed: "false" as unknown as boolean })).toEqual({
+      timeout: 600,
+      failClosed: undefined,
+    });
+    expect(hookTimingOf({ failClosed: false })).toEqual({ timeout: 600, failClosed: false });
+  });
+
+  describe("buildRunStatement", () => {
+    const preToolUseHandler = (failClosed: unknown): RunnableHandler => ({
+      command: "guard.sh",
+      event: "preToolUse",
+      blocking: true,
+      timeout: 5,
+      failClosed: failClosed as boolean | undefined,
+      payload: { name: "PreToolUse", fields: [] },
+    });
+    const unset = buildRunStatement(preToolUseHandler(undefined));
+
+    it("writes a boolean failClosed as a fixed literal", () => {
+      expect(unset).toMatch(/ \}\)\);$/);
+      expect(buildRunStatement(preToolUseHandler(true))).toBe(unset.replace(/\);$/, ", true);"));
+      expect(buildRunStatement(preToolUseHandler(false))).toBe(unset.replace(/\);$/, ", false);"));
+    });
+
+    it.each(
+      ['true); console.log("INJECTED"); (0', "true", "false", 1, 0, null, {}, []].map(
+        (failClosed) => ({ failClosed }),
+      ),
+    )("leaves out a failClosed of $failClosed, as if it were unset", ({ failClosed }) => {
+      expect(buildRunStatement(preToolUseHandler(failClosed))).toBe(unset);
+    });
+  });
 });
 
 describe("ALWAYS_BLOCKING_EVENTS", () => {

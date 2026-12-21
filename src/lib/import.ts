@@ -585,6 +585,7 @@ const HOOKS_IMPORT_STRATEGY: ImportStrategy = {
       toolTarget: tool,
       global,
       logger,
+      refuseNonBooleanFailClosed: true,
     }),
   missingLabel: "hooks files",
   postConvert: ({ files }) =>
