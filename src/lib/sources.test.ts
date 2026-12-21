@@ -138,9 +138,16 @@ vi.mock("./git-client.js", () => {
       this.cause = cause;
     }
   }
+  class GitRefError extends GitClientError {
+    constructor(message: string, cause?: unknown) {
+      super(message, cause);
+      this.name = "GitRefError";
+    }
+  }
   return {
     GitClientError,
-    GitCommitNotInHistoryError: class GitCommitNotInHistoryError extends GitClientError {
+    GitRefError,
+    GitCommitNotInHistoryError: class GitCommitNotInHistoryError extends GitRefError {
       constructor(message: string, cause?: unknown) {
         super(message, cause);
         this.name = "GitCommitNotInHistoryError";
@@ -4228,7 +4235,7 @@ describe("resolveAndFetchSources", () => {
         name: "a lookup that found nothing",
         statusCode: 404,
         detail: "Not Found",
-        message: `rulesync.lock pins ${SOURCE} to ${LOCKED_SHA}, but GitHub could not compare it with "main": `,
+        message: `rulesync.lock pins ${SOURCE} to ${LOCKED_SHA}, but GitHub could not compare it with "main", which may have been deleted (`,
       },
       {
         name: "a rate limit",
@@ -4457,11 +4464,11 @@ describe("resolveAndFetchSources", () => {
     });
 
     it("refuses a locked git commit of a declared ref that names both a branch and a tag", async () => {
-      const { fetchSkillFiles, GitClientError, resolveRefTarget } = await import("./git-client.js");
+      const { fetchSkillFiles, GitRefError, resolveRefTarget } = await import("./git-client.js");
       const source = "https://example.com/team/skills.git";
       await lockDemoSkill({ source, requestedRef: "v1" });
       vi.mocked(resolveRefTarget).mockRejectedValueOnce(
-        new GitClientError(
+        new GitRefError(
           `Ref "v1" is ambiguous in ${source}: a branch and a tag of that name point at different commits.`,
         ),
       );
@@ -4476,6 +4483,48 @@ describe("resolveAndFetchSources", () => {
       expect(result.failedSourceCount).toBe(1);
       expect(fetchSkillFiles).not.toHaveBeenCalled();
       expect(writeFileContent).not.toHaveBeenCalled();
+      // The remote answered: credentials are not what is wrong.
+      expect(logger.info).not.toHaveBeenCalledWith(
+        expect.stringContaining("Check your git credentials"),
+      );
+    });
+
+    it.each([
+      {
+        name: "a clone of a ref that moved",
+        refError: true,
+        message: `Cloned "main" of https://example.com/team/skills.git at ${"b".repeat(40)}, but it was resolved to ${"f".repeat(40)}: it may have moved meanwhile, so try again.`,
+      },
+      {
+        name: "a failed clone",
+        refError: false,
+        message: "Failed to fetch skill files from https://example.com/team/skills.git",
+      },
+    ])("gives the git credentials hint only when it may help: $name", async (testCase) => {
+      const { fetchSkillFiles, GitClientError, GitRefError, resolveRefTarget } =
+        await import("./git-client.js");
+      const source = "https://example.com/team/skills.git";
+      await lockDemoSkill({ source, requestedRef: "main" });
+      vi.mocked(resolveRefTarget).mockResolvedValueOnce({ sha: "f".repeat(40), isTag: false });
+      vi.mocked(fetchSkillFiles).mockRejectedValueOnce(
+        testCase.refError
+          ? new GitRefError(testCase.message)
+          : new GitClientError(testCase.message),
+      );
+
+      const result = await resolveAndFetchSources({
+        logger,
+        sources: [{ source, transport: "git", ref: "main", skills: ["demo"] }],
+        projectRoot: testDir,
+        options: { frozen: true },
+      });
+
+      expect(result.failedSourceCount).toBe(1);
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(testCase.message));
+      const hinted = vi
+        .mocked(logger.info)
+        .mock.calls.some(([text]) => String(text).includes("Check your git credentials"));
+      expect(hinted).toBe(!testCase.refError);
     });
 
     it("refuses a locked git commit that is not the commit of the declared tag", async () => {
@@ -4664,6 +4713,9 @@ describe("resolveAndFetchSources", () => {
           expect.stringContaining(
             `rulesync.lock pins ${source} to ${LOCKED_SHA}, but that commit is not in the history of "main". Run 'rulesync install --update' to re-resolve it.`,
           ),
+        );
+        expect(logger.info).not.toHaveBeenCalledWith(
+          expect.stringContaining("Check your git credentials"),
         );
       },
     );

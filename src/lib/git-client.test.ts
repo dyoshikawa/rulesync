@@ -1,4 +1,4 @@
-// cspell:ignore uploadpack -- the git config section of upload-pack (uploadpack.allowFilter)
+// cspell:ignore uploadpack uploadpackfilter -- git config sections of upload-pack (uploadpack.allowFilter, uploadpackfilter.allow)
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -360,28 +360,43 @@ describe("git-client", () => {
     /**
      * Answers the git commands of a clone whose ref's tip is `tip` and whose
      * history holds `SHA` once it was deepened `foundAfterFetches` times (never
-     * when undefined). The history is complete after `--unshallow`.
+     * when undefined). The history is complete after `--unshallow`. A fetch
+     * asking for one of `refusedFilters` fails as a server that does not
+     * support it would.
      */
-    const mockHistory = (params: { tip: string; foundAfterFetches: number | undefined }) => {
-      const { tip, foundAfterFetches } = params;
+    const mockHistory = (params: {
+      tip: string;
+      foundAfterFetches: number | undefined;
+      refusedFilters?: string[];
+    }) => {
+      const { tip, foundAfterFetches, refusedFilters = [] } = params;
       let fetches = 0;
       let complete = false;
       let checkedOut = false;
+      const found = () => foundAfterFetches !== undefined && fetches >= foundAfterFetches;
       mockExecFileAsync.mockImplementation(async (_file: string, args: string[]) => {
         if (args.includes("fetch")) {
+          const filter = args.find((arg) => arg.startsWith("--filter="));
+          if (filter !== undefined && refusedFilters.includes(filter)) {
+            throw Object.assign(new Error("Command failed: git fetch"), {
+              code: 128,
+              stderr: `fatal: filter '${filter.slice("--filter=".length).split(":")[0]}' not supported\n`,
+            });
+          }
           fetches++;
           complete ||= args.includes("--unshallow");
         }
         if (args.includes("checkout")) {
           checkedOut = true;
         }
+        if (args.includes("rev-list")) {
+          return { stdout: `${tip}\n${found() ? `${SHA}\n` : ""}`, stderr: "" };
+        }
         if (args.includes("merge-base")) {
-          if (foundAfterFetches !== undefined && fetches >= foundAfterFetches) {
+          if (found()) {
             return { stdout: "", stderr: "" };
           }
-          throw Object.assign(new Error("Command failed: git merge-base"), {
-            code: fetches === 0 ? 128 : 1,
-          });
+          throw Object.assign(new Error("Command failed: git merge-base"), { code: 1 });
         }
         if (args.includes("--is-shallow-repository")) {
           return { stdout: complete ? "false\n" : "true\n", stderr: "" };
@@ -413,27 +428,107 @@ describe("git-client", () => {
       });
 
       const commands = gitCommands();
-      const ancestryCheck = `-C /tmp/test merge-base --is-ancestor ${SHA} HEAD`;
+      const listing = "-C /tmp/test rev-list HEAD";
       expect(commands.filter((command) => command.includes(" fetch "))).toEqual([
         historyFetch("--depth=64"),
         historyFetch("--depth=512"),
       ]);
-      expect(commands.lastIndexOf(ancestryCheck)).toBeGreaterThan(
+      expect(commands.lastIndexOf(listing)).toBeGreaterThan(
         commands.indexOf(historyFetch("--depth=512")),
       );
       expect(commands.indexOf(`-C /tmp/test checkout --detach ${SHA}`)).toBeGreaterThan(
-        commands.lastIndexOf(ancestryCheck),
+        commands.lastIndexOf(listing),
       );
-      // The commit is never fetched by id, nor on demand by the ancestry check.
+      // The commit is never fetched by id, nor looked up while the history is
+      // shallow, which git before 2.45 would turn into a fetch on demand.
       expect(commands.some((command) => command.includes(`origin ${SHA}`))).toBe(false);
+      expect(commands.some((command) => command.includes("merge-base"))).toBe(false);
       for (const call of mockExecFileAsync.mock.calls) {
-        if ((call[1] as string[]).includes("merge-base")) {
-          expect(call[2]).toMatchObject({ env: { GIT_NO_LAZY_FETCH: "1" } });
-        }
         if ((call[1] as string[]).includes("fetch")) {
           expect(call[2]).toMatchObject({ timeout: 300_000 });
         }
       }
+    });
+
+    it("tests ancestry with merge-base, never fetching on demand, once the whole history is fetched", async () => {
+      mockHistory({ tip: "b".repeat(40), foundAfterFetches: 4 });
+
+      await fetchSkillFiles({
+        url: "https://example.com/repo.git",
+        ref: "main",
+        resolvedRef: SHA,
+        skillsPath: "skills",
+      });
+
+      const commands = gitCommands();
+      const ancestryCheck = `-C /tmp/test merge-base --is-ancestor ${SHA} HEAD`;
+      expect(commands.indexOf(ancestryCheck)).toBeGreaterThan(
+        commands.indexOf(historyFetch("--unshallow")),
+      );
+      expect(commands.indexOf(`-C /tmp/test checkout --detach ${SHA}`)).toBeGreaterThan(
+        commands.indexOf(ancestryCheck),
+      );
+      const ancestryCall = mockExecFileAsync.mock.calls.find((call) =>
+        (call[1] as string[]).includes("merge-base"),
+      );
+      expect(ancestryCall?.[2]).toMatchObject({ env: { GIT_NO_LAZY_FETCH: "1" } });
+    });
+
+    it.each([
+      {
+        name: "the tree filter",
+        refusedFilters: ["--filter=tree:0"],
+        fetches: ["--filter=tree:0 --depth=64", "--filter=blob:none --depth=64"],
+      },
+      {
+        name: "any filter",
+        refusedFilters: ["--filter=tree:0", "--filter=blob:none"],
+        fetches: ["--filter=tree:0 --depth=64", "--filter=blob:none --depth=64", "--depth=64"],
+      },
+    ])(
+      "falls back to fewer filters for a server that refuses $name",
+      async ({ refusedFilters, fetches }) => {
+        mockHistory({ tip: "b".repeat(40), foundAfterFetches: 1, refusedFilters });
+
+        await fetchSkillFiles({
+          url: "https://example.com/repo.git",
+          ref: "main",
+          resolvedRef: SHA,
+          skillsPath: "skills",
+        });
+
+        expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual(
+          fetches.map((args) => `-C /tmp/test fetch --no-tags ${args} origin`),
+        );
+        expect(gitCommands()).toContain(`-C /tmp/test checkout --detach ${SHA}`);
+      },
+    );
+
+    it("does not retry a history fetch that failed for another reason", async () => {
+      mockHistory({ tip: "b".repeat(40), foundAfterFetches: 1 });
+      const answer = mockExecFileAsync.getMockImplementation();
+      mockExecFileAsync.mockImplementation(async (file: string, args: string[]) => {
+        if (args.includes("fetch")) {
+          throw Object.assign(new Error("Command failed: git fetch"), {
+            killed: true,
+            signal: "SIGTERM",
+            stderr: "",
+          });
+        }
+        return answer?.(file, args);
+      });
+
+      await expect(
+        fetchSkillFiles({
+          url: "https://example.com/repo.git",
+          ref: "main",
+          resolvedRef: SHA,
+          skillsPath: "skills",
+        }),
+      ).rejects.toThrow(GitClientError);
+      expect(gitCommands().filter((command) => command.includes(" fetch "))).toEqual([
+        historyFetch("--depth=64"),
+      ]);
     });
 
     it("goes straight to the depth that held the commit when the same commit is checked again", async () => {
@@ -1110,11 +1205,12 @@ describe("git-client", () => {
        * (tagged `v2`) and `trusted v3`, followed by `laterCommits` commits that
        * change nothing, plus a commit `untrusted` branched off v1 that only
        * `refs/pull/7/head` holds, or no ref at all. With `allowFilter`, it
-       * serves partial clones, which leave out what is not asked for.
+       * serves partial clones, which leave out what is not asked for; with
+       * `"blob:none"`, only those that leave out file contents.
        */
       const createRepoWithSideCommit = async (params: {
         pullRef: boolean;
-        allowFilter?: boolean;
+        allowFilter?: boolean | "blob:none";
         laterCommits?: number;
       }) => {
         const { pullRef, allowFilter = false, laterCommits = 0 } = params;
@@ -1123,6 +1219,10 @@ describe("git-client", () => {
         await git(repoDir, ["init", "-q", "-b", "main"]);
         if (allowFilter) {
           await git(repoDir, ["config", "uploadpack.allowFilter", "true"]);
+        }
+        if (allowFilter === "blob:none") {
+          await git(repoDir, ["config", "uploadpackfilter.allow", "false"]);
+          await git(repoDir, ["config", "uploadpackfilter.blob:none.allow", "true"]);
         }
         const v1 = await commitSkill(repoDir, "trusted v1\n");
         await git(repoDir, ["checkout", "-q", "-b", "side"]);
@@ -1188,7 +1288,7 @@ describe("git-client", () => {
         },
       );
 
-      it.each([false, true])(
+      it.each([false, true, "blob:none"] as const)(
         "deepens the clone past its first step to find an older commit (partial clone: %s)",
         async (allowFilter) => {
           const { url, v1 } = await createRepoWithSideCommit({

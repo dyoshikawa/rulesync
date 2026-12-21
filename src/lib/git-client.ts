@@ -39,6 +39,16 @@ const GIT_HISTORY_TIMEOUT_MS = 300_000;
  */
 const HISTORY_DEPTHS = [64, 512, 4096] as const;
 
+/**
+ * The filters a history fetch asks for, in turn: commits alone, then commits
+ * and trees for a server that refuses the `tree` filter, then the clone's own
+ * filter for one that refuses an explicit filter at all.
+ */
+const HISTORY_FETCH_FILTERS = ["--filter=tree:0", "--filter=blob:none", undefined] as const;
+
+/** Room for `git rev-list` to list a history deepened to the last of {@link HISTORY_DEPTHS}. */
+const REV_LIST_MAX_BUFFER = 64 * 1024 * 1024;
+
 const ALLOWED_URL_SCHEMES =
   /^(https?:\/\/|ssh:\/\/|git:\/\/|file:\/\/\/).+$|^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9.-]+:[a-zA-Z0-9_.+/~-]+$/;
 
@@ -51,8 +61,20 @@ export class GitClientError extends Error {
   }
 }
 
+/**
+ * The remote answered, but its refs do not allow what was asked: a ref that
+ * names both a branch and a tag, one that moved meanwhile, or one whose
+ * history lacks the commit. Credentials would not change that.
+ */
+export class GitRefError extends GitClientError {
+  constructor(message: string, cause?: unknown) {
+    super(message, cause);
+    this.name = "GitRefError";
+  }
+}
+
 /** The commit asked for is neither the tip of the cloned ref nor one of its ancestors. */
-export class GitCommitNotInHistoryError extends GitClientError {
+export class GitCommitNotInHistoryError extends GitRefError {
   constructor(message: string, cause?: unknown) {
     super(message, cause);
     this.name = "GitCommitNotInHistoryError";
@@ -213,7 +235,7 @@ export async function resolveRefTarget(
   const branchSha = refs.get(branchRef);
   const tagSha = refs.get(`${tagRef}^{}`) ?? refs.get(tagRef);
   if (branchSha && tagSha && branchSha !== tagSha) {
-    throw new GitClientError(
+    throw new GitRefError(
       `Ref "${ref}" is ambiguous in ${redactSourceForLog(url)}: a branch and a tag of that name point at different commits.`,
     );
   }
@@ -422,9 +444,14 @@ function gitIn(params: {
   args: string[];
   env?: NodeJS.ProcessEnv;
   timeout?: number;
+  maxBuffer?: number;
 }): Promise<{ stdout: string; stderr: string }> {
-  const { cloneDir, args, env, timeout = GIT_TIMEOUT_MS } = params;
-  return execFileAsync("git", ["-C", cloneDir, ...args], { timeout, env });
+  const { cloneDir, args, env, timeout = GIT_TIMEOUT_MS, maxBuffer } = params;
+  return execFileAsync("git", ["-C", cloneDir, ...args], {
+    timeout,
+    env,
+    ...(maxBuffer === undefined ? {} : { maxBuffer }),
+  });
 }
 
 /** Check that the clone in `cloneDir`, made at `ref`, starts at `commit`. */
@@ -438,16 +465,18 @@ async function assertCloneStartsAt(params: {
   const { stdout } = await gitIn({ cloneDir, args: ["rev-parse", "HEAD"] });
   const tip = stdout.trim();
   if (tip !== commit) {
-    throw new GitClientError(
+    throw new GitRefError(
       `Cloned ${quoteForLog(ref)} of ${redactSourceForLog(url)} at ${tip || "(unknown)"}, but it was resolved to ${commit}: it may have moved meanwhile, so try again.`,
     );
   }
 }
 
 /**
- * For each ref tip and commit already checked in this run, the index in
- * {@link HISTORY_DEPTHS} whose depth held the commit, so a source fetched for
- * more than one feature goes straight to that depth after its first check.
+ * For each ref tip and commit already checked by this process (one CLI run,
+ * or the whole life of the MCP server), the index in {@link HISTORY_DEPTHS}
+ * whose depth held the commit, so a source fetched for more than one feature
+ * goes straight to that depth after its first check. The tip is part of the
+ * key, so a ref that moves is checked from the first step again.
  */
 const historyDepthSteps = new Map<string, number>();
 
@@ -457,15 +486,50 @@ export function resetGitHistoryDepths(): void {
 }
 
 /**
+ * Deepen the shallow clone in `cloneDir` to `depth`, or fetch the rest of its
+ * history when `depth` is undefined, asking for as little as the server
+ * accepts ({@link HISTORY_FETCH_FILTERS}).
+ */
+async function fetchHistory(params: {
+  cloneDir: string;
+  depth: number | undefined;
+}): Promise<void> {
+  const { cloneDir, depth } = params;
+  for (const [index, filter] of HISTORY_FETCH_FILTERS.entries()) {
+    try {
+      await gitIn({
+        cloneDir,
+        args: [
+          "fetch",
+          "--no-tags",
+          ...(filter === undefined ? [] : [filter]),
+          depth === undefined ? "--unshallow" : `--depth=${depth}`,
+          "origin",
+        ],
+        timeout: GIT_HISTORY_TIMEOUT_MS,
+      });
+      return;
+    } catch (error) {
+      // e.g. "fatal: filter 'tree' not supported" from a server that allows
+      // some filters only. Any other failure is not retried.
+      const stderr = error instanceof Error && "stderr" in error ? String(error.stderr) : "";
+      if (index === HISTORY_FETCH_FILTERS.length - 1 || !/filter/i.test(stderr)) {
+        throw error;
+      }
+    }
+  }
+}
+
+/**
  * Check that `commit` is the tip of the shallow clone in `cloneDir`, made at
  * `ref`, or one of its ancestors. Only when it is not the tip is the ref's
  * history fetched, deeper and deeper ({@link HISTORY_DEPTHS}, then the rest)
- * until it holds the commit. Those fetches ask for the commits alone: the
- * check only walks commits, and the trees and file contents of the commit
- * checked out afterwards are fetched as the clone needs them. A server
- * without partial clone support (e.g. plain `git daemon` or `file://`
- * without `uploadpack.allowFilter`) ignores that filter and sends the
- * commits' trees and file contents too.
+ * until it holds the commit. Those fetches ask for the commits alone where
+ * the server allows it: the check only walks commits, and the trees and file
+ * contents of the commit checked out afterwards are fetched as the clone
+ * needs them. A server without partial clone support (e.g. plain
+ * `git daemon` or `file://` without `uploadpack.allowFilter`) ignores the
+ * filter and sends the commits' trees and file contents too.
  */
 async function assertCommitInClonedHistory(params: {
   cloneDir: string;
@@ -479,12 +543,28 @@ async function assertCommitInClonedHistory(params: {
   if (tip === commit) {
     return;
   }
+  const isShallow = async (): Promise<boolean> => {
+    const { stdout } = await gitIn({ cloneDir, args: ["rev-parse", "--is-shallow-repository"] });
+    return stdout.trim() === "true";
+  };
+  // While the history is shallow, and so bounded by HISTORY_DEPTHS, its
+  // commits are listed instead of the locked commit being looked up: git
+  // before 2.45 has no GIT_NO_LAZY_FETCH, and would fetch a commit the clone
+  // lacks, with its ancestors, from a partial clone's remote on demand.
+  const isListedInShallowHistory = async (): Promise<boolean> => {
+    const { stdout } = await gitIn({
+      cloneDir,
+      args: ["rev-list", "HEAD"],
+      maxBuffer: REV_LIST_MAX_BUFFER,
+    });
+    return stdout.split("\n").includes(commit);
+  };
   const isAncestor = async (): Promise<boolean> => {
     try {
-      // A commit the fetched history lacks is not part of it so far, so it
-      // must not be fetched by id on demand from the partial clone's remote.
-      // (git before 2.44 ignores GIT_NO_LAZY_FETCH and fetches it, but still
-      // tells it is not an ancestor.)
+      // A commit the whole history lacks is not part of it, so it must not be
+      // fetched by id on demand from the partial clone's remote. (git before
+      // 2.45 ignores GIT_NO_LAZY_FETCH and fetches it, but still tells it is
+      // not an ancestor.)
       await gitIn({
         cloneDir,
         args: ["merge-base", "--is-ancestor", commit, "HEAD"],
@@ -492,7 +572,7 @@ async function assertCommitInClonedHistory(params: {
       });
       return true;
     } catch (error) {
-      // Exit code 1: not an ancestor. 128: not in the clone (yet).
+      // Exit code 1: not an ancestor. 128: not in the clone.
       const code = error instanceof Error && "code" in error ? error.code : undefined;
       if (code === 1 || code === 128) {
         return false;
@@ -500,34 +580,21 @@ async function assertCommitInClonedHistory(params: {
       throw error;
     }
   };
-  const isShallow = async (): Promise<boolean> => {
-    const { stdout } = await gitIn({ cloneDir, args: ["rev-parse", "--is-shallow-repository"] });
-    return stdout.trim() === "true";
-  };
   const key = JSON.stringify([url, tip, commit]);
   // Each step deepens the clone to the next depth; the last one fetches the
   // rest of the history.
-  let step = historyDepthSteps.get(key) ?? 0;
-  while (!(await isAncestor())) {
-    if (step > HISTORY_DEPTHS.length || !(await isShallow())) {
+  for (let step = historyDepthSteps.get(key) ?? 0; ; step++) {
+    const shallow = await isShallow();
+    if (shallow ? await isListedInShallowHistory() : await isAncestor()) {
+      return;
+    }
+    if (!shallow || step > HISTORY_DEPTHS.length) {
       throw new GitCommitNotInHistoryError(
         `Commit ${commit} is not in the history of ${quoteForLog(ref)} in ${redactSourceForLog(url)}`,
       );
     }
-    const depth = HISTORY_DEPTHS[step];
-    await gitIn({
-      cloneDir,
-      args: [
-        "fetch",
-        "--no-tags",
-        "--filter=tree:0",
-        depth === undefined ? "--unshallow" : `--depth=${depth}`,
-        "origin",
-      ],
-      timeout: GIT_HISTORY_TIMEOUT_MS,
-    });
+    await fetchHistory({ cloneDir, depth: HISTORY_DEPTHS[step] });
     historyDepthSteps.set(key, step);
-    step++;
   }
 }
 

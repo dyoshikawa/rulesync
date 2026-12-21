@@ -718,7 +718,7 @@ async function assertLockedGithubCommitInHistory(params: {
       (error.statusCode === 404 || error.statusCode === 422)
     ) {
       throw pinError({
-        detail: `GitHub could not compare it with ${quoteForLog(historyRef)}: ${formatError(error)}`,
+        detail: `GitHub could not compare it with ${quoteForLog(historyRef)}, which may have been deleted (${formatError(error)})`,
         cause: error,
       });
     }

@@ -21,7 +21,7 @@ import {
   runWithDirectoryRollback,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
-import { GitClientError } from "./git-client.js";
+import { GitClientError, GitRefError } from "./git-client.js";
 import { GitHubClient, GitHubClientError, logGitHubAuthHints } from "./github-client.js";
 import { MemoizingGitHubClient } from "./memoizing-github-client.js";
 import { logNpmAuthHints, NpmClientError } from "./npm-client.js";
@@ -970,6 +970,10 @@ async function writeLockFilesIfChanged(params: {
  */
 function logGitClientHints(params: { error: GitClientError; logger: Logger }): void {
   const { error, logger } = params;
+  if (error instanceof GitRefError) {
+    // The remote answered: its refs, not the credentials, are the problem.
+    return;
+  }
   if (error.message.includes("not installed")) {
     logger.info("Hint: Install git and ensure it is available on your PATH.");
   } else {
