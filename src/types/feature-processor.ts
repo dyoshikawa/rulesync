@@ -689,14 +689,6 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
 const warnedRootShadowingByLogger = new WeakMap<Logger, Set<string>>();
 
 /**
- * Forget which shadowing warnings have already been reported.
- *
- * `generate` calls this once per run. Without it, `--watch` reuses one logger
- * for the whole session, so the warning would be printed on the first
- * generation and never again — the opposite of why it is a warning, since
- * `--watch` is exactly when an overlay is most likely to be added or edited.
- */
-/**
  * Add the paths of `result` to the lists a batch reports, returning its count.
  */
 function absorbWriteResult({
@@ -718,6 +710,14 @@ function absorbWriteResult({
   return result.count;
 }
 
+/**
+ * Forget which shadowing warnings have already been reported.
+ *
+ * `generate` calls this once per run. Without it, `--watch` reuses one logger
+ * for the whole session, so the warning would be printed on the first
+ * generation and never again — the opposite of why it is a warning, since
+ * `--watch` is exactly when an overlay is most likely to be added or edited.
+ */
 export function resetRootShadowingWarnings({ logger }: { logger: Logger }): void {
   warnedRootShadowingByLogger.delete(logger);
 }
