@@ -14,6 +14,7 @@ import {
   toPosixPath,
 } from "../utils/file.js";
 import { warnOnceWithFallback } from "../utils/logger.js";
+import { hasReadConfinement, isReadRefused } from "../utils/read-confinement.js";
 import { recordIncompleteCarriedFiles } from "../utils/warned-once.js";
 import type { ValidationResult } from "./ai-file.js";
 
@@ -538,6 +539,12 @@ async function walkCarriedFiles(
       return;
     }
     if (!targetStats.isDirectory() || isNeverCarriedDirName(entryName)) {
+      return;
+    }
+    // Under a read confinement (`import` and `convert` at project scope), a
+    // directory linked out of the confined root is reported once, by its own
+    // name, and not walked: every file below it would be refused anyway.
+    if (await isReadRefused(child.dirPath)) {
       return;
     }
     const { throughPseudoPath, hops } = await resolvesThroughSystemPseudoPath(child.dirPath);
@@ -1289,6 +1296,18 @@ export abstract class AiDir {
    * @param excludeFileName - The name of the file to exclude (typically the main file)
    * @returns Array of files with their relative paths and buffers
    */
+  private static async listReadsRefusedByConfinement(filePaths: string[]): Promise<Set<string>> {
+    if (!hasReadConfinement()) {
+      return new Set();
+    }
+    const refused = await mapWithConcurrency({
+      items: filePaths,
+      limit: CARRIED_REALPATH_CONCURRENCY,
+      mapper: async (filePath: string) => await isReadRefused(filePath),
+    });
+    return new Set(filePaths.filter((_filePath, index) => refused[index]));
+  }
+
   protected static async collectOtherFiles(
     outputRoot: string,
     relativeDirPath: string,
@@ -1325,6 +1344,13 @@ export abstract class AiDir {
     for (const pseudoPath of walk.pseudoPaths) {
       carried.refusedPseudoPaths.add(pseudoPath);
     }
+    // Under a read confinement (`import` and `convert` at project scope), a
+    // file that resolves out of the confined root is left out before it is
+    // read, whatever the rules above made of it; the confinement reports it.
+    const refusedByConfinement = await AiDir.listReadsRefusedByConfinement(carriedPaths);
+    for (const refusedPath of refusedByConfinement) {
+      carried.carriedFromOutside.delete(refusedPath);
+    }
     // Reported only now: the recovery pass above may hit a bound of its own,
     // and a shortfall announced before that pass has run is a shortfall that
     // may not exist.
@@ -1336,7 +1362,9 @@ export abstract class AiDir {
     AiDir.warnOnRefusedCarriedFiles(dirPath, carried);
     const filteredPaths = carriedPaths
       .toSorted()
-      .filter((filePath) => basename(filePath) !== excludeFileName);
+      .filter(
+        (filePath) => basename(filePath) !== excludeFileName && !refusedByConfinement.has(filePath),
+      );
 
     // Read one at a time, and measure each file before reading it: a running
     // total checked after the fact is a total that has already been read into

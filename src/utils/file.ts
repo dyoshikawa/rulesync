@@ -49,6 +49,7 @@ import { quoteForLog, stripControlCharacters } from "./control-characters.js";
 import { formatError } from "./error.js";
 import { type Logger, warnOnceWithFallback } from "./logger.js";
 import { getPreviewWrite } from "./preview-write-overlay.js";
+import { hasReadConfinement, isReadRefused, isReadRefusedSync } from "./read-confinement.js";
 import { isEnvTest } from "./vitest.js";
 import { getKnownNonLinkPaths } from "./write-landing-cache.js";
 
@@ -634,6 +635,9 @@ export function resolvePath(relativePath: string, outputRoot?: string): string {
  * Checks if a directory exists and is actually a directory
  */
 export async function directoryExists(dirPath: string): Promise<boolean> {
+  if (await isReadRefused(dirPath)) {
+    return false;
+  }
   try {
     const stats = await stat(dirPath);
     return stats.isDirectory();
@@ -656,7 +660,26 @@ export async function readFileContent(filepath: string): Promise<string> {
     );
   }
   if (previewed !== undefined) return previewed;
+  await assertReadNotRefused(filepath);
   return readFile(filepath, "utf-8");
+}
+
+/**
+ * Refuse, before anything is read, a path that a read confinement (see
+ * `read-confinement.ts`) keeps out. The error reads as a missing file, which
+ * is what the path is for the loader asking: {@link fileExists} answers
+ * `false` for it too, so a read that tolerates a missing file goes on without
+ * it.
+ */
+async function assertReadNotRefused(filepath: string): Promise<void> {
+  if (await isReadRefused(filepath)) {
+    throw Object.assign(
+      new Error(
+        `ENOENT: not read, it resolves outside the directory being read through a symbolic link, '${filepath}'`,
+      ),
+      { code: "ENOENT" },
+    );
+  }
 }
 
 /**
@@ -691,6 +714,7 @@ export async function readFileContentOrNull(filepath: string): Promise<string | 
 }
 
 export async function readFileBuffer(filepath: string): Promise<Buffer> {
+  await assertReadNotRefused(filepath);
   return readFile(filepath);
 }
 
@@ -941,6 +965,9 @@ export function isFileSystemError(error: unknown): boolean {
  * drops the rules it was supposed to contain.
  */
 async function statStrict(path: string): Promise<Stats | undefined> {
+  if (await isReadRefused(path)) {
+    return undefined;
+  }
   try {
     return await stat(path);
   } catch (error) {
@@ -1025,6 +1052,9 @@ export async function directoryExistsStrict(dirPath: string): Promise<boolean> {
 export async function fileExists(filepath: string): Promise<boolean> {
   const previewed = getPreviewWrite(filepath);
   if (previewed !== undefined) return previewed !== null;
+  if (await isReadRefused(filepath)) {
+    return false;
+  }
   try {
     await stat(filepath);
     return true;
@@ -1114,11 +1144,24 @@ export async function isSameFileOnDisk({
  * failing. Picking this where the other was meant brings both of those back.
  */
 export async function listDirectoryEntryNames(dir: string): Promise<string[]> {
+  if (await isReadRefused(dir)) {
+    return [];
+  }
+  let names: string[];
   try {
-    return await readdir(dir);
+    names = await readdir(dir);
   } catch {
     return [];
   }
+  if (!hasReadConfinement()) {
+    return names;
+  }
+  const refused = await mapWithConcurrency({
+    items: names,
+    limit: ENTRY_CLASSIFY_CONCURRENCY,
+    mapper: async (name) => await isReadRefused(join(dir, name)),
+  });
+  return names.filter((_name, index) => !refused[index]);
 }
 
 /** How many dot-prefixed segments a path has, used to prefer a named alias over a hidden one. */
@@ -1706,8 +1749,19 @@ export async function findFilesByGlobs(
     ignore,
     dot = false,
     suppressErrors = false,
-    skipDirectory,
   } = options;
+  // Under a read confinement (see `read-confinement.ts`), a directory that
+  // resolves out of the confined root is not walked at all, and is reported
+  // once rather than once for every file below it.
+  const confined = hasReadConfinement();
+  if (confined && cwd !== undefined && (await isReadRefused(cwd))) {
+    return [];
+  }
+  const callerSkipDirectory = options.skipDirectory;
+  const skipDirectory = confined
+    ? (dirPath: string): boolean =>
+        isReadRefusedSync(dirPath) || (callerSkipDirectory?.(dirPath) ?? false)
+    : callerSkipDirectory;
   const globbyOptions =
     type === "file"
       ? { onlyFiles: true, onlyDirectories: false }
@@ -1768,7 +1822,17 @@ export async function findFilesByGlobs(
   const representatives = [...candidatesByFile.entries()].map(([identity, candidates]) =>
     chooseRepresentative(candidates, identity),
   );
-  return representatives.toSorted();
+  if (!confined) {
+    return representatives.toSorted();
+  }
+  // Nor is a result that resolves out of it, so a loader never sees a file it
+  // would be refused.
+  const refused = await mapWithConcurrency({
+    items: representatives,
+    limit: ENTRY_CLASSIFY_CONCURRENCY,
+    mapper: async (representative) => await isReadRefused(representative),
+  });
+  return representatives.filter((_representative, index) => !refused[index]).toSorted();
 }
 
 /** How many entries are read back from disk at once while classifying a directory. */
@@ -1794,6 +1858,11 @@ async function listEntryNames(params: {
   const { dirPath, kind, followSymbolicLinks, includeHidden, nameFilter } = params;
   const matches = (stats: { isDirectory: () => boolean; isFile: () => boolean }): boolean =>
     kind === "dir" ? stats.isDirectory() : stats.isFile();
+  // A directory a read confinement refuses lists as an empty one; below a
+  // directory it accepts, only a link can lead out, so only links are judged.
+  if (await isReadRefused(dirPath)) {
+    return [];
+  }
   const entries = await readdir(dirPath, { withFileTypes: true });
   // Hidden entries are left out by default, matching the `dot: false` the glob
   // this replaced ran with. It is not cosmetic: the deletion sweep takes every
@@ -1832,7 +1901,7 @@ async function listEntryNames(params: {
           ? { name: entry.name, isLink: false }
           : undefined;
       }
-      if (!followSymbolicLinks) {
+      if (!followSymbolicLinks || (await isReadRefused(entryPath))) {
         return undefined;
       }
       // A link that leads nowhere is not an entry to report.

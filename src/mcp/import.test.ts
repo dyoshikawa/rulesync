@@ -1,11 +1,14 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_CONFIG_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../utils/file.js";
+import { ensureDir, fileExists, writeFileContent } from "../utils/file.js";
 import { executeImport, type McpImportResult } from "./import.js";
+import { ruleTools } from "./rules.js";
+import { skillTools } from "./skills.js";
 
 const { getHomeDirectoryMock } = vi.hoisted(() => {
   return {
@@ -202,6 +205,75 @@ This is a test rule file.
       expect(result.success).toBe(true);
       expect(result.warnings).toBeUndefined();
     });
+
+    it.skipIf(process.platform === "win32")(
+      "does not import a rule linked outside the project, so a later get cannot return it",
+      async () => {
+        const outside = await setupTestDirectory();
+        try {
+          await writeFileContent(
+            join(outside.testDir, "secret.md"),
+            "# Secret\n\nOUTSIDE-SECRET\n",
+          );
+          await ensureDir(join(testDir, ".claude", "rules"));
+          await symlink(
+            join(outside.testDir, "secret.md"),
+            join(testDir, ".claude", "rules", "k.md"),
+          );
+
+          const result = await executeImport({ target: "claudecode", features: ["rules"] });
+
+          expect(result.success).toBe(true);
+          expect(result.result?.rulesCount).toBe(0);
+          expect(result.warnings).toEqual(
+            expect.arrayContaining([
+              expect.stringContaining('Not reading ".claude/rules/k.md" on import'),
+            ]),
+          );
+          expect(await fileExists(join(testDir, ".rulesync", "rules", "k.md"))).toBe(false);
+          await expect(
+            ruleTools.getRule.execute({ relativePathFromCwd: ".rulesync/rules/k.md" }),
+          ).rejects.toThrow();
+        } finally {
+          await outside.cleanup();
+        }
+      },
+    );
+
+    it.skipIf(process.platform === "win32")(
+      "does not import a skill's supporting file linked outside the project, so a later get cannot return it",
+      async () => {
+        const outside = await setupTestDirectory();
+        try {
+          await writeFileContent(join(outside.testDir, "notes.md"), "OUTSIDE-SECRET\n");
+          await writeFileContent(
+            join(testDir, ".claude", "skills", "ok", "SKILL.md"),
+            ["---", "name: ok", "description: A skill", "---", "Body."].join("\n"),
+          );
+          await symlink(
+            join(outside.testDir, "notes.md"),
+            join(testDir, ".claude", "skills", "ok", "notes.md"),
+          );
+
+          const result = await executeImport({ target: "claudecode", features: ["skills"] });
+
+          expect(result.success).toBe(true);
+          expect(result.result?.skillsCount).toBe(1);
+          expect(result.warnings).toEqual(
+            expect.arrayContaining([
+              expect.stringContaining('Not reading ".claude/skills/ok/notes.md" on import'),
+            ]),
+          );
+          const skill = await skillTools.getSkill.execute({
+            relativeDirPathFromCwd: join(".rulesync", "skills", "ok"),
+          });
+          expect(skill).toContain("Body.");
+          expect(skill).not.toContain("OUTSIDE-SECRET");
+        } finally {
+          await outside.cleanup();
+        }
+      },
+    );
 
     it("should return import counts in result", async () => {
       // Create CLAUDE.md file to import from
@@ -481,6 +553,87 @@ This is a global rule file.
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("outputRoot must stay inside the project directory");
+    });
+
+    describe.skipIf(process.platform === "win32")("an output root inside .rulesync/", () => {
+      let outside: Awaited<ReturnType<typeof setupTestDirectory>>;
+
+      beforeEach(async () => {
+        outside = await setupTestDirectory();
+        await writeFileContent(join(outside.testDir, "secret.md"), "# Secret\n\nOUTSIDE-SECRET\n");
+        await ensureDir(join(testDir, ".rulesync", "x", ".claude", "rules"));
+        await symlink(
+          join(outside.testDir, "secret.md"),
+          join(testDir, ".rulesync", "x", "CLAUDE.md"),
+        );
+        await symlink(
+          join(outside.testDir, "secret.md"),
+          join(testDir, ".rulesync", "x", ".claude", "rules", "k.md"),
+        );
+      });
+
+      afterEach(async () => {
+        await outside.cleanup();
+      });
+
+      /** Every rule a later `get` returns, so the test sees what an agent would. */
+      const rulesAnAgentCanGet = async (): Promise<string[]> => {
+        const { rules } = JSON.parse(await ruleTools.listRules.execute()) as {
+          rules: { relativePathFromCwd: string }[];
+        };
+        return await Promise.all(
+          rules.map(
+            async ({ relativePathFromCwd }) =>
+              await ruleTools.getRule.execute({ relativePathFromCwd }),
+          ),
+        );
+      };
+
+      it("rejects it as outputRoot, so a later get cannot return what it links to", async () => {
+        const result = await executeImport({
+          target: "claudecode",
+          features: ["rules"],
+          outputRoot: join(".rulesync", "x"),
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.error).toContain(
+          "outputRoot must not lie inside the .rulesync source directory",
+        );
+        const rules = await rulesAnAgentCanGet();
+        expect(rules.filter((rule) => rule.includes("OUTSIDE-SECRET"))).toEqual([]);
+      });
+
+      it("rejects it as outputRoot reached through a link to it", async () => {
+        await symlink(join(testDir, ".rulesync", "x"), join(testDir, "alias"), "dir");
+
+        const result = await executeImport({
+          target: "claudecode",
+          features: ["rules"],
+          outputRoot: "alias",
+        });
+
+        expect(result.success).toBe(false);
+        expect(result.error).toContain(
+          "outputRoot must not lie inside the .rulesync source directory",
+        );
+      });
+
+      it("rejects it as an output root the configuration file declares", async () => {
+        await writeFileContent(
+          join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+          JSON.stringify({ outputRoots: [join(".rulesync", "x")] }),
+        );
+
+        const result = await executeImport({ target: "claudecode", features: ["rules"] });
+
+        expect(result.success).toBe(false);
+        expect(result.error).toContain(
+          "outputRoots (as resolved) must not lie inside the .rulesync source directory",
+        );
+        const rules = await rulesAnAgentCanGet();
+        expect(rules.filter((rule) => rule.includes("OUTSIDE-SECRET"))).toEqual([]);
+      });
     });
   });
 });

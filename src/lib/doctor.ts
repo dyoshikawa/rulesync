@@ -73,6 +73,25 @@ export type DoctorOptions = {
   strict?: boolean;
   verbose?: boolean;
   silent?: boolean;
+  /**
+   * Checks run on what the configuration points `doctor` at, each on the very
+   * value `doctor` then reads and before it reads it. The MCP server passes
+   * them when its caller chose the configuration file (see `src/mcp/doctor.ts`);
+   * each throws to stop the run.
+   */
+  pathGuard?: DoctorPathGuard;
+};
+
+export type DoctorPathGuard = {
+  /** The `rulesync.local.jsonc` beside the configuration file. */
+  checkLocalConfigFile: (filePath: string) => Promise<void>;
+  /** The input-root directories the configuration files declare, as `doctor` stats them. */
+  checkInputRoots: (params: {
+    paths: string[];
+    field: "inputRoot" | "inputRoots";
+  }) => Promise<void>;
+  /** The resolved configuration the generated-output checks read under. */
+  checkConfig: (config: Config) => Promise<void>;
 };
 
 /** Per-feature object form also accepts a gitignore destination override. */
@@ -724,11 +743,13 @@ async function checkInputRootExists({
   localConfig,
   baseFile,
   localFile,
+  pathGuard,
 }: {
   baseConfig: Record<string, unknown> | undefined;
   localConfig: Record<string, unknown> | undefined;
   baseFile: string;
   localFile: string;
+  pathGuard: DoctorPathGuard | undefined;
 }): Promise<DoctorDiagnostic[]> {
   const baseInputConfig = readDoctorInputRootConfig(baseConfig);
   const localInputConfig = readDoctorInputRootConfig(localConfig);
@@ -796,6 +817,8 @@ async function checkInputRootExists({
         ? "local"
         : "base";
   const file = sourceConfig === "local" ? localFile : baseFile;
+
+  await pathGuard?.checkInputRoots({ paths: [...resolved.candidates], field });
 
   const seen = new Set<string>();
   const duplicates = new Set<string>();
@@ -1035,6 +1058,7 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
   // Read each file once; the same content feeds the per-file checks and the
   // cross-file merge checks below.
   const fileContents = new Map<string, string>();
+  await options.pathGuard?.checkLocalConfigFile(localConfigPath);
   for (const filePath of [validatedConfigPath, localConfigPath]) {
     if (!(await fileExists(filePath))) continue;
     const content = await readFileContent(filePath);
@@ -1059,6 +1083,7 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
       localConfig,
       baseFile: toDisplayPath(validatedConfigPath),
       localFile: toDisplayPath(localConfigPath),
+      pathGuard: options.pathGuard,
     })),
   );
 
@@ -1079,6 +1104,7 @@ export async function doctorCommand(logger: Logger, options: DoctorOptions): Pro
   }
   const config = resolution !== undefined && "config" in resolution ? resolution.config : undefined;
   if (config !== undefined) {
+    await options.pathGuard?.checkConfig(config);
     diagnostics.push(...(await checkCodexcliInstructionBudget({ config, toDisplayPath })));
     diagnostics.push(...(await checkSubagentSkillReferences({ config, toDisplayPath })));
     diagnostics.push(...(await checkEnforcementConversionWarnings({ config, toDisplayPath })));

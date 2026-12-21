@@ -35,6 +35,7 @@ import {
 } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
+import { loadInsideOutputRoot } from "./tool-file-containment.js";
 
 async function applyRulesyncSourcePath<T extends RulesyncFile>({
   files,
@@ -236,7 +237,13 @@ async function importRulesCore(params: {
   };
   const rulesProcessor = new RulesProcessor(baseParams);
 
-  const loadedToolFiles = await rulesProcessor.loadToolFiles();
+  const loadedToolFiles = await loadInsideOutputRoot({
+    outputRoot,
+    global,
+    operation: "import",
+    logger,
+    load: () => rulesProcessor.loadToolFiles(),
+  });
   if (loadedToolFiles.length === 0) {
     logger.warn(`No rule files found for ${tool}. Skipping import.`);
     return 0;
@@ -305,14 +312,21 @@ async function importSkillsCore(params: {
     return 0;
   }
 
+  const outputRoot = getToolOutputRoot({ config, tool });
   const skillsProcessor = new SkillsProcessor({
-    outputRoot: getToolOutputRoot({ config, tool }),
+    outputRoot,
     toolTarget: tool,
     global,
     logger,
   });
 
-  const toolDirs = await skillsProcessor.loadToolDirs();
+  const toolDirs = await loadInsideOutputRoot({
+    outputRoot,
+    global,
+    operation: "import",
+    logger,
+    load: () => skillsProcessor.loadToolDirs(),
+  });
   if (toolDirs.length === 0) {
     logger.warn(`No skill directories found for ${tool}. Skipping import.`);
     return 0;
@@ -411,6 +425,11 @@ type ImportStrategy = {
     global: boolean;
     logger: Logger;
   }) => FeatureProcessor;
+  /**
+   * The output root `createProcessor` reads the tool files under, which the
+   * load is confined to. Defaults to the tool's own output root.
+   */
+  getOutputRoot?: (params: { config: Config; tool: ToolTarget }) => string;
   /** Used in `No <missingLabel> found for <tool>. Skipping import.` */
   missingLabel: string;
   /** Rewrites the converted rulesync files before they are written. */
@@ -457,7 +476,13 @@ async function runFeatureImport({
 
   const processor = strategy.createProcessor({ config, tool, global, logger });
 
-  const toolFiles = await processor.loadToolFiles();
+  const toolFiles = await loadInsideOutputRoot({
+    outputRoot: (strategy.getOutputRoot ?? getToolOutputRoot)({ config, tool }),
+    global,
+    operation: "import",
+    logger,
+    load: () => processor.loadToolFiles(),
+  });
   if (toolFiles.length === 0) {
     logger.warn(`No ${strategy.missingLabel} found for ${tool}. Skipping import.`);
     return 0;
@@ -625,12 +650,16 @@ const PERMISSIONS_IMPORT_STRATEGY: ImportStrategy = {
   createdLabel: "permissions file(s)",
 };
 
+const getChecksOutputRoot = ({ config }: { config: Config }): string =>
+  config.getOutputRoots()[0] ?? ".";
+
 const CHECKS_IMPORT_STRATEGY: ImportStrategy = {
   feature: "checks",
   getToolTargets: (global) => ChecksProcessor.getToolTargets({ global }),
+  getOutputRoot: getChecksOutputRoot,
   createProcessor: ({ config, tool, global, logger }) =>
     new ChecksProcessor({
-      outputRoot: config.getOutputRoots()[0] ?? ".",
+      outputRoot: getChecksOutputRoot({ config }),
       toolTarget: tool,
       global,
       logger,
