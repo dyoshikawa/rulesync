@@ -2,6 +2,7 @@ import { z } from "zod/mini";
 
 import { ConfigResolver } from "../config/config-resolver.js";
 import { INSTALL_MODES, installCommand } from "../lib/install.js";
+import { redactSourceForLog } from "../lib/source-credentials.js";
 import { CLIError, ErrorCodes } from "../types/json-output.js";
 import { type McpCommandResult, runCommandForMcp, stringifyResult } from "./command-runner.js";
 import { assertFileSourceWithinCwd, assertOptionalPathOptionWithinCwd } from "./path-options.js";
@@ -79,7 +80,7 @@ async function assertInstallableSources({
   const userScoped = config
     .getSources()
     .filter((source) => source.scope === "user")
-    .map((source) => source.source);
+    .map((source) => redactSourceForLog(source.source));
   if (userScoped.length > 0) {
     throw new Error(
       `Sources with scope "user" install outside the project, which the MCP server does not do: ${userScoped.join(", ")}. Run 'rulesync install --mode gh' from the CLI instead.`,

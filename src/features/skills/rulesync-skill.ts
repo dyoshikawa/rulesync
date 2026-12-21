@@ -65,7 +65,7 @@ export const RulesyncSkillFrontmatterSchema = z.looseObject({
   targets: z._default(RulesyncTargetsSchema, ["*"]),
   // Default for tools that support the flag (claudecode, codebuddy, copilot, copilotcli, crush,
   // cursor, zed, pi, omp, gajaecode, qwencode, vibe, grokbuild, factorydroid, dsh, reasonix, commandcode,
-  // lettacode, opencode, opencodev1, mimocode, xum, openclaw).
+  // lettacode, opencode, opencodev1, mimocode, xum, openclaw, freehand).
   // A target-section value of the same key overrides this default.
   // `devin` also consumes this root value (mapping `true` onto a user-only
   // `triggers` list); it has no section key of the same name, but a
@@ -289,6 +289,15 @@ export const RulesyncSkillFrontmatterSchema = z.looseObject({
   // `name`/`description`, so this section only carries keys a hand-written
   // SKILL.md happens to add.
   amp: z.optional(z.looseObject({})),
+  // JetBrains Junie documents `skill-dependencies` (other skill names this
+  // skill depends on) beside `name`/`description`; this section carries it and
+  // any other key a hand-written SKILL.md adds.
+  // https://junie.jetbrains.com/docs/agent-skills.html
+  junie: z.optional(
+    z.looseObject({
+      "skill-dependencies": z.optional(z.array(z.string())),
+    }),
+  ),
   devin: z.optional(
     z.looseObject({
       "argument-hint": z.optional(z.string()),

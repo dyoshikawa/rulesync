@@ -1,5 +1,9 @@
+// cspell:ignore coproc redirections Senv chdi getopt -- the bash coproc keyword, shell redirections, "env -Senv" and "env --chdi" probes, and getopt_long
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
+import { tsImport } from "tsx/esm/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -27,6 +31,30 @@ const makeRulesyncPermissionsJson = (testDir: string, json: unknown): RulesyncPe
     relativeFilePath: RULESYNC_PERMISSIONS_FILE_NAME,
     fileContent: JSON.stringify(json),
   });
+
+/**
+ * The rule list embedded in the generated `rulesync-permissions.ts` plugin, or
+ * `[]` for the empty plugin.
+ */
+const pluginRules = (content: string): unknown[] => {
+  const match = /const RULES: Rule\[\] = ([\s\S]*?);\n\ntype CompiledRule/.exec(content);
+  return match?.[1] ? JSON.parse(match[1]) : [];
+};
+
+const generatePlugin = (
+  testDir: string,
+  json: unknown,
+  options: { global?: boolean; logger?: ReturnType<typeof createMockLogger> } = {},
+) => {
+  const files = AmpPermissions.getAuxiliaryFiles({
+    outputRoot: testDir,
+    config: makeRulesyncPermissionsJson(testDir, json).getJson(),
+    global: options.global ?? false,
+    logger: options.logger ?? createMockLogger(),
+  });
+  expect(files).toHaveLength(1);
+  return files[0]!;
+};
 
 describe("AmpPermissions", () => {
   let testDir: string;
@@ -56,7 +84,7 @@ describe("AmpPermissions", () => {
   });
 
   describe("fromRulesyncPermissions", () => {
-    it("keeps whole-tool deny in amp.tools.disable and emits allow/ask as amp.permissions", async () => {
+    it("keeps whole-tool deny in amp.tools.disable and does not write amp.permissions", async () => {
       const rulesyncPermissions = makeRulesyncPermissions(testDir, {
         edit_file: { "*": "deny" },
         read_file: { "*": "allow" },
@@ -69,80 +97,9 @@ describe("AmpPermissions", () => {
       });
       const json = JSON.parse(instance.getFileContent());
 
-      // Whole-tool deny stays on the legacy disable surface.
       expect(json["amp.tools.disable"]).toEqual(["edit_file"]);
-      // allow/ask are no longer dropped: they become amp.permissions entries.
-      // Ordering is globally fail-closed (ask before allow).
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "web", action: "ask" },
-        { tool: "read_file", action: "allow" },
-      ]);
-    });
-
-    it("emits an argument-specific deny as a reject entry with matches.cmd", async () => {
-      const rulesyncPermissions = makeRulesyncPermissions(testDir, {
-        bash: { "*": "deny", "git *": "deny" },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const json = JSON.parse(instance.getFileContent());
-
-      // The whole-tool deny stays in disable; the argument-specific deny becomes reject.
-      expect(json["amp.tools.disable"]).toEqual(["bash"]);
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "bash", action: "reject", matches: { cmd: "git *" } },
-      ]);
-    });
-
-    it("orders amp.permissions specific-before-catch-all and reject<ask<allow per tool", async () => {
-      const rulesyncPermissions = makeRulesyncPermissions(testDir, {
-        bash: {
-          "*": "allow",
-          "rm *": "deny",
-          "sudo *": "ask",
-          "git *": "allow",
-        },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const json = JSON.parse(instance.getFileContent());
-
-      expect(json["amp.tools.disable"]).toEqual([]);
-      // Entries with matches.cmd come first (sorted reject<ask<allow then cmd),
-      // and the catch-all allow comes last.
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "bash", action: "reject", matches: { cmd: "rm *" } },
-        { tool: "bash", action: "ask", matches: { cmd: "sudo *" } },
-        { tool: "bash", action: "allow", matches: { cmd: "git *" } },
-        { tool: "bash", action: "allow" },
-      ]);
-    });
-
-    it("emits every reject before any allow so a glob-tool allow cannot shadow a specific reject", async () => {
-      // `mcp__*` is a glob tool whose catch-all allow would, under Amp's
-      // first-match-wins, shadow the specific `mcp__github` reject if emitted
-      // first. Global fail-closed ordering puts all rejects ahead.
-      const rulesyncPermissions = makeRulesyncPermissions(testDir, {
-        "mcp__*": { "*": "allow" },
-        mcp__github: { "deploy *": "deny" },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const json = JSON.parse(instance.getFileContent());
-
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "mcp__github", action: "reject", matches: { cmd: "deploy *" } },
-        { tool: "mcp__*", action: "allow" },
-      ]);
+      // Amp removed `amp.permissions`; allow/ask go to the plugin instead.
+      expect("amp.permissions" in json).toBe(false);
     });
 
     it("preserves builtin: prefixes and the * glob verbatim, sorted and deduped", async () => {
@@ -194,54 +151,1443 @@ describe("AmpPermissions", () => {
       expect(instance.getRelativeFilePath()).toBe("settings.jsonc");
     });
 
-    it("preserves a pre-existing delegate entry, placing it after generated entries", async () => {
-      await writeFileContent(
-        join(testDir, ".amp", "settings.json"),
-        JSON.stringify({
-          "amp.permissions": [
-            { tool: "bash", action: "delegate", matches: { cmd: "deploy *" } },
-            // A user-authored allow that rulesync owns and should regenerate (wholesale-replace).
-            { tool: "bash", action: "allow", matches: { cmd: "stale *" } },
-          ],
-        }),
-      );
-      const rulesyncPermissions = makeRulesyncPermissions(testDir, {
-        bash: { "git *": "allow" },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const json = JSON.parse(instance.getFileContent());
-
-      expect(json["amp.permissions"]).toEqual([
-        // Regenerated rulesync entry first.
-        { tool: "bash", action: "allow", matches: { cmd: "git *" } },
-        // Pre-existing delegate survives, placed after generated entries.
-        { tool: "bash", action: "delegate", matches: { cmd: "deploy *" } },
-      ]);
-    });
-
-    it("removes amp.permissions when nothing is generated and no delegate is preserved", async () => {
+    it("retracts a stale amp.permissions key and warns", async () => {
       await writeFileContent(
         join(testDir, ".amp", "settings.json"),
         JSON.stringify({
           "amp.permissions": [{ tool: "bash", action: "allow", matches: { cmd: "old *" } }],
+          "amp.mcpServers": { srv: { command: "x" } },
         }),
       );
       const rulesyncPermissions = makeRulesyncPermissions(testDir, {
         edit_file: { "*": "deny" },
       });
+      const logger = createMockLogger();
 
       const instance = await AmpPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions,
+        logger,
       });
       const json = JSON.parse(instance.getFileContent());
 
       expect(json["amp.tools.disable"]).toEqual(["edit_file"]);
       expect("amp.permissions" in json).toBe(false);
+      expect(json["amp.mcpServers"]).toEqual({ srv: { command: "x" } });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls[0]?.[0]).toContain("rulesync-permissions.ts");
+      // The removed entry is not in the source, so the warning names it.
+      expect(logger.warn.mock.calls[0]?.[0]).toContain('"cmd":"old *"');
+    });
+
+    it("names only the removed entries the plugin does not reproduce", async () => {
+      await writeFileContent(
+        join(testDir, ".amp", "settings.json"),
+        JSON.stringify({
+          "amp.permissions": [
+            { tool: "bash", action: "allow", matches: { cmd: "git *" } },
+            { tool: "bash", action: "delegate", to: "approve.sh" },
+          ],
+        }),
+      );
+      const logger = createMockLogger();
+
+      await AmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions(testDir, { bash: { "git *": "allow" } }),
+        logger,
+      });
+
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain('"action":"delegate"');
+      expect(message).not.toContain('"cmd":"git *"');
+    });
+
+    it("does not warn when the settings file has no amp.permissions key", async () => {
+      const logger = createMockLogger();
+      await AmpPermissions.fromRulesyncPermissions({
+        outputRoot: testDir,
+        rulesyncPermissions: makeRulesyncPermissions(testDir, { bash: { "git *": "allow" } }),
+        logger,
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("getAuxiliaryFiles (rulesync-permissions.ts plugin)", () => {
+    it("writes the plugin to .amp/plugins in project mode and ~/.config/amp/plugins in global mode", () => {
+      const project = generatePlugin(testDir, { permission: { bash: { "git *": "allow" } } });
+      expect(project.getRelativeDirPath()).toBe(join(".amp", "plugins"));
+      expect(project.getRelativeFilePath()).toBe("rulesync-permissions.ts");
+
+      const global = generatePlugin(
+        testDir,
+        { permission: { bash: { "git *": "allow" } } },
+        { global: true },
+      );
+      expect(global.getRelativeDirPath()).toBe(join(".config", "amp", "plugins"));
+    });
+
+    it("writes an empty plugin when there are no rules", () => {
+      const file = generatePlugin(testDir, { permission: {} });
+      expect(file.getFileContent()).toBe(
+        "// Generated by rulesync. Do not edit manually.\nexport default function () {}\n",
+      );
+    });
+
+    it("registers a tool.call handler that allows, asks and rejects", () => {
+      const content = generatePlugin(testDir, {
+        permission: { bash: { "git *": "allow", "rm *": "deny", "sudo *": "ask" } },
+      }).getFileContent();
+
+      expect(content).toContain(
+        'import type { PluginAPI, ShellCommand, ToolCall } from "@ampcode/plugin";',
+      );
+      expect(content).toContain('amp.on("tool.call", async (event, ctx) => {');
+      expect(content).toContain("amp.helpers.shellCommandFromToolCall(event)");
+      expect(content).toContain("ctx.ui.confirm({");
+      expect(content).toContain("requireHuman: true");
+      expect(content).toContain('action: "reject-and-continue"');
+    });
+
+    it("emits whole-tool deny, allow and ask rules in fail-closed order", () => {
+      const content = generatePlugin(testDir, {
+        permission: {
+          edit_file: { "*": "deny" },
+          read_file: { "*": "allow" },
+          web: { "*": "ask" },
+        },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        { tool: "edit_file", action: "reject" },
+        { tool: "web", action: "ask" },
+        { tool: "read_file", action: "allow" },
+      ]);
+    });
+
+    it("orders rules specific-before-catch-all and reject<ask<allow", () => {
+      const content = generatePlugin(testDir, {
+        permission: {
+          bash: { "*": "allow", "rm *": "deny", "sudo *": "ask", "git *": "allow" },
+        },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        { tool: "bash", action: "reject", matches: { cmd: ["rm *"] } },
+        { tool: "bash", action: "ask", matches: { cmd: ["sudo *"] } },
+        { tool: "bash", action: "allow", matches: { cmd: ["git *"] } },
+        { tool: "bash", action: "allow" },
+      ]);
+    });
+
+    it("emits every reject before any allow so a glob-tool allow cannot shadow a specific reject", () => {
+      const content = generatePlugin(testDir, {
+        permission: { "mcp__*": { "*": "allow" }, mcp__github: { "deploy *": "deny" } },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        { tool: "mcp__github", action: "reject", matches: { cmd: ["deploy *"] } },
+        { tool: "mcp__*", action: "allow" },
+      ]);
+    });
+
+    it("merges authored override rules fail-closed and widens restrictive rules it cannot express exactly", () => {
+      const logger = createMockLogger();
+      const content = generatePlugin(
+        testDir,
+        {
+          permission: { bash: { "*": "allow" } },
+          amp: {
+            permissions: [
+              { tool: "Read", action: "reject", matches: { path: ["*.env", "/secrets/"] } },
+              { tool: "Read", action: "reject", message: "blocked", matches: { path: "/etc/*" } },
+              // `delegate` has no plugin equivalent: enforced as `ask`.
+              { tool: "Bash", action: "delegate", to: "approve.sh", matches: { cmd: "deploy *" } },
+              // `context` cannot be told apart: dropped for a reject.
+              { tool: "Grep", action: "reject", context: "subagent" },
+              // ...but an allow is skipped rather than widened.
+              { tool: "Grep", action: "allow", context: "subagent" },
+              // A non-string matcher is dropped for a restrictive rule.
+              { tool: "edit_file", action: "ask", matches: { path: 42 } },
+            ],
+          },
+        },
+        { logger },
+      ).getFileContent();
+
+      // Authored entries carry `regex: true`; generated ones never do.
+      expect(pluginRules(content)).toEqual([
+        {
+          tool: "Read",
+          action: "reject",
+          matches: { path: ["*.env", "/secrets/"] },
+          regex: true,
+        },
+        {
+          tool: "Read",
+          action: "reject",
+          matches: { path: ["/etc/*"] },
+          message: "blocked",
+          regex: true,
+        },
+        { tool: "Grep", action: "reject", regex: true },
+        { tool: "Bash", action: "ask", matches: { cmd: ["deploy *"] }, regex: true },
+        { tool: "edit_file", action: "ask", regex: true },
+        { tool: "bash", action: "allow" },
+      ]);
+      const warnings = logger.warn.mock.calls.map((call) => String(call[0]));
+      expect(warnings).toHaveLength(4);
+      expect(warnings.some((warning) => warning.includes('enforced as "ask"'))).toBe(true);
+      expect(warnings.some((warning) => warning.includes("applies in every context"))).toBe(true);
+      expect(warnings.some((warning) => warning.includes('the "allow" rule is skipped'))).toBe(
+        true,
+      );
+      expect(warnings.some((warning) => warning.includes('"path" matcher'))).toBe(true);
+    });
+
+    it("fails generation when a restrictive rule's regular expression does not compile", () => {
+      expect(() =>
+        generatePlugin(testDir, {
+          permission: {},
+          amp: { permissions: [{ tool: "Read", action: "reject", matches: { path: "/[/" } }] },
+        }),
+      ).toThrow(/does not compile/);
+    });
+
+    it("treats slash-delimited canonical patterns as globs and never fails on them", () => {
+      const content = generatePlugin(testDir, {
+        permission: { bash: { "/src/**/": "deny", "/tmp/(x/": "deny", "/etc/": "ask" } },
+      }).getFileContent();
+
+      expect(pluginRules(content)).toEqual([
+        { tool: "bash", action: "reject", matches: { cmd: ["/src/**/"] } },
+        { tool: "bash", action: "reject", matches: { cmd: ["/tmp/(x/"] } },
+        { tool: "bash", action: "ask", matches: { cmd: ["/etc/"] } },
+      ]);
+    });
+
+    it("skips an allow rule whose regular expression does not compile", () => {
+      const logger = createMockLogger();
+      const content = generatePlugin(
+        testDir,
+        {
+          permission: {},
+          amp: { permissions: [{ tool: "Read", action: "allow", matches: { path: "/[/" } }] },
+        },
+        { logger },
+      ).getFileContent();
+
+      expect(pluginRules(content)).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("warns that a pattern on a non-shell category never fires", () => {
+      const logger = createMockLogger();
+      generatePlugin(
+        testDir,
+        { permission: { read: { ".env": "deny", "*": "allow" }, bash: { "rm *": "deny" } } },
+        { logger },
+      );
+
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = String(logger.warn.mock.calls[0]?.[0]);
+      expect(message).toContain('".env"');
+      expect(message).toContain('"read"');
+    });
+  });
+
+  describe("generated plugin at run time", () => {
+    type Handler = (event: unknown, ctx: unknown) => Promise<unknown>;
+
+    let loadCount = 0;
+    const importPlugin = async (
+      json: unknown,
+      transform: (content: string) => string = (content) => content,
+    ) => {
+      const file = generatePlugin(testDir, json);
+      // A fresh file name per load, so each test gets its own module instance.
+      loadCount += 1;
+      const filePath = join(testDir, ".amp", "plugins", `rulesync-permissions-${loadCount}.ts`);
+      await writeFileContent(filePath, transform(file.getFileContent()));
+      return tsImport(pathToFileURL(filePath).href, import.meta.url);
+    };
+
+    /** The runtime's command-line candidate function, exported for the test. */
+    const loadCommandCandidates = async (): Promise<(command: string) => string[]> => {
+      const module = await importPlugin(
+        { permission: { bash: { "rm *": "deny" } } },
+        (content) => `${content}\nexport { commandCandidates };\n`,
+      );
+      return module.commandCandidates;
+    };
+
+    const loadHandler = async (
+      json: unknown,
+      transform: (content: string) => string = (content) => content,
+    ): Promise<Handler> => {
+      const module = await importPlugin(json, transform);
+      const on = vi.fn();
+      module.default({
+        on,
+        helpers: {
+          // Mirrors Amp's helper: shell tools carry their command line in `cmd` or `command`.
+          shellCommandFromToolCall: (event: { tool: string; input: Record<string, unknown> }) =>
+            event.tool === "shell_command" || event.tool === "Bash"
+              ? { command: String(event.input.command ?? event.input.cmd) }
+              : null,
+        },
+      });
+      expect(on).toHaveBeenCalledWith("tool.call", expect.any(Function));
+      return on.mock.calls[0]![1] as Handler;
+    };
+
+    const shellCall = (command: string) => ({ tool: "shell_command", input: { command } });
+    const ctxWith = (confirm: () => Promise<boolean>) => ({ ui: { confirm: vi.fn(confirm) } });
+    const noUi = () => ctxWith(() => Promise.reject(new Error("UI not available")));
+    const allow = { action: "allow" };
+
+    it("allows, rejects and asks, matching the bash category against shell_command", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "sudo *": "ask" } },
+      });
+
+      await expect(handler(shellCall("git status"), noUi())).resolves.toEqual(allow);
+      await expect(handler(shellCall("rm -rf /"), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "A rulesync permission rule blocks this shell_command call.",
+      });
+      // No rule matches: Amp's default (allow).
+      await expect(handler(shellCall("ls"), noUi())).resolves.toEqual(allow);
+
+      const confirmed = ctxWith(() => Promise.resolve(true));
+      await expect(handler(shellCall("sudo ls"), confirmed)).resolves.toEqual(allow);
+      expect(confirmed.ui.confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Allow shell_command?",
+          message: "```\nsudo ls\n```",
+          requireHuman: true,
+        }),
+      );
+      await expect(
+        handler(
+          shellCall("sudo ls"),
+          ctxWith(() => Promise.resolve(false)),
+        ),
+      ).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "The user did not allow this shell_command call.",
+      });
+      // The dialog cannot be shown: refused (fail-closed).
+      await expect(handler(shellCall("sudo ls"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+    });
+
+    it("rejects a denied command chained or nested after an allowed one", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      });
+
+      for (const command of [
+        "true && rm -rf /",
+        "git status; rm -rf /",
+        "false || rm -rf /",
+        "echo x | rm -rf /",
+        "echo ok\nrm -rf /",
+        "echo $(rm -rf /)",
+        "echo `rm -rf /`",
+        "sleep 1 & rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toMatchObject({
+          action: "reject-and-continue",
+        });
+      }
+      await expect(handler(shellCall("git log | head"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("rejects a denied command behind shell keywords, wrappers and assignments", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      });
+
+      for (const command of [
+        "if true; then rm -rf /; fi",
+        "if rm -rf /; then :; fi",
+        "for f in a; do rm -rf /; done",
+        "{ rm -rf /; }",
+        "! rm -rf /",
+        "time rm -rf /",
+        "exec rm -rf /",
+        "command rm -rf /",
+        "VAR=1 rm -rf /",
+        "A=1 B=2 nohup rm -rf /",
+        "sudo rm -rf /",
+        "git status && env FOO=1 rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toMatchObject({
+          action: "reject-and-continue",
+        });
+      }
+      await expect(handler(shellCall("time git log"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("rejects a denied command behind wrapper options, quotes and backslashes", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "npm publish*": "ask" } },
+      });
+
+      for (const command of [
+        "env -i rm -rf /",
+        "env -i PATH=/usr/bin rm -rf /",
+        "env -u HOME -- rm -rf /",
+        "env -S 'rm -rf /'",
+        "env -S'rm -rf /'",
+        "env --split-string='rm -rf /'",
+        "env -a name -f .env rm -rf /",
+        "env --argv0 name --unset HOME rm -rf /",
+        "sudo -c staff -a pam rm -rf /",
+        "sudo -u root rm -rf /",
+        "sudo -E -u root -- rm -rf /",
+        "sudo -Eu root rm -rf /",
+        "sudo -u0 rm -rf /",
+        "sudo --user root rm -rf /",
+        "sudo --user=root rm -rf /",
+        "exec -a name rm -rf /",
+        "command -p rm -rf /",
+        "\\rm -rf /",
+        "'rm' -rf /",
+        '"rm" -rf /',
+        "r''m -rf /",
+        "$'rm' -rf /",
+        "\\sudo -u root 'rm' -rf /",
+        "git status && \\rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toMatchObject({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      const confirmed = ctxWith(() => Promise.resolve(true));
+      await expect(handler(shellCall("sudo -u ci 'npm' publish"), confirmed)).resolves.toEqual(
+        allow,
+      );
+      expect(confirmed.ui.confirm).toHaveBeenCalledOnce();
+      await expect(handler(shellCall("sudo -u root git status"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("rejects a denied command behind paths, blanks, redirections and other shell forms", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      });
+
+      for (const command of [
+        "/bin/rm -rf /",
+        "/usr/bin/env -i rm -rf /",
+        "sudo /usr/bin/rm -rf /",
+        "rm\t-rf /",
+        "rm  -rf /",
+        "2>/dev/null rm -rf /",
+        ">x rm -rf /",
+        "> x rm -rf /",
+        "2>&1 rm -rf /",
+        "rm>x -rf /",
+        "rm> x -rf /",
+        "env -P /bin rm -rf /",
+        "env -L root rm -rf /",
+        "env -U root rm -rf /",
+        "env -S'rm\\_-rf\\_/'",
+        "env -S 'rm\\t-rf /'",
+        "function f { rm -rf /; }",
+        "coproc rm -rf /",
+        "coproc NAME { rm -rf /; }",
+        "r\\\nm -rf /",
+        "VAR='a b' rm -rf /",
+        'VAR="a b" rm -rf /',
+        "VAR=a\\ b rm -rf /",
+        "{rm,-rf,/}",
+        "sudo {rm,-rf,/}",
+        "{sudo,rm,-rf,/}",
+        "true && {rm,-rf,/}",
+        "{'rm',-rf,/}",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      await expect(handler(shellCall("/usr/bin/git status"), noUi())).resolves.toMatchObject({
+        action: "allow",
+      });
+      // Brace expansion only adds candidates: an expansion elsewhere is not read.
+      await expect(handler(shellCall("echo {rm,-rf,/}"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("rejects a denied command behind an abbreviated long option of a wrapper (issue #4289)", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "npm publish*": "ask" } },
+      });
+
+      for (const command of [
+        "env --ch /tmp rm -rf /",
+        "env --chdi /tmp rm -rf /",
+        "env --u HOME rm -rf /",
+        "env --uns HOME --a name rm -rf /",
+        "sudo --us root rm -rf /",
+        "sudo --u root rm -rf /",
+        "sudo --g wheel --o root rm -rf /",
+        "sudo --pro pw rm -rf /",
+        "sudo --login-c staff rm -rf /",
+        // Several options start with these, and every one of them takes a value.
+        "sudo --ch /tmp rm -rf /",
+        "sudo --c 3 rm -rf /",
+        "time --f %e rm -rf /",
+        // An abbreviated `--split-string`, whose value is the command line.
+        "env --s 'rm -rf /'",
+        "env --split='rm -rf /'",
+        "env --split-s=rm\\_-rf\\_/",
+        // Behind other forms, quoted, and next to an option with a quoted value.
+        "true && /usr/bin/env --ch /tmp rm -rf /",
+        "sudo --us root -- env --ch /tmp rm -rf /",
+        "{env,--ch,/tmp,rm,-rf,/}",
+        "'env' --ch /tmp rm -rf /",
+        "env '--ch' /tmp rm -rf /",
+        "env --'ch' /tmp rm -rf /",
+        "sudo --us 'a b' rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      const confirmed = ctxWith(() => Promise.resolve(true));
+      await expect(handler(shellCall("sudo --us ci npm publish"), confirmed)).resolves.toEqual(
+        allow,
+      );
+      expect(confirmed.ui.confirm).toHaveBeenCalledOnce();
+
+      // Not over-matched: an option spelled in full, an abbreviation of options
+      // that take no value, and one that could be either (which getopt_long
+      // rejects) leave the word after them as the command, as before.
+      for (const command of [
+        "sudo --us root git status",
+        "sudo --login echo rm -rf /",
+        "sudo --pre echo rm -rf /",
+        "sudo --p x echo rm -rf /",
+        "sudo --l x echo rm -rf /",
+        "sudo --r x echo rm -rf /",
+        "env --i echo rm -rf /",
+        "env --ignore echo rm -rf /",
+        "env --default-signal=INT echo rm -rf /",
+        "time --v echo rm -rf /",
+        "nohup --x echo rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+    });
+
+    it("rejects a denied command behind a wrapper option value or assignment with blanks (issue #4289)", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      });
+
+      for (const command of [
+        "sudo -p 'pw for %u: ' rm -rf /",
+        'sudo -p "a b" rm -rf /',
+        "sudo -p a\\ b rm -rf /",
+        "sudo -p'a b' rm -rf /",
+        "sudo -p $'a b' rm -rf /",
+        "sudo -p 'a\tb' rm -rf /",
+        "sudo -p '' rm -rf /",
+        "sudo -p ''\"\" rm -rf /",
+        "sudo --prompt 'a b' rm -rf /",
+        "sudo --prompt='a b' rm -rf /",
+        "sudo -u 'a b' -- rm -rf /",
+        "env -u 'A B' rm -rf /",
+        "env -C 'a b' rm -rf /",
+        "time -f '%e s' rm -rf /",
+        "env 'A=a b' rm -rf /",
+        'env "A=a b" rm -rf /',
+        "env -i 'A=a b' B='c d' rm -rf /",
+        "2> 'err log' rm -rf /",
+        // With the wrapper, the option or the command quoted as well.
+        "sudo '-u' 'a b' rm -rf /",
+        "s''udo -u 'a b' rm -rf /",
+        "sudo -p 'a b' r''m -rf /",
+        "sudo -p 'a b' \\rm -rf /",
+        "sudo -p 'a b' /bin/rm -rf /",
+        "sudo -p 'a b' r\\\nm -rf /",
+        'sudo -p "it\'s a" rm -rf /',
+        "sudo -p 'say \"hi there\"' rm -rf /",
+        'sudo -p "a \\" b" rm -rf /',
+        "sudo -p 'a b' env -u 'c d' rm -rf /",
+        "true && sudo -p 'a b' rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+
+      // Not over-matched: a quoted value does not turn the words after the
+      // command, or the value itself, into the command.
+      for (const command of [
+        "sudo -p 'rm now? ' git status",
+        "sudo -p 'a b' echo rm -rf /",
+        "env 'A=a b' echo rm -rf /",
+        "git commit -m 'rm -rf /'",
+        "echo 'a b' rm -rf /",
+        "'my prog' rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+    });
+
+    it("rejects a denied command behind the forms found in review of #4300", async () => {
+      const handler = await loadHandler({
+        permission: {
+          bash: { "git *": "allow", "rm *": "deny", "git push*": "ask", "echo a b": "deny" },
+        },
+      });
+
+      for (const command of [
+        // GNU time's long name for -o is --output-file.
+        "time --output-file x rm -rf /",
+        "/usr/bin/time --output-file /dev/null rm -rf /",
+        "command time --output-f log rm -rf /",
+        // `env -S` after a quoted value that holds a blank.
+        "env -u 'A B' -S 'rm -rf /'",
+        "env -u 'A B' --s 'rm -rf /'",
+        "env -C 'my dir' --split-string='rm -rf /'",
+        "sudo -p 'a b' env -S 'rm -rf /'",
+        "env -u 'A B' -S 'rm\\_-rf\\_/'",
+        // In $'...' a backslash-quote does not close the quote.
+        "sudo -p $'\\'a b' rm -rf /",
+        "env -u $'\\'A B' rm -rf /",
+        "A=$'\\'a b' rm -rf /",
+        "sudo -p $'a\\'b' -u 'x y' rm -rf /",
+        // env and sudo take any word with a "=" as an assignment.
+        "env a.b=1 rm -rf /",
+        "env 'A B=1' rm -rf /",
+        "env 1=2 rm -rf /",
+        "sudo 1=2 rm -rf /",
+        // Characters a pattern reads as blanks but the shell does not split on.
+        "env -u A B rm -rf /",
+        "sudo -p a　b rm -rf /",
+        "A=x y rm -rf /",
+        "sudo -p a\fb rm -rf /",
+        // Redirections between a wrapper's options.
+        "sudo -u >x root rm -rf /",
+        "sudo 2>/dev/null -u root rm -rf /",
+        "env -u </dev/null A rm -rf /",
+        // An argument with a blank still matches a pattern that spells it.
+        "sudo -p 'x y' echo 'a b'",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      const declined = ctxWith(() => Promise.resolve(false));
+      await expect(
+        handler(shellCall("sudo -p 'a b' env -S 'git push x'"), declined),
+      ).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "The user did not allow this shell_command call.",
+      });
+      expect(declined.ui.confirm).toHaveBeenCalledOnce();
+
+      // Not over-matched: a quoted ">" is not a redirection, a "=" after the
+      // command is an argument, and the value of an option is not the command.
+      for (const command of [
+        "sudo -p '>x' echo rm -rf /",
+        "sudo -p \\>x echo rm -rf /",
+        "env echo a=b rm -rf /",
+        "sudo -u root echo a=b rm -rf /",
+        "time --output-file x echo rm -rf /",
+        "env -u 'A B' -S 'echo rm -rf /'",
+        "sudo -p $'\\'a b' echo rm -rf /",
+        "env -u A B echo rm -rf /",
+        "sudo -u >x root echo rm -rf /",
+        "sudo -p 'a b' echo 'rm -rf /'",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+    });
+
+    it("decides as before when a command word follows an option name, and reads the option's value too", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "git push*": "ask" } },
+      });
+      const rejected = {
+        action: "reject-and-continue",
+        message: "A rulesync permission rule blocks this shell_command call.",
+      };
+
+      // The earlier plugin read the word after `--output-file` as the command.
+      // GNU time takes it as the output file, but that reading is kept.
+      for (const command of [
+        "time --output-file rm -rf /",
+        "/usr/bin/time --output-file rm -rf /",
+        "sudo time --output-file rm -rf /",
+        "env time --output-file rm -rf /",
+        "time -p --output-file rm x",
+        "time --output-file < in rm x",
+        // The reading with the option's value is added to it.
+        "time --output-file x rm -rf /",
+        "time --output-f x rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(rejected);
+      }
+      for (const command of [
+        "time --output-file git push x",
+        "command time --output-file git push x",
+      ]) {
+        const declined = ctxWith(() => Promise.resolve(false));
+        await expect(handler(shellCall(command), declined), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "The user did not allow this shell_command call.",
+        });
+        expect(declined.ui.confirm).toHaveBeenCalledOnce();
+      }
+    });
+
+    it("rejects a denied command behind the forms found in the second review of #4300", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny" } },
+      });
+
+      for (const command of [
+        // A carriage return is part of a word for the shell.
+        "env -u A\rB rm -rf /",
+        "sudo -p a\rb rm -rf /",
+        "A=x\ry rm -rf /",
+        "true; env -u A\rB rm -rf /",
+        // A redirection attached to an option.
+        "sudo -u>x root rm -rf /",
+        "sudo -p>x a rm -rf /",
+        "sudo -u {fd}>x root rm -rf /",
+        // sudo reads options again after an assignment.
+        "sudo A=b -u root rm -rf /",
+        "sudo a.b=1 -u root rm -rf /",
+        "sudo A=b -- rm -rf /",
+        // env takes a word that starts with "=" as an assignment too.
+        "env =x rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+
+      // Everyday commands around those forms stay allowed.
+      for (const command of [
+        "sudo make install PREFIX=/usr",
+        'echo "a > b"',
+        "awk '$1 > 3 {print}' f",
+        "env FOO=bar ls",
+        "echo x > rm",
+        "echo a>rm",
+        "cat <in >out rm",
+        "ls 2>&1 | grep rm",
+        "sudo -u>x root echo rm -rf /",
+        "sudo A=b -u root echo rm -rf /",
+        "sudo =x echo rm -rf /",
+        "env -u A\rB echo rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+    });
+
+    it("rejects a denied command behind the forms of issue #4303", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "git *": "allow", "rm *": "deny", "git push*": "ask" } },
+      });
+
+      for (const command of [
+        // "&>" attached to an option is a redirection.
+        "sudo -u&>x root rm -rf /",
+        "sudo -u&>>x root rm -rf /",
+        "sudo -p x&>y rm -rf /",
+        "env -u A&>/dev/null rm -rf /",
+        "true; sudo -u&>x root rm -rf /",
+        // After "--", env still takes a word with a "=" as an assignment.
+        "env -- -a=b rm -rf /",
+        "env -i -- -a=b B=c rm -rf /",
+        "env -- =x -a=b rm -rf /",
+        "/usr/bin/env -u A -- -x=1 rm -rf /",
+        // So does it after its first assignment, which ends its options.
+        "env A=1 -a=b rm -rf /",
+        "env -i A=1 -x=1 rm -rf /",
+        "true; env A='a;b' -x=1 rm -rf /",
+        "true; env a=b --x=y rm -rf /",
+        // A separator inside quotes does not split the line.
+        "true; sudo -p 'a;b' rm -rf /",
+        "echo x | sudo -p 'a|b' rm -rf /",
+        "git status && env -u $'a&b' rm -rf /",
+        "(sudo -p 'a)b' rm -rf /)",
+        "echo \"$(sudo -p 'a;b' rm -rf /)\"",
+        "echo \"`sudo -p 'a&b' rm -rf /`\"",
+        "git status; VAR='a;b' rm -rf /",
+        'true\nsudo -p "a\nb" rm -rf /',
+        // A comment runs to the end of its line, quotes included.
+        "# it's\ntrue; sudo -p 'a;b' rm -rf /",
+        "true # it's\ntrue; sudo -p 'a;b' rm -rf /",
+        // A "#" that does not start a word is not a comment.
+        "echo \\ #x; sudo -p 'a;b' rm -rf /",
+        "echo a\\\n#x; sudo -p 'a;b' rm -rf /",
+        "echo \\\t#x; sudo -p 'a;b' rm -rf /",
+        "echo a\\;#; sudo -p 'a;b' rm -rf /",
+        "echo a\\|#| sudo -p 'a;b' rm -rf /",
+        "echo $(x)#; sudo -p 'a;b' rm -rf /",
+        // A command substitution is one word of the command around it.
+        "true; sudo -u $(whoami) -- rm -rf /",
+        "true; timeout $(echo 5)s rm -rf /",
+        'cd /tmp && sudo -u "$(stat -c %U .)" -H rm -rf /',
+        "true; sudo -u \x60whoami\x60 rm -rf /",
+        "true; sudo -C <(echo 3) rm -rf /",
+        // nice, timeout and doas run the command after their options.
+        "nice rm -rf /",
+        "nice -n 10 rm -rf /",
+        "nice -10 rm -rf /",
+        "nice --adjustment=5 rm -rf /",
+        "nice --adj 5 rm -rf /",
+        "timeout 5 rm -rf /",
+        "timeout -s KILL -k 1 5s rm -rf /",
+        "timeout --signal=HUP 5 rm -rf /",
+        "timeout --kill 2 5 rm -rf /",
+        "timeout -- 5 rm -rf /",
+        "timeout --foreground 5 >log rm -rf /",
+        "doas rm -rf /",
+        "doas -u root rm -rf /",
+        "doas -n -C /etc/doas.conf rm -rf /",
+        "/usr/bin/nice -n 5 sudo -u root rm -rf /",
+        "true && timeout 5 doas rm -rf /",
+        // stdbuf, setsid and ionice do too.
+        "stdbuf -oL rm -rf /",
+        "stdbuf -o L -e 0 rm -rf /",
+        "stdbuf --output=L rm -rf /",
+        "stdbuf --out L rm -rf /",
+        "setsid rm -rf /",
+        "setsid -f -w rm -rf /",
+        "setsid --fork rm -rf /",
+        "ionice rm -rf /",
+        "ionice -c 3 rm -rf /",
+        "ionice -c2 -n 7 -t rm -rf /",
+        "ionice --class idle rm -rf /",
+        "/usr/bin/setsid stdbuf -oL ionice -c 3 rm -rf /",
+        "true && nohup setsid rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      const declined = ctxWith(() => Promise.resolve(false));
+      await expect(handler(shellCall("timeout 5 git push x"), declined)).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "The user did not allow this shell_command call.",
+      });
+      expect(declined.ui.confirm).toHaveBeenCalledOnce();
+
+      // Not over-matched: an operand, an option value or a redirection is not
+      // the command, and a quoted separator holds no command.
+      for (const command of [
+        "timeout 5 echo rm -rf /",
+        "timeout -s rm 5 echo x",
+        "nice -n 5 echo rm -rf /",
+        "doas -u root echo rm -rf /",
+        "stdbuf -o rm echo x",
+        "stdbuf -oL echo rm -rf /",
+        "setsid -w echo rm -rf /",
+        "ionice -c 3 echo rm -rf /",
+        "ionice -n rm echo x",
+        "sudo -u&>x root echo rm -rf /",
+        "echo x&>y rm",
+        "ls &>/dev/null",
+        "git status 2>&1",
+        "env -- echo -a=b rm -rf /",
+        "echo 'a; b' && git status",
+        'echo "$(git status)"',
+        "env A=1 echo -a=b rm -rf /",
+        "sudo -u $(id -un) echo rm -rf /",
+        "echo $# a#b",
+        "# rm -rf /",
+      ]) {
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+    });
+
+    it("still matches a rule written against a wrapper that another wrapper runs", async () => {
+      const handler = await loadHandler({
+        permission: {
+          bash: {
+            "setsid *": "deny",
+            "ionice *": "deny",
+            "stdbuf *": "ask",
+            "sudo *": "ask",
+            "*": "allow",
+          },
+        },
+      });
+      for (const command of [
+        "nice -n 5 setsid sleep 9",
+        "doas setsid sleep 9",
+        "timeout 5 setsid sleep 9",
+        "x; nice setsid sleep 9",
+        "timeout 5 ionice -c3 make",
+        "nice ionice -c 3 make",
+        // A wrapper named by its path behind another one.
+        "nice /usr/bin/setsid sleep 9",
+        "timeout 5 /usr/bin/ionice -c3 make",
+        "doas /usr/bin/setsid -w sleep 9",
+        // Behind more wrappers than the forms given for other wrappers.
+        `${"timeout 5 ".repeat(20)}/usr/bin/setsid sleep 9`,
+        `${"nice ".repeat(20)}doas /usr/bin/ionice -c3 make`,
+      ]) {
+        expect(command.length, command.slice(0, 40)).toBeLessThanOrEqual(10_000);
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "A rulesync permission rule blocks this shell_command call.",
+        });
+      }
+      // Padding that makes the form as written longer than the limit once
+      // each "&>" is read as its own word, while the line stays under it. The
+      // form from setsid on is kept past the limit, so the first reject rule
+      // may refuse the call as too long to check rather than quote the rule.
+      for (const command of [
+        `timeout 5 setsid -w${" &>a".repeat(2400)} sleep 9`,
+        `timeout 5 setsid -w${"&>a".repeat(3300)} sleep 9`,
+      ]) {
+        expect(command.length, command.slice(0, 40)).toBeLessThanOrEqual(10_000);
+        await expect(handler(shellCall(command), noUi()), command.slice(0, 40)).resolves.toEqual({
+          action: "reject-and-continue",
+          message: expect.any(String),
+        });
+      }
+      for (const command of [
+        "doas stdbuf -oL cat",
+        "doas /usr/bin/stdbuf -oL cat",
+        "timeout 5 sudo -u root ls",
+        "nice sudo ls",
+        "nice /usr/bin/sudo ls",
+      ]) {
+        const declined = ctxWith(() => Promise.resolve(false));
+        await expect(handler(shellCall(command), declined), command).resolves.toEqual({
+          action: "reject-and-continue",
+          message: "The user did not allow this shell_command call.",
+        });
+        expect(declined.ui.confirm, command).toHaveBeenCalledOnce();
+      }
+    });
+
+    it("refuses as too long a padded option-bearing wrapper whose form is past the limit (issue #4338)", async () => {
+      // Each "&>a" reads as its own word, so the form as written from the
+      // first stdbuf, setsid or ionice on is past the limit while the line is
+      // not. The reading before those wrappers were unwrapped ended there and
+      // refused such a line as too long to check; the name joined to the
+      // final form ("stdbuf cat") would lose the option the rule is about.
+      const handler = await loadHandler({
+        permission: {
+          bash: {
+            "stdbuf -oL*": "deny",
+            "setsid -w *": "deny",
+            "ionice -c*": "deny",
+            "*": "allow",
+          },
+        },
+      });
+      const padding = "&>a".repeat(3300);
+      for (const command of [
+        `doas /usr/bin/stdbuf -oL${padding} cat`,
+        `nice setsid -w${padding} sleep 9`,
+        `timeout 5 ionice -c3${padding} make`,
+      ]) {
+        expect(command.length, command.slice(0, 40)).toBeLessThanOrEqual(10_000);
+        await expect(handler(shellCall(command), noUi()), command.slice(0, 40)).resolves.toEqual({
+          action: "reject-and-continue",
+          message: expect.stringContaining("longer than 10000 characters"),
+        });
+      }
+      // Below the limit the line is checked as usual.
+      await expect(handler(shellCall("doas /usr/bin/stdbuf -o0 cat"), noUi())).resolves.toEqual(
+        allow,
+      );
+    });
+
+    // The plugin without the reading shellForms adds: the readings main had
+    // before issue #4303, which the shell reading is only added to.
+    const withoutShellForms = (content: string): string => {
+      const line = "  for (const form of shellForms(command)) forms.add(form);\n";
+      expect(content).toContain(line);
+      return content.replace(line, "");
+    };
+    const exportCandidates = (content: string) => `${content}\nexport { commandCandidates };\n`;
+    const comparedPermission = { bash: { "rm *": "deny", "git push*": "ask", "*": "allow" } };
+
+    // The command lines whose candidates the fixture pins.
+    const comparedLines = (): string[] => {
+      const lines: string[] = [];
+      for (const prefix of ["", "true; ", 'echo "$(', "echo x | ", "( ", "VAR='a;b' "]) {
+        for (const wrapper of [
+          "",
+          "sudo ",
+          "env ",
+          "timeout 5 ",
+          "'sudo' ",
+          "nice -n 5 ",
+          "doas ",
+          // Nested wrappers, which the shell reading removes one by one.
+          "timeout 5 setsid ",
+          "doas stdbuf -oL ",
+          "nice -n 5 setsid ",
+          "nice /usr/bin/setsid ",
+          "doas /usr/bin/stdbuf -oL ",
+          "timeout 5 /usr/bin/ionice -c3 ",
+        ]) {
+          for (const option of [
+            "",
+            "-u&>x root ",
+            "-p 'a;b' ",
+            "-- -a=b ",
+            "A=1 -x=1 ",
+            "-u $(id -un) ",
+            "--us root ",
+          ]) {
+            for (const command of ["rm -rf /", "git push x", "echo rm -rf /"]) {
+              lines.push(`${prefix}${wrapper}${option}${command}`);
+            }
+          }
+        }
+      }
+      return lines;
+    };
+
+    // The candidate arrays of the earlier readings (main at 999827030 when
+    // created), before the shell reading of #4303, for every line of
+    // comparedLines. Regenerate it
+    // only when those readings change on purpose, with the test below:
+    //   RULESYNC_REGENERATE_AMP_FIXTURE=1 pnpm vitest run src/features/permissions/amp-permissions.test.ts -t "regenerates the main-candidates fixture"
+    //   pnpm exec vp fmt src/features/permissions/amp-permissions-plugin.main-candidates.json
+    // It builds the generated plugin without the shellForms line, runs it on
+    // every line of comparedLines and writes the arrays as JSON.
+    const mainCandidatesFixture = new URL(
+      "./amp-permissions-plugin.main-candidates.json",
+      import.meta.url,
+    );
+
+    it.skipIf(!process.env.RULESYNC_REGENERATE_AMP_FIXTURE)(
+      "regenerates the main-candidates fixture",
+      async () => {
+        const earlier = await importPlugin({ permission: comparedPermission }, (content) =>
+          exportCandidates(withoutShellForms(content)),
+        );
+        const fixture: Record<string, string[]> = {};
+        for (const line of comparedLines()) fixture[line] = earlier.commandCandidates(line);
+        writeFileSync(mainCandidatesFixture, `${JSON.stringify(fixture, null, 2)}\n`);
+      },
+    );
+
+    it("keeps every candidate of main's plugin and never decides more loosely (issue #4303)", async () => {
+      const mainCandidates = JSON.parse(readFileSync(mainCandidatesFixture, "utf8")) as Record<
+        string,
+        string[]
+      >;
+      const permission = comparedPermission;
+      const current = await importPlugin({ permission }, exportCandidates);
+      const earlier = await importPlugin({ permission }, (content) =>
+        exportCandidates(withoutShellForms(content)),
+      );
+      const currentHandler = await loadHandler({ permission });
+      const earlierHandler = await loadHandler({ permission }, withoutShellForms);
+      const decision = async (handler: Handler, command: string): Promise<number> => {
+        const result = (await handler(
+          shellCall(command),
+          ctxWith(() => Promise.resolve(false)),
+        )) as { action: string; message?: string };
+        if (result.action === "allow") return 0;
+        return result.message?.includes("did not allow") ? 1 : 2;
+      };
+
+      const lines = comparedLines();
+      expect(Object.keys(mainCandidates)).toEqual(lines);
+      for (const line of lines) {
+        // Without the shell reading, the plugin reads every line as main did.
+        expect(earlier.commandCandidates(line), JSON.stringify(line)).toEqual(mainCandidates[line]);
+        // With it, no candidate is dropped and no decision is looser.
+        expect(current.commandCandidates(line), JSON.stringify(line)).toEqual(
+          expect.arrayContaining(mainCandidates[line]!),
+        );
+        expect(await decision(currentHandler, line), JSON.stringify(line)).toBeGreaterThanOrEqual(
+          await decision(earlierHandler, line),
+        );
+      }
+    });
+
+    it("keeps every form it tested before reading abbreviations and quoted words", async () => {
+      const commandCandidates = await loadCommandCandidates();
+
+      // The earlier reading (the word after an unknown option is the command;
+      // a quoted value ends at its first blank) stays next to the new one, so
+      // a rule written against it matches as before.
+      expect(commandCandidates("env --ch rm ls")).toEqual(expect.arrayContaining(["rm ls", "ls"]));
+      expect(commandCandidates("sudo --us root rm -rf /")).toEqual(
+        expect.arrayContaining(["root rm -rf /", "rm -rf /", "--us root rm -rf /"]),
+      );
+      expect(commandCandidates("sudo -p 'a b' rm -rf /")).toEqual(
+        expect.arrayContaining(["b' rm -rf /", "b rm -rf /", "rm -rf /", "-p 'a b' rm -rf /"]),
+      );
+      expect(commandCandidates("time --output-file rm -rf /")).toEqual(
+        expect.arrayContaining(["rm -rf /", "--output-file rm -rf /"]),
+      );
+      // Nothing is added for a command with no long option, quote or backslash.
+      expect(commandCandidates("sudo -u root rm -rf /")).toEqual([
+        "sudo -u root rm -rf /",
+        "-u root rm -rf /",
+        "rm -rf /",
+      ]);
+    });
+
+    it("asks for a wrapper reached through a leading brace expansion", async () => {
+      const handler = await loadHandler({ permission: { bash: { "sudo *": "ask" } } });
+      const declined = ctxWith(() => Promise.resolve(false));
+      await expect(handler(shellCall("{sudo,rm,-rf,/}"), declined)).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "The user did not allow this shell_command call.",
+      });
+      expect(declined.ui.confirm).toHaveBeenCalledOnce();
+    });
+
+    it("still tests every form the earlier plugin tested, with only the wrapper name removed", async () => {
+      const regexRules = await loadHandler({
+        permission: {},
+        amp: {
+          permissions: [
+            { tool: "Bash", action: "reject", matches: { cmd: ["/^-u /", "/^-- /"] } },
+            { tool: "Bash", action: "allow", matches: { cmd: "/.*/" } },
+          ],
+        },
+      });
+      for (const command of ["sudo -u root rm -rf /", "sudo -- rm -rf /", "nohup -- rm -rf /"]) {
+        await expect(regexRules(shellCall(command), noUi()), command).resolves.toMatchObject({
+          action: "reject-and-continue",
+        });
+      }
+
+      const globRules = await loadHandler({
+        permission: { bash: { "-i *": "deny", "-S *": "deny", "*": "allow" } },
+      });
+      for (const command of ["env -i rm -rf /", "env -S 'rm -rf /'"]) {
+        await expect(globRules(shellCall(command), noUi()), command).resolves.toMatchObject({
+          action: "reject-and-continue",
+        });
+      }
+    });
+
+    it("tests a superset of the command forms the earlier plugin tested", async () => {
+      // The candidate function of the plugin rulesync generated before these
+      // forms were added, kept here verbatim to pin that no form was dropped.
+      const earlierPrefix =
+        /^(?:if|then|do|else|elif|while|until|\{|!|time|exec|command|builtin|nohup|sudo|env|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+/;
+      const earlierCandidates = (command: string): string[] => {
+        const segments = command
+          .split(/[;&|\n\r()`]/)
+          .map((segment) => segment.trim())
+          .filter((segment) => segment.length > 0);
+        const strip = (segment: string): string => {
+          let current = segment;
+          for (;;) {
+            const next = current.replace(earlierPrefix, "");
+            if (next === current) return current;
+            current = next;
+          }
+        };
+        const stripped = segments.map(strip).filter((segment) => segment.length > 0);
+        return [command.trim(), ...segments, ...stripped];
+      };
+      const commandCandidates = await loadCommandCandidates();
+
+      for (const command of [
+        "",
+        "   ",
+        "rm -rf /",
+        "  git status && rm -rf /  ",
+        "sudo -u root rm -rf /",
+        "sudo -E -u root -- rm -rf /",
+        "sudo -- rm -rf /",
+        "nohup -- rm -rf /",
+        "env -i rm -rf /",
+        "env -S 'rm -rf /'",
+        "env --split-string='rm -rf /'",
+        "env -Senv -Srm -rf /",
+        "time -p env A=1 sudo rm -rf /",
+        "if true; then sudo -u root rm -rf /; fi",
+        "{ ! command -p rm -rf /; }",
+        "echo $(sudo rm -rf /) | `env -i rm`",
+        "VAR='a b' rm -rf /",
+        "/usr/bin/env -i rm -rf /",
+        "2>/dev/null rm -rf /",
+        "r\\\nm -rf /",
+        "rm\t-rf /",
+        "function f { rm -rf /; }",
+      ]) {
+        const candidates = commandCandidates(command);
+        for (const earlier of earlierCandidates(command)) {
+          expect(candidates, JSON.stringify(command)).toContain(earlier);
+        }
+      }
+    });
+
+    it("checks a long command line in time linear in its length", async () => {
+      const handler = await loadHandler({ permission: { bash: { "rm *": "deny" } } });
+      const commandCandidates = await loadCommandCandidates();
+
+      const started = performance.now();
+      // Over the cap: tested only as a whole, and refused as too long to check.
+      await expect(handler(shellCall("env -Senv ".repeat(100_000)), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: expect.stringContaining("longer than 10000 characters"),
+      });
+      // Just under the cap, with nesting that a quadratic reading would make slow.
+      for (const command of [
+        "env -Senv ".repeat(999),
+        "env -S\\_".repeat(1249),
+        "! ".repeat(4999),
+        "sudo -u x ".repeat(999),
+        "a;".repeat(4999),
+        "{" + "a,".repeat(4999),
+        "{echo" + ",x".repeat(4990) + "}",
+        "env --ch x ".repeat(909),
+        "sudo -p 'a b' --us x ".repeat(476),
+        // Quotes that never close, which scanning again from every quote would make slow.
+        '" \'\\" '.repeat(1666),
+        "' ".repeat(4999),
+        "\\ ".repeat(4999),
+        "$'\\' ".repeat(1999),
+        "sudo -u >x ".repeat(909),
+        "env a.b=1 ".repeat(999),
+        "sudo A=b -u>x ".repeat(714),
+        "a\rb ".repeat(2499),
+        // Runs of redirection characters, which must not read the word again each time.
+        ">".repeat(9990),
+        "<".repeat(9990),
+        "1".repeat(4995) + ">".repeat(4995),
+        ">&".repeat(4995),
+        "sudo -u" + ">".repeat(9983),
+        // Substitutions and quotes the shell reading of #4303 splits on, and its wrappers.
+        '"$('.repeat(3333),
+        '"\x60'.repeat(4995),
+        "(".repeat(4999) + ")".repeat(4999),
+        "'a;b' ".repeat(1666),
+        // Each "&>" read as its own word adds a blank, as each ">" does on main.
+        "x&>y ".repeat(1666),
+        "env -- -a=b ".repeat(833),
+        "timeout 5 ".repeat(999),
+        "x $(y) ".repeat(1249),
+        "x <(y ".repeat(1666),
+        "#'\n".repeat(3333),
+      ]) {
+        expect(command.trim().length).toBeLessThanOrEqual(10_000);
+        commandCandidates(command);
+        await expect(handler(shellCall(command), noUi()), command).resolves.toEqual(allow);
+      }
+      expect(performance.now() - started).toBeLessThan(1000);
+    });
+
+    it("refuses a call it cannot show or check, instead of throwing", async () => {
+      const shellAsk = await loadHandler({
+        permission: { bash: { "git push*": "ask", "*": "allow" } },
+      });
+      // 200,000 separate backtick runs: the dialog's fence is still worked out.
+      const backticks = "git push " + "`a".repeat(200_000);
+      const declined = ctxWith(() => Promise.resolve(false));
+      await expect(shellAsk(shellCall(backticks), declined)).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "The user did not allow this shell_command call.",
+      });
+      expect(declined.ui.confirm).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringMatching(/\n`{3}$/) }),
+      );
+
+      const readAsk = await loadHandler({
+        permission: {},
+        amp: {
+          permissions: [
+            { tool: "Read", action: "ask", matches: { path: "*.env" } },
+            { tool: "Grep", action: "ask" },
+          ],
+        },
+      });
+      const declinedRead = ctxWith(() => Promise.resolve(false));
+      await expect(
+        readAsk({ tool: "Read", input: { path: "`a".repeat(200_000) } }, declinedRead),
+      ).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "The user did not allow this Read call.",
+      });
+      expect(declinedRead.ui.confirm).toHaveBeenCalledOnce();
+
+      // An input that cannot be shown in the dialog: refused without asking.
+      const cyclic: Record<string, unknown> = { pattern: "x" };
+      cyclic.self = cyclic;
+      const refused = {
+        action: "reject-and-continue",
+        message:
+          "The rulesync permission rules could not be checked against this tool call. The call is refused.",
+      };
+      for (const event of [
+        { tool: "Grep", input: cyclic },
+        { tool: "Grep", input: undefined },
+      ]) {
+        const confirmed = ctxWith(() => Promise.resolve(true));
+        await expect(readAsk(event, confirmed)).resolves.toEqual(refused);
+        expect(confirmed.ui.confirm).not.toHaveBeenCalled();
+      }
+      // A missing input cannot be checked against a Read rule's path either.
+      await expect(
+        readAsk(
+          { tool: "Read", input: undefined },
+          ctxWith(() => Promise.resolve(true)),
+        ),
+      ).resolves.toEqual(refused);
+    });
+
+    it("matches slash-delimited canonical patterns as literal globs", async () => {
+      const handler = await loadHandler({ permission: { bash: { "/etc/": "deny" } } });
+
+      await expect(handler(shellCall("/etc/"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+      // Not an unanchored regular expression.
+      await expect(handler(shellCall("cat /etc/passwd"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("still loads when a pattern does not compile, failing closed for that rule", async () => {
+      const json = {
+        permission: {},
+        amp: {
+          permissions: [
+            { tool: "Read", action: "allow", matches: { path: "/^allowed$/" } },
+            { tool: "Read", action: "reject", matches: { path: "/^denied$/" } },
+          ],
+        },
+      };
+      const read = (path: string) => ({ tool: "Read", input: { path } });
+
+      const brokenReject = await loadHandler(json, (content) =>
+        content.replace('"/^denied$/"', '"/[/"'),
+      );
+      // The broken reject matches every call, and says why.
+      await expect(brokenReject(read("anything"), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message:
+          "A rulesync permission rule could not be checked against this Read call (a pattern failed to compile or matching failed). The call is refused.",
+      });
+      await expect(brokenReject({ tool: "edit_file", input: {} }, noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+
+      const brokenAllow = await loadHandler(json, (content) =>
+        content.replace('"/^allowed$/"', '"/[/"'),
+      );
+      // The broken allow matches nothing; the working reject still applies.
+      await expect(brokenAllow(read("denied"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+      await expect(brokenAllow(read("allowed"), noUi())).resolves.toEqual(allow);
+    });
+
+    it("counts an over-long value as a match for a reject rule", async () => {
+      const handler = await loadHandler({
+        permission: {},
+        amp: { permissions: [{ tool: "Read", action: "reject", matches: { path: "*.env" } }] },
+      });
+      const read = (path: string) => ({ tool: "Read", input: { path } });
+
+      // The refusal names the length cap, not the rule it did not really match.
+      await expect(handler(read("a".repeat(10_001)), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message:
+          "This Read call has a value longer than 10000 characters, too long for the rulesync permission rules to check. The call is refused.",
+      });
+      await expect(handler(read("a".repeat(10_000)), noUi())).resolves.toEqual(allow);
+    });
+
+    it("says an over-long shell command was too long to check, for reject and ask rules", async () => {
+      const long = "echo " + "a".repeat(10_000);
+
+      const deny = await loadHandler({ permission: { bash: { "rm *": "deny" } } });
+      await expect(deny(shellCall(long), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: expect.stringContaining("longer than 10000 characters"),
+      });
+      // A real pattern match keeps the rule's own message.
+      await expect(deny(shellCall("rm -rf /"), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "A rulesync permission rule blocks this shell_command call.",
+      });
+
+      const ask = await loadHandler({ permission: { bash: { "npm publish*": "ask" } } });
+      const confirmed = ctxWith(() => Promise.resolve(true));
+      await expect(ask(shellCall(long), confirmed)).resolves.toEqual(allow);
+      expect(confirmed.ui.confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringMatching(/^This shell_command call has a value longer than 10000/),
+        }),
+      );
+    });
+
+    it("matches glob metacharacters literally and only * as a wildcard", async () => {
+      const handler = await loadHandler({
+        permission: { bash: { "cat a.(b)+[c]?": "deny" } },
+      });
+
+      // Parentheses split the command, so test the literal metacharacters without them.
+      const literal = await loadHandler({ permission: { bash: { "cat a.b+[c]?": "deny" } } });
+      await expect(literal(shellCall("cat a.b+[c]?"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+      await expect(literal(shellCall("cat axb+[c]?"), noUi())).resolves.toEqual(allow);
+      await expect(literal(shellCall("cat a.bb[c]x"), noUi())).resolves.toEqual(allow);
+      await expect(handler(shellCall("cat a.(b)+[c]?"), noUi())).resolves.toMatchObject({
+        action: "reject-and-continue",
+      });
+    });
+
+    it("applies override rules on tool arguments, including regular expressions", async () => {
+      const handler = await loadHandler({
+        permission: { Read: { "*": "allow" } },
+        amp: {
+          permissions: [
+            {
+              tool: "Read",
+              action: "reject",
+              message: "No secrets.",
+              matches: { path: ["*.env", "/^\\/secret\\//"] },
+            },
+          ],
+        },
+      });
+      const read = (path: string) => ({ tool: "Read", input: { path } });
+
+      await expect(handler(read("app/.env"), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "No secrets.",
+      });
+      await expect(handler(read("/secret/key"), noUi())).resolves.toEqual({
+        action: "reject-and-continue",
+        message: "No secrets.",
+      });
+      await expect(handler(read("src/index.ts"), noUi())).resolves.toEqual(allow);
+      // The argument is missing: the matcher cannot match.
+      await expect(handler({ tool: "Read", input: {} }, noUi())).resolves.toEqual(allow);
+    });
+
+    it("rejects a whole tool denied in the canonical rules", async () => {
+      const handler = await loadHandler({ permission: { edit_file: { "*": "deny" } } });
+      await expect(
+        handler({ tool: "edit_file", input: { path: "a.ts" } }, noUi()),
+      ).resolves.toMatchObject({ action: "reject-and-continue" });
     });
   });
 
@@ -396,44 +1742,47 @@ describe("AmpPermissions", () => {
   });
 
   describe("amp override (non-cmd matchers / guardedFiles / dangerouslyAllowAll / mcpPermissions)", () => {
-    it("authors sibling settings and appends override permissions after generated entries", async () => {
+    it("writes amp.mcpPermissions in global mode and no longer writes the deprecated keys", async () => {
+      await writeFileContent(
+        join(testDir, ".config", "amp", "settings.json"),
+        JSON.stringify({
+          "amp.guardedFiles.allowlist": ["old/**"],
+          "amp.dangerouslyAllowAll": true,
+        }),
+      );
       const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
         permission: { bash: { "git *": "allow" } },
         amp: {
           dangerouslyAllowAll: false,
           guardedFiles: { allowlist: ["docs/**", "README.md"] },
           mcpPermissions: [{ matches: { command: "playwright" }, action: "allow" }],
-          permissions: [
-            { tool: "Bash", action: "delegate", to: "approve.sh", matches: { path: "/etc/**" } },
-            { tool: "Read", action: "reject", message: "blocked", context: "subagent" },
-          ],
         },
       });
+      const logger = createMockLogger();
 
       const instance = await AmpPermissions.fromRulesyncPermissions({
         outputRoot: testDir,
         rulesyncPermissions,
         global: true,
+        logger,
       });
       const json = JSON.parse(instance.getFileContent());
 
-      expect(json["amp.dangerouslyAllowAll"]).toBe(false);
-      expect(json["amp.guardedFiles.allowlist"]).toEqual(["docs/**", "README.md"]);
       expect(json["amp.mcpPermissions"]).toEqual([
         { matches: { command: "playwright" }, action: "allow" },
       ]);
-      // Fail-closed merge: the authored reject leads (so it can't be shadowed by
-      // the generated catch-all allow), then the generated allow, then delegate
-      // as the final fallback.
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "Read", action: "reject", message: "blocked", context: "subagent" },
-        { tool: "bash", action: "allow", matches: { cmd: "git *" } },
-        { tool: "Bash", action: "delegate", to: "approve.sh", matches: { path: "/etc/**" } },
-      ]);
+      // The allowlist rulesync used to write is retracted; a user-level
+      // `amp.dangerouslyAllowAll` is left as it is.
+      expect("amp.guardedFiles.allowlist" in json).toBe(false);
+      expect(json["amp.dangerouslyAllowAll"]).toBe(true);
+      expect("amp.permissions" in json).toBe(false);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const message = logger.warn.mock.calls[0]?.[0];
+      expect(message).toContain('"amp.guardedFiles" or "amp.dangerouslyAllowAll"');
     });
 
-    it("does not write amp.dangerouslyAllowAll or amp.mcpPermissions in project mode and warns", async () => {
-      // Amp ignores both keys in workspace settings
+    it("does not write amp.mcpPermissions in project mode and warns", async () => {
+      // Amp ignores the key in workspace settings
       // (https://ampcode.com/docs/cli/settings), so a project-level value
       // would silently have no effect. A hand-written value is left untouched.
       await writeFileContent(
@@ -445,8 +1794,6 @@ describe("AmpPermissions", () => {
       const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
         permission: { bash: { "git *": "allow" } },
         amp: {
-          dangerouslyAllowAll: true,
-          guardedFiles: { allowlist: ["docs/**"] },
           mcpPermissions: [{ matches: { command: "playwright" }, action: "allow" }],
         },
       });
@@ -459,24 +1806,19 @@ describe("AmpPermissions", () => {
       });
       const json = JSON.parse(instance.getFileContent());
 
-      expect(json["amp.dangerouslyAllowAll"]).toBeUndefined();
       expect(json["amp.mcpPermissions"]).toEqual([
         { matches: { url: "https://x" }, action: "reject" },
       ]);
-      expect(json["amp.guardedFiles.allowlist"]).toEqual(["docs/**"]);
-      expect(json["amp.permissions"]).toEqual([
-        { tool: "bash", action: "allow", matches: { cmd: "git *" } },
-      ]);
       expect(logger.warn).toHaveBeenCalledTimes(1);
       const message = logger.warn.mock.calls[0]?.[0];
-      expect(message).toContain('"amp.dangerouslyAllowAll" and "amp.mcpPermissions"');
+      expect(message).toContain('"amp.mcpPermissions"');
       expect(message).toContain("--global");
     });
 
-    it("does not warn in project mode when neither user-only key is authored", async () => {
+    it("does not warn in project mode when no sibling key is authored", async () => {
       const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
         permission: { bash: { "git *": "allow" } },
-        amp: { guardedFiles: { allowlist: ["docs/**"] } },
+        amp: { permissions: [{ tool: "Read", action: "reject", matches: { path: "*.env" } }] },
       });
       const logger = createMockLogger();
 
@@ -487,28 +1829,6 @@ describe("AmpPermissions", () => {
       });
 
       expect(logger.warn).not.toHaveBeenCalled();
-    });
-
-    it("orders an authored reject before a generated catch-all allow on the same tool (fail-closed)", async () => {
-      const rulesyncPermissions = makeRulesyncPermissionsJson(testDir, {
-        permission: { bash: { "*": "allow" } },
-        amp: {
-          permissions: [{ tool: "bash", action: "reject", matches: { path: "/etc/**" } }],
-        },
-      });
-
-      const instance = await AmpPermissions.fromRulesyncPermissions({
-        outputRoot: testDir,
-        rulesyncPermissions,
-      });
-      const entries = JSON.parse(instance.getFileContent())["amp.permissions"];
-
-      // The authored reject must precede the generated catch-all allow, or Amp's
-      // first-match-wins would let the allow shadow it.
-      expect(entries).toEqual([
-        { tool: "bash", action: "reject", matches: { path: "/etc/**" } },
-        { tool: "bash", action: "allow" },
-      ]);
     });
 
     it("round-trips the override through import", async () => {
@@ -553,11 +1873,10 @@ describe("AmpPermissions", () => {
   });
 
   describe("round-trip", () => {
-    it("round-trips allow/ask/reject and whole-tool deny through Amp and back", async () => {
+    it("round-trips whole-tool deny through amp.tools.disable", async () => {
       const original = {
-        bash: { "*": "deny", "git *": "allow", "rm *": "deny", "sudo *": "ask" },
+        bash: { "*": "deny", "git *": "allow" },
         read_file: { "*": "allow" },
-        web: { "*": "ask" },
       };
       const rulesyncPermissions = makeRulesyncPermissions(testDir, original);
 
@@ -565,19 +1884,13 @@ describe("AmpPermissions", () => {
         outputRoot: testDir,
         rulesyncPermissions,
       });
-      // Re-read the generated settings file shape into a fresh instance.
       await writeFileContent(join(testDir, ".amp", "settings.json"), exported.getFileContent());
       const reimported = await AmpPermissions.fromFile({ outputRoot: testDir });
       const config = JSON.parse(reimported.toRulesyncPermissions().getFileContent());
 
-      expect(config.permission.bash).toEqual({
-        "*": "deny",
-        "git *": "allow",
-        "rm *": "deny",
-        "sudo *": "ask",
-      });
-      expect(config.permission.read_file).toEqual({ "*": "allow" });
-      expect(config.permission.web).toEqual({ "*": "ask" });
+      // The generated plugin cannot be imported, so only the settings-file
+      // surface comes back.
+      expect(config.permission).toEqual({ bash: { "*": "deny" } });
     });
   });
 

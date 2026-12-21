@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createMockLogger } from "../test-utils/mock-logger.js";
+import { createMockLogger, getErrorChainText, getLoggedText } from "../test-utils/mock-logger.js";
 import {
   ALLOWED_NPM_TOKEN_ENV_NAMES_HINT,
   buildPackumentUrl,
@@ -19,6 +19,7 @@ import {
   validateNpmRegistryUrl,
   verifyTarballIntegrity,
 } from "./npm-client.js";
+import { registryForLockfile } from "./npm-sources-lock.js";
 
 // Obviously-fake placeholder token for tests (never a real credential).
 const FAKE_TOKEN = "npm-test-token-placeholder";
@@ -226,6 +227,39 @@ describe("buildPackumentUrl", () => {
     expect(
       buildPackumentUrl({ registryUrl: "https://registry.npmjs.org", packageName: "my-pkg" }),
     ).toBe("https://registry.npmjs.org/my-pkg");
+  });
+
+  it.each([
+    ["https://r.example/npm?x=1", "my-pkg", "https://r.example/npm/my-pkg"],
+    ["https://r.example/npm/?x=1", "my-pkg", "https://r.example/npm/my-pkg"],
+    ["https://r.example/npm#top", "my-pkg", "https://r.example/npm/my-pkg"],
+    ["https://r.example/npm?x=1#top", "my-pkg", "https://r.example/npm/my-pkg"],
+    ["https://r.example?x=1", "my-pkg", "https://r.example/my-pkg"],
+    ["https://r.example:8443/npm?x=1", "my-pkg", "https://r.example:8443/npm/my-pkg"],
+    ["https://u:p@r.example/npm?x=1", "my-pkg", "https://u:p@r.example/npm/my-pkg"],
+    ["https://r.example/npm?x=1", "@acme/skills", "https://r.example/npm/@acme%2Fskills"],
+  ])(
+    "keeps the registry path of %s, which has a query string or a fragment",
+    (registryUrl, packageName, url) => {
+      expect(buildPackumentUrl({ registryUrl, packageName })).toBe(url);
+    },
+  );
+
+  it.each([
+    "https://registry.npmjs.org",
+    "https://r.example/npm",
+    "https://r.example/npm/",
+    "https://r.example/npm?x=1",
+    "https://r.example/npm/?x=1",
+    "https://r.example/npm#top",
+    "https://r.example/npm?x=1#top",
+    "https://r.example:8443/a/b?x=1",
+    "https://u:p@r.example/npm?x=1",
+  ])("requests the path the lockfile records for %s", (registryUrl) => {
+    const recorded = new URL(registryForLockfile(registryUrl)).pathname;
+    const expected = `${recorded.endsWith("/") ? recorded : `${recorded}/`}pkg`;
+
+    expect(new URL(buildPackumentUrl({ registryUrl, packageName: "pkg" })).pathname).toBe(expected);
   });
 
   it("rejects package names that would inject extra URL path segments", () => {
@@ -509,5 +543,230 @@ describe("logNpmAuthHints", () => {
       logger: hintLogger,
     });
     expect(hintLogger.info).toHaveBeenCalledWith(expect.stringContaining("not found"));
+  });
+});
+
+describe("credentials in a registry or tarball URL", () => {
+  const SECRET = "s3cr3t-t0ken";
+  const REGISTRY_WITH_SECRET = `https://ci-user:${SECRET}@npm.acme.example/api/npm`;
+  const REDACTED_REGISTRY = "https://***@npm.acme.example/api/npm";
+
+  async function messageOf(promise: Promise<unknown>): Promise<string> {
+    const error = await promise.then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(NpmClientError);
+    expect(getErrorChainText(error)).not.toContain(SECRET);
+    return error instanceof Error ? error.message : "";
+  }
+
+  it("keeps them out of the registry URL validation messages", () => {
+    const unsupported = `ftp://ci-user:${SECRET}@npm.acme.example`;
+    expect(() => validateNpmRegistryUrl(unsupported)).toThrow(
+      'Unsupported registry URL: "ftp://***@npm.acme.example". Use https:// (or http://).',
+    );
+
+    validateNpmRegistryUrl(`http://ci-user:${SECRET}@npm.acme.example`, { logger });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Registry URL "http://***@npm.acme.example" uses an unencrypted protocol. Consider using https:// instead.',
+    );
+  });
+
+  it("keeps them out of the error for a registry URL with a leading space", () => {
+    let thrown: unknown;
+    try {
+      validateNpmRegistryUrl(` https://ci-user:${SECRET}@npm.acme.example`);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(getErrorChainText(thrown)).toContain(
+      'Unsupported registry URL: "https://***@npm.acme.example"',
+    );
+    expect(getErrorChainText(thrown)).not.toContain(SECRET);
+  });
+
+  it("keeps the path of a registry that serves one scope", () => {
+    vi.stubEnv("ACME_NPM_TOKEN", FAKE_TOKEN);
+
+    expect(() =>
+      resolveNpmToken({
+        tokenEnv: "ACME_NPM_TOKEN",
+        registryUrl: "https://npm.pkg.example.com/@acme/",
+      }),
+    ).toThrow("to registry https://npm.pkg.example.com/@acme/: the registry is not trusted");
+  });
+
+  it.each([
+    // A registry without a path is the usual shape, so nothing follows the real host.
+    [`https://to.invalid/${SECRET}@registry.invalid`, "https://***@registry.invalid"],
+    // A dotted token that ends with an unencoded "/".
+    [`https://${SECRET}.invalid/@registry.invalid/npm`, "https://***@registry.invalid/npm"],
+  ])(
+    "keeps a token that ends in the path of the registry URL %s out of the messages",
+    (registryUrl, shown) => {
+      vi.stubEnv("ACME_NPM_TOKEN", FAKE_TOKEN);
+      let thrown: unknown;
+      try {
+        resolveNpmToken({ tokenEnv: "ACME_NPM_TOKEN", registryUrl });
+      } catch (error) {
+        thrown = error;
+      }
+
+      expect(getErrorChainText(thrown)).toContain(
+        `to registry ${shown}: the registry is not trusted`,
+      );
+      expect(getErrorChainText(thrown)).not.toContain(SECRET);
+
+      vi.stubEnv("NPM_TOKEN", FAKE_TOKEN);
+      expect(resolveNpmToken({ registryUrl, logger })).toBeUndefined();
+      expect(getLoggedText(logger)).not.toContain(SECRET);
+    },
+  );
+
+  it("keeps them out of the untrusted-registry messages", () => {
+    vi.stubEnv("ACME_NPM_TOKEN", FAKE_TOKEN);
+    expect(() =>
+      resolveNpmToken({ tokenEnv: "ACME_NPM_TOKEN", registryUrl: REGISTRY_WITH_SECRET }),
+    ).toThrow(`to registry ${REDACTED_REGISTRY}: the registry is not trusted`);
+
+    vi.stubEnv("NPM_TOKEN", FAKE_TOKEN);
+    expect(resolveNpmToken({ registryUrl: REGISTRY_WITH_SECRET, logger })).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(`to registry ${REDACTED_REGISTRY}: the registry is not trusted`),
+    );
+    for (const [message] of logger.warn.mock.calls) {
+      expect(message).not.toContain(SECRET);
+    }
+  });
+
+  it("keeps them out of the error for a request that fetch refuses", async () => {
+    // What Node's fetch does with a URL that includes credentials.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        throw new TypeError(
+          `Request cannot be constructed from a URL that includes credentials: ${url}`,
+        );
+      }),
+    );
+
+    const message = await messageOf(
+      fetchPackument({ registryUrl: REGISTRY_WITH_SECRET, packageName: "@acme/skills" }),
+    );
+
+    expect(message).toBe(
+      "Network error while requesting https://***@npm.acme.example/api/npm/@acme%2Fskills",
+    );
+  });
+
+  it("keeps them out of the errors for package metadata", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(mockFetchResponse({ ok: false, status: 401 })),
+    );
+    const rejected = await messageOf(
+      fetchPackument({ registryUrl: REGISTRY_WITH_SECRET, packageName: "acme-skills" }),
+    );
+    expect(rejected).toBe(
+      `Failed to fetch package metadata for "acme-skills" from ${REDACTED_REGISTRY}: HTTP 401`,
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ...mockFetchResponse({}),
+        json: async () => {
+          throw new SyntaxError("Unexpected token");
+        },
+      }),
+    );
+    const unparsed = await messageOf(
+      fetchPackument({ registryUrl: REGISTRY_WITH_SECRET, packageName: "acme-skills" }),
+    );
+    expect(unparsed).toBe(
+      `Failed to parse package metadata for "acme-skills" from ${REDACTED_REGISTRY}`,
+    );
+  });
+
+  it("keeps a token in the tarball URL out of the download errors", async () => {
+    const registryUrl = "https://npm.acme.example";
+    const tarballUrl = `https://cdn.acme.example/acme-skills-1.0.0.tgz?token=${SECRET}`;
+    const redactedTarballUrl = "https://cdn.acme.example/acme-skills-1.0.0.tgz?…";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(mockFetchResponse({ ok: false, status: 403 })),
+    );
+    const rejected = await messageOf(fetchTarball({ tarballUrl, registryUrl }));
+    expect(rejected).toBe(`Failed to download tarball ${redactedTarballUrl}: HTTP 403`);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(mockFetchResponse({ body: Buffer.alloc(0), contentLength: "100" })),
+    );
+    const oversized = await messageOf(fetchTarball({ tarballUrl, registryUrl, maxSize: 10 }));
+    expect(oversized).toContain(`Tarball ${redactedTarballUrl} exceeds max size`);
+    expect(oversized).not.toContain(SECRET);
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+    const unreachable = await messageOf(fetchTarball({ tarballUrl, registryUrl }));
+    expect(unreachable).toBe(`Network error while requesting ${redactedTarballUrl}`);
+
+    const unsupported = await messageOf(
+      fetchTarball({ tarballUrl: `ftp://ci-user:${SECRET}@cdn.acme.example/a.tgz`, registryUrl }),
+    );
+    expect(unsupported).toBe(
+      'Unsupported tarball URL: "ftp://***@cdn.acme.example/a.tgz". Use https:// (or http://).',
+    );
+  });
+});
+
+describe("URLs of a scoped package in error messages", () => {
+  it("names the registry and the package when the metadata request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+
+    await expect(
+      fetchPackument({ registryUrl: "http://localhost:4873", packageName: "@acme/skills" }),
+    ).rejects.toThrow("Network error while requesting http://localhost:4873/@acme%2Fskills");
+  });
+
+  it.each([
+    "https://r.example/npm?token=SECRET",
+    "https://r.example/npm#SECRET",
+    "https://r.example/npm?token=SECRET#SECRET",
+  ])("names the registry path when the registry URL is %s", async (registryUrl) => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      fetchPackument({
+        registryUrl,
+        packageName: "@acme/skills",
+      }),
+    ).rejects.toMatchObject({
+      message: "Network error while requesting https://r.example/npm/@acme%2Fskills",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://r.example/npm/@acme%2Fskills",
+      expect.anything(),
+    );
+  });
+
+  it("names the whole tarball URL when the download fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(mockFetchResponse({ ok: false, status: 404 })),
+    );
+
+    await expect(
+      fetchTarball({
+        tarballUrl: "http://localhost:4873/@acme/skills/-/skills-1.0.0.tgz",
+        registryUrl: "http://localhost:4873",
+      }),
+    ).rejects.toThrow(
+      "Failed to download tarball http://localhost:4873/@acme/skills/-/skills-1.0.0.tgz: HTTP 404",
+    );
   });
 });

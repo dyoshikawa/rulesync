@@ -810,6 +810,73 @@ describe("config-resolver", () => {
         configPath: join(testDir, "rulesync.jsonc"),
       });
       expect(fromFile.getPreserveUnownedSkills()).toBe(true);
+      expect(fromFile.getPreservedSkillNames()).toEqual([]);
+      expect(byDefault.getPreservedSkillNames()).toEqual([]);
+    });
+
+    it("should read a list of preserved skill names without turning on preserve-all", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({
+          targets: ["claudecode"],
+          preserveUnownedSkills: ["lark-doc", "lark-wiki", "lark-doc"],
+        }),
+      );
+      const config = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+
+      expect(config.getPreserveUnownedSkills()).toBe(false);
+      expect(config.getPreservedSkillNames()).toEqual(["lark-doc", "lark-wiki"]);
+    });
+
+    it("should treat an empty list of preserved skill names like false", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], preserveUnownedSkills: [] }),
+      );
+      const config = await ConfigResolver.resolve({
+        configPath: join(testDir, "rulesync.jsonc"),
+      });
+
+      expect(config.getPreserveUnownedSkills()).toBe(false);
+      expect(config.getPreservedSkillNames()).toEqual([]);
+    });
+
+    it.each([
+      ["a path", "../lark-doc"],
+      ["a nested path", "team/lark-doc"],
+      ["a Windows path", "team\\lark-doc"],
+      ["the parent directory", ".."],
+      ["the current directory", "."],
+      ["an empty name", ""],
+      ["a control character", "lark\ndoc"],
+      ["a glob star", "lark-*"],
+      ["a glob question mark", "lark-do?"],
+      ["a glob character class", "lark-[dw]oc"],
+      ["a glob brace", "lark-{doc,wiki}"],
+      ["leading whitespace", " lark-doc"],
+      ["trailing whitespace", "lark-doc "],
+    ])("should reject %s as a preserved skill name", async (_label, name) => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], preserveUnownedSkills: [name] }),
+      );
+
+      await expect(
+        ConfigResolver.resolve({ configPath: join(testDir, "rulesync.jsonc") }),
+      ).rejects.toThrow(/preserveUnownedSkills/);
+    });
+
+    it("should name the accepted forms when preserveUnownedSkills has the wrong type", async () => {
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["claudecode"], preserveUnownedSkills: "lark-doc" }),
+      );
+
+      await expect(
+        ConfigResolver.resolve({ configPath: join(testDir, "rulesync.jsonc") }),
+      ).rejects.toThrow("preserveUnownedSkills must be true, false, or an array of skill names");
     });
 
     it("should read preserveUnownedMcpServers from rulesync.jsonc and default it to false", async () => {
@@ -1532,6 +1599,29 @@ describe("config-resolver", () => {
           global: true,
         }),
       ).rejects.toThrow("KIRO_HOME");
+    });
+
+    it("names the configuration file when only its targets include kiro-cli", async () => {
+      process.env.KIRO_HOME = join(resolve(testDir), ".rulesync");
+      await writeFileContent(
+        join(testDir, "rulesync.jsonc"),
+        JSON.stringify({ targets: ["kiro-cli", "claudecode"] }),
+      );
+
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["claudecode"],
+          global: true,
+        }),
+      ).rejects.toThrow(/configuration files \(.*rulesync\.jsonc" \/ ".*rulesync\.local\.jsonc"\)/);
+      await expect(
+        ConfigResolver.resolve({
+          configPath: join(testDir, "rulesync.jsonc"),
+          targets: ["kiro-cli"],
+          global: true,
+        }),
+      ).rejects.toThrow(/^(?![\s\S]*configuration file)[\s\S]*KIRO_HOME/);
     });
 
     it("leaves project runs, other targets and a KIRO_HOME beside the sources alone", async () => {

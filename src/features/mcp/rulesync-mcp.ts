@@ -71,9 +71,13 @@ const toolScopedMcpSchema = z.looseObject({
 /**
  * Kimi Code's tool-scoped block also carries the `[mcp]` defaults from its
  * shared user config: connect and per-tool-call timeouts that apply to *every*
- * MCP server, including ones rulesync did not write, and (Kimi Code 2.3.0)
- * `defaultDeferred`, which loads every server's tools on demand unless the
- * server opts out. Per-server `startupTimeoutMs` / `toolTimeoutMs` / `deferred`
+ * MCP server, including ones rulesync did not write, `startupWaitMs` (Kimi Code
+ * 2.9.0, MoonshotAI/kimi-code#5433), which caps how long session startup waits
+ * for the initial MCP discovery, and (Kimi Code 2.3.0) `defaultDeferred`, which
+ * loads every server's tools on demand unless the server opts out with
+ * `deferred: false`. Kimi Code 2.9.0 (MoonshotAI/kimi-code#5433) made `true`
+ * the default, so `defaultDeferred: false` is now the opt-out that restores
+ * inline tools. Per-server `startupTimeoutMs` / `toolTimeoutMs` / `deferred`
  * in `mcpServers` still win. `defaultDeferred` takes effect when the model
  * declares `dynamically_loaded_tools` (Kimi Code 2.3.0 through 2.7.x also
  * needed the experimental `tool-select` flag, removed in 2.8.0 by
@@ -81,12 +85,17 @@ const toolScopedMcpSchema = z.looseObject({
  * (MoonshotAI/kimi-code#4210). `reconnectInitialDelayMs` / `reconnectMaxDelayMs`
  * (Kimi Code 2.4.0) set the first delay and the cap of the automatic reconnect
  * backoff for workspace-level servers (MoonshotAI/kimi-code#4283).
+ * `maxStdioMessageBytes` (Kimi Code 2.10.1, MoonshotAI/kimi-code#5854) caps one
+ * newline-delimited message from a stdio server (default 32 MiB); a larger one
+ * closes the connection and stops the server.
  *
  * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#mcp
  */
 const kimiCodeScopedMcpSchema = z.extend(toolScopedMcpSchema, {
   startupTimeoutMs: z.optional(z.number()),
+  startupWaitMs: z.optional(z.int().check(z.nonnegative(), z.lte(2147483647))),
   toolTimeoutMs: z.optional(z.number()),
+  maxStdioMessageBytes: z.optional(z.int().check(z.gte(1), z.lte(536870888))),
   defaultDeferred: z.optional(z.boolean()),
   reconnectInitialDelayMs: z.optional(z.int().check(z.nonnegative())),
   reconnectMaxDelayMs: z.optional(z.int().check(z.nonnegative())),
@@ -121,6 +130,7 @@ export const RulesyncMcpFileSchema = z.looseObject({
   "antigravity-cli": z.optional(toolScopedMcpSchema),
   "antigravity-ide": z.optional(toolScopedMcpSchema),
   aiassistant: z.optional(toolScopedMcpSchema),
+  aiderdesk: z.optional(toolScopedMcpSchema),
   augmentcode: z.optional(toolScopedMcpSchema),
   bob: z.optional(toolScopedMcpSchema),
   claudecode: z.optional(toolScopedMcpSchema),
@@ -139,6 +149,8 @@ export const RulesyncMcpFileSchema = z.looseObject({
   devin: z.optional(toolScopedMcpSchema),
   dsh: z.optional(toolScopedMcpSchema),
   factorydroid: z.optional(toolScopedMcpSchema),
+  freehand: z.optional(toolScopedMcpSchema),
+  fx: z.optional(toolScopedMcpSchema),
   gajaecode: z.optional(toolScopedMcpSchema),
   gitlabduo: z.optional(toolScopedMcpSchema),
   goose: z.optional(toolScopedMcpSchema),
@@ -168,6 +180,7 @@ export const RulesyncMcpFileSchema = z.looseObject({
   vibe: z.optional(toolScopedMcpSchema),
   warp: z.optional(toolScopedMcpSchema),
   warpcli: z.optional(toolScopedMcpSchema),
+  warpfactory: z.optional(toolScopedMcpSchema),
   xum: z.optional(toolScopedMcpSchema),
   zed: z.optional(toolScopedMcpSchema),
 });
@@ -698,7 +711,13 @@ export class RulesyncMcp extends RulesyncFile {
           // `zcodeOauth` is ZCode's OAuth block, re-merged by the zcode
           // generators the same way; it may carry a client secret. `zeroOauth`
           // is the same arrangement for Zero, `factorydroidOauth` for Factory
-          // Droid, and `dshOauth` for DeepSeek Harness.
+          // Droid, and `dshOauth` for DeepSeek Harness. The `copilotcliOauth*`
+          // keys — and the raw `oauthPublicClient` / `oauthGrantType` an earlier
+          // Copilot CLI import left or a copied Copilot CLI entry holds — are
+          // re-merged by the copilotcli generator; only Copilot CLI's OAuth flow
+          // reads them. `copilotcliOidc` and the raw `oidc` are the same
+          // arrangement: the flag makes Copilot CLI attach an OIDC token to
+          // the server, which no other tool's config should ask for.
           // `enabled` is stripped because OpenCode, Kilo, Grok Build
           // and Goose have a NATIVE `enabled` field with different semantics a
           // leaked value would silently collide with.
@@ -727,6 +746,12 @@ export class RulesyncMcp extends RulesyncFile {
               "zeroOauth",
               "factorydroidOauth",
               "dshOauth",
+              "copilotcliOauthPublicClient",
+              "copilotcliOauthGrantType",
+              "oauthPublicClient",
+              "oauthGrantType",
+              "copilotcliOidc",
+              "oidc",
               "oauth_client_id",
               "oauth_client_secret",
               "oauth_callback_port",
@@ -943,9 +968,19 @@ const MCP_BLOCK_KEY_ALIASES: Partial<Record<string, string>> = {
   "kiro-ide": "kiro",
   // Qoder CN writes the same project `.mcp.json` as Qoder in Qoder's shape.
   qodercn: "qoder",
+  // Rovo CLI writes Rovo Dev's `mcp.json` shape under `~/.rovo/`.
+  rovo: "rovodev",
 };
 
 const MCP_IGNORED_ALIAS_SOURCE_KEYS = Object.keys(MCP_BLOCK_KEY_ALIASES);
+
+/**
+ * The block a target that shares no output file reads: its own, or the one it
+ * aliases (`rovo` reads `rovodev`).
+ */
+function ownMcpBlockKey(toolTarget: string): string {
+  return MCP_BLOCK_KEY_ALIASES[toolTarget] ?? toolTarget;
+}
 
 type McpTargetResolution = {
   /** Tool-scoped block keys applied in order (a later block wins per server). */
@@ -970,19 +1005,23 @@ type McpTargetResolution = {
  *   per server on conflict).
  * - `qodercn` reads the `qoder` block at both scopes (Qoder CN writes Qoder's
  *   shape; its project file is Qoder's `.mcp.json`).
- * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode` and `qoder`
- *   (with `qodercn`) share the root `.mcp.json` in PROJECT mode only (their global files
- *   differ: `~/.claude.json`, `~/.codebuddy/.mcp.json`,
- *   `~/.commandcode/mcp.json` and `~/.qoder/settings.json`), so in project
- *   mode the five apply the `claudecode`, `codebuddy`, `commandcode` and
- *   `qoder` blocks in that fixed order (a later block wins per server on
- *   conflict); in global mode each reads its own block.
+ * - `rovo` reads the `rovodev` block (Rovo CLI writes Rovo Dev's shape under
+ *   `~/.rovo/`).
+ * - `claudecode` (and its legacy alias), `codebuddy`, `commandcode`, `qoder`
+ *   (with `qodercn`), `bb` and `copilot` share the root `.mcp.json` in PROJECT
+ *   mode only (their global files differ: `~/.claude.json`,
+ *   `~/.codebuddy/.mcp.json`, `~/.commandcode/mcp.json`,
+ *   `~/.qoder/settings.json` and `~/.copilot/mcp-config.json`; `bb` has no
+ *   global MCP file), so in project mode they all apply the `claudecode`,
+ *   `codebuddy`, `commandcode`, `qoder`, `bb` and `copilot` blocks in that
+ *   fixed order (a later block wins per server on conflict); in global mode
+ *   each reads its own block.
  * - `copilot` and `copilotcli` share `~/.copilot/mcp-config.json` (and the
  *   `disabledMcpServers` toggle in `~/.copilot/settings.json`) in GLOBAL mode
- *   only (their project files differ: `.vscode/mcp.json` and
- *   `.github/mcp.json`), so in global mode both apply the `copilot` and
- *   `copilotcli` blocks in that fixed order (the CLI block wins per server on
- *   conflict); in project mode each reads its own block.
+ *   only (their project files differ: `.mcp.json` and `.github/mcp.json`), so
+ *   in global mode both apply the `copilot` and `copilotcli` blocks in that
+ *   fixed order (the CLI block wins per server on conflict); in project mode
+ *   `copilotcli` reads its own block.
  */
 function resolveMcpTarget({
   toolTarget,
@@ -995,10 +1034,15 @@ function resolveMcpTarget({
   const isQoder = toolTarget === "qoder" || toolTarget === "qodercn";
   if (
     !global &&
-    (isClaudecode || toolTarget === "codebuddy" || toolTarget === "commandcode" || isQoder)
+    (isClaudecode ||
+      toolTarget === "codebuddy" ||
+      toolTarget === "commandcode" ||
+      isQoder ||
+      toolTarget === "bb" ||
+      toolTarget === "copilot")
   ) {
     return {
-      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder"],
+      blockKeys: ["claudecode", "codebuddy", "commandcode", "qoder", "bb", "copilot"],
       acceptedTargetNames: new Set([
         "claudecode",
         "claudecode-legacy",
@@ -1006,6 +1050,8 @@ function resolveMcpTarget({
         "commandcode",
         "qoder",
         "qodercn",
+        "bb",
+        "copilot",
       ]),
     };
   }
@@ -1036,7 +1082,7 @@ function resolveMcpTarget({
       acceptedTargetNames: new Set(["antigravity-ide", "antigravity-cli"]),
     };
   }
-  return { blockKeys: [toolTarget], acceptedTargetNames: new Set([toolTarget]) };
+  return { blockKeys: [ownMcpBlockKey(toolTarget)], acceptedTargetNames: new Set([toolTarget]) };
 }
 
 /**

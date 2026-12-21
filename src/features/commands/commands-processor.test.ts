@@ -7,6 +7,7 @@ import {
   RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_COMMANDS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import {
@@ -1413,11 +1414,30 @@ describe("CommandsProcessor", () => {
     });
   });
 
+  describe("getSimulatedConventionSection", () => {
+    it("wraps every line at 80 columns without splitting inline code or changing the wording", () => {
+      const section = CommandsProcessor.getSimulatedConventionSection();
+
+      expectMarkdownLinesWithin({ text: section, width: 80 });
+      expect(section.split("\n")[0]).toBe("## Simulated Custom Slash Commands");
+      expect(section).toContain(
+        "\nUsers can use the following syntax to invoke a custom command.\n",
+      );
+      expect(section).toContain("\n```txt\ns/<command> [arguments]\n```\n");
+      // The paths are written with forward slashes on every platform.
+      expect(section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "))).toContain(
+        "When users call a custom slash command, you have to look for the markdown file, `.rulesync/commands/{command}.md` (or, for a command installed from a declared source, `.rulesync/commands/.curated/{command}.md`), then execute the contents of that file as the block of operations.",
+      );
+    });
+  });
+
   describe("getToolTargets", () => {
     it("should exclude simulated targets by default", () => {
       const targets = CommandsProcessor.getToolTargets();
       expect(new Set(targets)).toEqual(
         new Set([
+          "aiderdesk",
+          "freehand",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1433,6 +1453,7 @@ describe("CommandsProcessor", () => {
           "continue",
           "copilot",
           "copilotcli-plugin",
+          "crush",
           "cursor",
           "factorydroid",
           "gajaecode",
@@ -1480,6 +1501,8 @@ describe("CommandsProcessor", () => {
       expect(new Set(targets)).toEqual(
         new Set([
           "agentsmd",
+          "aiderdesk",
+          "freehand",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1495,6 +1518,7 @@ describe("CommandsProcessor", () => {
           "continue",
           "copilot",
           "copilotcli-plugin",
+          "crush",
           "cursor",
           "factorydroid",
           "gajaecode",
@@ -1543,6 +1567,8 @@ describe("CommandsProcessor", () => {
       const targets = CommandsProcessor.getToolTargets({ global: true });
       expect(new Set(targets)).toEqual(
         new Set([
+          "aiderdesk",
+          "freehand",
           "antigravity-cli",
           "antigravity-ide",
           "augmentcode",
@@ -1556,6 +1582,7 @@ describe("CommandsProcessor", () => {
           "commandcode",
           "continue",
           "copilot",
+          "crush",
           "cursor",
           "factorydroid",
           "gajaecode",

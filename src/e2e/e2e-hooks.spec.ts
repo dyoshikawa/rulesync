@@ -9,6 +9,7 @@ import { openbitfunGlobalConfigDir } from "../constants/openbitfun-paths.js";
 import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
+  RULESYNC_MCP_RELATIVE_FILE_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import { zeroGlobalConfigDir } from "../constants/zero-paths.js";
@@ -76,6 +77,13 @@ const hooksKeyedEventNames: Record<string, { sessionStart: string; stop: string 
   // key of .codebuddy/settings.json in both scopes; dot-relative commands are
   // anchored with $CODEBUDDY_PROJECT_DIR.
   codebuddy: { sessionStart: "SessionStart", stop: "Stop" },
+  // fx reads Claude-style PascalCase events from the `hooks` key of
+  // .fx/hooks.json in both scopes; dot-relative commands are anchored with
+  // `$FX_PROJECT_DIR`, other commands are written verbatim.
+  fx: { sessionStart: "SessionStart", stop: "Stop" },
+  // Freehand reads its four snake_case events from the `hooks` key of the user
+  // ~/.freehand/config.json (global only); commands are written verbatim.
+  freehand: { sessionStart: "on_session_start", stop: "post_turn" },
   // Command Code stores Claude-style PascalCase events under the `hooks` key
   // of .commandcode/settings.json in both scopes; commands are anchored with
   // $COMMANDCODE_PROJECT_DIR only when they start with `./`.
@@ -174,6 +182,7 @@ function assertPiExtensionHooks({
     expect(generatedContent).toContain(".rulesync/hooks/audit.sh");
   } else if (target === "gajaecode") {
     expect(generatedContent).toContain('from "@gajae-code/coding-agent"');
+    expect(generatedContent).toContain('pi.on("session_context_clear"');
     expect(generatedContent).not.toContain("agent_before_settle");
     expect(generatedContent).not.toContain("session_stop");
     expect(generatedContent).toContain('pi.on("agent_end"');
@@ -205,6 +214,7 @@ const hooksGenerateTargets = [
   { target: "pi", outputPath: join(".pi", "extensions", "rulesync-hooks.ts") },
   { target: "omp", outputPath: join(".omp", "extensions", "rulesync-hooks.ts") },
   { target: "codexcli", outputPath: join(".codex", "hooks.json") },
+  { target: "codexcli-plugin", outputPath: join("hooks", "hooks.json") },
   { target: "openbitfun", outputPath: join(".openbitfun", "config", "hooks.json") },
   { target: "openhands", outputPath: join(".openhands", "hooks.json") },
   { target: "qwencode", outputPath: join(".qwen", "settings.json") },
@@ -233,6 +243,7 @@ const hooksGenerateTargets = [
   { target: "cortexcode", outputPath: join(".cortex", "settings.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },
+  { target: "fx", outputPath: join(".fx", "hooks.json") },
   { target: "commandcode", outputPath: join(".commandcode", "settings.json") },
   { target: "continue", outputPath: join(".continue", "settings.json") },
   { target: "lettacode", outputPath: join(".letta", "settings.json") },
@@ -924,6 +935,57 @@ describe("E2E: hooks", () => {
     ]);
   });
 
+  it("should round-trip qoder QueryEnd and group sequential/async through import and generate", async () => {
+    const testDir = getTestDir();
+
+    // QueryEnd's matcher is the request's final reason; a group's `sequential`
+    // and `async` are read onto its hooks and written back on the group.
+    const qoderHooks = {
+      QueryEnd: [{ matcher: "error", hooks: [{ type: "command", command: "echo failed" }] }],
+      PreToolUse: [
+        {
+          sequential: true,
+          matcher: "Bash",
+          hooks: [
+            { type: "command", command: "echo first" },
+            { type: "command", command: "echo second" },
+          ],
+        },
+        {
+          async: true,
+          matcher: "Bash",
+          hooks: [{ type: "http", url: "https://example.com/audit" }],
+        },
+      ],
+    };
+    await writeFileContent(
+      join(testDir, ".qoder", "settings.json"),
+      JSON.stringify({ hooks: qoderHooks }, null, 2),
+    );
+
+    await runImport({ target: "qoder", features: "hooks" });
+
+    const imported = JSON.parse(
+      await readFileContent(join(testDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.hooks.queryEnd).toEqual([
+      { type: "command", command: "echo failed", matcher: "error" },
+    ]);
+    expect(imported.hooks.preToolUse).toEqual([
+      { type: "command", command: "echo first", sequential: true, matcher: "Bash" },
+      { type: "command", command: "echo second", sequential: true, matcher: "Bash" },
+      { type: "http", url: "https://example.com/audit", async: true, matcher: "Bash" },
+    ]);
+    expect(imported.qoder).toBeUndefined();
+
+    await removeFile(join(testDir, ".qoder", "settings.json"));
+    const { stdout, stderr } = await runGenerate({ target: "qoder", features: "hooks" });
+
+    const generated = JSON.parse(await readFileContent(join(testDir, ".qoder", "settings.json")));
+    expect(generated.hooks).toEqual(qoderHooks);
+    expect(`${stdout}${stderr}`).not.toContain("Skipped matcher hook(s)");
+  });
+
   it("should generate devin hooks", async () => {
     const testDir = getTestDir();
 
@@ -935,6 +997,8 @@ describe("E2E: hooks", () => {
         hooks: {
           preToolUse: [{ matcher: "exec", command: ".rulesync/hooks/pre-run.sh" }],
           stop: [{ command: ".rulesync/hooks/on-stop.sh" }],
+          // Devin-only event (CLI v3000.17.16).
+          sessionTitle: [{ command: ".rulesync/hooks/title.sh" }],
         },
       },
       null,
@@ -952,6 +1016,9 @@ describe("E2E: hooks", () => {
     expect(parsed.Stop).toBeDefined();
     expect(JSON.stringify(parsed)).toContain(".rulesync/hooks/pre-run.sh");
     expect(JSON.stringify(parsed)).toContain(".rulesync/hooks/on-stop.sh");
+    expect(parsed.SessionTitle).toEqual([
+      { hooks: [{ type: "command", command: ".rulesync/hooks/title.sh" }] },
+    ]);
   });
 
   it("should generate reasonix hooks (.reasonix/settings.json, flat per-event arrays)", async () => {
@@ -1293,6 +1360,17 @@ describe("E2E: hooks (import)", () => {
       },
     },
     {
+      // fx reads Claude-style PascalCase events from the `hooks` key of
+      // .fx/hooks.json; SessionStart round-trips to the canonical event.
+      target: "fx",
+      sourcePath: join(".fx", "hooks.json"),
+      sourceContent: {
+        hooks: {
+          SessionStart: [{ hooks: [{ type: "command", command: "echo session started" }] }],
+        },
+      },
+    },
+    {
       // Command Code stores hooks under the `hooks` key of
       // .commandcode/settings.json using Claude-style PascalCase event names;
       // SessionStart round-trips to the canonical `sessionStart` event.
@@ -1463,6 +1541,7 @@ const hooksGlobalTargets = [
   },
   { target: "factorydroid", outputPath: join(".factory", "hooks.json") },
   { target: "deepagents", outputPath: join(".deepagents", "hooks.json") },
+  { target: "deepcode", outputPath: join(".deepcode", "hooks.json") },
   { target: "junie", outputPath: join(".junie", "config.json") },
   { target: "cursor", outputPath: join(".cursor", "hooks.json") },
   { target: "copilot", outputPath: join(".copilot", "hooks", "copilot-ide-hooks.json") },
@@ -1475,6 +1554,8 @@ const hooksGlobalTargets = [
   { target: "cortexcode", outputPath: join(".snowflake", "cortex", "hooks.json") },
   { target: "trae", outputPath: join(".trae", "hooks.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", "settings.json") },
+  { target: "freehand", outputPath: join(".freehand", "config.json") },
+  { target: "fx", outputPath: join(".fx", "hooks.json") },
   { target: "commandcode", outputPath: join(".commandcode", "settings.json") },
   { target: "continue", outputPath: join(".continue", "settings.json") },
   { target: "lettacode", outputPath: join(".letta", "settings.json") },
@@ -2153,6 +2234,85 @@ describe("E2E: hooks (global mode)", () => {
     expect(imported.jcode.hooks.post_tool_feedback).toEqual([
       { type: "command", command: "vale.sh" },
     ]);
+  });
+
+  it("should generate Freehand hooks and MCP servers into one config.json, keeping its other keys", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const configPath = join(homeDir, ".freehand", "config.json");
+
+    await writeFileContent(
+      configPath,
+      JSON.stringify({ model: "claude-opus-5-5", projects: { "/work": "trusted" } }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        version: 1,
+        hooks: {
+          preToolUse: [{ command: "guard.sh", matcher: "Bash", timeout: 10 }],
+          postToolUse: [{ command: "edit-log.sh", matcher: "Edit" }],
+          stop: [{ command: "notify.sh" }],
+        },
+      }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { files: { command: "npx", args: ["-y", "files"] } } }),
+    );
+
+    await runGenerate({
+      target: "freehand",
+      features: "hooks,mcp",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    expect(JSON.parse(await readFileContent(configPath))).toEqual({
+      model: "claude-opus-5-5",
+      projects: { "/work": "trusted" },
+      mcp_servers: { files: { command: "npx", args: ["-y", "files"] } },
+      // Freehand's only tool is bash, so the Edit hook has nowhere to run.
+      hooks: {
+        pre_bash: [{ command: "guard.sh", timeout_s: 10 }],
+        post_turn: [{ command: "notify.sh" }],
+      },
+    });
+
+    // `--delete` never removes the user's settings file.
+    await runGenerate({
+      target: "freehand",
+      features: "hooks,mcp",
+      global: true,
+      deleteFiles: true,
+      env: { HOME_DIR: homeDir },
+    });
+    expect(JSON.parse(await readFileContent(configPath)).model).toBe("claude-opus-5-5");
+  });
+
+  it("should import Freehand hooks from config.json", async () => {
+    const homeDir = getHomeDir();
+    await writeFileContent(
+      join(homeDir, ".freehand", "config.json"),
+      JSON.stringify({
+        hooks: { on_session_start: "start.sh", pre_bash: [{ command: "guard.sh", timeout_s: 5 }] },
+      }),
+    );
+
+    await runImport({
+      target: "freehand",
+      features: "hooks",
+      global: true,
+      env: { HOME_DIR: homeDir },
+    });
+
+    const imported = JSON.parse(
+      await readFileContent(join(homeDir, RULESYNC_HOOKS_RELATIVE_FILE_PATH)),
+    );
+    expect(imported.hooks).toEqual({
+      sessionStart: [{ type: "command", command: "start.sh" }],
+      preToolUse: [{ type: "command", command: "guard.sh", timeout: 5, matcher: "Bash" }],
+    });
   });
 
   it("should generate vibe hooks in home directory", async () => {

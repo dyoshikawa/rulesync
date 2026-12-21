@@ -849,6 +849,47 @@ describe("ClaudecodeHooks", () => {
       ]);
     });
 
+    it("should round-trip stopCancelled as Interrupt with its source matcher, skipping prompt hooks", async () => {
+      await ensureDir(join(testDir, ".claude"));
+      await writeFileContent(join(testDir, ".claude", "settings.json"), JSON.stringify({}));
+
+      const rulesyncHooks = new RulesyncHooks({
+        outputRoot: testDir,
+        relativeDirPath: RULESYNC_RELATIVE_DIR_PATH,
+        relativeFilePath: "hooks.json",
+        fileContent: JSON.stringify({
+          version: 1,
+          hooks: {
+            stopCancelled: [
+              { matcher: "user", command: "log-interrupt.sh" },
+              { type: "prompt", prompt: "Why was this stopped?" },
+            ],
+          },
+        }),
+        validate: false,
+      });
+
+      const claudecodeHooks = await ClaudecodeHooks.fromRulesyncHooks({
+        outputRoot: testDir,
+        rulesyncHooks,
+        validate: false,
+        logger,
+      });
+
+      const parsed = JSON.parse(claudecodeHooks.getFileContent());
+      expect(parsed.hooks.Interrupt).toEqual([
+        { matcher: "user", hooks: [{ type: "command", command: "log-interrupt.sh" }] },
+      ]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(`Skipping a "stopCancelled" prompt hook`),
+      );
+
+      const imported = claudecodeHooks.toRulesyncHooks().getJson();
+      expect(imported.hooks.stopCancelled).toEqual([
+        { type: "command", matcher: "user", command: "log-interrupt.sh" },
+      ]);
+    });
+
     it("should only prefix dot-relative commands with $CLAUDE_PROJECT_DIR", async () => {
       await ensureDir(join(testDir, ".claude"));
       await writeFileContent(join(testDir, ".claude", "settings.json"), JSON.stringify({}));

@@ -23,6 +23,8 @@ import { RulesyncPermissions } from "../features/permissions/rulesync-permission
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { WORKFLOW_FILE_EXTENSION } from "../features/workflows/rulesync-workflow.js";
+import { replaceWorkflowFileExtension } from "../features/workflows/tool-workflow.js";
 import { WorkflowsProcessor } from "../features/workflows/workflows-processor.js";
 import {
   caseFoldIdentity,
@@ -2127,6 +2129,8 @@ const DIR_FEATURE_PATH_RESOLVERS: ReadonlyArray<{
 type ToolPathMapping = {
   rules?: { root?: string; nonRoot?: string };
   dirs: Partial<Record<DirFeature, string>>;
+  /** File extension of the target's workflow scripts (`.dwf.ts` for ZCode). */
+  workflowFileExtension?: string;
 };
 
 /**
@@ -2157,6 +2161,10 @@ function getToolPathMapping(target: ToolTarget): ToolPathMapping {
     }
   }
 
+  if (mapping.dirs.workflows !== undefined) {
+    mapping.workflowFileExtension = WorkflowsProcessor.getFactory(target)?.class.getFileExtension();
+  }
+
   return mapping;
 }
 
@@ -2182,7 +2190,20 @@ function mapToToolPath(relativePath: string, toolPaths: ToolPathMapping): string
     const prefix = `${feature}/`;
     const toolDirPath = toolPaths.dirs[feature];
     if (relativePath.startsWith(prefix) && toolDirPath) {
-      return join(toolDirPath, relativePath.substring(prefix.length));
+      const restPath = relativePath.substring(prefix.length);
+      // A workflow keeps its name but takes the target's extension, so the
+      // processor that loads the temp tree finds it (`a.js` -> `a.dwf.ts`).
+      if (feature === "workflows" && toolPaths.workflowFileExtension) {
+        return join(
+          toolDirPath,
+          replaceWorkflowFileExtension({
+            fileName: restPath,
+            from: WORKFLOW_FILE_EXTENSION,
+            to: toolPaths.workflowFileExtension,
+          }),
+        );
+      }
+      return join(toolDirPath, restPath);
     }
   }
 

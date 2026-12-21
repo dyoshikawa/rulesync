@@ -1,21 +1,35 @@
-import { join } from "node:path";
-
 import { KIRO_PROMPTS_DIR_PATH } from "../../constants/kiro-paths.js";
-import { ValidationResult } from "../../types/ai-file.js";
 import { ToolTarget } from "../../types/tool-targets.js";
-import { readFileContent } from "../../utils/file.js";
-import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { getKiroRelativeDirPath } from "../../utils/kiro.js";
-import { RulesyncCommand, RulesyncCommandFrontmatter } from "./rulesync-command.js";
 import {
-  ToolCommand,
-  ToolCommandForDeletionParams,
-  ToolCommandFromFileParams,
-  ToolCommandFromRulesyncCommandParams,
-  ToolCommandSettablePaths,
-} from "./tool-command.js";
+  PlainMarkdownCommand,
+  type PlainMarkdownCommandImportNotice,
+} from "./plain-markdown-command.js";
+import { RulesyncCommand } from "./rulesync-command.js";
+import { ToolCommandSettablePaths } from "./tool-command.js";
 
-export class KiroCommand extends ToolCommand {
+/**
+ * Prompt file for Kiro.
+ *
+ * Kiro's prompt files are file templates whose content is the prompt: its docs
+ * describe no frontmatter for them (unlike steering files, skills and Markdown
+ * agents), and the open-source Amazon Q Developer CLI that Kiro CLI grew out
+ * of reads the whole `<name>.md` file as the prompt. rulesync therefore writes
+ * the bare body. On import a hand-written frontmatter block is dropped with a
+ * warning and only the body is kept; a block that is not valid YAML stays in
+ * the body (see {@link PlainMarkdownCommand}).
+ *
+ * @see https://kiro.dev/docs/cli/chat/manage-prompts/
+ * @see https://github.com/aws/amazon-q-developer-cli/blob/main/crates/chat-cli/src/cli/chat/cli/prompts.rs
+ */
+export class KiroCommand extends PlainMarkdownCommand {
+  static readonly importNotice: PlainMarkdownCommandImportNotice = {
+    label: "Kiro prompts",
+    keptReason: "Kiro documents no frontmatter for prompt files: the file content is the prompt.",
+    droppedReason:
+      "Kiro documents no frontmatter for prompt files and would send it as part of the prompt, so only the body is kept.",
+  };
+
   // Kiro reads prompts from `.kiro/prompts/` (workspace) and, for the Kiro
   // CLI, also from `~/.kiro/prompts/` (global, local takes precedence). Both
   // scopes share the same relative path; the home-directory root is applied
@@ -37,85 +51,10 @@ export class KiroCommand extends ToolCommand {
     return "kiro";
   }
 
-  toRulesyncCommand(): RulesyncCommand {
-    const rulesyncFrontmatter: RulesyncCommandFrontmatter = {
-      targets: ["*"],
-    };
-
-    return new RulesyncCommand({
-      outputRoot: process.cwd(),
-      frontmatter: rulesyncFrontmatter,
-      body: this.getFileContent(),
-      relativeDirPath: RulesyncCommand.getSettablePaths().relativeDirPath,
-      relativeFilePath: this.relativeFilePath,
-      validate: true,
-    });
-  }
-
-  static fromRulesyncCommand({
-    outputRoot = process.cwd(),
-    rulesyncCommand,
-    validate = true,
-    global = false,
-  }: ToolCommandFromRulesyncCommandParams): KiroCommand {
-    const paths = this.getSettablePaths({ global });
-
-    return new this({
-      outputRoot: outputRoot,
-      fileContent: rulesyncCommand.getBody(),
-      relativeDirPath: paths.relativeDirPath,
-      relativeFilePath: rulesyncCommand.getRelativeFilePath(),
-      validate,
-    });
-  }
-
-  validate(): ValidationResult {
-    return { success: true, error: null };
-  }
-
-  getBody(): string {
-    return this.getFileContent();
-  }
-
   static isTargetedByRulesyncCommand(rulesyncCommand: RulesyncCommand): boolean {
     return this.isTargetedByRulesyncCommandDefault({
       rulesyncCommand,
       toolTarget: "kiro",
-    });
-  }
-
-  static async fromFile({
-    outputRoot = process.cwd(),
-    relativeFilePath,
-    validate = true,
-    global = false,
-  }: ToolCommandFromFileParams): Promise<KiroCommand> {
-    const paths = this.getSettablePaths({ global });
-    const filePath = join(outputRoot, paths.relativeDirPath, relativeFilePath);
-
-    const fileContent = await readFileContent(filePath);
-    const { body: content } = parseFrontmatter(fileContent, filePath);
-
-    return new this({
-      outputRoot: outputRoot,
-      relativeDirPath: paths.relativeDirPath,
-      relativeFilePath,
-      fileContent: content.trim(),
-      validate,
-    });
-  }
-
-  static forDeletion({
-    outputRoot = process.cwd(),
-    relativeDirPath,
-    relativeFilePath,
-  }: ToolCommandForDeletionParams): KiroCommand {
-    return new this({
-      outputRoot,
-      relativeDirPath,
-      relativeFilePath,
-      fileContent: "",
-      validate: false,
     });
   }
 }

@@ -28,6 +28,7 @@ import {
   serializeSharedConfig,
   serializeSharedConfigFile,
   SHARED_CONFIG_OWNERSHIP,
+  SHARED_MARKDOWN_OWNERSHIP,
   stringifySharedConfig,
   TAKT_CONFIG_SHARED_FILE_KEY,
   VIBE_CONFIG_SHARED_FILE_KEY,
@@ -1455,10 +1456,27 @@ describe("SHARED_CONFIG_OWNERSHIP", () => {
     }
   });
 
+  it("declares exactly the writer features the registry derives per shared Markdown file", () => {
+    const derived = new Map(deriveSharedFileWriters().map((w) => [w.key, [...w.features]]));
+    for (const [fileKey, declaration] of Object.entries(SHARED_MARKDOWN_OWNERSHIP)) {
+      expect(
+        Object.keys(declaration.features).toSorted(),
+        `Markdown ownership declaration for '${fileKey}' out of sync with the registry-derived writers`,
+      ).toEqual(derived.get(fileKey) ?? []);
+      // A Markdown file is never parsed by the gateway, so it must not also be
+      // declared as a config file.
+      expect(SHARED_CONFIG_OWNERSHIP[fileKey]).toBeUndefined();
+    }
+  });
+
   it("accounts for every registry-derived shared file with an ownership declaration", () => {
     const unaccounted = deriveSharedFileWriters()
       .map((writer) => writer.key)
-      .filter((key) => SHARED_CONFIG_OWNERSHIP[key] === undefined);
+      .filter(
+        (key) =>
+          SHARED_CONFIG_OWNERSHIP[key] === undefined &&
+          SHARED_MARKDOWN_OWNERSHIP[key] === undefined,
+      );
     expect(
       unaccounted,
       "a shared file appeared without an ownership decision; declare it in SHARED_CONFIG_OWNERSHIP",
@@ -1761,8 +1779,8 @@ describe("applySharedConfigPatch", () => {
   });
 
   it("preserves a JSONC file's comments end-to-end", () => {
-    // `.vscode/mcp.json` is the file VS Code's own "MCP: Add Server" scaffold
-    // writes a comment into, so a regeneration must not strip it.
+    // A JSONC file such as `.xum/mcp.jsonc` may carry comments the user (or
+    // the tool's own scaffold) wrote, so a regeneration must not strip them.
     const existingContent = [
       "// For more info, visit https://aka.ms/vscode-add-mcp",
       "{",
@@ -1775,7 +1793,7 @@ describe("applySharedConfigPatch", () => {
     ].join("\n");
 
     const result = applySharedConfigPatch({
-      fileKey: ".vscode/mcp.json",
+      fileKey: ".xum/mcp.jsonc",
       feature: "mcp",
       existingContent,
       patch: { servers: { fresh: { command: "node" } } },
@@ -1947,10 +1965,10 @@ describe("diffSharedConfigOwnedKeys", () => {
     ).toEqual([{ action: "delete", key: "mcp_servers", keyPath: ["mcp_servers"] }]);
   });
 
-  it("should report a retracted servers key in .vscode/mcp.json and mcp_servers in .vibe/config.toml as deletions", () => {
+  it("should report a retracted servers key in .xum/mcp.jsonc and mcp_servers in .vibe/config.toml as deletions", () => {
     expect(
       diffSharedConfigOwnedKeys({
-        fileKey: ".vscode/mcp.json",
+        fileKey: ".xum/mcp.jsonc",
         existingContent: JSON.stringify({ inputs: [], servers: { foo: { command: "foo" } } }),
         newContent: JSON.stringify({ inputs: [] }),
       }),

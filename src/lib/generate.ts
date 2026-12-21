@@ -1,4 +1,4 @@
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 import { intersection } from "es-toolkit";
 
@@ -19,14 +19,17 @@ import { McpProcessor } from "../features/mcp/mcp-processor.js";
 import { ModelsProcessor } from "../features/models/models-processor.js";
 import { PermissionsProcessor } from "../features/permissions/permissions-processor.js";
 import { RulesyncPermissions } from "../features/permissions/rulesync-permissions.js";
-import { RulesProcessor } from "../features/rules/rules-processor.js";
+import { type ClaudecodeRulesCoTarget, RulesProcessor } from "../features/rules/rules-processor.js";
 import { ensureAntigravityPluginManifests } from "../features/shared/antigravity-plugin-manifest.js";
+import { ensureCodexcliPluginManifests } from "../features/shared/codexcli-plugin-manifest.js";
+import { ensureCommandcodePluginManifests } from "../features/shared/commandcode-plugin-manifest.js";
 import { ensureCopilotcliPluginManifests } from "../features/shared/copilotcli-plugin-manifest.js";
 import {
   activateHermesProjectPlugins,
   type HermesProjectPluginName,
 } from "../features/shared/hermes-project-plugin-activation.js";
 import { mergePluginManifestResults } from "../features/shared/plugin-manifest-writer.js";
+import { PreservedSkillNames } from "../features/skills/preserved-skill-names.js";
 import { withRulesyncSkillCache } from "../features/skills/rulesync-skill-cache.js";
 import { RulesyncSkill } from "../features/skills/rulesync-skill.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
@@ -41,7 +44,7 @@ import type { Feature, FeatureOptions } from "../types/features.js";
 import { getProcessorRegistryEntry } from "../types/processor-registry.js";
 import type { RulesyncFile } from "../types/rulesync-file.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { stripControlCharacters } from "../utils/control-characters.js";
+import { quoteForLog, stripControlCharacters } from "../utils/control-characters.js";
 import { formatError } from "../utils/error.js";
 import {
   directoryExists,
@@ -59,7 +62,7 @@ import {
   isPackagingToolTarget,
 } from "../utils/plugin-root.js";
 import { withPreviewWriteOverlay } from "../utils/preview-write-overlay.js";
-import type { FeatureGenerateResult } from "../utils/result.js";
+import { type FeatureGenerateResult, writeResultHasDiff } from "../utils/result.js";
 import { getRulesyncSourceCandidates } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
@@ -75,6 +78,7 @@ import {
 import { scheduleRetiredTargetSweeps } from "./retire-targets.js";
 import { deriveSharedWriteSteps } from "./shared-file-derive.js";
 import { createSharedRootSelectionWatch } from "./shared-root-selection-watch.js";
+import { loadSkillSweepCandidates } from "./skill-sweep-candidates.js";
 
 export type GenerateResult = {
   rulesCount: number;
@@ -117,6 +121,14 @@ export type GenerateResult = {
    */
   sourceLoadFailedFeatures: GenerationStepId[];
   /**
+   * True when the `--delete` orphan sweep (or `--retire-targets`) could not
+   * delete a file or directory it decided on. Each one was warned about, and
+   * none is in `deletedPathsByFeature`; `hasDiff` is set, since the outputs
+   * are not up to date. Never set under `--dry-run` or `--check`, which delete
+   * nothing.
+   */
+  hasFailedRemoval: boolean;
+  /**
    * The paths the `--delete` orphan sweep removed — or, under `--dry-run` and
    * `--check`, would remove — per feature, relative to the output root like
    * the `*Paths` lists above and sorted, together with the files a write
@@ -134,6 +146,16 @@ export type GenerateResult = {
    * the write touched. A feature that touched no key is absent.
    */
   keyOperationsByFeature: Partial<Record<GenerationStepId, readonly KeyOperation[]>>;
+  /**
+   * The files whose write was refused (see `AiFile.describeWriteRefusal`) per
+   * feature, sorted: left as they are, with a warning, although they are not
+   * what this run would make them, so `hasDiff` is set and `--check` fails on
+   * them. A feature that refused nothing is absent. Unlike the `*Paths` lists
+   * above, each path is named the way its warning names it: relative to the
+   * working directory when the file is inside it, absolute otherwise, so the
+   * same file under two output roots is listed for each.
+   */
+  refusedPathsByFeature: Partial<Record<GenerationStepId, readonly string[]>>;
 };
 
 /**
@@ -176,9 +198,11 @@ async function processFeatureGeneration<T extends AiFile>(params: {
   const writeResult = await processor.writeAiFiles(filesToCheck);
   totalCount += writeResult.count;
   allPaths.push(...writeResult.paths);
-  if (writeResult.count > 0 || (writeResult.deletedPaths?.length ?? 0) > 0) hasDiff = true;
+  // A refused write counts too: the file is not what this run would make it.
+  if (writeResultHasDiff(writeResult)) hasDiff = true;
   sweepPlan.recordKeyOperations(writeResult.keyOperations ?? []);
   sweepPlan.recordDeletedPaths(writeResult.deletedPaths ?? []);
+  sweepPlan.recordRefusedPaths(writeResult.refusedPaths ?? []);
 
   // Registered even when the write was a no-op (unchanged content), a dry run, or
   // skipped for root-file ownership: what protects a path from a sibling target's
@@ -208,10 +232,13 @@ async function processFeatureGeneration<T extends AiFile>(params: {
           }),
           toolFiles,
         );
-        return orphanCount > 0;
+        // A file that could not be deleted is not in the count, and is still
+        // a change this run owes.
+        return orphanCount > 0 || processor.hasFailedRemoval();
       },
       reportDeleted: () => processor.getRemovedPaths(),
       reportWritten: () => processor.getSweepWrites(),
+      reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
   }
 
@@ -220,6 +247,7 @@ async function processFeatureGeneration<T extends AiFile>(params: {
     paths: allPaths,
     hasDiff,
     sourceLoadFailed: processor.hasRulesyncSourceLoadFailure(),
+    generatedFilePaths: toolFiles.map((f) => f.getFilePath()),
   };
 }
 
@@ -266,8 +294,10 @@ async function processDirFeatureGeneration(params: {
   processor: DirFeatureProcessor;
   toolDirs: AiDir[];
   sweepPlan: OrphanSweepPlan;
+  /** The list form of `preserveUnownedSkills`, shared by every target of the run. */
+  preservedSkills: PreservedSkillNames;
 }): Promise<FeatureGenerateResult> {
-  const { config, processor, toolDirs, sweepPlan } = params;
+  const { config, processor, toolDirs, sweepPlan, preservedSkills } = params;
 
   let totalCount = 0;
   const allPaths: string[] = [];
@@ -323,16 +353,32 @@ async function processDirFeatureGeneration(params: {
     // records which of them an earlier run wrote: a skill another installer put
     // in a shared root and a stale one Rulesync generated look the same. The
     // in-directory sweep below still runs, since a directory this run
-    // generates owns its whole tree either way.
+    // generates owns its whole tree either way. The list form keeps only the
+    // skills it names, so a skill removed from `.rulesync/skills/` is still
+    // swept while the named third-party ones stay.
     const preserveUnownedSkills = config.getPreserveUnownedSkills();
     sweepPlan.defer({
       sweep: async () => {
+        // Every name on disk under the swept skills directories counts as
+        // found, swept or not — a linked skill, a hidden one, a command's skill
+        // — and so does every name this run generated, even when a preview
+        // (`--dry-run`, `--check`) has not written it. A `<name>.md` counts
+        // under its stem only for a tool whose skills can be flat files (see
+        // `listSweepRootEntryNames`).
+        if (preservedSkills.hasNames()) {
+          preservedSkills.observe([
+            ...toolDirs.map((d) => d.getDirName()),
+            ...(await processor.listSweepRootEntryNames()),
+          ]);
+        }
         const orphanDirCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanAiDirs(
-              await sweepPlan.rejectClaimed({
-                items: await processor.loadToolDirsToDelete(),
-                getPath: (d) => d.getDirPath(),
+              await loadSkillSweepCandidates({
+                processor,
+                sweepPlan,
+                kind: "directory",
+                preserved: preservedSkills,
               }),
               toolDirs,
             );
@@ -344,13 +390,11 @@ async function processDirFeatureGeneration(params: {
         const orphanFileCount = preserveUnownedSkills
           ? 0
           : await processor.removeOrphanFlatFiles({
-              existingFlatFiles: await sweepPlan.rejectClaimed({
-                items: await processor.loadToolFlatFilesToDelete(),
-                // The directory stands in for a candidate that names no file, so
-                // the key is always a real path. Nothing is lost by it: such a
-                // candidate is not deletable either way — the sweep refuses it,
-                // and a claim on the shared root drops it before that.
-                getPath: (d) => d.getFlatFilePath() ?? d.getDirPath(),
+              existingFlatFiles: await loadSkillSweepCandidates({
+                processor,
+                sweepPlan,
+                kind: "flatFile",
+                preserved: preservedSkills,
               }),
               generatedDirs: toolDirs,
             });
@@ -381,9 +425,14 @@ async function processDirFeatureGeneration(params: {
           isClaimed: (path) => sweepPlan.isGeneratedExactly({ path }),
         });
 
-        return orphanDirCount + orphanFileCount + orphanInDirCount > 0;
+        // A directory that could not be deleted is in none of the counts, and
+        // is still a change this run owes: the outputs are not up to date.
+        return (
+          orphanDirCount + orphanFileCount + orphanInDirCount > 0 || processor.hasFailedRemoval()
+        );
       },
       reportDeleted: () => processor.getRemovedPaths(),
+      reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
   }
 
@@ -422,10 +471,11 @@ async function processEmptyFeatureGeneration(params: {
         ).filter((f) => !skipFilePaths?.has(f.getRelativePathFromCwd()));
 
         const orphanCount = await processor.removeOrphanAiFiles(filesToDelete, []);
-        return orphanCount > 0;
+        return orphanCount > 0 || processor.hasFailedRemoval();
       },
       reportDeleted: () => processor.getRemovedPaths(),
       reportWritten: () => processor.getSweepWrites(),
+      reportFailedRemoval: () => processor.hasFailedRemoval(),
     });
   }
 
@@ -880,6 +930,65 @@ async function warnSkillSubagentNameCollisions(params: {
   }
 }
 
+/**
+ * Create the root manifests the Agent Plugins packaging targets need in each
+ * of their output roots (project mode only), after the features were written.
+ */
+async function ensurePackagingPluginManifests({
+  config,
+  logger,
+  resultsById,
+}: {
+  config: Config;
+  logger: Logger;
+  resultsById: ReadonlyMap<GenerationStepId, FeatureGenerateResult>;
+}): Promise<FeatureGenerateResult> {
+  const antigravityPluginManifestResult = await ensureAntigravityPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("antigravity-plugin")
+        ? config.getOutputRoots("antigravity-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const copilotcliPluginManifestResult = await ensureCopilotcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("copilotcli-plugin")
+        ? config.getOutputRoots("copilotcli-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const commandcodePluginManifestResult = await ensureCommandcodePluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("commandcode-plugin")
+        ? config.getOutputRoots("commandcode-plugin")
+        : [],
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  const codexcliPluginManifestResult = await ensureCodexcliPluginManifests({
+    outputRoots:
+      !config.getGlobal() && config.getTargets().includes("codexcli-plugin")
+        ? config.getOutputRoots("codexcli-plugin")
+        : [],
+    // Only when this run generates hooks for the target; otherwise the
+    // manifest step falls back to the hooks file already on disk.
+    generatedHooksFilePaths: config.getFeatures("codexcli-plugin").includes("hooks")
+      ? (resultsById.get("hooks")?.generatedFilePaths ?? [])
+      : undefined,
+    deleteOrphans: config.getDelete(),
+    dryRun: config.isPreviewMode(),
+    logger,
+  });
+  return mergePluginManifestResults([
+    antigravityPluginManifestResult,
+    copilotcliPluginManifestResult,
+    commandcodePluginManifestResult,
+    codexcliPluginManifestResult,
+  ]);
+}
+
 async function collectHermesProjectPluginNames({
   config,
   resultsById,
@@ -1122,26 +1231,11 @@ async function generateInWriteLandingScope(params: {
 
   // Written after the sweep, which never claims the manifest, so `--delete`
   // cannot remove one this run just created.
-  const antigravityPluginManifestResult = await ensureAntigravityPluginManifests({
-    outputRoots:
-      !config.getGlobal() && config.getTargets().includes("antigravity-plugin")
-        ? config.getOutputRoots("antigravity-plugin")
-        : [],
-    dryRun: config.isPreviewMode(),
+  const pluginManifestResult = await ensurePackagingPluginManifests({
+    config,
     logger,
+    resultsById,
   });
-  const copilotcliPluginManifestResult = await ensureCopilotcliPluginManifests({
-    outputRoots:
-      !config.getGlobal() && config.getTargets().includes("copilotcli-plugin")
-        ? config.getOutputRoots("copilotcli-plugin")
-        : [],
-    dryRun: config.isPreviewMode(),
-    logger,
-  });
-  const pluginManifestResult = mergePluginManifestResults([
-    antigravityPluginManifestResult,
-    copilotcliPluginManifestResult,
-  ]);
 
   if (!skillsResult) {
     throw new Error("Skills generation step did not run.");
@@ -1202,8 +1296,10 @@ async function generateInWriteLandingScope(params: {
     hasDiff,
     sourceLoadFailed: sourceLoadFailedFeatures.length > 0,
     sourceLoadFailedFeatures,
+    hasFailedRemoval: sweepPlan.hasFailedRemoval(),
     deletedPathsByFeature: Object.fromEntries(sweepPlan.getDeletedPathsByFeature()),
     keyOperationsByFeature: Object.fromEntries(sweepPlan.getKeyOperationsByFeature()),
+    refusedPathsByFeature: Object.fromEntries(sweepPlan.getRefusedPathsByFeature()),
   };
 }
 
@@ -1328,7 +1424,8 @@ function createSkippedRootFileCheck({
     verify: async ({ isOwnerProcessed, createOwnerProcessor }) => {
       let count = 0;
       const paths: string[] = [];
-      let removedAny = false;
+      const refusedPaths: string[] = [];
+      let hasDiff = false;
       let sourceLoadFailed = false;
 
       for (const [outputRoot, skipped] of skippedByRoot) {
@@ -1369,11 +1466,12 @@ function createSkippedRootFileCheck({
           const result = await expected.processor.writeAiFiles([expected.toolFile]);
           count += result.count;
           paths.push(...result.paths);
-          if ((result.deletedPaths?.length ?? 0) > 0) removedAny = true;
+          refusedPaths.push(...(result.refusedPaths ?? []));
+          if (writeResultHasDiff(result)) hasDiff = true;
         }
       }
 
-      return { count, paths, hasDiff: count > 0 || removedAny, sourceLoadFailed };
+      return { count, paths, refusedPaths, hasDiff, sourceLoadFailed };
     },
   };
 }
@@ -1413,6 +1511,70 @@ async function loadConfigFileSkills({
     }
   }
   return skills;
+}
+
+/**
+ * Whether the `claudecode` target writes rules into the output root of
+ * `toolTarget`, for a target whose tool also reads `.claude/rules/` (Amp):
+ * that target then leaves the non-root rules claudecode writes there out of
+ * its own output. Every condition leans toward keeping that target's own
+ * copy, since a dropped copy loses the rule for it:
+ *
+ * - claudecode generates rules in this run, so the files are written now (a
+ *   claudecode target of the configuration file alone does not count:
+ *   `.claude/rules/` may not exist, e.g. in a fresh clone that ignores it).
+ * - The output root is the project root: Amp reads `.claude/rules/` at the
+ *   workspace root only.
+ * - No other target that writes the same root file or non-root directory
+ *   (`agentsmd` writes `AGENTS.md` and `.agents/memories/` too) generates
+ *   rules into that root, in this run or in a run over the configuration
+ *   file's targets: its files would otherwise lose their references, or be
+ *   swept as this target's orphans.
+ *
+ * Project scope only.
+ */
+function getClaudecodeRulesCoTarget({
+  config,
+  toolTarget,
+  outputRoot,
+}: {
+  config: Config;
+  toolTarget: ToolTarget;
+  outputRoot: string;
+}): ClaudecodeRulesCoTarget | undefined {
+  if (config.getGlobal() || !RulesProcessor.getFactory(toolTarget)?.meta.readsClaudecodeRulesDir) {
+    return undefined;
+  }
+  const resolvedOutputRoot = resolve(outputRoot);
+  if (resolvedOutputRoot !== resolve(process.cwd())) {
+    return undefined;
+  }
+  const writesIntoOutputRoot = (target: ToolTarget): boolean =>
+    config.getOutputRoots(target).some((root) => resolve(root) === resolvedOutputRoot);
+  const claudecode: ToolTarget = "claudecode";
+  if (
+    !config.getTargets().includes(claudecode) ||
+    !config.getFeatures(claudecode).includes("rules") ||
+    !writesIntoOutputRoot(claudecode)
+  ) {
+    return undefined;
+  }
+  const otherRuleTargets = new Set<ToolTarget>([
+    ...config.getTargets().filter((target) => config.getFeatures(target).includes("rules")),
+    ...config
+      .getConfigFileTargets()
+      .filter((target) => config.getConfigFileFeatures(target).includes("rules")),
+  ]);
+  for (const otherTarget of otherRuleTargets) {
+    if (otherTarget === toolTarget || otherTarget === claudecode) continue;
+    if (
+      writesIntoOutputRoot(otherTarget) &&
+      RulesProcessor.sharesProjectRulePaths({ toolTarget, otherTarget })
+    ) {
+      return undefined;
+    }
+  }
+  return { featureOptions: getRulesFeatureOptions(config, claudecode) };
 }
 
 async function generateRulesCore(params: {
@@ -1470,6 +1632,7 @@ async function generateRulesCore(params: {
       featureOptions,
       delete: config.getDelete(),
       preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
+      claudecodeRulesCoTarget: getClaudecodeRulesCoTarget({ config, toolTarget, outputRoot }),
       dryRun: config.isPreviewMode(),
       logger,
     });
@@ -1494,6 +1657,7 @@ async function generateRulesCore(params: {
     : new Map<string, ToolTarget>();
 
   const skippedRootFileCheck = createSkippedRootFileCheck({ rootFileOwner });
+  const generateWarningScans = new Map<unknown, Map<string, Promise<string[]>>>();
 
   for (const toolTarget of toolTargets) {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -1510,6 +1674,7 @@ async function generateRulesCore(params: {
       });
 
       const rulesyncFiles = await processor.loadRulesyncFiles();
+      await processor.warnForGenerate(generateWarningScans);
 
       const skipFilePaths = new Set<string>();
       if (isCheck) {
@@ -1578,6 +1743,7 @@ async function generateRulesCore(params: {
     });
     totalCount += skippedResult.count;
     allPaths.push(...skippedResult.paths);
+    sweepPlan.recordRefusedPaths(skippedResult.refusedPaths ?? []);
     if (skippedResult.hasDiff) hasDiff = true;
     if (skippedResult.sourceLoadFailed) sourceLoadFailed = true;
   }
@@ -1707,6 +1873,7 @@ async function generateFileFeatureCore(params: {
 
   let totalCount = 0;
   const allPaths: string[] = [];
+  const generatedFilePaths: string[] = [];
   let hasDiff = false;
   let sourceLoadFailed = false;
 
@@ -1743,12 +1910,13 @@ async function generateFileFeatureCore(params: {
 
       totalCount += result.count;
       allPaths.push(...result.paths);
+      generatedFilePaths.push(...(result.generatedFilePaths ?? []));
       if (result.hasDiff) hasDiff = true;
       if (result.sourceLoadFailed) sourceLoadFailed = true;
     }
   }
 
-  return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed };
+  return { count: totalCount, paths: allPaths, hasDiff, sourceLoadFailed, generatedFilePaths };
 }
 
 type FeatureCoreParams = {
@@ -1903,6 +2071,7 @@ async function generateSkillsCore(params: {
     featureName: "skills",
     logger,
   });
+  const preservedSkills = new PreservedSkillNames({ names: config.getPreservedSkillNames() });
 
   for (const toolTarget of toolTargets) {
     for (const outputRoot of config.getOutputRoots(toolTarget)) {
@@ -1939,6 +2108,7 @@ async function generateSkillsCore(params: {
         processor,
         toolDirs,
         sweepPlan,
+        preservedSkills,
       });
 
       totalCount += result.count;
@@ -1946,6 +2116,23 @@ async function generateSkillsCore(params: {
       if (result.hasDiff) hasDiff = true;
       if (result.sourceLoadFailed) sourceLoadFailed = true;
     }
+  }
+
+  // Queued after every target's sweep, so it sees what all of them found: a
+  // listed name no swept skills directory holds is most likely a typo, and
+  // would otherwise silently protect nothing.
+  if (config.getDelete() && preservedSkills.hasNames()) {
+    sweepPlan.defer({
+      sweep: async () => {
+        for (const name of preservedSkills.getUnmatchedNames()) {
+          logger.warn(
+            `"preserveUnownedSkills" lists ${quoteForLog(name)}, but no skill of that name was ` +
+              "found in the skills directories swept by this run; check the name for a typo.",
+          );
+        }
+        return false;
+      },
+    });
   }
 
   return { count: totalCount, paths: allPaths, skills: allSkills, hasDiff, sourceLoadFailed };

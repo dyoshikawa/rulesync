@@ -1,3 +1,4 @@
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -515,6 +516,25 @@ root: true
         }),
       ).rejects.toThrow();
     });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "should report a rule file it could not delete instead of claiming success",
+      async () => {
+        const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+        await writeFileContent(join(rulesDir, "locked.md"), "---\nroot: false\n---\n# Locked\n");
+        await chmod(rulesDir, 0o555);
+        try {
+          await expect(
+            ruleTools.deleteRule.execute({
+              relativePathFromCwd: join(RULESYNC_RULES_RELATIVE_DIR_PATH, "locked.md"),
+            }),
+          ).rejects.toThrow(/^Failed to delete rule file .*locked\.md: .*EACCES/);
+        } finally {
+          await chmod(rulesDir, 0o755);
+        }
+        expect(await readFileContent(join(rulesDir, "locked.md"))).toContain("# Locked");
+      },
+    );
 
     it("should succeed when deleting non-existent rule (idempotent)", async () => {
       const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);

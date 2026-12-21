@@ -88,6 +88,53 @@ const CanonicalPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
 });
 
+/**
+ * The GitLab Duo CLI local sandbox policy, `~/.gitlab/duo/sandbox.json`
+ * (generally available in Duo CLI 10.8.0). The file is user-only — there is no
+ * project-level policy file — and Duo rejects any unknown key: an invalid file
+ * makes sandboxed workflows and stdio MCP servers refuse to start, so every
+ * level here is strict, surfacing a typo on the rulesync source instead.
+ *
+ * @see https://docs.gitlab.com/editor_extensions/local_sandbox/
+ * @see https://gitlab.com/gitlab-org/editor-extensions/gitlab-lsp/-/blob/main/docs/developer/sandbox-user-config.md
+ */
+export const GitlabduoSandboxSchema = z.strictObject({
+  filesystem: z.optional(
+    z.strictObject({
+      allowRead: z.optional(z.array(z.string())),
+      denyRead: z.optional(z.array(z.string())),
+      allowWrite: z.optional(z.array(z.string())),
+      denyWrite: z.optional(z.array(z.string())),
+    }),
+  ),
+  network: z.optional(
+    z.strictObject({
+      allowedDomains: z.optional(z.array(z.string())),
+      deniedDomains: z.optional(z.array(z.string())),
+      // Read by Duo CLI 10.3.0 and later (macOS only).
+      allowLocalBinding: z.optional(z.boolean()),
+    }),
+  ),
+  srt: z.optional(
+    z.strictObject({
+      enableWeakerNestedSandbox: z.optional(z.boolean()),
+      ignoreViolations: z.optional(z.record(z.string(), z.array(z.string()))),
+    }),
+  ),
+});
+export type GitlabduoSandbox = z.infer<typeof GitlabduoSandboxSchema>;
+
+/**
+ * Tool-scoped override block for GitLab Duo CLI: the canonical tool-scoped
+ * `permission` block plus `sandbox`, the local sandbox policy written to
+ * `~/.gitlab/duo/sandbox.json` by `--global` generate (see
+ * {@link GitlabduoSandboxSchema}).
+ */
+const GitlabduoPermissionsOverrideSchema = z.looseObject({
+  permission: z.optional(ToolScopedPermissionSchema),
+  sandbox: z.optional(GitlabduoSandboxSchema),
+});
+
 /** The most domains Grok accepts in `[toolset.web_search] allowed_domains`. */
 export const GROKBUILD_WEB_SEARCH_ALLOWED_DOMAINS_MAX = 5;
 
@@ -466,6 +513,25 @@ const OmpPermissionsOverrideSchema = z.looseObject({
 });
 export type OmpPermissionsOverride = z.infer<typeof OmpPermissionsOverrideSchema>;
 
+/**
+ * One `[[skills.config]]` entry of Kimi's user `config.toml`. Kimi requires
+ * `enabled` and exactly one non-empty `name` or `path`, and rejects the whole
+ * `[skills]` table otherwise, so the same rule is checked here.
+ *
+ * @see https://github.com/MoonshotAI/kimi-code/blob/%40moonshot-ai/kimi-code%402.10.1/packages/agent-core-v2/src/features/skill/catalog/configSection.ts
+ */
+export const KimiCodeSkillConfigEntrySchema = z
+  .looseObject({
+    name: z.optional(z.string().check(z.minLength(1))),
+    path: z.optional(z.string().check(z.minLength(1))),
+    enabled: z.boolean(),
+  })
+  .check(
+    z.refine((entry) => (entry.name === undefined) !== (entry.path === undefined), {
+      message: 'A Kimi Code skills.config entry needs exactly one of "name" or "path"',
+    }),
+  );
+
 const KimiCodePermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
   defaultPermissionMode: z.optional(z.enum(["manual", "yolo", "auto"])),
@@ -504,6 +570,20 @@ const KimiCodePermissionsOverrideSchema = z.looseObject({
     z.looseObject({
       enabled: z.optional(z.array(z.string())),
       disabled: z.optional(z.array(z.string())),
+    }),
+  ),
+  /**
+   * Kimi's `[skills]` table (Kimi Code 2.10.1): `[[skills.config]]` entries
+   * that turn a discovered skill off (or back on) by `name` or by the absolute
+   * `path` of its `SKILL.md`, without editing the skill. The last matching
+   * entry wins. Global scope only, like the Codex CLI `skills` override.
+   *
+   * @see https://moonshotai.github.io/kimi-code/en/configuration/config-files.html#skills
+   * @see https://github.com/MoonshotAI/kimi-code/pull/6135
+   */
+  skills: z.optional(
+    z.looseObject({
+      config: z.optional(z.array(KimiCodeSkillConfigEntrySchema)),
     }),
   ),
 });
@@ -1449,43 +1529,45 @@ const TaktPermissionsOverrideSchema = z.looseObject({
   workflow_runtime_prepare: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
   workflow_command_gates: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
   workflow_system_commands: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
+  workflow_machine_checks: z.optional(z.object({ custom_scripts: z.optional(z.boolean()) })),
   sync_conflict_resolver: z.optional(z.object({ auto_approve_tools: z.optional(z.boolean()) })),
   allow_git_hooks: z.optional(z.boolean()),
   allow_git_filters: z.optional(z.boolean()),
 });
 
 /**
- * Tool-scoped override block for Amp. Amp's `amp.permissions` array and sibling
- * settings carry shapes the canonical per-command allow/ask/deny model can't
- * express, so they are authored here and merged into the shared Amp settings
- * file, while the shared `permission` block continues to drive the canonical
- * `amp.permissions` (allow/ask/reject) + `amp.tools.disable` entries:
- * - `permissions` — extra `amp.permissions` entries with non-`cmd` matchers
- *   (`path`/`url`/`query`/…), regex/array match values, `context`
- *   (`thread`/`subagent`), `delegate` (+`to`), or `reject` (+`message`). These
- *   are appended AFTER the canonical-generated entries (Amp is first-match-wins,
- *   so generated allow/ask/reject rules take precedence; authored entries act as
- *   later fallbacks), preserving author order.
- * - `mcpPermissions` — Amp's `amp.mcpPermissions` array (`{ matches, action }`).
- * - `guardedFiles` — `amp.guardedFiles.allowlist` (globs allowed without
- *   confirmation).
- * - `dangerouslyAllowAll` — `amp.dangerouslyAllowAll` (disable all confirmation).
- * Kept `looseObject` (verbatim passthrough). Both project and global scope are
- * supported, except that `mcpPermissions` and `dangerouslyAllowAll` are written
- * only in global mode: Amp ignores both in workspace settings
- * (https://ampcode.com/docs/cli/settings), so project mode skips them with a
- * warning.
+ * Tool-scoped override block for Amp. It carries shapes the canonical
+ * per-command allow/ask/deny model can't express. The shared `permission`
+ * block drives `amp.tools.disable` and the rules of the generated
+ * `rulesync-permissions.ts` plugin (Amp removed its declarative
+ * `amp.permissions` setting on 2026-12-04, so tool use is controlled through a
+ * plugin `tool.call` handler):
+ * - `permissions` — extra rules in the legacy `amp.permissions` entry shape
+ *   with non-`cmd` matchers (`path`/`url`/`query`/…), regex/array match values,
+ *   or `reject` (+`message`). They are added to the plugin after the generated
+ *   rules of the same action (the plugin is first-match-wins, and every
+ *   `reject` precedes every `ask` and `allow`). `delegate` and `context`
+ *   entries are still accepted (import lifts them from an old settings file)
+ *   and handled fail-closed: `delegate` is enforced as `ask`, and `context` is
+ *   dropped from a `reject`/`ask` rule (an `allow` rule is skipped instead).
+ * - `mcpPermissions` — Amp's `amp.mcpPermissions` array (`{ matches, action }`),
+ *   written only in global mode: Amp ignores it in workspace settings
+ *   (https://ampcode.com/docs/cli/settings), so project mode skips it with a
+ *   warning.
+ * - `guardedFiles` / `dangerouslyAllowAll` — the deprecated
+ *   `amp.guardedFiles.allowlist` / `amp.dangerouslyAllowAll` settings. Import
+ *   still lifts them here so existing setups can migrate, but generate no
+ *   longer writes them and warns instead.
+ * Kept `looseObject` (verbatim passthrough).
  *
  * @example
- * { "dangerouslyAllowAll": false, "guardedFiles": { "allowlist": ["docs/**"] },
- *   "permissions": [{ "tool": "Bash", "action": "delegate", "to": "approve.sh" }] }
+ * { "permissions": [{ "tool": "Read", "action": "reject", "matches": { "path": "*.env" } }],
+ *   "mcpPermissions": [{ "matches": { "command": "npx" }, "action": "allow" }] }
  */
 const AmpPermissionsOverrideSchema = z.looseObject({
   permission: z.optional(ToolScopedPermissionSchema),
-  // Gone from the web docs: the legacy permissions appendix now redirects to
-  // https://ampcode.com/docs/tools#permissions, which only points at custom
-  // plugins. The shipped CLI still reads the key and lists it in its built-in
-  // settings reference (`amp --help`).
+  // The legacy `amp.permissions` entry shape, enforced through the generated
+  // plugin since Amp removed the setting (https://ampcode.com/docs/tools#permissions).
   permissions: z.optional(
     z.array(
       z.looseObject({
@@ -2246,12 +2328,13 @@ export const PermissionsConfigSchema = z.looseObject({
   // tool-scoped `permission` block (see ToolScopedPermissionSchema).
   "antigravity-ide": z.optional(CanonicalPermissionsOverrideSchema),
   continue: z.optional(CanonicalPermissionsOverrideSchema),
+  fx: z.optional(CanonicalPermissionsOverrideSchema),
   copilot: z.optional(CopilotPermissionsOverrideSchema),
   codebuddy: z.optional(CodebuddyPermissionsOverrideSchema),
   commandcode: z.optional(CommandcodePermissionsOverrideSchema),
   lettacode: z.optional(CanonicalPermissionsOverrideSchema),
   crush: z.optional(CanonicalPermissionsOverrideSchema),
-  gitlabduo: z.optional(CanonicalPermissionsOverrideSchema),
+  gitlabduo: z.optional(GitlabduoPermissionsOverrideSchema),
   goose: z.optional(CanonicalPermissionsOverrideSchema),
   omp: z.optional(OmpPermissionsOverrideSchema),
   pool: z.optional(CanonicalPermissionsOverrideSchema),

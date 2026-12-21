@@ -697,6 +697,40 @@ describe("toolHooksToCanonical for fields outside the passthrough kinds", () => 
     );
   });
 
+  it("names an unusable header by its name only, not by its value", () => {
+    const { definition, logger } = importHook({
+      hook: {
+        type: "http",
+        url: "https://example.com/hook",
+        headers: { Authorization: "Bearer SECRET-TOKEN\nX-Injected: 1" },
+      },
+      converterConfig: BASE_CONFIG,
+    });
+
+    expect(definition).toEqual({ type: "http", url: "https://example.com/hook" });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Dropping "headers" while importing a hook: it does not satisfy the canonical "headers" field at "Authorization"',
+      ),
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
+  });
+
+  it("names an unusable url without the credentials in it", () => {
+    const { definition, logger } = importHook({
+      hook: { type: "http", url: "https://user:PASSWORD-SECRET@example.com/\nhook?key=SECRET" },
+      converterConfig: BASE_CONFIG,
+    });
+
+    expect(definition).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Skipping a hook while importing: its "url" ("https://***@example.com/hook?…") is unusable',
+      ),
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
+  });
+
   it("skips a matcher group whose restricting field cannot be imported", () => {
     const logger = createMockLogger();
     const canonical = toolHooksToCanonical({
@@ -1069,6 +1103,75 @@ describe("eventHookTypes (per-event hook types)", () => {
     );
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("Skipping"));
   });
+
+  it("names a skipped http hook by its url without the credentials in it", () => {
+    const { emitted, logger } = emit({
+      hooks: {
+        notification: [
+          {
+            type: "http",
+            url: "https://user:PASSWORD-SECRET@example.com/hook?token=SECRET#SECRET",
+          },
+        ],
+      },
+      converterConfig: { ...EVENT_CONFIG, supportedHookTypes: new Set(["command", "http"]) },
+    });
+
+    expect(emitted).not.toHaveProperty("Notification");
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Skipping a "notification" http hook ("https://***@example.com/hook?…"): this tool does not run http hooks on this event',
+      ),
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
+  });
+
+  const secretHookUrl = "https://user:PASSWORD-SECRET@example.com/hook?token=SECRET#SECRET";
+  const httpConfig: ToolHooksConverterConfig = {
+    ...EVENT_CONFIG,
+    supportedHookTypes: new Set(["command", "http"]),
+  };
+  const redactedWarnings: Array<{
+    kind: string;
+    hooks: HooksConfig["hooks"];
+    converterConfig: ToolHooksConverterConfig;
+    expected: string;
+  }> = [
+    {
+      kind: "skipped for its when condition",
+      hooks: { preToolUse: [{ type: "http", url: secretHookUrl, when: { provider: "x" } }] },
+      converterConfig: httpConfig,
+      expected:
+        'Skipping a "preToolUse" http hook ("https://***@example.com/hook?…"): this tool does not support its "when" condition',
+    },
+    {
+      kind: "skipped for its if condition",
+      hooks: { preToolUse: [{ type: "http", url: secretHookUrl, if: "Bash(rm *)" }] },
+      converterConfig: { ...httpConfig, skippedWhenFields: ["if"] },
+      expected:
+        'Skipping a "preToolUse" http hook ("https://***@example.com/hook?…"): this tool does not support its "if" condition',
+    },
+    {
+      kind: "kept on an event the tool fails closed on",
+      hooks: { notification: [{ type: "http", url: secretHookUrl }] },
+      converterConfig: {
+        ...httpConfig,
+        failClosedEventHookTypeEvents: new Set(["notification"]),
+      },
+      expected:
+        'Keeping a "notification" http hook ("https://***@example.com/hook?…") although this tool cannot run http hooks on this event',
+    },
+  ];
+
+  it.each(redactedWarnings)(
+    "names an http hook $kind without the credentials in its url",
+    ({ hooks, converterConfig, expected }) => {
+      const { logger } = emit({ hooks, converterConfig });
+
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(expected));
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("SECRET"));
+    },
+  );
 });
 
 describe("buildImportedHooksConfig", () => {

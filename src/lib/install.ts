@@ -4,6 +4,7 @@ import type { Logger } from "../utils/logger.js";
 import { installApm } from "./apm/apm-install.js";
 import { apmManifestExists } from "./apm/apm-manifest.js";
 import { installGh } from "./gh/gh-install.js";
+import { warnAboutSourceCredentials } from "./source-credentials.js";
 import { formatInstalledCounts } from "./sources-artifacts.js";
 import { checkOutdatedSources } from "./sources-outdated.js";
 import { resolveAndFetchSources } from "./sources.js";
@@ -85,6 +86,7 @@ async function runRulesyncInstall(logger: Logger, options: InstallCommandOptions
     logger.warn("No sources defined in configuration. Removing stale source artifacts.");
   }
 
+  warnAboutSourceCredentials({ sources, logger });
   logger.debug(`Installing source artifacts from ${sources.length} source(s)...`);
 
   const result = await resolveAndFetchSources({
@@ -147,6 +149,7 @@ async function runOutdatedCheck(logger: Logger, options: InstallCommandOptions):
     logger.warn("No sources defined in configuration. Nothing to check.");
     return;
   }
+  warnAboutSourceCredentials({ sources, logger });
 
   const reports = await checkOutdatedSources({
     sources,
@@ -262,6 +265,7 @@ async function runGhInstall(logger: Logger, options: InstallCommandOptions): Pro
     logger.warn("No sources defined in configuration. Nothing to install.");
     return;
   }
+  warnAboutSourceCredentials({ sources, logger });
 
   const result = await installGh({
     projectRoot,

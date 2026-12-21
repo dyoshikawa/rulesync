@@ -336,6 +336,29 @@ function readFrontmatterFence(content: string): FrontmatterFence | undefined {
 }
 
 /**
+ * How the opening frontmatter fence of `content` reads, for a message about a
+ * block {@link parseFrontmatter} could not take, or `undefined` when the
+ * content opens with no fence. `language` is the language named after the
+ * fence (`""` for none) and `yaml` whether it is one rulesync parses; `closed`
+ * is whether a `\n---` closes the block, as {@link splitFrontmatter} looks
+ * for one (an unclosed fence makes the rest of the file the block).
+ */
+export function inspectFrontmatterFence(
+  content: string,
+): { language: string; yaml: boolean; closed: boolean } | undefined {
+  const fence = readFrontmatterFence(content);
+  if (fence === undefined) return undefined;
+  const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
+  return {
+    language: fence.language,
+    yaml: ALLOWED_FRONTMATTER_LANGUAGE_PATTERN.test(fence.language),
+    // The fence line holds no `\n`, so searching from just after `---` finds
+    // the same closing line the splitter finds after dropping the language.
+    closed: text.indexOf("\n---", 3) !== -1,
+  };
+}
+
+/**
  * Refuse a frontmatter fence that names any language other than YAML.
  *
  * Only YAML is ever written by rulesync or by the tools it targets. Generic
@@ -363,10 +386,12 @@ function assertYamlFrontmatterLanguage(content: string): void {
  * body empty. Without a fence, `block` is `""` and the body is the content
  * minus a leading byte order mark.
  */
-// Keep in step with readFrontmatterFence: both read the BOM, the `----` rule
-// and the fence language the same way. They stay separate because the
-// splitter must reproduce gray-matter's quirk of keeping a whitespace-only
-// language in the block, which the fence reading has no use for.
+// Keep in step with readFrontmatterFence and inspectFrontmatterFence: all
+// three read the BOM, the `----` rule and the fence language the same way, and
+// inspectFrontmatterFence looks for the same closing `\n---`. They stay
+// separate because the splitter must reproduce gray-matter's quirk of keeping
+// a whitespace-only language in the block, which the fence reading has no use
+// for.
 function splitFrontmatter(content: string): { block: string; body: string } {
   const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
   if (!text.startsWith("---") || text.charAt(3) === "-") {
@@ -407,6 +432,30 @@ function isBlankFrontmatterBlock(block: string): boolean {
   return block.split(/\r\n|\r|\n/).every((line) => {
     const trimmed = line.trim();
     return trimmed === "" || trimmed.startsWith("#");
+  });
+}
+
+/**
+ * Whether the leading `---` block of `content` (as `parseFrontmatter` splits
+ * it) is Markdown rather than frontmatter: it holds something, yet YAML reads
+ * no mapping from it. That is a block of comments and document markers only
+ * (`# Review` between two `---` horizontal rules), or one YAML reads as a
+ * scalar or a list (a line of prose, `- item` lines). A mapping is
+ * frontmatter whatever its values (`description:`, `{}`, `__proto__: x`), and
+ * so is an explicit `null` or `~`. Decided on the raw YAML, before
+ * `parseFrontmatter` drops null values and prototype keys. Call it only on
+ * content `parseFrontmatter` has read, so the block is known to be YAML.
+ */
+export function isMarkdownFrontmatterBlock(content: string): boolean {
+  const { block } = splitFrontmatter(content);
+  if (block.trim() === "") return false;
+  const data: unknown = isBlankFrontmatterBlock(block) ? null : loadYamlV4(block);
+  if (isPlainObject(data)) return false;
+  if (data !== null && data !== undefined) return true;
+  // Null: Markdown only when nothing but comments and document markers wrote it.
+  return block.split(/\r\n|\r|\n/).every((line) => {
+    const trimmed = line.trim();
+    return trimmed === "" || trimmed.startsWith("#") || trimmed === "...";
   });
 }
 
@@ -532,6 +581,101 @@ function repairFrontmatterLine(line: string): RepairedLine {
     line: `${key}: ${JSON.stringify(value)}${carriageReturn}`,
     droppedComment: value !== rawValue.trimEnd(),
   };
+}
+
+/**
+ * Whether an unquoted frontmatter value is a whole YAML flow list on one line
+ * (`["*.ts", "*.md"]`, optionally followed by a comment): it starts with `[`
+ * and YAML actually reads it as a list. A character-class glob such as
+ * `[abc]*.ts` or `[a-z]/**\/[0-9]` also starts with `[`, but YAML rejects it
+ * (or reads it as something other than a list), so it is a glob for the
+ * caller to quote.
+ *
+ * The rule loaders ask this before `parseFrontmatter` measures the block, so a
+ * value longer than {@link MAX_FRONTMATTER_RAW_CHARS} is not handed to YAML
+ * here either; its block is refused by that guard whatever this answers.
+ *
+ * Read with js-yaml 4, the parser `parseFrontmatter` reads the block with: the
+ * two versions disagree on tags (v4 reads `[!!binary YQ==]` as a list and
+ * rejects `[!!str]`, v5 the other way round), and a value this calls a list is
+ * left for that parser to read.
+ */
+export function isSingleLineFlowListValue(value: string): boolean {
+  return parseSingleLineFlowListValue(value) !== undefined;
+}
+
+/**
+ * The items of an unquoted frontmatter value that
+ * {@link isSingleLineFlowListValue} calls a list, as `parseFrontmatter` will
+ * read them (they need not be strings: `[12]` reads as a number), or
+ * `undefined` for any other value.
+ */
+export function parseSingleLineFlowListValue(value: string): unknown[] | undefined {
+  if (!value.startsWith("[") || value.length > MAX_FRONTMATTER_RAW_CHARS) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = loadYamlV4(value);
+    return Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether an unquoted frontmatter value is a whole YAML flow list on one line
+ * (see {@link isSingleLineFlowListValue}) whose every item YAML reads as a
+ * string or as null (see {@link isFlowListItem}). A list of anything else
+ * (`[1]`, `[true]`, `[!!binary YQ==]`) is not
+ * a list of patterns, so a loader that reads the value as raw text otherwise
+ * (Cursor's `globs`) can keep it as that text instead of handing YAML a value
+ * its schema then refuses.
+ */
+export function isSingleLineStringListValue(value: string): boolean {
+  return parseSingleLineFlowListValue(value)?.every(isFlowListItem) ?? false;
+}
+
+/**
+ * Whether one item of a YAML flow list of patterns is acceptable: a string,
+ * or null (`[a, ~]`), which `parseFrontmatter` drops from the list.
+ */
+export function isFlowListItem(item: unknown): boolean {
+  return item === null || typeof item === "string";
+}
+
+/**
+ * Whether `parseFrontmatter` refuses this raw frontmatter block for its size
+ * whatever a rule loader's per-line quoting does to it first, so the loader
+ * can skip that pass, and the YAML it runs on each line, and let
+ * `parseFrontmatter` report the size. The Cursor and Trae passes only drop the
+ * blanks around a value and add quotes and escapes, so every character that
+ * is not whitespace survives them: a block with more of those than
+ * {@link MAX_FRONTMATTER_RAW_CHARS} is still over the limit once quoted.
+ * Measuring the whole block instead would not be safe: trimming a long run of
+ * trailing blanks can bring a block back under the limit.
+ */
+export function exceedsFrontmatterSizeLimitAfterQuoting(block: string): boolean {
+  return (
+    block.length > MAX_FRONTMATTER_RAW_CHARS &&
+    block.replace(/\s+/g, "").length > MAX_FRONTMATTER_RAW_CHARS
+  );
+}
+
+/**
+ * Whether an unquoted `globs:` value is a YAML flow list, which the Trae rule
+ * loader leaves for YAML to read: a single-line list (see
+ * {@link isSingleLineFlowListValue}), or the first line of a multi-line one
+ * (no `]` yet, or a trailing `,` or `[`). Anything else, such as the
+ * character-class glob `[abc]*.ts`, is a glob for the caller to quote.
+ */
+export function isFlowListValue(value: string): boolean {
+  if (!value.startsWith("[")) {
+    return false;
+  }
+  if (!value.includes("]") || /[,[]$/.test(value)) {
+    return true;
+  }
+  return isSingleLineFlowListValue(value);
 }
 
 /**

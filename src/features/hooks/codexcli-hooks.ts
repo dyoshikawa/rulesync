@@ -75,10 +75,18 @@ export const CODEXCLI_CONVERTER_CONFIG: ToolHooksConverterConfig = {
   ],
   // `additionalContextLimit` is the token threshold above which Codex saves the
   // hook's additional context to a file and passes the path instead of the text
-  // (default 2500). Per-handler field of `.codex/hooks.json` on command
-  // handlers, same name on either side. https://learn.chatgpt.com/docs/hooks
+  // (default 2500). Per-handler field of `.codex/hooks.json`, same name on
+  // either side. Command handlers have taken it from the start; `mcp_tool`
+  // handlers accept it since rust-v0.174.0 (openai/codex#63922) with a
+  // 1..=10000 range, see `describeMcpContextLimitClamp`.
+  // https://learn.chatgpt.com/docs/hooks
+  // https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/hooks.rs
   numberPassthroughFields: [
-    { canonical: "additionalContextLimit", tool: "additionalContextLimit", commandOnly: true },
+    {
+      canonical: "additionalContextLimit",
+      tool: "additionalContextLimit",
+      hookTypes: new Set(["command", "mcp_tool"]),
+    },
   ],
   // `async` runs a command hook in the background while Codex continues, with
   // the same input, matcher, trust review and timeout handling as a
@@ -161,19 +169,60 @@ function describeRejectedHandler(handler: Record<string, unknown>): string | und
 }
 
 /**
+ * The upper bound Codex puts on `additionalContextLimit` for `mcp_tool`
+ * handlers (`MAX_MCP_HOOK_CONTEXT_TOKENS`).
+ * @see https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/hooks.rs
+ */
+const CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS = 10_000;
+
+/**
+ * Why the tool will not use this `mcp_tool` handler's `additionalContextLimit`
+ * as written, or `undefined` when it will. On `mcp_tool` handlers Codex takes
+ * 1..=10000 and replaces `0` or anything above 10000 with 10000 and a warning
+ * (openai/codex#63922), unlike `command` handlers where `0` turns spilling
+ * off. The value is still written as authored; this only explains the clamp.
+ * `toolName` names the tool in the explanation, since the handler filter is
+ * shared with the other tools that read a Codex-shaped `hooks.json`.
+ */
+function describeMcpContextLimitClamp({
+  handler,
+  toolName,
+}: {
+  handler: Record<string, unknown>;
+  toolName: string;
+}): string | undefined {
+  const limit = handler.additionalContextLimit;
+  if (handler.type !== "mcp_tool" || typeof limit !== "number") {
+    return undefined;
+  }
+  if (limit >= 1 && limit <= CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS) {
+    return undefined;
+  }
+  return (
+    `its "additionalContextLimit" ${limit} is outside the 1..=${CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS} ` +
+    `range ${toolName} accepts on "mcp_tool" hooks, so ${toolName} warns and uses ${CODEXCLI_MAX_MCP_HOOK_CONTEXT_TOKENS} instead`
+  );
+}
+
+/**
  * Drop the generated handlers Codex would refuse to load (or could never
  * run), and warn about the `mcp_tool` ones Codex loads but skips (`SessionEnd`
- * MCP hooks are skipped with a startup warning). Matcher groups left without
+ * MCP hooks are skipped with a startup warning) or whose
+ * `additionalContextLimit` Codex clamps. Matcher groups left without
  * handlers are removed. https://learn.chatgpt.com/docs/hooks
  */
 function filterCodexHandlers({
   hooks,
   toolLabel,
+  toolName,
   describeRejected,
   logger,
 }: {
   hooks: Record<string, unknown[]>;
+  /** The target the warnings are about (`Codex CLI`, `Codex CLI plugin`). */
   toolLabel: string;
+  /** The program whose behavior the warnings explain (`Codex`). */
+  toolName: string;
   describeRejected: (handler: Record<string, unknown>) => string | undefined;
   logger?: Logger;
 }): Record<string, unknown[]> {
@@ -195,6 +244,10 @@ function filterCodexHandlers({
           );
           return false;
         }
+        const clamp = describeMcpContextLimitClamp({ handler, toolName });
+        if (clamp !== undefined) {
+          logger?.warn(`A "mcp_tool" hook on ${toolLabel} "${eventName}": ${clamp}.`);
+        }
         if (eventName === "SessionEnd" && handler.type === "mcp_tool") {
           skippedSessionEndTools.push(`${String(handler.server)}/${String(handler.tool)}`);
         }
@@ -210,7 +263,7 @@ function filterCodexHandlers({
   }
   if (skippedSessionEndTools.length > 0) {
     logger?.warn(
-      `Codex CLI skips "mcp_tool" hooks on "SessionEnd" with a startup warning, so these are written but will not run: ${skippedSessionEndTools.join(", ")}.`,
+      `${toolName} skips "mcp_tool" hooks on "SessionEnd" with a startup warning, so these are written but will not run: ${skippedSessionEndTools.join(", ")}.`,
     );
   }
   return result;
@@ -231,6 +284,7 @@ export async function buildCodexStyleHooksFile({
   toolOverrideHooks,
   converterConfig,
   toolLabel,
+  toolName,
   describeRejected = describeRejectedHandler,
   preserveUnowned,
   logger,
@@ -241,7 +295,13 @@ export async function buildCodexStyleHooksFile({
   rulesyncHooks: RulesyncHooks;
   toolOverrideHooks: HooksConfig["hooks"] | undefined;
   converterConfig: ToolHooksConverterConfig;
+  /** The target the warnings are about (`Codex CLI`, `OpenBitFun`). */
   toolLabel: string;
+  /**
+   * The program whose loading behavior the warnings explain: `Codex` for the
+   * Codex CLI target and plugin, `OpenBitFun` for OpenBitFun.
+   */
+  toolName: string;
   /**
    * Why the tool would refuse to load (or could never run) a generated
    * handler, or `undefined` when it is fine; such handlers are dropped with a
@@ -261,6 +321,7 @@ export async function buildCodexStyleHooksFile({
       logger,
     }),
     toolLabel,
+    toolName,
     describeRejected,
     logger,
   });
@@ -462,6 +523,7 @@ export class CodexcliHooks extends ToolHooks {
       toolOverrideHooks: rulesyncHooks.getJson().codexcli?.hooks,
       converterConfig: CODEXCLI_CONVERTER_CONFIG,
       toolLabel: "Codex CLI",
+      toolName: "Codex",
       preserveUnowned,
       logger,
     });

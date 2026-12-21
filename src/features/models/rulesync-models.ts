@@ -94,29 +94,73 @@ const ModelsToolOverrideSchema = z.looseObject({
   providers: z.optional(z.record(z.string(), RulesyncModelProviderSchema)),
 });
 
+// Goose's block also takes `dynamic_models` on a provider: whether Goose asks
+// the endpoint for its model list instead of using the declared `models`.
+// It is Goose-only, so it is read from this block and not from the shared
+// providers.
+const GooseModelProviderSchema = z.extend(RulesyncModelProviderSchema, {
+  dynamic_models: z.optional(z.boolean()),
+});
+
+const GooseModelsToolOverrideSchema = z.looseObject({
+  default: z.optional(ModelsDefaultSchema),
+  providers: z.optional(z.record(z.string(), GooseModelProviderSchema)),
+});
+
 /** Tool targets that read a tool-scoped override block from the models file. */
 export const MODELS_OVERRIDE_TOOL_TARGETS = [
   "goose",
   "hermesagent",
+  "junie",
   "opencode",
   "opencodev1",
   "pi",
+  "qwencode",
 ] as const;
 export type ModelsOverrideToolTarget = (typeof MODELS_OVERRIDE_TOOL_TARGETS)[number];
+
+// OpenCode 2.x's block also takes `discovery` on a provider: OpenCode then
+// reads the provider's models from its gateway's model list (v2.6.0+). It is
+// OpenCode 2.x-only, so it is read from this block and not from the shared
+// providers. `path` is a URL path on the base URL's host, as OpenCode checks
+// it (no other host, no `\` and no whitespace). `null` removes a `discovery`
+// already in the tool config, which generate otherwise keeps.
+// @see https://opencode.ai/docs/providers/#gateway-model-discovery
+const OPENCODE_DISCOVERY_FORMATS = ["openai", "openrouter", "litellm"] as const;
+
+export const OpencodeDiscoverySchema = z.looseObject({
+  format: z.enum(OPENCODE_DISCOVERY_FORMATS),
+  path: z.optional(z.string().check(z.regex(/^\/(?![/\\])[^\\\s]*$/u))),
+});
+
+const OpencodeModelProviderSchema = z.extend(RulesyncModelProviderSchema, {
+  discovery: z.optional(z.nullable(OpencodeDiscoverySchema)),
+});
+
+const OpencodeModelsToolOverrideSchema = z.looseObject({
+  default: z.optional(ModelsDefaultSchema),
+  providers: z.optional(z.record(z.string(), OpencodeModelProviderSchema)),
+});
+
+export type OpencodeDiscovery = z.infer<typeof OpencodeDiscoverySchema>;
+export type OpencodeModelProvider = z.infer<typeof OpencodeModelProviderSchema>;
 
 export const RulesyncModelsFileSchema = z.looseObject({
   $schema: z.optional(z.string()),
   providers: z.record(z.string(), RulesyncModelProviderSchema),
   default: z.optional(ModelsDefaultSchema),
-  goose: z.optional(ModelsToolOverrideSchema),
+  goose: z.optional(GooseModelsToolOverrideSchema),
   hermesagent: z.optional(ModelsToolOverrideSchema),
-  opencode: z.optional(ModelsToolOverrideSchema),
+  junie: z.optional(ModelsToolOverrideSchema),
+  opencode: z.optional(OpencodeModelsToolOverrideSchema),
   opencodev1: z.optional(ModelsToolOverrideSchema),
   pi: z.optional(ModelsToolOverrideSchema),
+  qwencode: z.optional(ModelsToolOverrideSchema),
 });
 
 export type RulesyncModel = z.infer<typeof RulesyncModelSchema>;
 export type RulesyncModelProvider = z.infer<typeof RulesyncModelProviderSchema>;
+export type GooseModelProvider = z.infer<typeof GooseModelProviderSchema>;
 export type RulesyncModelsFile = z.infer<typeof RulesyncModelsFileSchema>;
 export type ModelsDefault = z.infer<typeof ModelsDefaultSchema>;
 

@@ -123,9 +123,52 @@ export async function runImport({
 }
 
 /**
+ * Points `HOME_DIR` at `homeDir` for the CLI children of one test, and gives
+ * back a function that restores the value it had. The previous value is read
+ * before anything is awaited, so no other hook can change it in between.
+ */
+function useHomeDirForChildren(homeDir: string): () => void {
+  const previousHomeDir = process.env.HOME_DIR;
+  process.env.HOME_DIR = homeDir;
+  return () => {
+    if (previousHomeDir === undefined) {
+      delete process.env.HOME_DIR;
+    } else {
+      process.env.HOME_DIR = previousHomeDir;
+    }
+  };
+}
+
+/** Runs every cleanup, even when an earlier one throws, and rethrows the first error. */
+async function runCleanups(cleanups: Array<() => Promise<void>>): Promise<void> {
+  let firstError: unknown;
+  let failed = false;
+  for (const cleanup of cleanups) {
+    try {
+      await cleanup();
+    } catch (error) {
+      if (!failed) {
+        firstError = error;
+        failed = true;
+      }
+    }
+  }
+  if (failed) {
+    throw firstError;
+  }
+}
+
+/**
  * Sets up a temporary test directory and provides lifecycle hooks for e2e tests.
  * Call within a describe block to register beforeEach/afterEach automatically.
  * Returns a getter for the testDir path (available after beforeEach runs).
+ *
+ * Every CLI child also gets an empty pseudo-home through `HOME_DIR`. A project
+ * run still reads some user-level files (Codex's `~/.codex/config.toml`, for
+ * one), and the child inherits `NODE_ENV=test` from vitest, under which
+ * `getHomeDirectory()` throws without `HOME_DIR`; the compiled binary CI runs
+ * ignores `NODE_ENV` and would read the runner's real home instead. A spec
+ * that passes its own `HOME_DIR` in `env` still wins.
  *
  * NOTE: `process.chdir()` is a global operation that affects the entire Node.js process.
  * E2e tests must run serially (maxWorkers: 1, fileParallelism: false in vitest.e2e.config.ts)
@@ -135,15 +178,24 @@ export function useTestDirectory(): { getTestDir: () => string } {
   let testDir = "";
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- default avoids undefined if beforeEach fails
   let cleanup: () => Promise<void> = async () => {};
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- default avoids undefined if beforeEach fails
+  let cleanupHome: () => Promise<void> = async () => {};
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- default avoids undefined if beforeEach fails
+  let restoreHomeDir: () => void = () => {};
 
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory());
+    let homeDir: string;
+    ({ testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true }));
+    restoreHomeDir = useHomeDirForChildren(homeDir);
     process.chdir(testDir);
   });
 
   afterEach(async () => {
     process.chdir(originalCwd);
-    await cleanup();
+    restoreHomeDir();
+    restoreHomeDir = () => {};
+    await runCleanups([cleanup, cleanupHome]);
   });
 
   return {
@@ -155,6 +207,9 @@ export function useTestDirectory(): { getTestDir: () => string } {
  * Sets up two temporary directories for global mode e2e tests:
  * - projectDir: working directory (contains .rulesync source files)
  * - homeDir: simulated home directory (where global output is written)
+ *
+ * `HOME_DIR` points at homeDir for every CLI child, so a project-scope run in
+ * such a spec reads the simulated home too (see {@link useTestDirectory}).
  *
  * NOTE: Same serial execution requirements as useTestDirectory apply.
  */
@@ -168,17 +223,21 @@ export function useGlobalTestDirectories(): {
   let cleanupProject: () => Promise<void> = async () => {};
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- default avoids undefined if beforeEach fails
   let cleanupHome: () => Promise<void> = async () => {};
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- default avoids undefined if beforeEach fails
+  let restoreHomeDir: () => void = () => {};
 
   beforeEach(async () => {
     ({ testDir: projectDir, cleanup: cleanupProject } = await setupTestDirectory());
     ({ testDir: homeDir, cleanup: cleanupHome } = await setupTestDirectory({ home: true }));
+    restoreHomeDir = useHomeDirForChildren(homeDir);
     process.chdir(projectDir);
   });
 
   afterEach(async () => {
     process.chdir(originalCwd);
-    await cleanupProject();
-    await cleanupHome();
+    restoreHomeDir();
+    restoreHomeDir = () => {};
+    await runCleanups([cleanupProject, cleanupHome]);
   });
 
   return {

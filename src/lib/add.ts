@@ -38,6 +38,7 @@ import type { Logger } from "../utils/logger.js";
 import { createFeatureScaffold, parseScaffoldFeatureKeyword } from "./feature-scaffold.js";
 import { ALLOWED_NPM_TOKEN_ENV_NAMES_HINT, isAllowedNpmTokenEnvName } from "./npm-client.js";
 import { normalizeNpmSourceKey } from "./npm-sources-lock.js";
+import { redactSourceForLog } from "./source-credentials.js";
 import { formatInstalledCounts } from "./sources-artifacts.js";
 import { normalizeSourceKey } from "./sources-lock.js";
 import {
@@ -462,7 +463,7 @@ export async function addCommand(logger: Logger, options: AddCommandOptions): Pr
 
   if (existingSources.some((entry) => sourceIdentity(entry) === identity)) {
     throw new Error(
-      `Source "${sourceEntry.source}" is already declared in ${relativeConfigPath}. Edit the existing entry to change its options.`,
+      `Source "${redactSourceForLog(sourceEntry.source)}" is already declared in ${relativeConfigPath}. Edit the existing entry to change its options.`,
     );
   }
 
@@ -476,7 +477,7 @@ export async function addCommand(logger: Logger, options: AddCommandOptions): Pr
   );
   if (configBeforeEdit.getSources().some((entry) => sourceIdentity(entry) === identity)) {
     throw new Error(
-      `Source "${sourceEntry.source}" is already declared in the effective configuration. Edit the existing entry to change its options.`,
+      `Source "${redactSourceForLog(sourceEntry.source)}" is already declared in the effective configuration. Edit the existing entry to change its options.`,
     );
   }
   const reservedSkillNames = await getInstalledSourceSkillNames({
@@ -533,6 +534,7 @@ export async function addCommand(logger: Logger, options: AddCommandOptions): Pr
         token: options.token,
         updateSources: true,
         preserveUnlistedLockEntries: true,
+        declaredSources: sources,
         ...getRequiredResolutions(sourceEntry),
         reservedSkillNames,
         reservedRuleNames,
@@ -543,7 +545,7 @@ export async function addCommand(logger: Logger, options: AddCommandOptions): Pr
     });
 
     if (logger.jsonMode) {
-      logger.captureData("source", sourceEntry.source);
+      logger.captureData("source", redactSourceForLog(sourceEntry.source));
       logger.captureData("configPath", relativeConfigPath);
       logger.captureData("sourcesProcessed", result.sourcesProcessed);
       logger.captureData("skillsFetched", result.fetchedSkillCount);
@@ -560,7 +562,7 @@ export async function addCommand(logger: Logger, options: AddCommandOptions): Pr
     }
 
     logger.success(
-      `Added "${sourceEntry.source}" to ${relativeConfigPath} and installed ${formatInstalledCounts(result)}.`,
+      `Added "${redactSourceForLog(sourceEntry.source)}" to ${relativeConfigPath} and installed ${formatInstalledCounts(result)}.`,
     );
   } catch (error) {
     try {

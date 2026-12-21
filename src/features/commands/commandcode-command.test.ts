@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_COMMANDS_RELATIVE_DIR_PATH } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import { writeFileContent } from "../../utils/file.js";
+import { fallbackLogger } from "../../utils/logger.js";
+import { resetRunWarningState } from "../../utils/warned-once.js";
 import { CommandcodeCommand } from "./commandcode-command.js";
 import { RulesyncCommand } from "./rulesync-command.js";
 
@@ -24,6 +26,7 @@ Step 1`;
   beforeEach(async () => {
     ({ testDir, cleanup } = await setupTestDirectory());
     vi.spyOn(process, "cwd").mockReturnValue(testDir);
+    resetRunWarningState();
   });
 
   afterEach(async () => {
@@ -101,10 +104,28 @@ Step 1`;
   });
 
   describe("fromFile", () => {
-    it("should load and strip frontmatter", async () => {
-      const commandsDir = join(testDir, ".commandcode", "commands");
-      const filePath = join(commandsDir, "prompt.md");
-      await writeFileContent(filePath, markdownWithFrontmatter);
+    it("should read a plain Markdown file without warning", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      await writeFileContent(
+        join(testDir, ".commandcode", "commands", "plain.md"),
+        `${validContent}\n`,
+      );
+
+      const command = await CommandcodeCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "plain.md",
+      });
+
+      expect(command.getFileContent()).toBe(validContent);
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("should drop a hand-written frontmatter block with a warning and keep the body", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      await writeFileContent(
+        join(testDir, ".commandcode", "commands", "prompt.md"),
+        markdownWithFrontmatter,
+      );
 
       const command = await CommandcodeCommand.fromFile({
         outputRoot: testDir,
@@ -114,6 +135,32 @@ Step 1`;
       expect(command).toBeInstanceOf(CommandcodeCommand);
       expect(command.getRelativeDirPath()).toBe(join(".commandcode", "commands"));
       expect(command.getFileContent()).toBe("# Prompt\nStep 1");
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Command Code commands: dropping the frontmatter block of ".commandcode/commands/prompt.md" on import. Command Code does not strip frontmatter and sends it as part of the prompt, so only the body is kept.',
+      );
+    });
+
+    it("should keep a frontmatter block that is not valid YAML as part of the body instead of failing", async () => {
+      const warnSpy = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+      // The tool reads the file fine; rulesync's YAML parser rejects `Fix: the bug`.
+      const fileContent = `---\ndescription: Fix: the bug\n---\n\n${validContent}`;
+      await writeFileContent(
+        join(testDir, ".commandcode", "commands", "fix.md"),
+        `${fileContent}\n`,
+      );
+
+      const command = await CommandcodeCommand.fromFile({
+        outputRoot: testDir,
+        relativeFilePath: "fix.md",
+      });
+
+      expect(command.getFileContent()).toBe(fileContent);
+      expect(command.toRulesyncCommand().getBody()).toBe(fileContent);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Command Code commands: the frontmatter block of ".commandcode/commands/fix.md" is not valid YAML, so it is imported as part of the command body. Command Code does not strip frontmatter and sends the whole file as the prompt.',
+      );
     });
 
     it("should support global commands", async () => {

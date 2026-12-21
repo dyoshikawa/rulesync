@@ -45,6 +45,49 @@ import { hasControlCharacters } from "../utils/validation.js";
 export const GITIGNORE_DESTINATION_KEY = "gitignoreDestination";
 
 /**
+ * One entry of the list form of `preserveUnownedSkills`: the name of a skill
+ * directory (or, for a flattening target such as Takt, the stem of its
+ * `<name>.md` file) directly under a target's skills directory. It is only
+ * ever compared against names the sweep lists there, never joined onto a path,
+ * but it is still held to a single, literal path segment so a typo such as
+ * `"../skills"`, a glob such as `"lark-*"`, or a padded `" lark-doc"` is
+ * reported instead of silently matching nothing. The Agent Skills name rule
+ * (lowercase letters, digits and hyphens) is deliberately not applied: Rulesync
+ * only warns about it, and the third-party skills this list protects need not
+ * follow it.
+ */
+const PreservedSkillNameSchema = z.string().check(
+  minLength(1, "preserveUnownedSkills entries must be non-empty skill names"),
+  refine((v) => v !== "." && v !== "..", 'preserveUnownedSkills entries must not be "." or ".."'),
+  refine(
+    (v) => !v.includes("/") && !v.includes("\\"),
+    "preserveUnownedSkills entries must be skill names, not paths",
+  ),
+  // Entries are matched literally, so a glob would silently protect nothing;
+  // rejecting the metacharacters also keeps them free to mean globs later.
+  refine(
+    (v) => !/[*?[\]{}]/.test(v),
+    "preserveUnownedSkills entries must be exact skill names; glob patterns (*, ?, [], {}) are not supported",
+  ),
+  refine(
+    (v) => v.trim() === v,
+    "preserveUnownedSkills entries must not have leading or trailing whitespace",
+  ),
+  refine(
+    (v) => !hasControlCharacters(v),
+    "preserveUnownedSkills entries must not contain control characters",
+  ),
+);
+
+/**
+ * The skill names the list form of `preserveUnownedSkills` keeps, deduplicated
+ * in their first-seen order; empty for the boolean form.
+ */
+function toPreservedSkillNames(value: boolean | string[] | undefined): string[] {
+  return Array.isArray(value) ? [...new Set(value)] : [];
+}
+
+/**
  * A directory inside a declared source, such as `rulesPath`: relative, with no
  * `..` segment and no control characters, so it can only name a directory
  * inside the fetched repository or package.
@@ -161,9 +204,16 @@ const ConfigParamsSchema = z.object({
   // on, so an output root shared with other skill installers (`~/.claude/skills/`
   // in global mode) is not wiped. The `--delete` sweep still removes stale files
   // inside the skill directories this run generates. Off by default: rulesync
-  // keeps no record of the skills it generated earlier, so with it on a skill
-  // removed from `.rulesync/skills/` is left behind as well.
-  preserveUnownedSkills: optional(z.boolean()),
+  // keeps no record of the skills it generated earlier, so with `true` a skill
+  // removed from `.rulesync/skills/` is left behind as well. A list of skill
+  // names keeps only those (compared case-insensitively) and lets the sweep
+  // remove every other skill this run did not generate, so a skill removed
+  // from `.rulesync/skills/` is still cleaned up.
+  preserveUnownedSkills: optional(
+    z.union([z.boolean(), z.array(PreservedSkillNameSchema)], {
+      error: "preserveUnownedSkills must be true, false, or an array of skill names",
+    }),
+  ),
   // Keep MCP servers a host app wrote into the shared Codex CLI
   // `config.toml` (`[mcp_servers.<name>]` tables the sources do not declare)
   // instead of replacing the whole `mcp_servers` table; likewise for the
@@ -425,10 +475,22 @@ export const CONFLICTING_TARGET_PAIRS: Array<[string, string]> = [
  * files as `opencode`, so expanding both would let one overwrite the other.
  */
 const LEGACY_TARGETS = ["augmentcode-legacy", "claudecode-legacy", "opencodev1"] as const;
+
+/**
+ * Targets that should NOT be included in wildcard (*) expansion because they
+ * write a committed tree into a generically named project directory rather
+ * than into a tool's own config folder. `warpfactory` writes a Warp Factories
+ * definition into `factory/`, which Warp's cloud reads from the repository
+ * (so it is not gitignored either); enabling it for every `*` user would
+ * create that folder in projects that have no factory, or write into a
+ * `factory/` directory that holds something else. These must be requested
+ * explicitly.
+ */
+const OPT_IN_TARGETS = ["warpfactory"] as const;
 /**
  * Expand the wildcard target (`*`) to every ordinary non-legacy tool target.
- * Legacy aliases and package-root targets are excluded because they must be
- * requested explicitly. A target whose conflicting partner is listed
+ * Legacy aliases, package-root targets and opt-in targets are excluded
+ * because they must be requested explicitly. A target whose conflicting partner is listed
  * explicitly next to `*` is left out too, so `["*", "opencodev1"]` means
  * "everything, with OpenCode 1.x instead of OpenCode" rather than both.
  * Shared by `Config.getTargets()` and `extractConfigFileTargets()` so the two
@@ -446,6 +508,7 @@ export function expandWildcardTargets({
     (target) =>
       !LEGACY_TARGETS.includes(target as (typeof LEGACY_TARGETS)[number]) &&
       !PACKAGING_TOOL_TARGETS.includes(target as (typeof PACKAGING_TOOL_TARGETS)[number]) &&
+      !OPT_IN_TARGETS.includes(target as (typeof OPT_IN_TARGETS)[number]) &&
       !displaced.has(target),
   );
 }
@@ -564,6 +627,7 @@ export class Config {
   private readonly preserveUnownedHooks: boolean | undefined;
   private readonly preserveUnmanagedRuleContent: boolean;
   private readonly preserveUnownedSkills: boolean;
+  private readonly preservedSkillNames: string[];
   private readonly preserveUnownedMcpServers: boolean;
   private readonly deriveSubprojectPathFromGlobs: boolean;
   private readonly flattenedCommandNaming: FlattenedCommandNaming;
@@ -681,6 +745,7 @@ export class Config {
     // `=== true` rather than `?? false`: same result, and it keeps the
     // constructor under the lint complexity limit.
     this.preserveUnownedSkills = preserveUnownedSkills === true;
+    this.preservedSkillNames = toPreservedSkillNames(preserveUnownedSkills);
     this.preserveUnownedMcpServers = preserveUnownedMcpServers === true;
     this.deriveSubprojectPathFromGlobs = deriveSubprojectPathFromGlobs ?? false;
     this.flattenedCommandNaming = flattenedCommandNaming ?? "basename";
@@ -1122,8 +1187,22 @@ export class Config {
     return this.preserveUnmanagedRuleContent;
   }
 
+  /**
+   * True only for `"preserveUnownedSkills": true`, which keeps every skill the
+   * run did not generate. The list form is reported by
+   * {@link getPreservedSkillNames} instead and leaves this false, since it lets
+   * the sweep remove every skill it does not name.
+   */
   public getPreserveUnownedSkills(): boolean {
     return this.preserveUnownedSkills;
+  }
+
+  /**
+   * The skill names the list form of `preserveUnownedSkills` keeps out of the
+   * `--delete` sweep, or an empty list for the boolean form.
+   */
+  public getPreservedSkillNames(): string[] {
+    return [...this.preservedSkillNames];
   }
 
   public getPreserveUnownedMcpServers(): boolean {

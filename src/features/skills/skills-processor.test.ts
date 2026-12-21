@@ -1,14 +1,17 @@
 import { chmod, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vite-plus/test";
 
+import { KIMI_CODE_SKILLS_DIR_PATH } from "../../constants/kimi-code-paths.js";
 import {
+  RULESYNC_COMMANDS_RELATIVE_DIR_PATH,
   RULESYNC_CURATED_SKILLS_RELATIVE_DIR_PATH,
   RULESYNC_RELATIVE_DIR_PATH,
   RULESYNC_SKILLS_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { TAKT_SKILLS_DIR_PATH } from "../../constants/takt-paths.js";
+import { expectMarkdownLinesWithin } from "../../test-utils/markdown-lines.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
 import {
@@ -16,8 +19,10 @@ import {
   ensureDir,
   fileExists,
   readFileBuffer,
+  toPosixPath,
   writeFileContent,
 } from "../../utils/file.js";
+import { fallbackLogger } from "../../utils/logger.js";
 import { AgentsSkillsSkill } from "./agentsskills-skill.js";
 import { ClaudecodeSkill } from "./claudecode-skill.js";
 import { JunieSkill } from "./junie-skill.js";
@@ -28,6 +33,7 @@ import {
   SkillsProcessor,
   SkillsProcessorToolTarget,
   SkillsProcessorToolTargetSchema,
+  toolSkillFactories,
 } from "./skills-processor.js";
 import { TaktSkill } from "./takt-skill.js";
 import { WarpSkill } from "./warp-skill.js";
@@ -1965,13 +1971,12 @@ Broken YAML`,
     });
 
     it.skipIf(process.platform === "win32")(
-      "should report a nested skills directory the scan cannot name",
+      "should report a nested skills directory whose name holds a backslash",
       async () => {
-        // The nested scan is a recursive glob, and globby reads a backslash as
-        // a path separator: the directory below `back\\slash` comes back as
-        // `back/slash/...`, which nothing on disk answers to. The import cannot
-        // recover the root from that, but it says so rather than dropping the
-        // skills in it without a word.
+        // globby 17 reports `back\\slash` under its own name, but Rulesync reads a
+        // backslash as a path separator when it derives the skill's `paths`, which
+        // would scope it to `back/slash`. The import refuses the root, and says
+        // so rather than dropping the skills in it without a word.
         const logger = createMockLogger();
         const nestedDir = join(testDir, "back\\slash", ".claude", "skills", "deploy");
         await writeFileContent(
@@ -1989,18 +1994,18 @@ Broken YAML`,
           "deploy",
         );
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining("could not be read under the path the scan reports"),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory whose reported path leaves the project",
+      "should not leave the project through a directory name that spells a way out",
       async () => {
-        // The same rewrite can also land somewhere real: a directory named
-        // `x\\..\\..\\outside` is reported at `x/../../outside`, which resolves
-        // through a real sibling `x/` and out of the project entirely.
-        // Following it would import somebody else's skills.
+        // A directory named `x\\..\\..\\outside` reads as `x/../../outside` once
+        // its backslashes are taken as separators, which climbs through a real
+        // sibling `x/` and out of the project. Following that spelling would
+        // import somebody else's skills; the name is refused instead.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "x"));
@@ -2019,22 +2024,21 @@ Broken YAML`,
           toolTarget: "claudecode",
         }).loadToolDirs();
 
-        expect(toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName())).not.toContain(
-          "leaked",
-        );
+        const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
+        expect(dirNames).not.toContain("leaked");
+        expect(dirNames).not.toContain("nested-skill");
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining("it resolves outside the project"),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should still import a directory the scan reports under a rewritten spelling",
+      "should still import a sibling whose name a backslash name spells",
       async () => {
-        // `x\\..\\y` is reported at `x/../y`, which resolves to the real `y`
-        // inside the project -- and the scan reports `y` under that spelling
-        // *instead of* its own, so refusing the path would lose `y`'s own
-        // skills. What is unreachable either way is `x\\..\\y` itself.
+        // `x\\..\\y` reads as `x/../y`, which folds onto the real `y`. The
+        // backslash name is refused, and `y` is still imported under its own
+        // name, once.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "x"));
@@ -2054,19 +2058,21 @@ Broken YAML`,
         }).loadToolDirs();
 
         const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
-        expect(dirNames).toContain("sibling");
+        expect(dirNames.filter((name) => name === "sibling")).toHaveLength(1);
         expect(dirNames).not.toContain("shadowed");
-        expect(logger.warn).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
+        );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should still import a directory the rewritten spelling reaches through no real name",
+      "should still import a sibling a backslash name spells through no real name",
       async () => {
-        // The same substitution, with nothing named `x` on disk: `x/../y` then
-        // answers to nothing, so asking whether the path is there would refuse
-        // it -- and `y`, which the scan reports under no other spelling, would
-        // go with it. Folding the `..` away first is what keeps `y`.
+        // The same layout with nothing named `x` on disk: `y` is still reported
+        // under its own name and imported, and only the backslash name is
+        // refused.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await writeFileContent(
@@ -2084,18 +2090,20 @@ Broken YAML`,
           toolTarget: "claudecode",
         }).loadToolDirs();
 
-        expect(toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName())).toContain("sibling");
-        expect(logger.warn).not.toHaveBeenCalled();
+        const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
+        expect(dirNames).toContain("sibling");
+        expect(dirNames).not.toContain("shadowed");
+        expect(logger.warn).toHaveBeenCalledTimes(1);
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory the scan reports at a link out of the project",
+      "should not reach a link out of the project through a backslash name",
       async () => {
-        // The rewrite needs no `..` to move the path. A directory named `a\\b` is
-        // reported at `a/b`, every segment of which is a name a directory can
-        // have, and `a/b` here is a symbolic link out of the project. The scan
-        // sets `followSymbolicLinks: false`, so it never meant to reach it.
+        // A directory named `a\\b` reads as `a/b`, and `a/b` here is a symbolic
+        // link out of the project. The scan sets `followSymbolicLinks: false`, so
+        // it never reports the link, and the backslash name is refused rather
+        // than read under the spelling that leads through it.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "a"));
@@ -2116,22 +2124,22 @@ Broken YAML`,
           toolTarget: "claudecode",
         }).loadToolDirs();
 
-        expect(toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName())).not.toContain(
-          "private-skill",
-        );
+        const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
+        expect(dirNames).not.toContain("private-skill");
+        expect(dirNames).not.toContain("decoy");
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining("it resolves outside the project"),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory the scan reports inside an excluded tree",
+      "should not reach an excluded tree through a backslash name",
       async () => {
         // The exclusions are glob `ignore` patterns, matched against the path the
-        // scan reports. `x\\..\\node_modules` is reported at `x/../node_modules`,
-        // which matches none of them and then resolves to the dependency tree
-        // they name -- somebody else's project.
+        // scan reports. `x\\..\\node_modules` matches none of them, yet reads as
+        // `x/../node_modules` -- the dependency tree they name. The name is
+        // refused, and the excluded trees stay out of the import.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "x"));
@@ -2163,23 +2171,19 @@ Broken YAML`,
         const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
         expect(dirNames).not.toContain("dep-skill");
         expect(dirNames).not.toContain("built-skill");
+        expect(logger.warn).toHaveBeenCalledTimes(2);
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining(
-            'it resolves inside "node_modules", which the nested scan excludes',
-          ),
-        );
-        expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining('it resolves inside "dist", which the nested scan excludes'),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory that reaches an excluded tree through a link",
+      "should not reach an excluded tree through a link a backslash name spells",
       async () => {
-        // No `..` is needed to reach the dependency tree: `a\\b` is reported at
-        // `a/b`, and `a/b` here is a link into `node_modules`. Folding the path
-        // is not enough -- the exclusion has to be judged on what it resolves to.
+        // No `..` is needed to reach the dependency tree: `a\\b` reads as `a/b`,
+        // and `a/b` here is a link into `node_modules`, which the scan does not
+        // follow.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await ensureDir(join(outputRoot, "a"));
@@ -2203,9 +2207,7 @@ Broken YAML`,
           "dep-skill",
         );
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining(
-            'it resolves inside "node_modules", which the nested scan excludes',
-          ),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
@@ -2315,13 +2317,11 @@ Broken YAML`,
     );
 
     it.skipIf(process.platform === "win32")(
-      "should record a nested root reached through a link under the spelling the scan reports",
+      "should not record a nested root through a link or a backslash name",
       async () => {
-        // `a\\b` is reported at `a/b`, which here is a link to a directory whose
-        // own name the scan cannot report either. The root is judged by where it
-        // resolves, but recorded -- and its `paths` derived -- under the spelling
-        // that is read: the location the skill was found at is the one it is
-        // scoped to, not the one it resolves to.
+        // `a\\b` reads as `a/b`, which here is a link to `real\\c`. The scan
+        // follows no link, and both backslash names are refused, so no nested
+        // root is recorded and neither skill is imported.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await writeFileContent(
@@ -2342,27 +2342,21 @@ Broken YAML`,
           toolTarget: "claudecode",
         }).loadToolDirs();
 
-        expect(roots.map((root) => root.relativeDirPath)).toEqual([
-          join("a", "b", ".claude", "skills"),
-        ]);
-        const linked = toolDirs.find((dir) => (dir as ClaudecodeSkill).getDirName() === "linked");
-        expect((linked as ClaudecodeSkill).toRulesyncSkill().getFrontmatter().claudecode).toEqual({
-          paths: ["a/b/**"],
-        });
-        // The directory's own spelling is still reported, and still refused.
+        expect(roots).toEqual([]);
+        const dirNames = toolDirs.map((dir) => (dir as ClaudecodeSkill).getDirName());
+        expect(dirNames).not.toContain("linked");
+        expect(dirNames).not.toContain("decoy");
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining("could not be read under the path the scan reports"),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory that resolves to no skills directory at all",
+      "should not reach a linked skills directory through a backslash name",
       async () => {
-        // `a\\b` is reported at `a/b`, and `a/b/.claude/skills` here is a link
-        // into the dependency tree. What it resolves to no longer ends with the
-        // `.claude/skills` tail, so the segments above that tail -- the ones the
-        // exclusion rules judge -- are not the ones a fixed-length strip takes.
+        // `a\\b` reads as `a/b`, and `a/b/.claude/skills` here is a link into the
+        // dependency tree that the scan does not follow.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await writeFileContent(
@@ -2389,19 +2383,17 @@ Broken YAML`,
           "evil-skill",
         );
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining(
-            'it resolves to "node_modules/skills", which is not a .claude/skills directory',
-          ),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
 
     it.skipIf(process.platform === "win32")(
-      "should refuse a nested skills directory that resolves onto the project root",
+      "should not reach a skills link onto the project root through a backslash name",
       async () => {
-        // The shallowest shape of the same link: the project root's own relative
-        // path is empty, so it escapes nothing, and reading it as a skills tree
-        // would hand every directory in the project to the importer as a skill.
+        // The shallowest shape of the same link: read as a skills tree, the
+        // project root would hand every directory in it to the importer as a
+        // skill.
         const logger = createMockLogger();
         const outputRoot = join(testDir, "project");
         await writeFileContent(join(outputRoot, "some-dir", "notes.md"), "Not a skill at all");
@@ -2422,9 +2414,7 @@ Broken YAML`,
           "some-dir",
         );
         expect(logger.warn).toHaveBeenCalledWith(
-          expect.stringContaining(
-            "it resolves to the project root, which is not a .claude/skills directory",
-          ),
+          expect.stringContaining("contains a backslash, which Rulesync reads as a path separator"),
         );
       },
     );
@@ -2447,6 +2437,258 @@ Missing description`,
 
       await expect(processor.loadToolDirs()).rejects.toThrow(/Invalid frontmatter/);
     });
+  });
+
+  describe("empty description warning on import", () => {
+    const IMPORTS_ANYWAY = "Rulesync imports it anyway";
+
+    async function writeEmptyDescriptionSkill({
+      rootDir,
+      base,
+      dirName,
+      name = dirName,
+      body = "Body.",
+    }: {
+      rootDir: string;
+      base: string;
+      dirName: string;
+      name?: string;
+      body?: string;
+    }): Promise<string> {
+      const skillFilePath = join(rootDir, base, dirName, "SKILL.md");
+      await writeFileContent(skillFilePath, `---\nname: ${name}\ndescription: ""\n---\n\n${body}`);
+      return skillFilePath;
+    }
+
+    // The warning used to be raised by the loaders, through the fallback
+    // logger, so both destinations are read: one that came back there would
+    // otherwise go unseen by a test that only watches the processor's logger.
+    let fallbackWarn: MockInstance<(typeof fallbackLogger)["warn"]>;
+    beforeEach(() => {
+      fallbackWarn = vi.spyOn(fallbackLogger, "warn").mockImplementation(() => {});
+    });
+
+    function importsAnywayWarnings(logger: ReturnType<typeof createMockLogger>): string[] {
+      return [...logger.warn.mock.calls, ...fallbackWarn.mock.calls]
+        .map(([message]) => message)
+        .filter((message) => message.includes(IMPORTS_ANYWAY));
+    }
+
+    it("warns exactly once about a skill it imports with an empty description", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "cursor" });
+      const skillFilePath = await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".cursor", "skills"),
+        dirName: "empty",
+      });
+      await writeSkill({
+        testDir,
+        base: join(".cursor", "skills"),
+        dirName: "described",
+        body: "Body.",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs.map((dir) => dir.getDirName()).toSorted()).toEqual(["described", "empty"]);
+      expect(importsAnywayWarnings(logger)).toEqual([
+        `${toPosixPath(skillFilePath)}: \`description\` is required and must not be empty; conformant clients skip a skill without one. Rulesync imports it anyway so the content is not lost; fill it in before relying on this skill.`,
+      ]);
+    });
+
+    it("stays quiet about a shadowed duplicate, and names the copy that is imported", async () => {
+      // junie reads `.junie/skills` first and `.agents/skills` as an import-only
+      // root; the copy in the second root loses the name and is not imported.
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "junie" });
+      const claimed = await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".junie", "skills"),
+        dirName: "dup-skill",
+        body: "from-junie",
+      });
+      await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".agents", "skills"),
+        dirName: "dup-skill",
+        body: "from-agents",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs.map((dir) => (dir as JunieSkill).getBody())).toEqual(["from-junie"]);
+      const warnings = importsAnywayWarnings(logger);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(toPosixPath(claimed));
+    });
+
+    it("stays quiet about a shadowed duplicate whose winner has a description", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "junie" });
+      await writeSkill({
+        testDir,
+        base: join(".junie", "skills"),
+        dirName: "dup-skill",
+        body: "from-junie",
+      });
+      await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".agents", "skills"),
+        dirName: "dup-skill",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs).toHaveLength(1);
+      expect(importsAnywayWarnings(logger)).toEqual([]);
+    });
+
+    it("stays quiet about a junie skill skipped for a directory-name mismatch", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "junie" });
+      await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".junie", "skills"),
+        dirName: "actual-dir",
+        name: "another-name",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/^Skipping ".*actual-dir": /));
+      expect(importsAnywayWarnings(logger)).toEqual([]);
+    });
+
+    it("stays quiet about a warp skill skipped for having nothing to derive a description from", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "warp" });
+      await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".warp", "skills"),
+        dirName: "headings-only",
+        body: "# Title\n",
+      });
+      const derived = await writeEmptyDescriptionSkill({
+        rootDir: testDir,
+        base: join(".warp", "skills"),
+        dirName: "derived",
+        body: "Derived from body.",
+      });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      // The one with a paragraph is imported under a derived description, and
+      // its file still has the empty one other clients skip it for.
+      expect(toolDirs.map((dir) => dir.getDirName())).toEqual(["derived"]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/^Skipping ".*headings-only": /),
+      );
+      const warnings = importsAnywayWarnings(logger);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(toPosixPath(derived));
+    });
+
+    it("warns about a flat-file skill it imports with an empty description (kimi-code)", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "kimi-code",
+      });
+      const { relativeDirPath } = await (processor as any).getToolSettablePaths();
+      const flatFilePath = join(testDir, relativeDirPath, "flat.md");
+      await writeFileContent(flatFilePath, '---\nname: flat\ndescription: ""\n---\n\nBody.');
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs).toHaveLength(1);
+      const warnings = importsAnywayWarnings(logger);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(toPosixPath(flatFilePath));
+    });
+
+    it("stays quiet about a simulated skill, which is never converted back", async () => {
+      const logger = createMockLogger();
+      const processor = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "agentsmd",
+      });
+      const { relativeDirPath } = await (processor as any).getToolSettablePaths();
+      await writeEmptyDescriptionSkill({ rootDir: testDir, base: relativeDirPath, dirName: "sim" });
+
+      const toolDirs = await processor.loadToolDirs();
+
+      expect(toolDirs).toHaveLength(1);
+      expect(await processor.convertToolDirsToRulesyncDirs(toolDirs)).toEqual([]);
+      expect(importsAnywayWarnings(logger)).toEqual([]);
+    });
+
+    it.each([
+      {
+        scope: "project",
+        global: false,
+        expectedTargets: [
+          "agentsskills",
+          "claudecode",
+          "codexcli",
+          "copilot",
+          "cursor",
+          "junie",
+          "opencode",
+          "warp",
+        ],
+      },
+      {
+        scope: "global",
+        global: true,
+        // `fx` and `zero` have no project scope, so only this run reaches them.
+        expectedTargets: ["claudecode", "codexcli", "cursor", "fx", "zero"],
+      },
+    ])(
+      "warns once for every $scope-scope target that imports the skill and never for one that drops it",
+      async ({ scope, global, expectedTargets }) => {
+        // Guards the path from each tool's loader to the processor: a loader that
+        // stopped handing `onEmptyDescription` down would import without a word.
+        const warnedTargets: string[] = [];
+        for (const [target, factory] of toolSkillFactories) {
+          if (!(global ? factory.meta.supportsGlobal : factory.meta.supportsProject)) {
+            continue;
+          }
+          const rootDir = join(testDir, "per-target", scope, target);
+          const logger = createMockLogger();
+          const processor = new SkillsProcessor({
+            logger,
+            outputRoot: rootDir,
+            toolTarget: target,
+            global,
+          });
+          let importedCount = 0;
+          try {
+            const { relativeDirPath } = await (processor as any).getToolSettablePaths();
+            await writeEmptyDescriptionSkill({ rootDir, base: relativeDirPath, dirName: "empty" });
+            importedCount = (
+              await processor.convertToolDirsToRulesyncDirs(await processor.loadToolDirs())
+            ).length;
+          } catch {
+            // A target that refuses the skill, or cannot be imported from at all,
+            // imports nothing; it must not claim otherwise.
+          }
+
+          expect({ target, warnings: importsAnywayWarnings(logger).length }).toEqual({
+            target,
+            warnings: importedCount,
+          });
+          if (importedCount > 0) {
+            warnedTargets.push(target);
+          }
+        }
+
+        expect(warnedTargets).toEqual(expect.arrayContaining(expectedTargets));
+      },
+    );
   });
 
   describe("loadReasonixSkills", () => {
@@ -2632,6 +2874,35 @@ Fix issue $ARGUMENTS.`,
       );
     });
 
+    it("should import Warp skills with optional frontmatter and skip one with no derivable description", async () => {
+      const logger = createMockLogger();
+      const warpProcessor = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "warp",
+      });
+      const skillsDir = join(testDir, ".warp", "skills");
+      await ensureDir(join(skillsDir, "ok"));
+      await ensureDir(join(skillsDir, "no-fm"));
+      await ensureDir(join(skillsDir, "headings-only"));
+      await writeFileContent(
+        join(skillsDir, "ok", "SKILL.md"),
+        "---\nname: ok\ndescription: Explicit skill\n---\n\nValid body.",
+      );
+      await writeFileContent(
+        join(skillsDir, "no-fm", "SKILL.md"),
+        "# Deploy\n\nDeploys the project.",
+      );
+      await writeFileContent(join(skillsDir, "headings-only", "SKILL.md"), "# Only a heading\n");
+
+      const toolDirs = await warpProcessor.loadToolDirs();
+
+      expect(toolDirs.map((dir) => dir.getDirName()).toSorted()).toEqual(["no-fm", "ok"]);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(join(".warp", "skills", "headings-only")),
+      );
+    });
+
     describe("global mode", () => {
       it("should use global paths when global=true", async () => {
         const globalProcessor = new SkillsProcessor({
@@ -2770,6 +3041,46 @@ Test skill content`;
       expect(dirsToDelete[0]).toBeInstanceOf(ClaudecodeSkill);
       expect(dirsToDelete[0]?.getDirName()).toBe("test-skill");
     });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "should keep an unreadable global copilot skill named after a command a candidate, with a warning",
+      async () => {
+        // Whether a copilot command generated it cannot be told, so it stays
+        // an ordinary personal skill, as before; the skills side now says so,
+        // since the commands side only reports the command it skips.
+        const logger = createMockLogger();
+        const processor = new SkillsProcessor({
+          logger,
+          outputRoot: testDir,
+          toolTarget: "copilot",
+          global: true,
+        });
+        await writeFileContent(
+          join(testDir, RULESYNC_COMMANDS_RELATIVE_DIR_PATH, "review.md"),
+          '---\ntargets: ["copilot"]\ndescription: Review\n---\nBody\n',
+        );
+        const skillDir = join(testDir, ".copilot", "skills", "review");
+        await writeFileContent(
+          join(skillDir, "SKILL.md"),
+          "---\nname: review\ndescription: Review\ndisable-model-invocation: true\n---\nBody\n",
+        );
+        await chmod(skillDir, 0o000);
+        let dirsToDelete: Awaited<ReturnType<SkillsProcessor["loadToolDirsToDelete"]>>;
+        try {
+          dirsToDelete = await processor.loadToolDirsToDelete();
+        } finally {
+          await chmod(skillDir, 0o755);
+        }
+
+        expect(dirsToDelete.map((dir) => dir.getDirName())).toEqual(["review"]);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            `${join(".copilot", "skills", "review")} in the home directory could not be read`,
+          ),
+        );
+      },
+    );
 
     it.skipIf(process.platform === "win32")(
       "should skip a project skills root reached through a linked parent directory",
@@ -3229,6 +3540,49 @@ Content that would fail parsing`;
     });
   });
 
+  describe("listSweepRootEntryNames", () => {
+    it("gives a <name>.md entry's stem only for a tool whose skills can be flat files", async () => {
+      const logger = createMockLogger();
+      await writeFileContent(join(testDir, ".claude", "skills", "lark-doc.md"), "stray");
+      await writeFileContent(join(testDir, ".claude", "skills", "demo", "SKILL.md"), "skill");
+      await writeFileContent(join(testDir, TAKT_SKILLS_DIR_PATH, "lark-wiki.md"), "flat skill");
+
+      const claudecode = new SkillsProcessor({
+        logger,
+        outputRoot: testDir,
+        toolTarget: "claudecode",
+      });
+      expect((await claudecode.listSweepRootEntryNames()).toSorted()).toEqual([
+        "demo",
+        "lark-doc.md",
+      ]);
+
+      const takt = new SkillsProcessor({ logger, outputRoot: testDir, toolTarget: "takt" });
+      expect((await takt.listSweepRootEntryNames()).toSorted()).toEqual([
+        "lark-wiki",
+        "lark-wiki.md",
+      ]);
+    });
+
+    it("gives the stem for a tool that reads flat-file skills without sweeping them", async () => {
+      // Kimi Code reads a `<name>.md` in its skills directory as a skill
+      // (`fromFlatFile`), though the sweep never removes one.
+      await writeFileContent(join(testDir, KIMI_CODE_SKILLS_DIR_PATH, "lark-doc.md"), "flat");
+      await writeFileContent(join(testDir, KIMI_CODE_SKILLS_DIR_PATH, "demo", "SKILL.md"), "skill");
+
+      const kimi = new SkillsProcessor({
+        logger: createMockLogger(),
+        outputRoot: testDir,
+        toolTarget: "kimi-code",
+      });
+      expect((await kimi.listSweepRootEntryNames()).toSorted()).toEqual([
+        "demo",
+        "lark-doc",
+        "lark-doc.md",
+      ]);
+    });
+  });
+
   describe("getToolTargets", () => {
     it("should return supported non-simulated project targets by default", () => {
       const targets = SkillsProcessor.getToolTargets();
@@ -3236,6 +3590,7 @@ Content that would fail parsing`;
         new Set([
           "agentsskills",
           "aiassistant",
+          "aiderdesk",
           "androidstudio",
           "amp",
           "antigravity-cli",
@@ -3252,7 +3607,9 @@ Content that would fail parsing`;
           "codebuddy",
           "codewhale",
           "codexcli",
+          "codexcli-plugin",
           "commandcode",
+          "commandcode-plugin",
           "continue",
           "copilot",
           "copilotcli",
@@ -3300,6 +3657,7 @@ Content that would fail parsing`;
           "vibe",
           "vibe-plugin",
           "warp",
+          "warpfactory",
           "xum",
           "jcode",
           "devin",
@@ -3321,6 +3679,7 @@ Content that would fail parsing`;
           "agentsmd",
           "agentsskills",
           "aiassistant",
+          "aiderdesk",
           "androidstudio",
           "amp",
           "antigravity-cli",
@@ -3337,7 +3696,9 @@ Content that would fail parsing`;
           "codebuddy",
           "codewhale",
           "codexcli",
+          "codexcli-plugin",
           "commandcode",
+          "commandcode-plugin",
           "continue",
           "copilot",
           "copilotcli",
@@ -3385,6 +3746,7 @@ Content that would fail parsing`;
           "vibe",
           "vibe-plugin",
           "warp",
+          "warpfactory",
           "xum",
           "jcode",
           "devin",
@@ -3405,6 +3767,7 @@ Content that would fail parsing`;
         new Set([
           "agentsskills",
           "aiassistant",
+          "aiderdesk",
           "androidstudio",
           "amp",
           "antigravity-cli",
@@ -3421,7 +3784,9 @@ Content that would fail parsing`;
           "codebuddy",
           "codewhale",
           "codexcli",
+          "codexcli-plugin",
           "commandcode",
+          "commandcode-plugin",
           "continue",
           "copilot",
           "copilotcli",
@@ -3469,6 +3834,7 @@ Content that would fail parsing`;
           "vibe",
           "vibe-plugin",
           "warp",
+          "warpfactory",
           "xum",
           "jcode",
           "devin",
@@ -3488,6 +3854,32 @@ Content that would fail parsing`;
     });
   });
 
+  describe("getSimulatedConventionSection", () => {
+    it("returns an empty string when there are no skills to list", () => {
+      expect(SkillsProcessor.getSimulatedConventionSection({ skillList: [] })).toBe("");
+    });
+
+    it("wraps every line at 80 columns without changing the wording", () => {
+      // The TOON rows carry each skill's own name and description, so short
+      // ones are used here; only the fixed prose is wrapped by rulesync.
+      const section = SkillsProcessor.getSimulatedConventionSection({
+        skillList: [
+          {
+            name: "pdf",
+            description: "Extract text from PDFs",
+            path: ".agents/skills/pdf/SKILL.md",
+          },
+        ],
+      });
+      expectMarkdownLinesWithin({ text: section, width: 80 });
+      expect(section.split("\n")[0]).toBe("## Simulated Skills");
+      expect(section.split("\n\n").map((paragraph) => paragraph.replaceAll("\n", " "))).toContain(
+        "Simulated skills are specialized capabilities that can be invoked to handle specific types of tasks. When you determine that a skill would be helpful for the current task, read the corresponding SKILL.md file and execute its instructions.",
+      );
+      expect(section).toContain("pdf,Extract text from PDFs,@.agents/skills/pdf/SKILL.md");
+    });
+  });
+
   describe("getToolTargetsSimulated", () => {
     it("should return simulated tool targets", () => {
       const targets = SkillsProcessor.getToolTargetsSimulated();
@@ -3500,6 +3892,7 @@ Content that would fail parsing`;
       const targets = SkillsProcessor.getToolTargets({ global: true });
       expect(targets).toEqual([
         "agentsskills",
+        "aiderdesk",
         "androidstudio",
         "amp",
         "antigravity-cli",
@@ -3521,6 +3914,8 @@ Content that would fail parsing`;
         "cursor",
         "deepagents",
         "factorydroid",
+        "freehand",
+        "fx",
         "goose",
         "hermesagent",
         "gitlabduo",

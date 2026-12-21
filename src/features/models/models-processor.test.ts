@@ -73,6 +73,38 @@ describe("ModelsProcessor", () => {
     expect(written.providers.local.settings.baseURL).toBe("http://127.0.0.1:5678/v1");
   });
 
+  it("warns when a target other than opencode gets a provider with `discovery`", async () => {
+    await ensureDir(join(testDir, ".rulesync"));
+    await writeFileContent(
+      join(testDir, ".rulesync", "models.jsonc"),
+      JSON.stringify({
+        providers: {
+          gw: {
+            api: "https://gw.example/v1",
+            npm: "@ai-sdk/openai-compatible",
+            discovery: { format: "openai" },
+          },
+        },
+      }),
+    );
+    const logger = createMockLogger();
+    const processor = new ModelsProcessor({
+      outputRoot: testDir,
+      inputRoots: [join(testDir, ".rulesync")],
+      toolTarget: "qwencode",
+      logger,
+    });
+    await processor.convertRulesyncFilesToToolFiles(await processor.loadRulesyncFiles());
+    const warnings = vi.mocked(logger.warn).mock.calls.map(([message]) => String(message));
+    expect(
+      warnings.some(
+        (message) =>
+          message.includes('provider "gw" sets `discovery`') &&
+          message.includes("the `qwencode` target ignores it"),
+      ),
+    ).toBe(true);
+  });
+
   it("imports opencode.json back through the processor", async () => {
     await writeFileContent(
       join(testDir, "opencode.json"),
@@ -103,15 +135,22 @@ describe("ModelsProcessor", () => {
     expect(await fileExists(join(testDir, ".rulesync", "models.jsonc"))).toBe(false);
   });
 
-  it("supports both OpenCode generations, Goose, Hermes Agent and Pi globally, and rejects other targets", () => {
+  it("supports both OpenCode generations, Junie and Qwen Code in both scopes, Goose, Hermes Agent and Pi globally, and rejects other targets", () => {
     expect(ModelsProcessor.getToolTargets({ global: true })).toEqual([
       "goose",
       "hermesagent",
+      "junie",
       "opencode",
       "opencodev1",
       "pi",
+      "qwencode",
     ]);
-    expect(ModelsProcessor.getToolTargets()).toEqual(["opencode", "opencodev1"]);
+    expect(ModelsProcessor.getToolTargets()).toEqual([
+      "junie",
+      "opencode",
+      "opencodev1",
+      "qwencode",
+    ]);
     expect(() => new ModelsProcessor({ toolTarget: "cursor", logger: createMockLogger() })).toThrow(
       /Invalid tool target for ModelsProcessor/,
     );

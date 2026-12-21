@@ -44,6 +44,8 @@ const mcpGenerateTargets = [
   { target: "zcode-plugin", outputPath: ".mcp.json" },
   { target: "vibe-plugin", outputPath: "mcp.json" },
   { target: "copilotcli-plugin", outputPath: "mcp.json" },
+  { target: "commandcode-plugin", outputPath: "mcp.json" },
+  { target: "codexcli-plugin", outputPath: "mcp.json" },
   { target: "gitlabduo-plugin", outputPath: "mcp.json" },
   { target: "devin-plugin", outputPath: ".mcp.json" },
   { target: "kimi-code-plugin", outputPath: "kimi.plugin.json" },
@@ -58,11 +60,12 @@ const mcpGenerateTargets = [
   { target: "commandcode", outputPath: ".mcp.json" },
   { target: "qoder", outputPath: ".mcp.json" },
   { target: "qodercn", outputPath: ".mcp.json" },
+  { target: "bb", outputPath: ".mcp.json" },
   { target: "xum", outputPath: join(".xum", "mcp.jsonc") },
   { target: "jcode", outputPath: join(".jcode", "mcp.json") },
   { target: "gitlabduo", outputPath: join(".gitlab", "duo", "mcp.json") },
   { target: "grokbuild", outputPath: join(".grok", "config.toml") },
-  { target: "copilot", outputPath: join(".vscode", "mcp.json") },
+  { target: "copilot", outputPath: ".mcp.json" },
   { target: "copilotcli", outputPath: join(".github", "mcp.json") },
   { target: "crush", outputPath: "crush.json" },
   { target: "mimocode", outputPath: join(".mimocode", "mimocode.jsonc") },
@@ -96,6 +99,7 @@ const mcpGenerateTargets = [
   { target: "zero", outputPath: join(".zero", "config.json") },
   { target: "deepcode", outputPath: "deepcode_config.json" },
   { target: "maki", outputPath: join(".maki", "mcp.toml") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "mcp-servers.json") },
 ] as const;
 
 describe("E2E: mcp", () => {
@@ -108,7 +112,10 @@ describe("E2E: mcp", () => {
       // takt only writes a transport allowlist to .takt/config.yaml (no
       // "test-server" entry), so it is covered by its own dedicated test
       // "should generate Takt MCP transport allowlist into .takt/config.yaml".
-      untested: ["takt"],
+      // warpfactory never creates factory/factory.yaml (a valid one needs
+      // fields rulesync cannot know), so it has its own tests in
+      // "E2E: mcp (warpfactory)".
+      untested: ["takt", "warpfactory"],
     });
   });
 
@@ -346,6 +353,48 @@ describe("E2E: mcp", () => {
     // claudecode really rewrote .mcp.json before the check compared it.
     const workspace = JSON.parse(await readFileContent(join(testDir, ".mcp.json")));
     expect(Object.keys(workspace.mcpServers)).toEqual(["fresh"]);
+  });
+
+  it("should write the same project .mcp.json for copilot and claudecode", async () => {
+    const testDir = getTestDir();
+    const legacyContent = JSON.stringify({ servers: { legacy: { command: "legacy-mcp" } } });
+
+    await writeFileContent(
+      join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({
+        mcpServers: { shared: { command: "shared-mcp", env: { TOKEN: "${TOKEN:-none}" } } },
+        // The targets share the file, so a tool-scoped block applies to both;
+        // otherwise the last writer would win and `--check` would never pass.
+        copilot: { mcpServers: { vscodeOnly: { command: "vscode-mcp" } } },
+      }),
+    );
+    // The file earlier rulesync versions wrote for copilot.
+    await writeFileContent(join(testDir, ".vscode", "mcp.json"), legacyContent);
+
+    const { stdout, stderr } = await runGenerate({
+      target: "copilot,claudecode",
+      features: "mcp",
+      env: { NODE_ENV: "e2e" },
+    });
+
+    expect(JSON.parse(await readFileContent(join(testDir, ".mcp.json")))).toEqual({
+      mcpServers: {
+        shared: { command: "shared-mcp", env: { TOKEN: "${TOKEN:-none}" } },
+        vscodeOnly: { command: "vscode-mcp" },
+      },
+    });
+    // The deprecated file is named in a warning but never rewritten.
+    expect(`${stdout}\n${stderr}`).toContain('"legacy"');
+    expect(await readFileContent(join(testDir, ".vscode", "mcp.json"))).toBe(legacyContent);
+
+    await expect(
+      runGenerate({
+        target: "copilot,claudecode",
+        features: "mcp",
+        check: true,
+        env: { NODE_ENV: "e2e" },
+      }),
+    ).resolves.toMatchObject({ stdout: expect.stringContaining("All files are up to date") });
   });
 
   it("should keep factorydroid enabledTools and disabledTools in both directions", async () => {
@@ -591,13 +640,12 @@ describe("E2E: mcp", () => {
     { target: "codebuddy", orphanPath: ".mcp.json" },
     { target: "commandcode", orphanPath: ".mcp.json" },
     { target: "qoder", orphanPath: ".mcp.json" },
+    { target: "bb", orphanPath: ".mcp.json" },
     { target: "xum", orphanPath: join(".xum", "mcp.jsonc") },
     { target: "continue", orphanPath: join(".continue", "mcpServers", "mcp.json") },
     { target: "cursor", orphanPath: join(".cursor", "mcp.json") },
     { target: "trae", orphanPath: join(".trae", "mcp.json") },
-    // `.vscode/mcp.json` keeps its other keys and only retracts `servers`, so
-    // the orphan has to hold `servers` for the check to see a change.
-    { target: "copilot", orphanPath: join(".vscode", "mcp.json"), orphanKey: "servers" },
+    { target: "copilot", orphanPath: ".mcp.json" },
     { target: "copilotcli", orphanPath: join(".github", "mcp.json") },
     { target: "deepagents", orphanPath: join(".deepagents", ".mcp.json") },
     { target: "gitlabduo", orphanPath: join(".gitlab", "duo", "mcp.json") },
@@ -610,7 +658,7 @@ describe("E2E: mcp", () => {
     { target: "bob", orphanPath: join(".bob", "mcp.json") },
   ])(
     "should fail in check mode when delete would remove an orphan $target mcp file",
-    async ({ target, orphanPath, orphanKey = "mcpServers" }) => {
+    async ({ target, orphanPath }) => {
       const testDir = getTestDir();
 
       await writeFileContent(join(testDir, ".rulesync", ".gitkeep"), "");
@@ -619,7 +667,7 @@ describe("E2E: mcp", () => {
         JSON.stringify({ mcpServers: {} }),
       );
       const orphanContent = JSON.stringify(
-        { [orphanKey]: { "orphan-server": { command: "echo", args: ["orphan"] } } },
+        { mcpServers: { "orphan-server": { command: "echo", args: ["orphan"] } } },
         null,
         2,
       );
@@ -1112,13 +1160,14 @@ describe("E2E: mcp (import)", () => {
     { target: "codebuddy", sourcePath: ".mcp.json" },
     { target: "commandcode", sourcePath: ".mcp.json" },
     { target: "qoder", sourcePath: ".mcp.json" },
+    { target: "bb", sourcePath: ".mcp.json" },
     { target: "cursor", sourcePath: join(".cursor", "mcp.json") },
     { target: "trae", sourcePath: join(".trae", "mcp.json") },
     { target: "codewhale", sourcePath: join(".codewhale", "mcp.json") },
     { target: "omp", sourcePath: join(".omp", "mcp.json") },
     { target: "gajaecode", sourcePath: join(".gjc", "mcp.json") },
     { target: "pi", sourcePath: join(".pi", "mcp.json") },
-    // copilot MCP uses VS Code-specific format — excluded from import test
+    { target: "copilot", sourcePath: ".mcp.json" },
     { target: "copilotcli", sourcePath: join(".github", "mcp.json") },
     { target: "deepagents", sourcePath: join(".deepagents", ".mcp.json") },
     { target: "gitlabduo", sourcePath: join(".gitlab", "duo", "mcp.json") },
@@ -1217,6 +1266,7 @@ describe("E2E: mcp (import)", () => {
       sourcePath: join(".maki", "mcp.toml"),
       sourceContent: ["[mcp.test-server]", 'command = ["echo", "hello"]'].join("\n"),
     },
+    { target: "aiderdesk", sourcePath: join(".aider-desk", "mcp-servers.json") },
   ])("should import $target mcp", async ({ target, sourcePath, sourceContent }) => {
     const testDir = getTestDir();
 
@@ -1371,9 +1421,12 @@ const mcpGlobalTargets = [
   { target: "codebuff", outputPath: join(".agents", "mcp.json") },
   { target: "codewhale", outputPath: join(".codewhale", "mcp.json") },
   { target: "codebuddy", outputPath: join(".codebuddy", ".mcp.json") },
+  { target: "freehand", outputPath: join(".freehand", "config.json") },
+  { target: "fx", outputPath: join(".fx", "mcp.json") },
   { target: "commandcode", outputPath: join(".commandcode", "mcp.json") },
   { target: "qoder", outputPath: join(".qoder", "settings.json") },
   { target: "qodercn", outputPath: join(".qoder-cn", "settings.json") },
+  { target: "rovo", outputPath: join(".rovo", "mcp.json") },
   { target: "xum", outputPath: join(".xum", "mcp.jsonc") },
   { target: "jcode", outputPath: join(".jcode", "mcp.json") },
   { target: "musecode", outputPath: join(".config", "muse", "settings.json") },
@@ -1407,6 +1460,7 @@ const mcpGlobalTargets = [
   { target: "dsh", outputPath: join(".dsh", "cordis.patch.yml") },
   { target: "deepcode", outputPath: join(".deepcode", "deepcode_config.json") },
   { target: "maki", outputPath: join(makiGlobalConfigDir(), "mcp.toml") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "mcp-servers.json") },
 ] as const;
 
 describe("E2E: mcp (global mode)", () => {
@@ -1618,6 +1672,7 @@ describe("E2E: mcp (global mode)", () => {
         "kimi-code": {
           startupTimeoutMs: 45000,
           toolTimeoutMs: 90000,
+          maxStdioMessageBytes: 67108864,
           defaultDeferred: true,
           reconnectInitialDelayMs: 2000,
           reconnectMaxDelayMs: 60000,
@@ -1638,6 +1693,7 @@ describe("E2E: mcp (global mode)", () => {
     expect(generated.mcp).toEqual({
       startup_timeout_ms: 45000,
       tool_timeout_ms: 90000,
+      max_stdio_message_bytes: 67108864,
       default_deferred: true,
       reconnect_initial_delay_ms: 2000,
       reconnect_max_delay_ms: 60000,
@@ -1661,6 +1717,7 @@ describe("E2E: mcp (global mode)", () => {
     expect(imported["kimi-code"]).toEqual({
       startupTimeoutMs: 45000,
       toolTimeoutMs: 90000,
+      maxStdioMessageBytes: 67108864,
       defaultDeferred: true,
       reconnectInitialDelayMs: 2000,
       reconnectMaxDelayMs: 60000,
@@ -2096,3 +2153,62 @@ function toTableArray(value: unknown): Record<string, unknown>[] {
   }
   return value.map(toTable);
 }
+
+describe("E2E: mcp (warpfactory)", () => {
+  const { getTestDir } = useTestDirectory();
+
+  const writeMcpSource = async (testDir: string) =>
+    writeFileContent(
+      join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH),
+      JSON.stringify({ mcpServers: { "test-server": { command: "echo", args: ["hello"] } } }),
+    );
+
+  it("should merge mcpServers into factory.yaml, keep the team's keys, and import it back", async () => {
+    const testDir = getTestDir();
+    await writeMcpSource(testDir);
+    const factoryYaml = join(testDir, "factory", "factory.yaml");
+    await writeFileContent(
+      factoryYaml,
+      [
+        "schemaVersion: v1alpha1",
+        "name: payments",
+        "repositories:",
+        "  - owner: acme",
+        "    name: payments-service",
+        "mcpServers:",
+        "  linear:",
+        "    warpId: linear",
+        "",
+      ].join("\n"),
+    );
+
+    await runGenerate({ target: "warpfactory", features: "mcp", deleteFiles: true });
+
+    const parsed = load(await readFileContent(factoryYaml)) as Record<string, unknown>;
+    expect(parsed).toEqual({
+      schemaVersion: "v1alpha1",
+      name: "payments",
+      repositories: [{ owner: "acme", name: "payments-service" }],
+      mcpServers: {
+        linear: { warpId: "linear" },
+        "test-server": { command: "echo", args: ["hello"] },
+      },
+    });
+
+    await removeFile(join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH));
+    await runImport({ target: "warpfactory", features: "mcp" });
+
+    const imported = await readFileContent(join(testDir, RULESYNC_MCP_RELATIVE_FILE_PATH));
+    expect(imported).toContain("test-server");
+    expect(imported).not.toContain("linear");
+  });
+
+  it("should not create factory.yaml when the factory definition does not exist", async () => {
+    const testDir = getTestDir();
+    await writeMcpSource(testDir);
+
+    await runGenerate({ target: "warpfactory", features: "mcp" });
+
+    expect(await fileExists(join(testDir, "factory", "factory.yaml"))).toBe(false);
+  });
+});

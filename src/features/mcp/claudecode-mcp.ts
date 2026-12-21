@@ -5,7 +5,9 @@ import {
   CLAUDECODE_GLOBAL_MCP_FILE_NAME,
   CLAUDECODE_MCP_FILE_NAME,
 } from "../../constants/claudecode-paths.js";
+import { getClaudecodeConfigDir } from "../../utils/claudecode-config-dir.js";
 import { fileExists, readFileContent, readFileContentOrNull } from "../../utils/file.js";
+import { splitArrayCommandsInMcpServers } from "./mcp-json-config.js";
 import { RulesyncMcp } from "./rulesync-mcp.js";
 import {
   ToolMcp,
@@ -47,6 +49,16 @@ export class ClaudecodeMcp extends ToolMcp {
   private static readonly LEGACY_GLOBAL_DIR = CLAUDECODE_DIR;
   private static readonly LEGACY_GLOBAL_FILE = CLAUDECODE_GLOBAL_MCP_FILE_NAME;
 
+  /**
+   * Whether `fromRulesyncMcp` splits an array `command` into `command` and
+   * `args`. `augmentcode-plugin` turns it off: it splits the servers itself,
+   * through the `.augment/settings.json` conversion.
+   */
+  protected static readonly splitsArrayCommand: boolean = true;
+
+  /** The tool named in the warning about an array `command` that cannot be split. */
+  protected static readonly toolDisplayName: string = "Claude Code";
+
   static getSettablePaths({ global }: { global?: boolean } = {}): ToolMcpSettablePaths {
     if (global) {
       return {
@@ -85,8 +97,11 @@ export class ClaudecodeMcp extends ToolMcp {
     }
 
     // Backward compatibility: fall back to the legacy path with a
-    // deprecation warning. Mirrors `RulesyncMcp.fromFile` (PR #333).
-    if (global) {
+    // deprecation warning. Mirrors `RulesyncMcp.fromFile` (PR #333). Not under
+    // a `CLAUDE_CONFIG_DIR` relocation: the output root then is the
+    // configuration directory itself, so the legacy spelling would name a
+    // `.claude/.claude.json` inside it that no rulesync version ever wrote.
+    if (global && getClaudecodeConfigDir() === undefined) {
       const legacyPath = join(
         outputRoot,
         ClaudecodeMcp.LEGACY_GLOBAL_DIR,
@@ -129,6 +144,7 @@ export class ClaudecodeMcp extends ToolMcp {
     rulesyncMcp,
     validate = true,
     global = false,
+    logger,
   }: ToolMcpFromRulesyncMcpParams): Promise<ClaudecodeMcp> {
     const paths = this.getSettablePaths({ global });
 
@@ -138,7 +154,17 @@ export class ClaudecodeMcp extends ToolMcp {
       )) ?? JSON.stringify({ mcpServers: {} }, null, 2);
     const json = JSON.parse(fileContent);
 
-    const mcpJson = { ...json, mcpServers: rulesyncMcp.getMcpServers() };
+    // Claude Code types `command` as a string and skips a server whose
+    // `command` is an array, so the canonical array form is split.
+    const mcpServers = this.splitsArrayCommand
+      ? splitArrayCommandsInMcpServers({
+          mcpServers: rulesyncMcp.getMcpServers(),
+          toolName: this.toolDisplayName,
+          relativePath: join(paths.relativeDirPath, paths.relativeFilePath),
+          logger,
+        })
+      : rulesyncMcp.getMcpServers();
+    const mcpJson = { ...json, mcpServers };
 
     // The legacy path `~/.claude/.claude.json` is intentionally not touched
     // here — see the LEGACY_GLOBAL_* docstring above for the rationale.

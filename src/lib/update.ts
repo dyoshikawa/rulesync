@@ -6,6 +6,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import type { GitHubRelease, GitHubReleaseAsset } from "../types/fetch.js";
+import { isPermissionError } from "../utils/file.js";
 import { GitHubClient } from "./github-client.js";
 
 const RULESYNC_REPO_OWNER = "dyoshikawa";
@@ -545,17 +546,6 @@ export async function performBinaryUpdate(
       }
     }
   }
-}
-
-/**
- * Check if an error is a permission error
- */
-function isPermissionError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    const record = error as Record<string, unknown>;
-    return record["code"] === "EACCES" || record["code"] === "EPERM";
-  }
-  return false;
 }
 
 /**

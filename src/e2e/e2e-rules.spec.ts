@@ -116,6 +116,7 @@ const rulesNonRootTargets = [
   { target: "omp", outputPath: join(".omp", "rules", "overview.md") },
   { target: "gajaecode", outputPath: join(".gjc", "rules", "overview.md") },
   { target: "openhands", outputPath: join(".openhands", "skills", "rules", "overview.md") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "rules", "overview.md") },
 ] as const;
 
 describe("E2E: rules", () => {
@@ -278,6 +279,64 @@ This is a test rule for E2E testing.
     expect(imported).toContain("root: false");
     expect(imported).toContain("- src/**/*.ts");
     expect(imported).toContain("- test/**/*.ts");
+    expect(imported).toContain("Use strict mode.");
+  });
+
+  // Antigravity scans only the immediate `.md` children of `.agents/rules/`, so
+  // a nested rulesync rule is flattened, and the file earlier versions of the
+  // CLI target wrote to a subfolder is swept by `--delete`.
+  // https://antigravity.google/docs/rules
+  it.each(["antigravity-cli", "antigravity-ide"])(
+    "should flatten nested %s project rules and sweep the old nested file",
+    async (target) => {
+      const testDir = getTestDir();
+      const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+      await writeFileContent(
+        join(rulesDir, "frontend", "react.md"),
+        "---\ntargets: ['*']\nglobs: ['src/**/*.tsx']\n---\n\n# React Rule\n",
+      );
+      const legacyNestedPath = join(testDir, ".agents", "rules", "frontend", "react.md");
+      await writeFileContent(legacyNestedPath, "---\ntrigger: always_on\n---\n# Old\n");
+
+      await runGenerate({ target, features: "rules", deleteFiles: true });
+
+      const flattened = await readFileContent(
+        join(testDir, ".agents", "rules", "frontend-react.md"),
+      );
+      expect(flattened).toContain("trigger: glob");
+      expect(flattened).toContain("React Rule");
+      expect(await fileExists(legacyNestedPath)).toBe(false);
+    },
+  );
+
+  // AiderDesk reads the root rule from the agentsmd target's AGENTS.md and
+  // every top-level `.aider-desk/rules/*.md` as plain Markdown.
+  it("should write AiderDesk non-root rules only and import them back", async () => {
+    const testDir = getTestDir();
+    const rulesDir = join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+    const outputDir = join(testDir, ".aider-desk", "rules");
+    await writeFileContent(
+      join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME),
+      "---\nroot: true\ntargets: ['*']\n---\n\n# Root rule\n",
+    );
+    await writeFileContent(
+      join(rulesDir, "typescript.md"),
+      "---\ntargets: ['*']\nglobs: ['src/**/*.ts']\n---\n\nUse strict mode.\n",
+    );
+    await writeFileContent(join(outputDir, "orphan.md"), "Old.\n");
+
+    await runGenerate({ target: "aiderdesk", features: "rules", deleteFiles: true });
+
+    expect(await fileExists(join(outputDir, RULESYNC_OVERVIEW_FILE_NAME))).toBe(false);
+    expect(await fileExists(join(outputDir, "orphan.md"))).toBe(false);
+    expect(await readFileContent(join(outputDir, "typescript.md"))).toBe("Use strict mode.\n");
+
+    await removeFile(join(rulesDir, "typescript.md"));
+    await removeFile(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    await runImport({ target: "aiderdesk", features: "rules" });
+
+    const imported = await readFileContent(join(rulesDir, "typescript.md"));
+    expect(imported).toContain("root: false");
     expect(imported).toContain("Use strict mode.");
   });
 
@@ -1045,6 +1104,111 @@ Second step.
 
     const loopContent = await readFileContent(join(testDir, ".claude", "loop.md"));
     expect(loopContent.trim()).toBe("First step.\n\n---\n\nSecond step.");
+  });
+
+  // Amp also reads Claude Code's `.claude/rules/` at the workspace root, so a
+  // non-root rule claudecode writes there is not referenced from AGENTS.md.
+  // https://ampcode.com/docs/customize/agents-md
+  it("should leave amp's copy of a non-root rule to claudecode's .claude/rules/", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ targets: ["amp", "claudecode"], features: ["rules"] }, null, 2),
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "ts.md"),
+      `---
+targets: ["*"]
+globs: ["**/*.ts"]
+---
+
+# TypeScript Instructions
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "amp-only.md"),
+      `---
+targets: ["amp"]
+---
+
+# Amp Instructions
+`,
+    );
+    // Where amp wrote the shared rule before: swept as an orphan.
+    await writeFileContent(
+      join(testDir, ".agents", "memories", "ts.md"),
+      "# TypeScript Instructions (stale)\n",
+    );
+
+    await runGenerate({ target: "amp,claudecode", features: "rules", deleteFiles: true });
+
+    expect(await readFileContent(join(testDir, ".claude", "rules", "ts.md"))).toContain(
+      "TypeScript Instructions",
+    );
+    expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(false);
+    expect(await fileExists(join(testDir, ".agents", "memories", "amp-only.md"))).toBe(true);
+    const agentsMd = await readFileContent(join(testDir, "AGENTS.md"));
+    expect(agentsMd).toContain("@.agents/memories/amp-only.md");
+    expect(agentsMd).not.toContain("ts.md");
+
+    await runGenerate({ target: "amp,claudecode", features: "rules", check: true });
+  });
+
+  // agentsmd writes the same AGENTS.md and .agents/memories/ files as amp, so
+  // amp keeps its own copies and references: dropping them would leave
+  // agentsmd's files unreferenced, or sweep them as amp's orphans.
+  it("should keep amp's copies when agentsmd also generates rules", async () => {
+    const testDir = getTestDir();
+
+    await writeFileContent(
+      join(testDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ targets: ["agentsmd", "amp", "claudecode"], features: ["rules"] }, null, 2),
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      `---
+root: true
+targets: ["*"]
+---
+
+# Project Overview
+`,
+    );
+    await writeFileContent(
+      join(testDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "ts.md"),
+      `---
+targets: ["*"]
+globs: ["**/*.ts"]
+---
+
+# TypeScript Instructions
+`,
+    );
+
+    await runGenerate({
+      target: "agentsmd,amp,claudecode",
+      features: "rules",
+      deleteFiles: true,
+    });
+
+    expect(await fileExists(join(testDir, ".claude", "rules", "ts.md"))).toBe(true);
+    expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(true);
+    expect(await readFileContent(join(testDir, "AGENTS.md"))).toContain("@.agents/memories/ts.md");
+
+    await runGenerate({ target: "amp", features: "rules", deleteFiles: true });
+    expect(await fileExists(join(testDir, ".agents", "memories", "ts.md"))).toBe(true);
+    await runGenerate({ target: "amp", features: "rules", check: true });
   });
 
   it("should nest a rule under the directory derived from its globs when deriveSubprojectPathFromGlobs is on", async () => {
@@ -2650,9 +2814,11 @@ This is a test project for E2E testing.
     expect(await fileExists(join(testDir, ".trae", "rules", "api.md"))).toBe(false);
   });
 
-  // Qoder loads `.qoder/rules/` in any project subdirectory on demand.
+  // Earlier rulesync versions wrote directory-scoped rules to
+  // `<dir>/.qoder/rules/`, which Qoder no longer loads: they are imported and
+  // moved under the root `.qoder/rules/`, the only project rules directory.
   // https://docs.qoder.com/cli/memory
-  it("should import nested qoder rules and round-trip their subproject scope", async () => {
+  it("should import legacy nested qoder rules and move them under the root .qoder/rules", async () => {
     const testDir = getTestDir();
 
     // The entry `rulesync gitignore` writes for Qoder must not hide the nested
@@ -2692,17 +2858,19 @@ This is a test project for E2E testing.
     await runGenerate({ target: "qoder", features: "rules" });
 
     const generatedGlob = await readFileContent(
-      join(testDir, "packages", "app", ".qoder", "rules", "sub", "lint.md"),
+      join(testDir, ".qoder", "rules", "packages", "app", "sub", "lint.md"),
     );
     expect(generatedGlob).toContain("trigger: glob");
-    expect(generatedGlob).toContain("src/**/*.ts");
-    expect(generatedGlob).not.toContain("packages/app/src");
+    expect(generatedGlob).toContain("packages/app/src/**/*.ts");
 
     const generated = await readFileContent(
-      join(testDir, "packages", "app", ".qoder", "rules", "app.md"),
+      join(testDir, ".qoder", "rules", "packages", "app", "app.md"),
     );
     expect(generated).toContain("App Instructions");
     expect(generated).toContain("trigger: model_decision");
+    expect(await fileExists(join(testDir, "packages", "app", ".qoder", "rules", "app.md"))).toBe(
+      false,
+    );
     expect(await fileExists(join(testDir, ".qoder", "rules", "app.md"))).toBe(false);
   });
 });
@@ -2710,6 +2878,8 @@ This is a test project for E2E testing.
 const rulesGlobalTargets = [
   { target: "claudecode", outputPath: join(".claude", "CLAUDE.md") },
   { target: "codebuddy", outputPath: join(".codebuddy", "CODEBUDDY.md") },
+  { target: "freehand", outputPath: join(".freehand", "AGENTS.md") },
+  { target: "fx", outputPath: join(".fx", "AGENTS.md") },
   { target: "codebuff", outputPath: ".AGENTS.md" },
   { target: "copilot", outputPath: join(".copilot", "copilot-instructions.md") },
   { target: "maki", outputPath: join(makiGlobalConfigDir(), "AGENTS.md") },
@@ -2722,6 +2892,7 @@ const rulesGlobalTargets = [
   { target: "commandcode", outputPath: join(".commandcode", "AGENTS.md") },
   { target: "qoder", outputPath: join(".qoder", "AGENTS.md") },
   { target: "qodercn", outputPath: join(".qoder-cn", "AGENTS.md") },
+  { target: "rovo", outputPath: join(".rovo", "AGENTS.md") },
   { target: "xum", outputPath: join(".xum", "AGENTS.md") },
   { target: "jcode", outputPath: join(".jcode", "prompt-overlay.md") },
   { target: "grokbuild", outputPath: join(".grok", "AGENTS.md") },
@@ -2770,6 +2941,7 @@ const rulesGlobalTargets = [
   { target: "dsh", outputPath: join(".dsh", "AGENTS.md") },
   { target: "deepcode", outputPath: join(".deepcode", "AGENTS.md") },
   { target: "bb", outputPath: join(".bb", "AGENTS.md") },
+  { target: "aiderdesk", outputPath: join(".aider-desk", "rules", "AGENTS.md") },
 ] as const;
 
 describe("E2E: rules (global mode)", () => {
@@ -2820,6 +2992,49 @@ This is a global test rule for E2E testing.
       expect(generatedContent).toContain("Global Test Rule");
     },
   );
+
+  // AiderDesk reads no global AGENTS.md, so the global root rule sits beside
+  // the non-root rules in ~/.aider-desk/rules/.
+  it("should write AiderDesk global rules into ~/.aider-desk/rules and import them back", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const env = { HOME_DIR: homeDir };
+    const rulesDir = join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH);
+    const outputDir = join(homeDir, ".aider-desk", "rules");
+    await writeFileContent(
+      join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME),
+      "---\nroot: true\ntargets: ['*']\n---\n\n# Global root\n",
+    );
+    await writeFileContent(
+      join(rulesDir, "style.md"),
+      "---\ntargets: ['*']\nglobs: ['**/*']\n---\n\nUse tabs.\n",
+    );
+    await writeFileContent(join(outputDir, "orphan.md"), "Old.\n");
+
+    await runGenerate({
+      target: "aiderdesk",
+      features: "rules",
+      global: true,
+      deleteFiles: true,
+      env,
+    });
+
+    expect(await readFileContent(join(outputDir, "AGENTS.md"))).toBe("# Global root\n");
+    expect(await readFileContent(join(outputDir, "style.md"))).toBe("Use tabs.\n");
+    expect(await fileExists(join(outputDir, "orphan.md"))).toBe(false);
+
+    await removeFile(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    await removeFile(join(rulesDir, "style.md"));
+    await runImport({ target: "aiderdesk", features: "rules", global: true, env });
+
+    const root = await readFileContent(join(rulesDir, RULESYNC_OVERVIEW_FILE_NAME));
+    expect(root).toContain("root: true");
+    expect(root).toContain("# Global root");
+    const style = await readFileContent(join(rulesDir, "style.md"));
+    expect(style).toContain("root: false");
+    expect(style).toContain("Use tabs.");
+    expect(await fileExists(join(rulesDir, "AGENTS.md"))).toBe(false);
+  });
 
   it.each([
     {
@@ -3485,5 +3700,84 @@ describe("E2E: rules with preserveUnmanagedRuleContent (global)", () => {
     expect(imported).toContain("# Generated rules v2");
     expect(imported).not.toContain("keep me");
     expect(imported).not.toContain("Generated by Rulesync");
+  });
+
+  it("leaves a file whose end marker was deleted as it is and fails --check", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const env = { HOME_DIR: homeDir, NODE_ENV: "e2e" };
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnmanagedRuleContent: true }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      "---\nroot: true\n---\n# Generated rules\n",
+    );
+    const agentsPath = join(homeDir, ".codex", "AGENTS.md");
+    const original = "<!-- Generated by Rulesync -->\n# Generated rules\n\n# My local note\n";
+    await writeFileContent(agentsPath, original);
+
+    await expect(
+      runGenerate({ target: "codexcli", features: "rules", global: true, check: true, env }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("no `<!-- End of Rulesync -->` line after it"),
+    });
+    await runGenerate({ target: "codexcli", features: "rules", global: true, env });
+    expect(await readFileContent(agentsPath)).toBe(original);
+  });
+
+  it("leaves a file whose end marker is only quoted in a code block as it is and fails --check", async () => {
+    const projectDir = getProjectDir();
+    const homeDir = getHomeDir();
+    const env = { HOME_DIR: homeDir, NODE_ENV: "e2e" };
+    await writeFileContent(
+      join(projectDir, RULESYNC_CONFIG_RELATIVE_FILE_PATH),
+      JSON.stringify({ preserveUnmanagedRuleContent: true }),
+    );
+    await writeFileContent(
+      join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, RULESYNC_OVERVIEW_FILE_NAME),
+      "---\nroot: true\n---\n# Generated rules v2\n",
+    );
+    const agentsPath = join(homeDir, ".codex", "AGENTS.md");
+    // The end marker was deleted by hand; the note below quotes one.
+    const original =
+      "<!-- Generated by Rulesync -->\n# Generated rules\n\n# My local note\n\n```md\n<!-- End of Rulesync -->\n```\n\n- keep me\n";
+    await writeFileContent(agentsPath, original);
+    const refusal =
+      "(line 1) but no `<!-- End of Rulesync -->` line after it outside code blocks (the one on line 7 is inside a code block)";
+
+    await expect(
+      runGenerate({ target: "codexcli", features: "rules", global: true, check: true, env }),
+    ).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(refusal) });
+    expect(await readFileContent(agentsPath)).toBe(original);
+    // A dry run, generate twice, then with --delete: the same refusal each
+    // time, and the file never changes.
+    for (const mode of [{ dryRun: true }, {}, {}, { deleteFiles: true }]) {
+      const { stderr } = await runGenerate({
+        target: "codexcli",
+        features: "rules",
+        global: true,
+        env,
+        ...mode,
+      });
+      expect(stderr).toContain(refusal);
+      expect(await readFileContent(agentsPath)).toBe(original);
+    }
+
+    // With the end marker back in place the file is written, and the quoted
+    // marker below it stays the user's.
+    await writeFileContent(
+      agentsPath,
+      original.replace("\n\n# My local note", "\n<!-- End of Rulesync -->\n\n# My local note"),
+    );
+    const expected =
+      "<!-- Generated by Rulesync -->\n# Generated rules v2\n<!-- End of Rulesync -->\n\n# My local note\n\n```md\n<!-- End of Rulesync -->\n```\n\n- keep me\n";
+    for (const deleteFiles of [false, false, true]) {
+      await runGenerate({ target: "codexcli", features: "rules", global: true, env, deleteFiles });
+      expect(await readFileContent(agentsPath)).toBe(expected);
+    }
+    await runGenerate({ target: "codexcli", features: "rules", global: true, check: true, env });
   });
 });

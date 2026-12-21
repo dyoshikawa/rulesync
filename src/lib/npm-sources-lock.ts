@@ -5,6 +5,7 @@ import { optional, z } from "zod/mini";
 import { RULESYNC_NPM_SOURCES_LOCK_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
 import { fileExists, readFileContent, writeFileContent } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
+import { stripSourceCredentials, stripSourceQueryAndFragment } from "./source-credentials.js";
 
 /**
  * Lockfile for npm-transport sources (EXPERIMENTAL), written to
@@ -162,4 +163,46 @@ export function setNpmLockedSource(
  */
 export function getNpmLockedSkillNames(entry: NpmLockedSource): string[] {
   return Object.keys(entry.skills);
+}
+
+/**
+ * The `registry` of an npm source in the form the lockfile records it:
+ * without user information, query string and fragment. Unlike the git
+ * lockfiles, which keep the query string of a source URL because it is part of
+ * what the source names, the npm lockfile only records the registry for
+ * reference: nothing reads it back, and the query string and fragment of a
+ * registry URL are never sent, because each request URL is resolved against
+ * the registry URL as a relative path, which drops them. A token there would
+ * be written to a committed file for nothing.
+ */
+export function registryForLockfile(registry: string): string {
+  return stripSourceQueryAndFragment(stripSourceCredentials(registry));
+}
+
+/**
+ * `lock` with every entry's `registry` in the form `registryForLockfile`
+ * gives, so that a lockfile written by an earlier version, which recorded the
+ * registry as declared, is rewritten without its credentials and query
+ * string. Returns `lock` itself when every entry is in that form already.
+ */
+export function normalizeNpmLockRegistries(lock: NpmSourcesLock): NpmSourcesLock {
+  const entries = Object.entries(lock.sources);
+  const changed = entries.some(
+    ([, entry]) =>
+      entry.registry !== undefined && entry.registry !== registryForLockfile(entry.registry),
+  );
+  if (!changed) {
+    return lock;
+  }
+  return {
+    ...lock,
+    sources: Object.fromEntries(
+      entries.map(([key, entry]) => [
+        key,
+        entry.registry === undefined
+          ? entry
+          : { ...entry, registry: registryForLockfile(entry.registry) },
+      ]),
+    ),
+  };
 }

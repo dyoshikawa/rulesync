@@ -18,6 +18,7 @@ import {
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
 import { findControlCharacter } from "../utils/validation.js";
+import { redactSourceForLog, redactSourceInError } from "./source-credentials.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -45,14 +46,46 @@ export function validateGitUrl(url: string, options?: { logger?: Logger }): void
   }
   if (!ALLOWED_URL_SCHEMES.test(url)) {
     throw new GitClientError(
-      `Unsupported or unsafe git URL: "${url}". Use https, ssh, git, or file schemes.`,
+      `Unsupported or unsafe git URL: "${redactSourceForLog(url)}". Use https, ssh, git, or file schemes.`,
+    );
+  }
+  const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(url)?.[1];
+  if (authority !== undefined && hasMalformedAuthority(authority)) {
+    // Without an "@" anywhere, what follows the ":" was meant as a path
+    // (`ssh://github.com:owner/repo.git`) rather than as part of a password.
+    const advice = /[@＠﹫]/.test(url)
+      ? 'If its user name or password holds "/", "?", "#" or "@", percent-encode them.'
+      : 'What follows the ":" after the host must be a port number; for a path, use the scp form (git@host:owner/repo.git) or put a "/" after the host.';
+    throw new GitClientError(
+      `Git URL "${redactSourceForLog(url)}" has no valid host or port. ${advice}`,
     );
   }
   if (INSECURE_URL_SCHEMES.test(url)) {
     options?.logger?.warn(
-      `URL "${url}" uses an unencrypted protocol. Consider using https:// or ssh:// instead.`,
+      `URL "${redactSourceForLog(url)}" uses an unencrypted protocol. Consider using https:// or ssh:// instead.`,
     );
   }
+}
+
+/**
+ * Whether the authority of a URL (what stands between `//` and the next `/`,
+ * `?` or `#`) cannot be a host with an optional port: it holds a fullwidth or
+ * small `@`, which no host name has, or what follows its `:` is not a port
+ * number although no `@` precedes it. The latter is what is left of
+ * `https://user:pass/word@host/...`, where the unencoded `/` of the password
+ * ends the authority early; git cannot reach such a URL either, and refusing
+ * it here keeps the password from being fetched, stored or reported as part
+ * of a path.
+ */
+function hasMalformedAuthority(authority: string): boolean {
+  if (/[＠﹫]/.test(authority)) {
+    return true;
+  }
+  if (authority.includes("@") || authority.startsWith("[")) {
+    return false;
+  }
+  const colon = authority.indexOf(":");
+  return colon !== -1 && !/^\d*$/.test(authority.slice(colon + 1));
 }
 
 /**
@@ -97,12 +130,16 @@ export async function resolveDefaultRef(url: string): Promise<{ ref: string; sha
     });
     const ref = stdout.match(/^ref: refs\/heads\/(.+)\tHEAD$/m)?.[1];
     const sha = stdout.match(/^([0-9a-f]{40})\tHEAD$/m)?.[1];
-    if (!ref || !sha) throw new GitClientError(`Could not parse default branch from: ${url}`);
+    if (!ref || !sha)
+      throw new GitClientError(`Could not parse default branch from: ${redactSourceForLog(url)}`);
     validateRef(ref);
     return { ref, sha };
   } catch (error) {
     if (error instanceof GitClientError) throw error;
-    throw new GitClientError(`Failed to resolve default ref for ${url}`, error);
+    throw new GitClientError(
+      `Failed to resolve default ref for ${redactSourceForLog(url)}`,
+      redactSourceInError({ error, source: url }),
+    );
   }
 }
 
@@ -133,18 +170,21 @@ export async function resolveRefToSha(url: string, ref: string): Promise<string>
       { timeout: GIT_TIMEOUT_MS },
     ));
   } catch (error) {
-    throw new GitClientError(`Failed to resolve ref "${ref}" for ${url}`, error);
+    throw new GitClientError(
+      `Failed to resolve ref "${ref}" for ${redactSourceForLog(url)}`,
+      redactSourceInError({ error, source: url }),
+    );
   }
   const refs = parseLsRemote(stdout);
   const branchSha = refs.get(branchRef);
   const tagSha = refs.get(`${tagRef}^{}`) ?? refs.get(tagRef);
   if (branchSha && tagSha && branchSha !== tagSha) {
     throw new GitClientError(
-      `Ref "${ref}" is ambiguous in ${url}: a branch and a tag of that name point at different commits.`,
+      `Ref "${ref}" is ambiguous in ${redactSourceForLog(url)}: a branch and a tag of that name point at different commits.`,
     );
   }
   const sha = tagSha ?? branchSha;
-  if (!sha) throw new GitClientError(`Ref "${ref}" not found in ${url}`);
+  if (!sha) throw new GitClientError(`Ref "${ref}" not found in ${redactSourceForLog(url)}`);
   return sha;
 }
 
@@ -305,13 +345,16 @@ export async function fetchSkillFiles(params: {
       targetPath: skillsDir,
     });
     if (unsafeReason !== undefined) {
-      logger?.warn(`Skipping "${skillsPath}" from ${url}: ${unsafeReason}.`);
+      logger?.warn(`Skipping "${skillsPath}" from ${redactSourceForLog(url)}: ${unsafeReason}.`);
       return [];
     }
     return await walkDirectory(skillsDir, skillsDir, 0, { totalFiles: 0, totalSize: 0 }, logger);
   } catch (error) {
     if (error instanceof GitClientError) throw error;
-    throw new GitClientError(`Failed to fetch skill files from ${url}`, error);
+    throw new GitClientError(
+      `Failed to fetch skill files from ${redactSourceForLog(url)}`,
+      redactSourceInError({ error, source: url }),
+    );
   } finally {
     await removeTempDirectory(tmpDir);
   }

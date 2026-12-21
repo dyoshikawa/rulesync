@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { Config } from "../config/config.js";
 import {
   RULESYNC_AIIGNORE_RELATIVE_FILE_PATH,
+  RULESYNC_CHECKS_RELATIVE_DIR_PATH,
   RULESYNC_HOOKS_RELATIVE_FILE_PATH,
   RULESYNC_MCP_RELATIVE_FILE_PATH,
   RULESYNC_PERMISSIONS_RELATIVE_FILE_PATH,
@@ -15,6 +16,8 @@ import {
   RULESYNC_RULES_RELATIVE_DIR_PATH,
   RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
+import { findCheckMarkers } from "../features/checks/aggregated-check-file.js";
+import { extractCodexReviewSection } from "../features/shared/codex-review-section.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import type { ToolTarget } from "../types/tool-targets.js";
@@ -25,6 +28,25 @@ import {
   SHARED_WRITE_FEATURE_ORDER,
   type SharedFileWriter,
 } from "./shared-file-derive.js";
+
+const isMarkdownFile = (relativeFilePath: string): boolean => relativeFilePath.endsWith(".md");
+
+/**
+ * A shared Markdown file has no keys: each feature owns a marked part of it
+ * (`SHARED_MARKDOWN_OWNERSHIP`). Its "key paths" are therefore the marked
+ * parts it holds — the Codex review section the checks feature owns in the
+ * root `AGENTS.md`, and each check marked inside it — so the same
+ * no-step-deletes-another's contract covers it: a `rules` step that rewrote
+ * the file without the section fails here.
+ */
+const collectMarkdownKeyPaths = (content: string): string[] => {
+  const section = extractCodexReviewSection(content);
+  if (section === undefined) return [];
+  return [
+    "codex-review-section",
+    ...findCheckMarkers(section).map((marker) => `codex-review-section.${marker.name}`),
+  ];
+};
 
 const parseSharedFile = (relativeFilePath: string, content: string): unknown => {
   if (relativeFilePath.endsWith(".toml")) return parseToml(content);
@@ -71,12 +93,17 @@ const HERMES_OUTBOUND_SENTINEL_KEY_PATHS = ["hooks", "hooks.outbound"];
 
 const isHermesConfigKey = (key: string): boolean => key.endsWith("hermes/config.yaml");
 
-const seededKeyPaths = (key: string): Set<string> =>
-  new Set(
+const seededKeyPaths = (key: string): Set<string> => {
+  // A shared Markdown file is not seeded: the rules feature owns everything
+  // in it outside the marked parts, so a sentinel line there is rules' to
+  // replace, not a user key the contract could require it to keep.
+  if (isMarkdownFile(key)) return new Set();
+  return new Set(
     isHermesConfigKey(key)
       ? [USER_SENTINEL_KEY, ...HERMES_OUTBOUND_SENTINEL_KEY_PATHS]
       : [USER_SENTINEL_KEY],
   );
+};
 
 const expectFilesSeen = (seenKeyPaths: Map<string, Set<string>>, keys: string[]): void => {
   // Sanity guard: the fixture must actually exercise the multi-format core of
@@ -204,6 +231,12 @@ describe("shared-file cross-feature write contract", () => {
       join(projectDir, RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH, "planner.md"),
       '---\nname: planner\ndescription: "Plans implementation tasks"\n---\n\nPlan the work.\n',
     );
+    // The checks feature writes its marked section into the root AGENTS.md
+    // that the rules step rewrites afterwards.
+    await writeFileContent(
+      join(projectDir, RULESYNC_CHECKS_RELATIVE_DIR_PATH, "contract-check.md"),
+      '---\ntargets: ["*"]\n---\n\nFlag SQL built by string concatenation.\n',
+    );
     await writeFileContent(
       join(projectDir, RULESYNC_RULES_RELATIVE_DIR_PATH, "overview.md"),
       "---\nroot: true\n---\n\n# Overview rule\n",
@@ -229,6 +262,9 @@ describe("shared-file cross-feature write contract", () => {
   }): Promise<void> => {
     for (const writer of writers) {
       const filePath = join(fileRoot, writer.relativeDirPath, writer.relativeFilePath);
+      if (isMarkdownFile(writer.relativeFilePath)) {
+        continue;
+      }
       if (isHermesConfigKey(writer.key)) {
         // Hermes nests its outbound webhook registry inside the same `hooks:`
         // mapping the hooks feature owns, so the sentinel has to sit one level
@@ -294,8 +330,12 @@ describe("shared-file cross-feature write contract", () => {
           }
         }
         if (!filePath) continue;
-        const parsed = parseSharedFile(writer.relativeFilePath, await readFileContent(filePath));
-        const keyPaths = new Set(collectKeyPaths(parsed));
+        const content = await readFileContent(filePath);
+        const keyPaths = new Set(
+          isMarkdownFile(writer.relativeFilePath)
+            ? collectMarkdownKeyPaths(content)
+            : collectKeyPaths(parseSharedFile(writer.relativeFilePath, content)),
+        );
         const before = seenKeyPaths.get(writer.key) ?? new Set<string>();
         const deleted = [...before].filter((path) => !keyPaths.has(path));
         expect(
@@ -313,6 +353,7 @@ describe("shared-file cross-feature write contract", () => {
     const seenKeyPaths = await runContract({ global: false, fileRoot: projectDir });
     expectFilesSeen(seenKeyPaths, [
       ".claude/settings.json",
+      "AGENTS.md",
       ".codex/config.toml",
       ".takt/config.yaml",
       ".zed/settings.json",

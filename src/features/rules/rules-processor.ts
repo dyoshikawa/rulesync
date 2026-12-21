@@ -1,8 +1,10 @@
-import { basename, dirname, join, posix, relative, sep } from "node:path";
+import { statSync } from "node:fs";
+import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 
 import { encode } from "@toon-format/toon";
 import { z } from "zod/mini";
 
+import { AGENTSMD_RULE_FILE_NAME } from "../../constants/agentsmd-paths.js";
 import { SKILL_FILE_NAME } from "../../constants/general.js";
 import {
   CURATED_RULES_FEATURE_SUBDIR,
@@ -28,19 +30,26 @@ import {
   addTrailingNewline,
   checkPathTraversal,
   directoryExistsStrict,
+  displayPath,
   fileExists,
   filterOutPathsInGitIgnoredDirectories,
   findFilesByGlobs,
   readFileContent,
+  relativePathHoldsBackslashName,
   resolvedRelativePath,
   toPosixPath,
 } from "../../utils/file.js";
 import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
 import { CommandsProcessor } from "../commands/commands-processor.js";
+import {
+  describeMalformedCodexReviewSection,
+  removeCodexReviewSection,
+} from "../shared/codex-review-section.js";
 import { RulesyncSkill } from "../skills/rulesync-skill.js";
 import { SkillsProcessor } from "../skills/skills-processor.js";
 import { SubagentsProcessor } from "../subagents/subagents-processor.js";
 import { ClaudecodeLanguageSettings } from "./claudecode-language-settings.js";
+import { ClaudecodeRule } from "./claudecode-rule.js";
 import {
   normalizeRelativeDir,
   toInstructionBudgetFile,
@@ -194,6 +203,17 @@ const resolveRuleIncludeOption = (options?: FeatureOptions): string[] | undefine
 };
 
 /**
+ * The normalized, de-duplicated rule names the `include` rules option
+ * selects, or `undefined` when it selects every rule (unset or `["*"]`).
+ */
+const resolveIncludedRuleNames = (options?: FeatureOptions): string[] | undefined => {
+  const include = resolveRuleIncludeOption(options);
+  if (include === undefined) return undefined;
+  const names = [...new Set(include.map(normalizeRuleFilterName))];
+  return isWildcardSelection(names) ? undefined : names;
+};
+
+/**
  * The name the `include` rules option selects a rule by: its path under
  * `rules/` (or `rules/.curated/`) without the `.md` extension, normalized the
  * same way as `sources[].rules`. A rule at the top of the directory is matched
@@ -201,6 +221,16 @@ const resolveRuleIncludeOption = (options?: FeatureOptions): string[] | undefine
  */
 const getRuleSelectionName = (rule: RulesyncRule): string =>
   normalizeRuleFilterName(toPosixPath(rule.getRelativeFilePath()));
+
+/**
+ * The `claudecode` target writes rules into the same output root as the
+ * processor's target, in this run or in a run over the configuration file's
+ * targets. `featureOptions` are claudecode's rules options, whose `include`
+ * decides which rules it writes.
+ */
+export type ClaudecodeRulesCoTarget = {
+  featureOptions?: FeatureOptions;
+};
 
 type RuleConversion = {
   toolRule: ToolRule;
@@ -308,8 +338,143 @@ const extractFencedRule = (rulesyncRule: RulesyncRule): RulesyncRule => {
   });
 };
 
+/**
+ * Drop the Codex review section the `checks` feature keeps in the root
+ * `AGENTS.md` (`codex-review-section.ts`), so importing the file as a rule does
+ * not copy the checks into the rule body, where the next `generate` would write
+ * them a second time. The section is imported as checks instead.
+ */
+const withoutCodexReviewSection = ({
+  toolRule,
+  rulesyncRule,
+  logger,
+}: {
+  toolRule: ToolRule;
+  rulesyncRule: RulesyncRule;
+  logger: Logger;
+}): RulesyncRule => {
+  if (!toolRule.mayHoldCodexReviewSection()) {
+    return rulesyncRule;
+  }
+  const malformed = describeMalformedCodexReviewSection(rulesyncRule.getBody());
+  if (malformed !== undefined) {
+    // Which lines are the section's cannot be told, so nothing is dropped;
+    // the next generate refuses to write a root rule holding the markers, so
+    // the user is told twice to fix them.
+    logger.warn(
+      `Imported ${stripControlCharacters(toolRule.getRelativePathFromCwd())} whole, Codex review section markers included: ${malformed}.`,
+    );
+    return rulesyncRule;
+  }
+  const rest = removeCodexReviewSection(rulesyncRule.getBody());
+  if (rest === undefined) {
+    return rulesyncRule;
+  }
+  return new RulesyncRule({
+    outputRoot: rulesyncRule.getOutputRoot(),
+    relativeDirPath: rulesyncRule.getRelativeDirPath(),
+    relativeFilePath: rulesyncRule.getRelativeFilePath(),
+    frontmatter: rulesyncRule.getFrontmatter(),
+    body: rest.trim(),
+    validate: false,
+  });
+};
+
 const isRootRule = (rule: RulesyncRule): boolean =>
   Boolean(rule.getFrontmatter().root || rule.getFrontmatter().localRoot);
+
+/**
+ * The directory holding the `.git` entry that marks another git repository
+ * above a nested-rule candidate, or `undefined` when there is none below the
+ * project root. A workspace may hold separate clones (a `.git` directory) or
+ * worktrees and submodules (a `.git` file); their instruction files are not
+ * subprojects of the project being imported. The project root itself is exempt
+ * because it normally holds the repository's own `.git`.
+ */
+async function findNestedGitRepository({
+  directory,
+  rootDir,
+  cache,
+}: {
+  directory: string;
+  rootDir: string;
+  cache: Map<string, string | undefined>;
+}): Promise<string | undefined> {
+  if (cache.has(directory)) {
+    return cache.get(directory);
+  }
+  const parent = dirname(directory);
+  const repository =
+    directory !== rootDir && parent !== directory
+      ? (await fileExists(join(directory, ".git")))
+        ? directory
+        : await findNestedGitRepository({ directory: parent, rootDir, cache })
+      : undefined;
+  cache.set(directory, repository);
+  return repository;
+}
+
+/**
+ * Whether a directory holds a `.git` entry, read the way
+ * {@link findNestedGitRepository} reads it (`stat`: a directory, a file, or a
+ * link to either; an entry that cannot be read does not count), but
+ * synchronously, for the glob walk's directory hook.
+ */
+function holdsGitEntrySync(directory: string): boolean {
+  try {
+    return statSync(join(directory, ".git"), { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** How many skipped nested repositories one import log line names. */
+const MAX_LISTED_SKIPPED_REPOSITORIES = 10;
+
+/**
+ * Whether the nested scan could have matched a file below `relativeDirPath`,
+ * going by the hidden directories on the way to it. The walk enters hidden
+ * directories for the targets whose rules live in one (`<dir>/.trae/rules`),
+ * and every such target ignores a rules directory below any other hidden
+ * directory, so a repository under `.build/checkouts` or `.terraform/modules`
+ * holds nothing the scan would import. Saying that it was skipped would
+ * report, for every checkout a build tool keeps, a decision that was never
+ * there to make.
+ *
+ * The one hidden stretch a match can lie in is the tool's own rules directory
+ * (`ownedDirPath`) below an ordinary directory, with nothing hidden under it,
+ * and, for a scan that reads only the direct children of that directory
+ * (`ownedDirDirectChildrenOnly`), nothing at all under it.
+ */
+function nestedMatchPossibleBelow({
+  relativeDirPath,
+  ownedDirPath,
+  ownedDirDirectChildrenOnly = false,
+}: {
+  relativeDirPath: string;
+  ownedDirPath: string | undefined;
+  ownedDirDirectChildrenOnly?: boolean;
+}): boolean {
+  const segments = toPosixPath(relativeDirPath).split("/");
+  const hiddenIndex = segments.findIndex((segment) => segment.startsWith("."));
+  if (hiddenIndex === -1) {
+    return true;
+  }
+  // No rules directory to be inside of, or the project root's own, which is
+  // read as the tool's `nonRoot` directory rather than by this scan.
+  if (ownedDirPath === undefined || hiddenIndex === 0) {
+    return false;
+  }
+  const ownedSegments = toPosixPath(ownedDirPath).split("/");
+  if (ownedDirDirectChildrenOnly && segments.length - hiddenIndex > ownedSegments.length) {
+    return false;
+  }
+  return segments
+    .slice(hiddenIndex)
+    .every((segment, index) =>
+      index < ownedSegments.length ? segment === ownedSegments[index] : !segment.startsWith("."),
+    );
+}
 
 export class RulesProcessor extends FeatureProcessor {
   private readonly toolTarget: RulesProcessorToolTarget;
@@ -332,6 +497,7 @@ export class RulesProcessor extends FeatureProcessor {
   private readonly featureOptions?: FeatureOptions;
   private readonly deleteOrphans: boolean;
   private readonly preserveUnmanagedContent: boolean;
+  private readonly claudecodeRulesCoTarget: ClaudecodeRulesCoTarget | undefined;
   /**
    * Whether the last `loadRulesyncFiles` call's `include` option left out a
    * rule that targets this tool.
@@ -358,6 +524,7 @@ export class RulesProcessor extends FeatureProcessor {
     featureOptions,
     delete: deleteOrphans = false,
     preserveUnmanagedContent = false,
+    claudecodeRulesCoTarget,
     dryRun = false,
     logger,
   }: {
@@ -396,6 +563,12 @@ export class RulesProcessor extends FeatureProcessor {
      * outside the fence (the `preserveUnmanagedRuleContent` config option).
      */
     preserveUnmanagedContent?: boolean;
+    /**
+     * Set when the `claudecode` target writes rules into this output root (see
+     * {@link ClaudecodeRulesCoTarget}). Only a target whose tool also reads
+     * `.claude/rules/` (`meta.readsClaudecodeRulesDir`) consults it.
+     */
+    claudecodeRulesCoTarget?: ClaudecodeRulesCoTarget;
     dryRun?: boolean;
     logger: Logger;
   }) {
@@ -418,6 +591,52 @@ export class RulesProcessor extends FeatureProcessor {
     this.featureOptions = featureOptions;
     this.deleteOrphans = deleteOrphans;
     this.preserveUnmanagedContent = preserveUnmanagedContent;
+    this.claudecodeRulesCoTarget = claudecodeRulesCoTarget;
+  }
+
+  /**
+   * Print the target's generate-only warnings about files already in the
+   * project (see `getGenerateWarnings` on the rule class). Called by `generate`
+   * only, not by `convert` or `doctor`, whose output those warnings do not fit.
+   * The scan is shared through `scans`, keyed by the hook and the output root,
+   * so targets with the same hook (`qoder` and `qodercn`) walk the tree and
+   * print the warnings once per run.
+   */
+  async warnForGenerate(scans: Map<unknown, Map<string, Promise<string[]>>>): Promise<void> {
+    const hook = this.getFactory(this.toolTarget).class.getGenerateWarnings;
+    if (hook === undefined) {
+      return;
+    }
+    let byOutputRoot = scans.get(hook);
+    if (byOutputRoot === undefined) {
+      byOutputRoot = new Map();
+      scans.set(hook, byOutputRoot);
+    }
+    const key = `${this.global ? "global" : "project"}:${this.outputRoot}`;
+    if (byOutputRoot.has(key)) {
+      return;
+    }
+    const toolRuleClass = this.getFactory(this.toolTarget).class;
+    // These warnings are advisory: a scan that fails (an unreadable directory
+    // makes the glob walk throw) must not fail the generate, so it is logged
+    // at debug level and treated as finding nothing.
+    const scan = (async () => {
+      try {
+        return await hook.call(toolRuleClass, {
+          outputRoot: this.outputRoot,
+          global: this.global,
+        });
+      } catch (error) {
+        this.logger.debug(
+          `Skipped the ${this.toolTarget} generate-time file scan under ${this.outputRoot}: ${formatError(error)}`,
+        );
+        return [];
+      }
+    })();
+    byOutputRoot.set(key, scan);
+    for (const warning of await scan) {
+      this.logger.warn(warning);
+    }
   }
 
   async convertRulesyncFilesToToolFiles(rulesyncFiles: RulesyncFile[]): Promise<ToolFile[]> {
@@ -441,7 +660,7 @@ export class RulesProcessor extends FeatureProcessor {
     const localRootRules = emittedRules.filter((rule) => rule.getFrontmatter().localRoot);
     const nonLocalRootRules = emittedRules.filter((rule) => !rule.getFrontmatter().localRoot);
 
-    const convertedRules = nonLocalRootRules
+    const allConvertedRules = nonLocalRootRules
       .map((rulesyncRule) => {
         if (!factory.class.isTargetedByRulesyncRule(rulesyncRule)) {
           return null;
@@ -455,6 +674,10 @@ export class RulesProcessor extends FeatureProcessor {
         return { toolRule, rulesyncRule };
       })
       .filter((rule): rule is RuleConversion => rule !== null);
+    const convertedRules = this.leaveRulesToClaudecode({
+      convertedRules: allConvertedRules,
+      factory,
+    });
 
     this.mergeRulesByOutputPath({
       convertedRules,
@@ -491,6 +714,66 @@ export class RulesProcessor extends FeatureProcessor {
     await this.warnForToolGenerationWarnings({ toolRules, factory });
     await this.warnForInstructionBudget({ toolRules, meta });
     return outputFiles;
+  }
+
+  /**
+   * Drop the non-root rules the `claudecode` target writes to `.claude/rules/`
+   * in the same output root, for a tool that reads that directory itself
+   * (`meta.readsClaudecodeRulesDir`, Amp): its own copy under its non-root
+   * directory, referenced from the root file, would load each rule twice.
+   * Project scope only. A rule is left to claudecode only when claudecode
+   * writes it there: it targets claudecode, opts into no other claudecode
+   * channel, gates it on the rule's own `globs` (no differing
+   * `claudecode.paths`), and is selected by claudecode's `include` rules
+   * option. Rules in
+   * a subdirectory stay, since the tool is documented to read the directory
+   * only, and a rule with `agentsmd.subprojectPath` stays in its subtree file.
+   */
+  private leaveRulesToClaudecode({
+    convertedRules,
+    factory,
+  }: {
+    convertedRules: RuleConversion[];
+    factory: ToolRuleFactory;
+  }): RuleConversion[] {
+    const coTarget = this.claudecodeRulesCoTarget;
+    if (!factory.meta.readsClaudecodeRulesDir || this.global || coTarget === undefined) {
+      return convertedRules;
+    }
+    const nonRootDirPath = factory.class.getSettablePaths({ global: false }).nonRoot
+      ?.relativeDirPath;
+    if (nonRootDirPath === undefined) {
+      return convertedRules;
+    }
+    let includedNames: Set<string> | undefined;
+    try {
+      const names = resolveIncludedRuleNames(coTarget.featureOptions);
+      includedNames = names === undefined ? undefined : new Set(names);
+    } catch {
+      // claudecode's own run reports invalid options; keep every rule here.
+      return convertedRules;
+    }
+
+    const leftRules: RulesyncRule[] = [];
+    const keptRules = convertedRules.filter(({ toolRule, rulesyncRule }) => {
+      const leave =
+        !toolRule.isRoot() &&
+        toolRule.getRelativeDirPath() === nonRootDirPath &&
+        dirname(toPosixPath(rulesyncRule.getRelativeFilePath())) === "." &&
+        ClaudecodeRule.writesModularRuleGatedByGlobs(rulesyncRule) &&
+        (includedNames === undefined || includedNames.has(getRuleSelectionName(rulesyncRule)));
+      if (leave) {
+        leftRules.push(rulesyncRule);
+      }
+      return !leave;
+    });
+    if (leftRules.length > 0) {
+      const nonRootDir = toPosixPath(nonRootDirPath);
+      this.logger.info(
+        `${this.toolTarget} also reads the claudecode target's .claude/rules/, so ${leftRules.length} non-root rule(s) are not written to ${nonRootDir}/ or referenced from the root file, to avoid loading them twice: ${formatRulePaths(leftRules)}`,
+      );
+    }
+    return keptRules;
   }
 
   /** Print the tool's own generate warnings (`getGenerationWarnings`). */
@@ -886,8 +1169,11 @@ export class RulesProcessor extends FeatureProcessor {
       .filter((skill) => skillClass.isTargetedByRulesyncSkill(skill))
       .map((skill) => {
         const frontmatter = skill.getFrontmatter();
-        // Use tool-specific relative path, not rulesync's path
-        const relativePath = join(toolRelativeDirPath, skill.getDirName(), SKILL_FILE_NAME);
+        // Use tool-specific relative path, not rulesync's path. It is written
+        // into the generated root rule, so it uses forward slashes everywhere.
+        const relativePath = toPosixPath(
+          join(toolRelativeDirPath, skill.getDirName(), SKILL_FILE_NAME),
+        );
         return {
           name: frontmatter.name,
           description: frontmatter.description,
@@ -1201,7 +1487,8 @@ export class RulesProcessor extends FeatureProcessor {
 
     const overview = `# Additional Conventions Beyond the Built-in Functions
 
-As this project's AI coding tool, you must follow the additional conventions below, in addition to the built-in functions.`;
+As this project's AI coding tool, you must follow the additional conventions
+below, in addition to the built-in functions.`;
 
     const sections: string[] = [overview];
 
@@ -1246,13 +1533,21 @@ As this project's AI coding tool, you must follow the additional conventions bel
       // scoped to this tool so the personal content does not spread to other
       // tools' (possibly committed) root files on the next generate.
       if (toolRule.isLocalRoot()) {
-        return this.withoutUnmanagedContent(
-          toolRule.toLocalRootRulesyncRule({ targets: [this.toolTarget] }),
-        );
+        return this.withoutUnmanagedContent({
+          toolRule,
+          rulesyncRule: toolRule.toLocalRootRulesyncRule({ targets: [this.toolTarget] }),
+        });
       }
       return this.withoutLanguageBlock({
         toolRule,
-        rulesyncRule: this.withoutUnmanagedContent(toolRule.toRulesyncRule()),
+        rulesyncRule: this.withoutUnmanagedContent({
+          toolRule,
+          rulesyncRule: withoutCodexReviewSection({
+            toolRule,
+            rulesyncRule: toolRule.toRulesyncRule(),
+            logger: this.logger,
+          }),
+        }),
       });
     });
 
@@ -1287,10 +1582,27 @@ As this project's AI coding tool, you must follow the additional conventions bel
 
   /**
    * See {@link extractFencedRule}. Only under `preserveUnmanagedRuleContent`:
-   * without it a file that merely quotes the markers is imported whole.
+   * without it a file that merely quotes the markers is imported whole. Warns
+   * when the fence's end marker is taken from inside a code block, since the
+   * text after that line is then left out.
    */
-  private withoutUnmanagedContent(rulesyncRule: RulesyncRule): RulesyncRule {
-    return this.preserveUnmanagedContent ? extractFencedRule(rulesyncRule) : rulesyncRule;
+  private withoutUnmanagedContent({
+    toolRule,
+    rulesyncRule,
+  }: {
+    toolRule: ToolRule;
+    rulesyncRule: RulesyncRule;
+  }): RulesyncRule {
+    if (!this.preserveUnmanagedContent) {
+      return rulesyncRule;
+    }
+    const warning = toolRule.describeFencedImportWarning();
+    if (warning !== undefined) {
+      this.logger.warn(
+        `${stripControlCharacters(displayPath({ filePath: toolRule.getFilePath() }))}: ${warning}`,
+      );
+    }
+    return extractFencedRule(rulesyncRule);
   }
 
   /**
@@ -1503,8 +1815,9 @@ As this project's AI coding tool, you must follow the additional conventions bel
 
     // The root rule (and a `localRoot` rule, which belongs beside it) reaches
     // this tool through another target's file, so only non-root rules are
-    // converted and a missing root rule is not reported.
-    if (factory.meta.skipsRootRule) {
+    // converted and a missing root rule is not reported. That other file is a
+    // project file, so in global mode the root rule is converted as usual.
+    if (factory.meta.skipsRootRule && !this.global) {
       return rulesyncRules.filter(
         (rule) =>
           !rule.getFrontmatter().root && !rule.getFrontmatter().localRoot && isTargeted(rule),
@@ -1628,12 +1941,8 @@ As this project's AI coding tool, you must follow the additional conventions bel
     /** Whether to warn about named rules the `targets` frontmatter excludes. */
     warn?: boolean;
   }): RulesyncRule[] {
-    const include = resolveRuleIncludeOption(this.featureOptions);
-    if (include === undefined) {
-      return rules;
-    }
-    const names = [...new Set(include.map(normalizeRuleFilterName))];
-    if (isWildcardSelection(names)) {
+    const names = resolveIncludedRuleNames(this.featureOptions);
+    if (names === undefined) {
       return rules;
     }
 
@@ -2319,13 +2628,85 @@ As this project's AI coding tool, you must follow the additional conventions bel
     // the whole project tree, so a symlink committed to a repository could
     // otherwise pull a file from outside the project (a key, a dotfile) into
     // version-controlled `.rulesync/rules/`. Not following them also keeps a
-    // pair of directory symlinks from exploding the traversal.
+    // pair of directory symlinks from exploding the traversal. A directory the
+    // user cannot read, such as a Docker volume owned by root, is skipped:
+    // it holds nothing to import, and failing on it would drop every rule.
+    //
+    // A `.git` boundary stops the walk: a workspace folder can hold other
+    // clones, worktrees or submodules, whose instruction files are not this
+    // project's subprojects. Such a directory is read as empty, so the trees
+    // below it — a whole checkout, with its dependencies and build output — are
+    // never walked. The project root is exempt because it normally holds the
+    // repository's own `.git`.
+    const rootDir = resolve(this.outputRoot);
+    const skippedRepositories = new Set<string>();
     const matchedPaths = await findFilesByGlobs(patterns.include, {
       cwd: this.outputRoot,
       type: "file",
       followSymbolicLinks: false,
       ignore: patterns.ignore,
+      suppressErrors: true,
+      skipDirectory: (dirPath) => {
+        if (dirPath === rootDir || !holdsGitEntrySync(dirPath)) {
+          return false;
+        }
+        // Cut out of the walk either way; named in the log only where the
+        // scan could have found something.
+        if (
+          nestedMatchPossibleBelow({
+            relativeDirPath: relative(rootDir, dirPath),
+            ownedDirPath: patterns.ownedDirPath,
+            ownedDirDirectChildrenOnly: patterns.ownedDirDirectChildrenOnly,
+          })
+        ) {
+          skippedRepositories.add(dirPath);
+        }
+        return true;
+      },
     });
+
+    // The walk only asks about the directories it reads, and a pattern with a
+    // literal prefix starts below the root, so every match is still checked
+    // against the directories above it. This is the rule itself; cutting the
+    // walk short above only saves reading what this would drop anyway. The
+    // nearest boundary is checked first and cached, since many matches share
+    // the same ancestor directories.
+    const repositoryCache = new Map<string, string | undefined>();
+    const outsideOtherRepositories: string[] = [];
+    for (const filePath of matchedPaths) {
+      const repository = await findNestedGitRepository({
+        directory: dirname(resolve(filePath)),
+        rootDir,
+        cache: repositoryCache,
+      });
+      if (repository === undefined) {
+        outsideOtherRepositories.push(filePath);
+      } else {
+        skippedRepositories.add(repository);
+      }
+    }
+    // One line however many there are, and at most
+    // `MAX_LISTED_SKIPPED_REPOSITORIES` names in it: a tree of submodules would
+    // otherwise print a line each, or one line of any length. Sorted, because
+    // the walk meets directories in the order the filesystem lists them.
+    //
+    // A directory cut out of the walk is named whether or not it holds a rule
+    // file, since it is never read to find out, so the line says what was done
+    // (it was not scanned) rather than that rules were found and skipped.
+    const skippedRepositoryPaths = [...skippedRepositories]
+      .map((repository) => stripControlCharacters(toPosixPath(relative(rootDir, repository))))
+      .toSorted();
+    if (skippedRepositoryPaths.length === 1) {
+      this.logger.info(
+        `Not scanning ${skippedRepositoryPaths[0]} for rules on import, because it holds its own .git.`,
+      );
+    } else if (skippedRepositoryPaths.length > 1) {
+      const listedPaths = skippedRepositoryPaths.slice(0, MAX_LISTED_SKIPPED_REPOSITORIES);
+      const remainingCount = skippedRepositoryPaths.length - listedPaths.length;
+      this.logger.info(
+        `Not scanning ${skippedRepositoryPaths.length} directories for rules on import, because each holds its own .git: ${listedPaths.join(", ")}${remainingCount > 0 ? ` and ${remainingCount} more` : ""}.`,
+      );
+    }
 
     // The project's own statement of what is not its source. Without it a
     // vendored dependency's rule file — third-party content the user
@@ -2334,8 +2715,21 @@ As this project's AI coding tool, you must follow the additional conventions bel
     // one file would then load it unconditionally.
     const filePaths = filterOutPathsInGitIgnoredDirectories({
       rootDir: this.outputRoot,
-      filePaths: matchedPaths,
+      filePaths: outsideOtherRepositories,
       ownedDirPath: patterns.ownedDirPath,
+      suppressErrors: true,
+      logger: this.logger,
+    }).filter((filePath) => {
+      // A name holding a backslash would be read back as a separator, which
+      // turns `b\\ack/AGENTS.md` into the subproject `b/ack` and makes the next
+      // generate write it there. Refused, and said so, rather than re-scoped.
+      if (!relativePathHoldsBackslashName({ rootDir: this.outputRoot, filePath })) {
+        return true;
+      }
+      this.logger.warn(
+        `Skipping ${quoteForLog(relative(this.outputRoot, filePath))} on import: a name in its path contains a backslash, which Rulesync reads as a path separator.`,
+      );
+      return false;
     });
 
     return await this.buildImportRules({ factory, filePaths: filePaths });
@@ -2495,11 +2889,15 @@ As this project's AI coding tool, you must follow the additional conventions bel
         ? settablePaths.root?.relativeFilePath
         : undefined;
 
+    const scannedRelativeFilePaths = nonRootFilePaths.map((filePath) =>
+      relative(nonRootOutputRoot, filePath),
+    );
     const nonRootPathsForImport = nonRootFilePaths
       .filter((filePath) => {
         const warning = factory.class.getNonRootImportSkipWarning?.({
           relativeFilePath: relative(nonRootOutputRoot, filePath),
           nonRootRelativeDirPath: modularRootRelative,
+          scannedRelativeFilePaths,
         });
         if (warning !== undefined) {
           this.logger.warn(warning);
@@ -2566,6 +2964,65 @@ As this project's AI coding tool, you must follow the additional conventions bel
       return rulesProcessorToolTargetsGlobal;
     }
     return rulesProcessorToolTargets;
+  }
+
+  /**
+   * Whether `otherTarget` writes `toolTarget`'s project root file or into its
+   * project non-root directory: `agentsmd` and `amp`, for example, both write
+   * `AGENTS.md` and `.agents/memories/`. A target's alternative roots and its
+   * root mirror (a project-root `AGENTS.md`) count as root files it writes.
+   */
+  static sharesProjectRulePaths({
+    toolTarget,
+    otherTarget,
+  }: {
+    toolTarget: ToolTarget;
+    otherTarget: ToolTarget;
+  }): boolean {
+    const factory = this.getFactory(toolTarget);
+    const otherFactory = this.getFactory(otherTarget);
+    if (factory === undefined || otherFactory === undefined) {
+      return false;
+    }
+    // A global-only target writes nothing in project scope, whatever project
+    // paths its class reports (`rovo` inherits Rovo Dev's).
+    if (factory.meta.supportsProject === false || otherFactory.meta.supportsProject === false) {
+      return false;
+    }
+    const toPath = ({
+      relativeDirPath,
+      relativeFilePath,
+    }: {
+      relativeDirPath: string;
+      relativeFilePath: string;
+    }): string => toPosixPath(join(relativeDirPath, relativeFilePath));
+    const paths = factory.class.getSettablePaths({ global: false });
+    const otherPaths = otherFactory.class.getSettablePaths({ global: false });
+
+    const otherRootFiles = new Set<string>();
+    if ("root" in otherPaths && otherPaths.root) {
+      otherRootFiles.add(toPath(otherPaths.root));
+    }
+    if ("alternativeRoots" in otherPaths && otherPaths.alternativeRoots) {
+      for (const alternativeRoot of otherPaths.alternativeRoots) {
+        otherRootFiles.add(toPath(alternativeRoot));
+      }
+    }
+    if (otherFactory.class.getRootMirror) {
+      otherRootFiles.add(AGENTSMD_RULE_FILE_NAME);
+    }
+    if ("root" in paths && paths.root && otherRootFiles.has(toPath(paths.root))) {
+      return true;
+    }
+
+    const nonRootDirPath = "nonRoot" in paths ? paths.nonRoot?.relativeDirPath : undefined;
+    const otherNonRootDirPath =
+      "nonRoot" in otherPaths ? otherPaths.nonRoot?.relativeDirPath : undefined;
+    return (
+      nonRootDirPath !== undefined &&
+      otherNonRootDirPath !== undefined &&
+      toPosixPath(join(nonRootDirPath)) === toPosixPath(join(otherNonRootDirPath))
+    );
   }
 
   /**

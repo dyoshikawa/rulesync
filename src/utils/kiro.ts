@@ -1,10 +1,14 @@
-import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join, posix, relative, resolve, win32 } from "node:path";
+import { posix, relative, resolve, win32 } from "node:path";
 
 import { KIRO_DIR } from "../constants/kiro-paths.js";
-import { RULESYNC_RELATIVE_DIR_PATH } from "../constants/rulesync-paths.js";
 import type { ToolTarget } from "../types/tool-targets.js";
-import { checkPathTraversal, getHomeDirectory } from "./file.js";
+import {
+  checkPathTraversal,
+  getHomeDirectory,
+  isSameOrAncestor,
+  isSameOrAncestorIncludingLinks,
+  realpathOfNearestExisting,
+} from "./file.js";
 
 export const KIRO_HOME_ENV = "KIRO_HOME";
 
@@ -64,33 +68,6 @@ export function resolveKiroHome({
   return candidate;
 }
 
-/**
- * Whether `ancestor` is `descendant` itself or one of its ancestors.
- * `relative(ancestor, descendant)` stays inside `ancestor` exactly then.
- * Windows' `relative` already compares case-insensitively.
- */
-function isSameOrAncestor({
-  path,
-  ancestor,
-  descendant,
-  caseInsensitive = false,
-}: {
-  path: PathFlavour;
-  ancestor: string;
-  descendant: string;
-  caseInsensitive?: boolean;
-}): boolean {
-  const fromAncestor = caseInsensitive
-    ? path.relative(ancestor.toLowerCase(), descendant.toLowerCase())
-    : path.relative(ancestor, descendant);
-  return (
-    fromAncestor === "" ||
-    (fromAncestor !== ".." &&
-      !fromAncestor.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(fromAncestor))
-  );
-}
-
 function stripTrailingSeparators({ path, value }: { path: PathFlavour; value: string }): string {
   const root = path.parse(value).root;
   let result = value;
@@ -100,20 +77,51 @@ function stripTrailingSeparators({ path, value }: { path: PathFlavour; value: st
   return result;
 }
 
+type KiroCliHomeResolution =
+  | { kind: "relocated"; kiroHome: string }
+  | { kind: "default" }
+  | { kind: "ignored"; reason: "links-to-home" | "unresolvable"; value: string };
+
 /**
- * The real path of `target`: its nearest existing ancestor with symbolic links
- * resolved, joined with the part that does not exist yet.
+ * Where Kiro CLI's global directory is, and, when rulesync declines a
+ * `KIRO_HOME` that Kiro itself would use, why. See {@link getKiroCliHome}.
  */
-function realpathOfNearestExisting(target: string): string {
-  const missing: string[] = [];
-  let current = target;
-  while (!existsSync(current)) {
-    const parent = dirname(current);
-    if (parent === current) break;
-    missing.unshift(basename(current));
-    current = parent;
+function resolveKiroCliHome(): KiroCliHomeResolution {
+  const value = process.env[KIRO_HOME_ENV];
+  if (!value) return { kind: "default" };
+  const homeDirectory = getHomeDirectory();
+  const kiroHome = resolveKiroHome({ value, homeDirectory });
+  if (kiroHome === undefined) return { kind: "default" };
+  const defaultHome = resolveKiroHome({
+    value: resolve(homeDirectory, KIRO_DIR),
+    homeDirectory,
+  });
+  if (kiroHome === defaultHome) return { kind: "default" };
+
+  // `resolve` gives a rooted Windows value (`\\kiro`) the current drive, as
+  // every other output root has one.
+  const resolved = resolve(kiroHome);
+  // On Windows, `realpathSync.native` (libuv's `uv_fs_realpath`) already
+  // strips the `\\?\` prefix and turns `\\?\UNC\` into `\\`, and it fails
+  // for a path it cannot express that way (a volume without a drive letter),
+  // which lands in the `unresolvable` branch below.
+  let realKiroHome: string;
+  let realHome: string;
+  let realDefaultHome: string;
+  try {
+    realKiroHome = realpathOfNearestExisting(resolved);
+    realHome = realpathOfNearestExisting(resolve(homeDirectory));
+    realDefaultHome = realpathOfNearestExisting(resolve(homeDirectory, KIRO_DIR));
+  } catch {
+    return { kind: "ignored", reason: "unresolvable", value };
   }
-  return join(realpathSync.native(current), ...missing);
+  if (resolveKiroHome({ value: realKiroHome, homeDirectory: realHome }) === undefined) {
+    return { kind: "ignored", reason: "links-to-home", value };
+  }
+  // A link to `~/.kiro` is the default directory under another name: Kiro and
+  // rulesync then use the same files, so nothing needs reporting.
+  if (realKiroHome === realDefaultHome) return { kind: "default" };
+  return { kind: "relocated", kiroHome: resolved };
 }
 
 /**
@@ -124,76 +132,87 @@ function realpathOfNearestExisting(target: string): string {
  * Beyond Kiro's own rules, a value that reaches the home directory or one of
  * its ancestors only through a symbolic link falls back too: the relocated
  * directory owns everything beneath it, so it must never be the home directory
- * in disguise. Any error while resolving the links falls back as well.
+ * in disguise. Any error while resolving the links falls back as well. Kiro has
+ * neither rule, so {@link getKiroCliHomeWarning} reports those two fallbacks.
  *
  * Only the `kiro-cli` target follows it: Kiro documents the variable for the
  * CLI's V3 harness, and not for the Kiro IDE.
  */
 export function getKiroCliHome(): string | undefined {
-  const value = process.env[KIRO_HOME_ENV];
-  if (!value) return undefined;
-  const homeDirectory = getHomeDirectory();
-  const kiroHome = resolveKiroHome({ value, homeDirectory });
-  if (kiroHome === undefined) return undefined;
-  const defaultHome = resolveKiroHome({
-    value: resolve(homeDirectory, KIRO_DIR),
-    homeDirectory,
-  });
-  if (kiroHome === defaultHome) return undefined;
-
-  // `resolve` gives a rooted Windows value (`\\kiro`) the current drive, as
-  // every other output root has one.
-  const resolved = resolve(kiroHome);
-  try {
-    const realKiroHome = realpathOfNearestExisting(resolved);
-    const realHome = realpathOfNearestExisting(resolve(homeDirectory));
-    if (resolveKiroHome({ value: realKiroHome, homeDirectory: realHome }) === undefined) {
-      return undefined;
-    }
-    if (realKiroHome === realpathOfNearestExisting(resolve(homeDirectory, KIRO_DIR))) {
-      return undefined;
-    }
-  } catch {
-    return undefined;
-  }
-  return resolved;
+  const resolution = resolveKiroCliHome();
+  return resolution.kind === "relocated" ? resolution.kiroHome : undefined;
 }
 
 /**
- * Refuse a `KIRO_HOME` that equals or contains a rulesync input root, or lies
- * inside its `.rulesync/` source directory, for a global run that targets
- * `kiro-cli`. The Kiro CLI's files (`skills/`, `agents/`, `hooks/` …) would
- * then be written over, or swept from, the very sources they are generated
- * from.
- *
- * A `KIRO_HOME` elsewhere inside an input root is allowed: a global run is
- * commonly started from the home directory, which makes `~` the input root,
- * and `~/kiro-work` beside `~/.rulesync/` touches no source.
+ * A warning for a `KIRO_HOME` that Kiro CLI uses but rulesync does not: one
+ * that reaches the home directory or one of its ancestors through a symbolic
+ * link, or whose links could not be resolved. Kiro then reads `KIRO_HOME`
+ * while rulesync writes the `kiro-cli` global output to `~/.kiro`, so the user
+ * is told why. A value Kiro ignores as well (relative, a root, the home
+ * directory or an ancestor) needs no warning: both fall back to `~/.kiro`.
+ */
+export function getKiroCliHomeWarning(): string | undefined {
+  const resolution = resolveKiroCliHome();
+  if (resolution.kind !== "ignored") return undefined;
+  const why =
+    resolution.reason === "links-to-home"
+      ? "it reaches the home directory or one of its ancestors through a symbolic link"
+      : "its symbolic links could not be resolved";
+  return `${KIRO_HOME_ENV} ${JSON.stringify(resolution.value)} is not used by rulesync because ${why}, so the kiro-cli global output goes to ~/${KIRO_DIR} while Kiro CLI reads ${KIRO_HOME_ENV}. Point ${KIRO_HOME_ENV} at a dedicated directory, or unset it.`;
+}
+
+/**
+ * Refuse a `KIRO_HOME` that equals, contains or lies inside a rulesync input
+ * root, for a global run that targets `kiro-cli`. An input root is the source
+ * directory itself (`~/.rulesync`, not `~`), so the Kiro CLI's files
+ * (`skills/`, `agents/`, `hooks/` …) would then be written over, or swept from,
+ * the very sources they are generated from. A `KIRO_HOME` beside the source
+ * directory (`~/kiro-work` next to `~/.rulesync/`) touches no source. Both
+ * sides are also compared with symbolic links resolved, so a link into
+ * `.rulesync/` (or macOS's `/tmp` versus `/private/tmp`) cannot slip past.
  *
  * This throws instead of falling back to `~/.kiro`: every Kiro adapter
  * resolves its paths from the environment alone (`getSettablePaths` knows no
  * input roots), so a fallback decided here could not reach them, and the run
  * would mix the two locations. Failing before anything is written is the safe
  * choice.
+ *
+ * `configFilePaths` names the configuration files (`rulesync.jsonc` and
+ * `rulesync.local.jsonc`) when `kiro-cli` is not in the run's own targets but
+ * only in theirs, so the error says where it came from.
+ *
+ * Symbolic links are followed only through `isSameOrAncestorIncludingLinks`,
+ * which compares the two paths as spelled and then with links resolved
+ * (`realpathOfNearestExisting`, dangling links followed), and falls back to
+ * the spelled comparison alone when a side's links cannot be resolved. That
+ * fallback does not open a hole here: a `KIRO_HOME` whose links cannot be
+ * resolved never reaches this check, because {@link getKiroCliHome} already
+ * declines it (and {@link getKiroCliHomeWarning} says so), and the errors that
+ * stop link resolution on an input root (a link loop, a missing search
+ * permission) stop the run from reading its sources as well. The
+ * `CLAUDE_CONFIG_DIR` guard in `claudecode-config-dir.ts` works the same way.
  */
 export function assertKiroHomeOutsideInputRoots({
   inputRoots,
+  configFilePaths,
 }: {
   inputRoots: readonly string[];
+  configFilePaths?: readonly string[];
 }): void {
   const kiroHome = getKiroCliHome();
   if (kiroHome === undefined) return;
-  const path = process.platform === "win32" ? win32 : posix;
-  const caseInsensitive = process.platform === "darwin";
   for (const inputRoot of inputRoots) {
     const root = resolve(inputRoot);
-    const sourceDir = join(root, RULESYNC_RELATIVE_DIR_PATH);
     if (
-      isSameOrAncestor({ path, ancestor: kiroHome, descendant: root, caseInsensitive }) ||
-      isSameOrAncestor({ path, ancestor: sourceDir, descendant: kiroHome, caseInsensitive })
+      isSameOrAncestorIncludingLinks({ ancestor: kiroHome, descendant: root }) ||
+      isSameOrAncestorIncludingLinks({ ancestor: root, descendant: kiroHome })
     ) {
+      const origin =
+        configFilePaths === undefined
+          ? ""
+          : ` kiro-cli comes from the targets of the configuration files (${configFilePaths.map((filePath) => JSON.stringify(filePath)).join(" / ")}), not from this run's own targets.`;
       throw new Error(
-        `${KIRO_HOME_ENV} ${JSON.stringify(kiroHome)} overlaps the rulesync input root ${JSON.stringify(root)}, so the kiro-cli global output would land among its own sources. Point ${KIRO_HOME_ENV} at a directory outside the input roots, or unset it.`,
+        `${KIRO_HOME_ENV} ${JSON.stringify(kiroHome)} overlaps the rulesync input root ${JSON.stringify(root)}, so the kiro-cli global output would land among its own sources.${origin} Point ${KIRO_HOME_ENV} at a directory outside the input roots, or unset it.`,
       );
     }
   }

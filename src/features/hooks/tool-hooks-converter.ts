@@ -16,6 +16,7 @@ import { lookupOwn } from "../../utils/own-lookup.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { isPlainObject, isStringArray } from "../../utils/type-guards.js";
+import { redactUrlForLog } from "../../utils/url-for-log.js";
 import { anchorDotPaths, importProjectDirVariable } from "./hook-command-paths.js";
 
 type ToolMatcherEntry = {
@@ -298,6 +299,27 @@ export type ToolHooksConverterConfig = {
    */
   stripsProjectDirVarOnImportOnly?: boolean;
   /**
+   * Matcher-group booleans the tool reads (Qoder). Both default to `false`
+   * upstream, so only `true` is written.
+   *
+   * - `sequential`: the group's synchronous hooks run in order instead of in
+   *   parallel. Import copies it onto every definition of the group (the
+   *   canonical per-definition `sequential`); generate writes it on a group
+   *   when any of its definitions asks for it, as the Qwen Code and Tabnine
+   *   adapters do.
+   * - `async`: the group's hooks run in the background, and a `command`
+   *   hook's own `async` overrides the group's. Import resolves each hook's
+   *   effective value into the canonical per-hook `async`. Generate keeps
+   *   writing a command hook's `async` on the hook, and puts the non-command
+   *   hooks that ask for it (which have no per-hook `async`) into a group of
+   *   their own with `async: true`, so no other hook is moved to the
+   *   background with them.
+   */
+  matcherGroupFlags?: {
+    readonly sequential?: boolean;
+    readonly async?: boolean;
+  };
+  /**
    * Further project directory variables the tool documents as aliases of
    * `projectDirVar` (e.g. TRAE's `$CLAUDE_PROJECT_DIR`). They are stripped on
    * import like `projectDirVar` and never emitted.
@@ -316,6 +338,13 @@ export type ToolHooksConverterConfig = {
    * are prefixed with projectDirVar. Bare executable commands like `npx prettier ...` are left intact.
    */
   prefixDotRelativeCommandsOnly?: boolean;
+  /**
+   * When true, an exec-form hook (`args` present) keeps its `command` as
+   * written. For a tool that spawns the exec form with no shell and no
+   * variable expansion (fx), where a `${VAR}` placeholder would stay literal
+   * and the hook would fail to start.
+   */
+  leavesExecFormCommandsVerbatim?: boolean;
   /**
    * When true, prompt/agent hooks emit the canonical `model` field. Only tools
    * that document a per-hook model selector (Claude Code) should opt in —
@@ -350,8 +379,10 @@ export type ToolHooksConverterConfig = {
    * names differ from the canonical (Claude Code) spelling. `toTool` runs on
    * generate, after the `wildcardMatcherMeansAll` normalization and only on
    * events that keep their matcher, and may warn about names it cannot
-   * translate; `toCanonical` runs on import. Hooks whose matchers translate to
-   * the same tool matcher share one group.
+   * translate; `toCanonical` runs on import and gets the canonical event the
+   * matcher belongs to, and may warn about a matcher it cannot read the way
+   * the tool does. Hooks whose matchers translate to the same tool matcher
+   * share one group.
    */
   matcherTranslation?: {
     toTool: (args: {
@@ -359,7 +390,10 @@ export type ToolHooksConverterConfig = {
       eventName: string;
       warn: (message: string) => void;
     }) => string;
-    toCanonical: (matcher: string) => string;
+    toCanonical: (
+      matcher: string,
+      context: { eventName: string; warn?: (message: string) => void },
+    ) => string;
   };
   /**
    * The unit of the tool's per-hook `timeout` field. The canonical `timeout` is
@@ -428,6 +462,90 @@ function buildEffectiveHooks({
 }
 
 /**
+ * Whether a definition needs its matcher group's `async` (see
+ * {@link ToolHooksConverterConfig.matcherGroupFlags}): a non-command hook that
+ * asks for `async`, which only the group can express.
+ */
+function isGroupAsyncDefinition({
+  def,
+  converterConfig,
+}: {
+  def: HooksConfig["hooks"][string][number];
+  converterConfig: ToolHooksConverterConfig;
+}): boolean {
+  return (
+    converterConfig.matcherGroupFlags?.async === true &&
+    (def.type ?? "command") !== "command" &&
+    def.async === true
+  );
+}
+
+/**
+ * The matcher-group booleans to write on a group of the given (emitted)
+ * definitions; see {@link ToolHooksConverterConfig.matcherGroupFlags}.
+ */
+function emitMatcherGroupFlags({
+  defs,
+  converterConfig,
+}: {
+  defs: HooksConfig["hooks"][string];
+  converterConfig: ToolHooksConverterConfig;
+}): { sequential?: true; async?: true } {
+  const flags = converterConfig.matcherGroupFlags;
+  return {
+    ...(flags?.sequential === true &&
+      defs.some((def) => def.sequential === true) && { sequential: true }),
+    // Grouping keeps such definitions apart from the rest, so the whole group
+    // asked for it.
+    ...(defs.some((def) => isGroupAsyncDefinition({ def, converterConfig })) && { async: true }),
+  };
+}
+
+/**
+ * The canonical fields a definition takes from its tool matcher group's
+ * booleans; see {@link ToolHooksConverterConfig.matcherGroupFlags}. A value
+ * other than a boolean is dropped with a warning.
+ */
+function importMatcherGroupFlags({
+  rawEntry,
+  h,
+  hookType,
+  eventName,
+  converterConfig,
+  warn,
+}: {
+  rawEntry: ToolMatcherEntry;
+  h: Record<string, unknown>;
+  hookType: HookType;
+  eventName: string;
+  converterConfig: ToolHooksConverterConfig;
+  warn?: (message: string) => void;
+}): { sequential?: true; async?: true } {
+  const flags = converterConfig.matcherGroupFlags;
+  if (flags === undefined) {
+    return {};
+  }
+  const entry = rawEntry as unknown as Record<string, unknown>;
+  const read = (key: "sequential" | "async"): boolean => {
+    const value = entry[key];
+    if (value !== undefined && typeof value !== "boolean") {
+      warn?.(
+        `Dropping the unusable "${key}" (${quoteValueForWarning(value)}) of a "${eventName}" ` +
+          `matcher group while importing; it must be a boolean.`,
+      );
+    }
+    return value === true;
+  };
+  // A command hook's own `async` overrides the group's, so only a command hook
+  // without a boolean of its own inherits it.
+  const inheritsAsync = hookType !== "command" || typeof h.async !== "boolean";
+  return {
+    ...(flags.sequential === true && read("sequential") && { sequential: true }),
+    ...(flags.async === true && read("async") && inheritsAsync && { async: true }),
+  };
+}
+
+/**
  * Group a list of hook definitions by their `matcher` (empty string when
  * absent), preserving insertion order of both keys and grouped definitions.
  * Definitions that disagree on a `subdividesGroup` passthrough field are split
@@ -481,6 +599,7 @@ function groupDefinitionsByMatcher({
           ? stableJson(value)
           : "";
       }),
+      isGroupAsyncDefinition({ def, converterConfig }) ? "async" : "",
     ].join("\u0000");
     const group = byMatcher.get(key);
     if (group) group.defs.push(def);
@@ -549,6 +668,25 @@ function runsInPosixShell({
 }
 
 /**
+ * Whether generate writes the hook's `command` exactly as authored: always for
+ * a tool that only strips its project directory variable on import, and for
+ * the exec form of a tool that spawns it with no variable expansion.
+ */
+function keepsCommandVerbatim({
+  def,
+  converterConfig,
+}: {
+  def: HooksConfig["hooks"][string][number];
+  converterConfig: ToolHooksConverterConfig;
+}): boolean {
+  if (converterConfig.stripsProjectDirVarOnImportOnly) return true;
+  return (
+    (converterConfig.leavesExecFormCommandsVerbatim ?? false) &&
+    isExecFormHook({ args: def.args, converterConfig })
+  );
+}
+
+/**
  * Apply the optional project directory variable prefix to a command string.
  */
 function applyCommandPrefix({
@@ -558,7 +696,7 @@ function applyCommandPrefix({
   def: HooksConfig["hooks"][string][number];
   converterConfig: ToolHooksConverterConfig;
 }): unknown {
-  if (converterConfig.stripsProjectDirVarOnImportOnly) {
+  if (keepsCommandVerbatim({ def, converterConfig })) {
     return def.command;
   }
   const commandText = def.command;
@@ -960,6 +1098,29 @@ function describeScalarConstraint({
   return `it does not satisfy the canonical "${canonical}" field${at}: ${issue.message}.`;
 }
 
+/**
+ * A hook's `url` as a warning shows it, redacted (see `redactUrlForLog`): its
+ * user information or query string can hold a token.
+ */
+const redactHookUrl = (url: string | undefined): string | undefined =>
+  url === undefined ? undefined : redactUrlForLog(url);
+
+/**
+ * A hook field's value quoted for a warning, with a `url` redacted first (see
+ * `redactHookUrl`).
+ */
+const quoteHookFieldForWarning = ({ field, value }: { field: string; value: unknown }): string =>
+  quoteValueForWarning(field === "url" && typeof value === "string" ? redactHookUrl(value) : value);
+
+/**
+ * What a warning names a hook by: its command, URL (redacted, see
+ * `redactHookUrl`), tool, prompt or model, the first one it has, quoted.
+ */
+const quoteHookLabelForWarning = (def: HooksConfig["hooks"][string][number]): string =>
+  quoteValueForWarning(
+    def.command ?? redactHookUrl(def.url) ?? def.tool ?? def.prompt ?? def.model,
+  );
+
 const describeInvalidScalar = ({
   tool,
   canonical,
@@ -969,7 +1130,7 @@ const describeInvalidScalar = ({
   canonical: string;
   value: unknown;
 }): string =>
-  `Dropping "${tool}" (${quoteValueForWarning(value)}) while importing a hook: ` +
+  `Dropping "${tool}" (${quoteHookFieldForWarning({ field: canonical, value })}) while importing a hook: ` +
   `${describeScalarConstraint({ canonical, value })} Importing it would fail validation on the ` +
   `next run.`;
 
@@ -1458,7 +1619,7 @@ function describeExportSkipReason({
   if (eventTypes !== undefined && isSkippedOnEvent({ hookType, eventName, converterConfig })) {
     return (
       `Skipping a "${eventName}" ${hookType} hook ` +
-      `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}): ` +
+      `(${quoteHookLabelForWarning(def)}): ` +
       `this tool does not run ${hookType} hooks on this event ` +
       `(supported types: ${[...eventTypes].join(", ")}).`
     );
@@ -1472,7 +1633,7 @@ function describeExportSkipReason({
     // session.
     return (
       `Skipping a "${eventName}" ${hookType} hook ` +
-      `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}): ` +
+      `(${quoteHookLabelForWarning(def)}): ` +
       `this tool does not support its "when" condition (${quoteValueForWarning(def.when)}), ` +
       `and without it the hook would run in every session.`
     );
@@ -1482,7 +1643,7 @@ function describeExportSkipReason({
     return undefined;
   }
   return (
-    `Skipping a "${eventName}" ${hookType} hook (${quoteValueForWarning(def.command ?? def.url)}): ` +
+    `Skipping a "${eventName}" ${hookType} hook (${quoteHookLabelForWarning(def)}): ` +
     `this tool does not support its "${field}" condition (${quoteValueForWarning(def[field])}), ` +
     `and without it the hook would run on every call its matcher selects.`
   );
@@ -1519,7 +1680,7 @@ function isEmittableDefinition({
     // Only reachable for a fail-closed event (see `isSkippedOnEvent`).
     warn?.(
       `Keeping a "${eventName}" ${hookType} hook ` +
-        `(${quoteValueForWarning(def.command ?? def.url ?? def.tool ?? def.prompt ?? def.model)}) ` +
+        `(${quoteHookLabelForWarning(def)}) ` +
         `although this tool cannot run ${hookType} hooks on this event ` +
         `(supported types: ${[...eventTypes].join(", ")}): it blocks everything the hook ` +
         `matches instead. Use one of the supported types to make the hook a working check.`,
@@ -1546,11 +1707,22 @@ function buildToolHooks({
       continue;
     }
     const command = applyCommandPrefix({ def, converterConfig });
+    // The group carries a non-command hook's `async`, so the per-hook field
+    // (and its "command hooks only" warning) does not apply.
+    const passthroughDef = isGroupAsyncDefinition({ def, converterConfig })
+      ? { ...def, async: undefined }
+      : def;
     hooks.push({
       // Spread every passthrough field first so the explicitly-handled core
       // fields below always win: a misconfigured `tool` name (e.g. mapping onto
       // "type"/"command") can never silently shadow them.
-      ...emitAllPassthroughFields({ def, hookType, eventName, converterConfig, warn }),
+      ...emitAllPassthroughFields({
+        def: passthroughDef,
+        hookType,
+        eventName,
+        converterConfig,
+        warn,
+      }),
       type: hookType,
       ...(command !== undefined && command !== null && { command }),
       ...(def.timeout !== undefined &&
@@ -1637,20 +1809,19 @@ export function canonicalToToolHooks({
         continue;
       }
       const includeMatcher = matcherKey && !isNoMatcherEvent;
-      const groupFields = emitGroupPassthroughFields({
-        // Only the definitions that survived the hook-type filter: a hook this
-        // tool cannot express must not decide a field for the ones it does.
-        defs: defs.filter(({ type }) => {
-          const hookType = type ?? "command";
-          return (
-            isSupportedHookType({ type: hookType, converterConfig }) &&
-            !isSkippedOnEvent({ hookType, eventName, converterConfig })
-          );
-        }),
-        eventName,
-        converterConfig,
-        logger,
+      // Only the definitions that survived the hook-type filter: a hook this
+      // tool cannot express must not decide a field for the ones it does.
+      const emittedDefs = defs.filter(({ type }) => {
+        const hookType = type ?? "command";
+        return (
+          isSupportedHookType({ type: hookType, converterConfig }) &&
+          !isSkippedOnEvent({ hookType, eventName, converterConfig })
+        );
       });
+      const groupFields = {
+        ...emitGroupPassthroughFields({ defs: emittedDefs, eventName, converterConfig, logger }),
+        ...emitMatcherGroupFlags({ defs: emittedDefs, converterConfig }),
+      };
       // Group fields first, so a tool-side name colliding with `matcher` or
       // `hooks` could never shadow them — the ordering each per-hook
       // passthrough field already uses.
@@ -1866,12 +2037,13 @@ function importTypePayloadFields({
     const url = importCanonicalString({ value: h.url, canonical: "url", warn });
     // The canonical check covers the header values too: they carry
     // `safeString`, which the shape check alone does not enforce — and a
-    // newline in a header value is the header-splitting shape.
+    // newline in a header value is the header-splitting shape. The warning
+    // names the offending header only: a header value is where a token sits.
     const headers =
       isStringRecord(h.headers) &&
       !satisfiesCanonicalField({ value: h.headers, canonical: "headers" })
         ? (warn?.(
-            describeInvalidScalar({ tool: "headers", canonical: "headers", value: h.headers }),
+            describeInvalidObject({ tool: "headers", canonical: "headers", value: h.headers }),
           ),
           undefined)
         : h.headers;
@@ -2042,7 +2214,7 @@ function toolHookToCanonical({
   });
   const matcher =
     typeof rawEntry.matcher === "string" && converterConfig.matcherTranslation
-      ? converterConfig.matcherTranslation.toCanonical(rawEntry.matcher)
+      ? converterConfig.matcherTranslation.toCanonical(rawEntry.matcher, { eventName, warn })
       : rawEntry.matcher;
   return {
     type: hookType,
@@ -2057,6 +2229,7 @@ function toolHookToCanonical({
     ...(converterConfig.passthroughFields?.includes("description") &&
       description !== undefined && { description }),
     ...importAllPassthroughFields({ h, hookType, eventName, converterConfig, warn }),
+    ...importMatcherGroupFlags({ rawEntry, h, hookType, eventName, converterConfig, warn }),
     ...importGroupPassthroughFields({ rawEntry, eventName, converterConfig }),
     ...(matcher !== undefined && matcher !== null && matcher !== "" && { matcher }),
   };
@@ -2228,7 +2401,7 @@ function describeHookSkipReason({
       continue;
     }
     return (
-      `Skipping a hook while importing: its "${field}" (${quoteValueForWarning(value)}) is unusable — ` +
+      `Skipping a hook while importing: its "${field}" (${quoteHookFieldForWarning({ field, value })}) is unusable — ` +
       `${describeScalarConstraint({ canonical: field, value })} Keeping the hook without it would ` +
       `change what it does, so the whole hook is skipped.`
     );

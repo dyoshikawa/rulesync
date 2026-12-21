@@ -24,9 +24,11 @@ import {
   listDirectoryEntryNames,
 } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { CODEX_REVIEW_SECTION_FILE_NAME } from "../shared/codex-review-section.js";
 import { AmpCheck } from "./amp-check.js";
 import { AugmentcodeCheck } from "./augmentcode-check.js";
 import { ClaudecodeCheck } from "./claudecode-check.js";
+import { CodexcliCheck } from "./codexcli-check.js";
 import { CursorCheck } from "./cursor-check.js";
 import { FactorydroidCheck } from "./factorydroid-check.js";
 import { GitlabduoCheck } from "./gitlabduo-check.js";
@@ -39,6 +41,7 @@ import { ROOT_REVIEW_MD_FILE_NAME } from "./root-review-md-check.js";
 import { RovodevCheck } from "./rovodev-check.js";
 import { RulesyncCheck } from "./rulesync-check.js";
 import { TaktCheck } from "./takt-check.js";
+import { TAKT_MACHINE_CHECK_FILE_PATTERNS } from "./takt-machine-check.js";
 import {
   ToolCheck,
   ToolCheckForDeletionParams,
@@ -77,8 +80,8 @@ type ToolCheckFactory = {
      * `.agents/checks/`, written by `amp`) sets `false` and is global-only.
      */
     supportsProject?: boolean;
-    /** File pattern for import (e.g., "*.md") */
-    filePattern: string;
+    /** File pattern(s) for import (e.g., "*.md") */
+    filePattern: string | string[];
     /**
      * Whether the upstream reviewer reads this output from the **committed**
      * repository (Cursor Bugbot, Rovo Dev's code reviewer). The gitignore
@@ -157,6 +160,25 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
       meta: {
         supportsGlobal: false,
         filePattern: ROOT_REVIEW_MD_FILE_NAME,
+        committedOutput: true,
+      },
+    },
+  ],
+  [
+    "codexcli",
+    {
+      // Codex cloud GitHub code review follows the `## Code Review Rules`
+      // section of the repository-root `AGENTS.md`. The file is the rules
+      // feature's, so every check targeting Codex collapses into one marked
+      // section of it, which the rules writer keeps when it rewrites the file
+      // (see `codex-review-section.ts`).
+      // https://learn.chatgpt.com/docs/third-party/github.md
+      class: CodexcliCheck,
+      // `committedOutput`: the reviewer reads AGENTS.md from the repository,
+      // so the derived .gitignore must not ignore it on the checks' account.
+      meta: {
+        supportsGlobal: false,
+        filePattern: CODEX_REVIEW_SECTION_FILE_NAME,
         committedOutput: true,
       },
     },
@@ -307,7 +329,13 @@ export const toolCheckFactories = new Map<ChecksProcessorToolTarget, ToolCheckFa
       // shared `.takt/config.yaml`, so every check collapses into that one file.
       // https://github.com/nrslib/takt/blob/main/docs/workflows.md
       class: TaktCheck,
-      meta: { supportsGlobal: true, filePattern: TAKT_CONFIG_FILE_NAME },
+      // Machine checks (Takt 0.80.0+) add one definition file each under
+      // rulesync's own `checks/<namespace>/`, listed so `--delete` can sweep
+      // the ones no check produces any more.
+      meta: {
+        supportsGlobal: true,
+        filePattern: [TAKT_CONFIG_FILE_NAME, ...TAKT_MACHINE_CHECK_FILE_PATTERNS],
+      },
     },
   ],
 ]);
@@ -422,7 +450,7 @@ export class ChecksProcessor extends FeatureProcessor {
   async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
     const toolChecks = toolFiles.filter((file): file is ToolCheck => file instanceof ToolCheck);
 
-    return toolChecks.flatMap((toolCheck) => toolCheck.toRulesyncChecks());
+    return toolChecks.flatMap((toolCheck) => toolCheck.toRulesyncChecks({ logger: this.logger }));
   }
 
   /**

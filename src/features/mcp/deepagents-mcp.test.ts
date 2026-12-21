@@ -402,6 +402,130 @@ describe("DeepagentsMcp", () => {
     });
   });
 
+  describe("startupTimeout", () => {
+    const remote = { type: "http", url: "https://example.com/mcp" };
+
+    const generate = async (mcpServers: Record<string, unknown>) => {
+      const logger = createMockLogger();
+      const rulesyncMcp = new RulesyncMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".rulesync",
+        relativeFilePath: "mcp.json",
+        fileContent: JSON.stringify({ mcpServers }),
+      });
+      const mcp = await DeepagentsMcp.fromRulesyncMcp({ outputRoot: testDir, rulesyncMcp, logger });
+      return { mcp, logger };
+    };
+
+    it("should convert canonical networkTimeout (ms) to startupTimeout (s)", async () => {
+      const { mcp, logger } = await generate({
+        whole: { ...remote, networkTimeout: 60000 },
+        fraction: { ...remote, networkTimeout: 1500 },
+        floor: { ...remote, networkTimeout: 1000 },
+        ceiling: { ...remote, networkTimeout: 600000 },
+      });
+
+      expect(mcp.getJson().mcpServers).toEqual({
+        whole: { ...remote, startupTimeout: 60 },
+        fraction: { ...remote, startupTimeout: 1.5 },
+        floor: { ...remote, startupTimeout: 1 },
+        ceiling: { ...remote, startupTimeout: 600 },
+      });
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("should let an explicit startupTimeout win over networkTimeout", async () => {
+      const { mcp } = await generate({
+        explicit: { ...remote, networkTimeout: 60000, startupTimeout: 90 },
+      });
+
+      expect(mcp.getJson().mcpServers).toEqual({
+        explicit: { ...remote, startupTimeout: 90 },
+      });
+    });
+
+    it("should drop out-of-range networkTimeout values but keep the server", async () => {
+      const { mcp, logger } = await generate({
+        tooShort: { ...remote, networkTimeout: 500 },
+        zero: { ...remote, networkTimeout: 0 },
+        tooLong: { ...remote, networkTimeout: 600001 },
+      });
+
+      expect(mcp.getJson().mcpServers).toEqual({
+        tooShort: remote,
+        zero: remote,
+        tooLong: remote,
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"tooShort"'));
+    });
+
+    it("should drop an invalid startupTimeout and fall back to networkTimeout", async () => {
+      const { mcp, logger } = await generate({
+        tooLong: { ...remote, startupTimeout: 601 },
+        tooShort: { ...remote, startupTimeout: 0.5 },
+        bool: { ...remote, startupTimeout: true },
+        text: { ...remote, startupTimeout: "30" },
+        fallback: { ...remote, startupTimeout: 0, networkTimeout: 20000 },
+      });
+
+      expect(mcp.getJson().mcpServers).toEqual({
+        tooLong: remote,
+        tooShort: remote,
+        bool: remote,
+        text: remote,
+        fallback: { ...remote, startupTimeout: 20 },
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(5);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('dropping startupTimeout on "fallback"'),
+      );
+    });
+
+    it("should lift startupTimeout back to networkTimeout on import", () => {
+      const mcp = new DeepagentsMcp({
+        outputRoot: testDir,
+        relativeDirPath: ".deepagents",
+        relativeFilePath: ".mcp.json",
+        fileContent: JSON.stringify({
+          mcpServers: {
+            slow: { ...remote, startupTimeout: 60 },
+            fraction: { ...remote, startupTimeout: 1.5 },
+            text: { ...remote, startupTimeout: "60" },
+            noisy: { ...remote, startupTimeout: 1.1 },
+            both: { ...remote, startupTimeout: 45, networkTimeout: 10000 },
+          },
+        }),
+      });
+
+      expect(mcp.toRulesyncMcp().getMcpServers()).toEqual({
+        slow: { ...remote, networkTimeout: 60000 },
+        fraction: { ...remote, networkTimeout: 1500 },
+        text: { ...remote, startupTimeout: "60" },
+        noisy: { ...remote, networkTimeout: 1100 },
+        // dcode reads only startupTimeout, so it wins over a stray networkTimeout.
+        both: { ...remote, networkTimeout: 45000 },
+      });
+    });
+
+    it("should not warn about the timeout of a server that is skipped", async () => {
+      const { mcp, logger } = await generate({
+        both: {
+          ...remote,
+          networkTimeout: 1,
+          enabledTools: ["a"],
+          disabledTools: ["b"],
+        },
+        emptyAllow: { ...remote, networkTimeout: 1, enabledTools: [] },
+        emptyCommand: { command: [], networkTimeout: 1 },
+      });
+
+      expect(mcp.getJson().mcpServers).toEqual({});
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("networkTimeout on"));
+    });
+  });
+
   describe("toRulesyncMcp", () => {
     it("should convert deepagents mcp config to rulesync format", () => {
       const mcp = new DeepagentsMcp({

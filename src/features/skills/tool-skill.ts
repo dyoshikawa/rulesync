@@ -12,7 +12,7 @@ import { stripControlCharacters } from "../../utils/control-characters.js";
 import { formatError } from "../../utils/error.js";
 import { fileExists, readFileContent, toPosixPath } from "../../utils/file.js";
 import { parseFrontmatterWithYamlRepair } from "../../utils/frontmatter.js";
-import { type Logger, warnOnceWithFallback } from "../../utils/logger.js";
+import type { Logger } from "../../utils/logger.js";
 import { RulesyncSkill, RulesyncSkillFrontmatterInput, SkillFile } from "./rulesync-skill.js";
 
 export type ToolSkillFromRulesyncSkillParams = {
@@ -88,30 +88,46 @@ export const EMPTY_SKILL_DESCRIPTION_VIOLATION =
   "`description` is required and must not be empty; conformant clients skip a skill without one";
 
 /**
- * Report a skill read from disk whose `description` is empty. This lives on the
- * read rather than on any one tool class because several targets share one
- * `.agents/skills` tree: which of them reports the skill must not depend on
- * which target the user happened to enable. Every loader calls it — the
- * directory loader (`loadSkillDirContent`) and the flat-file one — so the form
- * a tool stores its skills in does not decide whether the problem is reported
- * either.
+ * Called by a loader when the skill file it read has an empty `description`,
+ * with the path of that file. The loader only reports the fact: whether the
+ * skill is really imported is decided later (a schema or directory-name
+ * mismatch, a tool's own skip, a shadowed duplicate can still drop it), so the
+ * warning is left to the caller that knows — `SkillsProcessor.loadToolDirs`,
+ * once the skill is claimed.
  */
-export function warnOnEmptyLoadedDescription({
+export type OnEmptySkillDescription = (skillFilePath: string) => void;
+
+/**
+ * Tell `onEmptyDescription` about a skill read from disk whose `description` is
+ * empty. This lives on the read rather than on any one tool class because
+ * several targets share one `.agents/skills` tree: which of them reports the
+ * skill must not depend on which target the user happened to enable. Every
+ * loader calls it — the directory loader (`loadSkillDirContent`) and the
+ * flat-file one — so the form a tool stores its skills in does not decide
+ * whether the problem is reported either.
+ */
+export function reportEmptyLoadedDescription({
   skillFilePath,
   description,
+  onEmptyDescription,
 }: {
   skillFilePath: string;
   description: unknown;
+  onEmptyDescription: OnEmptySkillDescription | undefined;
 }): void {
   if (typeof description !== "string" || description.length > 0) {
     return;
   }
-  // No logger parameter: loading a directory carries no logger down to here, so
-  // one would only ever be the fallback.
-  warnOnceWithFallback(
-    undefined,
-    `${stripControlCharacters(toPosixPath(skillFilePath))}: ${EMPTY_SKILL_DESCRIPTION_VIOLATION}. Rulesync imports it anyway so the content is not lost; fill it in before relying on this skill.`,
-  );
+  onEmptyDescription?.(skillFilePath);
+}
+
+/**
+ * The warning for a skill that is imported although the file it was read from
+ * has an empty `description`. Only for a skill that really is imported: the
+ * text says so.
+ */
+export function emptyLoadedDescriptionWarning(skillFilePath: string): string {
+  return `${stripControlCharacters(toPosixPath(skillFilePath))}: ${EMPTY_SKILL_DESCRIPTION_VIOLATION}. Rulesync imports it anyway so the content is not lost; fill it in before relying on this skill.`;
 }
 
 export function isLenientImportSkillRoot(relativeDirPath: string): boolean {
@@ -130,6 +146,8 @@ export type ToolSkillFromDirParams = {
   relativeDirPath?: string;
   dirName: string;
   global?: boolean;
+  /** See {@link OnEmptySkillDescription}. */
+  onEmptyDescription?: OnEmptySkillDescription;
 };
 
 export type ToolSkillFromFlatFileParams = {
@@ -137,6 +155,8 @@ export type ToolSkillFromFlatFileParams = {
   relativeDirPath: string;
   relativeFilePath: string;
   global?: boolean;
+  /** See {@link OnEmptySkillDescription}. */
+  onEmptyDescription?: OnEmptySkillDescription;
 };
 
 export type ToolSkillForDeletionParams = {
@@ -328,8 +348,11 @@ export abstract class ToolSkill extends AiDir {
    * against their specific schema.
    *
    * When `frontmatterSchema` is given, the frontmatter is validated against it
-   * right after parsing, before the empty-description warning and before the
-   * other files are collected, so an invalid skill fails without either.
+   * right after parsing, before the other files are collected, so an invalid
+   * skill fails without reading them.
+   *
+   * An empty `description` is handed to `onEmptyDescription` rather than warned
+   * about here: the skill can still be dropped after this load.
    *
    * @param params - Parameters including settablePaths callback to get tool-specific paths
    * @returns Parsed skill directory content
@@ -341,6 +364,7 @@ export abstract class ToolSkill extends AiDir {
     global = false,
     getSettablePaths,
     frontmatterSchema,
+    onEmptyDescription,
   }: ToolSkillFromDirParams & {
     getSettablePaths: (options: { global: boolean }) => ToolSkillSettablePaths;
     frontmatterSchema?: z.ZodMiniType<Record<string, unknown>>;
@@ -369,7 +393,11 @@ export abstract class ToolSkill extends AiDir {
       frontmatter = result.data;
     }
 
-    warnOnEmptyLoadedDescription({ skillFilePath, description: frontmatter.description });
+    reportEmptyLoadedDescription({
+      skillFilePath,
+      description: frontmatter.description,
+      onEmptyDescription,
+    });
 
     const otherFiles = await this.collectOtherFiles(
       outputRoot,

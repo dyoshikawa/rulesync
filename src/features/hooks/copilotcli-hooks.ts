@@ -569,9 +569,14 @@ export class CopilotcliHooks extends ToolHooks {
     toolHooks?: ToolHooks;
     logger?: Logger;
   } = {}): Promise<ToolFile[]> {
-    return toolHooks instanceof CopilotcliHooks && toolHooks.settingsFile
-      ? [toolHooks.settingsFile]
-      : [];
+    const settingsFile =
+      toolHooks instanceof CopilotcliHooks ? toolHooks.getSettingsFile() : undefined;
+    return settingsFile ? [settingsFile] : [];
+  }
+
+  /** The settings file to patch alongside the hooks file, when authored. */
+  getSettingsFile(): CopilotcliHooksSettings | undefined {
+    return this.settingsFile;
   }
 
   static getSettablePaths({ global = false }: { global?: boolean } = {}): ToolHooksSettablePaths {

@@ -12,6 +12,9 @@ import {
   BOB_NATIVE_HOOK_EVENTS,
   BOB_OPT_IN_HOOK_EVENTS,
   CODEBUDDY_MATCHER_HOOK_EVENTS,
+  FREEHAND_HOOK_EVENTS,
+  FREEHAND_MATCHER_HOOK_EVENTS,
+  FX_MATCHER_HOOK_EVENTS,
   CODEWHALE_HOOK_EVENTS,
   CODEWHALE_MATCHER_HOOK_EVENTS,
   COPILOT_HOOK_EVENTS,
@@ -54,6 +57,7 @@ import type { ToolTarget } from "../../types/tool-targets.js";
 import { formatError } from "../../utils/error.js";
 import { isFileNotFoundError } from "../../utils/file.js";
 import type { Logger } from "../../utils/logger.js";
+import { lookupOwn } from "../../utils/own-lookup.js";
 import { quoteValueForWarning } from "../../utils/quote-value.js";
 import { getRulesyncSourceCandidates } from "../../utils/rulesync-source-path.js";
 import { isRecord } from "../../utils/type-guards.js";
@@ -64,7 +68,10 @@ import {
   AntigravityCliHooks,
   AntigravityIdeHooks,
 } from "./antigravity-hooks.js";
-import { AntigravityPluginHooks } from "./antigravity-plugin-hooks.js";
+import {
+  ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE,
+  AntigravityPluginHooks,
+} from "./antigravity-plugin-hooks.js";
 import { AUGMENTCODE_CONVERTER_CONFIG, AugmentcodeHooks } from "./augmentcode-hooks.js";
 import {
   AUGMENTCODE_PLUGIN_CONVERTER_CONFIG,
@@ -78,6 +85,7 @@ import { CodebuddyHooks } from "./codebuddy-hooks.js";
 import { CodebuffHooks } from "./codebuff-hooks.js";
 import { CodewhaleHooks, normalizeCodewhaleOverrideEventKeys } from "./codewhale-hooks.js";
 import { CODEXCLI_CONVERTER_CONFIG, CodexcliHooks } from "./codexcli-hooks.js";
+import { CodexcliPluginHooks } from "./codexcli-plugin-hooks.js";
 import { COMMANDCODE_CONVERTER_CONFIG, CommandcodeHooks } from "./commandcode-hooks.js";
 import { ContinueHooks } from "./continue-hooks.js";
 import { CopilotHooks } from "./copilot-hooks.js";
@@ -87,9 +95,12 @@ import { CortexcodeHooks } from "./cortexcode-hooks.js";
 import { CrushHooks } from "./crush-hooks.js";
 import { CursorHooks } from "./cursor-hooks.js";
 import { DeepagentsHooks } from "./deepagents-hooks.js";
+import { DeepcodeHooks } from "./deepcode-hooks.js";
 import { DEVIN_CONVERTER_CONFIG, DevinHooks } from "./devin-hooks.js";
 import { DevinPluginHooks } from "./devin-plugin-hooks.js";
 import { FACTORYDROID_CONVERTER_CONFIG, FactorydroidHooks } from "./factorydroid-hooks.js";
+import { FreehandHooks } from "./freehand-hooks.js";
+import { FxHooks } from "./fx-hooks.js";
 import { GajaecodeHooks } from "./gajaecode-hooks.js";
 import { GITLABDUO_CONVERTER_CONFIG, GitlabduoHooks } from "./gitlabduo-hooks.js";
 import { GOOSE_CONVERTER_CONFIG, GooseHooks } from "./goose-hooks.js";
@@ -196,6 +207,18 @@ type ToolHooksFactory = {
    */
   overrideOnlyEvents?: readonly string[];
   /**
+   * The tool's native event names mapped to their canonical events, for an
+   * adapter built on the shared hooks converter (see
+   * {@link converterCapabilities}). Such an adapter writes every override-block
+   * key verbatim with its `matcher`, so the "Skipped matcher hook(s)" check
+   * reads a native name listed here as its canonical event (an ignored matcher
+   * on `UserPromptSubmit` is still reported), and leaves out any other key
+   * outside `supportedEvents` and `overrideOnlyEvents`: its matcher rules are
+   * the tool's, not the target's. An adapter that also sets
+   * `dropsUnknownOverrideEvents` emits no such key.
+   */
+  toolToCanonicalEventNames?: Readonly<Record<string, string>>;
+  /**
    * Rewrites the keys of the tool-specific override block the way the adapter
    * reads them (for example a native name of a mapped event read as its
    * canonical event), so the processor's warnings see the events the adapter
@@ -212,6 +235,13 @@ type ToolHooksFactory = {
     events: Readonly<Partial<Record<HookEvent, string>>>;
     note: string;
   };
+  /**
+   * Notes appended to the generic "not supported" warning when one of these
+   * canonical events is skipped, naming the upstream route the target could
+   * take but Rulesync does not write (for example another file format). Each
+   * distinct note is appended once.
+   */
+  unsupportedEventNotes?: Readonly<Partial<Record<HookEvent, string>>>;
   /**
    * Whether the target's hooks format carries a per-hook on-disk enable flag,
    * so `enabled: false` is written rather than dropped with a warning.
@@ -316,14 +346,28 @@ function unsupportedMatcherEventNames({
   if (factory.supportsMatcher && !factory.matcherEvents) return [];
 
   const matcherEvents = factory.matcherEvents ? new Set(factory.matcherEvents) : undefined;
+  const declaredEvents: ReadonlySet<string> = new Set([
+    ...factory.supportedEvents,
+    ...(factory.overrideOnlyEvents ?? []),
+  ]);
   const eventsWithMatcher = new Set<string>();
-  for (const [event, definitions] of Object.entries(effectiveHooks)) {
+  for (const [key, definitions] of Object.entries(effectiveHooks)) {
+    const nativeNames = factory.toolToCanonicalEventNames;
+    // A native name of a known event is checked as that event. Any other
+    // undeclared key the adapter writes verbatim keeps its matcher, and
+    // whether the tool honours it there is the tool's call.
+    const event = declaredEvents.has(key)
+      ? key
+      : nativeNames === undefined
+        ? key
+        : lookupOwn({ record: nativeNames, key });
+    if (event === undefined) continue;
     const supportsEventMatcher =
       factory.supportsMatcher && matcherEvents?.has(event as HookEvent) === true;
     if (supportsEventMatcher) continue;
 
     for (const definition of definitions as Array<{ matcher?: unknown }>) {
-      if (definition.matcher) eventsWithMatcher.add(event);
+      if (definition.matcher) eventsWithMatcher.add(key);
     }
   }
   return [...eventsWithMatcher];
@@ -349,6 +393,8 @@ export const HOOKS_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>> = {
   // A Copilot CLI plugin's hooks are Copilot CLI hooks, so it reads the
   // `copilotcli` block.
   "copilotcli-plugin": "copilotcli",
+  // A Codex plugin's hooks are Codex hooks, so it reads the `codexcli` block.
+  "codexcli-plugin": "codexcli",
   // A ZCode plugin's hooks are ZCode hooks, so it reads the `zcode` block.
   "zcode-plugin": "zcode",
   // A Vibe plugin's hooks are Vibe hooks, so it reads the `vibe` block.
@@ -488,6 +534,7 @@ function converterCapabilities(
   | "supportsPerHookIf"
   | "supportsPerHookWhen"
   | "supportsCommandRegex"
+  | "toolToCanonicalEventNames"
 > {
   if (!config.supportedHookTypes) {
     throw new Error("Hooks converter config must declare its supportedHookTypes");
@@ -511,6 +558,9 @@ function converterCapabilities(
     ...(passesThroughIf ? { supportsPerHookIf: true } : {}),
     ...(passesThroughWhen ? { supportsPerHookWhen: true } : {}),
     ...(passesThroughCommandRegex ? { supportsCommandRegex: true } : {}),
+    // `canonicalToToolHooks` writes every override key under its own name,
+    // with its matcher.
+    toolToCanonicalEventNames: config.toolToCanonicalEventNames,
   };
 }
 
@@ -557,6 +607,8 @@ function qoderHooksFactory(hooksClass: typeof QoderHooks): ToolHooksFactory {
       // The matcher is the destination model of an explicit model switch.
       "preModelSwitch",
       "postModelSwitch",
+      // The matcher is the request's final `reason` (`end_turn`, `abort`, …).
+      "queryEnd",
     ],
   };
 }
@@ -621,6 +673,9 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // The adapter only emits its own native events; unknown override-block
       // keys are dropped, so report them.
       dropsUnknownOverrideEvents: true,
+      unsupportedEventNotes: {
+        beforeSubmitPrompt: ANTIGRAVITY_PLUGIN_PORTABLE_HOOKS_NOTE,
+      },
     },
   ],
   [
@@ -747,6 +802,18 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
         supportsGlobal: true,
         supportsImport: true,
       },
+      ...converterCapabilities(CODEXCLI_CONVERTER_CONFIG),
+      supportsMatcher: true,
+    },
+  ],
+  [
+    "codexcli-plugin",
+    {
+      // `<plugin>/hooks/hooks.json`, the same format as `.codex/hooks.json`,
+      // declared by the manifest's `extensions["com.openai"].hooks`.
+      // https://developers.openai.com/plugins/build/plugins
+      class: CodexcliPluginHooks,
+      meta: { supportsProject: true, supportsGlobal: false, supportsImport: true },
       ...converterCapabilities(CODEXCLI_CONVERTER_CONFIG),
       supportsMatcher: true,
     },
@@ -1023,6 +1090,47 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
     },
   ],
   [
+    "freehand",
+    {
+      class: FreehandHooks,
+      // Freehand reads hooks only from `hooks` in the user settings file
+      // `~/.freehand/config.json` (or `$FREEHAND_HOME/config.json`); a
+      // repository cannot add one. Its four events are `on_session_start`,
+      // `pre_bash`, `post_bash` and `post_turn`, each a list of shell commands.
+      // https://github.com/microsoft/FreeHand/blob/v0.1.6/src/freehand/hooks.py
+      meta: { supportsProject: false, supportsGlobal: true, supportsImport: true },
+      supportedEvents: FREEHAND_HOOK_EVENTS,
+      supportedHookTypes: ["command"],
+      // bash is Freehand's only tool: a tool matcher that selects the shell is
+      // dropped, any other skips the hook (the adapter warns).
+      supportsMatcher: true,
+      matcherEvents: FREEHAND_MATCHER_HOOK_EVENTS,
+      dropsUnknownOverrideEvents: true,
+    },
+  ],
+  [
+    "fx",
+    {
+      class: FxHooks,
+      meta: {
+        // fx hooks live under the top-level `hooks` key of `.fx/hooks.json`
+        // (project, run only in a trusted folder) and `~/.fx/hooks.json`
+        // (user), in the Claude-Code shape with command hooks only.
+        // `matcher` filters on the tool name for the tool events and on the
+        // source, reason or trigger for a few others; every other event fires
+        // unconditionally.
+        // https://github.com/vercel-labs/fx/blob/v0.0.20/src/core/hooks_host/loader.zig
+        // https://github.com/vercel-labs/fx/blob/v0.0.20/src/hooks/event.zig
+        supportsProject: true,
+        supportsGlobal: true,
+        supportsImport: true,
+      },
+      ...converterCapabilities(FxHooks.getConverterConfig()),
+      supportsMatcher: true,
+      matcherEvents: FX_MATCHER_HOOK_EVENTS,
+    },
+  ],
+  [
     "cline",
     {
       class: ClineHooks,
@@ -1069,10 +1177,10 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // Hermes validates hooks against a fixed `VALID_HOOKS` event set and only
       // runs shell commands (shlex.split, shell=False) — `prompt`/`http` hooks
       // and unmapped canonical events have no native equivalent.
-      // https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/hooks.md
+      // https://github.com/NousResearch/hermes-agent/blob/v1.0.7/apps/docs/content/en/user-guide/features/hooks.md
       supportedEvents: HERMESAGENT_HOOK_EVENTS,
       supportedHookTypes: ["command"],
-      // `matcher` is only valid on pre_tool_call/post_tool_call; the adapter
+      // `matcher` is only valid on pre_tool_call/on_tool_start/post_tool_call; the adapter
       // itself drops it (with a warning) on the other supported events.
       supportsMatcher: true,
       // Hermes-native event names are valid in the target override block and
@@ -1135,6 +1243,35 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // The adapter only emits its own native events; unknown override-block
       // keys are dropped, so report them.
       dropsUnknownOverrideEvents: true,
+    },
+  ],
+  [
+    "deepcode",
+    {
+      class: DeepcodeHooks,
+      meta: {
+        // DeepCode always runs the user hooks in `~/.deepcode/hooks.json`
+        // (Claude-Code shape, command hooks only). Its project hooks
+        // (`.deepcode/hooks.json`, `.claude/settings.json`) need approval and
+        // the `claudecode` target already writes `.claude/settings.json`, so
+        // rulesync treats DeepCode hooks as global-only.
+        // https://github.com/HKUDS/DeepCode/blob/v2.4.0/core/harness/hooks/discovery.py
+        supportsProject: false,
+        supportsGlobal: true,
+        supportsImport: true,
+      },
+      ...converterCapabilities(DeepcodeHooks.getConverterConfig()),
+      supportsMatcher: true,
+      matcherEvents: [
+        "preToolUse",
+        "postToolUse",
+        "permissionRequest",
+        "sessionStart",
+        "sessionEnd",
+        "preCompact",
+        "postCompact",
+        "subagentStart",
+      ],
     },
   ],
   [
@@ -1526,6 +1663,13 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // all of them faithfully (including per-type fields like `url`).
       supportedHookTypes: ["command", "prompt", "http", "function"],
       supportsMatcher: true,
+      // Qwen Code v0.29.9+ reads the per-hook `if` permission rule on
+      // command, http and prompt hooks; the adapter skips a `function` hook
+      // carrying one.
+      supportsPerHookIf: true,
+      // Qwen Code v0.30.0+ keeps a hook with `"enabled": false` configured
+      // but does not run it.
+      supportsPerHookEnabled: true,
     },
   ],
   [
@@ -1561,6 +1705,8 @@ export const toolHooksFactories = new Map<HooksProcessorToolTarget, ToolHooksFac
       // `~/.grok/hooks/rulesync.json` (global). All 14 documented events map 1:1
       // onto existing canonical arms; a `matcher` is honored on the tool-name
       // events (PreToolUse/PostToolUse/PostToolUseFailure/PermissionDenied).
+      // Handlers are `command`, `http` and (Grok Build 2.0.25+) `prompt`, the
+      // last on six events only.
       // Reference: https://docs.x.ai/build/features/hooks
       class: GrokbuildHooks,
       meta: {
@@ -1831,8 +1977,19 @@ export class HooksProcessor extends FeatureProcessor {
       // An opt-in event authored in the override under its canonical name.
       const misnamed = skippedEvents.filter(isOptIn).filter((e) => overrideKeys.has(e));
       if (skipped.length > 0) {
+        const eventNotes = factory.unsupportedEventNotes ?? {};
+        const notes = [
+          ...new Set(
+            skipped.flatMap((e) => {
+              const note = Object.hasOwn(eventNotes, e)
+                ? eventNotes[e as keyof typeof eventNotes]
+                : undefined;
+              return note === undefined ? [] : [note];
+            }),
+          ),
+        ];
         this.logger.warn(
-          `Skipped hook event(s) for ${this.toolTarget} (not supported): ${skipped.join(", ")}`,
+          `Skipped hook event(s) for ${this.toolTarget} (not supported): ${skipped.join(", ")}${notes.length > 0 ? `. ${notes.join(" ")}` : ""}`,
         );
       }
       if (optIn.length > 0) {

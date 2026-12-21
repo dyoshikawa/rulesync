@@ -12,6 +12,7 @@ import {
   writeFileContent,
 } from "../utils/file.js";
 import type { Logger } from "../utils/logger.js";
+import { sourceHasCredentials, stripSourceCredentials } from "./source-credentials.js";
 
 /** Current lockfile format version. Bump when the schema changes. */
 export const LOCKFILE_VERSION = 1;
@@ -207,10 +208,24 @@ export function computeRuleIntegrity(content: string): string {
 
 /**
  * Normalize a source key for consistent lockfile lookups.
- * Strips URL prefixes, provider prefixes, trailing slashes, .git suffix, and lowercases.
+ * Strips URL credentials, URL prefixes, provider prefixes, trailing slashes,
+ * .git suffix, and lowercases.
+ *
+ * The credentials of a source URL (`https://user:token@host/owner/repo`) are
+ * dropped so that they are never written to the lockfile, which is meant to
+ * be committed. A key written with them by an earlier version still matches,
+ * since both sides of every lookup are normalized.
  */
 export function normalizeSourceKey(source: string): string {
-  let key = source;
+  return normalizeSourceKeyWith({ source, keepCredentials: false });
+}
+
+/**
+ * {@link normalizeSourceKey}, optionally the way versions before the
+ * credentials were dropped did it, which is the key those versions wrote.
+ */
+function normalizeSourceKeyWith(params: { source: string; keepCredentials: boolean }): string {
+  let key = params.keepCredentials ? params.source : stripSourceCredentials(params.source);
 
   // Strip common URL prefixes
   for (const prefix of [
@@ -323,7 +338,17 @@ function buildLockKeyQualifier(sourceEntry: SourceEntry): string {
  * their key here is unused and left bare.
  */
 export function resolveSourceLockKeys(sources: SourceEntry[]): string[] {
-  const bareKeys = sources.map((sourceEntry) => normalizeSourceKey(sourceEntry.source));
+  return resolveSourceLockKeysWith({ sources, keepCredentials: false });
+}
+
+function resolveSourceLockKeysWith(params: {
+  sources: SourceEntry[];
+  keepCredentials: boolean;
+}): string[] {
+  const { sources, keepCredentials } = params;
+  const bareKeys = sources.map((sourceEntry) =>
+    normalizeSourceKeyWith({ source: sourceEntry.source, keepCredentials }),
+  );
   const repositoryCounts = new Map<string, number>();
   sources.forEach((sourceEntry, index) => {
     if (getSourceTransport(sourceEntry) === "npm") return;
@@ -347,6 +372,106 @@ export function resolveSourceLockKeys(sources: SourceEntry[]): string[] {
     const joiner = qualifier === "" ? LOCK_KEY_QUALIFIER_SEPARATOR : "&";
     return `${base}${joiner}entry=${occurrence}`;
   });
+}
+
+/**
+ * Rewrite a lockfile that a version which kept source URLs whole wrote, so
+ * that no key holds credentials (immutable; returns the same object when no
+ * key carries credentials, which is how a lockfile already in today's form is
+ * told).
+ *
+ * The move is driven by the declared sources and matches keys exactly: for
+ * each declaration, the key that version wrote is computed (the same
+ * resolution without dropping the credentials), and the entry under exactly
+ * that key goes to the declaration's key of today. Matching through the
+ * normalized key instead would confuse declarations of one repository that
+ * differ only in their credentials, which that version kept apart by their
+ * keys, and pin a declaration to another declaration's commit.
+ *
+ * This holds for a declaration without credentials too: next to one with
+ * credentials it used to be the only declaration of its repository, under the
+ * bare key, and is one of several now, possibly under a qualified key. All
+ * moves are applied at once from the lockfile as it was read, since the key
+ * one declaration leaves can be the key another one moves to.
+ *
+ * An entry that no declaration wrote is stale. It is kept, so that the usual
+ * cleanup still removes the artifacts it lists before pruning it: under its
+ * clean key when no declaration owns that key and nothing else has it, and
+ * otherwise under a `stale=N` qualifier that no declaration resolves to.
+ */
+export function migrateCredentialLockKeys(params: {
+  lock: SourcesLock;
+  sources: SourceEntry[];
+  lockKeys: string[];
+}): SourcesLock {
+  const { lock, sources, lockKeys } = params;
+  const storedKeys = Object.keys(lock.sources);
+  if (!storedKeys.some(sourceHasCredentials)) {
+    return lock;
+  }
+  const legacyKeys = resolveSourceLockKeysWith({ sources, keepCredentials: true });
+  // Stored key -> today's key, for every entry a declaration owns. An entry
+  // that stays where it is maps to itself, which keeps it from being taken
+  // for a stale one below.
+  const moves = new Map<string, string>();
+  const ownedKeys = new Set<string>();
+  // A key is matched as that version compared keys: normalized, credentials kept.
+  const normalizeLegacyKey = (key: string): string => {
+    const separatorIndex = key.indexOf(LOCK_KEY_QUALIFIER_SEPARATOR);
+    const repository = separatorIndex === -1 ? key : key.slice(0, separatorIndex);
+    const qualifier = separatorIndex === -1 ? "" : key.slice(separatorIndex);
+    return normalizeSourceKeyWith({ source: repository, keepCredentials: true }) + qualifier;
+  };
+  const storedKeyByLegacyKey = new Map<string, string>();
+  for (const key of storedKeys) {
+    const legacyKey = normalizeLegacyKey(key);
+    if (!storedKeyByLegacyKey.has(legacyKey)) {
+      storedKeyByLegacyKey.set(legacyKey, key);
+    }
+  }
+  sources.forEach((sourceEntry, index) => {
+    const lockKey = lockKeys[index];
+    const legacyKey = legacyKeys[index];
+    if (
+      getSourceTransport(sourceEntry) === "npm" ||
+      lockKey === undefined ||
+      legacyKey === undefined
+    ) {
+      return;
+    }
+    const targetKey = normalizeLockKey(lockKey);
+    ownedKeys.add(targetKey);
+    const storedKey = storedKeyByLegacyKey.get(normalizeLegacyKey(legacyKey));
+    if (storedKey !== undefined && !moves.has(storedKey)) {
+      moves.set(storedKey, targetKey);
+    }
+  });
+
+  const result = new Map<string, LockedSource>();
+  for (const [fromKey, targetKey] of moves) {
+    const entry = lock.sources[fromKey];
+    if (entry !== undefined && !result.has(targetKey)) {
+      result.set(targetKey, entry);
+    }
+  }
+  const takenKeys = new Set([...result.keys(), ...ownedKeys]);
+  for (const [key, entry] of Object.entries(lock.sources)) {
+    if (moves.has(key)) {
+      continue;
+    }
+    // A key without credentials is kept as written while it is free.
+    const cleanKey = sourceHasCredentials(key) ? normalizeLockKey(key) : key;
+    let freeKey = cleanKey;
+    for (let count = 1; takenKeys.has(normalizeLockKey(freeKey)); count++) {
+      const joiner = cleanKey.includes(LOCK_KEY_QUALIFIER_SEPARATOR)
+        ? "&"
+        : LOCK_KEY_QUALIFIER_SEPARATOR;
+      freeKey = `${cleanKey}${joiner}stale=${count}`;
+    }
+    takenKeys.add(normalizeLockKey(freeKey));
+    result.set(freeKey, entry);
+  }
+  return { lockfileVersion: lock.lockfileVersion, sources: Object.fromEntries(result) };
 }
 
 /**

@@ -236,4 +236,38 @@ describe("checkOutdatedSources", () => {
     });
     expect(reports[1]?.status).toBe("up-to-date");
   });
+  it("keeps the credentials of a source URL out of its report", async () => {
+    const secret = "s3cr3t-t0ken";
+    const source = `https://ci-user:${secret}@git.example.com/repo.git`;
+    vi.mocked(resolveDefaultRef).mockResolvedValueOnce({ ref: "main", sha: SHA_A });
+    vi.mocked(resolveDefaultRef).mockRejectedValueOnce(
+      new Error(`Command failed: git ls-remote --symref -- ${source} HEAD`),
+    );
+
+    const reports = await checkOutdatedSources({
+      sources: [
+        { source, transport: "git" },
+        { source, transport: "git" },
+      ],
+      projectRoot: "/project",
+      logger,
+    });
+
+    // The lock entry stored without the credentials is the one that is read.
+    expect(reports[0]).toEqual({
+      source: "https://***@git.example.com/repo.git",
+      transport: "git",
+      status: "up-to-date",
+      requestedRef: "main",
+      lockedRef: SHA_A,
+      latestRef: SHA_A,
+    });
+    expect(reports[1]).toMatchObject({
+      source: "https://***@git.example.com/repo.git",
+      status: "failed",
+      error:
+        "Error: Command failed: git ls-remote --symref -- https://***@git.example.com/repo.git HEAD",
+    });
+    expect(JSON.stringify(reports)).not.toContain(secret);
+  });
 });

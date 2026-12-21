@@ -4,7 +4,9 @@ import { z } from "zod/mini";
 
 import { CLAUDECODE_COMMANDS_DIR_PATH } from "../../constants/claudecode-paths.js";
 import type { ToolTarget } from "../../types/tool-targets.js";
+import { getClaudecodeRelativeDirPath } from "../../utils/claudecode-config-dir.js";
 import { ClaudecodeArgumentHintSchema } from "../shared/claudecode-argument-hint.js";
+import { warnOnOversizedClaudecodeFrontmatter } from "../shared/claudecode-frontmatter-size.js";
 import { warnOnClaudecodeReservedName } from "../shared/claudecode-reserved-names.js";
 import { FrontmatterMarkdownToolCommand } from "./frontmatter-markdown-command.js";
 import type { RulesyncCommandFrontmatter } from "./rulesync-command.js";
@@ -29,9 +31,13 @@ export const ClaudecodeCommandFrontmatterSchema = z.looseObject({
 export type ClaudecodeCommandFrontmatter = z.infer<typeof ClaudecodeCommandFrontmatterSchema>;
 
 export class ClaudecodeCommand extends FrontmatterMarkdownToolCommand<ClaudecodeCommandFrontmatter> {
-  static getSettablePaths(_options: { global?: boolean } = {}): ToolCommandSettablePaths {
+  static getSettablePaths({ global }: { global?: boolean } = {}): ToolCommandSettablePaths {
+    // `CLAUDE_CONFIG_DIR` relocates `~/.claude/commands/` in global scope.
     return {
-      relativeDirPath: CLAUDECODE_COMMANDS_DIR_PATH,
+      relativeDirPath: getClaudecodeRelativeDirPath({
+        global,
+        relativeDirPath: CLAUDECODE_COMMANDS_DIR_PATH,
+      }),
     };
   }
 
@@ -39,14 +45,18 @@ export class ClaudecodeCommand extends FrontmatterMarkdownToolCommand<Claudecode
     params: ToolCommandFromRulesyncCommandParams,
   ): FrontmatterMarkdownToolCommand {
     const command = super.fromRulesyncCommand(params);
+    const relativeFilePath = command.getRelativeFilePath();
+    const name = basename(relativeFilePath, extname(relativeFilePath));
     if (this.warnsOnReservedNames()) {
-      const relativeFilePath = command.getRelativeFilePath();
-      warnOnClaudecodeReservedName({
-        kind: "command",
-        names: [basename(relativeFilePath, extname(relativeFilePath))],
-        logger: params.logger,
-      });
+      warnOnClaudecodeReservedName({ kind: "command", names: [name], logger: params.logger });
     }
+    warnOnOversizedClaudecodeFrontmatter({
+      kind: "command",
+      name,
+      frontmatter: command.getFrontmatter(),
+      global: params.global,
+      logger: params.logger,
+    });
     return command;
   }
 

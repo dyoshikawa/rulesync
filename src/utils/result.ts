@@ -19,7 +19,30 @@ export type WriteResult = {
    * writes; absent when nothing was removed.
    */
   deletedPaths?: DeletedPath[];
+  /**
+   * Files whose write was refused (see `AiFile.describeWriteRefusal`): left as
+   * they are, with a warning, although they are not what this run would make
+   * them. Not counted in `count` or listed in `paths`; absent when no write was
+   * refused. Each is named the way its warning names it, from the working
+   * directory (absolute when outside it), so the same file under two output
+   * roots is two entries.
+   */
+  refusedPaths?: string[];
 };
+
+/**
+ * Whether a write leaves the files other than this run would make them: it
+ * wrote or removed something (or, under `--dry-run`/`--check`, would), or it
+ * refused a write and so left a file that is not up to date. `--check` fails
+ * on any of these.
+ */
+export function writeResultHasDiff(result: WriteResult): boolean {
+  return (
+    result.count > 0 ||
+    (result.deletedPaths?.length ?? 0) > 0 ||
+    (result.refusedPaths?.length ?? 0) > 0
+  );
+}
 
 /**
  * Result of feature generation, extending WriteResult with hasDiff.
@@ -33,6 +56,13 @@ export type WriteResult = {
 export type FeatureGenerateResult = WriteResult & {
   hasDiff: boolean;
   sourceLoadFailed: boolean;
+  /**
+   * The absolute path of every file the step generated in this run, whether
+   * it was written, left unchanged, or (under `--dry-run`/`--check`) would be
+   * written; unlike `paths`, which lists only the files that changed. Absent
+   * for steps that do not report it.
+   */
+  generatedFilePaths?: string[];
 };
 
 /**
