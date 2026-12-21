@@ -102,4 +102,5 @@ export const MUSECODE_GLOBAL_SUBAGENTS_DIR_PATH = join(MUSECODE_GLOBAL_CONFIG_DI
 // that file, and two targets writing one path needs its own design.
 // https://dev.meta.ai/docs/muse-code/changelog
 export const MUSECODE_SETTINGS_FILE_NAME = "settings.json";
+export const MUSECODE_SETTINGS_LOCK_FILE_NAME = ".settings.json.lock";
 export const MUSECODE_SETTINGS_SCHEMA_VERSION = 1;
