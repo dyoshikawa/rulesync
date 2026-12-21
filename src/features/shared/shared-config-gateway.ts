@@ -1902,11 +1902,12 @@ export const SHARED_CONFIG_OWNERSHIP: Readonly<Record<string, SharedConfigFileDe
     },
   },
   // Rovo CLI's user config (`~/.rovo/config.yml`, global scope only): the same
-  // `mcp` block as Rovo Dev's, recomputed the same way.
+  // `mcp` and `toolPermissions` blocks as Rovo Dev's, recomputed the same way.
   [ROVO_CONFIG_SHARED_FILE_KEY]: {
     format: "yaml",
     features: {
       mcp: { kind: "replace-owned-keys", ownedKeys: ["mcp"] },
+      permissions: { kind: "replace-owned-keys", ownedKeys: ["toolPermissions"] },
     },
   },
   // OpenClaw's Gateway config (`~/.openclaw/openclaw.json`, JSON5): it also

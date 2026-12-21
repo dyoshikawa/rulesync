@@ -571,6 +571,22 @@ describe("RulesyncPermissions", () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"kiro"'));
     });
 
+    it("should read the rovodev block for rovo and warn about a rovo block", () => {
+      const logger = createMockLogger();
+      const instance = makeInstance({
+        permission: { bash: { "*": "ask" } },
+        rovodev: { permission: { bash: { "*": "deny" } } },
+        rovo: { permission: { bash: { "*": "allow" } } },
+      });
+
+      const effective = instance.forTarget({ toolTarget: "rovo", logger });
+
+      expect(effective.getJson().permission).toEqual({ bash: { "*": "deny" } });
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Author it under the "rovodev" key instead'),
+      );
+    });
+
     it("should alias hermesagent to the hermes override key", () => {
       const instance = makeInstance({
         permission: { bash: { "*": "ask" } },
@@ -1137,6 +1153,19 @@ describe("RulesyncPermissions.mergeImportedJson", () => {
     });
 
     expect(merged.qoder).toEqual({ autoMode: { enabled: true } });
+  });
+
+  it("keeps the shared rovodev block on a rovo import", () => {
+    const merged = RulesyncPermissions.mergeImportedJson({
+      existing: { rovodev: { permission: { bash: { "rm *": "deny" } } } },
+      imported: { permission: { bash: { "git *": "allow" } } },
+      toolTarget: "rovo",
+    });
+
+    expect(merged).toEqual({
+      permission: { bash: { "git *": "allow" } },
+      rovodev: { permission: { bash: { "rm *": "deny" } } },
+    });
   });
 
   it("replaces imported categories wholesale and keeps the others", () => {

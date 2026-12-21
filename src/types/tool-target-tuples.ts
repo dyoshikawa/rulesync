@@ -533,6 +533,7 @@ export const permissionsProcessorToolTargetTuple = [
   "qwencode",
   "reasonix",
   "roo",
+  "rovo",
   "rovodev",
   "tabnine",
   "takt",

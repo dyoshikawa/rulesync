@@ -2280,8 +2280,8 @@ export type ZcodePermissionsOverride = z.infer<typeof ZcodePermissionsOverrideSc
  * shape as the shared `permission` record). Its categories apply only to that
  * tool, merged over the shared block per category — see
  * `RulesyncPermissions.forTarget`. `kiro-cli`/`kiro-ide` alias to the `kiro`
- * key and `hermesagent` to `hermes` (matching the shared output file each
- * writes). OpenCode/Kilo/Vibe keep their existing tool-native `permission`
+ * key, `hermesagent` to `hermes`, `qodercn` to `qoder` and `rovo` to `rovodev`
+ * (matching the shared output file or format each writes). OpenCode/Kilo/Vibe keep their existing tool-native `permission`
  * override semantics (handled by their translators, not the central merge).
  *
  * @example

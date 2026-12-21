@@ -313,6 +313,8 @@ export class RulesyncPermissions extends RulesyncFile {
  */
 const IMPORT_SKIPS_SHARED_OVERRIDE_BLOCK_TARGETS: ReadonlySet<ToolTarget> = new Set<ToolTarget>([
   "qodercn",
+  // Same for `rovo`: it shares the `rovodev` block but imports `~/.rovo/`.
+  "rovo",
 ]);
 
 /** Report the override keys a shared-block import did not bring in. */
@@ -634,4 +636,7 @@ export const PERMISSION_OVERRIDE_KEY_ALIASES: Partial<Record<ToolTarget, string>
   // Qoder CN writes Qoder's settings shape (and the same project file), so it
   // reads the `qoder` block.
   qodercn: "qoder",
+  // Rovo CLI writes Rovo Dev's `toolPermissions` block, so it reads the
+  // `rovodev` block.
+  rovo: "rovodev",
 };

@@ -163,6 +163,7 @@ describe("PermissionsProcessor", () => {
         "qodercn",
         "qwencode",
         "reasonix",
+        "rovo",
         "rovodev",
         "tabnine",
         "takt",
