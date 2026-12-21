@@ -1,8 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { realpath as realpathWalk, realpathSync, statSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 /**
  * A scope in which a read through a symbolic link out of one directory is
@@ -22,11 +21,12 @@ import { promisify } from "node:util";
  * there: a loader that deliberately reads elsewhere (the rulesync sources in
  * `exemptPaths`, which ownership checks consult) is left alone, and a path
  * that nothing answers for has nothing to read. A path that exists but has no
- * real path to judge (a link to `/dev/stdin` when that is a pipe) is refused.
- * Where the native `realpath` fails for any other reason than a missing path,
- * as it does on some Windows volumes (RAM disks, some virtual or cloud drives,
- * a volume mounted in a folder), Node's own walk with `lstat` and `readlink`
- * decides instead, so such a volume is not refused wholesale.
+ * real path to judge (a link to `/dev/stdin` when that is a pipe, or a path
+ * too long for the native `realpath`) is refused. On Windows only, where the
+ * native `realpath` fails on some volumes for any other reason than a missing
+ * path (RAM disks, some virtual or cloud drives, a volume mounted in a
+ * folder), a bounded walk with `lstat` and `readlink` decides instead, and its
+ * answer counts only when it names the very file the OS opens.
  * A link that stays inside the root keeps working.
  *
  * The scope belongs to the asynchronous context `operation` runs in, not to
@@ -46,8 +46,8 @@ type ReadConfinement = {
 
 const readConfinements = new AsyncLocalStorage<ReadConfinement>();
 
-/** Node's own `realpath`, which walks the path with `lstat` and `readlink`. */
-const realpathByWalk = promisify(realpathWalk);
+/** How many symbolic links the fallback walk follows before it gives up, as the OS does. */
+const MAX_WALK_LINK_HOPS = 40;
 
 /** Whether a failed `realpath` only says the path, or a part of it, is not there. */
 function isMissingPathError(error: unknown): boolean {
@@ -57,23 +57,96 @@ function isMissingPathError(error: unknown): boolean {
 }
 
 /**
- * The real path of `absolutePath`, or `undefined` when it has none: the
- * native `realpath` first, and Node's own walk when the native one fails for
- * any other reason than a missing path.
+ * Whether a path the native `realpath` cannot resolve is walked by hand. Only
+ * on Windows, for the volumes it fails on. Elsewhere such a path is refused:
+ * Node's own `realpath` (before Node 26) resolves a `..` in a link's target
+ * by its spelling rather than by the links in it, and a path too long for the
+ * native call is something a repository can commit.
+ */
+function walksWhereNativeRealpathFails(): boolean {
+  return process.platform === "win32";
+}
+
+/**
+ * Resolve `absolutePath` one component at a time with `lstat` and
+ * `readlink`, or `undefined` when a component is missing or more than
+ * {@link MAX_WALK_LINK_HOPS} links are crossed. The part already resolved has
+ * no link in it, so a `..` (in the path or in a link's target) leaves it for
+ * its real parent rather than undoing a component by its spelling.
+ */
+function walkRealPathSync(absolutePath: string): string | undefined {
+  const separators = sep === "\\" ? /[\\/]+/ : /\/+/;
+  const componentsOf = (path: string): string[] =>
+    path
+      .slice(parse(path).root.length)
+      .split(separators)
+      .filter((component) => component !== "" && component !== ".");
+  let resolved = parse(absolutePath).root;
+  const pending = componentsOf(absolutePath);
+  let hops = 0;
+  for (let component = pending.shift(); component !== undefined; component = pending.shift()) {
+    if (component === "..") {
+      resolved = dirname(resolved);
+      continue;
+    }
+    const candidate = join(resolved, component);
+    try {
+      if (!lstatSync(candidate).isSymbolicLink()) {
+        resolved = candidate;
+        continue;
+      }
+      hops += 1;
+      if (hops > MAX_WALK_LINK_HOPS) {
+        return undefined;
+      }
+      const target = readlinkSync(candidate);
+      if (isAbsolute(target)) {
+        resolved = parse(target).root;
+      }
+      pending.unshift(...componentsOf(target));
+    } catch {
+      return undefined;
+    }
+  }
+  return resolved;
+}
+
+/**
+ * {@link walkRealPathSync}, kept only when it names the file the OS opens for
+ * `absolutePath`: the same device and inode, and an inode the volume reports.
+ */
+function walkedRealPathSync(absolutePath: string): string | undefined {
+  const walked = walkRealPathSync(absolutePath);
+  if (walked === undefined) {
+    return undefined;
+  }
+  try {
+    const opened = statSync(absolutePath, { bigint: true });
+    const named = statSync(walked, { bigint: true });
+    if (opened.ino === 0n || opened.dev !== named.dev || opened.ino !== named.ino) {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return walked;
+}
+
+/**
+ * The real path of `absolutePath`, or `undefined` when it has none to judge:
+ * the native `realpath`, and on Windows a checked walk when that fails for
+ * another reason than a missing path.
  */
 async function realPathOf(absolutePath: string): Promise<string | undefined> {
   try {
     return await realpath(absolutePath);
   } catch (error) {
-    if (isMissingPathError(error)) {
+    if (isMissingPathError(error) || !walksWhereNativeRealpathFails()) {
       return undefined;
     }
   }
-  try {
-    return await realpathByWalk(absolutePath);
-  } catch {
-    return undefined;
-  }
+  // Rare enough (one volume type, on one platform) to be done synchronously.
+  return walkedRealPathSync(absolutePath);
 }
 
 /** {@link realPathOf}, synchronously. */
@@ -81,15 +154,11 @@ function realPathOfSync(absolutePath: string): string | undefined {
   try {
     return realpathSync.native(absolutePath);
   } catch (error) {
-    if (isMissingPathError(error)) {
+    if (isMissingPathError(error) || !walksWhereNativeRealpathFails()) {
       return undefined;
     }
   }
-  try {
-    return realpathSync(absolutePath);
-  } catch {
-    return undefined;
-  }
+  return walkedRealPathSync(absolutePath);
 }
 
 function isInside({ rootPath, targetPath }: { rootPath: string; targetPath: string }): boolean {
@@ -125,8 +194,9 @@ export async function withReadConfinement<T>({
   const resolvedRootPath = resolve(rootPath);
   const confinement: ReadConfinement = {
     rootPath: resolvedRootPath,
-    // A root that cannot be resolved at all does not exist, so nothing inside
-    // it does either and no read reaches the comparison.
+    // A root without a real path is compared by its spelling, which can only
+    // refuse more: a real path has no link in it, so it lies under that
+    // spelling only when the spelling has no link either, and is the root.
     realRootPath: realPathOfSync(resolvedRootPath) ?? resolvedRootPath,
     exemptPaths: exemptPaths
       .map((exemptPath) => resolve(exemptPath))
