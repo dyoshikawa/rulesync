@@ -71,7 +71,9 @@ export type ToolHooksConverterConfig = {
    * canonical {@link HookDefinitionSchema} boolean field to its tool-side field
    * name (which may differ — e.g. Junie's `blockOnError` ↔ canonical
    * `failClosed`). Only boolean values are emitted on export and imported back;
-   * any other value is ignored so a malformed field can't leak through.
+   * any other value is ignored so a malformed field can't leak through, except
+   * a `failClosed`, which import keeps as written for the schema and `convert`
+   * to refuse (see `importMalformedFailClosed`).
    */
   booleanPassthroughFields?: ReadonlyArray<{
     readonly canonical:
@@ -2080,6 +2082,37 @@ function importTypePayloadFields({
 }
 
 /**
+ * A `failClosed` the tool spells as a boolean (Grok Build's `failClosed`,
+ * Devin's `fail_closed`, Junie's `blockOnError`) but sets to something else
+ * than a boolean or `null` (which reads as unset), kept as written where the
+ * field applies. Dropped, the hook would quietly be
+ * left to the destination's default on a failure, so, as with a Cursor hook,
+ * the value stays for `import` (through the schema) and `convert` to refuse.
+ */
+function importMalformedFailClosed({
+  h,
+  hookType,
+  eventName,
+  fields,
+}: {
+  h: Record<string, unknown>;
+  hookType: HookType;
+  eventName: string;
+  fields: readonly PassthroughFieldSpec[];
+}): { failClosed?: unknown } {
+  const spec = fields.find(
+    ({ canonical, commandOnly, hookTypes, events }) =>
+      canonical === "failClosed" &&
+      isFieldApplicable({ commandOnly, hookTypes, hookType }) &&
+      isEventApplicable({ events, eventName }),
+  );
+  const value = spec === undefined ? undefined : h[spec.tool];
+  return value === undefined || value === null || typeof value === "boolean"
+    ? {}
+    : { failClosed: value };
+}
+
+/**
  * Import every per-hook passthrough kind for one tool hook record, reversing
  * the emit side in {@link buildToolHooks}.
  */
@@ -2104,6 +2137,12 @@ function importAllPassthroughFields({
       fields: converterConfig.booleanPassthroughFields ?? [],
       isValid: isBooleanValue,
       warn,
+    }),
+    ...importMalformedFailClosed({
+      h,
+      hookType,
+      eventName,
+      fields: converterConfig.booleanPassthroughFields ?? [],
     }),
     ...importKeywordFields({
       h,

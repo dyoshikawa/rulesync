@@ -26,7 +26,11 @@ import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
-import { isImportableBaseUrl, type ToolEnvReference } from "./import-url-guard.js";
+import {
+  defaultUnlessSkipped,
+  isImportableBaseUrl,
+  type ToolEnvReference,
+} from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type ModelsDefault,
@@ -310,10 +314,12 @@ function fromPiModels(models: PiModel[] | undefined): Record<string, RulesyncMod
 function fromPiProvider({
   id,
   provider,
+  skippedProviderIds,
   logger,
 }: {
   id: string;
   provider: PiProvider;
+  skippedProviderIds?: Set<string>;
   logger?: Logger;
 }): RulesyncModelProvider | undefined {
   if (
@@ -324,6 +330,7 @@ function fromPiProvider({
       field: "baseUrl",
       baseUrl: provider.baseUrl,
       toolEnvReference: PI_ENV_REFERENCE,
+      skippedProviderIds,
       logger,
     })
   ) {
@@ -364,9 +371,11 @@ function fromPiProvider({
 
 function fromPiProviders({
   providers,
+  skippedProviderIds,
   logger,
 }: {
   providers: Record<string, PiProvider>;
+  skippedProviderIds?: Set<string>;
   logger?: Logger;
 }): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
@@ -374,7 +383,7 @@ function fromPiProviders({
     // Tool files are untrusted input: `out[id] = ...` on `__proto__` would
     // set the prototype instead of an entry.
     if (isPrototypePollutionKey(id)) continue;
-    const entry = fromPiProvider({ id, provider, logger });
+    const entry = fromPiProvider({ id, provider, skippedProviderIds, logger });
     if (entry) out[id] = entry;
   }
   return out;
@@ -631,11 +640,20 @@ export class PiModels extends ToolModels {
   }
 
   toRulesyncModels(): RulesyncModels {
+    const skippedProviderIds = new Set<string>();
+    const providers = fromPiProviders({
+      providers: this.json.providers ?? {},
+      skippedProviderIds,
+      logger: this.logger,
+    });
+    const defaultValue = defaultUnlessSkipped({
+      label: "Pi models",
+      defaultValue: this.defaultValue,
+      skippedProviderIds,
+      logger: this.logger,
+    });
     return this.toRulesyncModelsDefault({
-      json: {
-        providers: fromPiProviders({ providers: this.json.providers ?? {}, logger: this.logger }),
-        ...(this.defaultValue !== undefined && { default: this.defaultValue }),
-      },
+      json: { providers, ...(defaultValue !== undefined && { default: defaultValue }) },
     });
   }
 

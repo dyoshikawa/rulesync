@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import {
   baseUrlImportRefusal,
+  defaultUnlessSkipped,
   isImportableBaseUrl,
   urlRestImportRefusal,
 } from "./import-url-guard.js";
@@ -27,6 +28,8 @@ describe("baseUrlImportRefusal", () => {
     "https://h.example.com/v1?api-version=2025-04-01-preview&api-key=${AZ_KEY}",
     "https://h.example.com/v1?key=${GATEWAY_KEY}",
     "https://h.example.com/gateway/v1/accounts/a1/providers/openai",
+    "https://h.example.com/v1/deployments/my%20model",
+    "https://h.example.com/v1/%2540scope",
   ])("imports %s", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toBeUndefined();
   });
@@ -41,6 +44,13 @@ describe("baseUrlImportRefusal", () => {
     `${credentials}@h.example.com/v1`,
     "https://svc%3ALITERAL%40h.example.com/v1",
     "https://svc%253ALITERAL%2540h.example.com/v1",
+    "https://svc%25%34%30h.example.com/v1",
+    // A backslash ends a WHATWG host, but not the authority Python's URL
+    // parser reads, where `CORP\svc:LITERAL` is the user information.
+    `https://CORP\\${credentials}@h.example.com/v1`,
+    `https:\\\\CORP\\${credentials}@h.example.com\\v1`,
+    `https:/\\CORP\\${credentials}@h.example.com/v1`,
+    `CORP\\${credentials}@h.example.com/v1`,
   ])("refuses user information in %s", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toEqual({
       reason: "with user information, which may hold a key",
@@ -55,9 +65,13 @@ describe("baseUrlImportRefusal", () => {
     "https://h.example.com/v1%2523LITERAL",
     "https://h.example.com/v1%3Bkey=LITERAL",
     "https://h.example.com/v1;api_key=LITERAL",
+    "https://h.example.com/v1%25%33Fkey=LITERAL",
+    "https://h.example.com/v1%25%32%33LITERAL",
+    // Still encoded after every round the screen decodes.
+    `https://h.example.com/v1%${"25".repeat(8)}3Fk=LITERAL`,
   ])("refuses a ; or a percent-encoded ?, # or ; in the path of %s", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toEqual({
-      reason: expect.stringContaining('with a ";", or a percent-encoded "?", "#" or ";"'),
+      reason: expect.stringContaining('with a ";", or a "?", "#" or ";" percent-encoded'),
       queryString: false,
     });
   });
@@ -116,6 +130,8 @@ describe("urlRestImportRefusal", () => {
     "/models%3Fk=LITERAL",
     "/models;api_key=LITERAL",
     "/me@x/models?key=${KEY}",
+    "/me%40x/models?key=${KEY}",
+    "/models%25%33Fk=LITERAL",
   ])("refuses the path %s", (path) => {
     expect(urlRestImportRefusal({ url: path })?.reason).toContain("may hold a key");
   });
@@ -140,7 +156,7 @@ describe("isImportableBaseUrl", () => {
       'Pi models: provider "corp" has a base URL (`baseUrl`) with a query string',
     );
     expect(message).toContain("so the provider is skipped: it is not imported or converted");
-    expect(message).toContain("even when the default model names it");
+    expect(message).toContain("then removes it");
     expect(message).toContain("(generate accepts any query string there)");
     expect(message).not.toMatch(/LITERAL|h\.example\.com/);
   });
@@ -157,6 +173,46 @@ describe("isImportableBaseUrl", () => {
         logger,
       }),
     ).toBe(true);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("defaultUnlessSkipped", () => {
+  it("drops, with a warning, a default that names a skipped provider", () => {
+    const logger = createMockLogger();
+    const skippedProviderIds = new Set<string>();
+    isImportableBaseUrl({
+      label: "Pi models",
+      providerId: "corp",
+      field: "baseUrl",
+      baseUrl: "https://h.example.com/v1?api_key=LITERAL",
+      skippedProviderIds,
+    });
+
+    expect(
+      defaultUnlessSkipped({
+        label: "Pi models",
+        defaultValue: { provider: "corp", model: "m1" },
+        skippedProviderIds,
+        logger,
+      }),
+    ).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(
+      'Pi models: the default model names provider "corp", which is skipped for its base URL, so the default is not imported or converted either.',
+    );
+  });
+
+  it("keeps a default that names another provider", () => {
+    const logger = createMockLogger();
+
+    expect(
+      defaultUnlessSkipped({
+        label: "Pi models",
+        defaultValue: { provider: "local", model: "m1" },
+        skippedProviderIds: new Set(["corp"]),
+        logger,
+      }),
+    ).toEqual({ provider: "local", model: "m1" });
     expect(logger.warn).not.toHaveBeenCalled();
   });
 });

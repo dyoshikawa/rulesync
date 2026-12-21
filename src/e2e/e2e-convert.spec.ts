@@ -374,6 +374,46 @@ This rule is converted to multiple tools.
     },
   );
 
+  it.each([
+    {
+      from: "grokbuild",
+      file: join(".grok", "hooks", "rulesync.json"),
+      content: {
+        hooks: {
+          PreToolUse: [{ hooks: [{ type: "command", command: "echo guard", failClosed: "true" }] }],
+        },
+      },
+    },
+    {
+      from: "devin",
+      file: join(".devin", "hooks.v1.json"),
+      content: {
+        PreToolUse: [
+          {
+            matcher: "exec",
+            hooks: [{ type: "command", command: "echo guard", fail_closed: "true" }],
+          },
+        ],
+      },
+    },
+  ])(
+    "should refuse a $from hook whose fail-closed flag is not a boolean",
+    async ({ from, file, content }) => {
+      const testDir = getTestDir();
+      await writeFileContent(join(testDir, file), JSON.stringify(content));
+
+      await expect(
+        runConvert({ from, to: "claudecode", features: "hooks", env: { NODE_ENV: "e2e" } }),
+      ).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining(
+          `Invalid hooks in ${file}: the "failClosed" of a "preToolUse" hook is not a boolean`,
+        ),
+      });
+      expect(await fileExists(join(testDir, ".claude"))).toBe(false);
+    },
+  );
+
   it("should convert a Cursor hook with a multi-line command and a string timeout", async () => {
     const testDir = getTestDir();
     await writeFileContent(

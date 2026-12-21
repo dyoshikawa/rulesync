@@ -27,6 +27,7 @@ import {
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
 import {
+  defaultUnlessSkipped,
   isImportableBaseUrl,
   type ToolEnvReference,
   urlRestImportRefusal,
@@ -812,9 +813,11 @@ function fromOpencodeV2Model(modelKey: string, model: OpencodeV2Model): Rulesync
 
 function fromOpencodeV1Providers({
   providers,
+  skippedProviderIds,
   logger,
 }: {
   providers: Record<string, OpencodeV1Provider>;
+  skippedProviderIds?: Set<string>;
   logger?: Logger;
 }): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
@@ -831,6 +834,7 @@ function fromOpencodeV1Providers({
         field: provider.options?.baseURL === undefined ? "api" : "options.baseURL",
         baseUrl: baseURL,
         toolEnvReference: OPENCODE_ENV_REFERENCE,
+        skippedProviderIds,
         logger,
       })
     ) {
@@ -856,9 +860,11 @@ function fromOpencodeV1Providers({
 
 function fromOpencodeV2Providers({
   providers,
+  skippedProviderIds,
   logger,
 }: {
   providers: Record<string, OpencodeV2Provider>;
+  skippedProviderIds?: Set<string>;
   logger?: Logger;
 }): Record<string, RulesyncModelProvider> {
   const out: Record<string, RulesyncModelProvider> = {};
@@ -873,6 +879,7 @@ function fromOpencodeV2Providers({
         field: "settings.baseURL",
         baseUrl: baseURL,
         toolEnvReference: OPENCODE_ENV_REFERENCE,
+        skippedProviderIds,
         logger,
       })
     ) {
@@ -1163,15 +1170,29 @@ export class OpencodeModels extends ToolModels {
    * is skipped for its base URL.
    */
   toRulesyncModels(): RulesyncModels {
-    const defaultValue = fromOpencodeDefault(this.json.model);
     const v2Providers = this.json.providers ?? {};
     const v1Providers = Object.fromEntries(
       Object.entries(this.json.provider ?? {}).filter(([id]) => !Object.hasOwn(v2Providers, id)),
     );
+    const skippedProviderIds = new Set<string>();
     const providers = {
-      ...fromOpencodeV1Providers({ providers: v1Providers, logger: this.logger }),
-      ...fromOpencodeV2Providers({ providers: v2Providers, logger: this.logger }),
+      ...fromOpencodeV1Providers({
+        providers: v1Providers,
+        skippedProviderIds,
+        logger: this.logger,
+      }),
+      ...fromOpencodeV2Providers({
+        providers: v2Providers,
+        skippedProviderIds,
+        logger: this.logger,
+      }),
     };
+    const defaultValue = defaultUnlessSkipped({
+      label: "OpenCode models",
+      defaultValue: fromOpencodeDefault(this.json.model),
+      skippedProviderIds,
+      logger: this.logger,
+    });
     const blockProviders =
       (this.constructor as typeof OpencodeModels).layout.configVersion === "v2"
         ? fromOpencodeV2Discoveries({

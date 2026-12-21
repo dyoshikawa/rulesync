@@ -275,11 +275,15 @@ describe("OpenCode V2 mapping", () => {
         .getJson();
 
       expect(Object.keys(json.providers)).toEqual(["local"]);
+      expect(json.default).toBeUndefined();
       expect(JSON.stringify(json)).not.toContain("LITERAL");
       expectRefusedBaseUrlWarnings({
         messages: warnedMessages(logger),
         providerIds: ["legacy", "legacy-api", "corp"],
       });
+      expect(warnedMessages(logger)).toContain(
+        `OpenCode models: the default model names provider "corp", which is skipped for its base URL, so the default is not imported or converted either.`,
+      );
     },
   );
 

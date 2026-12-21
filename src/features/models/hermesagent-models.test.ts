@@ -356,11 +356,15 @@ describe.skipIf(process.platform === "win32")("Hermes Agent models mapping", () 
       const json = hermes.toRulesyncModels().getJson();
 
       expect(json.providers).toEqual({ local: { api: "http://local/v1" } });
+      expect(json.default).toBeUndefined();
       expect(JSON.stringify(json)).not.toContain("LITERAL");
       expectRefusedBaseUrlWarnings({
         messages: warnedMessages(logger),
         providerIds: ["corp", "corp-api", "corp-url"],
       });
+      expect(warnedMessages(logger)).toContain(
+        `Hermes Agent models: the default model names provider "corp", which is skipped for its base URL, so the default is not imported or converted either.`,
+      );
     },
   );
 

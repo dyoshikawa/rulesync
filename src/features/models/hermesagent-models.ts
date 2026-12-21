@@ -30,7 +30,7 @@ import { withoutKeys } from "../../utils/object.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { applySharedConfigPatch, parseSharedConfigFile } from "../shared/shared-config-gateway.js";
-import { isImportableBaseUrl } from "./import-url-guard.js";
+import { defaultUnlessSkipped, isImportableBaseUrl } from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type ModelsDefault,
@@ -194,10 +194,12 @@ function fromHermesModels(models: unknown): Record<string, RulesyncModel> {
 function fromHermesProvider({
   id,
   entry,
+  skippedProviderIds,
   logger,
 }: {
   id: string;
   entry: HermesProvider;
+  skippedProviderIds?: Set<string>;
   logger?: Logger;
 }): RulesyncModelProvider | undefined {
   const endpoint = hermesEntryUrl(entry);
@@ -210,6 +212,7 @@ function fromHermesProvider({
       providerId: id,
       field: endpoint.field,
       baseUrl: endpoint.url,
+      skippedProviderIds,
       logger,
     })
   ) {
@@ -386,6 +389,7 @@ export class HermesagentModels extends ToolModels {
   private readonly config: Record<string, unknown>;
   private readonly logger: Logger | undefined;
   private importedProviders: Record<string, RulesyncModelProvider> | undefined;
+  private readonly skippedProviderIds = new Set<string>();
 
   constructor(params: ConstructorParameters<typeof ToolModels>[0] & { logger?: Logger }) {
     super(params);
@@ -551,7 +555,12 @@ export class HermesagentModels extends ToolModels {
     const providers = isRecord(this.config.providers) ? this.config.providers : {};
     for (const [id, entry] of Object.entries(providers)) {
       if (isPrototypePollutionKey(id) || !isRecord(entry)) continue;
-      const provider = fromHermesProvider({ id, entry, logger: this.logger });
+      const provider = fromHermesProvider({
+        id,
+        entry,
+        skippedProviderIds: this.skippedProviderIds,
+        logger: this.logger,
+      });
       if (provider) out[id] = provider;
     }
     this.importedProviders = out;
@@ -559,10 +568,16 @@ export class HermesagentModels extends ToolModels {
   }
 
   toRulesyncModels(): RulesyncModels {
-    const defaultValue = readHermesDefault(this.config);
+    const providers = this.readProviders();
+    const defaultValue = defaultUnlessSkipped({
+      label: "Hermes Agent models",
+      defaultValue: readHermesDefault(this.config),
+      skippedProviderIds: this.skippedProviderIds,
+      logger: this.logger,
+    });
     return this.toRulesyncModelsDefault({
       json: {
-        providers: this.readProviders(),
+        providers,
         ...(defaultValue !== undefined && { default: defaultValue }),
       },
       // With `HERMES_HOME` the tool root is the profile, not the home directory.

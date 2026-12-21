@@ -34,7 +34,7 @@ import {
   parseSharedConfigFile,
   sharedConfigFileKey,
 } from "../shared/shared-config-gateway.js";
-import { isImportableBaseUrl } from "./import-url-guard.js";
+import { defaultUnlessSkipped, isImportableBaseUrl } from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type GooseModelProvider,
@@ -437,10 +437,12 @@ function fromGooseModels(models: GooseModel[] | undefined): Record<string, Rules
 function fromGooseProvider({
   id,
   provider,
+  skippedProviderIds,
   logger,
 }: {
   id: string;
   provider: GooseProvider;
+  skippedProviderIds?: Set<string>;
   logger?: Logger;
 }): RulesyncModelProvider | undefined {
   const engine = provider.engine?.trim().toLowerCase();
@@ -461,6 +463,7 @@ function fromGooseProvider({
       providerId: id,
       field: "base_url",
       baseUrl: provider.base_url,
+      skippedProviderIds,
       logger,
     })
   ) {
@@ -893,8 +896,9 @@ export class GooseModels extends ToolModels {
     // A `dynamic_models` that generate would not write by itself is kept in
     // the `goose` block, so the shared provider stays free of Goose-only keys.
     const gooseProviders: Record<string, GooseModelProvider> = {};
+    const skippedProviderIds = new Set<string>();
     for (const [id, provider] of Object.entries(this.providers)) {
-      const entry = fromGooseProvider({ id, provider, logger: this.logger });
+      const entry = fromGooseProvider({ id, provider, skippedProviderIds, logger: this.logger });
       if (!entry) continue;
       providers[id] = entry;
       const dynamicModels = provider.dynamic_models;
@@ -905,9 +909,15 @@ export class GooseModels extends ToolModels {
         gooseProviders[id] = { ...entry, dynamic_models: dynamicModels };
       }
     }
+    const defaultValue = defaultUnlessSkipped({
+      label: "Goose models",
+      defaultValue: this.defaultValue,
+      skippedProviderIds,
+      logger: this.logger,
+    });
     const json: RulesyncModelsFile = {
       providers,
-      ...(this.defaultValue !== undefined && { default: this.defaultValue }),
+      ...(defaultValue !== undefined && { default: defaultValue }),
       ...(Object.keys(gooseProviders).length > 0 && { goose: { providers: gooseProviders } }),
     };
     return this.toRulesyncModelsDefault({ json });

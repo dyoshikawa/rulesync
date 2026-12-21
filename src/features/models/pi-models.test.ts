@@ -243,6 +243,10 @@ describe("Pi models mapping", () => {
           },
         }),
       );
+      await writeFileContent(
+        join(testDir, ".pi", "agent", "settings.json"),
+        JSON.stringify({ defaultProvider: "corp", defaultModel: "m1" }),
+      );
       const logger = createMockLogger();
 
       const json = (await PiModels.fromFile({ outputRoot: testDir, global: true, logger }))
@@ -252,8 +256,12 @@ describe("Pi models mapping", () => {
       expect(json.providers).toEqual({
         local: { api: "http://localhost:11434/v1", env: ["LOCAL_KEY"] },
       });
+      expect(json.default).toBeUndefined();
       expect(JSON.stringify(json)).not.toContain("LITERAL");
       expectRefusedBaseUrlWarnings({ messages: warnedMessages(logger), providerIds: ["corp"] });
+      expect(warnedMessages(logger)).toContain(
+        `Pi models: the default model names provider "corp", which is skipped for its base URL, so the default is not imported or converted either.`,
+      );
     },
   );
 

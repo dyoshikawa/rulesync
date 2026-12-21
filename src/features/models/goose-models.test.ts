@@ -493,6 +493,7 @@ describe("Goose models mapping", () => {
         join(testDir, PROVIDERS_DIR, "work.json"),
         JSON.stringify({ name: "work", engine: "openai", base_url: "https://work.example/v1" }),
       );
+      await writeFileContent(join(testDir, CONFIG_PATH), "GOOSE_PROVIDER: corp\nGOOSE_MODEL: m1\n");
       const logger = createMockLogger();
 
       const json = (await GooseModels.fromFile({ outputRoot: testDir, global: true, logger }))
@@ -500,11 +501,15 @@ describe("Goose models mapping", () => {
         .getJson();
 
       expect(Object.keys(json.providers)).toEqual(["work"]);
+      expect(json.default).toBeUndefined();
       expect(JSON.stringify(json)).not.toContain("LITERAL");
       expectRefusedBaseUrlWarnings({
         messages: warnedMessages(logger),
         providerIds: ["corp", "corp_anthropic"],
       });
+      expect(warnedMessages(logger)).toContain(
+        `Goose models: the default model names provider "corp", which is skipped for its base URL, so the default is not imported or converted either.`,
+      );
     },
   );
 

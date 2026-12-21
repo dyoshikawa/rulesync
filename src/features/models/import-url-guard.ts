@@ -9,6 +9,7 @@
 import { quoteForLog } from "../../utils/control-characters.js";
 import type { Logger } from "../../utils/logger.js";
 import { AT_SIGN_PATTERN } from "../../utils/url-for-log.js";
+import type { ModelsDefault } from "./rulesync-models.js";
 
 /** The authority of a URL written with `//`. */
 export const URL_AUTHORITY_PATTERN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/;
@@ -41,24 +42,48 @@ const ENV_REFERENCE_VALUE_PATTERN = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
  */
 export type ToolEnvReference = { pattern: RegExp; form: string };
 
-// A percent-encoded `?`, `#` or `;`, encoded once or more (`%3F`, `%253F`),
-// which a server or proxy may decode into the start of a query string, a
-// fragment or path parameters.
-const ENCODED_DELIMITER_PATTERN = /%(?:25)*(?:3F|23|3B)/i;
+// The characters that end a path and start a query string, a fragment or
+// path parameters (`;api_key=…`, which some servers split off).
+const PATH_DELIMITER_PATTERN = /[?#;]/;
 
 // How a URL's authority starts: a scheme followed by `//`, or by `\\` (which
 // URL parsers read as `//` for http and https), or `//` alone (a
-// scheme-relative URL). The authority runs to the path, query or fragment.
-const AUTHORITY_PATTERN = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?[/\\]{2}([^/\\?#]*)/;
+// scheme-relative URL). The authority runs, as RFC 3986 reads it, to the first
+// `/`, `?` or `#`. A `\` does not end it: WHATWG parsers end an http(s) host
+// there, but the URL parser of Python's standard library (behind the HTTP
+// client Hermes Agent uses) reads `https://DOMAIN\user:pass@host` as user
+// information and a host.
+const AUTHORITY_PATTERN = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?[/\\]{2}([^/?#]*)/;
 
 // What a URL written without `//` starts with, up to its path, query or
 // fragment: a tool that adds a scheme reads `svc:key@host/v1` as user
 // information and a host.
-const LEADING_SEGMENT_PATTERN = /^[^/\\?#]*/;
+const LEADING_SEGMENT_PATTERN = /^[^/?#]*/;
 
-// A percent-encoded `@`, encoded once or more (`%40`, `%2540`), which a client
-// that decodes the authority reads as the end of user information.
-const ENCODED_AT_SIGN_PATTERN = /%(?:25)*40/i;
+// A percent-encoded ASCII character. Only these are decoded: every character
+// the screen looks for is ASCII.
+const ASCII_ESCAPE_PATTERN = /%([0-7][0-9A-Fa-f])/g;
+
+// How many times a part of a URL is percent-decoded before the screen gives up
+// on it: each of a client, a proxy and a server may decode it once.
+const MAX_DECODING_ROUNDS = 8;
+
+/**
+ * `text` percent-decoded again and again until it no longer changes, so that a
+ * delimiter encoded once or more, in any mix (`%3F`, `%253F`, `%25%33F`), shows
+ * as itself; `undefined` when it still changes after `MAX_DECODING_ROUNDS`.
+ */
+function decodeRepeatedly(text: string): string | undefined {
+  let current = text;
+  for (let round = 0; round < MAX_DECODING_ROUNDS; round += 1) {
+    const next = current.replace(ASCII_ESCAPE_PATTERN, (_match, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
+    if (next === current) return current;
+    current = next;
+  }
+  return undefined;
+}
 
 /** A URL split, as written, where its query string or fragment starts. */
 function splitAtQuery(url: string): { path: string; rest: string } {
@@ -74,14 +99,15 @@ export const describeUrlRest = (rest: string): string =>
 
 /**
  * Whether a URL holds user information: an `@` (or its fullwidth or small
- * form, or a percent-encoded one) in what may be read as its authority (see
- * `AUTHORITY_PATTERN` and `LEADING_SEGMENT_PATTERN`), or a user name or
- * password as parsed.
+ * form), as written or percent-encoded once or more, in what may be read as
+ * its authority (see `AUTHORITY_PATTERN` and `LEADING_SEGMENT_PATTERN`), or a
+ * user name or password as parsed.
  */
 function hasUserInfo(url: string): boolean {
-  const authority =
-    AUTHORITY_PATTERN.exec(url)?.[1] ?? LEADING_SEGMENT_PATTERN.exec(url)?.[0] ?? "";
-  if (AT_SIGN_PATTERN.test(authority) || ENCODED_AT_SIGN_PATTERN.test(authority)) return true;
+  const authority = decodeRepeatedly(
+    AUTHORITY_PATTERN.exec(url)?.[1] ?? LEADING_SEGMENT_PATTERN.exec(url)?.[0] ?? "",
+  );
+  if (authority === undefined || AT_SIGN_PATTERN.test(authority)) return true;
   if (!URL.canParse(url)) return false;
   const parsed = new URL(url);
   return parsed.username !== "" || parsed.password !== "";
@@ -169,14 +195,15 @@ export function urlRestImportRefusal({
   toolEnvReference?: ToolEnvReference;
 }): UrlImportRefusal | undefined {
   const split = splitAtQuery(url);
-  if (split.path.includes(";") || ENCODED_DELIMITER_PATTERN.test(split.path)) {
+  const path = decodeRepeatedly(split.path);
+  if (path === undefined || PATH_DELIMITER_PATTERN.test(path)) {
     return {
       reason:
-        'with a ";", or a percent-encoded "?", "#" or ";" (such as "%3F" or "%253F"), in its path, where what follows may be read as parameters, a query string or a fragment, which may hold a key',
+        'with a ";", or a "?", "#" or ";" percent-encoded once or more (such as "%3F", "%253F" or "%25%33F"), in its path, where what follows may be read as parameters, a query string or a fragment, which may hold a key',
       queryString: false,
     };
   }
-  if (!isImportableUrlRest({ ...split, toolEnvReference })) {
+  if (!isImportableUrlRest({ path, rest: split.rest, toolEnvReference })) {
     const references = toolEnvReference
       ? `a \`\${VAR}\` or \`${toolEnvReference.form}\` reference`
       : "a `${VAR}` reference";
@@ -225,6 +252,7 @@ export function isImportableBaseUrl({
   field,
   baseUrl,
   toolEnvReference,
+  skippedProviderIds,
   logger,
 }: {
   /** The importer, as its other warnings start (`OpenCode models`). */
@@ -234,12 +262,43 @@ export function isImportableBaseUrl({
   field: string;
   baseUrl: string;
   toolEnvReference?: ToolEnvReference;
+  /** Collects the id of a skipped provider, for {@link defaultUnlessSkipped}. */
+  skippedProviderIds?: Set<string>;
   logger?: Logger;
 }): boolean {
   const refusal = baseUrlImportRefusal({ baseUrl, toolEnvReference });
   if (refusal === undefined) return true;
+  skippedProviderIds?.add(providerId);
   logger?.warn(
-    `${label}: provider ${quoteForLog(providerId)} has a base URL (\`${field}\`) ${refusal.reason}, so the provider is skipped: it is not imported or converted, and writing a tool config whose provider list Rulesync owns (such as OpenCode's or Pi's) then removes it, even when the default model names it. To keep it, declare it by hand in .rulesync/models.jsonc with its \`api\`${refusal.queryString ? " (generate accepts any query string there)" : ""} and keep keys in the environment variables its \`env\` names.`,
+    `${label}: provider ${quoteForLog(providerId)} has a base URL (\`${field}\`) ${refusal.reason}, so the provider is skipped: it is not imported or converted, and writing a tool config whose provider list Rulesync owns (such as OpenCode's or Pi's) then removes it. To keep it, declare it by hand in .rulesync/models.jsonc with its \`api\`${refusal.queryString ? " (generate accepts any query string there)" : ""} and keep keys in the environment variables its \`env\` names.`,
   );
   return false;
+}
+
+/**
+ * The imported default model, or `undefined`, with a warning, when it names a
+ * provider skipped for its base URL (see {@link isImportableBaseUrl}): kept,
+ * it would name a provider `.rulesync/models.jsonc` does not declare, and a
+ * tool config written from it would point its default at a provider the same
+ * write removes.
+ */
+export function defaultUnlessSkipped({
+  label,
+  defaultValue,
+  skippedProviderIds,
+  logger,
+}: {
+  /** The importer, as its other warnings start (`OpenCode models`). */
+  label: string;
+  defaultValue: ModelsDefault | undefined;
+  skippedProviderIds: ReadonlySet<string>;
+  logger?: Logger;
+}): ModelsDefault | undefined {
+  if (defaultValue === undefined || !skippedProviderIds.has(defaultValue.provider)) {
+    return defaultValue;
+  }
+  logger?.warn(
+    `${label}: the default model names provider ${quoteForLog(defaultValue.provider)}, which is skipped for its base URL, so the default is not imported or converted either.`,
+  );
+  return undefined;
 }

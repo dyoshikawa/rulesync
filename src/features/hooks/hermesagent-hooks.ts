@@ -265,12 +265,15 @@ function canonicalToHermesHooks({
 /**
  * Reads a hook entry's fail-closed flag. Upstream accepts its own `fail_closed`
  * and the Cursor/Claude Code `failClosed` spelling alike, so both have to be
- * read back into the single canonical field.
+ * read back into the single canonical field. When neither is a boolean, a
+ * value set to something else (not `null`, which reads as unset) is kept as
+ * written, for `import` (through the schema) and `convert` to refuse: dropped,
+ * the hook would quietly fail open.
  */
-function readHermesFailClosed(entry: Record<string, unknown>): boolean | undefined {
+function readHermesFailClosed(entry: Record<string, unknown>): unknown {
   if (typeof entry.fail_closed === "boolean") return entry.fail_closed;
   if (typeof entry.failClosed === "boolean") return entry.failClosed;
-  return undefined;
+  return entry.fail_closed ?? entry.failClosed;
 }
 
 /**
@@ -307,7 +310,8 @@ function hermesEntryToDefinition({
   if (nativeEvent === HERMESAGENT_FAIL_CLOSED_EVENT) {
     const failClosed = readHermesFailClosed(entry);
     if (failClosed !== undefined) {
-      def.failClosed = failClosed;
+      // Possibly not a boolean: see readHermesFailClosed.
+      def.failClosed = failClosed as boolean;
     }
   }
   return def;

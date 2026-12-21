@@ -734,6 +734,31 @@ hooks:
       expect(json.hooks.postToolUse).toEqual([{ type: "command", command: "format.sh" }]);
     });
 
+    it("keeps a fail_closed that is not a boolean as written, for the schema to reject", () => {
+      const hooks = new HermesagentHooks({
+        outputRoot: ".",
+        fileContent: `hooks:
+  pre_tool_call:
+    - command: guard.sh
+      fail_closed: "true"
+    - command: audit.sh
+      fail_closed: "no"
+      failClosed: true
+    - command: unset.sh
+      fail_closed:
+`,
+      });
+
+      const rulesyncHooks = hooks.toRulesyncHooks();
+
+      expect(rulesyncHooks.getJson().hooks.preToolUse).toEqual([
+        { type: "command", command: "guard.sh", failClosed: "true" },
+        { type: "command", command: "audit.sh", failClosed: true },
+        { type: "command", command: "unset.sh" },
+      ]);
+      expect(rulesyncHooks.validate().success).toBe(false);
+    });
+
     it("returns an empty canonical hooks map when no hooks key is present", () => {
       const hooks = new HermesagentHooks({
         outputRoot: ".",
