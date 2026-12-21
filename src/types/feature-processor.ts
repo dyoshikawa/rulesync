@@ -2,7 +2,11 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import { diffSharedConfigOwnedKeys } from "../features/shared/shared-config-gateway.js";
 import type { DeletedPath, KeyOperation } from "../lib/orphan-sweep.js";
-import { type AdvisoryLockHandle, withAdvisoryLock } from "../utils/advisory-lock.js";
+import {
+  type AdvisoryLockHandle,
+  isAdvisoryLockError,
+  withAdvisoryLock,
+} from "../utils/advisory-lock.js";
 import {
   fileContentIsBlankDocument,
   fileContentIsEmptyPayload,
@@ -105,59 +109,113 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     return this.writeAiFilesBatch({ aiFiles });
   }
 
-  private async preflightAiFileWrite(params: {
+  /**
+   * The advisory lock path of `aiFile` when its write is coordinated through
+   * one (and the batch is not already under it), `undefined` when no lock
+   * applies, or `null` when the write is refused: the lock path gets the same
+   * link check as the file itself.
+   */
+  private async resolveAdvisoryLockPath({
+    aiFile,
+    lockHandle,
+  }: {
     aiFile: AiFile;
+    lockHandle: AdvisoryLockHandle | undefined;
+  }): Promise<string | undefined | null> {
+    if (lockHandle !== undefined) return undefined;
+    const lockPath = await aiFile.getAdvisoryLockPath?.();
+    if (lockPath === undefined) return undefined;
+    const refused = await refusesAnyWriteOutsideRoot({
+      logger: this.logger,
+      rootPath: aiFile.getOutputRoot(),
+      targetPaths: [aiFile.getFilePath(), lockPath],
+    });
+    return refused ? null : lockPath;
+  }
+
+  /**
+   * The lock to take before writing, if any. It is taken only for a file that
+   * is about to change, so an up-to-date file (or a dry run) never needs it,
+   * and a host that cannot lock is not stopped when there is nothing to write.
+   */
+  private lockNeededForWrite({
+    advisoryLockPath,
+    filePath,
+    content,
+    existingContent,
+  }: {
+    advisoryLockPath: string | undefined;
     filePath: string;
-    lockHandle?: AdvisoryLockHandle;
-  }): Promise<
-    | { action: "skip" }
-    | { action: "done"; result: WriteResult }
-    | { action: "write"; atomic: boolean; beforeRename?: () => void }
-  > {
-    const { aiFile, filePath, lockHandle } = params;
-    if (lockHandle !== undefined) {
-      return {
-        action: "write",
-        // Only switch to atomic temp-file + rename when an advisory lock is
-        // actually held; under unlocked Windows opt-out a plain write avoids
-        // antivirus rename EPERM/EBUSY failures.
-        atomic: lockHandle.locked,
-        beforeRename: lockHandle.locked ? lockHandle.assertHeld : undefined,
-      };
-    }
-    const advisoryLockPath = await aiFile.getAdvisoryLockPath?.();
-    const rootPath = aiFile.getOutputRoot();
-    const targetPaths = advisoryLockPath === undefined ? [filePath] : [filePath, advisoryLockPath];
-    if (await refusesAnyWriteOutsideRoot({ logger: this.logger, rootPath, targetPaths })) {
-      return { action: "skip" };
-    }
-    if (!this.dryRun && advisoryLockPath !== undefined) {
-      await warnIfWriteFollowsLink({ logger: this.logger, rootPath, targetPath: advisoryLockPath });
-      const result = await withAdvisoryLock({
-        lockPath: advisoryLockPath,
+    content: string;
+    existingContent: string | null;
+  }): string | undefined {
+    if (advisoryLockPath === undefined || this.dryRun) return undefined;
+    const upToDate = fileContentsEquivalent({
+      filePath,
+      expected: content,
+      existing: existingContent,
+    });
+    return upToDate ? undefined : advisoryLockPath;
+  }
+
+  /**
+   * Write `aiFile` while holding its advisory lock: the lock is taken only
+   * once the unlocked pass has found that the file would change, and the
+   * file is read, composed and compared again under it, so an update another
+   * process committed in between is never overwritten with a stale snapshot.
+   *
+   * A lock that cannot be held (no `flock(2)` helper, Windows without the
+   * unlocked opt-out, a timeout, or a helper that died before the rename)
+   * leaves the file as it is: the failure is reported for this file alone and
+   * it is listed in `refusedPaths`, so the rest of the run still finishes and
+   * `--check` still fails.
+   */
+  private async writeUnderAdvisoryLock({
+    aiFile,
+    lockPath,
+  }: {
+    aiFile: AiFile;
+    lockPath: string;
+  }): Promise<WriteResult> {
+    // Only a write about to happen is worth a warning about where it lands.
+    await warnIfWriteFollowsLink({
+      logger: this.logger,
+      rootPath: aiFile.getOutputRoot(),
+      targetPath: lockPath,
+    });
+    try {
+      return await withAdvisoryLock({
+        lockPath,
         logger: this.logger,
         action: (handle) => this.writeAiFilesBatch({ aiFiles: [aiFile], lockHandle: handle }),
       });
-      return { action: "done", result };
+    } catch (error) {
+      if (!isAdvisoryLockError(error)) throw error;
+      const shownPath = displayPath({ filePath: aiFile.getFilePath() });
+      this.logger.error(
+        `Did not write ${stripControlCharacters(shownPath)}: ${formatError(error)}`,
+      );
+      return { count: 0, paths: [], refusedPaths: [shownPath] };
     }
-    return { action: "write", atomic: false };
   }
 
   private async commitAiFileContent(params: {
     filePath: string;
     content: string;
     fileMode: number | undefined;
-    atomic: boolean;
-    beforeRename?: () => void;
+    lockHandle?: AdvisoryLockHandle;
   }): Promise<void> {
     if (this.dryRun) {
       this.logger.info(`[DRY RUN] Would write: ${stripControlCharacters(params.filePath)}`);
       recordPreviewWrite({ filePath: params.filePath, content: params.content });
       return;
     }
-    if (params.atomic) {
+    // Atomic temp-file + rename only while an advisory lock is actually held;
+    // under the unlocked opt-out a plain write avoids antivirus rename
+    // EPERM/EBUSY failures on Windows.
+    if (params.lockHandle?.locked === true) {
       await writeFileContentAtomic(params.filePath, params.content, {
-        beforeRename: params.beforeRename,
+        beforeRename: params.lockHandle.assertHeld,
       });
     } else {
       await writeFileContent(params.filePath, params.content);
@@ -199,16 +257,8 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     for (const aiFile of aiFiles) {
       const filePath = aiFile.getFilePath();
 
-      // The advisory lock path gets the same link check as the file itself,
-      // and the lock (when configured) is acquired before reading or writing.
-      const preflight = await this.preflightAiFileWrite({ aiFile, filePath, lockHandle });
-      if (preflight.action === "skip") continue;
-      if (preflight.action === "done") {
-        changedCount += preflight.result.count;
-        changedPaths.push(...preflight.result.paths);
-        deletedPaths.push(...(preflight.result.deletedPaths ?? []));
-        refusedPaths.push(...(preflight.result.refusedPaths ?? []));
-        keyOperations.push(...(preflight.result.keyOperations ?? []));
+      const advisoryLockPath = await this.resolveAdvisoryLockPath({ aiFile, lockHandle });
+      if (advisoryLockPath === null) {
         continue;
       }
 
@@ -231,6 +281,24 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         aiFile.shouldSkipCreationWhenPayloadEmpty() &&
         fileContentIsEmptyPayload({ filePath, content: contentWithNewline })
       ) {
+        continue;
+      }
+
+      // The lock is taken only for a file that is about to change, so an
+      // up-to-date file (or a dry run) never needs it: a host that cannot
+      // lock is not stopped from running when there is nothing to write.
+      const lockPath = this.lockNeededForWrite({
+        advisoryLockPath,
+        filePath,
+        content: contentWithNewline,
+        existingContent,
+      });
+      if (lockPath !== undefined) {
+        const locked = await this.writeUnderAdvisoryLock({ aiFile, lockPath });
+        changedCount += absorbWriteResult({
+          result: locked,
+          into: { changedPaths, deletedPaths, refusedPaths, keyOperations },
+        });
         continue;
       }
 
@@ -280,8 +348,7 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
         filePath,
         content: contentWithNewline,
         fileMode,
-        atomic: preflight.atomic,
-        beforeRename: preflight.beforeRename,
+        lockHandle,
       });
       changedCount++;
       const relativePath = aiFile.getRelativePathFromCwd();
@@ -629,6 +696,28 @@ const warnedRootShadowingByLogger = new WeakMap<Logger, Set<string>>();
  * generation and never again — the opposite of why it is a warning, since
  * `--watch` is exactly when an overlay is most likely to be added or edited.
  */
+/**
+ * Add the paths of `result` to the lists a batch reports, returning its count.
+ */
+function absorbWriteResult({
+  result,
+  into,
+}: {
+  result: WriteResult;
+  into: {
+    changedPaths: string[];
+    deletedPaths: DeletedPath[];
+    refusedPaths: string[];
+    keyOperations: KeyOperation[];
+  };
+}): number {
+  into.changedPaths.push(...result.paths);
+  into.deletedPaths.push(...(result.deletedPaths ?? []));
+  into.refusedPaths.push(...(result.refusedPaths ?? []));
+  into.keyOperations.push(...(result.keyOperations ?? []));
+  return result.count;
+}
+
 export function resetRootShadowingWarnings({ logger }: { logger: Logger }): void {
   warnedRootShadowingByLogger.delete(logger);
 }

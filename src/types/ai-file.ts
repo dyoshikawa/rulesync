@@ -249,8 +249,9 @@ export abstract class AiFile {
   /**
    * Path to an external advisory lock file to hold across the read-compose-write
    * transaction of this file, or `undefined` when no lock applies. Held only on
-   * real writes (not `--dry-run` / `--check`); acquiring it ensures the lock
-   * file and its parent directory exist.
+   * real writes (not `--dry-run` / `--check`) of a file that would change, and
+   * the file is read and composed again under it; acquiring it ensures the
+   * lock file and its parent directory exist.
    */
   async getAdvisoryLockPath(): Promise<string | undefined> {
     return undefined;

@@ -2230,7 +2230,7 @@ describe("E2E: mcp (global mode)", () => {
   );
 
   it.runIf(process.platform === "win32")(
-    "should fail closed for musecode global MCP on Windows unless RULESYNC_ALLOW_UNLOCKED_WRITES=1 is set",
+    "should leave musecode global MCP unwritten on Windows unless RULESYNC_ALLOW_UNLOCKED_WRITES=1 is set, and still finish the run",
     async () => {
       const projectDir = getProjectDir();
       const homeDir = getHomeDir();
@@ -2243,15 +2243,16 @@ describe("E2E: mcp (global mode)", () => {
         }),
       );
 
-      await expect(
-        runGenerate({
-          target: "musecode",
-          features: "mcp",
-          global: true,
-          env: { HOME_DIR: homeDir, [ALLOW_UNLOCKED_WRITES_ENV]: "" },
-        }),
-      ).rejects.toThrow(new RegExp(`${ALLOW_UNLOCKED_WRITES_ENV}=1`));
+      const { stdout, stderr } = await runGenerate({
+        target: "claudecode,musecode",
+        features: "mcp",
+        global: true,
+        env: { HOME_DIR: homeDir, [ALLOW_UNLOCKED_WRITES_ENV]: "" },
+      });
+      expect(`${stdout}\n${stderr}`).toMatch(new RegExp(`${ALLOW_UNLOCKED_WRITES_ENV}=1`));
       expect(await fileExists(settingsPath)).toBe(false);
+      // The other target of the run is still written.
+      expect(await fileExists(join(homeDir, ".claude.json"))).toBe(true);
     },
   );
 });

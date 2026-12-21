@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath, symlink } from "node:fs/promises";
+import { lstat, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { RULESYNC_MCP_SCHEMA_URL } from "../../constants/rulesync-paths.js";
 import { createMockLogger } from "../../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { withAdvisoryLock } from "../../utils/advisory-lock.js";
+import { ALLOW_UNLOCKED_WRITES_ENV, withAdvisoryLock } from "../../utils/advisory-lock.js";
 import {
   fileExists,
   readFileContent,
@@ -813,8 +813,93 @@ describe("MusecodeMcp", () => {
       },
     );
 
+    describe("when no advisory lock can be held", () => {
+      // An empty PATH leaves no flock / perl / python3 helper to run; Windows
+      // has no flock(2) at all. Either way the lock is unavailable unless the
+      // unlocked opt-out is set, which these tests control explicitly.
+      const makeLockUnavailable = async () => {
+        const emptyBin = join(testDir, "empty-bin");
+        await mkdir(emptyBin, { recursive: true });
+        vi.stubEnv("PATH", emptyBin);
+        vi.stubEnv(ALLOW_UNLOCKED_WRITES_ENV, "");
+      };
+
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      it("should not need the lock when settings.json is already up to date", async () => {
+        vi.stubEnv(ALLOW_UNLOCKED_WRITES_ENV, "1");
+        const first = await prepareWrite({ settings: { schema_version: 1 } });
+        expect((await first.processor.writeAiFiles(first.toolFiles)).count).toBe(1);
+        const written = await readFileContent(settingsPath());
+
+        await makeLockUnavailable();
+        const logger = createMockLogger();
+        const { processor, toolFiles } = await prepareWrite({ logger });
+        const result = await processor.writeAiFiles(toolFiles);
+        expect(result.count).toBe(0);
+        expect(result.refusedPaths).toBeUndefined();
+        expect(logger.error).not.toHaveBeenCalled();
+        expect(await readFileContent(settingsPath())).toBe(written);
+      });
+
+      it("should leave settings.json as it is and report it when a write is needed", async () => {
+        await makeLockUnavailable();
+        const logger = createMockLogger();
+        const { processor, toolFiles } = await prepareWrite({
+          settings: { schema_version: 1 },
+          logger,
+        });
+        const result = await processor.writeAiFiles(toolFiles);
+        expect(result.count).toBe(0);
+        expect(result.refusedPaths).toEqual([join(".config", "muse", "settings.json")]);
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringMatching(/Did not write .*settings\.json: .*Cannot acquire advisory lock/),
+        );
+        expect(JSON.parse(await readFileContent(settingsPath()))).toEqual({ schema_version: 1 });
+      });
+    });
+
+    skipOnWindows("should hold the lock for a write that is needed", async () => {
+      const { processor, toolFiles } = await prepareWrite({ settings: { schema_version: 1 } });
+      expect(await fileExists(lockPath())).toBe(false);
+      expect((await processor.writeAiFiles(toolFiles)).count).toBe(1);
+      expect(await fileExists(lockPath())).toBe(true);
+      expect(JSON.parse(await readFileContent(settingsPath()))).toEqual({
+        schema_version: 1,
+        mcp_servers: { example: { transport: "stdio", command: "echo", args: [] } },
+      });
+    });
+
     skipOnWindows(
-      "should release .settings.json.lock if re-parsing fails inside the lock",
+      "should warn about a symlinked .settings.json.lock only when a write happens",
+      async () => {
+        const first = await prepareWrite({ settings: { schema_version: 1 } });
+        expect((await first.processor.writeAiFiles(first.toolFiles)).count).toBe(1);
+        const dotfiles = join(testDir, "dotfiles");
+        await mkdir(dotfiles, { recursive: true });
+        await rm(lockPath());
+        await symlink(join(dotfiles, "muse.lock"), lockPath());
+        const linkWarning = expect.stringContaining("is a symbolic link to");
+
+        const upToDateLogger = createMockLogger();
+        const upToDate = await prepareWrite({ logger: upToDateLogger });
+        expect((await upToDate.processor.writeAiFiles(upToDate.toolFiles)).count).toBe(0);
+        expect(upToDateLogger.warn).not.toHaveBeenCalledWith(linkWarning);
+
+        const writingLogger = createMockLogger();
+        const writing = await prepareWrite({
+          settings: { schema_version: 1 },
+          logger: writingLogger,
+        });
+        expect((await writing.processor.writeAiFiles(writing.toolFiles)).count).toBe(1);
+        expect(writingLogger.warn).toHaveBeenCalledWith(linkWarning);
+      },
+    );
+
+    skipOnWindows(
+      "should leave .settings.json.lock free when the settings file cannot be parsed",
       async () => {
         const { processor, toolFiles } = await prepareWrite({ settings: { schema_version: 1 } });
         await writeFileContent(settingsPath(), "{ not valid json");
