@@ -16,8 +16,10 @@ import { writeFileContent } from "../../utils/file.js";
 import {
   ALWAYS_BLOCKING_EVENTS,
   BLOCKING_HOOKS,
+  buildRunStatement,
   generateOpencodeStylePluginCode,
   hookTimingOf,
+  type RunnableHandler,
   SHELL_EVENT_TOOL_GATES,
 } from "./opencode-style-generator.js";
 import {
@@ -602,7 +604,7 @@ describe("sessionStart context", () => {
 
 describe("a failClosed that is not a boolean", () => {
   // Shaped to close the generated call early in each plugin, as a value that
-  // reached the generator unvalidated (through `rulesync convert`) could be.
+  // reached the generator without meeting the schema could be.
   const payloads = [
     'true); }, injected: (console.log("INJECTED"), 0), tail: async () => { (0',
     'true); }), console.log("INJECTED"), (async () => { (0',
@@ -663,9 +665,32 @@ describe("a failClosed that is not a boolean", () => {
       timeout: 600,
       failClosed: undefined,
     });
-    expect(hookTimingOf({ timeout: "5" as unknown as number, failClosed: false })).toEqual({
-      timeout: 600,
-      failClosed: false,
+    expect(hookTimingOf({ failClosed: false })).toEqual({ timeout: 600, failClosed: false });
+  });
+
+  describe("buildRunStatement", () => {
+    const preToolUseHandler = (failClosed: unknown): RunnableHandler => ({
+      command: "guard.sh",
+      event: "preToolUse",
+      blocking: true,
+      timeout: 5,
+      failClosed: failClosed as boolean | undefined,
+      payload: { name: "PreToolUse", fields: [] },
+    });
+    const unset = buildRunStatement(preToolUseHandler(undefined));
+
+    it("writes a boolean failClosed as a fixed literal", () => {
+      expect(unset).toMatch(/ \}\)\);$/);
+      expect(buildRunStatement(preToolUseHandler(true))).toBe(unset.replace(/\);$/, ", true);"));
+      expect(buildRunStatement(preToolUseHandler(false))).toBe(unset.replace(/\);$/, ", false);"));
+    });
+
+    it.each(
+      ['true); console.log("INJECTED"); (0', "true", "false", 1, 0, null, {}, []].map(
+        (failClosed) => ({ failClosed }),
+      ),
+    )("leaves out a failClosed of $failClosed, as if it were unset", ({ failClosed }) => {
+      expect(buildRunStatement(preToolUseHandler(failClosed))).toBe(unset);
     });
   });
 });

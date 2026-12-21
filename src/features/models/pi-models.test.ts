@@ -257,6 +257,23 @@ describe("Pi models mapping", () => {
     },
   );
 
+  it("imports a baseUrl whose query value is a `$VAR` reference", async () => {
+    await writeFileContent(
+      join(testDir, ".pi", "agent", "models.json"),
+      JSON.stringify({
+        providers: { gw: { baseUrl: "https://gw.example.com/v1?key=$GW_KEY" } },
+      }),
+    );
+    const logger = createMockLogger();
+
+    const json = (await PiModels.fromFile({ outputRoot: testDir, global: true, logger }))
+      .toRulesyncModels()
+      .getJson();
+
+    expect(json.providers).toEqual({ gw: { api: "https://gw.example.com/v1?key=$GW_KEY" } });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it("is global-only", () => {
     expect(ModelsProcessor.getToolTargets()).not.toContain("pi");
     expect(ModelsProcessor.getToolTargets({ global: true })).toContain("pi");

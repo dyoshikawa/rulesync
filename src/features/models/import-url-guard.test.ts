@@ -1,27 +1,46 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { createMockLogger } from "../../test-utils/mock-logger.js";
-import { baseUrlImportRefusal, isImportableBaseUrl } from "./import-url-guard.js";
+import {
+  baseUrlImportRefusal,
+  isImportableBaseUrl,
+  urlRestImportRefusal,
+} from "./import-url-guard.js";
 
 // Assembled so the secret scanner does not take the fixtures for real URLs.
+const credentials = ["svc", "LITERAL"].join(":");
 const withUserInfo = (userInfo: string, at = "@") => `https://${userInfo}${at}h.example.com/v1`;
+const opencodeReference = { pattern: /^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/, form: "{env:VAR}" };
 
 describe("baseUrlImportRefusal", () => {
   it.each([
     "https://h.example.com/v1",
     "http://127.0.0.1:5678/v1/",
+    "localhost:11434",
+    "http://[::1]:11434/v1",
+    "[::1]:11434",
+    "https://${GATEWAY_HOST}/v1",
+    "https://{env:GATEWAY_HOST}/v1",
+    "${GATEWAY_URL}",
+    "$GATEWAY_URL",
     "https://h.example.com/openai/deployments/d?api-version=2024-10-21",
     "https://h.example.com/v1?api-version=2025-04-01-preview&api-key=${AZ_KEY}",
     "https://h.example.com/v1?key=${GATEWAY_KEY}",
+    "https://h.example.com/gateway/v1/accounts/a1/providers/openai",
   ])("imports %s", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toBeUndefined();
   });
 
   it.each([
-    withUserInfo(["svc", "LITERAL"].join(":")),
+    withUserInfo(credentials),
     withUserInfo("LITERAL"),
     withUserInfo("LITERAL", "\uFF20"),
-    `https:\\\\${["svc", "LITERAL"].join(":")}@h.example.com/v1`,
+    `https:\\\\${credentials}@h.example.com/v1`,
+    // Scheme-relative, without a scheme, and percent-encoded (once and twice).
+    `//${credentials}@h.example.com/v1`,
+    `${credentials}@h.example.com/v1`,
+    "https://svc%3ALITERAL%40h.example.com/v1",
+    "https://svc%253ALITERAL%2540h.example.com/v1",
   ])("refuses user information in %s", (url) => {
     expect(baseUrlImportRefusal({ baseUrl: url })).toEqual({
       reason: "with user information, which may hold a key",
@@ -29,12 +48,19 @@ describe("baseUrlImportRefusal", () => {
     });
   });
 
-  it.each(["https://h.example.com/v1%3Fkey=LITERAL", "https://h.example.com/v1%23LITERAL"])(
-    "refuses a percent-encoded ? or # in the path of %s",
-    (url) => {
-      expect(baseUrlImportRefusal({ baseUrl: url })?.reason).toContain("percent-encoded");
-    },
-  );
+  it.each([
+    "https://h.example.com/v1%3Fkey=LITERAL",
+    "https://h.example.com/v1%23LITERAL",
+    "https://h.example.com/v1%253Fkey=LITERAL",
+    "https://h.example.com/v1%2523LITERAL",
+    "https://h.example.com/v1%3Bkey=LITERAL",
+    "https://h.example.com/v1;api_key=LITERAL",
+  ])("refuses a ; or a percent-encoded ?, # or ; in the path of %s", (url) => {
+    expect(baseUrlImportRefusal({ baseUrl: url })).toEqual({
+      reason: expect.stringContaining('with a ";", or a percent-encoded "?", "#" or ";"'),
+      queryString: false,
+    });
+  });
 
   it.each([
     "https://h.example.com/v1?api_key=LITERAL",
@@ -49,6 +75,23 @@ describe("baseUrlImportRefusal", () => {
     expect(refusal?.reason).toContain("that Rulesync does not import, since it may hold a key");
   });
 
+  it("takes a query value in the tool's own reference form only when told to", () => {
+    const url = "https://h.example.com/v1?key={env:GATEWAY_KEY}";
+
+    expect(baseUrlImportRefusal({ baseUrl: url })?.reason).toContain(
+      "whose value is a `${VAR}` reference",
+    );
+    expect(
+      baseUrlImportRefusal({ baseUrl: url, toolEnvReference: opencodeReference }),
+    ).toBeUndefined();
+    expect(
+      baseUrlImportRefusal({
+        baseUrl: "https://h.example.com/v1?key={env:GATEWAY_KEY}x",
+        toolEnvReference: opencodeReference,
+      })?.reason,
+    ).toContain("whose value is a `${VAR}` or `{env:VAR}` reference");
+  });
+
   it("checks user information in baseUrl and the rest of the URL in api", () => {
     expect(
       baseUrlImportRefusal({
@@ -56,6 +99,25 @@ describe("baseUrlImportRefusal", () => {
         api: "https://h.example.com/v1beta",
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("urlRestImportRefusal", () => {
+  it.each(["/models", "/v1/models", "/models?key=${KEY}", "/me@x/models"])(
+    "imports the path %s",
+    (path) => {
+      expect(urlRestImportRefusal({ url: path })).toBeUndefined();
+    },
+  );
+
+  it.each([
+    "/models?api_key=LITERAL",
+    "/models#LITERAL",
+    "/models%3Fk=LITERAL",
+    "/models;api_key=LITERAL",
+    "/me@x/models?key=${KEY}",
+  ])("refuses the path %s", (path) => {
+    expect(urlRestImportRefusal({ url: path })?.reason).toContain("may hold a key");
   });
 });
 
@@ -77,7 +139,8 @@ describe("isImportableBaseUrl", () => {
     expect(message).toContain(
       'Pi models: provider "corp" has a base URL (`baseUrl`) with a query string',
     );
-    expect(message).toContain("so it is not imported");
+    expect(message).toContain("so the provider is skipped: it is not imported or converted");
+    expect(message).toContain("even when the default model names it");
     expect(message).toContain("(generate accepts any query string there)");
     expect(message).not.toMatch(/LITERAL|h\.example\.com/);
   });

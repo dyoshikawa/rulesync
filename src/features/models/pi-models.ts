@@ -26,7 +26,7 @@ import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
 import { isPrototypePollutionKey } from "../../utils/prototype-pollution.js";
 import { applySharedConfigPatch, sharedConfigFileKey } from "../shared/shared-config-gateway.js";
-import { isImportableBaseUrl } from "./import-url-guard.js";
+import { isImportableBaseUrl, type ToolEnvReference } from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type ModelsDefault,
@@ -106,6 +106,13 @@ const PI_ENV_REFERENCE_PATTERNS = [
   /^\$([A-Za-z_][A-Za-z0-9_]*)$/,
   /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/,
 ] as const;
+
+// Pi's bare `$VAR`, taken as a query value of an imported `baseUrl` as a
+// `${VAR}` is: it names a variable, not a key.
+const PI_ENV_REFERENCE: ToolEnvReference = {
+  pattern: PI_ENV_REFERENCE_PATTERNS[0],
+  form: "$VAR",
+};
 
 // Pi's model `input` takes text and images only.
 const PI_INPUT_MODALITIES = ["text", "image"] as const;
@@ -316,6 +323,7 @@ function fromPiProvider({
       providerId: id,
       field: "baseUrl",
       baseUrl: provider.baseUrl,
+      toolEnvReference: PI_ENV_REFERENCE,
       logger,
     })
   ) {

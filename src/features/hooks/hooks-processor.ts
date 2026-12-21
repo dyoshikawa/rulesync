@@ -518,6 +518,30 @@ function emittedEventsWithHook(params: {
 }
 
 /**
+ * The first event, in the shared `hooks` block or in a tool's override block,
+ * with a definition whose `failClosed` is set to something other than a
+ * boolean. Converted hooks have not met the schema, so every level is checked.
+ */
+function eventWithNonBooleanFailClosed(config: HooksConfig): string | undefined {
+  const blocks = [config.hooks, ...Object.values(config).map((v) => isPlainObject(v) && v.hooks)];
+  for (const block of blocks) {
+    if (!isPlainObject(block)) continue;
+    for (const [eventName, defs] of Object.entries(block)) {
+      const invalid =
+        Array.isArray(defs) &&
+        defs.some(
+          (def) =>
+            isPlainObject(def) &&
+            def.failClosed !== undefined &&
+            typeof def.failClosed !== "boolean",
+        );
+      if (invalid) return eventName;
+    }
+  }
+  return undefined;
+}
+
+/**
  * The capabilities an adapter built on the shared hooks converter already
  * declares in its converter config: the events it emits, the hook types it
  * keeps, and whether it writes the per-hook `enabled` flag. Reading them from
@@ -2252,22 +2276,30 @@ export class HooksProcessor extends FeatureProcessor {
     }
   }
 
-  async convertToolFilesToRulesyncFiles(toolFiles: ToolFile[]): Promise<RulesyncFile[]> {
+  /**
+   * `refuseNonBooleanFailClosed` is for `rulesync convert`, which hands the
+   * hooks straight to another tool's generator, without the schema check that
+   * `import` and `generate` run on `.rulesync/hooks.jsonc`. A generator drops
+   * a `failClosed` that is not a boolean, so the hook would quietly be left to
+   * the destination's default on a failure, which for most tools is to fail
+   * open.
+   */
+  async convertToolFilesToRulesyncFiles(
+    toolFiles: ToolFile[],
+    { refuseNonBooleanFailClosed = false }: { refuseNonBooleanFailClosed?: boolean } = {},
+  ): Promise<RulesyncFile[]> {
     const hooks = toolFiles.filter((f): f is ToolHooks => f instanceof ToolHooks);
     // Prefixed for the same reason as the generate direction: `rulesync import`
     // walks several targets, and the converter's warnings do not name one.
     const logger = withToolTargetPrefix({ logger: this.logger, toolTarget: this.toolTarget });
     return hooks.map((h) => {
       const rulesyncHooks = h.toRulesyncHooks({ logger });
-      // Checked here, where the tool file can be named: `rulesync convert`
-      // hands these hooks straight to another tool's generator, which writes
-      // their fields into generated plugin code, and `rulesync import` would
-      // only check them later, when writing the source file.
-      const result = rulesyncHooks.validate();
-      if (!result.success) {
+      const eventName = refuseNonBooleanFailClosed
+        ? eventWithNonBooleanFailClosed(rulesyncHooks.getJson())
+        : undefined;
+      if (eventName !== undefined) {
         throw new Error(
-          `Invalid hooks in ${h.getRelativePathFromCwd()}: ${formatError(result.error)}`,
-          { cause: result.error },
+          `Invalid hooks in ${h.getRelativePathFromCwd()}: the "failClosed" of a ${quoteValueForWarning(eventName)} hook is not a boolean. Set it to true or false: convert would otherwise drop it, leaving the hook to the destination's default on a failure.`,
         );
       }
       return rulesyncHooks;

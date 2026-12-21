@@ -33,6 +33,7 @@ export const MODELS_SOURCE = {
 export const CREDENTIAL_BASE_URLS = {
   "user information": `https://${["svc", "LITERAL"].join(":")}@gw.example.com/v1`,
   "a query string": "https://gw.example.com/v1?api_key=LITERAL",
+  "path parameters": "https://gw.example.com/v1;api_key=LITERAL",
 } as const;
 
 /** The warnings a mock logger received. */
@@ -40,8 +41,8 @@ export const warnedMessages = (logger: { warn: { mock: { calls: unknown[][] } } 
   logger.warn.mock.calls.map(([message]) => String(message));
 
 /**
- * Asserts that an import warned about each provider in `providerIds` as not
- * imported for its base URL, and that no warning shows the URL or the
+ * Asserts that an import warned about each provider in `providerIds` as
+ * skipped for its base URL, and that no warning shows the URL or the
  * credential.
  */
 export function expectRefusedBaseUrlWarnings({
@@ -56,7 +57,9 @@ export function expectRefusedBaseUrlWarnings({
   for (const id of providerIds) {
     expect(
       refusals.some(
-        (message) => message.includes(`provider "${id}"`) && message.includes("not imported"),
+        (message) =>
+          message.includes(`provider "${id}"`) &&
+          message.includes("so the provider is skipped: it is not imported or converted"),
       ),
     ).toBe(true);
   }

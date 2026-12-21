@@ -645,6 +645,10 @@ rulesync fetch owner/repo@ref:path   # Both ref and path
 
 `mcp`, `hooks` and `permissions` each have one source file that can be spelled several ways — the recommended `mcp.jsonc`, `hooks.jsonc` and `permissions.jsonc`, and the legacy `mcp.json` (plus the deprecated `.mcp.json`), `hooks.json` and `permissions.json` — and `generate` reads the first that exists, in that order. `fetch` follows the same precedence on both sides. From the remote, only the file `generate` would read is fetched, so a remote that ships both `hooks.jsonc` and `hooks.json` contributes only `hooks.jsonc`. Locally, it is written over the source already in effect: a remote `mcp.jsonc` fetched into a project that has only `.rulesync/mcp.json` replaces `mcp.json` rather than landing beside it and taking over, and with no local source it keeps its remote name. The remote content is written as it is, so a local `mcp.json` (or `hooks.json`, `permissions.json`) may end up holding JSONC — comments and trailing commas — which Rulesync reads without trouble, since every spelling is parsed as JSONC; other tools that read the file as strict JSON may not. Both the remote file left out and the change of destination are logged. `--conflict skip` therefore leaves the feature alone whenever any local spelling of its source exists.
 
+### Tool-Format Targets
+
+With a tool-format `--target`, `fetch` reads the fetched files as `import` reads that tool's files and writes the result into the output directory as it is, without the checks `generate` runs when it reads them: a fetched hook whose `failClosed` is not a boolean, for example, makes `generate` fail until it is fixed.
+
 ### Executable Bits
 
 Skills can ship scripts that agents are expected to run. The GitHub contents API that `fetch` downloads from carries no file mode, so when a run fetches a skill's supporting files `fetch` reads the repository tree once and marks every such file that git records as executable (`100755`) with mode `0755` after writing it (a rules-only fetch makes no tree request); `rulesync generate` then carries that bit into each generated skill directory. Two warnings cover the cases where this cannot be done: a tree listing GitHub cut short (very large repositories), and a tree that could not be read at all. In both cases the files are still fetched, without the bit, and the warning names the file modes as what was lost so you can `chmod` them yourself.
@@ -793,7 +797,10 @@ This is useful when you want to translate a one-shot tool-to-tool conversion (e.
 
 `convert` reads `rulesync.jsonc` for the options that shape the destination files: `preserveUnmanagedRuleContent`, `preserveUnownedMcpServers` and `preserveUnownedHooks` apply as they do for `generate`. With `preserveUnownedHooks` on, the destination's `.rulesync-hooks-lock.json` ownership record is written or updated too.
 
-The hooks read from the source tool are checked against the `.rulesync/hooks.jsonc` schema before any destination hooks file is written, as `import` checks them before writing that file: hooks the schema rejects (a `timeout` that is not a number, say) stop the conversion with an error that names the source file.
+The source tool's files are read as `import` reads them. Two checks matter for what reaches the destination:
+
+- **Hooks.** A hook whose `failClosed` is not a boolean stops the conversion with an error that names the source file and the event, before the destination hooks file is written, rather than drop it and leave the hook to the destination's default on a failure (failing open, for most tools). `import` refuses it too, when it writes `.rulesync/hooks.jsonc`. The features converted before hooks (rules, ignore, MCP, models, commands, subagents and skills) are already written by then. Hooks are not otherwise checked against the `.rulesync/hooks.jsonc` schema.
+- **Models.** A provider whose base URL may hold a key is skipped with a warning, as `import` skips it (see [Credentials are never written](./file-formats.md#rulesyncmodelsjsonc)), so a destination whose provider list Rulesync owns, such as OpenCode's or Pi's, loses that provider.
 
 ### Options
 

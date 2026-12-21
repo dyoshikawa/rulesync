@@ -346,7 +346,7 @@ This rule is converted to multiple tools.
     { to: "kilo", plugin: join(".kilo", "plugins", "rulesync-hooks.js") },
     { to: "mimocode", plugin: join(".mimocode", "plugins", "rulesync-hooks.js") },
   ])(
-    "should not write a Cursor hook's non-boolean failClosed into the $to plugin",
+    "should refuse a Cursor hook's non-boolean failClosed without writing the $to plugin",
     async ({ to, plugin }) => {
       const testDir = getTestDir();
       await writeFileContent(
@@ -361,37 +361,76 @@ This rule is converted to multiple tools.
         }),
       );
 
-      await runConvert({ from: "cursor", to, features: "hooks" });
-
-      const content = await readFileContent(join(testDir, plugin));
-      expect(content).toContain('command: "echo guard"');
-      expect(content).not.toContain("INJECTED");
+      await expect(
+        runConvert({ from: "cursor", to, features: "hooks", env: { NODE_ENV: "e2e" } }),
+      ).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining(
+          `Invalid hooks in ${join(".cursor", "hooks.json")}: the "failClosed" of a "preToolUse" hook is not a boolean`,
+        ),
+      });
+      expect(await fileExists(join(testDir, plugin))).toBe(false);
       expect(await fileExists(join(testDir, ".rulesync"))).toBe(false);
     },
   );
 
-  it("should fail without writing a plugin when the converted hooks are invalid", async () => {
+  it("should convert a Cursor hook with a multi-line command and a string timeout", async () => {
     const testDir = getTestDir();
     await writeFileContent(
       join(testDir, ".cursor", "hooks.json"),
       JSON.stringify({
         version: 1,
-        hooks: { preToolUse: [{ command: "echo guard", timeout: "5" }] },
+        hooks: { preToolUse: [{ command: "echo guard\n", timeout: "5", failClosed: true }] },
       }),
     );
 
-    await expect(
-      runConvert({
-        from: "cursor",
-        to: "opencodev1",
-        features: "hooks",
-        env: { NODE_ENV: "e2e" },
+    await runConvert({ from: "cursor", to: "opencodev1", features: "hooks" });
+
+    const content = await readFileContent(
+      join(testDir, ".opencode", "plugins", "rulesync-hooks.js"),
+    );
+    expect(content).toContain('command: "echo guard\\n"');
+    expect(content).toContain("seconds: 5 }), true);");
+  });
+
+  it("should skip a provider whose base URL may hold a key when converting models", async () => {
+    const testDir = getTestDir();
+    await writeFileContent(
+      join(testDir, "opencode.json"),
+      JSON.stringify({
+        providers: {
+          corp: {
+            package: "aisdk:@ai-sdk/openai-compatible",
+            env: ["CORP_KEY"],
+            settings: { baseURL: "https://gw.example.com/v1?api_key=LITERAL" },
+            models: { m1: { name: "M1" } },
+          },
+          local: {
+            package: "aisdk:@ai-sdk/openai-compatible",
+            env: ["LOCAL_KEY"],
+            settings: { baseURL: "http://127.0.0.1:5678/v1" },
+            models: { "qwen3-coder": { name: "Qwen3 Coder" } },
+          },
+        },
       }),
-    ).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(`Invalid hooks in ${join(".cursor", "hooks.json")}`),
+    );
+
+    const { stdout, stderr } = await runConvert({
+      from: "opencode",
+      to: "qwencode",
+      features: "models",
+      env: { NODE_ENV: "e2e" },
     });
-    expect(await fileExists(join(testDir, ".opencode"))).toBe(false);
+
+    const settings = await readFileContent(join(testDir, ".qwen", "settings.json"));
+    expect(Object.keys(JSON.parse(settings).modelProviders)).toEqual(["local"]);
+    expect(settings).not.toContain("LITERAL");
+    const output = `${stdout}${stderr}`;
+    expect(output).toContain(
+      'provider "corp" has a base URL (`settings.baseURL`) with a query string',
+    );
+    expect(output).toContain("so the provider is skipped: it is not imported or converted");
+    expect(output).not.toContain("LITERAL");
   });
 
   it("should fail when --to contains the source tool", async () => {

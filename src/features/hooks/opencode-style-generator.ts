@@ -522,12 +522,12 @@ export type RunnableHandler = {
 /**
  * A hook's `timeout` in seconds, Claude Code's default of 600 when it sets none,
  * capped at what `setTimeout` can wait (larger values fire at once), and its
- * `failClosed` as written: unset is not `false`. Both are written into
- * generated plugin code, so a value of another type (from a config that never
- * met the schema) is dropped rather than carried there.
+ * `failClosed` as written: unset is not `false`. A `failClosed` of another type
+ * (from a config that never met the schema) is dropped rather than carried into
+ * generated plugin code.
  */
 export function hookTimingOf(def: { timeout?: number; failClosed?: boolean }) {
-  const timeout = typeof def.timeout === "number" && def.timeout > 0 ? def.timeout : 600;
+  const timeout = def.timeout !== undefined && def.timeout > 0 ? def.timeout : 600;
   const failClosed = typeof def.failClosed === "boolean" ? def.failClosed : undefined;
   return { timeout: Math.min(timeout, 2_147_483), failClosed };
 }

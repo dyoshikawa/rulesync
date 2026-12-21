@@ -9,6 +9,7 @@ import { z } from "zod/mini";
 
 import { OPENCODE_LAYOUT, type OpencodeLayout } from "../../constants/opencode-paths.js";
 import type { ValidationResult } from "../../types/ai-file.js";
+import { quoteForLog } from "../../utils/control-characters.js";
 import { readFileContentOrNull } from "../../utils/file.js";
 import { parseJsonc } from "../../utils/jsonc.js";
 import type { Logger } from "../../utils/logger.js";
@@ -25,7 +26,11 @@ import {
   sharedConfigFileKey,
   undefinedWhenEmpty,
 } from "../shared/shared-config-gateway.js";
-import { isImportableBaseUrl } from "./import-url-guard.js";
+import {
+  isImportableBaseUrl,
+  type ToolEnvReference,
+  urlRestImportRefusal,
+} from "./import-url-guard.js";
 import {
   forTargetModelConfig,
   type ModelsDefault,
@@ -200,6 +205,13 @@ const isOpencodeNativePackage = (pkg: string): boolean =>
 
 // Matches OpenCode's `{env:VAR}` reference with a plain variable name.
 const OPENCODE_ENV_REFERENCE_PATTERN = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/;
+
+// OpenCode resolves `{env:VAR}` anywhere in its config, so an imported URL may
+// take one as a query value, as it may a `${VAR}`.
+const OPENCODE_ENV_REFERENCE: ToolEnvReference = {
+  pattern: OPENCODE_ENV_REFERENCE_PATTERN,
+  form: "{env:VAR}",
+};
 
 function pickLimit(limit: RulesyncModel["limit"]): z.infer<typeof LimitSchema> | undefined {
   if (!limit) return undefined;
@@ -818,6 +830,7 @@ function fromOpencodeV1Providers({
         providerId: id,
         field: provider.options?.baseURL === undefined ? "api" : "options.baseURL",
         baseUrl: baseURL,
+        toolEnvReference: OPENCODE_ENV_REFERENCE,
         logger,
       })
     ) {
@@ -859,6 +872,7 @@ function fromOpencodeV2Providers({
         providerId: id,
         field: "settings.baseURL",
         baseUrl: baseURL,
+        toolEnvReference: OPENCODE_ENV_REFERENCE,
         logger,
       })
     ) {
@@ -889,8 +903,9 @@ function fromOpencodeV2Providers({
  * OpenCode 2.x-only, it goes on a copy of the imported provider in the
  * `opencode` block (which replaces the shared provider wholesale for that
  * target), so the shared provider stays free of it. A `discovery` OpenCode
- * would reject (an unknown `format` or a `path` on another host) is not
- * imported, with a warning.
+ * would reject (an unknown `format` or a `path` on another host), or whose
+ * `path` may hold a key as a base URL may (see {@link urlRestImportRefusal}),
+ * is not imported, with a warning that does not show the path.
  */
 function fromOpencodeV2Discoveries({
   providers,
@@ -909,6 +924,16 @@ function fromOpencodeV2Discoveries({
     if (!parsed.success) {
       logger?.warn(
         `OpenCode models: not importing the \`discovery\` of provider "${id}": OpenCode rejects it (\`format\` must be openai, openrouter or litellm, and \`path\` a path on the base URL's host).`,
+      );
+      continue;
+    }
+    const refusal =
+      parsed.data.path === undefined
+        ? undefined
+        : urlRestImportRefusal({ url: parsed.data.path, toolEnvReference: OPENCODE_ENV_REFERENCE });
+    if (refusal !== undefined) {
+      logger?.warn(
+        `OpenCode models: not importing the \`discovery\` of provider ${quoteForLog(id)}: its \`path\` is written ${refusal.reason}. The provider is imported without it; to keep it, set it by hand on the provider in the \`opencode\` block of .rulesync/models.jsonc.`,
       );
       continue;
     }
@@ -1133,18 +1158,24 @@ export class OpencodeModels extends ToolModels {
 
   /**
    * Reads both the V2 `providers` map and the V1 `provider` map (OpenCode 2.x
-   * accepts either); a V2 entry wins over a V1 entry with the same id.
+   * accepts either); a V2 entry wins over a V1 entry with the same id. The V1
+   * entry is not read at all then, so it cannot stand in for a V2 entry that
+   * is skipped for its base URL.
    */
   toRulesyncModels(): RulesyncModels {
     const defaultValue = fromOpencodeDefault(this.json.model);
+    const v2Providers = this.json.providers ?? {};
+    const v1Providers = Object.fromEntries(
+      Object.entries(this.json.provider ?? {}).filter(([id]) => !Object.hasOwn(v2Providers, id)),
+    );
     const providers = {
-      ...fromOpencodeV1Providers({ providers: this.json.provider ?? {}, logger: this.logger }),
-      ...fromOpencodeV2Providers({ providers: this.json.providers ?? {}, logger: this.logger }),
+      ...fromOpencodeV1Providers({ providers: v1Providers, logger: this.logger }),
+      ...fromOpencodeV2Providers({ providers: v2Providers, logger: this.logger }),
     };
     const blockProviders =
       (this.constructor as typeof OpencodeModels).layout.configVersion === "v2"
         ? fromOpencodeV2Discoveries({
-            providers: this.json.providers ?? {},
+            providers: v2Providers,
             imported: providers,
             logger: this.logger,
           })
