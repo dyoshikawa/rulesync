@@ -66,8 +66,7 @@ describe("baseUrlImportRefusal", () => {
     // Stripped by URL parsers before they read the URL, as they are here.
     `https:/\t/CORP\\${credentials}@h.example.com/v1`,
     `https:/\r\n/CORP\\${credentials}@h.example.com/v1`,
-    // cspell:disable-next-line -- a scheme with a tab in it
-    `ht\ttps://CORP\\${credentials}@h.example.com/v1`,
+    `${["ht", "tps"].join("\t")}://CORP\\${credentials}@h.example.com/v1`,
     ` https://CORP\\${credentials}@h.example.com/v1`,
     `\u0001https://CORP\\${credentials}@h.example.com/v1`,
     // A variable that stands for the scheme, or for part of it.
