@@ -628,6 +628,16 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
       // `\x1b[2K\r` would otherwise rewrite the line and hide what was deleted.
       const loggedPath = stripControlCharacters(filePath);
       if (aiFile.keepsContentOnRemoval()) {
+        // Unlike `rm`, the rewrite below reads and writes through a link at
+        // the file itself, so the file is judged the way a write is: not
+        // through a link out of the root or into version-control metadata,
+        // and in project scope not through a link at all (a committed
+        // `AGENTS.md -> .claude/CLAUDE.md` would have the sweep strip
+        // another file). Asked before the read and the dry-run branch so
+        // `--check` and a real run agree.
+        if (await this.refusesSweepRewrite({ rootPath, filePath })) {
+          continue;
+        }
         const existingContent = await readFileContentOrNull(filePath);
         const outcome =
           existingContent === null
@@ -673,6 +683,27 @@ export abstract class FeatureProcessor extends RulesyncSourceConsumer {
     }
 
     return removedCount;
+  }
+
+  /**
+   * Whether the orphan sweep has to leave `filePath` as it is rather than
+   * rewrite it without rulesync's block, warning about the refusal.
+   */
+  private async refusesSweepRewrite({
+    rootPath,
+    filePath,
+  }: {
+    rootPath: string;
+    filePath: string;
+  }): Promise<boolean> {
+    if (await refusesWriteOutsideRoot({ logger: this.logger, rootPath, targetPath: filePath })) {
+      return true;
+    }
+    if (!this.sweepsThroughInRootLinks() && (await isSymlink(filePath))) {
+      this.logger.warn(`Refusing to rewrite ${quoteForLog(filePath)}: it is a symbolic link`);
+      return true;
+    }
+    return false;
   }
 }
 
@@ -938,9 +969,12 @@ export async function warnIfWriteFollowsLink({
  * scanned directory, but the scanned directory itself is reached through
  * whatever links its path contains: a checked-out repository can carry
  * `.cursor/commands -> ~/notes`, and every file in `~/notes` would then read as
- * an orphan. Only the directory is judged, never the file in it, because
+ * an orphan. Only the directory is judged here, never the file in it, because
  * removing a file that is itself a link unlinks the link where it is spelled
- * and never touches its target.
+ * and never touches its target. An orphan whose removal rewrites it instead,
+ * keeping the content that is not rulesync's (`keepsContentOnRemoval`), is
+ * read and written through a link at the file itself, so the sweep judges that
+ * file the way a write is judged before it touches it.
  *
  * Beyond the write rules, a project checkout is content another party may
  * control: a committed `.claude/rules -> ..` would make every untracked `*.md`

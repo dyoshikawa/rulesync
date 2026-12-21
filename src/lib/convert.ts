@@ -19,6 +19,7 @@ import { isPackagingToolTarget } from "../utils/plugin-root.js";
 import type { FeatureCounts } from "../utils/result.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { resetRunWarningState } from "../utils/warned-once.js";
+import { dropToolFilesResolvingOutsideRoot } from "./tool-file-containment.js";
 
 export type ConvertResult = FeatureCounts;
 
@@ -183,6 +184,31 @@ function getOutputRoot(config: Config): string {
   return config.getOutputRoots()[0] ?? ".";
 }
 
+/**
+ * The source tool's files, less any linked out of the output root at project
+ * scope: `convert` does not write such a file's content into another tool's
+ * files, as `import` does not copy it into `.rulesync/` (see
+ * `dropToolFilesResolvingOutsideRoot`).
+ */
+async function loadToolFilesInsideRoot<
+  T extends { getFilePath(): string; getOutputRoot(): string },
+>({
+  processor,
+  global,
+  logger,
+}: {
+  processor: { loadToolFiles(): Promise<T[]> };
+  global: boolean;
+  logger: Logger;
+}): Promise<T[]> {
+  return await dropToolFilesResolvingOutsideRoot({
+    files: await processor.loadToolFiles(),
+    global,
+    operation: "convert",
+    logger,
+  });
+}
+
 function buildRulesStrategy(ctx: ConvertContext) {
   const { config, logger, fromTool, toTools } = ctx;
   const global = config.getGlobal();
@@ -226,7 +252,7 @@ function buildRulesStrategy(ctx: ConvertContext) {
         preserveUnmanagedContent: config.getPreserveUnmanagedRuleContent(),
         claudecodeRulesCoTarget: claudecodeRulesCoTarget(toolTarget),
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
@@ -256,7 +282,7 @@ function buildIgnoreStrategy(ctx: ConvertContext) {
         logger,
         featureOptions: config.getFeatureOptions(toolTarget, "ignore"),
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
@@ -289,7 +315,7 @@ function buildMcpStrategy(ctx: ConvertContext) {
         // not write when the option is on, as `generate` does.
         preserveUnownedMcpServers: config.getPreserveUnownedMcpServers(),
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
@@ -318,7 +344,7 @@ function buildModelsStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
@@ -357,7 +383,7 @@ function buildCommandsStrategy(ctx: ConvertContext) {
             allTargets.includes(target) && resolvedRoot(target) === resolvedRoot(toolTarget),
         ),
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
@@ -392,7 +418,7 @@ function buildSubagentsStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
@@ -453,7 +479,7 @@ function buildHooksStrategy(ctx: ConvertContext) {
         logger,
         preserveUnownedHooks: config.getPreserveUnownedHooks(),
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
@@ -484,7 +510,7 @@ function buildPermissionsStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
@@ -513,7 +539,7 @@ function buildChecksStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),
@@ -542,7 +568,7 @@ function buildWorkflowsStrategy(ctx: ConvertContext) {
         dryRun,
         logger,
       }),
-    loadSource: (p) => p.loadToolFiles(),
+    loadSource: (p) => loadToolFilesInsideRoot({ processor: p, global, logger }),
     toRulesync: (p, files) => p.convertToolFilesToRulesyncFiles(files),
     fromRulesync: (p, files) => p.convertRulesyncFilesToToolFiles(files),
     write: (p, files) => p.writeAiFiles(files),

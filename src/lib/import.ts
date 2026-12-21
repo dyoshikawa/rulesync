@@ -35,6 +35,7 @@ import {
 } from "../utils/rulesync-source-path.js";
 import { resolveToolOutputRoot } from "../utils/tool-output-root.js";
 import { recordRunFeatures, resetRunWarningState } from "../utils/warned-once.js";
+import { dropToolFilesResolvingOutsideRoot } from "./tool-file-containment.js";
 
 async function applyRulesyncSourcePath<T extends RulesyncFile>({
   files,
@@ -236,9 +237,19 @@ async function importRulesCore(params: {
   };
   const rulesProcessor = new RulesProcessor(baseParams);
 
-  const loadedToolFiles = await rulesProcessor.loadToolFiles();
-  if (loadedToolFiles.length === 0) {
+  const foundToolFiles = await rulesProcessor.loadToolFiles();
+  if (foundToolFiles.length === 0) {
     logger.warn(`No rule files found for ${tool}. Skipping import.`);
+    return 0;
+  }
+  // A rule file linked out of its output root is not copied into `.rulesync/`.
+  const loadedToolFiles = await dropToolFilesResolvingOutsideRoot({
+    files: foundToolFiles,
+    global,
+    operation: "import",
+    logger,
+  });
+  if (loadedToolFiles.length === 0) {
     return 0;
   }
 
@@ -457,9 +468,19 @@ async function runFeatureImport({
 
   const processor = strategy.createProcessor({ config, tool, global, logger });
 
-  const toolFiles = await processor.loadToolFiles();
-  if (toolFiles.length === 0) {
+  const foundToolFiles = await processor.loadToolFiles();
+  if (foundToolFiles.length === 0) {
     logger.warn(`No ${strategy.missingLabel} found for ${tool}. Skipping import.`);
+    return 0;
+  }
+  // A tool file linked out of its output root is not copied into `.rulesync/`.
+  const toolFiles = await dropToolFilesResolvingOutsideRoot({
+    files: foundToolFiles,
+    global,
+    operation: "import",
+    logger,
+  });
+  if (toolFiles.length === 0) {
     return 0;
   }
 

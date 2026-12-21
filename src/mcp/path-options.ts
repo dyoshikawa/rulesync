@@ -1,6 +1,7 @@
 import { lstat, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import type { Config } from "../config/config.js";
 import { redactSourceForLog } from "../lib/source-credentials.js";
 
 /**
@@ -72,6 +73,35 @@ export async function assertPathOptionsWithinCwd({
   for (const path of paths ?? []) {
     await assertPathOptionWithinCwd({ path, label });
   }
+}
+
+/**
+ * Confines the roots a configuration file the MCP caller chose (through
+ * `configPath`, or an `inputRoot` that anchors the lookup) resolved to: the
+ * file itself, its `outputRoots` and its `inputRoots`, with the
+ * `rulesync.local.jsonc` beside it merged in. Such a file is effectively
+ * caller-supplied, and one the agent points at (inside `node_modules`, say,
+ * or written through `skill put`) could otherwise carry absolute roots
+ * anywhere on the machine. The project's own default configuration is the
+ * user's, so callers skip this when the caller did not choose the file. Under
+ * `global` the resolver replaces the output roots with the home directory,
+ * which is not the caller's choice and is left alone.
+ */
+export async function assertConfigRootsWithinCwd({ config }: { config: Config }): Promise<void> {
+  await assertPathOptionWithinCwd({
+    path: config.getConfigFilePath(),
+    label: "configPath (as resolved)",
+  });
+  if (!config.getGlobal()) {
+    await assertPathOptionsWithinCwd({
+      paths: config.getOutputRoots(),
+      label: "outputRoots (as resolved from the configuration file)",
+    });
+  }
+  await assertPathOptionsWithinCwd({
+    paths: config.getInputRoots(),
+    label: "inputRoots (as resolved from the configuration file)",
+  });
 }
 
 function isWithin({ root, path }: { root: string; path: string }): boolean {

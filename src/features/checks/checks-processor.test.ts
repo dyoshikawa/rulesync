@@ -9,8 +9,9 @@ import {
   RULESYNC_RELATIVE_DIR_PATH,
 } from "../../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../../utils/file.js";
+import { ensureDir, readFileContent, writeFileContent } from "../../utils/file.js";
 import { ConsoleLogger } from "../../utils/logger.js";
+import { renderCodexReviewSection } from "../shared/codex-review-section.js";
 import { AmpCheck } from "./amp-check.js";
 import { ChecksProcessor } from "./checks-processor.js";
 import { RulesyncCheck } from "./rulesync-check.js";
@@ -305,3 +306,58 @@ Look for issues.
     expect(processor.hasRulesyncSourceLoadFailure()).toBe(false);
   });
 });
+
+describe.skipIf(process.platform === "win32")(
+  "ChecksProcessor orphan sweep of a linked Codex CLI AGENTS.md",
+  () => {
+    let testDir: string;
+    let projectDir: string;
+    let cleanup: () => Promise<void>;
+
+    beforeEach(async () => {
+      ({ testDir, cleanup } = await setupTestDirectory());
+      projectDir = join(testDir, "project");
+      await ensureDir(projectDir);
+      vi.spyOn(process, "cwd").mockReturnValue(projectDir);
+    });
+
+    afterEach(async () => {
+      await cleanup();
+      vi.restoreAllMocks();
+    });
+
+    const agentsMdWithChecks = `# Outside notes\n\n${renderCodexReviewSection("### Review\n\nCheck it.")}`;
+
+    const sweep = async (dryRun: boolean): Promise<number> => {
+      const processor = new ChecksProcessor({
+        outputRoot: projectDir,
+        toolTarget: "codexcli",
+        dryRun,
+        logger,
+      });
+      return processor.removeOrphanAiFiles(
+        await processor.loadToolFiles({ forDeletion: true }),
+        [],
+      );
+    };
+
+    it("leaves a file outside the project that AGENTS.md links to as it is", async () => {
+      const outsideFile = join(testDir, "outside", "AGENTS.md");
+      await writeFileContent(outsideFile, agentsMdWithChecks);
+      await symlink(outsideFile, join(projectDir, "AGENTS.md"));
+
+      expect(await sweep(true)).toBe(0);
+      expect(await sweep(false)).toBe(0);
+      expect(await readFileContent(outsideFile)).toBe(agentsMdWithChecks);
+    });
+
+    it("still removes the Codex review section from a plain AGENTS.md", async () => {
+      const agentsMd = join(projectDir, "AGENTS.md");
+      await writeFileContent(agentsMd, agentsMdWithChecks);
+
+      expect(await sweep(false)).toBe(1);
+      expect(await readFileContent(agentsMd)).not.toContain("Check it.");
+      expect(await readFileContent(agentsMd)).toContain("# Outside notes");
+    });
+  },
+);

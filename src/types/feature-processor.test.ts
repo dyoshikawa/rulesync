@@ -544,6 +544,115 @@ describe("FeatureProcessor", () => {
       },
     );
 
+    describe("an orphan whose removal rewrites it, keeping the rest of its content", () => {
+      /** An orphan like Codex CLI's `AGENTS.md`: removing it takes out rulesync's block only. */
+      const createRewrittenOrphan = (filePath: string, outputRoot: string): AiFile =>
+        Object.assign(createMockFile(filePath, { outputRoot }), {
+          keepsContentOnRemoval: () => true,
+          composeContentAfterRemoval: () => ({ action: "rewrite" as const, content: "rest\n" }),
+        });
+
+      beforeEach(() => {
+        vi.mocked(readFileContentOrNull).mockResolvedValue("block\nrest\n");
+      });
+
+      it.skipIf(process.platform === "win32").each([false, true])(
+        "should not rewrite a file the orphan links to outside the output root (dryRun: %s)",
+        async (dryRun) => {
+          const logger = createMockLogger();
+          const root = join(testDir, "root");
+          const outside = join(testDir, "outside.md");
+          await mkdir(root, { recursive: true });
+          await writeFile(outside, "block\nrest\n");
+          const linkPath = join(root, "AGENTS.md");
+          await symlink(outside, linkPath);
+          const processor = new GlobalTestProcessor({ logger, outputRoot: root, dryRun });
+
+          const count = await processor.removeOrphanAiFiles(
+            [createRewrittenOrphan(linkPath, root)],
+            [],
+          );
+
+          // Refused before the read and the dry-run report, so `--check` and
+          // a real run agree, in global scope too.
+          expect(count).toBe(0);
+          expect(readFileContentOrNull).not.toHaveBeenCalled();
+          expect(writeFileContent).not.toHaveBeenCalled();
+          expect(processor.getSweepWrites().paths).toEqual([]);
+          expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining("Would rewrite"));
+          expect(logger.warn).toHaveBeenCalledWith(
+            `Refusing to write ${JSON.stringify(linkPath)}: it resolves outside ` +
+              `${JSON.stringify(root)} through a symbolic link`,
+          );
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "should not rewrite an orphan that is a link inside the output root in project scope",
+        async () => {
+          const logger = createMockLogger();
+          const root = join(testDir, "root");
+          await mkdir(join(root, ".claude"), { recursive: true });
+          await writeFile(join(root, ".claude", "CLAUDE.md"), "block\nrest\n");
+          const linkPath = join(root, "AGENTS.md");
+          await symlink(join(".claude", "CLAUDE.md"), linkPath);
+          const processor = new TestProcessor({ logger, outputRoot: root });
+
+          const count = await processor.removeOrphanAiFiles(
+            [createRewrittenOrphan(linkPath, root)],
+            [],
+          );
+
+          expect(count).toBe(0);
+          expect(readFileContentOrNull).not.toHaveBeenCalled();
+          expect(writeFileContent).not.toHaveBeenCalled();
+          expect(tryRemoveFile).not.toHaveBeenCalled();
+          expect(logger.warn).toHaveBeenCalledWith(
+            `Refusing to rewrite ${JSON.stringify(linkPath)}: it is a symbolic link`,
+          );
+        },
+      );
+
+      it.skipIf(process.platform === "win32")(
+        "should rewrite an orphan that is a link inside the output root in global scope",
+        async () => {
+          const logger = createMockLogger();
+          const root = join(testDir, "root");
+          await mkdir(join(root, "dotfiles"), { recursive: true });
+          await writeFile(join(root, "dotfiles", "AGENTS.md"), "block\nrest\n");
+          const linkPath = join(root, "AGENTS.md");
+          await symlink(join("dotfiles", "AGENTS.md"), linkPath);
+          const processor = new GlobalTestProcessor({ logger, outputRoot: root });
+
+          const count = await processor.removeOrphanAiFiles(
+            [createRewrittenOrphan(linkPath, root)],
+            [],
+          );
+
+          expect(count).toBe(1);
+          expect(writeFileContent).toHaveBeenCalledExactlyOnceWith(linkPath, "rest\n");
+        },
+      );
+
+      it("should rewrite an orphan that is not a link", async () => {
+        const logger = createMockLogger();
+        const root = join(testDir, "root");
+        await mkdir(root, { recursive: true });
+        const filePath = join(root, "AGENTS.md");
+        await writeFile(filePath, "block\nrest\n");
+        const processor = new TestProcessor({ logger, outputRoot: root });
+
+        const count = await processor.removeOrphanAiFiles(
+          [createRewrittenOrphan(filePath, root)],
+          [],
+        );
+
+        expect(count).toBe(1);
+        expect(writeFileContent).toHaveBeenCalledExactlyOnceWith(filePath, "rest\n");
+        expect(logger.warn).not.toHaveBeenCalled();
+      });
+    });
+
     it("should not remove any files when existing is empty", async () => {
       const processor = new TestProcessor({ logger: createMockLogger(), outputRoot: testDir });
 

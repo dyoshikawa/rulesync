@@ -1,11 +1,13 @@
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RULESYNC_CONFIG_RELATIVE_FILE_PATH } from "../constants/rulesync-paths.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
-import { ensureDir, writeFileContent } from "../utils/file.js";
+import { ensureDir, fileExists, writeFileContent } from "../utils/file.js";
 import { executeImport, type McpImportResult } from "./import.js";
+import { ruleTools } from "./rules.js";
 
 const { getHomeDirectoryMock } = vi.hoisted(() => {
   return {
@@ -202,6 +204,38 @@ This is a test rule file.
       expect(result.success).toBe(true);
       expect(result.warnings).toBeUndefined();
     });
+
+    it.skipIf(process.platform === "win32")(
+      "does not import a rule linked outside the project, so a later get cannot return it",
+      async () => {
+        const outside = await setupTestDirectory();
+        try {
+          await writeFileContent(
+            join(outside.testDir, "secret.md"),
+            "# Secret\n\nOUTSIDE-SECRET\n",
+          );
+          await ensureDir(join(testDir, ".claude", "rules"));
+          await symlink(
+            join(outside.testDir, "secret.md"),
+            join(testDir, ".claude", "rules", "k.md"),
+          );
+
+          const result = await executeImport({ target: "claudecode", features: ["rules"] });
+
+          expect(result.success).toBe(true);
+          expect(result.result?.rulesCount).toBe(0);
+          expect(result.warnings).toEqual([
+            expect.stringContaining('Skipping ".claude/rules/k.md" on import'),
+          ]);
+          expect(await fileExists(join(testDir, ".rulesync", "rules", "k.md"))).toBe(false);
+          await expect(
+            ruleTools.getRule.execute({ relativePathFromCwd: ".rulesync/rules/k.md" }),
+          ).rejects.toThrow();
+        } finally {
+          await outside.cleanup();
+        }
+      },
+    );
 
     it("should return import counts in result", async () => {
       // Create CLAUDE.md file to import from

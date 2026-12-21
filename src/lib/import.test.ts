@@ -23,6 +23,7 @@ import { RulesyncPermissions } from "../features/permissions/rulesync-permission
 import { RulesProcessor } from "../features/rules/rules-processor.js";
 import { SkillsProcessor } from "../features/skills/skills-processor.js";
 import { SubagentsProcessor } from "../features/subagents/subagents-processor.js";
+import { createStubToolFile } from "../test-utils/mock-feature-processor.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
 import { PACKAGING_TOOL_TARGETS } from "../types/tool-targets.js";
@@ -43,7 +44,7 @@ const createStubRulesyncItem = (label: string) => ({
 const createMockProcessor = ({
   convertedFiles = [createStubRulesyncItem("rulesync")],
 }: { convertedFiles?: unknown[] } = {}) => ({
-  loadToolFiles: vi.fn().mockResolvedValue([{ file: "tool" }]),
+  loadToolFiles: vi.fn().mockResolvedValue([createStubToolFile("tool")]),
   convertToolFilesToRulesyncFiles: vi.fn().mockResolvedValue(convertedFiles),
   writeAiFiles: vi.fn().mockResolvedValue({ count: 1, paths: [] }),
   warnForFoldImportDuplicationRisk: vi.fn().mockResolvedValue(undefined),
@@ -331,10 +332,11 @@ describe("importFromTool", () => {
 
     it("should import only the tool files the duplicate check keeps", async () => {
       mockConfig.getFeatures.mockReturnValue(["rules"]);
-      const kept = { file: "kept" };
+      const kept = createStubToolFile("kept");
+      const loop = createStubToolFile("loop.md");
       const importProcessor = {
         ...createMockProcessor(),
-        loadToolFiles: vi.fn().mockResolvedValue([kept, { file: "loop.md" }]),
+        loadToolFiles: vi.fn().mockResolvedValue([kept, loop]),
       };
       const checkProcessor = {
         ...createMockProcessor(),
@@ -350,17 +352,14 @@ describe("importFromTool", () => {
 
       await importFromTool({ logger, config: mockConfig as never, tool: "claudecode" });
 
-      expect(checkProcessor.dropImportsDuplicatingSourceRules).toHaveBeenCalledWith([
-        kept,
-        { file: "loop.md" },
-      ]);
+      expect(checkProcessor.dropImportsDuplicatingSourceRules).toHaveBeenCalledWith([kept, loop]);
       expect(importProcessor.convertToolFilesToRulesyncFiles).toHaveBeenCalledWith([kept]);
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining("Skipped the"));
     });
 
     it("should import every file unchecked, with a warning, when the duplicate check throws", async () => {
       mockConfig.getFeatures.mockReturnValue(["rules"]);
-      const loaded = [{ file: "loop.md" }];
+      const loaded = [createStubToolFile("loop.md")];
       const importProcessor = {
         ...createMockProcessor(),
         loadToolFiles: vi.fn().mockResolvedValue(loaded),

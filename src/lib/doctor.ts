@@ -18,6 +18,7 @@ import {
   RULESYNC_CONFIG_RELATIVE_FILE_PATH,
   RULESYNC_CONFIG_SCHEMA_URL,
   RULESYNC_LOCAL_CONFIG_RELATIVE_FILE_PATH,
+  RULESYNC_RELATIVE_DIR_PATH,
 } from "../constants/rulesync-paths.js";
 import {
   findProjectInstructionBudgetFindings,
@@ -895,12 +896,59 @@ function readDoctorInputRootConfig(config: Record<string, unknown> | undefined):
 }
 
 /**
+ * The configuration file `doctor` reads for `configPath` (the project's
+ * `rulesync.jsonc` when it is absent) and the `rulesync.local.jsonc` beside it,
+ * as absolute paths.
+ */
+export function resolveDoctorConfigFilePaths(configPath: string | undefined): {
+  configFilePath: string;
+  localConfigFilePath: string;
+} {
+  const configFilePath = resolvePath(
+    configPath ?? RULESYNC_CONFIG_RELATIVE_FILE_PATH,
+    process.cwd(),
+  );
+  return {
+    configFilePath,
+    localConfigFilePath: join(dirname(configFilePath), RULESYNC_LOCAL_CONFIG_RELATIVE_FILE_PATH),
+  };
+}
+
+/**
+ * Every input root the configuration file for `configPath` and the
+ * `rulesync.local.jsonc` beside it declare, read as leniently as
+ * {@link checkInputRootExists} reads them and spelled as the directories it
+ * stats (an `inputRoot` stands for the `.rulesync` directory in it). That
+ * check runs before the configuration is resolved, and still runs when it does
+ * not resolve, so the MCP server confines these paths before it lets `doctor`
+ * look at any of them.
+ */
+export async function listDeclaredInputRootPaths(
+  configPath: string | undefined,
+): Promise<string[]> {
+  const { configFilePath, localConfigFilePath } = resolveDoctorConfigFilePaths(configPath);
+  const paths: string[] = [];
+  for (const filePath of [configFilePath, localConfigFilePath]) {
+    if (!(await fileExists(filePath))) continue;
+    const { inputRoot, inputRoots } = readDoctorInputRootConfig(
+      parseConfigObjectForMerge(await readFileContent(filePath)),
+    );
+    // An empty value is reported as an error of its own and never resolved.
+    if (inputRoot !== undefined && inputRoot !== "") {
+      paths.push(join(inputRoot, RULESYNC_RELATIVE_DIR_PATH));
+    }
+    paths.push(...(inputRoots ?? []).filter((entry) => entry !== ""));
+  }
+  return paths;
+}
+
+/**
  * Resolve the config the generated-output checks run against. A config that
  * does not resolve yields the error instead: the config checks above passed,
  * so nothing has reported it yet (an environment variable such as `KIRO_HOME`
  * or `CLAUDE_CONFIG_DIR` overlapping an input root, for example).
  */
-async function resolveConfigQuietly(
+export async function resolveConfigQuietly(
   configPath: string | undefined,
 ): Promise<{ config: Config } | { error: unknown }> {
   try {
@@ -1007,12 +1055,8 @@ function reportDiagnostics({
  */
 export async function doctorCommand(logger: Logger, options: DoctorOptions): Promise<void> {
   const cwd = process.cwd();
-  const configPath = options.configPath ?? RULESYNC_CONFIG_RELATIVE_FILE_PATH;
-  const validatedConfigPath = resolvePath(configPath, cwd);
-  const localConfigPath = join(
-    dirname(validatedConfigPath),
-    RULESYNC_LOCAL_CONFIG_RELATIVE_FILE_PATH,
-  );
+  const { configFilePath: validatedConfigPath, localConfigFilePath: localConfigPath } =
+    resolveDoctorConfigFilePaths(options.configPath);
 
   const toDisplayPath = (absolutePath: string): string => {
     const relativePath = relative(cwd, absolutePath);
