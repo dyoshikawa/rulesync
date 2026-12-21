@@ -377,6 +377,18 @@ describe("OpencodePermissions (OpenCode V2 permissions array)", () => {
     ]);
   });
 
+  it("orders a wildcard key by the V2 actions it matches, so its allow cannot override them", async () => {
+    const instance = await generate({
+      permission: { bash: { "rm *": "deny" }, "s*": { "*": "allow" } },
+    });
+
+    // V2 evaluates `bash` as `shell`, which `s*` matches.
+    expect(instance.getJson().permissions).toEqual([
+      { action: "s*", resource: "*", effect: "allow" },
+      { action: "shell", resource: "rm *", effect: "deny" },
+    ]);
+  });
+
   it("orders the all-tools rules allow, ask, deny and warns that a carve-out is overridden", async () => {
     const logger = { warn: vi.fn() };
     const instance = await generate(

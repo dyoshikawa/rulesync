@@ -85,6 +85,16 @@ describe("FxPermissions", () => {
     });
   });
 
+  it("should compare the key order of its ordered subtree when checking for changes", async () => {
+    // fx flattens `permission` in key order and applies the last match.
+    const permissions = await FxPermissions.fromRulesyncPermissions({
+      outputRoot: testDir,
+      rulesyncPermissions: rulesyncPermissionsFrom({ permission: { bash: { "rm *": "deny" } } }),
+    });
+
+    expect(permissions.getOrderedKeyPaths()).toEqual([["permission"]]);
+  });
+
   it("should write the permission key and keep every other setting", async () => {
     await ensureDir(join(testDir, ".fx"));
     await writeFileContent(

@@ -356,6 +356,44 @@ describe("OpenCodeSubagent", () => {
     ]);
   });
 
+  it("writes the agent's permission rules in their authored order after its tool toggles", () => {
+    const rulesyncSubagent = new RulesyncSubagent({
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+      relativeFilePath: "fetcher.md",
+      frontmatter: {
+        targets: ["*"],
+        name: "fetcher",
+        description: "Fetches",
+        opencode: {
+          tools: { "*": false },
+          permission: {
+            "*": "allow",
+            bash: { "rm *": "deny", "*": "allow" },
+            webfetch: { "*": "allow", "https://example.com/*": "deny" },
+          },
+        },
+      },
+      body: "Fetch",
+      validate: false,
+    });
+
+    const toolSubagent = OpenCodeSubagent.fromRulesyncSubagent({
+      rulesyncSubagent,
+      outputRoot: testDir,
+      relativeDirPath: RULESYNC_SUBAGENTS_RELATIVE_DIR_PATH,
+    }) as OpenCodeSubagent;
+
+    expect(toolSubagent.getFrontmatter().permissions).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "shell", resource: "rm *", effect: "deny" },
+      { action: "shell", resource: "*", effect: "allow" },
+      { action: "webfetch", resource: "*", effect: "allow" },
+      { action: "webfetch", resource: "https://example.com/*", effect: "deny" },
+    ]);
+  });
+
   it("should import V1 frontmatter in the V2 spelling, keeping the name", () => {
     const subagent = new OpenCodeSubagent({
       outputRoot: testDir,
