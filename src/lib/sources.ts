@@ -55,6 +55,7 @@ import {
   resolveFileFeaturePath,
   resolveSkillsPath,
   type SourceSelectionField,
+  type VerifiedSha,
 } from "./sources-artifacts.js";
 import { fetchFilesViaGit, fetchSourceViaGit } from "./sources-git.js";
 import { fetchFilesViaGithub, fetchSource, prefetchGithubSources } from "./sources-github.js";
@@ -817,6 +818,9 @@ async function fetchSingleSource(params: {
   // its ref. Later features reuse that exact ref, so one source cannot mix
   // artifacts from two SHAs, and re-fetch on `--update` at it.
   let refResolved = false;
+  // The commit an earlier feature resolved, or checked against the ref's
+  // history: a later one fetching it needs no second check.
+  let verifiedSha: VerifiedSha;
   if (filters.skills !== undefined) {
     const result = await fetchSourceByTransport({
       sourceEntry: { ...sourceEntry, skills: filters.skills },
@@ -828,9 +832,11 @@ async function fetchSingleSource(params: {
       alreadyFetchedSkillNames: params.alreadyFetchedSkillNames,
       updateSources: params.updateSources,
       frozen: params.frozen,
+      verifiedSha,
       logger: params.logger,
     });
     updatedLock = result.updatedLock;
+    verifiedSha = result.verifiedSha;
     skillCount = result.skillCount;
     fetchedSkillNames = result.fetchedSkillNames;
     refResolved = true;
@@ -863,9 +869,11 @@ async function fetchSingleSource(params: {
       updateSources: refResolved ? false : params.updateSources,
       forceRefetch: refResolved && params.updateSources,
       frozen: params.frozen,
+      verifiedSha,
       logger: params.logger,
     });
     updatedLock = result.updatedLock;
+    verifiedSha = result.verifiedSha;
     fileCounts[feature] = result.count;
     fetchedFileNames[feature] = result.fetchedNames;
     refResolved = true;
@@ -1077,8 +1085,14 @@ async function fetchSourceByTransport(params: {
   alreadyFetchedSkillNames: Set<string>;
   updateSources: boolean;
   frozen: boolean;
+  verifiedSha: VerifiedSha;
   logger: Logger;
-}): Promise<{ skillCount: number; fetchedSkillNames: string[]; updatedLock: SourcesLock }> {
+}): Promise<{
+  skillCount: number;
+  fetchedSkillNames: string[];
+  updatedLock: SourcesLock;
+  verifiedSha: VerifiedSha;
+}> {
   const {
     sourceEntry,
     lockKey,
@@ -1089,6 +1103,7 @@ async function fetchSourceByTransport(params: {
     alreadyFetchedSkillNames,
     updateSources,
     frozen,
+    verifiedSha,
     logger,
   } = params;
   const transport = getSourceTransport(sourceEntry);
@@ -1102,6 +1117,7 @@ async function fetchSourceByTransport(params: {
       alreadyFetchedSkillNames,
       updateSources,
       frozen,
+      verifiedSha,
       logger,
     });
   }
@@ -1115,6 +1131,7 @@ async function fetchSourceByTransport(params: {
     alreadyFetchedSkillNames,
     updateSources,
     frozen,
+    verifiedSha,
     logger,
   });
 }
@@ -1246,8 +1263,14 @@ async function fetchFilesByTransport(params: {
   updateSources: boolean;
   forceRefetch: boolean;
   frozen: boolean;
+  verifiedSha: VerifiedSha;
   logger: Logger;
-}): Promise<{ count: number; fetchedNames: string[]; updatedLock: SourcesLock }> {
+}): Promise<{
+  count: number;
+  fetchedNames: string[];
+  updatedLock: SourcesLock;
+  verifiedSha: VerifiedSha;
+}> {
   if (getSourceTransport(params.sourceEntry) === "git") {
     return fetchFilesViaGit(params);
   }

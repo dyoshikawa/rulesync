@@ -1,3 +1,4 @@
+// cspell:ignore uploadpack -- the git config section of upload-pack (uploadpack.allowFilter)
 import { execFile } from "node:child_process";
 import { isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
@@ -24,8 +25,19 @@ import { redactSourceForLog, redactSourceInError } from "./source-credentials.js
 
 const execFileAsync = promisify(execFile);
 
-/** Timeout for all git CLI operations (60 seconds). */
+/** Timeout for git CLI operations (60 seconds), except fetching a ref's history. */
 const GIT_TIMEOUT_MS = 60_000;
+
+/** Timeout for one fetch of a ref's history to check a locked commit (5 minutes). */
+const GIT_HISTORY_TIMEOUT_MS = 300_000;
+
+/**
+ * The depths a clone is deepened to, one after the other, to find a locked
+ * commit among the ancestors of the ref's tip, before its whole history is
+ * fetched. A lockfile is usually a few commits behind, so most checks stop at
+ * the first step instead of downloading a large repository's history.
+ */
+const HISTORY_DEPTHS = [64, 512, 4096] as const;
 
 const ALLOWED_URL_SCHEMES =
   /^(https?:\/\/|ssh:\/\/|git:\/\/|file:\/\/\/).+$|^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9.-]+:[a-zA-Z0-9_.+/~-]+$/;
@@ -163,6 +175,18 @@ function parseLsRemote(stdout: string): Map<string, string> {
 }
 
 export async function resolveRefToSha(url: string, ref: string): Promise<string> {
+  return (await resolveRefTarget(url, ref)).sha;
+}
+
+/**
+ * Resolve a branch or tag name to the commit it points at, and tell whether it
+ * names a tag. A name that is both a branch and a tag is refused when they
+ * point at different commits.
+ */
+export async function resolveRefTarget(
+  url: string,
+  ref: string,
+): Promise<{ sha: string; isTag: boolean }> {
   validateGitUrl(url);
   validateRef(ref);
   await checkGitAvailable();
@@ -193,9 +217,9 @@ export async function resolveRefToSha(url: string, ref: string): Promise<string>
       `Ref "${ref}" is ambiguous in ${redactSourceForLog(url)}: a branch and a tag of that name point at different commits.`,
     );
   }
-  const sha = tagSha ?? branchSha;
-  if (!sha) throw new GitClientError(`Ref "${ref}" not found in ${redactSourceForLog(url)}`);
-  return sha;
+  if (tagSha) return { sha: tagSha, isTag: true };
+  if (branchSha) return { sha: branchSha, isTag: false };
+  throw new GitClientError(`Ref "${ref}" not found in ${redactSourceForLog(url)}`);
 }
 
 /**
@@ -260,24 +284,36 @@ export type GitSkillFile = {
  * files so a mutable branch cannot drift from its lockfile SHA.
  *
  * `resolvedRef` must be the tip of `ref` or one of its ancestors, and it is
- * never fetched by id: a remote also serves commits that no branch or tag
- * holds (a pull-request ref, an unreferenced object, on GitHub any commit of
- * the fork network), and a lockfile pinning one of them would otherwise
- * install its files under the source's name. So `ref` must come from the
- * manifest or the remote, never from a lockfile.
+ * not fetched by id: a remote also serves commits that no branch or tag holds
+ * (a pull-request ref, an unreferenced object, on GitHub any commit of the
+ * fork network), and a lockfile pinning one of them would otherwise install
+ * its files under the source's name. So `ref` must come from the manifest or
+ * the remote, never from a lockfile.
+ *
+ * `refTip`, when given, is the commit `ref` was resolved to with
+ * {@link resolveRefTarget} or {@link resolveDefaultRef}, and the clone must
+ * start there: `git clone --branch` takes a branch over a tag of the same
+ * name, so without it a branch could stand in for the tag the ref was
+ * checked as.
  */
 export async function fetchSkillFiles(params: {
   url: string;
   ref: string;
   resolvedRef?: string;
+  refTip?: string;
   skillsPath: string;
   logger?: Logger;
 }): Promise<GitSkillFile[]> {
-  const { url, ref, resolvedRef, skillsPath, logger } = params;
+  const { url, ref, resolvedRef, refTip, skillsPath, logger } = params;
   validateGitUrl(url, { logger });
   validateRef(ref);
-  if (resolvedRef !== undefined && !/^[0-9a-f]{40}$/.test(resolvedRef)) {
-    throw new GitClientError(`Invalid resolvedRef "${resolvedRef}": expected a commit SHA`);
+  for (const [name, sha] of [
+    ["resolvedRef", resolvedRef],
+    ["refTip", refTip],
+  ] as const) {
+    if (sha !== undefined && !/^[0-9a-f]{40}$/.test(sha)) {
+      throw new GitClientError(`Invalid ${name} "${sha}": expected a commit SHA`);
+    }
   }
   if (skillsPath.split(/[/\\]/).includes("..") || isAbsolute(skillsPath)) {
     throw new GitClientError(
@@ -318,6 +354,9 @@ export async function fetchSkillFiles(params: {
       ],
       { timeout: GIT_TIMEOUT_MS },
     );
+    if (refTip !== undefined) {
+      await assertCloneStartsAt({ cloneDir: tmpDir, commit: refTip, ref, url });
+    }
     if (resolvedRef !== undefined) {
       await assertCommitInClonedHistory({ cloneDir: tmpDir, commit: resolvedRef, ref, url });
     }
@@ -377,11 +416,56 @@ export async function fetchSkillFiles(params: {
   }
 }
 
+/** Run git in a clone. */
+function gitIn(params: {
+  cloneDir: string;
+  args: string[];
+  env?: NodeJS.ProcessEnv;
+  timeout?: number;
+}): Promise<{ stdout: string; stderr: string }> {
+  const { cloneDir, args, env, timeout = GIT_TIMEOUT_MS } = params;
+  return execFileAsync("git", ["-C", cloneDir, ...args], { timeout, env });
+}
+
+/** Check that the clone in `cloneDir`, made at `ref`, starts at `commit`. */
+async function assertCloneStartsAt(params: {
+  cloneDir: string;
+  commit: string;
+  ref: string;
+  url: string;
+}): Promise<void> {
+  const { cloneDir, commit, ref, url } = params;
+  const { stdout } = await gitIn({ cloneDir, args: ["rev-parse", "HEAD"] });
+  const tip = stdout.trim();
+  if (tip !== commit) {
+    throw new GitClientError(
+      `Cloned ${quoteForLog(ref)} of ${redactSourceForLog(url)} at ${tip || "(unknown)"}, but it was resolved to ${commit}: it may have moved meanwhile, so try again.`,
+    );
+  }
+}
+
+/**
+ * For each ref tip and commit already checked in this run, the index in
+ * {@link HISTORY_DEPTHS} whose depth held the commit, so a source fetched for
+ * more than one feature goes straight to that depth after its first check.
+ */
+const historyDepthSteps = new Map<string, number>();
+
+/** Forget the depths found by earlier history checks (for testing). */
+export function resetGitHistoryDepths(): void {
+  historyDepthSteps.clear();
+}
+
 /**
  * Check that `commit` is the tip of the shallow clone in `cloneDir`, made at
- * `ref`, or one of its ancestors. Only when it is not the tip is the rest of the
- * ref's history fetched to test ancestry: commits and trees only, since the
- * clone filters out file contents.
+ * `ref`, or one of its ancestors. Only when it is not the tip is the ref's
+ * history fetched, deeper and deeper ({@link HISTORY_DEPTHS}, then the rest)
+ * until it holds the commit. Those fetches ask for the commits alone: the
+ * check only walks commits, and the trees and file contents of the commit
+ * checked out afterwards are fetched as the clone needs them. A server
+ * without partial clone support (e.g. plain `git daemon` or `file://`
+ * without `uploadpack.allowFilter`) ignores that filter and sends the
+ * commits' trees and file contents too.
  */
 async function assertCommitInClonedHistory(params: {
   cloneDir: string;
@@ -390,32 +474,60 @@ async function assertCommitInClonedHistory(params: {
   url: string;
 }): Promise<void> {
   const { cloneDir, commit, ref, url } = params;
-  const git = (args: string[], env?: NodeJS.ProcessEnv) =>
-    execFileAsync("git", ["-C", cloneDir, ...args], { timeout: GIT_TIMEOUT_MS, env });
-  const { stdout: tip } = await git(["rev-parse", "HEAD"]);
-  if (tip.trim() === commit) {
+  const { stdout: tipOutput } = await gitIn({ cloneDir, args: ["rev-parse", "HEAD"] });
+  const tip = tipOutput.trim();
+  if (tip === commit) {
     return;
   }
-  const { stdout: shallow } = await git(["rev-parse", "--is-shallow-repository"]);
-  if (shallow.trim() === "true") {
-    await git(["fetch", "--unshallow", "origin"]);
-  }
-  try {
-    // A commit the fetched history lacks is not part of it, so it must not be
-    // fetched by id on demand from the partial clone's remote either.
-    await git(["merge-base", "--is-ancestor", commit, "HEAD"], {
-      ...process.env,
-      GIT_NO_LAZY_FETCH: "1",
-    });
-  } catch (error) {
-    // Exit code 1: not an ancestor. 128: not in the clone at all.
-    const code = error instanceof Error && "code" in error ? error.code : undefined;
-    if (code === 1 || code === 128) {
+  const isAncestor = async (): Promise<boolean> => {
+    try {
+      // A commit the fetched history lacks is not part of it so far, so it
+      // must not be fetched by id on demand from the partial clone's remote.
+      // (git before 2.44 ignores GIT_NO_LAZY_FETCH and fetches it, but still
+      // tells it is not an ancestor.)
+      await gitIn({
+        cloneDir,
+        args: ["merge-base", "--is-ancestor", commit, "HEAD"],
+        env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
+      });
+      return true;
+    } catch (error) {
+      // Exit code 1: not an ancestor. 128: not in the clone (yet).
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      if (code === 1 || code === 128) {
+        return false;
+      }
+      throw error;
+    }
+  };
+  const isShallow = async (): Promise<boolean> => {
+    const { stdout } = await gitIn({ cloneDir, args: ["rev-parse", "--is-shallow-repository"] });
+    return stdout.trim() === "true";
+  };
+  const key = JSON.stringify([url, tip, commit]);
+  // Each step deepens the clone to the next depth; the last one fetches the
+  // rest of the history.
+  let step = historyDepthSteps.get(key) ?? 0;
+  while (!(await isAncestor())) {
+    if (step > HISTORY_DEPTHS.length || !(await isShallow())) {
       throw new GitCommitNotInHistoryError(
         `Commit ${commit} is not in the history of ${quoteForLog(ref)} in ${redactSourceForLog(url)}`,
       );
     }
-    throw error;
+    const depth = HISTORY_DEPTHS[step];
+    await gitIn({
+      cloneDir,
+      args: [
+        "fetch",
+        "--no-tags",
+        "--filter=tree:0",
+        depth === undefined ? "--unshallow" : `--depth=${depth}`,
+        "origin",
+      ],
+      timeout: GIT_HISTORY_TIMEOUT_MS,
+    });
+    historyDepthSteps.set(key, step);
+    step++;
   }
 }
 
