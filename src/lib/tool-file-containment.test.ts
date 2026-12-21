@@ -1,11 +1,12 @@
 import { symlink } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { Config, type ConfigParams } from "../config/config.js";
 import { createMockLogger } from "../test-utils/mock-logger.js";
 import { setupTestDirectory } from "../test-utils/test-directories.js";
+import { ALL_TOOL_TARGETS } from "../types/tool-targets.js";
 import {
   directoryExists,
   ensureDir,
@@ -17,9 +18,30 @@ import {
 import { convertFromTool } from "./convert.js";
 import { importFromTool } from "./import.js";
 
-const { getHomeDirectoryMock } = vi.hoisted(() => ({
+const { getHomeDirectoryMock, loadedPaths } = vi.hoisted(() => ({
   getHomeDirectoryMock: vi.fn(),
+  /** The path of every file or skill directory a confined load reported. */
+  loadedPaths: [] as string[],
 }));
+
+vi.mock("./tool-file-containment.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./tool-file-containment.js")>();
+  const pathOf = (item: unknown): string => {
+    const loaded = item as { getFilePath?: () => string; getDirPath?: () => string };
+    return loaded.getFilePath?.() ?? loaded.getDirPath?.() ?? "";
+  };
+  return {
+    ...actual,
+    // Passed through, recording what each load reported.
+    loadInsideOutputRoot: async (
+      params: Parameters<typeof actual.loadInsideOutputRoot<unknown>>[0],
+    ) => {
+      const loaded = await actual.loadInsideOutputRoot(params);
+      loadedPaths.push(...loaded.map(pathOf));
+      return loaded;
+    },
+  };
+});
 
 vi.mock("../utils/file.js", async () => {
   const actual = await vi.importActual<typeof import("../utils/file.js")>("../utils/file.js");
@@ -54,6 +76,7 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
     await cleanup();
     vi.restoreAllMocks();
     getHomeDirectoryMock.mockReset();
+    loadedPaths.length = 0;
   });
 
   const createConfig = (params: Partial<ConfigParams> = {}): Config =>
@@ -538,6 +561,36 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
       );
     });
 
+    it("does not walk a skill's supporting directory linked outside the project, and reports it once", async () => {
+      await writeFileContent(join(outsideDir, "refs", "a.md"), `${SECRET}\n`);
+      await writeFileContent(join(outsideDir, "refs", "b.md"), `${SECRET}\n`);
+      await writeFileContent(join(outsideDir, "refs", "nested", "c.md"), `${SECRET}\n`);
+      await writeFileContent(
+        join(projectDir, ".claude", "skills", "ok", "SKILL.md"),
+        skillMd("ok"),
+      );
+      await symlink(
+        join(outsideDir, "refs"),
+        join(projectDir, ".claude", "skills", "ok", "refs"),
+        "dir",
+      );
+      const logger = createMockLogger();
+
+      const result = await importFromTool({
+        config: createConfig({ features: ["skills"] }),
+        tool: "claudecode",
+        logger,
+      });
+
+      expect(result.skillsCount).toBe(1);
+      expect(await anyRulesyncFileHoldsSecret()).toBe(false);
+      expect(warnings(logger).filter((message) => message.startsWith("Not reading"))).toEqual([
+        expect.stringMatching(
+          /^Not reading "\.claude\/skills\/ok\/refs" on import: .*symbolic link/,
+        ),
+      ]);
+    });
+
     it("does not convert a supporting file linked outside the project into another tool's skill", async () => {
       await writeFileContent(
         join(projectDir, ".claude", "skills", "ok", "SKILL.md"),
@@ -662,5 +715,84 @@ describe.skipIf(process.platform === "win32")("tool files linked outside the out
         expect.arrayContaining([expect.stringContaining("on convert")]),
       );
     });
+  });
+  describe("the .rulesync/ sources", () => {
+    // The confinement leaves the working directory's `.rulesync/` to the
+    // ownership checks that consult it. That is safe only while no loader
+    // reports a tool file from there: one that globbed into `.rulesync/` and
+    // followed links would carry a linked file past the confinement.
+    it("are never reported as a tool file by any import or convert loader", async () => {
+      const sourcesDir = join(projectDir, ".rulesync");
+      const rule = ["---", "root: true", 'targets: ["*"]', "---", "# Source"].join("\n");
+      for (const relativePath of [
+        join("rules", "overview.md"),
+        join("commands", "c.md"),
+        join("subagents", "a.md"),
+        join("skills", "s", "SKILL.md"),
+        "AGENTS.md",
+        "CLAUDE.md",
+        "GEMINI.md",
+        join("x", "AGENTS.md"),
+        join("x", "CLAUDE.md"),
+        join("x", ".claude", "rules", "k.md"),
+        join("x", ".cursor", "rules", "k.mdc"),
+        join("x", ".github", "copilot-instructions.md"),
+        join("x", ".agents", "skills", "s", "SKILL.md"),
+      ]) {
+        await writeFileContent(join(sourcesDir, relativePath), rule);
+      }
+      await writeFileContent(join(sourcesDir, "mcp.jsonc"), '{ "mcpServers": {} }');
+      await writeFileContent(join(sourcesDir, "hooks.jsonc"), '{ "hooks": {} }');
+      await writeFileContent(join(sourcesDir, ".aiignore"), "secret/\n");
+      // Tool files the loaders do report, so the recording is seen to work.
+      await writeFileContent(join(projectDir, "CLAUDE.md"), "# Project\n");
+      await writeFileContent(join(projectDir, ".claude", "rules", "k.md"), "# Rule\n");
+      await writeFileContent(join(projectDir, "AGENTS.md"), "# Agents\n");
+
+      // A tool that cannot import or convert at project scope must not have
+      // reported a source on the way either, so its failure is not the point.
+      const ignoringFailure = async (run: () => Promise<unknown>): Promise<void> => {
+        try {
+          await run();
+        } catch {
+          // Only what was reported before it matters.
+        }
+      };
+      for (const tool of ALL_TOOL_TARGETS) {
+        // Cursor conflicts with no other target.
+        const toTool = tool === "cursor" ? "agentsmd" : "cursor";
+        await ignoringFailure(
+          async () =>
+            await importFromTool({
+              config: createConfig({ targets: [tool], features: ["*"] }),
+              tool,
+              logger: createMockLogger(),
+            }),
+        );
+        await ignoringFailure(
+          async () =>
+            await convertFromTool({
+              config: createConfig({ targets: [tool, toTool], features: ["*"], dryRun: true }),
+              fromTool: tool,
+              toTools: [toTool],
+              logger: createMockLogger(),
+            }),
+        );
+      }
+
+      expect(loadedPaths).toEqual(
+        expect.arrayContaining([join(projectDir, ".claude", "rules", "k.md")]),
+      );
+      expect(
+        loadedPaths.filter((loadedPath) => {
+          const fromSources = relative(sourcesDir, loadedPath);
+          return !(
+            fromSources === ".." ||
+            fromSources.startsWith(`..${sep}`) ||
+            isAbsolute(fromSources)
+          );
+        }),
+      ).toEqual([]);
+    }, 120_000);
   });
 });

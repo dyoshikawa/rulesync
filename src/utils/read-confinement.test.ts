@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { open, symlink, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -18,6 +20,33 @@ import {
 } from "./file.js";
 import { isReadRefused, withReadConfinement } from "./read-confinement.js";
 
+const { nativeRealpathFailures } = vi.hoisted(() => ({
+  nativeRealpathFailures: new Set<string>(),
+}));
+
+/** The error the native `realpath` gives on some Windows volumes. */
+function nativeRealpathError(path: string): Error {
+  return Object.assign(new Error(`EISDIR: illegal operation on a directory, realpath '${path}'`), {
+    code: "EISDIR",
+  });
+}
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    // The native `realpath`, failing for the paths a test names.
+    realpath: async (...args: Parameters<typeof actual.realpath>) => {
+      if (nativeRealpathFailures.has(String(args[0]))) {
+        throw nativeRealpathError(String(args[0]));
+      }
+      return await actual.realpath(...args);
+    },
+  };
+});
+
+const nativeRealpathSync = realpathSync.native;
+
 describe.skipIf(process.platform === "win32")("withReadConfinement", () => {
   let testDir: string;
   let rootDir: string;
@@ -36,6 +65,8 @@ describe.skipIf(process.platform === "win32")("withReadConfinement", () => {
   });
 
   afterEach(async () => {
+    nativeRealpathFailures.clear();
+    vi.restoreAllMocks();
     await cleanup();
   });
 
@@ -146,6 +177,80 @@ describe.skipIf(process.platform === "win32")("withReadConfinement", () => {
       }
     },
   );
+
+  it.skipIf(process.platform !== "linux")(
+    "refuses a link to a process's standard input on a pipe",
+    async () => {
+      // `/dev/stdin` on a pipe is `/proc/<pid>/fd/0 -> pipe:[N]` (a socket
+      // here): `stat` and a read reach it, and a read would wait on the pipe.
+      const reader = spawn("sleep", ["30"], { stdio: ["pipe", "ignore", "ignore"] });
+      try {
+        await new Promise((resolveSpawn, rejectSpawn) => {
+          reader.once("spawn", resolveSpawn);
+          reader.once("error", rejectSpawn);
+        });
+        await symlink(`/proc/${reader.pid}/fd/0`, join(rootDir, "stdin.md"));
+
+        const { result, onRefused } = await confined(
+          async () => await readFileContentOrNull(join(rootDir, "stdin.md")),
+        );
+
+        expect(result).toBeNull();
+        expect(onRefused).toHaveBeenCalledExactlyOnceWith({
+          filePath: join(rootDir, "stdin.md"),
+          realPath: undefined,
+          rootPath: rootDir,
+        });
+      } finally {
+        reader.kill();
+      }
+    },
+  );
+
+  it("judges by Node's own walk where the native real path fails for another reason", async () => {
+    nativeRealpathFailures.add(join(rootDir, "in.md"));
+    nativeRealpathFailures.add(join(rootDir, "out.md"));
+
+    const { result, onRefused } = await confined(async () => ({
+      inside: await readFileContentOrNull(join(rootDir, "in.md")),
+      outside: await readFileContentOrNull(join(rootDir, "out.md")),
+    }));
+
+    expect(result).toEqual({ inside: "PLAIN\n", outside: null });
+    expect(onRefused).toHaveBeenCalledExactlyOnceWith({
+      filePath: join(rootDir, "out.md"),
+      realPath: join(outsideDir, "secret.md"),
+      rootPath: rootDir,
+    });
+  });
+
+  it("resolves the root and walked directories by Node's own walk where the native one fails", async () => {
+    // A root reached through a link: judged by its spelled path, every file in
+    // it would resolve outside it.
+    const rootLink = join(testDir, "root-link");
+    await symlink(rootDir, rootLink, "dir");
+    await writeFileContent(join(rootDir, "sub", "deep.md"), "DEEP\n");
+    const failing = new Set([rootLink, join(rootLink, "sub")]);
+    vi.spyOn(realpathSync, "native").mockImplementation(((path: string, options?: unknown) => {
+      if (failing.has(String(path))) {
+        throw nativeRealpathError(String(path));
+      }
+      return nativeRealpathSync(path, options as Parameters<typeof nativeRealpathSync>[1]);
+    }) as typeof nativeRealpathSync);
+    const onRefused = vi.fn();
+
+    const { result } = await withReadConfinement({
+      rootPath: rootLink,
+      onRefused,
+      operation: async () => ({
+        plain: await readFileContentOrNull(join(rootLink, "plain.md")),
+        found: await findFilesByGlobs(join(rootLink, "sub", "**", "*.md")),
+      }),
+    });
+
+    expect(result).toEqual({ plain: "PLAIN\n", found: [join(rootLink, "sub", "deep.md")] });
+    expect(onRefused).not.toHaveBeenCalled();
+  });
 
   it("does not walk a directory linked out of the root, and reports it once", async () => {
     await writeFileContent(join(outsideDir, "a.md"), "A\n");

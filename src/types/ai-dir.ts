@@ -541,6 +541,12 @@ async function walkCarriedFiles(
     if (!targetStats.isDirectory() || isNeverCarriedDirName(entryName)) {
       return;
     }
+    // Under a read confinement (`import` and `convert` at project scope), a
+    // directory linked out of the confined root is reported once, by its own
+    // name, and not walked: every file below it would be refused anyway.
+    if (await isReadRefused(child.dirPath)) {
+      return;
+    }
     const { throughPseudoPath, hops } = await resolvesThroughSystemPseudoPath(child.dirPath);
     // Following a chain costs a `lstat`, a `readlink` and a `realpath` per hop,
     // so a directory of long chains buys far more work per entry than a

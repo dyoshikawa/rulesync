@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { realpathSync, statSync } from "node:fs";
+import { realpath as realpathWalk, realpathSync, statSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
 
 /**
  * A scope in which a read through a symbolic link out of one directory is
@@ -22,6 +23,10 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
  * `exemptPaths`, which ownership checks consult) is left alone, and a path
  * that nothing answers for has nothing to read. A path that exists but has no
  * real path to judge (a link to `/dev/stdin` when that is a pipe) is refused.
+ * Where the native `realpath` fails for any other reason than a missing path,
+ * as it does on some Windows volumes (RAM disks, some virtual or cloud drives,
+ * a volume mounted in a folder), Node's own walk with `lstat` and `readlink`
+ * decides instead, so such a volume is not refused wholesale.
  * A link that stays inside the root keeps working.
  *
  * The scope belongs to the asynchronous context `operation` runs in, not to
@@ -40,6 +45,52 @@ type ReadConfinement = {
 };
 
 const readConfinements = new AsyncLocalStorage<ReadConfinement>();
+
+/** Node's own `realpath`, which walks the path with `lstat` and `readlink`. */
+const realpathByWalk = promisify(realpathWalk);
+
+/** Whether a failed `realpath` only says the path, or a part of it, is not there. */
+function isMissingPathError(error: unknown): boolean {
+  const code =
+    typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/**
+ * The real path of `absolutePath`, or `undefined` when it has none: the
+ * native `realpath` first, and Node's own walk when the native one fails for
+ * any other reason than a missing path.
+ */
+async function realPathOf(absolutePath: string): Promise<string | undefined> {
+  try {
+    return await realpath(absolutePath);
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return undefined;
+    }
+  }
+  try {
+    return await realpathByWalk(absolutePath);
+  } catch {
+    return undefined;
+  }
+}
+
+/** {@link realPathOf}, synchronously. */
+function realPathOfSync(absolutePath: string): string | undefined {
+  try {
+    return realpathSync.native(absolutePath);
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return undefined;
+    }
+  }
+  try {
+    return realpathSync(absolutePath);
+  } catch {
+    return undefined;
+  }
+}
 
 function isInside({ rootPath, targetPath }: { rootPath: string; targetPath: string }): boolean {
   const relativePath = relative(rootPath, targetPath);
@@ -72,17 +123,11 @@ export async function withReadConfinement<T>({
   operation: () => Promise<T>;
 }): Promise<{ result: T; refusedPaths: ReadonlySet<string> }> {
   const resolvedRootPath = resolve(rootPath);
-  let realRootPath: string;
-  try {
-    realRootPath = realpathSync.native(resolvedRootPath);
-  } catch {
-    // A root that cannot be resolved does not exist, so nothing inside it does
-    // either and no read reaches the comparison.
-    realRootPath = resolvedRootPath;
-  }
   const confinement: ReadConfinement = {
     rootPath: resolvedRootPath,
-    realRootPath,
+    // A root that cannot be resolved at all does not exist, so nothing inside
+    // it does either and no read reaches the comparison.
+    realRootPath: realPathOfSync(resolvedRootPath) ?? resolvedRootPath,
     exemptPaths: exemptPaths
       .map((exemptPath) => resolve(exemptPath))
       .filter((exemptPath) => !isInside({ rootPath: exemptPath, targetPath: resolvedRootPath })),
@@ -146,20 +191,17 @@ export async function isReadRefused(filePath: string): Promise<boolean> {
   if (confinement === undefined) {
     return false;
   }
-  let realPath: string | undefined;
-  try {
-    realPath = await realpath(absolutePath);
-  } catch {
-    // Only a path `stat` cannot see either is missing (or a link that leads
-    // nowhere): there is nothing to read, and the read reports that itself.
-    if (
-      !(await stat(absolutePath).then(
-        () => true,
-        () => false,
-      ))
-    ) {
-      return false;
-    }
+  const realPath = await realPathOf(absolutePath);
+  // Only a path `stat` cannot see either is missing (or a link that leads
+  // nowhere): there is nothing to read, and the read reports that itself.
+  if (
+    realPath === undefined &&
+    !(await stat(absolutePath).then(
+      () => true,
+      () => false,
+    ))
+  ) {
+    return false;
   }
   return refuses({ confinement, absolutePath, realPath });
 }
@@ -174,10 +216,8 @@ export function isReadRefusedSync(filePath: string): boolean {
   if (confinement === undefined) {
     return false;
   }
-  let realPath: string | undefined;
-  try {
-    realPath = realpathSync.native(absolutePath);
-  } catch {
+  const realPath = realPathOfSync(absolutePath);
+  if (realPath === undefined) {
     try {
       statSync(absolutePath);
     } catch {
