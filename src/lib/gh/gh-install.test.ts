@@ -1048,14 +1048,31 @@ describe("installGh", () => {
     },
   );
 
+  it("refuses to remove a stale file inside a .git directory", async () => {
+    const gitHead = ".agents/skills/s/.git/HEAD";
+    await writeFileContent(join(testDir, gitHead), "ref: refs/heads/main\n");
+    await installWithExtraLockedFiles([gitHead]);
+
+    const localLogger = createMockLogger();
+    await installGh({
+      projectRoot: testDir,
+      sources: [source({ source: "owner/repo" })],
+      options: { update: true },
+      logger: localLogger,
+    });
+
+    expect(await readFileContent(join(testDir, gitHead))).toBe("ref: refs/heads/main\n");
+    expect(localLogger.warn.mock.calls.map((args) => String(args[0]))).toContain(
+      `Refusing to remove stale gh file inside a .git directory, which no GitHub repository ships: "${gitHead}".`,
+    );
+  });
+
   it.skipIf(process.platform === "win32")(
-    "refuses to remove a stale file inside a .git directory or named through a data stream",
+    "removes a stale file whose name holds a colon, an ordinary character outside Windows",
     async () => {
-      const gitHead = ".agents/skills/s/.git/HEAD";
-      const stream = ".agents/skills/s/notes.md:stream";
-      await writeFileContent(join(testDir, gitHead), "ref: refs/heads/main\n");
-      await writeFileContent(join(testDir, stream), "notes\n");
-      await installWithExtraLockedFiles([gitHead, stream]);
+      const colon = ".agents/skills/s/a:b.md";
+      await writeFileContent(join(testDir, colon), "old\n");
+      await installWithExtraLockedFiles([colon]);
 
       const localLogger = createMockLogger();
       await installGh({
@@ -1065,15 +1082,8 @@ describe("installGh", () => {
         logger: localLogger,
       });
 
-      expect(await readFileContent(join(testDir, gitHead))).toBe("ref: refs/heads/main\n");
-      expect(await readFileContent(join(testDir, stream))).toBe("notes\n");
-      const warnMessages = localLogger.warn.mock.calls.map((args) => String(args[0]));
-      expect(warnMessages).toContain(
-        `Refusing to remove stale gh file inside a .git directory, which no GitHub repository ships: "${gitHead}".`,
-      );
-      expect(warnMessages).toContain(
-        `Refusing to remove stale gh file not spelled the way rulesync records the files it deploys: "${stream}".`,
-      );
+      expect(await fileExists(join(testDir, colon))).toBe(false);
+      expect(localLogger.warn).not.toHaveBeenCalled();
     },
   );
 

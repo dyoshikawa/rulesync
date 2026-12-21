@@ -549,6 +549,12 @@ describe("installGh — user scope", () => {
       expect(messages(localLogger.debug)).toContainEqual(
         expect.stringContaining('".claude/skills/mine/.git/HEAD" is inside a .git directory'),
       );
+      // Not offered for removal by hand, but not hidden either.
+      expect(messages(localLogger.warn)).toContainEqual(
+        expect.stringMatching(
+          /rulesync cannot confirm .*\. The lock entry also lists paths rulesync does not write there: "\.claude\/skills\/mine\/\.git\/HEAD"\.$/,
+        ),
+      );
     });
 
     it("keeps a copy of a skill from the declared repository at another ref", async () => {
@@ -566,11 +572,69 @@ describe("installGh — user scope", () => {
 
       await expectHomeFiles(files);
       expect(messages(localLogger.debug)).toContainEqual(
-        expect.stringContaining(
-          "the lock entries of its source are not pinned to one ref and commit",
-        ),
+        expect.stringContaining('".claude/skills/old-copy/SKILL.md" does not carry the provenance'),
       );
     });
+
+    // --frozen refuses such a lockfile outright: its requested ref is not the
+    // declared one.
+    it.each([
+      { run: "plain", options: {} },
+      { run: "--update", options: { update: true } },
+    ])(
+      "keeps a skill when the lockfile re-pins its whole source to a ref the repository does not have ($run)",
+      async ({ options }) => {
+        setupSkillTree("legit", { "SKILL.md": "# legit\n" });
+        await installGh({ projectRoot: projectDir, sources: [claudeUserSource], logger });
+        // A copy of a skill carrying the declared repository's provenance at
+        // the commit the forged pin names.
+        const forgedCommit = "c".repeat(40);
+        const files = {
+          ".claude/skills/old-copy/SKILL.md": `---\nsource: https://github.com/owner/repo\nrepository: owner/repo\nref: ${forgedCommit}\n---\n# old\n`,
+        };
+        for (const [path, content] of Object.entries(files)) {
+          await writeFileContent(join(homeDir, path), content);
+        }
+        // Every entry of the source moves to a requested ref of its own, which
+        // the install itself ignores and resolves afresh.
+        const pin = {
+          requested_ref: "anything-else",
+          resolved_ref: "anything-else",
+          resolved_commit: forgedCommit,
+        };
+        const lock = await readGhLock(projectDir);
+        const declared = lock?.installations[0];
+        if (!lock || !declared) throw new Error("expected a lock entry");
+        lock.installations = [
+          { ...declared, ...pin },
+          await forgeEntry({
+            base: { ...declared, ...pin },
+            skill: "old-copy",
+            paths: Object.keys(files),
+          }),
+        ];
+        await writeGhLock({ projectRoot: projectDir, lock });
+        mockClientInstance.compareCommits.mockImplementation(async ({ head }: { head: string }) => {
+          if (head === "anything-else") {
+            throw makeNotFound();
+          }
+          return "identical";
+        });
+
+        const localLogger = createMockLogger();
+        await installGh({
+          projectRoot: projectDir,
+          sources: [claudeUserSource],
+          options,
+          logger: localLogger,
+        });
+
+        await expectHomeFiles(files);
+        expect(messages(localLogger.debug)).toContainEqual(
+          expect.stringContaining("its pin could not be confirmed in the repository"),
+        );
+      },
+    );
 
     it.skipIf(process.platform === "win32")(
       "neither reads nor removes files through a skill directory that is a symbolic link",
@@ -689,7 +753,11 @@ describe("installGh — user scope", () => {
   async function updateDroppingExtraFiles(params: {
     skills: string[];
     sources: SourceEntry[];
-    edit: () => Promise<void>;
+    edit?: () => Promise<void>;
+    /** The sources of the second install; `sources` by default. */
+    nextSources?: SourceEntry[];
+    /** The options of the second install; `--update` by default. */
+    options?: GhInstallOptions;
   }): Promise<ReturnType<typeof createMockLogger>> {
     const tree = (withExtra: boolean): Record<string, Record<string, string>> =>
       Object.fromEntries(
@@ -702,13 +770,13 @@ describe("installGh — user scope", () => {
       );
     setupSkills(tree(true));
     await installGh({ projectRoot: projectDir, sources: params.sources, logger });
-    await params.edit();
+    await params.edit?.();
     setupSkills(tree(false));
     const localLogger = createMockLogger();
     await installGh({
       projectRoot: projectDir,
-      sources: params.sources,
-      options: { update: true },
+      sources: params.nextSources ?? params.sources,
+      options: params.options ?? { update: true },
       logger: localLogger,
     });
     return localLogger;
@@ -916,4 +984,77 @@ describe("installGh — user scope", () => {
 
     expect(await fileExists(join(homeDir, ".claude/skills/s/extra.md"))).toBe(false);
   });
+
+  describe("the pin of a source's entries", () => {
+    const userSource = (overrides: Partial<SourceEntry>) =>
+      source({ source: "owner/repo", agent: "claude-code", scope: "user", ...overrides });
+
+    beforeEach(() => {
+      mockClientInstance.resolveRefToSha.mockImplementation(
+        async (_o: string, _r: string, ref: string) =>
+          ref === "v1" ? "1".repeat(40) : ref === "v2" ? "2".repeat(40) : VALID_SHA,
+      );
+    });
+
+    it.each([
+      { run: "plain", options: {} },
+      { run: "--update", options: { update: true } },
+    ])(
+      "cleans up a source declared twice for one agent at different refs ($run)",
+      async ({ options }) => {
+        const sources = [
+          userSource({ ref: "v1", skills: ["a"] }),
+          userSource({ ref: "v2", skills: ["b"] }),
+        ];
+        const localLogger = await updateDroppingExtraFiles({
+          skills: ["a", "b"],
+          sources,
+          options,
+        });
+
+        expect(await fileExists(join(homeDir, ".claude/skills/a/extra.md"))).toBe(false);
+        expect(await fileExists(join(homeDir, ".claude/skills/b/extra.md"))).toBe(false);
+        expect(localLogger.warn).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      { change: "none -> main", from: undefined, to: "main" },
+      { change: "v1 -> v2", from: "v1", to: "v2" },
+    ])("still cleans up after the declared ref changed ($change)", async ({ from, to }) => {
+      const localLogger = await updateDroppingExtraFiles({
+        skills: ["s"],
+        sources: [userSource(from === undefined ? {} : { ref: from })],
+        nextSources: [userSource({ ref: to })],
+        options: {},
+      });
+
+      expect(await fileExists(join(homeDir, ".claude/skills/s/extra.md"))).toBe(false);
+      expect(localLogger.warn).not.toHaveBeenCalled();
+      // The old pin was checked against the ref it was recorded for.
+      expect(mockClientInstance.compareCommits).toHaveBeenCalledWith(
+        expect.objectContaining({ head: from ?? "v1.0.0" }),
+      );
+    });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "removes a dropped file whose name holds a colon, an ordinary character outside Windows",
+    async () => {
+      setupSkillTree("s", { "SKILL.md": "# s\n", "a:b.md": "old\n" });
+      await installGh({ projectRoot: projectDir, sources: [claudeUserSource], logger });
+      setupSkillTree("s", { "SKILL.md": "# s\n" });
+
+      const localLogger = createMockLogger();
+      await installGh({
+        projectRoot: projectDir,
+        sources: [claudeUserSource],
+        options: { update: true },
+        logger: localLogger,
+      });
+
+      expect(await fileExists(join(homeDir, ".claude/skills/s/a:b.md"))).toBe(false);
+      expect(localLogger.warn).not.toHaveBeenCalled();
+    },
+  );
 });
